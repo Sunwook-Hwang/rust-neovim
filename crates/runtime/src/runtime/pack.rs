@@ -8,13 +8,14 @@ use super::{
     },
 };
 use crate::{
-    allocation::xfree, options::reovim_copy_option_part,
+    allocation::xfree,
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd, value::abi_types::Exarg,
 };
 use core::{
     ffi::{CStr, c_void},
-    ptr,
+    ptr, slice,
 };
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 const ALL_DIRS: i32 = ALL | 2;
 const NO_AFTER: i32 = 64;
 static ADD_ONLY: u8 = 1;
@@ -90,19 +91,20 @@ fn reovim_add_pack_plugins(opt: bool, files: &[&CStr], all: bool, mode: PackMode
         let mut buf = vec![0u8; path_limit()];
         for &file in selected {
             let mut present = false;
-            // SAFETY: Main-thread read of global `p_rtp` via `reovim_copy_option_part`.
+            // SAFETY: Main-thread read of global `p_rtp` via Safe Rust option-part splitting.
             unsafe {
-                let mut cursor = *crate::startup::globals_retired::p_rtp
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>();
-                while *cursor != 0 {
-                    reovim_copy_option_part(
-                        &mut cursor,
-                        buf.as_mut_ptr(),
-                        buf.len(),
-                        c",".as_ptr().cast_mut().cast(),
-                    );
+                let mut rtp = CStr::from_ptr(
+                    (*crate::startup::globals_retired::p_rtp
+                        .get()
+                        .cast_const()
+                        .cast::<*const u8>())
+                    .cast(),
+                )
+                .to_bytes();
+                while !rtp.is_empty() {
+                    let (_, consumed) = copy_option_part_bytes(rtp, b",", &mut buf);
+                    let skip = skip_to_option_part_offset(&rtp[consumed..]);
+                    rtp = &rtp[consumed + skip..];
                     if crate::paths::native::fnamecmp(buf.as_ptr(), file.as_ptr().cast()) == 0 {
                         present = true;
                         break;
@@ -173,9 +175,15 @@ unsafe extern "C" fn reovim_add_pack_start_dir(
     all: bool,
     _cookie: *mut c_void,
 ) -> bool {
-    for i in 0..if all { n } else { n.min(1) } {
-        // SAFETY: `files` points to `n` valid NUL-terminated C strings.
-        let name = unsafe { CStr::from_ptr((*files.add(i as usize)).cast()) };
+    let count = if all { n } else { n.min(1) }.max(0) as usize;
+    // SAFETY: `files` points to `n` valid NUL-terminated C strings.
+    let names: Vec<&CStr> = unsafe {
+        slice::from_raw_parts(files, count)
+            .iter()
+            .map(|&p| CStr::from_ptr(p.cast()))
+            .collect()
+    };
+    for name in names {
         for suffix in [b"/start/*".as_slice(), b"/pack/*/start/*"] {
             if name.count_bytes() + suffix.len() + 1 > path_limit() {
                 continue;
@@ -255,10 +263,12 @@ pub(crate) fn reovim_load_plugins() {
             None
         };
         let path_cstr = owned_path.as_deref().map_or_else(
-            || CStr::from_ptr(rtp.cast()),
-            |v| CStr::from_bytes_with_nul_unchecked(v),
+            || Ok(CStr::from_ptr(rtp.cast())),
+            CStr::from_bytes_with_nul,
         );
-        reovim_source_in_path_vim_lua(path_cstr, pattern, ALL | NO_AFTER);
+        if let Ok(path_cstr) = path_cstr {
+            reovim_source_in_path_vim_lua(path_cstr, pattern, ALL | NO_AFTER);
+        }
         crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
             c"loading rtp plugins".as_ptr().cast(),
             ptr::null(),

@@ -79,16 +79,24 @@ pub(super) fn hl_remote_define(
 }
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.
 // C entry points of the retired file.
+macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+ /// # Safety
+ /// Retains the C entry point of the retired `highlight.c`; same contract as the C function.
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
+}}
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `highlight.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+     // SAFETY: Caller obeys the C entry-point safety contract documented above.
+     unsafe{$body}
+ }
 }}
 entry!("highlight_init",entry_highlight_init,()->(),super::highlight_init());
-entry!("highlight_use_hlstate",entry_highlight_use_hlstate,()->bool,super::highlight_use_hlstate());
+safe_entry!("highlight_use_hlstate",entry_highlight_use_hlstate,()->bool,super::highlight_use_hlstate_safe());
 entry!("ui_send_all_hls",entry_ui_send_all_hls,(ui:*mut c_void)->(),super::ui_send_all_hls(ui));
-entry!("hl_get_syn_attr",entry_hl_get_syn_attr,(ns_id:i32,idx:i32,at_en:HlAttrs)->i32,
-    super::hl_get_syn_attr(ns_id,idx,at_en));
+safe_entry!("hl_get_syn_attr",entry_hl_get_syn_attr,(ns_id:i32,idx:i32,at_en:HlAttrs)->i32,
+    super::hl_get_syn_attr_safe(ns_id,idx,at_en));
 entry!("ns_hl_def",entry_ns_hl_def,(ns_id:i32,hl_id:i32,attrs:HlAttrs,link_id:i32,
     dict:*mut KeyHighlight)->(),namespace::ns_hl_def(ns_id,hl_id,attrs,link_id,dict));
 entry!("ns_get_hl",entry_ns_get_hl,(ns_hl:*mut i32,hl_id:i32,link:bool,nodefault:bool)->i32,
@@ -100,24 +108,24 @@ entry!("hl_ns_get_attrs",entry_hl_ns_get_attrs,(ns_id:i32,hl_id:i32,optional:*mu
     attrs:*mut HlAttrs)->bool,namespace::hl_ns_get_attrs(ns_id,hl_id,optional,attrs));
 entry!("hl_get_ui_attr",entry_hl_get_ui_attr,(ns_id:i32,idx:i32,final_id:i32,optional:bool)->i32,
     super::hl_get_ui_attr(ns_id,idx,final_id,optional));
-entry!("hl_apply_winblend",entry_hl_apply_winblend,(winbl:i32,attr:i32)->i32,
-    super::hl_apply_winblend(winbl,attr));
+safe_entry!("hl_apply_winblend",entry_hl_apply_winblend,(winbl:i32,attr:i32)->i32,
+    super::hl_apply_winblend_safe(winbl,attr));
 entry!("update_window_hl",entry_update_window_hl,(wp:*mut c_void,invalid:bool)->(),
     namespace::update_window_hl(wp,invalid));
 entry!("update_ns_hl",entry_update_ns_hl,(ns_id:i32)->(),namespace::update_ns_hl(ns_id));
 entry!("win_bg_attr",entry_win_bg_attr,(wp:*mut c_void)->i32,namespace::win_bg_attr(wp));
-entry!("hl_get_underline",entry_hl_get_underline,()->i32,super::hl_get_underline());
+safe_entry!("hl_get_underline",entry_hl_get_underline,()->i32,super::hl_get_underline_safe());
 entry!("hl_add_url",entry_hl_add_url,(attr:i32,url:*const u8)->i32,super::hl_add_url(attr,url));
 entry!("hl_get_url",entry_hl_get_url,(index:u32)->*const u8,super::hl_get_url(index));
 entry!("hl_get_term_attr",entry_hl_get_term_attr,(aep:*mut HlAttrs)->i32,
     super::hl_get_term_attr(aep));
-entry!("clear_hl_tables",entry_clear_hl_tables,(reinit:bool)->(),super::clear_hl_tables(reinit));
+safe_entry!("clear_hl_tables",entry_clear_hl_tables,(reinit:bool)->(),super::clear_hl_tables_safe(reinit));
 entry!("hl_invalidate_blends",entry_hl_invalidate_blends,()->(),super::hl_invalidate_blends());
-entry!("hl_combine_attr",entry_hl_combine_attr,(char_attr:i32,prim_attr:i32)->i32,
-    super::hl_combine_attr(char_attr,prim_attr));
+safe_entry!("hl_combine_attr",entry_hl_combine_attr,(char_attr:i32,prim_attr:i32)->i32,
+    super::hl_combine_attr_safe(char_attr,prim_attr));
 entry!("hl_blend_attrs",entry_hl_blend_attrs,(back_attr:i32,front_attr:i32,through:*mut bool)->i32,
     super::hl_blend_attrs(back_attr,front_attr,through));
-entry!("syn_attr2entry",entry_syn_attr2entry,(attr:i32)->HlAttrs,super::syn_attr2entry(attr));
+safe_entry!("syn_attr2entry",entry_syn_attr2entry,(attr:i32)->HlAttrs,super::syn_attr2entry_safe(attr));
 entry!("hl_get_attr_by_id",entry_hl_get_attr_by_id,(attr_id:i64,rgb:bool,arena:*mut Arena,
     err:*mut ApiError)->ApiDict,super::hl_get_attr_by_id(attr_id,rgb,arena,err));
 entry!("hlattrs2dict",entry_hlattrs2dict,(hl:*mut ApiDict,hl_attrs:*mut ApiDict,ae:HlAttrs,

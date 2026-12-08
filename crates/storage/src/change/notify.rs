@@ -7,13 +7,14 @@ use super::*;
 pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, column: i32) {
     // SAFETY: Caller guarantees `buffer` is a live `buf_T` on the main editor thread.
     unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(buffer);
+        let raw_buf = BufferRef::from_raw_unchecked(buffer);
+        let buf_ref = raw_buf.as_live();
         if !buf_ref.read(buf::WARNED)
             && !crate::undo::reovim_undo_buffer_changed(*crate::memline::current())
             && reovim_base::editor_globals::autocmd_busy() == 0
             && buf_ref.read(buf::READONLY) != 0
         {
-            *buf_ref.field(buf::READ_LOCK) += 1;
+            *buf_ref.field_ptr(buf::READ_LOCK) += 1;
             retired::apply_autocmds(
                 51,
                 core::ptr::null_mut(),
@@ -21,7 +22,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
                 false,
                 buffer,
             );
-            *buf_ref.field(buf::READ_LOCK) -= 1;
+            *buf_ref.field_ptr(buf::READ_LOCK) -= 1;
             if buf_ref.read(buf::READONLY) == 0 {
                 return;
             }
@@ -38,7 +39,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             {
                 retired::msg_delay(1002, true);
             }
-            buf_ref.write(buf::WARNED, true);
+            raw_buf.write(buf::WARNED, true);
             reovim_base::editor_globals::set_redraw_cmdline(false);
             if *glob::MSG_ROW.ptr() < *glob::ROWS.ptr() - 1 {
                 retired::showmode();
@@ -52,7 +53,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
 pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
     // SAFETY: Caller guarantees `buffer` is a live `buf_T` on the main editor thread.
     unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(buffer);
+        let buf_ref = BufferRef::from_raw_unchecked(buffer).as_live();
         if buf_ref.read(buf::CHANGED) == 0 {
             let scroll = reovim_base::editor_globals::msg_scroll();
             reovim_change_warning(buffer, 0);

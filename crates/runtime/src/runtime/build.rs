@@ -3,8 +3,8 @@ use super::{
     cache::{Item, SearchPath},
     search::{path_limit, reovim_path_is_after},
 };
-use crate::options::reovim_copy_option_part;
 use core::{ffi::CStr, ptr};
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -78,23 +78,10 @@ impl Builder {
 }
 
 fn next_option(rest: &mut &[u8], buf: &mut [u8]) -> usize {
-    if rest.last() != Some(&0) {
-        return 0;
-    }
-    let start = rest.as_ptr();
-    let mut ptr = start.cast_mut();
-    // SAFETY: `rest` ends in NUL, `ptr` stays within `rest`, and `buf` is valid for `buf.len()` bytes.
-    unsafe {
-        let len = reovim_copy_option_part(
-            &mut ptr,
-            buf.as_mut_ptr(),
-            buf.len(),
-            c",".as_ptr().cast_mut().cast(),
-        );
-        let consumed = (ptr.cast_const().offset_from(start) as usize).min(rest.len());
-        *rest = &rest[consumed..];
-        len
-    }
+    let (len, consumed) = copy_option_part_bytes(rest, b",", buf);
+    let skip = skip_to_option_part_offset(&rest[consumed..]);
+    *rest = &rest[consumed + skip..];
+    len
 }
 
 pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
@@ -115,8 +102,8 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
                 .cast::<*mut u8>())
             .cast(),
         )
-        .to_bytes_with_nul();
-        while !matches!(pp_rest.first(), None | Some(&0)) {
+        .to_bytes();
+        while !pp_rest.is_empty() {
             let start = pp_rest;
             let length = next_option(&mut pp_rest, &mut buf);
             // packpath keys use the original option bytes with the decoded entry length.
@@ -131,9 +118,9 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
                 .cast::<*mut u8>())
             .cast(),
         )
-        .to_bytes_with_nul();
+        .to_bytes();
         let mut rtp_rest = rtp_bytes;
-        while !matches!(rtp_rest.first(), None | Some(&0)) {
+        while !rtp_rest.is_empty() {
             let start = rtp_rest;
             let position = rtp_bytes.len() - start.len();
             let length = next_option(&mut rtp_rest, &mut buf);
@@ -142,12 +129,13 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
                 rtp_rest = start;
                 break;
             }
-            let dir = CStr::from_ptr(buf.as_ptr().cast());
-            work.expand_rtp_entry(dir, false, position);
-            // Duplicate runtime entries still expand packages at each explicit position.
-            if let Some(used) = pack_used.get_mut(dir.to_bytes()) {
-                *used = true;
-                work.expand_pack_entry(dir.to_bytes(), position);
+            if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
+                work.expand_rtp_entry(dir, false, position);
+                // Duplicate runtime entries still expand packages at each explicit position.
+                if let Some(used) = pack_used.get_mut(dir.to_bytes()) {
+                    *used = true;
+                    work.expand_pack_entry(dir.to_bytes(), position);
+                }
             }
         }
         let sentinel = (rtp_bytes.len() - rtp_rest.len()).saturating_sub(1);
@@ -157,17 +145,41 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
             }
         }
         for after in std::mem::take(&mut work.after) {
-            work.expand_rtp_entry(CStr::from_bytes_with_nul_unchecked(&after), true, sentinel);
+            if let Ok(cstr) = CStr::from_bytes_with_nul(&after) {
+                work.expand_rtp_entry(cstr, true, sentinel);
+            }
         }
-        while !matches!(rtp_rest.first(), None | Some(&0)) {
+        while !rtp_rest.is_empty() {
             let position = rtp_bytes.len() - rtp_rest.len();
             let length = next_option(&mut rtp_rest, &mut buf);
-            work.expand_rtp_entry(
-                CStr::from_ptr(buf.as_ptr().cast()),
-                reovim_path_is_after(&buf[..length]),
-                position,
-            );
+            if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
+                work.expand_rtp_entry(dir, reovim_path_is_after(&buf[..length]), position);
+            }
         }
         work.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_option_splits_comma_and_escaped_entries() {
+        let mut rest = b"foo\\,bar,  baz,qux".as_slice();
+        let mut buf = [0u8; 64];
+
+        let n1 = next_option(&mut rest, &mut buf);
+        assert_eq!(&buf[..n1], b"foo,bar");
+        assert_eq!(buf[n1], 0);
+        assert_eq!(rest, b"baz,qux");
+
+        let n2 = next_option(&mut rest, &mut buf);
+        assert_eq!(&buf[..n2], b"baz");
+        assert_eq!(rest, b"qux");
+
+        let n3 = next_option(&mut rest, &mut buf);
+        assert_eq!(&buf[..n3], b"qux");
+        assert!(rest.is_empty());
     }
 }

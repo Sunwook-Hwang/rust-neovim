@@ -9,27 +9,26 @@ use reovim_base::{
     allocation::{self},
     garray::string_len,
     typed_refs::{
-        BufferRef, LiveBuffer, TabpageIter, TabpageRef, WindowIter, WindowRef, buf, tab, win,
+        BufferRef, BufferTag, FieldOffset, LiveBuffer, TabpageIter, TabpageRef, WindowIter,
+        WindowRef, buf, tab, win,
     },
 };
 use retired::glob;
 
 pub(super) mod window {
+    use super::retired::glob;
     use core::ffi::c_void;
     #[inline(always)]
     pub fn current_win() -> *mut *mut c_void {
-        // SAFETY: the host upcall returns the address of the process-lifetime curwin global; no dereference happens here.
-        unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast() }
+        glob::CURWIN.ptr()
     }
     #[inline(always)]
     pub fn first_win() -> *mut *mut c_void {
-        // SAFETY: the host upcall returns the address of the process-lifetime firstwin global; no dereference happens here.
-        unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast() }
+        glob::FIRST_WIN.ptr()
     }
     #[inline(always)]
     pub fn visual_active() -> *mut bool {
-        // SAFETY: index 12 of the undo global table is the host VIsual_active bool, a process-lifetime global; only its address is returned.
-        unsafe { super::retired::undo_global_ptr(12).cast() }
+        glob::VISUAL_ACTIVE.ptr()
     }
 }
 
@@ -58,9 +57,10 @@ fn cursor() -> *mut Position {
     unsafe { WindowRef::from_raw_unchecked(*window::current_win()).field(win::CURSOR) }
 }
 
+const BUF_LINES_STRUCT: FieldOffset<BufferTag, Lines> = FieldOffset::new(memline::LINES_OFFSET);
+
 fn lines(b: LiveBuffer<'_>) -> *mut Lines {
-    // SAFETY: `LiveBuffer` guarantees `b` is a live `buf_T` containing `b_ml`.
-    unsafe { b.raw().raw_field(memline::LINES_OFFSET) }
+    b.field_ptr(BUF_LINES_STRUCT)
 }
 
 fn visual() {
@@ -113,6 +113,16 @@ fn compute_delete_plan(old_len: i32, col: i32, count: i32) -> (i32, i32, bool) {
     }
 }
 
+/// Copies `old[..col]` and the retained tail `old[col + count..col + count + moved]` into `dst`.
+fn splice_delete_bytes(old: &[u8], col: usize, count: usize, moved: usize, dst: &mut [u8]) {
+    dst[..col].copy_from_slice(&old[..col]);
+    dst[col..col + moved].copy_from_slice(&old[col + count..col + count + moved]);
+}
+
+/// Shifts `buf[col + count..col + count + moved]` left to `col` in place.
+fn splice_delete_in_place(buf: &mut [u8], col: usize, count: usize, moved: usize) {
+    buf.copy_within(col + count..col + count + moved, col);
+}
 /// Splices `text` into `old_with_nul` at byte offset `col` into `dst`, returning the NUL-terminated length.
 fn splice_insert_bytes(old_with_nul: &[u8], col: usize, text: &[u8], dst: &mut [u8]) -> usize {
     dst[..col].copy_from_slice(&old_with_nul[..col]);
@@ -148,16 +158,17 @@ fn splice_replace_bytes(
 pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void) {
     // SAFETY: Caller guarantees `b` is a live `buf_T` with valid format/encoding option pointers.
     unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(b);
-        buf_ref.write(buf::START_FFC, i32::from(*buf_ref.read(buf::FORMAT)));
-        buf_ref.write(buf::START_EOF, buf_ref.read(buf::EOF));
-        buf_ref.write(buf::START_EOL, buf_ref.read(buf::EOL));
-        buf_ref.write(buf::START_BOM, buf_ref.read(buf::BOM));
-        let old = buf_ref.field(buf::START_ENCODING);
+        let raw_buf = BufferRef::from_raw_unchecked(b);
+        let buf_ref = raw_buf.as_live();
+        raw_buf.write(buf::START_FFC, i32::from(*buf_ref.read(buf::FORMAT)));
+        raw_buf.write(buf::START_EOF, buf_ref.read(buf::EOF));
+        raw_buf.write(buf::START_EOL, buf_ref.read(buf::EOL));
+        raw_buf.write(buf::START_BOM, buf_ref.read(buf::BOM));
+        let old = buf_ref.field_ptr(buf::START_ENCODING);
         let encoding = buf_ref.read(buf::ENCODING).cast_const();
-        let encoding_bytes = CStr::from_ptr(encoding.cast()).to_bytes();
+        let encoding_bytes = buf_ref.read_cstr_bytes(buf::ENCODING);
         let needs_replace =
-            (*old).is_null() || CStr::from_ptr((*old).cast()).to_bytes() != encoding_bytes;
+            (*old).is_null() || buf_ref.read_cstr_bytes(buf::START_ENCODING) != encoding_bytes;
         if needs_replace {
             allocation::reovim_xfree((*old).cast());
             *old = allocation::reovim_xstrdup(encoding);
@@ -173,26 +184,21 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
 ) -> bool {
     // SAFETY: Caller guarantees `b` is a live `buf_T` with valid format/encoding option pointers.
     unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(b);
+        let buf_ref = BufferRef::from_raw_unchecked(b).as_live();
         let flags = buf_ref.read(buf::FLAGS);
         if flags & 4 != 0 {
             return false;
         }
         if ignore_empty
             && flags & 16 != 0
-            && (*lines(buf_ref.as_live())).count == 1
+            && buf_ref.line_count() == 1
             && *memline::reovim_ml_get_impl(b, 1, false) == 0
         {
             return false;
         }
-        let old = buf_ref.read(buf::START_ENCODING).cast_const();
-        let encoding = buf_ref.read(buf::ENCODING).cast_const();
-        let start_encoding = if old.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(old.cast()).to_bytes())
-        };
-        let current_encoding = CStr::from_ptr(encoding.cast()).to_bytes();
+        let start_encoding = (!buf_ref.read(buf::START_ENCODING).is_null())
+            .then(|| buf_ref.read_cstr_bytes(buf::START_ENCODING));
+        let current_encoding = buf_ref.read_cstr_bytes(buf::ENCODING);
         format_differs_pure(
             buf_ref.read(buf::START_FFC),
             *buf_ref.read(buf::FORMAT),
@@ -312,14 +318,20 @@ pub unsafe extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, 
 pub unsafe extern "C-unwind" fn reovim_change_insert_bytes(text: *mut u8, len: usize) {
     // SAFETY: Caller guarantees `text` is readable for `len` bytes across synchronous insertion calls.
     unsafe {
-        let mut i = 0;
-        while i < len {
+        let bytes = if len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text, len)
+        };
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let tail = &bytes[i..];
             let n = crate::grapheme::reovim_utfc_ptr2len_len(
-                text.add(i),
-                (len - i) as i32,
+                tail.as_ptr(),
+                tail.len() as i32,
                 retired::utf_composinglike,
             ) as usize;
-            reovim_change_insert_character_bytes(text.add(i), n);
+            reovim_change_insert_character_bytes(tail.as_ptr().cast_mut(), n);
             i += n;
         }
     }
@@ -349,12 +361,12 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string_bytes(text: *mut u8)
 /// Character follows Native UTF encoding rules; insertion consumes the local encoded byte array synchronously.
 pub unsafe extern "C-unwind" fn reovim_change_insert_character(character: i32) {
     let mut text = [0u8; 7];
-    // SAFETY: `text` has capacity 7 >= max UTF-8 length and is consumed synchronously.
+    let len = crate::unicode::char2bytes_slice(character, &mut text);
+    if text[0] == 0 {
+        text[0] = b'\n';
+    }
+    // SAFETY: `text[..len]` is a valid local encoded character consumed synchronously.
     unsafe {
-        let len = crate::unicode::reovim_utf_char2bytes(character, text.as_mut_ptr()) as usize;
-        if text[0] == 0 {
-            text[0] = b'\n';
-        }
         reovim_change_insert_character_bytes(text.as_mut_ptr(), len);
     }
 }
@@ -455,26 +467,23 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
         count = eff_count;
         let new_len = old_len - count;
         let allocate = memline::reovim_ml_allocated() == 0;
-        let new;
+        let col_u = col as usize;
+        let count_u = count as usize;
+        let moved_u = moved as usize;
         if !allocate {
             memline::reovim_ml_current_deleted(
                 (*lines(BufferRef::from_raw_unchecked(current()).as_live())).text,
                 old_len as isize,
             );
-            new = old;
-        } else {
-            new = allocation::reovim_xmallocz(new_len as usize).cast::<u8>();
-            ptr::copy_nonoverlapping(old, new, col as usize);
-        }
-        ptr::copy(
-            old.add((col + count) as usize),
-            new.add(col as usize),
-            moved as usize,
-        );
-        if allocate {
-            memline::reovim_ml_replace_current(line, new, false);
-        } else {
+            let buf = core::slice::from_raw_parts_mut(old, old_len as usize + 1);
+            splice_delete_in_place(buf, col_u, count_u, moved_u);
             (*lines(BufferRef::from_raw_unchecked(current()).as_live())).text_length = new_len + 1;
+        } else {
+            let new = allocation::reovim_xmallocz(new_len as usize).cast::<u8>();
+            let old_slice = core::slice::from_raw_parts(old, old_len as usize + 1);
+            let dst = core::slice::from_raw_parts_mut(new, new_len as usize + 1);
+            splice_delete_bytes(old_slice, col_u, count_u, moved_u, dst);
+            memline::reovim_ml_replace_current(line, new, false);
         }
         reovim_change_inserted(line, col, count, 0);
         1
@@ -487,12 +496,15 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_characters(count: i32, fix:
     // SAFETY: Current cursor points into the NUL-terminated cached line.
     unsafe {
         let mut bytes = 0;
-        let mut text = memline::reovim_ml_position(cursor());
+        let mut tail = CStr::from_ptr(memline::reovim_ml_position(cursor()).cast()).to_bytes();
         let mut i = 0;
-        while i < count && *text != 0 {
-            let len = crate::grapheme::reovim_utfc_ptr2len(text, retired::utf_composinglike);
+        while i < count && !tail.is_empty() {
+            let len = crate::grapheme::reovim_utfc_ptr2len(
+                tail.as_ptr(),
+                retired::utf_composinglike,
+            );
             bytes += len;
-            text = text.add(len as usize);
+            tail = &tail[len as usize..];
             i += 1;
         }
         reovim_change_delete_bytes(bytes, fix != 0, true)
@@ -567,6 +579,8 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         let line = (*cursor()).line;
         let (old, line_len) = memline::ml_get_with_length(current(), line);
         let line_len = line_len as usize + 1;
+        let old_slice = core::slice::from_raw_parts(old, line_len);
+        let text_len = line_len - 1;
         let mut old_len = 0usize;
         let mut new_len = char_len;
         if *glob::STATE.ptr() & MODE_REPLACE_FLAG != 0 {
@@ -590,17 +604,18 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                 );
                 let target =
                     column + retired::win_chartabsize(*window::current_win(), text, column);
-                while *old.add(col + old_len) != 0 && column < target {
+                while col + old_len < text_len && column < target {
+                    let cur = &old_slice[col + old_len..];
                     column += retired::win_chartabsize(
                         *window::current_win(),
-                        old.add(col + old_len),
+                        cur.as_ptr().cast_mut(),
                         column,
                     );
-                    if column > target && *old.add(col + old_len) == b'\t' {
+                    if column > target && cur[0] == b'\t' {
                         break;
                     }
                     old_len += crate::grapheme::reovim_utfc_ptr2len(
-                        old.add(col + old_len),
+                        cur.as_ptr(),
                         retired::utf_composinglike,
                     ) as usize;
                     if column > target {
@@ -608,17 +623,17 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                     }
                 }
                 WindowRef::from_raw_unchecked(*window::current_win()).write(win::LIST, old_list);
-            } else if *old.add(col) != 0 {
-                old_len =
-                    crate::grapheme::reovim_utfc_ptr2len(old.add(col), retired::utf_composinglike)
-                        as usize;
+            } else if col < text_len {
+                old_len = crate::grapheme::reovim_utfc_ptr2len(
+                    old_slice[col..].as_ptr(),
+                    retired::utf_composinglike,
+                ) as usize;
             }
             retired::replace_push_nul();
-            retired::replace_push(old.add(col), old_len);
+            retired::replace_push(old_slice[col..].as_ptr().cast_mut(), old_len);
         }
         let total = line_len + new_len - old_len;
         let new = allocation::reovim_xmalloc(total).cast::<u8>();
-        let old_slice = core::slice::from_raw_parts(old, line_len);
         let inserted = if char_len == 0 {
             &[]
         } else {
@@ -661,8 +676,8 @@ pub use reovim_change_deleted as deleted_lines_buf;
 #[cfg(test)]
 mod tests {
     use super::{
-        compute_delete_plan, format_differs_pure, splice_insert_bytes, splice_replace_bytes,
-        spliced_len,
+        compute_delete_plan, format_differs_pure, splice_delete_bytes, splice_delete_in_place,
+        splice_insert_bytes, splice_replace_bytes, spliced_len,
     };
     use core::ffi::CStr;
 
@@ -780,5 +795,13 @@ mod tests {
         let m = splice_replace_bytes(b"hello\0", 1, 2, b"Q", 4, &mut rep);
         assert_eq!(m, 7);
         assert_eq!(&rep, b"hQ   lo\0");
+
+        let mut del_dst = vec![0u8; 4];
+        splice_delete_bytes(b"hello\0", 1, 2, 3, &mut del_dst);
+        assert_eq!(&del_dst, b"hlo\0");
+
+        let mut inplace = b"hello\0".to_vec();
+        splice_delete_in_place(&mut inplace, 1, 2, 3);
+        assert_eq!(&inplace[..4], b"hlo\0");
     }
 }

@@ -1,5 +1,5 @@
 //! Source files, buffer ranges and strings under a nestable script context.
-use super::{ScriptContext, exestack, reovim_estack_pop, reovim_estack_push, script_items};
+use super::{ScriptContext, reovim_estack_pop, reovim_estack_push, retired, scripts};
 use crate::{
     allocation::{xfree, xstrdup},
     environment::expand::expand_env_save,
@@ -16,7 +16,6 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::offset_of,
     ptr,
 };
 
@@ -96,39 +95,6 @@ impl Drop for OwnedCString {
     }
 }
 
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) cookie_size: usize,
-    pub(super) conv_offset: usize,
-    pub(super) ft: usize,
-    pub(super) fname: usize,
-    pub(super) lua: usize,
-    pub(super) prof: usize,
-    pub(super) force: usize,
-    pub(super) count: usize,
-    pub(super) total: usize,
-    pub(super) own: usize,
-    pub(super) start: usize,
-    pub(super) children: usize,
-    pub(super) source_cmd: i32,
-    pub(super) source_pre: i32,
-    pub(super) source_post: i32,
-    pub(super) range_is_lua: fn(&Exarg) -> bool,
-    pub(super) message: fn(i32, Option<&CStr>),
-    pub(super) time_message: fn(Option<&CStr>, &mut u64),
-}
-
-use crate::{
-    autocmd::retired::has_autocmd,
-    message::retired::msg::{verbose_enter, verbose_leave},
-};
-use reovim_expr::value::expression::evaluator::debugger::retired::{
-    entry_dbg_find_breakpoint as dbg_find_breakpoint, entry_has_profiling as has_profiling,
-};
-use reovim_expr::value::expression::evaluator::userfunc::retired::{
-    entry_restore_funccal as restore_funccal, entry_save_funccal as save_funccal,
-};
-
 fn autocmd(event: i32, name: &CStr) -> bool {
     // SAFETY: `name` is a valid `CStr` and `curbuf` is valid on the main editor thread.
     unsafe {
@@ -149,61 +115,60 @@ fn verbose(kind: i32, name: Option<&CStr>) {
             .cast::<i64>()
             > 1
         {
-            verbose_enter();
-            (super::retired::engine_host().message)(kind, name);
-            verbose_leave();
+            crate::message::retired::msg::verbose_enter();
+            retired::source_message(kind, name);
+            crate::message::retired::msg::verbose_leave();
         }
     }
-}
-fn script(id: i32) -> *mut c_void {
-    // SAFETY: Caller passes an in-bounds 1-based script ID into `script_items` on the main thread.
-    unsafe {
-        *(*script_items.get())
-            .data
-            .cast::<*mut c_void>()
-            .add((id - 1) as usize)
-    }
-}
-fn script_name(item: *mut c_void) -> *mut u8 {
-    // SAFETY: `item` points to a live script item in `script_items`.
-    unsafe { load(item, super::retired::stack_fields().script_name) }
 }
 
-fn start_profile(item: *mut c_void) {
+fn start_profile(item: *mut c_void, sid: i32) {
     // SAFETY: `item` points to a live script item on the main thread.
     unsafe {
-        let h = super::retired::engine_host();
         let mut force = false;
-        if !load::<bool>(item, h.prof) && has_profiling(true, script_name(item), &mut force) {
+        if !load::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF)
+            && reovim_expr::value::expression::evaluator::debugger::retired::entry_has_profiling(
+                true,
+                scripts::name(sid),
+                &mut force,
+            )
+        {
             crate::upcalls_features::reovim_upcall_feat_prof_init(item);
-            field::<bool>(item, h.force).write(force);
+            field::<bool>(item, retired::SCRIPTITEM_SN_PR_FORCE_OFF).write(force);
         }
-        if load::<bool>(item, h.prof) {
-            *field::<i32>(item, h.count) += 1;
-            field::<u64>(item, h.start)
+        if load::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF) {
+            *field::<i32>(item, retired::SCRIPTITEM_SN_PR_COUNT_OFF) += 1;
+            field::<u64>(item, retired::SCRIPTITEM_SN_PR_START_OFF)
                 .write(crate::upcalls_features::reovim_upcall_feat_prof_start());
-            field::<u64>(item, h.children).write(0);
+            field::<u64>(item, retired::SCRIPTITEM_SN_PR_CHILDREN_OFF).write(0);
         }
     }
 }
 fn finish_profile(item: *mut c_void, wait: u64) {
     // SAFETY: `item` points to a live script item on the main thread.
     unsafe {
-        let h = super::retired::engine_host();
-        if load::<bool>(item, h.prof) {
+        if load::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF) {
             let elapsed = crate::upcalls_features::reovim_upcall_feat_prof_sub_wait(
                 wait,
-                crate::upcalls_features::reovim_upcall_feat_prof_end(load(item, h.start)),
+                crate::upcalls_features::reovim_upcall_feat_prof_end(load(
+                    item,
+                    retired::SCRIPTITEM_SN_PR_START_OFF,
+                )),
             );
-            field::<u64>(item, h.start).write(elapsed);
-            field::<u64>(item, h.total).write(
-                crate::upcalls_features::reovim_upcall_feat_prof_add(load(item, h.total), elapsed),
+            field::<u64>(item, retired::SCRIPTITEM_SN_PR_START_OFF).write(elapsed);
+            field::<u64>(item, retired::SCRIPTITEM_SN_PR_TOTAL_OFF).write(
+                crate::upcalls_features::reovim_upcall_feat_prof_add(
+                    load(item, retired::SCRIPTITEM_SN_PR_TOTAL_OFF),
+                    elapsed,
+                ),
             );
-            field::<u64>(item, h.own).write(crate::upcalls_features::reovim_upcall_feat_prof_self(
-                load(item, h.own),
-                elapsed,
-                load(item, h.children),
-            ));
+            field::<u64>(item, retired::SCRIPTITEM_SN_PR_SELF_OFF).write(
+                crate::upcalls_features::reovim_upcall_feat_prof_self(
+                    load(item, retired::SCRIPTITEM_SN_PR_SELF_OFF),
+                    elapsed,
+                    load(item, retired::SCRIPTITEM_SN_PR_CHILDREN_OFF),
+                ),
+            );
         }
     }
 }
@@ -214,8 +179,7 @@ fn buffer_is_lua() -> bool {
         let Some(curbuf) = crate::value::window::host::curbuf_live() else {
             return false;
         };
-        let h = super::retired::engine_host();
-        let ft = load::<*const u8>(curbuf.as_ptr(), h.ft);
+        let ft = load::<*const u8>(curbuf.as_ptr(), crate::value::window::BUFFER_FILETYPE);
         let name = curbuf
             .read(reovim_base::typed_refs::buf::FNAME)
             .cast_const();
@@ -290,11 +254,8 @@ pub(crate) fn reovim_do_source_ext(
     ex_lua: bool,
     text: Option<&CStr>,
 ) -> i32 {
-    // SAFETY: `Cookie` layout matches `engine_host()` and all sourcing globals run on the main thread.
+    // SAFETY: All sourcing globals and `Cookie` pointers run on the main thread.
     unsafe {
-        let h = super::retired::engine_host();
-        assert_eq!(size_of::<Cookie>(), h.cookie_size);
-        assert_eq!(offset_of!(Cookie, conversion), h.conv_offset);
         let mut cookie: Cookie = core::mem::zeroed();
         let saved_break_level = reovim_base::editor_globals::debug_break_level();
         let Some(mut name) = (if let Some(fname) = fname {
@@ -313,7 +274,7 @@ pub(crate) fn reovim_do_source_ext(
                 if let Some(ref resolved) = name
                     && reovim_os_isdir(resolved.as_mut_ptr())
                 {
-                    (h.message)(0, Some(fname));
+                    retired::source_message(0, Some(fname));
                     return 0;
                 }
                 name
@@ -329,7 +290,7 @@ pub(crate) fn reovim_do_source_ext(
             return 0;
         };
         let mut sid = if text.is_none() {
-            super::scripts::reovim_find_script_by_name(name.as_mut_ptr())
+            scripts::reovim_find_script_by_name(name.as_mut_ptr())
         } else {
             -10
         };
@@ -340,16 +301,27 @@ pub(crate) fn reovim_do_source_ext(
             return 1;
         }
         if text.is_none() {
-            if has_autocmd(h.source_cmd, name.as_mut_ptr(), ptr::null_mut())
-                && autocmd(h.source_cmd, CStr::from_ptr(name.as_mut_ptr().cast()))
-            {
+            if crate::autocmd::retired::has_autocmd(
+                retired::EVENT_SOURCECMD,
+                name.as_mut_ptr(),
+                ptr::null_mut(),
+            ) && autocmd(
+                retired::EVENT_SOURCECMD,
+                CStr::from_ptr(name.as_mut_ptr().cast()),
+            ) {
                 let ok = !crate::upcalls_features::reovim_upcall_feat_ex_aborting();
                 if ok {
-                    autocmd(h.source_post, CStr::from_ptr(name.as_mut_ptr().cast()));
+                    autocmd(
+                        retired::EVENT_SOURCEPOST,
+                        CStr::from_ptr(name.as_mut_ptr().cast()),
+                    );
                 }
                 return i32::from(ok);
             }
-            autocmd(h.source_pre, CStr::from_ptr(name.as_mut_ptr().cast()));
+            autocmd(
+                retired::EVENT_SOURCEPRE,
+                CStr::from_ptr(name.as_mut_ptr().cast()),
+            );
         }
         if !cookie.from_memory {
             cookie.file =
@@ -374,7 +346,12 @@ pub(crate) fn reovim_do_source_ext(
                 .cast::<*const u8>();
             cookie.fileformat = if *p_ffs == 0 { 1 } else { -1 };
         }
-        cookie.breakpoint = dbg_find_breakpoint(true, name.as_mut_ptr(), 0);
+        cookie.breakpoint =
+            reovim_expr::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(
+                true,
+                name.as_mut_ptr(),
+                0,
+            );
         cookie.filename = name.as_mut_ptr();
         cookie.tick = reovim_base::editor_globals::debug_tick();
         cookie.level = reovim_base::editor_globals::ex_nesting_level();
@@ -395,25 +372,29 @@ pub(crate) fn reovim_do_source_ext(
             top: ptr::null_mut(),
             next: ptr::null_mut(),
         };
-        save_funccal(ptr::addr_of_mut!(call).cast());
+        reovim_expr::value::expression::evaluator::userfunc::retired::entry_save_funccal(
+            ptr::addr_of_mut!(call).cast(),
+        );
         let saved_context = *crate::startup::globals_retired::current_sctx
             .get()
             .cast::<ScriptContext>();
-        let seq = super::retired::next_current_sid_seq();
+        let seq = retired::next_current_sid_seq();
         (*crate::startup::globals_retired::current_sctx
             .get()
             .cast::<ScriptContext>())
         .sequence = seq;
         let mut item = ptr::null_mut();
         if sid > 0 {
-            item = script(sid);
+            item = scripts::script(sid);
         } else if text.is_none() {
-            item = super::scripts::reovim_new_script_item(name.into_raw(), &mut sid);
-            let owned_script_name = script_name(item);
-            field::<bool>(item, h.lua).write(crate::paths::native::path_with_extension(
-                owned_script_name,
-                c"lua".as_ptr().cast(),
-            ));
+            item = scripts::reovim_new_script_item(name.into_raw(), &mut sid);
+            let owned_script_name = scripts::name(sid);
+            field::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF).write(
+                crate::paths::native::path_with_extension(
+                    owned_script_name,
+                    c"lua".as_ptr().cast(),
+                ),
+            );
             // The script now owns the original name. SourcePost needs a private copy.
             name = OwnedCString(xstrdup(owned_script_name));
             if let Some(out) = ret_sid {
@@ -421,7 +402,7 @@ pub(crate) fn reovim_do_source_ext(
             }
         }
         if text.is_none()
-            || !super::scripts::reovim_script_is_lua(
+            || !scripts::reovim_script_is_lua(
                 (*crate::startup::globals_retired::current_sctx
                     .get()
                     .cast::<ScriptContext>())
@@ -442,7 +423,7 @@ pub(crate) fn reovim_do_source_ext(
             if item.is_null() {
                 name.as_mut_ptr()
             } else {
-                script_name(item)
+                scripts::name(sid)
             },
             0,
         );
@@ -470,7 +451,7 @@ pub(crate) fn reovim_do_source_ext(
                     *crate::startup::globals_retired::current_sctx
                         .get()
                         .cast::<ScriptContext>() = self.saved_context;
-                    restore_funccal();
+                    reovim_expr::value::expression::evaluator::userfunc::retired::entry_restore_funccal();
                     if self.profiling {
                         crate::upcalls_features::reovim_upcall_feat_prof_child_exit(self.wait);
                     }
@@ -486,16 +467,16 @@ pub(crate) fn reovim_do_source_ext(
             armed: true,
         };
         if profiling && !item.is_null() {
-            start_profile(item);
+            start_profile(item, sid);
         }
         let injected = fname.is_none()
             && !ex_lua
             && !buffer_is_lua()
-            && eap.is_some_and(|e| (h.range_is_lua)(e));
+            && eap.is_some_and(retired::source_range_is_lua);
         let mut firstline = None;
         if fname.is_none() && (ex_lua || injected || buffer_is_lua()) {
             nlua_exec_ga(&mut cookie.lines, name.as_mut_ptr());
-        } else if !item.is_null() && load::<bool>(item, h.lua) {
+        } else if !item.is_null() && load::<bool>(item, retired::SCRIPTITEM_SN_LUA_OFF) {
             nlua_exec_file(name.as_mut_ptr());
         } else {
             firstline = OwnedCString::from_raw(source_vim(&mut cookie));
@@ -505,7 +486,7 @@ pub(crate) fn reovim_do_source_ext(
         if profiling && !item.is_null() {
             // A recursive source may grow the script table.
             finish_profile(
-                script(
+                scripts::script(
                     (*crate::startup::globals_retired::current_sctx
                         .get()
                         .cast::<ScriptContext>())
@@ -518,12 +499,12 @@ pub(crate) fn reovim_do_source_ext(
             .get()
             .cast::<bool>()
         {
-            (h.message)(4, None);
+            retired::source_message(4, None);
         }
         reovim_estack_pop();
         verbose(3, fname);
         if timed {
-            (h.time_message)(fname, &mut start);
+            retired::source_time_message(fname, &mut start);
             crate::upcalls_features::reovim_upcall_feat_prof_time_pop(relative);
         }
         let post = !*crate::startup::globals_retired::got_int
@@ -540,14 +521,17 @@ pub(crate) fn reovim_do_source_ext(
         *crate::startup::globals_retired::current_sctx
             .get()
             .cast::<ScriptContext>() = saved_context;
-        restore_funccal();
+        reovim_expr::value::expression::evaluator::userfunc::retired::entry_restore_funccal();
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);
         }
         cookie.cleanup();
         drop(firstline);
         if text.is_none() && post {
-            autocmd(h.source_post, CStr::from_ptr(name.as_mut_ptr().cast()));
+            autocmd(
+                retired::EVENT_SOURCEPOST,
+                CStr::from_ptr(name.as_mut_ptr().cast()),
+            );
         }
         1
     }

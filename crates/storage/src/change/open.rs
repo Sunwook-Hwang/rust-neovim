@@ -1,7 +1,6 @@
 //! Open-line composition retains Native cursor/options while owning split/comment decisions.
 use super::retired::{self, glob};
 use super::*;
-use reovim_base::typed_refs::{BufferTag, FieldOffset};
 
 struct Work {
     saved: *mut u8,
@@ -10,6 +9,7 @@ struct Work {
     saved_char: u8,
     next: *mut u8,
     leader: *mut u8,
+    leader_off: usize,
     allocated: Vec<u8>,
     lead_len: i32,
     new_column: i32,
@@ -263,36 +263,28 @@ fn adjust_leader_indent_and_trim(
     (lead_len, new_indent, extra_space)
 }
 
-fn option(offset: FieldOffset<BufferTag, i32>) -> i32 {
-    // SAFETY: Main-thread current buffer is live and owns the requested option field.
-    unsafe { BufferRef::from_raw_unchecked(current()).read(offset) }
+fn indentation(buf: LiveBuffer<'_>, text: *mut u8) -> i32 {
+    // SAFETY: Caller guarantees `text` is NUL-terminated and `buf` is live.
+    unsafe { retired::size_ts(text, buf.read(buf::TABSTOP_VALUE), buf.read(buf::TABSTOPS)) }
 }
 
-fn indentation(text: *mut u8) -> i32 {
-    // SAFETY: Caller guarantees `text` is NUL-terminated and current buffer is live.
-    unsafe {
-        let b = BufferRef::from_raw_unchecked(current());
-        retired::size_ts(text, b.read(buf::TABSTOP_VALUE), b.read(buf::TABSTOPS))
-    }
+fn current_indent(buf: LiveBuffer<'_>) -> i32 {
+    // SAFETY: Current cursor line is valid in `buf`.
+    unsafe { indentation(buf, memline::reovim_ml_get((*cursor()).line)) }
 }
 
-fn current_indent() -> i32 {
-    // SAFETY: Current cursor line is valid in the current buffer.
-    unsafe { indentation(memline::reovim_ml_get((*cursor()).line)) }
-}
-
-fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
-    // SAFETY: Caller guarantees `w.saved`, current buffer, and cursor remain live across edit helpers.
+fn smart(w: &mut Work, buf: LiveBuffer<'_>, dir: i32, flags: i32, second: i32, do_si: bool) {
+    // SAFETY: Caller guarantees `w.saved`, `buf`, and cursor remain live across edit helpers.
     unsafe {
         let forward = dir == retired::FORWARD;
         if flags & 0x40 != 0 {
             w.new_indent = second;
             return;
         }
-        if option(buf::AUTOINDENT) == 0 && !do_si {
+        if buf.read(buf::AUTOINDENT) == 0 && !do_si {
             return;
         }
-        w.new_indent = indentation(w.saved);
+        w.new_indent = indentation(buf, w.saved);
         if w.new_indent == 0 && flags & 0x10 == 0 {
             w.new_indent = second;
         }
@@ -310,7 +302,7 @@ fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                         (*cursor()).line -= 1;
                         text = memline::reovim_ml_get((*cursor()).line);
                     }
-                    w.new_indent = current_indent();
+                    w.new_indent = current_indent(buf);
                 }
                 length = if flags & 2 != 0 {
                     leader::reovim_change_leader_length(text, ptr::null_mut(), false, true)
@@ -318,24 +310,25 @@ fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                     0
                 };
                 if length > 0 {
-                    let mut idx = skip_white_offset(CStr::from_ptr(text.cast()).to_bytes());
-                    let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+                    let mut text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+                    let mut idx = skip_white_offset(text_bytes);
                     if text_bytes.get(idx) == Some(&b'/') && text_bytes.get(idx + 1) == Some(&b'*')
                     {
                         idx += 1;
                     }
                     if text_bytes.get(idx) == Some(&b'*') {
                         idx += 1;
-                        while *text.add(idx) != 0 {
-                            if *text.add(idx) == b'/' && *text.add(idx - 1) == b'*' {
+                        while idx < text_bytes.len() {
+                            if text_bytes[idx] == b'/' && text_bytes[idx - 1] == b'*' {
                                 (*cursor()).col = idx as i32;
                                 let matched = retired::native_edit_findmatch(0);
                                 if !matched.is_null() {
                                     (*cursor()).line = (*matched).line;
-                                    w.new_indent = current_indent();
+                                    w.new_indent = current_indent(buf);
                                     break;
                                 }
                                 text = memline::reovim_ml_get((*cursor()).line);
+                                text_bytes = CStr::from_ptr(text.cast()).to_bytes();
                                 idx = (*cursor()).col as usize;
                             }
                             idx += 1;
@@ -349,7 +342,7 @@ fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
                         let matched = retired::native_edit_findmatch(i32::from(b'('));
                         if !matched.is_null() {
                             (*cursor()).line = (*matched).line;
-                            w.new_indent = current_indent();
+                            w.new_indent = current_indent(buf);
                             text = memline::reovim_ml_get((*cursor()).line);
                         }
                     }
@@ -363,16 +356,13 @@ fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
             } else {
                 if length == 0 && *text == b'#' {
                     let mut backslash = false;
-                    while (*text == b'#' || backslash)
-                        && (*cursor()).line
-                            < (*lines(BufferRef::from_raw_unchecked(current()).as_live())).count
-                    {
+                    while (*text == b'#' || backslash) && (*cursor()).line < buf.line_count() {
                         let line_bytes = CStr::from_ptr(text.cast()).to_bytes();
                         backslash = line_bytes.ends_with(b"\\");
                         (*cursor()).line += 1;
                         text = memline::reovim_ml_get((*cursor()).line);
                     }
-                    w.new_indent = if backslash { 0 } else { current_indent() };
+                    w.new_indent = if backslash { 0 } else { current_indent(buf) };
                 }
                 let line_bytes = CStr::from_ptr(text.cast()).to_bytes();
                 if line_bytes.get(skip_white_offset(line_bytes)) == Some(&b'}') {
@@ -393,6 +383,7 @@ fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
 #[allow(clippy::too_many_arguments)] // Mirrors the open-line option/state boundary.
 fn comment(
     w: &mut Work,
+    buf: LiveBuffer<'_>,
     dir: i32,
     flags: i32,
     second: i32,
@@ -400,7 +391,7 @@ fn comment(
     do_cindent: bool,
     did_comment: Option<&mut bool>,
 ) {
-    // SAFETY: Caller guarantees `w.saved`, current buffer, and comments option remain live.
+    // SAFETY: Caller guarantees `w.saved`, `buf`, and comments option remain live.
     unsafe {
         let forward = dir == retired::FORWARD;
         reovim_base::editor_globals::set_end_comment_pending(0);
@@ -413,7 +404,7 @@ fn comment(
         };
         if flags & 2 != 0
             && w.lead_len == 0
-            && option(buf::CINDENT) != 0
+            && buf.read(buf::CINDENT) != 0
             && do_cindent
             && forward
             && (!retired::has_format_option(retired::FO_NO_OPEN_COMS) || flags & 0x20 != 0)
@@ -437,7 +428,7 @@ fn comment(
         if w.lead_len <= 0 {
             return;
         }
-        let comments_ptr = BufferRef::from_raw_unchecked(current()).read(buf::COMMENTS);
+        let comments_ptr = buf.read(buf::COMMENTS);
         let comments_bytes = CStr::from_ptr(comments_ptr.cast()).to_bytes();
         let lead_flags_off = lead_flags.offset_from(comments_ptr).max(0) as usize;
         let saved_bytes = CStr::from_ptr(w.saved.cast()).to_bytes();
@@ -463,11 +454,11 @@ fn comment(
                 + second.max(0)
                 + 1;
             assert!(bytes >= 0);
+            let lead_len = w.lead_len as usize;
             w.allocated = vec![0u8; bytes as usize];
-            w.leader = w.allocated.as_mut_ptr();
-            ptr::copy_nonoverlapping(w.saved, w.leader, w.lead_len as usize);
-            *w.leader.add(w.lead_len as usize) = 0;
-            for b in core::slice::from_raw_parts_mut(w.leader, start.max(0) as usize) {
+            w.allocated[..lead_len].copy_from_slice(&saved_bytes[..lead_len]);
+            w.allocated[lead_len] = 0;
+            for b in &mut w.allocated[..start.max(0).min(w.lead_len) as usize] {
                 if !white(*b) {
                     *b = b' ';
                 }
@@ -476,128 +467,117 @@ fn comment(
                 let (alignment, offset) =
                     parse_leader_alignment_and_offset(&comments_bytes[lead_flags_off..]);
                 if alignment == b'r' {
-                    let mut p = w.leader.add(w.lead_len as usize - 1);
-                    while p > w.leader && white(*p) {
-                        p = p.sub(1);
+                    let mut idx = w.lead_len as usize - 1;
+                    while idx > 0 && white(w.allocated[idx]) {
+                        idx -= 1;
                     }
-                    p = p.add(1);
+                    let end = idx + 1;
                     let width = if replacement_len > 0 {
                         retired::vim_strnsize(rep_bytes.as_ptr().cast_mut(), replacement_len)
                     } else {
                         0
                     };
                     let mut old = 0;
-                    let end = p;
-                    while old < width && p > w.leader {
-                        p = retired::mb_prevptr(w.leader, p);
-                        old += retired::ptr2cells(p);
+                    let mut pos = end;
+                    while old < width && pos > 0 {
+                        let base = w.allocated.as_mut_ptr();
+                        let prev = retired::mb_prevptr(base, base.add(pos));
+                        pos = prev.offset_from(base) as usize;
+                        old += retired::ptr2cells(w.allocated[pos..].as_ptr());
                     }
-                    let delta = replacement_len - end.offset_from(p) as i32;
+                    let delta = replacement_len - (end - pos) as i32;
                     if delta != 0 {
-                        ptr::copy(
-                            end,
-                            end.offset(delta as isize),
-                            w.leader.add(w.lead_len as usize).offset_from(end) as usize,
-                        );
+                        let cur_len = w.lead_len as usize;
+                        let dst = (end as isize + delta as isize) as usize;
+                        w.allocated.copy_within(end..cur_len, dst);
                     }
                     w.lead_len += delta;
                     if replacement_len > 0 {
-                        ptr::copy(rep_bytes.as_ptr(), p, replacement_len as usize);
+                        w.allocated[pos..pos + replacement_len as usize].copy_from_slice(rep_bytes);
                     }
-                    if p.add(replacement_len as usize) > w.leader.add(w.lead_len as usize) {
-                        *p.add(replacement_len as usize) = 0;
+                    if pos + replacement_len as usize > w.lead_len as usize {
+                        w.allocated[pos + replacement_len as usize] = 0;
                     }
-                    // Avoid manufacturing a pointer before the allocation for the final decrement.
-                    while p > w.leader {
-                        p = p.sub(1);
-                        let mut length = retired::utf_head_off(w.leader, p);
+                    while pos > 0 {
+                        pos -= 1;
+                        let base = w.allocated.as_mut_ptr();
+                        let mut length = retired::utf_head_off(base, base.add(pos));
                         if length > 1 {
-                            p = p.sub(length as usize);
-                            if retired::ptr2cells(p) > 1 {
-                                *p.add(1) = b' ';
+                            pos -= length as usize;
+                            if retired::ptr2cells(w.allocated[pos..].as_ptr()) > 1 {
+                                w.allocated[pos + 1] = b' ';
                                 length -= 1;
                             }
-                            ptr::copy(
-                                p.add(length as usize + 1),
-                                p.add(1),
-                                w.leader
-                                    .add(w.lead_len as usize)
-                                    .offset_from(p.add(length as usize + 1))
-                                    as usize,
-                            );
+                            let src = pos + length as usize + 1;
+                            let cur_len = w.lead_len as usize;
+                            w.allocated.copy_within(src..cur_len, pos + 1);
                             w.lead_len -= length;
-                            *p = b' ';
-                        } else if !white(*p) {
-                            *p = b' ';
+                            w.allocated[pos] = b' ';
+                        } else if !white(w.allocated[pos]) {
+                            w.allocated[pos] = b' ';
                         }
                     }
                 } else {
-                    let lead_slice = core::slice::from_raw_parts(w.leader, w.lead_len as usize);
-                    let mut p = w.leader.add(skip_white_offset(lead_slice));
+                    let mut pos = skip_white_offset(&w.allocated[..w.lead_len as usize]);
                     let width = if replacement_len > 0 {
                         retired::vim_strnsize(rep_bytes.as_ptr().cast_mut(), replacement_len)
                     } else {
                         0
                     };
                     let mut bytes = 0;
-                    while bytes < w.lead_len && *p.add(bytes as usize) != 0 {
-                        let length = retired::utfc_ptr2len(p.add(bytes as usize));
-                        if retired::vim_strnsize(p, bytes + length) > width {
+                    while bytes < w.lead_len && w.allocated[pos + bytes as usize] != 0 {
+                        let length =
+                            retired::utfc_ptr2len(w.allocated[pos + bytes as usize..].as_ptr());
+                        if retired::vim_strnsize(w.allocated[pos..].as_ptr(), bytes + length)
+                            > width
+                        {
                             break;
                         }
                         bytes += length;
                     }
                     if bytes != replacement_len {
-                        ptr::copy(
-                            p.add(bytes as usize),
-                            p.add(replacement_len as usize),
-                            (w.lead_len - bytes - p.offset_from(w.leader) as i32) as usize,
-                        );
+                        let cur_len = w.lead_len as usize;
+                        let src = pos + bytes as usize;
+                        w.allocated
+                            .copy_within(src..cur_len, pos + replacement_len as usize);
                         w.lead_len += replacement_len - bytes;
                     }
                     if replacement_len > 0 {
-                        ptr::copy(rep_bytes.as_ptr(), p, replacement_len as usize);
+                        w.allocated[pos..pos + replacement_len as usize].copy_from_slice(rep_bytes);
                     }
-                    p = p.add(replacement_len as usize);
-                    while p < w.leader.add(w.lead_len as usize) {
-                        if !white(*p) {
-                            if p.add(1) < w.leader.add(w.lead_len as usize) && *p.add(1) == b'\t' {
+                    pos += replacement_len as usize;
+                    while pos < w.lead_len as usize {
+                        if !white(w.allocated[pos]) {
+                            if pos + 1 < w.lead_len as usize && w.allocated[pos + 1] == b'\t' {
+                                let old_len = w.lead_len as usize;
                                 w.lead_len -= 1;
-                                ptr::copy(
-                                    p.add(1),
-                                    p,
-                                    w.leader.add(w.lead_len as usize).offset_from(p) as usize,
-                                );
+                                w.allocated.copy_within(pos + 1..=old_len, pos);
                             } else {
-                                let mut length = retired::utfc_ptr2len(p);
+                                let mut length = retired::utfc_ptr2len(w.allocated[pos..].as_ptr());
                                 if length > 1 {
-                                    if retired::ptr2cells(p) > 1 {
+                                    if retired::ptr2cells(w.allocated[pos..].as_ptr()) > 1 {
                                         length -= 1;
-                                        *p = b' ';
-                                        p = p.add(1);
+                                        w.allocated[pos] = b' ';
+                                        pos += 1;
                                     }
-                                    ptr::copy(
-                                        p.add(length as usize),
-                                        p.add(1),
-                                        w.leader.add(w.lead_len as usize).offset_from(p) as usize,
-                                    );
+                                    let old_len = w.lead_len as usize;
+                                    let src = pos + length as usize;
+                                    w.allocated.copy_within(src..=old_len, pos + 1);
                                     w.lead_len -= length - 1;
                                 }
-                                *p = b' ';
+                                w.allocated[pos] = b' ';
                             }
                         }
-                        p = p.add(1);
+                        pos += 1;
                     }
-                    *p = 0;
+                    w.allocated[pos] = 0;
                 }
-                if option(buf::AUTOINDENT) != 0 || do_si {
-                    w.new_indent = indentation(w.leader);
+                if buf.read(buf::AUTOINDENT) != 0 || do_si {
+                    w.new_indent = indentation(buf, w.allocated.as_ptr().cast_mut());
                 }
-                let leader_slice =
-                    core::slice::from_raw_parts(w.leader, w.lead_len.max(0) as usize);
                 let (trimmed_len, adjusted_indent, next_extra_space) =
                     adjust_leader_indent_and_trim(
-                        leader_slice,
+                        &w.allocated[..w.lead_len.max(0) as usize],
                         w.lead_len.max(0) as usize,
                         w.new_indent,
                         offset,
@@ -606,33 +586,36 @@ fn comment(
                 w.lead_len = trimmed_len as i32;
                 w.new_indent = adjusted_indent;
                 extra_space = next_extra_space;
-                *w.leader.add(w.lead_len as usize) = 0;
+                w.allocated[w.lead_len as usize] = 0;
             }
             if extra_space {
-                *w.leader.add(w.lead_len as usize) = b' ';
+                let n = w.lead_len as usize;
+                w.allocated[n] = b' ';
                 w.lead_len += 1;
-                *w.leader.add(w.lead_len as usize) = 0;
+                w.allocated[n + 1] = 0;
             }
             w.new_column = w.lead_len;
+            let mut leader_off = 0usize;
             if w.new_indent != 0 || reovim_base::editor_globals::did_si() {
-                let lead_slice = core::slice::from_raw_parts(w.leader, w.lead_len.max(0) as usize);
-                let skip = skip_white_offset(lead_slice);
+                let skip = skip_white_offset(&w.allocated[..w.lead_len.max(0) as usize]);
                 w.lead_len -= skip as i32;
                 w.new_column -= skip as i32;
-                w.leader = w.leader.add(skip);
+                leader_off = skip;
             }
+            w.leader_off = leader_off;
+            w.leader = w.allocated.as_mut_ptr().add(leader_off);
             reovim_base::editor_globals::set_did_si(false);
             reovim_base::editor_globals::set_can_si(false);
         } else if let Some(comment_end_off) = plan.comment_end_off
             && saved_bytes.get(comment_end_off..comment_end_off + 2) == Some(b"*/")
-            && (option(buf::AUTOINDENT) != 0 || do_si)
+            && (buf.read(buf::AUTOINDENT) != 0 || do_si)
         {
             let old = *cursor();
             (*cursor()).col = comment_end_off as i32;
             let matched = retired::native_edit_findmatch(0);
             if !matched.is_null() {
                 (*cursor()).line = (*matched).line;
-                w.new_indent = current_indent();
+                w.new_indent = current_indent(buf);
             }
             *cursor() = old;
         }
@@ -661,8 +644,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
 ) -> bool {
     // SAFETY: Main-thread cursor, buffer, options, and replace stack remain live across open-line callbacks.
     unsafe {
+        let curbuf = BufferRef::from_raw_unchecked(current()).as_live();
         let do_si = retired::may_do_si();
-        let saved_pi = option(buf::PRESERVEINDENT);
+        let saved_pi = curbuf.read(buf::PRESERVEINDENT);
         let lnum = (*cursor()).line;
         let mincol = (*cursor()).col + 1;
         let mut w = Work {
@@ -672,6 +656,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             saved_char: 0,
             next: ptr::null_mut(),
             leader: ptr::null_mut(),
+            leader_off: 0,
             allocated: Vec::new(),
             lead_len: 0,
             new_column: 0,
@@ -711,15 +696,15 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
         reovim_base::editor_globals::set_did_si(false);
         reovim_base::editor_globals::set_ai_col(0);
         w.truncate = dir == retired::FORWARD && reovim_base::editor_globals::did_ai();
-        smart(&mut w, dir, flags, second, do_si);
+        smart(&mut w, curbuf, dir, flags, second, do_si);
         let do_cindent = *glob::PASTE.ptr() == 0
-            && (option(buf::CINDENT) != 0
-                || *BufferRef::from_raw_unchecked(current()).read(buf::INDENTEXPR) != 0)
+            && (curbuf.read(buf::CINDENT) != 0 || *curbuf.read(buf::INDENTEXPR) != 0)
             && retired::open_cinkeys(dir, retired::linewhite((*cursor()).line))
             && flags & 64 == 0;
         let did_comment_ref = (!did_comment.is_null()).then(|| &mut *did_comment);
         comment(
             &mut w,
+            curbuf,
             dir,
             flags,
             second,
@@ -734,7 +719,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if is_normal_replace(*glob::STATE.ptr()) {
                 retired::replace_push_nul();
             }
-            if option(buf::AUTOINDENT) != 0 || flags & 1 != 0 {
+            if curbuf.read(buf::AUTOINDENT) != 0 || flags & 1 != 0 {
                 while white(*w.extra)
                     && !retired::utf_iscomposing_first(crate::utf8::reovim_utf_ptr2char(
                         w.extra.add(1),
@@ -752,17 +737,24 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             w.extra = c"".as_ptr().cast_mut().cast();
         }
         if w.lead_len > 0 {
-            let mut len = string_len(w.leader);
+            let leader_slice = &w.allocated[w.leader_off..];
+            let mut len = leader_slice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(leader_slice.len());
             if flags & 16 != 0 && second > 0 {
                 let padding = second - (w.new_indent + len as i32);
                 for _ in 0..padding {
-                    *w.leader.add(len) = b' ';
+                    w.allocated[w.leader_off + len] = b' ';
                     len += 1;
                     less_cols -= 1;
                     w.new_column += 1;
                 }
             }
-            ptr::copy_nonoverlapping(w.extra, w.leader.add(len), string_len(w.extra) + 1);
+            let extra_bytes = CStr::from_ptr(w.extra.cast()).to_bytes_with_nul();
+            let dst = w.leader_off + len;
+            w.allocated[dst..dst + extra_bytes.len()].copy_from_slice(extra_bytes);
+            w.leader = w.allocated.as_mut_ptr().add(w.leader_off);
             w.extra = w.leader;
             reovim_base::editor_globals::set_did_ai(true);
             less_cols -= w.lead_len;
@@ -972,13 +964,13 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             if *glob::PASTE.ptr() == 0 {
                 if w.leader.is_null()
                     && !retired::use_indentexpr_for_lisp()
-                    && option(buf::LISP) != 0
-                    && option(buf::AUTOINDENT) != 0
+                    && curbuf.read(buf::LISP) != 0
+                    && curbuf.read(buf::AUTOINDENT) != 0
                 {
                     retired::open_lisp_indent();
                     reovim_base::editor_globals::set_ai_col(retired::getwhitecols_curline() as i32);
                 } else if do_cindent
-                    || (option(buf::AUTOINDENT) != 0 && retired::use_indentexpr_for_lisp())
+                    || (curbuf.read(buf::AUTOINDENT) != 0 && retired::use_indentexpr_for_lisp())
                 {
                     retired::do_c_expr_indent();
                     reovim_base::editor_globals::set_ai_col(retired::getwhitecols_curline() as i32);

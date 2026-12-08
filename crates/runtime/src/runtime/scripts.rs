@@ -1,5 +1,5 @@
 //! The editor owns script IDs for its lifetime. Names belong to their script items.
-use super::script_items;
+use super::{IOBUFF, retired, script_items};
 use crate::{
     allocation::{xcalloc, xfree},
     garray::{ga_clear, ga_grow},
@@ -10,18 +10,6 @@ use core::{
     ffi::c_void,
     sync::atomic::{AtomicI32, Ordering},
 };
-
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) size: usize,
-    pub(super) lua: usize,
-    pub(super) profiling: usize,
-    pub(super) variables: usize,
-    pub(super) profile_lines: usize,
-    pub(super) io: *mut u8,
-    pub(super) io_size: usize,
-    pub(super) message: fn(i32) -> *mut u8,
-}
 
 use crate::ffi::libc_ext::snprintf;
 #[cfg(windows)]
@@ -39,7 +27,7 @@ pub(super) fn script(id: i32) -> *mut c_void {
 
 pub(super) fn name(id: i32) -> *mut u8 {
     // SAFETY: `script(id)` points to a live script item with a valid `script_name` field.
-    unsafe { load(script(id), super::retired::stack_fields().script_name) }
+    unsafe { load(script(id), retired::stack_fields().script_name) }
 }
 
 pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut c_void {
@@ -51,9 +39,8 @@ pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *m
             sid_out.write(id);
         }
         ga_grow(script_items.get(), id - (*script_items.get()).len);
-        let layout = super::retired::script_layout();
         while (*script_items.get()).len < id {
-            let item = xcalloc(1, layout.size);
+            let item = xcalloc(1, retired::SCRIPTITEM_SIZE);
             (*script_items.get())
                 .data
                 .cast::<*mut c_void>()
@@ -63,10 +50,10 @@ pub(crate) fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *m
             reovim_expr::value::expression::evaluator::vars::reovim_vars_new_script(
                 (*script_items.get()).len,
             );
-            field::<bool>(item, layout.profiling).write(false);
+            field::<bool>(item, retired::SCRIPTITEM_SN_PROF_ON_OFF).write(false);
         }
         let item = script(id);
-        field::<*mut u8>(item, super::retired::stack_fields().script_name).write(filename);
+        field::<*mut u8>(item, retired::stack_fields().script_name).write(filename);
         item
     }
 }
@@ -76,7 +63,7 @@ pub(crate) fn reovim_script_is_lua(id: i32) -> bool {
     unsafe {
         id == -8
             || ((1..=(*script_items.get()).len).contains(&id)
-                && load(script(id), super::retired::script_layout().lua))
+                && load(script(id), retired::SCRIPTITEM_SN_LUA_OFF))
     }
 }
 
@@ -95,6 +82,7 @@ pub(crate) fn reovim_find_script_by_name(filename: *const u8) -> i32 {
 
 #[cfg(windows)]
 unsafe extern "C" fn reovim_scriptnames_slash_adjust() {
+    // SAFETY: Main-thread traversal of `script_items` adjusting path slashes on Windows.
     unsafe {
         for id in 1..=(*script_items.get()).len {
             let path = name(id);
@@ -111,23 +99,27 @@ pub(crate) fn reovim_get_scriptname(context: ScriptContext, should_free: *mut bo
         if !should_free.is_null() {
             should_free.write(false);
         }
-        let layout = super::retired::script_layout();
         match context.id {
-            -10 | -8 | -7 | -5..=-1 => (layout.message)(-context.id),
+            -10 | -8 | -7 | -5..=-1 => retired::script_message(-context.id),
             -9 => {
                 snprintf(
-                    layout.io,
-                    layout.io_size,
-                    (layout.message)(9),
+                    IOBUFF,
+                    retired::IOBUFF_SIZE,
+                    retired::script_message(9),
                     context.channel,
                 );
-                layout.io
+                IOBUFF
             }
             id => {
                 let path = name(id);
                 if path.is_null() {
-                    snprintf(layout.io, layout.io_size, (layout.message)(0), id);
-                    layout.io
+                    snprintf(
+                        IOBUFF,
+                        retired::IOBUFF_SIZE,
+                        retired::script_message(0),
+                        id,
+                    );
+                    IOBUFF
                 } else if should_free.is_null() {
                     path
                 } else {
@@ -143,12 +135,11 @@ pub fn reovim_free_scriptnames() {
     // SAFETY: Main-thread shutdown freeing `script_items` and all owned script metadata.
     unsafe {
         crate::upcalls_features::reovim_upcall_feat_prof_reset();
-        let layout = super::retired::script_layout();
         for id in 1..=(*script_items.get()).len {
             let item = script(id);
-            xfree(load(item, layout.variables));
+            xfree(load(item, retired::SCRIPTITEM_SN_VARS_OFF));
             xfree(name(id).cast());
-            ga_clear(field(item, layout.profile_lines));
+            ga_clear(field(item, retired::SCRIPTITEM_SN_PRL_GA_OFF));
             xfree(item);
         }
         ga_clear(script_items.get());

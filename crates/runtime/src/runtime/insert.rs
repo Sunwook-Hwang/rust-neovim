@@ -6,12 +6,10 @@ use super::{
 use crate::{
     allocation::xfree,
     filesystem::reovim_os_isdir,
-    options::{
-        OptionData, OptionString, OptionValue, reovim_copy_option_part,
-        reovim_set_option_value_give_err,
-    },
+    options::{OptionData, OptionString, OptionValue, reovim_set_option_value_give_err},
 };
 use core::ffi::CStr;
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 fn roots(fname: &CStr) -> *mut u8 {
     let mut buf = fname.to_bytes_with_nul().to_vec();
     // SAFETY: `buf` is an owned, mutable NUL-terminated copy of `fname`.
@@ -43,23 +41,24 @@ fn after_component(buf: &[u8]) -> bool {
         }
 }
 fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
-    // SAFETY: Walks global `p_rtp` on the main editor thread using `reovim_copy_option_part`.
+    // SAFETY: Walks global `p_rtp` on the main editor thread using Safe Rust option-part splitting.
     unsafe {
         let mut scratch = vec![0; path_limit()];
-        let start = *crate::startup::globals_retired::p_rtp
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let mut cursor = start;
+        let rtp = CStr::from_ptr(
+            (*crate::startup::globals_retired::p_rtp
+                .get()
+                .cast_const()
+                .cast::<*const u8>())
+            .cast(),
+        )
+        .to_bytes();
+        let mut offset = 0usize;
         let mut insertion = None;
-        while *cursor != 0 {
-            let current = cursor.offset_from(start) as usize;
-            let n = reovim_copy_option_part(
-                &mut cursor,
-                scratch.as_mut_ptr(),
-                scratch.len(),
-                c",".as_ptr().cast_mut().cast(),
-            );
+        while offset < rtp.len() {
+            let current = offset;
+            let (n, consumed) = copy_option_part_bytes(&rtp[offset..], b",", &mut scratch);
+            let skip = skip_to_option_part_offset(&rtp[offset + consumed..]);
+            offset += consumed + skip;
             if after_component(&scratch[..n]) {
                 return Some((insertion.unwrap_or(current), Some(current)));
             }
@@ -72,15 +71,12 @@ fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
                 if crate::paths::native::fnamencmp(full, root.as_ptr().cast(), root.count_bytes())
                     == 0
                 {
-                    insertion = Some(cursor.offset_from(start) as usize);
+                    insertion = Some(offset);
                 }
                 xfree(full.cast());
             }
         }
-        Some((
-            insertion.unwrap_or(cursor.offset_from(start) as usize),
-            None,
-        ))
+        Some((insertion.unwrap_or(offset), None))
     }
 }
 /// Splices `file` (and optional `afterdir`) into `old` `'runtimepath'` bytes at `keep` / `after_insert`.

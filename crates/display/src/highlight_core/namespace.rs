@@ -78,6 +78,19 @@ fn select_win_bg_attr(
         active_inactive
     }
 }
+fn resolve_dynamic_fallback(dict: &dictionary::KeyHighlight, link: i32) -> (bool, bool) {
+    let mut fallback = if dict.present & super::retired::MASKS[31] != 0 {
+        dict.fallback
+    } else {
+        true
+    };
+    let temporary = dict.fallback;
+    if link >= 0 {
+        fallback = true;
+    }
+    (fallback, temporary)
+}
+
 /// # Safety
 /// Namespace/group/dictionary and provider storage obey Native definition lifetimes.
 pub unsafe extern "C" fn ns_hl_def(
@@ -87,6 +100,7 @@ pub unsafe extern "C" fn ns_hl_def(
     link: i32,
     dict: *mut dictionary::KeyHighlight,
 ) {
+    // SAFETY: Caller passes valid `dict` (when `ns == 0`); namespace/provider storage is live.
     unsafe {
         if ns == 0 {
             debug_assert!(!dict.is_null());
@@ -100,7 +114,7 @@ pub unsafe extern "C" fn ns_hl_def(
         let attr = if link > 0 {
             -1
         } else {
-            hl_get_syn_attr(ns, id, attrs)
+            super::hl_get_syn_attr_safe(ns, id, attrs)
         };
         // Attribute/UI callbacks can relocate the provider array.
         let p = provider(ns);
@@ -118,6 +132,7 @@ pub unsafe extern "C" fn ns_hl_def(
 /// # Safety
 /// Namespace pointer is writable; callbacks may relocate providers and group tables.
 pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool) -> i32 {
+    // SAFETY: Caller passes a valid writable `ns` pointer; provider and group tables are live.
     unsafe {
         if *ns == 0 {
             return -1;
@@ -137,7 +152,7 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
             && super::namespace_recursive_load() == 0
         {
             let mut arguments = [
-                integer(namespace as i64),
+                integer(i64::from(namespace)),
                 string(crate::highlight_group::boundary::reovim_group_syn_id2name(
                     id,
                 )),
@@ -161,7 +176,6 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
             let mut temporary = false;
             let mut attrs = empty_attrs();
             if ret.kind == 6 {
-                fallback = false;
                 let mut dict = dictionary::empty_key_highlight();
                 if crate::highlight::core::retired::reovim_hl_convert_definition(
                     ptr::addr_of_mut!(dict).cast(),
@@ -175,21 +189,13 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
                         ptr::null(),
                         &mut error,
                     );
-                    fallback = if dict.present & super::retired::MASKS[31] != 0 {
-                        dict.fallback
-                    } else {
-                        true
-                    };
-                    temporary = dict.fallback;
-                    if item.link >= 0 {
-                        fallback = true;
-                    }
+                    (fallback, temporary) = resolve_dynamic_fallback(&dict, item.link);
                 }
             }
             item.attr = if fallback {
                 -1
             } else {
-                hl_get_syn_attr(namespace, id, attrs)
+                super::hl_get_syn_attr_safe(namespace, id, attrs)
             };
             // Definition/UI callbacks may have grown the provider array: reacquire before reading version.
             let p = provider(namespace);
@@ -235,6 +241,7 @@ pub unsafe extern "C" fn hl_check_ns() -> bool {
 /// # Safety
 /// Window is optional; namespace field is readable for a live window.
 pub unsafe extern "C" fn win_check_ns_hl(window: *mut c_void) -> bool {
+    // SAFETY: Caller passes null or a live window pointer with initialized `w_ns_hl`.
     unsafe {
         reovim_base::editor_globals::set_ns_hl_win(if window.is_null() {
             -1
@@ -252,6 +259,7 @@ pub unsafe extern "C" fn hl_ns_get_attrs(
     optional: *mut bool,
     attrs: *mut HlAttrs,
 ) -> bool {
+    // SAFETY: Caller passes null or writable `optional` and a valid writable `attrs` pointer.
     unsafe {
         let mut opt = optional.is_null() || *optional;
         let result =
@@ -262,13 +270,14 @@ pub unsafe extern "C" fn hl_ns_get_attrs(
         if result <= 0 {
             return false;
         }
-        *attrs = syn_attr2entry(result);
+        *attrs = super::syn_attr2entry_safe(result);
         true
     }
 }
 /// # Safety
 /// Namespace/provider tables remain live through group and UI callbacks.
 pub unsafe extern "C" fn update_ns_hl(ns: i32) {
+    // SAFETY: Main-thread provider, `hlf_names`, and namespace attribute tables have `HLF_COUNT` slots.
     unsafe {
         if ns <= 0 {
             return;
@@ -277,29 +286,36 @@ pub unsafe extern "C" fn update_ns_hl(ns: i32) {
         if (*p).hl_cached {
             return;
         }
-        let attrs = super::ns_get_or_alloc_attrs_ptr(ns, super::retired::HLF_COUNT as usize);
-        for index in 1..super::retired::HLF_COUNT {
-            let name = *super::names().add(index as usize);
+        let hlf_count = super::retired::HLF_COUNT as usize;
+        let names = core::slice::from_raw_parts(super::names(), hlf_count);
+        let attrs = core::slice::from_raw_parts_mut(
+            super::ns_get_or_alloc_attrs_ptr(ns, hlf_count),
+            hlf_count,
+        );
+        for (index, &name) in names.iter().enumerate().skip(1) {
             let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
                 name,
-                garray::string_len(name),
+                core::ffi::CStr::from_ptr(name.cast()).count_bytes(),
             );
-            let optional = index == super::constants()[0] || index == super::constants()[1];
-            *attrs.add(index as usize) = hl_get_ui_attr(ns, index, id, optional);
+            let idx_i32 = index as i32;
+            let optional = idx_i32 == super::constants()[0] || idx_i32 == super::constants()[1];
+            attrs[index] = hl_get_ui_attr(ns, idx_i32, id, optional);
         }
         let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
             c"Normal".as_ptr().cast(),
             6,
         );
-        *attrs = hl_get_ui_attr(ns, -1, id, true);
+        attrs[0] = hl_get_ui_attr(ns, -1, id, true);
         (*provider(ns)).hl_cached = true;
     }
 }
 /// # Safety
 /// Window remains owned across highlight callbacks; offsets match Native window/config fields.
 pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
+    // SAFETY: Caller passes a live window pointer; `WINDOW_OFFSETS` match `win_T` and attribute slices have `HLF_COUNT` entries.
     unsafe {
         let o = super::window_offsets();
+        let hlf_count = super::retired::HLF_COUNT as usize;
         let ns = *field::<i32>(window, o[0]);
         update_ns_hl(ns);
         if ns != *field::<i32>(window, o[1]) || (*field::<*mut i32>(window, o[2])).is_null() {
@@ -311,7 +327,8 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
                 attrs
             };
         }
-        let attrs = *field::<*mut i32>(window, o[2]);
+        let attrs_ptr = *field::<*mut i32>(window, o[2]);
+        let attrs_slice = core::slice::from_raw_parts(attrs_ptr, hlf_count);
         if !*field::<bool>(window, o[3]) && !invalid {
             return;
         }
@@ -319,51 +336,58 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
         let floating = *field::<bool>(window, o[4]);
         let internal_float = floating && !*field::<bool>(window, o[5]);
         let float_idx = super::constants()[1] as usize;
-        let float_attr = *attrs.add(float_idx);
+        let active_slice = core::slice::from_raw_parts(*super::active_attributes(), hlf_count);
+        let base_slice = core::slice::from_raw_parts(super::attributes(), hlf_count);
         let normal = resolve_window_normal_attr(
             internal_float,
-            float_attr,
+            attrs_slice[float_idx],
             ns,
-            *attrs,
-            *(*super::active_attributes()).add(float_idx),
-            *super::attributes().add(float_idx),
+            attrs_slice[0],
+            active_slice[float_idx],
+            base_slice[float_idx],
         );
         *field::<i32>(window, o[6]) = normal;
         if floating {
-            let blended = hl_apply_winblend(
+            let blended = super::hl_apply_winblend_safe(
                 *field::<i64>(window, o[7]) as i32,
                 *field::<i32>(window, o[6]),
             );
             *field::<i32>(window, o[6]) = blended;
         }
         *field::<bool>(window, o[11]) = false;
-        if *field::<bool>(window, o[4]) && *field::<bool>(window, o[8]) {
-            for i in 0..8 {
-                let mut attr = *attrs.add(super::constants()[4] as usize);
-                let id = *field::<i32>(window, o[9]).add(i);
-                if id != 0 {
-                    attr = hl_get_ui_attr(ns, super::constants()[4], id, false);
-                }
-                attr = hl_apply_winblend(*field::<i64>(window, o[7]) as i32, attr);
-                if syn_attr2entry(attr).hl_blend > 0 {
+        if floating && *field::<bool>(window, o[8]) {
+            let border_hl_ids = *field::<[i32; 8]>(window, o[9]);
+            let winblend = *field::<i64>(window, o[7]) as i32;
+            let border_idx = super::constants()[4];
+            let default_border = attrs_slice[border_idx as usize];
+            let mut computed = [0i32; 8];
+            for (dst, &id) in computed.iter_mut().zip(&border_hl_ids) {
+                let base_attr = if id != 0 {
+                    hl_get_ui_attr(ns, border_idx, id, false)
+                } else {
+                    default_border
+                };
+                let blended = super::hl_apply_winblend_safe(winblend, base_attr);
+                if super::syn_attr2entry_safe(blended).hl_blend > 0 {
                     *field::<bool>(window, o[11]) = true;
                 }
-                *field::<i32>(window, o[10]).add(i) = attr;
+                *dst = blended;
             }
+            *field::<[i32; 8]>(window, o[10]) = computed;
         }
         crate::options::lifecycle::reovim_check_blending(window);
-        let inactive = *attrs.add(super::constants()[0] as usize);
+        let inactive_idx = super::constants()[0] as usize;
+        let inactive = attrs_slice[inactive_idx];
         let normal_nc = if inactive == 0 {
-            hl_combine_attr(
-                *(*super::active_attributes()).add(super::constants()[0] as usize),
-                *field::<i32>(window, o[6]),
-            )
+            let active_inactive =
+                core::slice::from_raw_parts(*super::active_attributes(), hlf_count)[inactive_idx];
+            super::hl_combine_attr_safe(active_inactive, *field::<i32>(window, o[6]))
         } else {
             inactive
         };
         *field::<i32>(window, o[12]) = normal_nc;
-        if *field::<bool>(window, o[4]) {
-            let blended = hl_apply_winblend(
+        if floating {
+            let blended = super::hl_apply_winblend_safe(
                 *field::<i64>(window, o[7]) as i32,
                 *field::<i32>(window, o[12]),
             );
@@ -388,8 +412,12 @@ pub unsafe extern "C" fn win_bg_attr(window: *mut c_void) -> i32 {
         } else {
             0
         };
-        let active_normal = **super::active_attributes();
-        let active_inactive = *(*super::active_attributes()).add(super::constants()[0] as usize);
+        let active = core::slice::from_raw_parts(
+            *super::active_attributes(),
+            super::retired::HLF_COUNT as usize,
+        );
+        let active_normal = active[0];
+        let active_inactive = active[super::constants()[0] as usize];
         select_win_bg_attr(ns_fast, is_current, local, active_normal, active_inactive)
     }
 }

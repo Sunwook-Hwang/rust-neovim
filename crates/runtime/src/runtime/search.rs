@@ -1,13 +1,14 @@
 //! Match runtime files in the current path, cached path and package directories.
 use super::{
     cache::reovim_runtime_search_path_get_cached,
+    retired,
     source::{AFTER, ALL, Callback},
 };
-use crate::options::reovim_copy_option_part;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 
 const DIRECTORY: i32 = 0x02;
 const REPORT_ERROR: i32 = 0x04;
@@ -16,23 +17,17 @@ const DIRECTORY_OR_FILE: i32 = 0x200;
 const EW_DIR: i32 = 1;
 const EW_FILE: i32 = 2;
 const EW_NOBREAK: i32 = 0x40000;
-#[repr(C)]
-pub(super) struct Search {
-    pub(super) limit: usize,
-    pub(super) runtime_option: i32,
-    pub(super) message: fn(i32, Option<&CStr>, Option<&CStr>, Option<&CStr>),
-}
 
 pub(super) fn runtime_option() -> i32 {
-    super::retired::search_host().runtime_option
+    retired::K_OPT_RUNTIMEPATH
 }
 
 pub(super) fn path_limit() -> usize {
-    super::retired::search_host().limit
+    retired::MAXPATHL
 }
 
 fn message(kind: i32, a: Option<&CStr>, b: Option<&CStr>, c: Option<&CStr>) {
-    (super::retired::search_host().message)(kind, a, b, c);
+    retired::runtime_path_message(kind, a, b, c);
 }
 
 fn path_is_after_bytes(path: &[u8], is_sep: impl Fn(u8) -> bool) -> bool {
@@ -110,24 +105,26 @@ impl Match<'_> {
             return;
         };
         let base = CStr::from_bytes_until_nul(buf).map_or(0, CStr::count_bytes);
-        let limit = super::retired::search_host().limit - base;
-        let mut name = name_cstr.as_ptr().cast_mut().cast();
+        let tail_cap = path_limit().saturating_sub(base).min(buf.len() - base);
+        let mut rest = name_cstr.to_bytes();
         let wild = wild_flags(self.flags, cached);
-        // SAFETY: `buf` is a NUL-terminated scratch buffer of `search_host().limit` bytes; `self.name` and `self.callback`/`self.cookie` are valid.
+        // SAFETY: `buf` is a NUL-terminated scratch buffer of `path_limit()` bytes; `self.callback`/`self.cookie` are valid.
         unsafe {
-            let buf_ptr = buf.as_mut_ptr();
-            let tail = buf_ptr.add(base);
-            while *name != 0 && self.keep_searching() {
-                reovim_copy_option_part(&mut name, tail, limit, c"\t ".as_ptr().cast_mut().cast());
+            while !rest.is_empty() && self.keep_searching() {
+                let (_, consumed) =
+                    copy_option_part_bytes(rest, b"\t ", &mut buf[base..base + tail_cap]);
+                let skip = skip_to_option_part_offset(&rest[consumed..]);
+                rest = &rest[consumed + skip..];
                 if *crate::startup::globals_retired::p_verbose
                     .get()
                     .cast_const()
                     .cast::<i64>()
                     > 10
+                    && let Ok(msg_pat) = CStr::from_bytes_until_nul(buf)
                 {
-                    message(2, Some(CStr::from_ptr(buf_ptr.cast())), None, None);
+                    message(2, Some(msg_pat), None, None);
                 }
-                let mut pattern = buf_ptr;
+                let mut pattern = buf.as_mut_ptr();
                 self.found |= reovim_gen_expand_wildcards_and_cb(
                     1,
                     &mut pattern,
@@ -171,7 +168,7 @@ pub(crate) fn reovim_do_in_path(
 ) -> i32 {
     // SAFETY: `path`, `prefix`, and optional `name` are valid NUL-terminated C strings on the main thread.
     unsafe {
-        let limit = super::retired::search_host().limit;
+        let limit = path_limit();
         let path_cstr = CStr::from_ptr(path.cast());
         let prefix_cstr = CStr::from_ptr(prefix.cast());
         let name_opt = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
@@ -182,10 +179,8 @@ pub(crate) fn reovim_do_in_path(
             cookie,
             found: false,
         };
-        let mut owner = path_cstr.to_bytes_with_nul().to_vec();
-        let mut cursor = owner.as_mut_ptr();
+        let mut path_rest = path_cstr.to_bytes();
         let mut buf_vec = vec![0u8; limit + 1];
-        let mut buf = buf_vec.as_mut_ptr();
         if *crate::startup::globals_retired::p_verbose
             .get()
             .cast_const()
@@ -195,26 +190,26 @@ pub(crate) fn reovim_do_in_path(
         {
             message(0, Some(name_cstr), Some(prefix_cstr), Some(path_cstr));
         }
-        while *cursor != 0 && query.keep_searching() {
-            let length =
-                reovim_copy_option_part(&mut cursor, buf, limit, c",".as_ptr().cast_mut().cast());
+        while !path_rest.is_empty() && query.keep_searching() {
+            let (length, consumed) = copy_option_part_bytes(path_rest, b",", &mut buf_vec[..limit]);
+            let skip = skip_to_option_part_offset(&path_rest[consumed..]);
+            path_rest = &path_rest[consumed + skip..];
             if flags & (NO_AFTER | AFTER) != 0
                 && !allowed(reovim_path_is_after(&buf_vec[..length]), flags)
             {
                 continue;
             }
             if let Some(name_cstr) = name_opt {
+                let prefix_bytes = prefix_cstr.to_bytes_with_nul();
                 if length + 2 + prefix_cstr.count_bytes() + name_cstr.count_bytes() < limit {
-                    crate::paths::native::add_pathsep(buf);
-                    let cur_len = CStr::from_ptr(buf.cast()).count_bytes();
-                    ptr::copy_nonoverlapping(
-                        prefix,
-                        buf.add(cur_len),
-                        prefix_cstr.count_bytes() + 1,
-                    );
+                    crate::paths::native::add_pathsep(buf_vec.as_mut_ptr());
+                    let cur_len =
+                        CStr::from_bytes_until_nul(&buf_vec).map_or(length, CStr::count_bytes);
+                    buf_vec[cur_len..cur_len + prefix_bytes.len()].copy_from_slice(prefix_bytes);
                     query.patterns(&mut buf_vec, false);
                 }
             } else {
+                let mut buf = buf_vec.as_mut_ptr();
                 callback(1, &mut buf, flags & ALL != 0, cookie);
                 query.found = true;
             }
@@ -261,7 +256,7 @@ pub(super) fn reovim_do_in_cached_path(
             cookie,
             found: false,
         };
-        let limit = super::retired::search_host().limit;
+        let limit = path_limit();
         let mut scratch = vec![0u8; limit];
         if *crate::startup::globals_retired::p_verbose
             .get()
@@ -278,7 +273,8 @@ pub(super) fn reovim_do_in_cached_path(
                 continue;
             }
             if length + name_cstr.count_bytes() + 2 < limit {
-                ptr::copy_nonoverlapping(item.as_c_ptr(), scratch.as_mut_ptr(), length + 1);
+                scratch[..length].copy_from_slice(item.path_bytes());
+                scratch[length] = 0;
                 crate::paths::native::add_pathsep(scratch.as_mut_ptr());
                 query.patterns(&mut scratch, true);
             }

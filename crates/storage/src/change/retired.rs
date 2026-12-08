@@ -1,7 +1,7 @@
 //! L2 upcall bridge and typed host-global keys for `reovim_storage::change`.
 #![allow(non_upper_case_globals, non_snake_case)]
 use crate::upcalls::*;
-use core::{ffi::c_void, marker::PhantomData, mem};
+use core::{ffi::c_void, marker::PhantomData};
 use reovim_base::{
     Position,
     typed_refs::{LiveBuffer, buf},
@@ -23,7 +23,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l2_chg_wait_return as wait_return,
     reovim_upcall_l2_chg_window_redraw_line as window_redraw_line,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
-    reovim_upcall_l2_undo_global_ptr as undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
+ reovim_upcall_l2_undo_msg_end as msg_end,
     reovim_upcall_l2_undo_msg_start as msg_start, reovim_upcall_l2s_buffer_type as buffer_type,
     reovim_upcall_l2s_storage_open_file as storage_open_file,
     reovim_upcall_l2s_storage_set_flags as storage_set_flags,
@@ -93,19 +93,26 @@ impl<T> Clone for GlobalKey<T> {
 
 impl<T> GlobalKey<T> {
     pub(super) const fn new(id: i32) -> Self {
+        Self(100 + id, PhantomData)
+    }
+
+    pub(super) const fn undo(id: i32) -> Self {
         Self(id, PhantomData)
     }
 
     #[inline(always)]
     pub(super) fn ptr(self) -> *mut T {
         // SAFETY: Each `GlobalKey<T>` constant binds a verified host global index to its exact ABI type `T`; only the address is returned.
-        unsafe { reovim_upcall_l2_undo_global_ptr(100 + self.0).cast() }
+        unsafe { reovim_upcall_l2_undo_global_ptr(self.0).cast() }
     }
 }
 
 pub(super) mod glob {
     use super::{GlobalKey, Position, c_void};
 
+    pub(in super::super) const VISUAL_ACTIVE: GlobalKey<bool> = GlobalKey::undo(12);
+    pub(in super::super) const CURWIN: GlobalKey<*mut c_void> = GlobalKey::undo(19);
+    pub(in super::super) const FIRST_WIN: GlobalKey<*mut c_void> = GlobalKey::undo(23);
     pub(in super::super) const DELCOMBINE: GlobalKey<i32> = GlobalKey::new(3);
     pub(in super::super) const STATE: GlobalKey<i32> = GlobalKey::new(5);
     pub(in super::super) const SHOWMATCH: GlobalKey<i32> = GlobalKey::new(6);
@@ -138,16 +145,16 @@ pub(super) unsafe extern "C" fn utf_composinglike(
 }
 
 pub(super) fn metadata(buffer: LiveBuffer<'_>, kind: i32) -> u32 {
-    let tree = buffer.field_ptr(buf::MARKTREE).cast::<u8>();
-    // SAFETY: `LiveBuffer` guarantees `buffer` is a live `buf_T` with an initialized `MarkTree`.
-    unsafe {
-        let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
-        *meta.add(if kind == 0 {
-            K_MT_META_LINES
-        } else {
-            K_MT_META_INLINE
-        })
-    }
+    let tree_ptr = buffer
+        .field_ptr(buf::MARKTREE)
+        .cast::<crate::marktree::Tree>();
+    // SAFETY: `LiveBuffer` guarantees `buffer` is a live `buf_T` with an initialized `marktree::Tree`.
+    let tree = unsafe { &*tree_ptr };
+    tree.meta[if kind == 0 {
+        K_MT_META_LINES
+    } else {
+        K_MT_META_INLINE
+    }]
 }
 
 pub(super) fn open_cinkeys(dir: i32, white: bool) -> bool {

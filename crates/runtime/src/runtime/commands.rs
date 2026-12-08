@@ -1,31 +1,18 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
-use super::{StackEntry, exestack, lines};
+use super::{CMDMOD, IOBUFF, P_ENC, StackEntry, exestack, lines, retired};
 use crate::{
     allocation::{xfree, xstrdup},
     garray::{ga_append_via_ptr, ga_init},
-    options::{field, load},
     storage::memline::reovim_ml_get,
     value::abi_types::Exarg,
-    value::mbyte::{Conversion, reovim_convert_setup_ext, reovim_enc_canonize},
+    value::mbyte::{reovim_convert_setup_ext, reovim_enc_canonize},
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 
-#[repr(C)]
-pub(super) struct Commands {
-    pub(super) full_name: usize,
-    pub(super) buffer_id: usize,
-    pub(super) conversion: usize,
-    pub(super) io: *mut u8,
-    pub(super) io_size: usize,
-    pub(super) encoding: *const *mut u8,
-    pub(super) modifiers: *const c_void,
-    pub(super) options_script: *mut u8,
-    pub(super) open_flags: i32,
-    pub(super) error: fn(i32, Option<&CStr>),
-}
+const OPTIONS_SCRIPT: &CStr = c"$VIMRUNTIME/scripts/optwin.lua";
 
 fn write_truncated_cstr(buf: &mut [u8], parts: &[&[u8]]) {
     if buf.is_empty() {
@@ -112,19 +99,18 @@ pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
 }
 
 fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
-    let h = super::retired::commands_host();
     // SAFETY: `name` is a valid `CStr` and FFI calls run on the main editor thread.
     unsafe {
         if let Some(e) = e {
             if !name.is_empty() && e.addr_count > 0 {
-                (h.error)(0, None);
+                retired::source_command_error(0, None);
                 return;
             }
             if name.is_empty() {
                 if e.forceit != 0 {
-                    (h.error)(1, None);
+                    retired::source_command_error(1, None);
                 } else {
-                    reovim_cmd_source_buffer(e, false);
+                    super::engine::reovim_do_source_ext(None, false, 0, None, Some(e), false, None);
                 }
                 return;
             }
@@ -141,8 +127,8 @@ fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
                 return;
             }
         }
-        if reovim_do_source(name.as_ptr().cast_mut().cast(), false, 0, ptr::null_mut()) == 0 {
-            (h.error)(2, Some(name));
+        if super::engine::reovim_do_source_ext(Some(name), false, 0, None, None, false, None) == 0 {
+            retired::source_command_error(2, Some(name));
         }
     }
 }
@@ -157,15 +143,14 @@ pub(crate) fn reovim_ex_source(e: *mut Exarg) {
 pub(crate) fn reovim_ex_options() {
     // SAFETY: Main-thread `:options` command reading global `cmdmod` and sourcing `optwin.lua`.
     unsafe {
-        let h = super::retired::commands_host();
         let mut modifiers = [0u8; 500];
         crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
             modifiers.as_mut_ptr(),
-            h.modifiers.cast(),
+            CMDMOD.cast(),
             &mut false,
         );
         crate::environment::reovim_os_setenv(c"OPTWIN_CMD".as_ptr().cast(), modifiers.as_ptr(), 1);
-        reovim_cmd_source(CStr::from_ptr(h.options_script.cast()), None);
+        reovim_cmd_source(OPTIONS_SCRIPT, None);
     }
 }
 
@@ -173,8 +158,11 @@ pub(crate) fn reovim_ex_options() {
 pub(super) fn reovim_open_script(filename: &CStr) -> *mut c_void {
     // SAFETY: `filename` is a valid NUL-terminated C string.
     unsafe {
-        let h = super::retired::commands_host();
-        let fd = crate::filesystem::reovim_os_open(filename.as_ptr().cast(), h.open_flags, 0);
+        let fd = crate::filesystem::reovim_os_open(
+            filename.as_ptr().cast(),
+            retired::OPEN_FLAGS,
+            0,
+        );
         if fd < 0 {
             return ptr::null_mut();
         }
@@ -195,18 +183,17 @@ pub(super) fn reovim_do_source_buffer_init(
     let Some(e) = e else {
         return ptr::null_mut();
     };
-    // SAFETY: `curbuf`, `h.io`, and `reovim_ml_get` are valid on the main editor thread.
+    // SAFETY: `curbuf`, `IOBUFF`, and `reovim_ml_get` are valid on the main editor thread.
     unsafe {
         let Some(curbuf) = crate::value::window::host::curbuf_live() else {
             return ptr::null_mut();
         };
-        let h = super::retired::commands_host();
         let mut name = curbuf.read(reovim_base::typed_refs::buf::FULL_NAME);
         if name.is_null() {
             let buf_id = curbuf.read(reovim_base::typed_refs::buf::NUMBER);
-            let io_buf = core::slice::from_raw_parts_mut(h.io, h.io_size);
+            let io_buf = core::slice::from_raw_parts_mut(IOBUFF, retired::IOBUFF_SIZE);
             format_source_buffer_name(io_buf, lua, buf_id);
-            name = h.io;
+            name = IOBUFF;
         }
         let result = xstrdup(name);
         let arr = lines::buffer_lines(cookie);
@@ -224,9 +211,8 @@ pub(super) fn reovim_do_source_buffer_init(
 pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
-        let h = super::retired::commands_host();
         if lines::reovim_sourcing_a_script(e) == 0 {
-            (h.error)(3, None);
+            retired::source_command_error(3, None);
             return;
         }
         let arg = (*e).arg;
@@ -235,8 +221,8 @@ pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
         } else {
             arg
         };
-        let conv = field::<Conversion>(lines::cookie(&*e), h.conversion);
-        reovim_convert_setup_ext(conv, name, true, *h.encoding, true);
+        let cookie = &mut *lines::cookie(&*e).cast::<super::engine::Cookie>();
+        reovim_convert_setup_ext(&raw mut cookie.conversion, name, true, *P_ENC, true);
         if arg != name {
             xfree(name.cast());
         }
@@ -260,7 +246,7 @@ pub(crate) fn reovim_ex_finish(e: *mut Exarg) {
     if lines::reovim_sourcing_a_script(e) != 0 {
         reovim_do_finish(e, false);
     } else {
-        (super::retired::commands_host().error)(4, None);
+        retired::source_command_error(4, None);
     }
 }
 

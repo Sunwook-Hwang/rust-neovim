@@ -1,5 +1,5 @@
 //! Vimscript script listings and script-local variable/function inspection.
-use super::{script_items, scripts};
+use super::{IOBUFF, NAMEBUFF, retired, script_items, scripts};
 use crate::{
     allocation::xfree,
     message,
@@ -21,35 +21,22 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-
-#[repr(C)]
-pub(super) struct Info {
-    pub(super) variables: usize,
-    pub(super) dict: usize,
-    pub(super) file: *mut u8,
-    pub(super) file_size: usize,
-    pub(super) io: *mut u8,
-    pub(super) io_size: usize,
-    pub(super) expand: fn(&CStr),
-    pub(super) error: fn(Option<&CStr>),
-}
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
 pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
-        let h = super::retired::script_info_host();
         if (*e).addr_count > 0 || *(*e).arg != 0 {
             if (*e).addr_count > 0 {
                 let id = (*e).line2;
                 if !(1..=(*script_items.get()).len).contains(&id) {
-                    (h.error)(None);
+                    retired::script_id_error(None);
                     return;
                 }
                 (*e).arg = scripts::name(id);
             } else {
-                (h.expand)(CStr::from_ptr((*e).arg.cast()));
-                (*e).arg = h.file;
+                retired::expand_script_name(CStr::from_ptr((*e).arg.cast()));
+                (*e).arg = NAMEBUFF;
             }
             reovim_do_exedit(e, ptr::null_mut());
             return;
@@ -63,21 +50,27 @@ pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
         {
             let filename = scripts::name(id);
             if !filename.is_null() {
-                crate::environment::reovim_home_replace(false, filename, h.file, h.file_size, true);
+                crate::environment::reovim_home_replace(
+                    false,
+                    filename,
+                    NAMEBUFF,
+                    retired::NAMEBUFF_SIZE,
+                    true,
+                );
                 message::format_to_buf(
-                    h.io,
-                    h.io_size,
+                    IOBUFF,
+                    retired::IOBUFF_SIZE,
                     c"%3d: %s".as_ptr().cast(),
                     &[
                         message::FormatArg::Signed(id as i64),
-                        message::FormatArg::Str(h.file),
+                        message::FormatArg::Str(NAMEBUFF),
                     ],
                 );
-                if !message::reovim_message_filtered(h.io) {
+                if !message::reovim_message_filtered(IOBUFF) {
                     if reovim_base::editor_globals::msg_col() > 0 {
                         message::reovim_msg_putchar(10);
                     }
-                    message::reovim_msg_outtrans(h.io, 0, false);
+                    message::reovim_msg_outtrans(IOBUFF, 0, false);
                     line_breakcheck();
                 }
             }
@@ -117,7 +110,6 @@ fn reovim_get_script_local_funcs(id: i32) -> *mut List {
 pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
     // SAFETY: `args` and `ret` are valid builtin function value references on the main thread.
     unsafe {
-        let h = super::retired::script_info_host();
         let list = value::reovim_tv_list_alloc_ret(ret, (*script_items.get()).len as isize);
         if reovim_value_check_optional_dict(args, 0) == 0 {
             return;
@@ -151,7 +143,7 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
                 }
                 if id <= 0 {
                     let s = value::reovim_tv_get_string_buf_chk(val, buffer.as_mut_ptr());
-                    (h.error)((!s.is_null()).then(|| CStr::from_ptr(s.cast())));
+                    retired::script_id_error((!s.is_null()).then(|| CStr::from_ptr(s.cast())));
                     return;
                 }
             }
@@ -172,10 +164,10 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
             value::reovim_tv_dict_add_nr(d, c"version".as_ptr().cast(), 7, 1);
             value::reovim_tv_dict_add_bool(d, c"autoload".as_ptr().cast(), 8, 0);
             if id > 0 {
-                let vars = load::<*mut c_void>(scripts::script(n), h.variables);
+                let vars = load::<*mut c_void>(scripts::script(n), retired::SCRIPTITEM_SN_VARS_OFF);
                 let copied = value::reovim_tv_dict_copy(
                     ptr::null(),
-                    field::<Dict>(vars, h.dict),
+                    field::<Dict>(vars, retired::SCRIPTVAR_SV_DICT_OFF),
                     true,
                     crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id(),
                 );

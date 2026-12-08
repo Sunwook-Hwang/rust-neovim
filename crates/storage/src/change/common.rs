@@ -33,6 +33,52 @@ fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChangelistUpdate {
+    shifted: bool,
+    appended: bool,
+    pre_increment_len: i32,
+}
+
+fn record_changelist_mark(
+    changes: &mut [Mark; JUMP_CAPACITY as usize],
+    length: &mut i32,
+    new_change: &mut bool,
+    mark: Mark,
+    textwidth: impl FnOnce() -> i32,
+) -> ChangelistUpdate {
+    let mut shifted = false;
+    let mut appended = false;
+    let mut pre_increment_len = *length;
+    if *new_change || *length == 0 {
+        let previous = (*length > 0).then(|| changes[*length as usize - 1].position);
+        let add = match previous {
+            None => true,
+            Some(prev) if prev.line != mark.position.line => true,
+            Some(prev) => {
+                should_add_changelist_entry(Some(prev), mark.position.line, mark.position.col, textwidth())
+            }
+        };
+        if add {
+            *new_change = false;
+            appended = true;
+            if *length == JUMP_CAPACITY {
+                shifted = true;
+                *length = JUMP_CAPACITY - 1;
+                changes.copy_within(1..JUMP_CAPACITY as usize, 0);
+            }
+            pre_increment_len = *length;
+            *length += 1;
+        }
+    }
+    changes[*length as usize - 1] = mark;
+    ChangelistUpdate {
+        shifted,
+        appended,
+        pre_increment_len,
+    }
+}
+
 /// Records a change of `line..end` (shifting later lines by `extra`) in `buf_ref`'s changelist
 /// and invalidates every window that shows it.
 pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i32, extra: i32) {
@@ -40,7 +86,6 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
     // live on the main thread across the folding/diff callbacks.
     unsafe {
         let buffer = buf_ref.as_ptr();
-        let buf_ref = buf_ref.raw();
         notify::reovim_change_modified(buffer);
         for win in WindowIter::from_raw(*window::first_win()) {
             if win.read(win::BUFFER) == buffer
@@ -66,67 +111,42 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                     skipcol: current.read(win::SKIPCOL),
                 };
             }
-            let last = buf_ref.field(buf::LAST_CHANGE).cast::<Mark>();
-            allocation::reovim_xfree((*last).additional);
-            ptr::write(
-                last,
-                Mark {
-                    position: Position {
-                        line,
-                        col: column,
-                        extra: 0,
-                    },
-                    number: buf_ref.read(buf::NUMBER),
-                    timestamp: retired::undo_os_time(),
-                    view,
-                    additional: ptr::null_mut(),
+            let last = &mut *buf_ref.field_ptr(buf::LAST_CHANGE).cast::<Mark>();
+            allocation::reovim_xfree(last.additional);
+            *last = Mark {
+                position: Position {
+                    line,
+                    col: column,
+                    extra: 0,
                 },
-            );
-            let length = buf_ref.field(buf::CHANGE_COUNT);
-            let changes = buf_ref.field(buf::CHANGE_MARKS).cast::<Mark>();
-            let new_change = buf_ref.field(buf::NEW_CHANGE);
-            if *new_change || *length == 0 {
-                let previous = if *length == 0 {
-                    None
-                } else {
-                    Some((*changes.add(*length as usize - 1)).position)
-                };
-                let add = match previous {
-                    None => true,
-                    Some(prev) if prev.line != line => true,
-                    Some(prev) => should_add_changelist_entry(
-                        Some(prev),
-                        line,
-                        column,
-                        retired::comp_textwidth(false),
-                    ),
-                };
-                if add {
-                    *new_change = false;
-                    if *length == JUMP_CAPACITY {
-                        *length = JUMP_CAPACITY - 1;
-                        ptr::copy(changes.add(1), changes, *length as usize);
-                        for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
-                            for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
-                                let index = win.field(win::CHANGELIST_INDEX);
-                                if win.read(win::BUFFER) == buffer && *index > 0 {
-                                    *index -= 1;
-                                }
-                            }
-                        }
-                    }
-                    for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
-                        for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
+                number: buf_ref.read(buf::NUMBER),
+                timestamp: retired::undo_os_time(),
+                view,
+                additional: ptr::null_mut(),
+            };
+            let length = &mut *buf_ref.field_ptr(buf::CHANGE_COUNT);
+            let changes = &mut *buf_ref
+                .field_ptr(buf::CHANGE_MARKS)
+                .cast::<[Mark; JUMP_CAPACITY as usize]>();
+            let new_change = &mut *buf_ref.field_ptr(buf::NEW_CHANGE);
+            let update = record_changelist_mark(changes, length, new_change, *last, || {
+                retired::comp_textwidth(false)
+            });
+            if update.appended {
+                for tab in TabpageIter::from_raw(*glob::FIRST_TAB.ptr()) {
+                    for win in tab.windows(*glob::CURRENT_TAB.ptr(), *window::first_win()) {
+                        if win.read(win::BUFFER) == buffer {
                             let index = win.field(win::CHANGELIST_INDEX);
-                            if win.read(win::BUFFER) == buffer && *index == *length {
+                            if update.shifted && *index > 0 {
+                                *index -= 1;
+                            }
+                            if *index == update.pre_increment_len {
                                 *index += 1;
                             }
                         }
                     }
-                    *length += 1;
                 }
             }
-            ptr::write(changes.add(*length as usize - 1), ptr::read(last));
             let curwin = WindowRef::from_raw_unchecked(*window::current_win());
             if curwin.read(win::BUFFER) == buffer {
                 curwin.write(win::CHANGELIST_INDEX, *length);
@@ -240,5 +260,37 @@ mod tests {
         assert_eq!(adjust_cursorline(6, 5, 8, 2), 0);
         assert_eq!(adjust_cursorline(8, 5, 8, 2), 10);
         assert_eq!(adjust_cursorline(10, 5, 8, -2), 8);
+    }
+
+    #[test]
+    fn record_changelist_mark_shifts_at_capacity() {
+        let dummy_mark = |line: i32| Mark {
+            position: Position {
+                line,
+                col: 0,
+                extra: 0,
+            },
+            number: 1,
+            timestamp: 0,
+            view: View {
+                top_offset: i32::MAX,
+                skipcol: 0,
+            },
+            additional: ptr::null_mut(),
+        };
+        let mut changes = [dummy_mark(0); JUMP_CAPACITY as usize];
+        for (i, slot) in changes.iter_mut().enumerate() {
+            slot.position.line = i as i32 + 1;
+        }
+        let mut length = JUMP_CAPACITY;
+        let mut new_change = true;
+        let update = record_changelist_mark(&mut changes, &mut length, &mut new_change, dummy_mark(999), || 0);
+        assert!(update.shifted);
+        assert!(update.appended);
+        assert_eq!(update.pre_increment_len, JUMP_CAPACITY - 1);
+        assert_eq!(length, JUMP_CAPACITY);
+        assert!(!new_change);
+        assert_eq!(changes[0].position.line, 2);
+        assert_eq!(changes[JUMP_CAPACITY as usize - 1].position.line, 999);
     }
 }

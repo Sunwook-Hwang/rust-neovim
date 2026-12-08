@@ -69,7 +69,7 @@ const ESTACK_NAME: usize = 8;
 
 #[repr(transparent)]
 pub struct SyncConstPtr(*const u8);
-// SAFETY: points to immutable static C string literals.
+// SAFETY: points to immutable static C string literals or process-lifetime error buffers.
 unsafe impl Sync for SyncConstPtr {}
 
 // SAFETY: `ColorName` only holds immutable static C string pointers and RGB integers.
@@ -3197,29 +3197,39 @@ pub(crate) fn put_uname_slice(name: &[u8], id: i32) {
     });
 }
 
-pub(crate) fn reovim_highlight_source_line() -> i32 {
-    // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EstackFrame {
+    lnum: i32,
+    _pad: u32,
+    name: *const u8,
+    _rest: [u8; ESTACK_SIZE - 8 - core::mem::size_of::<*const u8>()],
+}
+
+const _: () = assert!(core::mem::size_of::<EstackFrame>() == ESTACK_SIZE);
+const _: () = assert!(core::mem::offset_of!(EstackFrame, lnum) == ESTACK_LNUM);
+const _: () = assert!(core::mem::offset_of!(EstackFrame, name) == ESTACK_NAME);
+
+fn top_estack_frame() -> Option<EstackFrame> {
+    // SAFETY: `exestack` is a live global grow-array of `EstackFrame` entries.
     unsafe {
-        let es = exestack.get().cast_const();
-        (*es)
-            .data
-            .add(((*es).len as usize - 1) * ESTACK_SIZE + ESTACK_LNUM)
-            .cast::<i32>()
-            .read()
+        let es = &*exestack.get().cast_const();
+        let len = usize::try_from(es.len).ok()?;
+        if len == 0 || es.data.is_null() {
+            return None;
+        }
+        slice::from_raw_parts(es.data.cast::<EstackFrame>(), len)
+            .last()
+            .copied()
     }
 }
 
+pub(crate) fn reovim_highlight_source_line() -> i32 {
+    top_estack_frame().map_or(0, |frame| frame.lnum)
+}
+
 pub(crate) fn reovim_highlight_sourcing_named() -> bool {
-    // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
-    unsafe {
-        let es = exestack.get().cast_const();
-        !(*es)
-            .data
-            .add(((*es).len as usize - 1) * ESTACK_SIZE + ESTACK_NAME)
-            .cast::<*const u8>()
-            .read()
-            .is_null()
-    }
+    top_estack_frame().is_some_and(|frame| !frame.name.is_null())
 }
 
 pub(crate) fn reovim_highlight_colors_autocmd(

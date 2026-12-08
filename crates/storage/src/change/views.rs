@@ -16,7 +16,6 @@ pub struct CachedLine {
 
 // `buf_T` / `MarkTree` field offsets and `UPD_VALID`.
 pub const B_MARKTREE: usize = buf::MARKTREE.offset();
-const TREE_KEYS: usize = 32;
 pub(super) const UPD_VALID: i32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,16 +79,15 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
 ) {
     // SAFETY: Caller guarantees `b` is a live `buf_T` with initialized modification region and marktree.
     unsafe {
-        let buf_ref = BufferRef::from_raw_unchecked(b);
+        let buf_ref = BufferRef::from_raw_unchecked(b).as_live();
         if extra != 0
-            && *buf_ref
-                .field(buf::MARKTREE)
-                .cast::<u8>()
-                .add(TREE_KEYS)
-                .cast::<usize>()
+            && (*buf_ref
+                .field_ptr(buf::MARKTREE)
+                .cast::<crate::marktree::Tree>())
+            .key_count
                 > 0
         {
-            end += 1 + i32::from(extra < 0 && retired::metadata(buf_ref.as_live(), 0) != 0);
+            end += 1 + i32::from(extra < 0 && retired::metadata(buf_ref, 0) != 0);
         }
         let next = update_mod_region(
             ModRegion {
@@ -102,10 +100,11 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
             end,
             extra,
         );
-        buf_ref.write(buf::MOD_SET, next.set);
-        buf_ref.write(buf::MOD_TOP, next.top);
-        buf_ref.write(buf::MOD_BOT, next.bot);
-        buf_ref.write(buf::MOD_XLINES, next.xlines);
+        let raw_buf = buf_ref.raw();
+        raw_buf.write(buf::MOD_SET, next.set);
+        raw_buf.write(buf::MOD_TOP, next.top);
+        raw_buf.write(buf::MOD_BOT, next.bot);
+        raw_buf.write(buf::MOD_XLINES, next.xlines);
     }
 }
 
@@ -125,11 +124,16 @@ pub(crate) fn invalidate_window(
     // SAFETY: `window` is a live `win_T`, so `w_lines` holds `w_lines_valid` entries,
     // `w_buffer` is a live buffer, and the Native cursor/botline callbacks accept it.
     unsafe {
+        let cached_lines = if valid_count > 0 && !lines_ptr.is_null() {
+            core::slice::from_raw_parts_mut(lines_ptr, valid_count)
+        } else {
+            &mut []
+        };
         if cursor.line <= line {
             let index = retired::find_wl_entry(win, line);
             if index >= 0
-                && !lines_ptr.is_null()
-                && cursor.line > (*lines_ptr.add(index as usize)).line
+                && let Some(entry) = cached_lines.get(index as usize)
+                && cursor.line > entry.line
             {
                 retired::changed_line_abv_curs_win(win);
             }
@@ -146,22 +150,13 @@ pub(crate) fn invalidate_window(
                 retired::approximate_botline_win(win);
             }
         }
-        if (extra < 0
-            && window.read(win::WRAP) != 0
-            && retired::metadata(
-                BufferRef::from_raw_unchecked(window.read(win::BUFFER)).as_live(),
-                1,
-            ) != 0)
-            || (extra != 0
-                && retired::metadata(
-                    BufferRef::from_raw_unchecked(window.read(win::BUFFER)).as_live(),
-                    0,
-                ) != 0)
+        if let Some(buf) = window.buffer()
+            && ((extra < 0 && window.read(win::WRAP) != 0 && retired::metadata(buf, 1) != 0)
+                || (extra != 0 && retired::metadata(buf, 0) != 0))
         {
             end += 1;
         }
-        if valid_count > 0 && !lines_ptr.is_null() {
-            let cached_lines = core::slice::from_raw_parts_mut(lines_ptr, valid_count);
+        if !cached_lines.is_empty() {
             invalidate_cached_lines(cached_lines, line, end, extra);
         }
     }
@@ -261,7 +256,7 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
             0,
         );
         if retired::spell_check_window(*window::current_win())
-            && line < (*lines(BufferRef::from_raw_unchecked(current()).as_live())).count
+            && line < BufferRef::from_raw_unchecked(current()).as_live().line_count()
             && !CStr::from_ptr((*glob::CPO.ptr()).cast())
                 .to_bytes()
                 .contains(&b'$')

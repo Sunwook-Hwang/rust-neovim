@@ -74,6 +74,7 @@ impl RuntimePath<'_> {
             app.extend_from_slice(b"-data");
         }
         // The editor exposes the most recently formatted home application name in IObuff.
+        // SAFETY: `app` is a valid non-empty byte slice and writes to `IObuff` happen on the main thread.
         unsafe {
             crate::environment::store_display_name(&app);
         }

@@ -16,12 +16,7 @@ fn is_safe_option_path_byte(b: u8) -> bool {
         || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'@' | b':' | b' ')
 }
 
-fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
-    if raw.is_null() {
-        return Some(Vec::new());
-    }
-    // SAFETY: Caller passes a NUL-terminated global option string (`p_rtp` or `p_pp`).
-    let bytes = unsafe { CStr::from_ptr(raw.cast()).to_bytes() };
+fn split_option_paths(bytes: &[u8]) -> Option<Vec<PathBuf>> {
     let mut out = Vec::new();
     for part in bytes.split(|&b| b == b',') {
         if part.is_empty() {
@@ -123,23 +118,35 @@ fn fast_empty_rt_dir_matches(flags: i32, names: &[&CStr]) -> Option<GArray> {
     }
     let rtp_entries = if flags & NO_RTP == 0 {
         // SAFETY: Main-thread read of global `p_rtp`.
-        split_option_paths(unsafe {
-            *crate::startup::globals_retired::p_rtp
+        let rtp_bytes = unsafe {
+            let raw = *crate::startup::globals_retired::p_rtp
                 .get()
                 .cast_const()
-                .cast::<*const u8>()
-        })?
+                .cast::<*const u8>();
+            if raw.is_null() {
+                &[][..]
+            } else {
+                CStr::from_ptr(raw.cast()).to_bytes()
+            }
+        };
+        split_option_paths(rtp_bytes)?
     } else {
         Vec::new()
     };
     let pp_entries = if flags & (START | OPT) != 0 {
         // SAFETY: Main-thread read of global `p_pp`.
-        split_option_paths(unsafe {
-            *crate::startup::globals_retired::p_pp
+        let pp_bytes = unsafe {
+            let raw = *crate::startup::globals_retired::p_pp
                 .get()
                 .cast_const()
-                .cast::<*const u8>()
-        })?
+                .cast::<*const u8>();
+            if raw.is_null() {
+                &[][..]
+            } else {
+                CStr::from_ptr(raw.cast()).to_bytes()
+            }
+        };
+        split_option_paths(pp_bytes)?
     } else {
         Vec::new()
     };
@@ -174,18 +181,30 @@ fn fast_empty_rt_dir_matches(flags: i32, names: &[&CStr]) -> Option<GArray> {
     }
 
     let mut output = new_matches();
-    if !stems.is_empty() {
-        // SAFETY: `output` is a valid `GArray` of `*mut u8` owned by the caller.
-        unsafe {
-            ga_grow(&mut output, stems.len() as i32);
-            for (i, stem) in stems.iter().enumerate() {
-                *output.data.cast::<*mut u8>().add(i) = xstrdup(stem.as_ptr().cast());
-            }
-            output.len = stems.len() as i32;
-            ga_remove_duplicate_strings(&mut output);
+    push_cstr_matches(&mut output, stems.iter().map(CString::as_c_str), true);
+    Some(output)
+}
+fn push_cstr_matches<'a>(
+    output: &mut GArray,
+    items: impl ExactSizeIterator<Item = &'a CStr>,
+    dedup: bool,
+) {
+    let count = items.len();
+    if count == 0 {
+        return;
+    }
+    // SAFETY: `output` is a valid `GArray` of `*mut u8` and each item is NUL-terminated.
+    unsafe {
+        ga_grow(output, count as i32);
+        let base = output.len as usize;
+        for (i, item) in items.enumerate() {
+            *output.data.cast::<*mut u8>().add(base + i) = xstrdup(item.as_ptr().cast());
+        }
+        output.len += count as i32;
+        if dedup {
+            ga_remove_duplicate_strings(output);
         }
     }
-    Some(output)
 }
 fn new_matches() -> GArray {
     GArray {
@@ -307,8 +326,9 @@ fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) 
                 .unwrap_or(0)
                 + 1;
             if start <= len {
-                ptr::copy(p.add(start), p, len - start);
-                *p.add(len - start) = 0;
+                let buf = core::slice::from_raw_parts_mut(p, len + 1);
+                buf.copy_within(start..len, 0);
+                buf[len - start] = 0;
             }
             *output.data.cast::<*mut u8>().add(write) = p;
             write += 1;
@@ -354,17 +374,11 @@ pub(super) fn reovim_expand_runtime_cmd(
     let prefix = pat.to_bytes();
     let mut output = runtime_matches(prefix, flags, true, &[c""]);
     if flags == 0 {
-        for value in [c"START", c"OPT", c"PACK", c"ALL"] {
-            if value.to_bytes().starts_with(prefix) {
-                // SAFETY: `output` is a valid `GArray` of `*mut u8` and `value` is NUL-terminated.
-                unsafe {
-                    ga_grow(&mut output, 1);
-                    *output.data.cast::<*mut u8>().add(output.len as usize) =
-                        xstrdup(value.as_ptr().cast());
-                    output.len += 1;
-                }
-            }
-        }
+        let cmds: Vec<&CStr> = [c"START", c"OPT", c"PACK", c"ALL"]
+            .into_iter()
+            .filter(|value| value.to_bytes().starts_with(prefix))
+            .collect();
+        push_cstr_matches(&mut output, cmds.into_iter(), false);
     }
     finish(output, count, files)
 }
@@ -402,5 +416,20 @@ pub(crate) fn reovim_expand_packadd_dir(
             ga_remove_duplicate_strings(&mut output);
         }
         finish(output, &mut *count, &mut *files)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_option_paths_filters_empty_and_rejects_globs() {
+        assert_eq!(
+            split_option_paths(b"/a,,/b/c,"),
+            Some(vec![PathBuf::from("/a"), PathBuf::from("/b/c")])
+        );
+        assert_eq!(split_option_paths(b""), Some(Vec::new()));
+        assert_eq!(split_option_paths(b"/a/*,/b"), None);
     }
 }

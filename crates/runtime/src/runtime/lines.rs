@@ -1,9 +1,8 @@
 //! File and string source cookies, line continuations and nested Ex line getters.
-use super::{StackEntry, exestack};
+use super::{StackEntry, engine::Cookie, exestack};
 use crate::{
     allocation::xmemdupz,
     garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
-    options::{field, load},
     upcalls_l4_eval::Getter,
     value::abi_types::Exarg,
 };
@@ -15,34 +14,23 @@ use reovim_command::command::{
     commandline::source_getter,
     lines::{reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
 };
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) line: usize,
-    pub(super) finished: usize,
-    pub(super) from_buffer: usize,
-    pub(super) buf_line: usize,
-    pub(super) lines: usize,
-    pub(super) breakpoint: usize,
-    pub(super) tick: usize,
-    pub(super) level: usize,
-}
 pub(crate) fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
-    // SAFETY: `cookie` points to a valid `SourceCookie`.
-    unsafe { field(cookie, super::retired::cookie().breakpoint) }
+    // SAFETY: `cookie` points to a valid `Cookie`.
+    unsafe { &raw mut (*cookie.cast::<Cookie>()).breakpoint }
 }
 pub(crate) fn reovim_source_dbg_tick(cookie: *mut c_void) -> *mut i32 {
-    // SAFETY: `cookie` points to a valid `SourceCookie`.
-    unsafe { field(cookie, super::retired::cookie().tick) }
+    // SAFETY: `cookie` points to a valid `Cookie`.
+    unsafe { &raw mut (*cookie.cast::<Cookie>()).tick }
 }
 pub(crate) fn reovim_source_level(cookie: *mut c_void) -> i32 {
-    // SAFETY: `cookie` points to a valid `SourceCookie`.
-    unsafe { load(cookie, super::retired::cookie().level) }
+    // SAFETY: `cookie` points to a valid `Cookie`.
+    unsafe { (*cookie.cast::<Cookie>()).level }
 }
 pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
     // SAFETY: `cookie` is valid when `getter` is `source_getter`, and `exestack` is non-empty on the main thread.
     unsafe {
         if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
-            load(cookie, super::retired::cookie().line)
+            (*cookie.cast::<Cookie>()).line
         } else {
             (*(*exestack.get())
                 .data
@@ -62,13 +50,9 @@ pub(crate) fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
 }
 pub(crate) fn reovim_source_finished(getter: Option<Getter>, cookie: *mut c_void) -> bool {
     let func = getter.map_or(ptr::null(), |f| f as *const c_void);
-    // SAFETY: `cookie` matches `getter` and points to a valid `SourceCookie` when `is_source` is true.
+    // SAFETY: `cookie` matches `getter` and points to a valid `Cookie` when `is_source` is true.
     unsafe {
-        is_source(func, cookie)
-            && load(
-                reovim_cmd_getline_cookie(func, cookie),
-                super::retired::cookie().finished,
-            )
+        is_source(func, cookie) && (*reovim_cmd_getline_cookie(func, cookie).cast::<Cookie>()).finished
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

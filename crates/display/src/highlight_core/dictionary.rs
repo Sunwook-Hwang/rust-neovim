@@ -225,6 +225,61 @@ pub unsafe extern "C" fn object_to_color(
         }
     }
 }
+#[inline]
+fn decode_cterm_color(color: i16) -> i32 {
+    if color == 0 {
+        -1
+    } else {
+        i32::from(color) - 1
+    }
+}
+
+#[inline]
+fn encode_cterm_color(color: i32) -> i16 {
+    if color == -1 {
+        0
+    } else {
+        color.wrapping_add(1) as i16
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ParsedHighlightColors {
+    rgb: bool,
+    has_cterm_flags: bool,
+    mask: i32,
+    termmask: i32,
+    fg: i32,
+    bg: i32,
+    sp: i32,
+    blend: i32,
+    termfg: i32,
+    termbg: i32,
+}
+
+fn build_hlattrs(parsed: ParsedHighlightColors) -> HlAttrs {
+    let mut result = empty_attrs();
+    if parsed.rgb {
+        result.rgb_ae_attr = parsed.mask;
+        result.rgb_bg_color = parsed.bg;
+        result.rgb_fg_color = parsed.fg;
+        result.rgb_sp_color = parsed.sp;
+        result.hl_blend = parsed.blend;
+        result.cterm_bg_color = encode_cterm_color(parsed.termbg);
+        result.cterm_fg_color = encode_cterm_color(parsed.termfg);
+        result.cterm_ae_attr = if parsed.has_cterm_flags {
+            parsed.termmask
+        } else {
+            parsed.mask
+        };
+    } else {
+        result.cterm_bg_color = encode_cterm_color(parsed.bg);
+        result.cterm_fg_color = encode_cterm_color(parsed.fg);
+        result.cterm_ae_attr = parsed.mask;
+    }
+    result
+}
+
 /// # Safety
 /// Key dictionary/base/error are Native-compatible and valid through conversion callbacks.
 pub unsafe extern "C" fn dict2hlattrs(
@@ -241,16 +296,8 @@ pub unsafe extern "C" fn dict2hlattrs(
         let b = if base.is_null() { empty } else { *base };
         let (mut fg, mut bg, mut sp, mut blend) =
             (b.rgb_fg_color, b.rgb_bg_color, b.rgb_sp_color, b.hl_blend);
-        let mut termfg = if b.cterm_fg_color == 0 {
-            -1
-        } else {
-            b.cterm_fg_color as i32 - 1
-        };
-        let mut termbg = if b.cterm_bg_color == 0 {
-            -1
-        } else {
-            b.cterm_bg_color as i32 - 1
-        };
+        let mut termfg = decode_cterm_color(b.cterm_fg_color);
+        let mut termbg = decode_cterm_color(b.cterm_bg_color);
         let (mut mask, mut termmask) = (b.rgb_ae_attr, b.cterm_ae_attr);
         mask = apply_highlight_flags(mask, d, rgb);
         for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
@@ -337,43 +384,128 @@ pub unsafe extern "C" fn dict2hlattrs(
                 return empty;
             }
         }
-        let mut result = empty;
-        if rgb {
-            if !provided {
-                termmask = mask;
-            }
-            result.rgb_ae_attr = mask;
-            result.rgb_bg_color = bg;
-            result.rgb_fg_color = fg;
-            result.rgb_sp_color = sp;
-            result.hl_blend = blend;
-            result.cterm_bg_color = if termbg == -1 {
-                0
-            } else {
-                termbg.wrapping_add(1) as i16
-            };
-            result.cterm_fg_color = if termfg == -1 {
-                0
-            } else {
-                termfg.wrapping_add(1) as i16
-            };
-            result.cterm_ae_attr = termmask;
-        } else {
-            result.cterm_bg_color = if bg == -1 {
-                0
-            } else {
-                bg.wrapping_add(1) as i16
-            };
-            result.cterm_fg_color = if fg == -1 {
-                0
-            } else {
-                fg.wrapping_add(1) as i16
-            };
-            result.cterm_ae_attr = mask;
-        }
-        result
+        build_hlattrs(ParsedHighlightColors {
+            rgb,
+            has_cterm_flags: provided,
+            mask,
+            termmask,
+            fg,
+            bg,
+            sp,
+            blend,
+            termfg,
+            termbg,
+        })
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HlDictValue {
+    Bool(bool),
+    Int(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HlDictEntry {
+    to_attrs: bool,
+    key: &'static ::core::ffi::CStr,
+    value: HlDictValue,
+}
+
+struct HlDictEntries {
+    items: [HlDictEntry; 24],
+    len: usize,
+}
+
+impl HlDictEntries {
+    fn new() -> Self {
+        Self {
+            items: [HlDictEntry {
+                to_attrs: false,
+                key: c"",
+                value: HlDictValue::Bool(false),
+            }; 24],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, to_attrs: bool, key: &'static ::core::ffi::CStr, value: HlDictValue) {
+        debug_assert!(self.len < self.items.len());
+        self.items[self.len] = HlDictEntry {
+            to_attrs,
+            key,
+            value,
+        };
+        self.len += 1;
+    }
+
+    fn as_slice(&self) -> &[HlDictEntry] {
+        &self.items[..self.len]
+    }
+}
+
+fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntries {
+    let mut entries = HlDictEntries::new();
+    let mask = if rgb {
+        value.rgb_ae_attr
+    } else {
+        value.cterm_ae_attr
+    };
+    for (i, (&flag, &name)) in FLAGS[..15].iter().zip(&FLAG_NAMES[..15]).enumerate() {
+        let selected = if matches!(i, 3..=7) {
+            mask & 0x38 == flag
+        } else {
+            mask & flag != 0
+        };
+        if selected {
+            entries.push(true, name, HlDictValue::Bool(true));
+        }
+    }
+    if mask & 0x400 != 0 {
+        entries.push(true, c"nocombine", HlDictValue::Bool(true));
+    }
+    if rgb {
+        for (color, small, long) in [
+            (value.rgb_fg_color, c"fg", c"foreground"),
+            (value.rgb_bg_color, c"bg", c"background"),
+            (value.rgb_sp_color, c"sp", c"special"),
+        ] {
+            if color != -1 {
+                entries.push(
+                    false,
+                    if short { small } else { long },
+                    HlDictValue::Int(i64::from(color)),
+                );
+            }
+        }
+        if mask & 0x1000 != 0 {
+            entries.push(false, c"fg_indexed", HlDictValue::Bool(true));
+        }
+        if mask & 0x800 != 0 {
+            entries.push(false, c"bg_indexed", HlDictValue::Bool(true));
+        }
+    } else {
+        if value.cterm_fg_color != 0 {
+            entries.push(
+                false,
+                if short { c"ctermfg" } else { c"foreground" },
+                HlDictValue::Int(i64::from(value.cterm_fg_color) - 1),
+            );
+        }
+        if value.cterm_bg_color != 0 {
+            entries.push(
+                false,
+                if short { c"ctermbg" } else { c"background" },
+                HlDictValue::Int(i64::from(value.cterm_bg_color) - 1),
+            );
+        }
+    }
+    if value.hl_blend > -1 && (rgb || !short) {
+        entries.push(false, c"blend", HlDictValue::Int(i64::from(value.hl_blend)));
+    }
+    entries
+}
+
 /// # Safety
 /// Dictionaries provide Native capacity24; output keys borrow static text.
 pub unsafe extern "C" fn hlattrs2dict(
@@ -383,77 +515,18 @@ pub unsafe extern "C" fn hlattrs2dict(
     rgb: bool,
     short: bool,
 ) {
-    write_hlattrs_dict(dict, attrs, value, rgb, short)
-}
-
-fn write_hlattrs_dict(
-    dict: *mut ApiDict,
-    attrs: *mut ApiDict,
-    value: HlAttrs,
-    rgb: bool,
-    short: bool,
-) {
+    let entries = collect_hlattrs_entries(value, rgb, short);
     // SAFETY: Caller passes live `ApiDict` pointers with capacity >= 24.
     unsafe {
-        let attrs = if attrs.is_null() { dict } else { attrs };
-        debug_assert!((*dict).capacity >= 24 && (*attrs).capacity >= 24);
-        let mask = if rgb {
-            value.rgb_ae_attr
-        } else {
-            value.cterm_ae_attr
-        };
-        for i in 0..15 {
-            let flag = FLAGS[i];
-            let selected = if matches!(i, 3..=7) {
-                mask & 0x38 == flag
-            } else {
-                mask & flag != 0
+        let attrs_dict = if attrs.is_null() { dict } else { attrs };
+        debug_assert!((*dict).capacity >= 24 && (*attrs_dict).capacity >= 24);
+        for entry in entries.as_slice() {
+            let target = if entry.to_attrs { attrs_dict } else { dict };
+            let obj = match entry.value {
+                HlDictValue::Bool(b) => boolean(b),
+                HlDictValue::Int(i) => integer(i),
             };
-            if selected {
-                put(attrs, FLAG_NAMES[i], boolean(true));
-            }
-        }
-        if mask & 0x400 != 0 {
-            put(attrs, c"nocombine", boolean(true));
-        }
-        if rgb {
-            for (color, small, long) in [
-                (value.rgb_fg_color, c"fg", c"foreground"),
-                (value.rgb_bg_color, c"bg", c"background"),
-                (value.rgb_sp_color, c"sp", c"special"),
-            ] {
-                if color != -1 {
-                    put(
-                        dict,
-                        if short { small } else { long },
-                        integer(color as i64),
-                    );
-                }
-            }
-            if mask & 0x1000 != 0 {
-                put(dict, c"fg_indexed", boolean(true));
-            }
-            if mask & 0x800 != 0 {
-                put(dict, c"bg_indexed", boolean(true));
-            }
-        } else {
-            if value.cterm_fg_color != 0 {
-                put(
-                    dict,
-                    if short { c"ctermfg" } else { c"foreground" },
-                    integer(value.cterm_fg_color as i64 - 1),
-                );
-            }
-            if value.cterm_bg_color != 0 {
-                put(
-                    dict,
-                    if short { c"ctermbg" } else { c"background" },
-                    integer(value.cterm_bg_color as i64 - 1),
-                );
-            }
-        }
-        if value.hl_blend > -1 && (rgb || !short) {
-            put(dict, c"blend", integer(value.hl_blend as i64));
+            put(target, entry.key, obj);
         }
     }
 }
@@ -464,44 +537,88 @@ mod tests {
 
     #[test]
     fn hlattrs2dict_emits_expected_rgb_and_cterm_entries() {
-        unsafe {
-            let mut items = [ApiPair {
-                key: ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
+        let mut attrs = empty_attrs();
+        attrs.rgb_ae_attr = FLAGS[1]; // bold
+        attrs.rgb_fg_color = 0x112233;
+        attrs.hl_blend = 25;
+        attrs.cterm_ae_attr = FLAGS[2]; // italic
+        attrs.cterm_fg_color = 4; // color 3
+        attrs.cterm_bg_color = 1; // color 0
+
+        let rgb_entries = collect_hlattrs_entries(attrs, true, true);
+        assert_eq!(
+            rgb_entries.as_slice(),
+            [
+                HlDictEntry {
+                    to_attrs: true,
+                    key: c"bold",
+                    value: HlDictValue::Bool(true),
                 },
-                value: ApiObject {
-                    kind: 0,
-                    data: ApiData { integer: 0 },
+                HlDictEntry {
+                    to_attrs: false,
+                    key: c"fg",
+                    value: HlDictValue::Int(0x112233),
                 },
-            }; 24];
-            let mut dict = ApiDict {
-                size: 0,
-                capacity: 24,
-                items: items.as_mut_ptr(),
-            };
-            let mut attrs = empty_attrs();
-            attrs.rgb_ae_attr = FLAGS[1]; // bold
-            attrs.rgb_fg_color = 0x112233;
-            attrs.hl_blend = 25;
-            write_hlattrs_dict(&mut dict, ptr::null_mut(), attrs, true, true);
-            assert_eq!(dict.size, 3);
-            assert_eq!(
-                ::core::ffi::CStr::from_ptr(items[0].key.data.cast()).to_bytes(),
-                b"bold"
-            );
-            assert!(items[0].value.data.boolean);
-            assert_eq!(
-                ::core::ffi::CStr::from_ptr(items[1].key.data.cast()).to_bytes(),
-                b"fg"
-            );
-            assert_eq!(items[1].value.data.integer, 0x112233);
-            assert_eq!(
-                ::core::ffi::CStr::from_ptr(items[2].key.data.cast()).to_bytes(),
-                b"blend"
-            );
-            assert_eq!(items[2].value.data.integer, 25);
-        }
+                HlDictEntry {
+                    to_attrs: false,
+                    key: c"blend",
+                    value: HlDictValue::Int(25),
+                },
+            ]
+        );
+
+        let cterm_entries = collect_hlattrs_entries(attrs, false, true);
+        assert_eq!(
+            cterm_entries.as_slice(),
+            [
+                HlDictEntry {
+                    to_attrs: true,
+                    key: c"italic",
+                    value: HlDictValue::Bool(true),
+                },
+                HlDictEntry {
+                    to_attrs: false,
+                    key: c"ctermfg",
+                    value: HlDictValue::Int(3),
+                },
+                HlDictEntry {
+                    to_attrs: false,
+                    key: c"ctermbg",
+                    value: HlDictValue::Int(0),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn build_hlattrs_and_cterm_codecs_roundtrip() {
+        assert_eq!(decode_cterm_color(0), -1);
+        assert_eq!(decode_cterm_color(1), 0);
+        assert_eq!(decode_cterm_color(256), 255);
+        assert_eq!(encode_cterm_color(-1), 0);
+        assert_eq!(encode_cterm_color(0), 1);
+        assert_eq!(encode_cterm_color(255), 256);
+
+        let rgb_attrs = build_hlattrs(ParsedHighlightColors {
+            rgb: true,
+            has_cterm_flags: false,
+            mask: FLAGS[1],
+            termmask: 0,
+            fg: 0x010203,
+            bg: -1,
+            sp: 0x040506,
+            blend: 15,
+            termfg: 5,
+            termbg: -1,
+        });
+        assert_eq!(rgb_attrs.rgb_ae_attr, FLAGS[1]);
+        assert_eq!(rgb_attrs.cterm_ae_attr, FLAGS[1]);
+        assert_eq!(rgb_attrs.rgb_fg_color, 0x010203);
+        assert_eq!(rgb_attrs.rgb_bg_color, -1);
+        assert_eq!(rgb_attrs.rgb_sp_color, 0x040506);
+        assert_eq!(rgb_attrs.hl_blend, 15);
+        assert_eq!(rgb_attrs.cterm_fg_color, 6);
+        assert_eq!(rgb_attrs.cterm_bg_color, 0);
     }
 
     #[test]
