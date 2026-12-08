@@ -243,11 +243,58 @@ pub mod exarg {
     use super::{ExargTag, FieldOffset};
     use crate::window_consts as window;
 
+    pub const ARGUMENT: FieldOffset<ExargTag, *mut u8> = FieldOffset::new(window::EX_ARGUMENT);
     pub const COMMAND_ID: FieldOffset<ExargTag, i32> = FieldOffset::new(window::EX_COMMAND_ID);
     pub const COMMAND_NAME: FieldOffset<ExargTag, *mut u8> =
         FieldOffset::new(window::EX_COMMAND_NAME);
     pub const COMMAND_FORCE: FieldOffset<ExargTag, i32> =
         FieldOffset::new(window::EX_COMMAND_FORCE);
+    pub const ADDRESS_COUNT: FieldOffset<ExargTag, i32> =
+        FieldOffset::new(window::EX_ADDRESS_COUNT);
+    pub const LAST_LINE: FieldOffset<ExargTag, i32> = FieldOffset::new(window::EX_LAST_LINE);
+}
+
+/// Marker tag for Neovim `alist_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlistTag;
+/// Borrowed live read-only view of an `alist_T`.
+pub type LiveAlist<'a> = LiveRef<'a, AlistTag>;
+
+/// Typed `alist_T` field offsets.
+pub mod alist {
+    use super::{AlistTag, FieldOffset};
+    use crate::window_consts as window;
+
+    pub const COUNT: FieldOffset<AlistTag, i32> = FieldOffset::new(window::ARGUMENT_COUNT);
+}
+
+/// Marker tag for Neovim `synblock_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SynBlockTag;
+/// Borrowed live read-only view of a `synblock_T`.
+pub type LiveSynBlock<'a> = LiveRef<'a, SynBlockTag>;
+
+/// Typed `synblock_T` field offsets.
+pub mod synblock {
+    use super::{FieldOffset, SynBlockTag};
+    use crate::window_consts as window;
+
+    pub const SPELL_LANGUAGE: FieldOffset<SynBlockTag, *mut u8> =
+        FieldOffset::new(window::SYNTAX_SPELL_LANGUAGE);
+}
+
+/// Marker tag for Neovim `xfmark_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XfMarkTag;
+/// Borrowed live read-only view of an `xfmark_T`.
+pub type LiveXfMark<'a> = LiveRef<'a, XfMarkTag>;
+
+/// Typed `xfmark_T` field offsets.
+pub mod xfmark {
+    use super::{FieldOffset, XfMarkTag};
+    use crate::window_consts as window;
+
+    pub const NUMBER: FieldOffset<XfMarkTag, i32> = FieldOffset::new(window::EXTENDED_MARK_NUMBER);
 }
 
 /// Typed `wininfo_T` field offsets.
