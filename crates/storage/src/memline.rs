@@ -9,7 +9,7 @@ use reovim_base::{
     Position,
     allocation::{reovim_xfree, reovim_xmemdup, reovim_xmemdupz, reovim_xrealloc},
     garray::string_len,
-    text_unicode::reovim_text_utflen,
+    text_unicode::utflen_slice,
     typed_refs::{
         BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveMemfileMut, MemfileTag,
         buf,
@@ -52,6 +52,7 @@ pub const B_P_FIXEOL: usize = 10384;
 pub const B_P_BIN: usize = 10136;
 pub const B_P_EOL: usize = 10380;
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Stack {
     pub number: i64,
     pub low: i32,
@@ -153,15 +154,6 @@ fn is_large_file(buf: &LiveBufferMut<'_>) -> bool {
 fn ml_error(kind: i32, buf: &LiveBufferMut<'_>, arg: i64) {
     // SAFETY: `LiveBufferMut` guarantees `buf.as_ptr()` is a live `buf_T*` for error reporting.
     unsafe { reovim_upcall_l2_ml_error(kind, buf.as_ptr(), arg) }
-}
-
-#[inline]
-fn text_utflen(bytes: &[u8]) -> (usize, usize) {
-    let mut points = 0usize;
-    let mut units = 0usize;
-    // SAFETY: `bytes` is readable for `bytes.len()` bytes and output pointers are valid local refs.
-    unsafe { reovim_text_utflen(bytes.as_ptr(), bytes.len(), &raw mut points, &raw mut units) };
-    (points, units)
 }
 
 #[inline]
@@ -574,12 +566,11 @@ impl Lines {
         // SAFETY: When `self.text` is non-null inside an open `Lines` cache, it points to a
         // NUL-terminated line buffer of at least `self.text_length` bytes when `text_length > 0`.
         unsafe {
-            let len = if self.text_length > 0 {
-                self.text_length as usize
+            if self.text_length > 0 {
+                core::slice::from_raw_parts(self.text, self.text_length as usize)
             } else {
-                CStr::from_ptr(self.text.cast()).to_bytes_with_nul().len()
-            };
-            core::slice::from_raw_parts(self.text, len)
+                CStr::from_ptr(self.text.cast()).to_bytes_with_nul()
+            }
         }
     }
 
@@ -606,18 +597,17 @@ impl Lines {
             let old_cap = self.capacity.max(0) as usize;
             let new_cap = (self.capacity + 5).max(0) as usize;
             self.capacity += 5;
-            // SAFETY: `self.stack` is null or `reovim_xrealloc`-managed; new slots are zero-initialized.
-            unsafe {
-                self.stack =
-                    reovim_xrealloc(self.stack.cast(), mem::size_of::<Stack>() * new_cap).cast();
-                for slot in old_cap..new_cap {
-                    self.stack.add(slot).write(Stack {
-                        number: 0,
-                        low: 0,
-                        high: 0,
-                        index: 0,
-                    });
-                }
+            // SAFETY: `self.stack` is null or `reovim_xrealloc`-managed for `new_cap` `Stack` items.
+            self.stack = unsafe {
+                reovim_xrealloc(self.stack.cast(), mem::size_of::<Stack>() * new_cap).cast()
+            };
+            if let Some(tail) = self.stack_allocated_mut().get_mut(old_cap..new_cap) {
+                tail.fill(Stack {
+                    number: 0,
+                    low: 0,
+                    high: 0,
+                    index: 0,
+                });
             }
         }
         self.top += 1;
@@ -647,13 +637,11 @@ impl Lines {
             return;
         };
         self.chunk_capacity = new_cap as i32;
-        // SAFETY: `self.chunks` is null or `reovim_xrealloc`-managed; new slots are zero-initialized.
-        unsafe {
-            self.chunks =
-                reovim_xrealloc(self.chunks.cast(), mem::size_of::<Chunk>() * new_cap).cast();
-            for slot in old_cap..new_cap {
-                self.chunks.add(slot).write(Chunk { lines: 0, bytes: 0 });
-            }
+        // SAFETY: `self.chunks` is null or `reovim_xrealloc`-managed for `new_cap` `Chunk` items.
+        self.chunks =
+            unsafe { reovim_xrealloc(self.chunks.cast(), mem::size_of::<Chunk>() * new_cap).cast() };
+        if let Some(tail) = self.chunks_cap_mut().get_mut(old_cap..new_cap) {
+            tail.fill(Chunk { lines: 0, bytes: 0 });
         }
         if was_null {
             self.chunk_count = 1;
@@ -1292,7 +1280,7 @@ fn ml_deleted_len_live(buf: &mut LiveBufferMut<'_>, text: &[u8]) {
     let d2 = buf.read(buf::DELETED_BYTES2).wrapping_add(bytes);
     buf.write(buf::DELETED_BYTES2, d2);
     if buf.read(buf::UPDATE_NEED_CODEPOINTS) {
-        let (points, units) = text_utflen(text);
+        let (points, units) = utflen_slice(text);
         let cp = buf.read(buf::DELETED_CODEPOINTS) + points + 1;
         let cu = buf.read(buf::DELETED_CODEUNITS) + units + 1;
         buf.write(buf::DELETED_CODEPOINTS, cp);
@@ -1302,23 +1290,25 @@ fn ml_deleted_len_live(buf: &mut LiveBufferMut<'_>, text: &[u8]) {
 
 /// # Safety
 /// b is live; input text is terminated and len follows Native's -1 or nonnegative prefix contract.
-pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, mut len: isize) {
+pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, len: isize) {
     if reovim_base::editor_globals::inhibit_delete_count() != 0 {
         return;
     }
     // SAFETY: Caller guarantees `b` is live and `text` obeys Native's `-1` or nonnegative length contract.
     let Some((mut buf, bytes)) = (unsafe {
         LiveBufferMut::from_raw(b).map(|buf| {
-            if (0..=16).contains(&len) {
-                let slice = core::slice::from_raw_parts(text, len as usize);
-                len = bounded_cstr_len(slice) as isize;
+            let slice = if (0..=16).contains(&len) {
+                let raw = core::slice::from_raw_parts(text, len as usize);
+                &raw[..bounded_cstr_len(raw)]
             } else if len >= 0 {
-                use reovim_base::libc_ext::strnlen;
-                len = strnlen(text.cast(), len as usize) as isize;
+                let bounded_len = reovim_base::libc_ext::strnlen(text.cast(), len as usize);
+                core::slice::from_raw_parts(text, bounded_len)
             } else if len == -1 {
-                len = string_len(text) as isize;
-            }
-            (buf, core::slice::from_raw_parts(text, len.max(0) as usize))
+                CStr::from_ptr(text.cast()).to_bytes()
+            } else {
+                &[]
+            };
+            (buf, slice)
         })
     }) else {
         return;
@@ -1799,6 +1789,67 @@ fn ml_replace_finish_owned(
     1
 }
 
+fn ml_prepare_in_place_replace(
+    buf: &mut LiveBufferMut<'_>,
+    n: i32,
+    text_addr: Option<usize>,
+) -> Option<BlockHandle> {
+    let cache_num = lines_mut(buf).number;
+    if cache_num != n {
+        ml_flush_live(buf, false);
+    } else if lines_mut(buf).flags & (2 | 16) != 0 {
+        let l = lines_mut(buf);
+        let aliases_prev = text_addr.is_some_and(|addr| {
+            let prev = l.text as usize;
+            let end = prev + l.text_length.max(0) as usize;
+            addr >= prev && addr < end
+        });
+        if !aliases_prev {
+            l.free_cached_text();
+            l.flags &= !(2 | 16);
+        }
+    }
+    if lines_mut(buf).flags & (2 | 16) != 0 {
+        return None;
+    }
+    let mut handle = ml_find_live(buf, n, 0x13)?;
+    if let Some(addr) = text_addr {
+        let aliases_block = handle.lock_data().is_none_or(|db| {
+            let (blk_start, blk_end) = db.addr_range();
+            addr >= blk_start && addr < blk_end
+        });
+        if aliases_block {
+            return None;
+        }
+    }
+    Some(handle)
+}
+
+fn ml_replace_in_place_commit(
+    buf: &mut LiveBufferMut<'_>,
+    handle: &mut BlockHandle,
+    n: i32,
+    new_bytes: &[u8],
+) -> bool {
+    let Some((dst, extra)) = datablock_replace_in_place(buf, handle, n, new_bytes, true, true)
+    else {
+        return false;
+    };
+    let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
+    buf.write(buf::FLUSH_COUNT, flush_count);
+    let new_len = (new_bytes.len() as i32).wrapping_add(1);
+    let l = lines_mut(buf);
+    l.text = dst;
+    l.text_length = new_len;
+    l.number = n;
+    l.byte_offset = 0;
+    l.flags &= !(1 | 2 | 16);
+    if extra != 0 {
+        ml_update_chunk_live(buf, n, extra, 3);
+    }
+    true
+}
+
 /// # Safety
 /// Replacement ownership/copy/noalloc and change callback ordering match Native.
 pub unsafe extern "C-unwind" fn reovim_ml_replace(
@@ -1820,48 +1871,15 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         if lines_mut(&mut buf).file.is_null() && reovim_upcall_l2_ml_open_buffer() == 0 {
             return 0;
         }
-        if copy && !noalloc && !is_large_file(&buf) {
-            let cache_num = lines_mut(&mut buf).number;
-            if cache_num != n {
-                ml_flush_live(&mut buf, false);
-            } else if lines_mut(&mut buf).flags & (2 | 16) != 0 {
-                let l = lines_mut(&mut buf);
-                let prev = l.text;
-                let aliases_prev = (text as usize) >= (prev as usize)
-                    && (text as usize) < (prev as usize) + l.text_length.max(0) as usize;
-                if !aliases_prev {
-                    l.free_cached_text();
-                    l.flags &= !(2 | 16);
-                }
-            }
-            if lines_mut(&mut buf).flags & (2 | 16) == 0
-                && let Some(mut handle) = ml_find_live(&mut buf, n, 0x13)
-            {
-                let aliases_block = handle.lock_data().is_none_or(|db| {
-                    let (blk_start, blk_end) = db.addr_range();
-                    let text_addr = text as usize;
-                    text_addr >= blk_start && text_addr < blk_end
-                });
-                if !aliases_block {
-                    let new_slice = core::slice::from_raw_parts(text, length);
-                    if let Some((dst, extra)) =
-                        datablock_replace_in_place(&mut buf, &mut handle, n, new_slice, true, true)
-                    {
-                        let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
-                        buf.write(buf::FLUSH_COUNT, flush_count);
-                        let new_len = (length as i32).wrapping_add(1);
-                        let l = lines_mut(&mut buf);
-                        l.text = dst;
-                        l.text_length = new_len;
-                        l.number = n;
-                        l.byte_offset = 0;
-                        l.flags &= !(1 | 2 | 16);
-                        if extra != 0 {
-                            ml_update_chunk_live(&mut buf, n, extra, 3);
-                        }
-                        return 1;
-                    }
-                }
+        if copy
+            && !noalloc
+            && !is_large_file(&buf)
+            && let Some(mut handle) =
+                ml_prepare_in_place_replace(&mut buf, n, Some(text as usize))
+        {
+            let new_slice = core::slice::from_raw_parts(text, length);
+            if ml_replace_in_place_commit(&mut buf, &mut handle, n, new_slice) {
+                return 1;
             }
         }
         if copy {
@@ -2098,13 +2116,12 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_buf(
     copy: bool,
     noalloc: bool,
 ) -> i32 {
+    if text.is_null() {
+        return 0;
+    }
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
-        let len = if text.is_null() {
-            usize::MAX
-        } else {
-            string_len(text)
-        };
+        let len = string_len(text);
         reovim_ml_replace(b, n, text, len, copy, noalloc)
     }
 }
@@ -2143,34 +2160,12 @@ pub unsafe fn reovim_ml_has_update_listeners(b: *mut c_void) -> bool {
 }
 
 fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noalloc: bool) -> i32 {
-    if !noalloc && !is_large_file(buf) {
-        let cache_num = lines_mut(buf).number;
-        if cache_num != n {
-            ml_flush_live(buf, false);
-        } else if lines_mut(buf).flags & (2 | 16) != 0 {
-            let l = lines_mut(buf);
-            l.free_cached_text();
-            l.flags &= !(2 | 16);
-        }
-        if lines_mut(buf).flags & (2 | 16) == 0
-            && let Some(mut handle) = ml_find_live(buf, n, 0x13)
-            && let Some((dst, extra)) =
-                datablock_replace_in_place(buf, &mut handle, n, bytes, true, true)
-        {
-            let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
-            buf.write(buf::FLUSH_COUNT, flush_count);
-            let new_len = (bytes.len() as i32).wrapping_add(1);
-            let l = lines_mut(buf);
-            l.text = dst;
-            l.text_length = new_len;
-            l.number = n;
-            l.byte_offset = 0;
-            l.flags &= !(1 | 2 | 16);
-            if extra != 0 {
-                ml_update_chunk_live(buf, n, extra, 3);
-            }
-            return 1;
-        }
+    if !noalloc
+        && !is_large_file(buf)
+        && let Some(mut handle) = ml_prepare_in_place_replace(buf, n, None)
+        && ml_replace_in_place_commit(buf, &mut handle, n, bytes)
+    {
+        return 1;
     }
     let mut with_nul = Vec::with_capacity(bytes.len() + 1);
     with_nul.extend_from_slice(bytes);
@@ -3135,19 +3130,25 @@ pub unsafe extern "C-unwind" fn reovim_ml_position_length(p: *const Position) ->
 /// # Safety
 /// Position references a live line or the Native MAXCOL sentinel.
 pub unsafe extern "C-unwind" fn reovim_ml_position_char(p: *const Position) -> i32 {
-    // SAFETY: Caller guarantees `p` points to a readable `Position` and current line is live.
-    unsafe {
-        let pos = *p;
-        let Some(mut buf) = current_live_mut() else {
-            return 0;
-        };
-        if pos.col == i32::MAX || pos.col > ml_get_length_live(&mut buf, pos.line) {
-            0
-        } else {
-            let ptr = ml_get_impl_live(&mut buf, pos.line, false).wrapping_add(pos.col as usize);
-            reovim_base::utf8::reovim_utf_ptr2char(ptr)
-        }
+    // SAFETY: Caller guarantees `p` points to a readable `Position`.
+    let pos = unsafe { *p };
+    let Some(mut buf) = current_live_mut() else {
+        return 0;
+    };
+    let line_len = ml_get_length_live(&mut buf, pos.line);
+    if pos.col == i32::MAX || pos.col > line_len || pos.col < 0 {
+        return 0;
     }
+    let l = lines_mut(&mut buf);
+    let bytes: &[u8] = if l.file.is_null() {
+        b""
+    } else if pos.line > l.count {
+        b"???"
+    } else {
+        l.cached_bytes()
+    };
+    let tail = bytes.get(pos.col as usize..).unwrap_or(&[]);
+    reovim_base::utf8::decode_with_length_slice(tail).1
 }
 /// Per-line chunk update for `k` deleted lines, as `reovim_ml_delete_impl` does.
 fn delete_block_lines_one_by_one(buf: &mut LiveBufferMut<'_>, first: i32, sizes: &[i32]) {
@@ -3400,7 +3401,7 @@ pub unsafe fn reovim_ml_append_bulk_ptrs(
             return 0;
         };
         if lines_mut(&mut buf).file.is_null() {
-            if b == *current() {
+            if current_live_mut().is_some_and(|cur| cur.as_ptr() == b) {
                 if reovim_upcall_l2_ml_open_buffer() == 0 {
                     return 0;
                 }
@@ -3539,12 +3540,14 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(p: *mut Position) -> i32 {
         let Some(mut buf) = current_live_mut() else {
             return -1;
         };
-        if pos.col != i32::MAX {
-            let text = ml_get_impl_live(&mut buf, pos.line, false).wrapping_add(pos.col as usize);
-            if *text != 0 {
-                let len = reovim_upcall_l3_utfc_ptr2len(text);
+        if pos.col != i32::MAX && pos.col >= 0 {
+            let col = pos.col as usize;
+            let text = ml_get_impl_live(&mut buf, pos.line, false);
+            let line = ml_get_line_bytes(&mut buf, pos.line);
+            if col < line.len() {
+                let len = reovim_upcall_l3_utfc_ptr2len(text.add(col));
                 pos.col += len;
-                return if *text.add(len as usize) != 0 { 0 } else { 2 };
+                return if col + len as usize >= line.len() { 2 } else { 0 };
             }
         }
         if pos.line != lines_mut(&mut buf).count {
