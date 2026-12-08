@@ -9,7 +9,7 @@ use crate::{
         },
         reovim_fileio_read_eintr,
     },
-    message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
+    message::{FormatArg, semsg_fmt, smsg_fmt},
     startup::globals_retired,
     value::abi_types::Exarg,
 };
@@ -142,14 +142,7 @@ use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask
 use reovim_storage::filesystem_buffered::errno_ptr;
 
 pub(super) fn read_changed_error() {
-    // SAFETY: Called on the main thread with a static NUL-terminated error message.
-    unsafe {
-        emsg(
-            c"E812: Autocommands changed buffer or buffer name"
-                .as_ptr()
-                .cast(),
-        );
-    }
+    crate::message::emsg_cstr(c"E812: Autocommands changed buffer or buffer name");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

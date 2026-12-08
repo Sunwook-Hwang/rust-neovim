@@ -28,8 +28,7 @@ pub unsafe fn copy_option_part(
     unsafe { crate::options::copy_option_part(option, buf, len, sep.cast_mut()) }
 }
 use crate::message::{
-    reovim_give_warning as give_warning, reovim_iemsg as iemsg,
-    reovim_internal_error as internal_error, reovim_msg as msg, reovim_msg_puts_hl as msg_puts_hl,
+    reovim_give_warning as give_warning, reovim_internal_error as internal_error,
     reovim_verb_msg as verb_msg,
 };
 pub(super) use crate::message::{reovim_messaging as messaging, reovim_msg_end as msg_end};
@@ -230,8 +229,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_extmark(
     unsafe { extmark_apply_undo(*object.cast(), undo) }
 }
 pub(super) extern "C-unwind" fn reovim_undo_native_apply_error() {
-    // SAFETY: Emits static internal error message on the main thread.
-    unsafe { iemsg(s(c"E438: u_undo: line numbers wrong")) }
+    crate::message::iemsg_cstr(c"E438: u_undo: line numbers wrong");
 }
 pub(super) extern "C-unwind" fn reovim_undo_native_time_error(step: i32, internal: bool) {
     // SAFETY: Emits static or stack-formatted error message on the main thread.
@@ -318,13 +316,14 @@ pub(super) unsafe extern "C" fn reovim_undo_native_leaf_saved(
     }
 }
 pub(super) extern "C-unwind" fn reovim_undo_native_list_message(header: bool) {
-    // SAFETY: Emits static `:undolist` message on the main thread.
-    unsafe {
-        if header {
-            msg_puts_hl(s(c"number changes  when               saved"), HLF_T, false);
-        } else {
-            msg(s(c"Nothing to undo"), 0);
-        }
+    if header {
+        crate::message::msg_puts_hl_bytes(
+            b"number changes  when               saved",
+            HLF_T,
+            false,
+        );
+    } else {
+        crate::message::msg_cstr(c"Nothing to undo", 0);
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_make_directory(

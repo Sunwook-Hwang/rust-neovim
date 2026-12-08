@@ -444,8 +444,7 @@ pub(super) fn recovery_file(count: i32, name: &core::ffi::CStr) {
     }
 }
 pub(super) fn recovery_none() {
-    // SAFETY: Runs on the editor main thread with initialized message state.
-    unsafe { msg_puts(c"      -- none --\n".as_ptr().cast()) }
+    crate::message::msg_puts_hl_bytes(b"      -- none --\n", 0, false);
 }
 pub(super) fn expand(source: &core::ffi::CStr, dest: &mut [u8]) {
     // SAFETY: `source` is NUL-terminated and `dest` provides `dest.len()` writable bytes.
@@ -464,10 +463,7 @@ pub(super) fn report_username(uid: u64, out: &mut [u8]) -> i32 {
     unsafe { os_get_uname(uid as u32, out.as_mut_ptr(), out.len()) }
 }
 pub(super) fn attention_error() {
-    // SAFETY: Runs on the editor main thread with initialized message state.
-    unsafe {
-        emsg(c"E325: ATTENTION".as_ptr().cast());
-    }
+    crate::message::emsg_cstr(c"E325: ATTENTION");
 }
 
 pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
@@ -657,8 +653,7 @@ pub(super) fn recovery_kind(kind: RecoveryMsgKind) {
         RecoveryMsgKind::Error => c"emsg",
         RecoveryMsgKind::Warning => c"wmsg",
     };
-    // SAFETY: Main-thread message subsystem upholds invariants.
-    unsafe { msg_ext_set_kind(label.as_ptr().cast()) }
+    crate::message::msg_ext_set_kind_cstr(label);
 }
 pub(super) use crate::storage::buffer_retired::buf_spname as recovery_special;
 pub(super) fn recovery_name(buffer: LiveBuffer<'_>, name: &core::ffi::CStr) -> i32 {

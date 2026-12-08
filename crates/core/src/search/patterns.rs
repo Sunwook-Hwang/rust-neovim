@@ -3766,18 +3766,11 @@ pub unsafe fn history(pat: *mut u8, len: usize) {
 }
 #[inline]
 fn missing_pattern(subst: bool) {
-    // SAFETY: Called on the main thread with static NUL-terminated error strings.
-    unsafe {
-        (crate::value::typval_retired::reovim_value_message)(
-            if subst {
-                c"E33: No previous substitute regular expression"
-            } else {
-                c"E35: No previous regular expression"
-            }
-            .as_ptr()
-            .cast(),
-        );
-    }
+    crate::message::emsg_cstr(if subst {
+        c"E33: No previous substitute regular expression"
+    } else {
+        c"E35: No previous regular expression"
+    });
 }
 #[inline]
 fn reverse(text: &core::ffi::CStr) -> *mut u8 {
@@ -3957,15 +3950,12 @@ fn format_i32_padded(dst: &mut [u8], value: i32, width: usize, suffix: &[u8]) ->
 
 #[inline]
 fn path_numbers(count: i32, lnum: i32) {
-    // SAFETY: `buf` is a NUL-terminated 64-byte stack buffer passed to main-thread message APIs.
-    unsafe {
-        let mut buf = [0u8; 64];
-        format_i32_padded(&mut buf, count, 3, b": ");
-        crate::message::reovim_msg_puts(buf.as_ptr());
-        format_i32_padded(&mut buf, lnum, 4, b"");
-        crate::message::reovim_msg_puts_hl(buf.as_ptr(), 12, false);
-        crate::message::reovim_msg_puts(c" ".as_ptr().cast());
-    }
+    let mut buf = [0u8; 64];
+    let n = format_i32_padded(&mut buf, count, 3, b": ");
+    crate::message::msg_puts_hl_bytes(&buf[..n], 0, false);
+    let n = format_i32_padded(&mut buf, lnum, 4, b"");
+    crate::message::msg_puts_hl_bytes(&buf[..n], 12, false);
+    crate::message::msg_puts_hl_bytes(b" ", 0, false);
 }
 #[inline]
 fn print_line(line: &core::ffi::CStr) {
