@@ -177,15 +177,17 @@ fn win_set_minimal_style_live(w: &mut reovim_base::typed_refs::LiveWindowMut<'_>
     }
 }
 
-/// # Safety
-/// Retains Neovim's C window entry point contract.
-#[unsafe(export_name = "win_set_minimal_style")]
-pub unsafe extern "C" fn entry_win_set_minimal_style(window: *mut c_void) {
-    // SAFETY: Caller guarantees `window` is a live writable `win_T*` on the main thread.
-    if let Some(mut w) = unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) } {
-        win_set_minimal_style_live(&mut w);
+export!(
+    entry_custom "win_set_minimal_style",
+    entry_win_set_minimal_style,
+    (window: *mut c_void) -> (),
+    {
+        // SAFETY: Caller guarantees `window` is a live writable `win_T*` on the main thread.
+        if let Some(mut w) = unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) } {
+            win_set_minimal_style_live(&mut w);
+        }
     }
-}
+);
 pub use entry_win_set_minimal_style as reovim_win_set_minimal_style;
 
 fn configure_float_copy_live(
@@ -390,7 +392,12 @@ fn win_float_remove(bang: bool, mut count: i32) {
         }
     }
 }
-export!(safe_entry "win_float_remove", entry_win_float_remove, win_float_remove, (bang: bool, count: i32) -> ());
+export!(
+    entry_custom "win_float_remove",
+    entry_win_float_remove,
+    (bang: bool, count: i32) -> (),
+    { win_float_remove(bang, count) }
+);
 
 fn win_check_anchored_floats_live(anchor_win: reovim_base::typed_refs::LiveWindow<'_>) {
     let handle = anchor_win.handle();
@@ -408,15 +415,17 @@ fn win_check_anchored_floats_live(anchor_win: reovim_base::typed_refs::LiveWindo
     }
 }
 
-/// # Safety
-/// Retains Neovim's C window entry point contract.
-#[unsafe(export_name = "win_check_anchored_floats")]
-pub unsafe extern "C" fn entry_win_check_anchored_floats(anchor: *mut c_void) {
-    // SAFETY: Caller guarantees `anchor` is a live `win_T*` for the duration of this call.
-    if let Some(anchor_win) = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(anchor) } {
-        win_check_anchored_floats_live(anchor_win);
+export!(
+    entry_custom "win_check_anchored_floats",
+    entry_win_check_anchored_floats,
+    (anchor: *mut c_void) -> (),
+    {
+        // SAFETY: Caller guarantees `anchor` is a live `win_T*` for the duration of this call.
+        if let Some(anchor_win) = unsafe { reovim_base::typed_refs::LiveWindow::from_raw(anchor) } {
+            win_check_anchored_floats_live(anchor_win);
+        }
     }
-}
+);
 pub use entry_win_check_anchored_floats as reovim_win_check_anchored_floats;
 
 fn reconfig_float_list(windows: &[WindowRef]) {
@@ -450,7 +459,13 @@ fn win_float_update_statusline() {
     }
     reconfig_float_list(&to_reconfig);
 }
-export!(safe_entry "win_float_update_statusline", entry_win_float_update_statusline, reovim_win_float_update_statusline, win_float_update_statusline, () -> ());
+export!(
+    entry_custom "win_float_update_statusline",
+    entry_win_float_update_statusline,
+    () -> (),
+    { win_float_update_statusline() }
+);
+pub use entry_win_float_update_statusline as reovim_win_float_update_statusline;
 
 fn win_float_anchor_laststatus() {
     let mut cur = super::host::firstwin_live_mut();
@@ -461,7 +476,12 @@ fn win_float_anchor_laststatus() {
         cur = win.into_next();
     }
 }
-export!(safe_entry "win_float_anchor_laststatus", entry_win_float_anchor_laststatus, win_float_anchor_laststatus, () -> ());
+export!(
+    entry_custom "win_float_anchor_laststatus",
+    entry_win_float_anchor_laststatus,
+    () -> (),
+    { win_float_anchor_laststatus() }
+);
 
 fn win_reconfig_floats() {
     let mut cur = super::host::lastwin_live();
@@ -475,7 +495,12 @@ fn win_reconfig_floats() {
     }
     reconfig_float_list(&to_reconfig);
 }
-export!(safe_entry "win_reconfig_floats", entry_win_reconfig_floats, win_reconfig_floats, () -> ());
+export!(
+    entry_custom "win_reconfig_floats",
+    entry_win_reconfig_floats,
+    () -> (),
+    { win_reconfig_floats() }
+);
 
 fn win_float_valid_ref(target: WindowRef) -> bool {
     let mut cur = super::host::firstwin_live();
@@ -501,7 +526,13 @@ fn win_float_find_preview() -> *mut c_void {
     }
     ptr::null_mut()
 }
-export!(safe_entry "win_float_find_preview", entry_win_float_find_preview, reovim_win_float_find_preview, win_float_find_preview, () -> *mut c_void);
+export!(
+    entry_custom "win_float_find_preview",
+    entry_win_float_find_preview,
+    () -> *mut c_void,
+    { win_float_find_preview() }
+);
+pub use entry_win_float_find_preview as reovim_win_float_find_preview;
 
 fn win_float_find_altwin_live(
     target_ref: Option<WindowRef>,
@@ -535,18 +566,17 @@ fn win_float_find_altwin_live(
     }
 }
 
-/// # Safety
-/// Retains Neovim's C window entry point contract.
-#[unsafe(export_name = "win_float_find_altwin")]
-pub unsafe extern "C" fn entry_win_float_find_altwin(
-    win: *const c_void,
-    tp: *const c_void,
-) -> *mut c_void {
-    // SAFETY: When non-null, caller guarantees `tp` is a live `tabpage_T*`.
-    let explicit_tab = unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp.cast_mut()) };
-    win_float_find_altwin_live(WindowRef::from_raw(win.cast_mut()), explicit_tab)
-        .map_or(ptr::null_mut(), WindowRef::as_ptr)
-}
+export!(
+    entry_custom "win_float_find_altwin",
+    entry_win_float_find_altwin,
+    (win: *const c_void, tp: *const c_void) -> *mut c_void,
+    {
+        // SAFETY: When non-null, caller guarantees `tp` is a live `tabpage_T*`.
+        let explicit_tab = unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tp.cast_mut()) };
+        win_float_find_altwin_live(WindowRef::from_raw(win.cast_mut()), explicit_tab)
+            .map_or(ptr::null_mut(), WindowRef::as_ptr)
+    }
+);
 pub use entry_win_float_find_altwin as reovim_win_float_find_altwin;
 
 fn handle_error_and_cleanup(window: Option<WindowRef>, error: &mut ApiError) -> *mut c_void {
@@ -629,25 +659,34 @@ fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
         live_win.as_ptr()
     }
 }
-export!(safe_entry "win_float_create_preview", entry_win_float_create_preview, reovim_win_float_create_preview, win_float_create_preview, (enter: bool, new_buffer: bool) -> *mut c_void);
+export!(
+    entry_custom "win_float_create_preview",
+    entry_win_float_create_preview,
+    (enter: bool, new_buffer: bool) -> *mut c_void,
+    { win_float_create_preview(enter, new_buffer) }
+);
+pub use entry_win_float_create_preview as reovim_win_float_create_preview;
 
-/// # Safety
-/// Retains Neovim's C window entry point contract.
-#[unsafe(export_name = "win_border_height")]
-pub unsafe extern "C" fn entry_win_border_height(window: *mut c_void) -> i32 {
-    // SAFETY: C caller guarantees `window` is a live `win_T*` for the duration of this call.
-    unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
-        .map_or(0, reovim_base::typed_refs::LiveWindow::border_height)
-}
-
-/// # Safety
-/// Retains Neovim's C window entry point contract.
-#[unsafe(export_name = "win_border_width")]
-pub unsafe extern "C" fn entry_win_border_width(window: *mut c_void) -> i32 {
-    // SAFETY: C caller guarantees `window` is a live `win_T*` for the duration of this call.
-    unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
-        .map_or(0, reovim_base::typed_refs::LiveWindow::border_width)
-}
+export!(
+    entry_custom "win_border_height",
+    entry_win_border_height,
+    (window: *mut c_void) -> i32,
+    {
+        // SAFETY: C caller guarantees `window` is a live `win_T*` for the duration of this call.
+        unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
+            .map_or(0, reovim_base::typed_refs::LiveWindow::border_height)
+    }
+);
+export!(
+    entry_custom "win_border_width",
+    entry_win_border_width,
+    (window: *mut c_void) -> i32,
+    {
+        // SAFETY: C caller guarantees `window` is a live `win_T*` for the duration of this call.
+        unsafe { reovim_base::typed_refs::LiveWindow::from_raw(window) }
+            .map_or(0, reovim_base::typed_refs::LiveWindow::border_width)
+    }
+);
 
 use float_zindex_cmp as float_zindex_cmp_native;
 
@@ -670,7 +709,8 @@ export!(
     (wp: *mut c_void, last: bool, fconfig: crate::value::abi_types::Config, err: *mut ApiError) -> *mut c_void,
     {
         let mut fconfig = fconfig;
-        win_new_float(wp, last, (&raw mut fconfig).cast(), err)
+        // SAFETY: C caller passes valid `wp` (or null), initialized `Config`, and writable `ApiError*`.
+        unsafe { win_new_float(wp, last, (&raw mut fconfig).cast(), err) }
     }
 );
 export!(
@@ -679,11 +719,14 @@ export!(
     (wp: *mut c_void, fconfig: crate::value::abi_types::Config) -> (),
     {
         let mut fconfig = fconfig;
-        reovim_win_config_float(wp, (&raw mut fconfig).cast())
+        // SAFETY: C caller passes a live writable `win_T*` and initialized `Config`.
+        if let Some(mut w) = unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(wp) } {
+            win_config_float_live(&mut w, &mut fconfig);
+        }
     }
 );
 export!(
-    safe_entry_custom "win_float_valid",
+    entry_custom "win_float_valid",
     entry_win_float_valid,
     (win: *const c_void) -> bool,
     { WindowRef::from_raw(win.cast_mut()).is_some_and(win_float_valid_ref) }

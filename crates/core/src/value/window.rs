@@ -43,14 +43,6 @@ macro_rules! export {
             $kernel(args, &mut ret);
         }
     };
-    (internal $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains Neovim's C window entry point contract.
@@ -81,46 +73,7 @@ macro_rules! export {
         /// # Safety
         /// Retains Neovim's C window entry point contract.
         #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $body }
-        }
-    };
-    (safe_entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C window entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
-    };
-    (safe_entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
-        /// # Safety
-        /// Retains Neovim's C window entry point contract.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
-    };
-    (safe_entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
-        /// # Safety
-        /// Retains Neovim's C window entry point contract.
-        #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
-    };
-    (safe_internal $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            $kernel($($arg),*)
-        }
     };
 }
 use reovim_base::typed_refs::{

@@ -595,6 +595,13 @@ impl<'a> ValueMut<'a> {
         self.0.data.string = ptr::null_mut();
     }
 
+    /// Sets the return value to a Vimscript `String` taking ownership of a C-allocated buffer (or null).
+    #[inline]
+    pub fn set_owned_string(&mut self, owned: *mut u8) {
+        self.0.kind = STRING;
+        self.0.data.string = owned;
+    }
+
     /// Sets the return value to a freshly allocated Vimscript `String` copied from `bytes`.
     #[inline]
     pub fn set_bytes(&mut self, bytes: &[u8]) {

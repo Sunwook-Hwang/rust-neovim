@@ -64,16 +64,6 @@ pub fn arabic_shaping() -> bool {
                 == 0
     }
 }
-macro_rules! export {
-    ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed host state and arguments satisfy the corresponding pinned C contract.
-        pub unsafe extern "C" fn $symbol($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
 fn encoding_prefix_len(name: &[u8]) -> usize {
     if name.starts_with(b"2byte-") {
         6
@@ -182,18 +172,24 @@ fn enc_alias_search_bytes(name: &[u8]) -> i32 {
         .find(|entry| entry.name.to_bytes() == name)
         .map_or(-1, |entry| entry.canonical)
 }
-unsafe fn enc_canon_props(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let i = enc_canon_search_bytes(bytes);
-        if i >= 0 {
-            retired::mbyte_hf::encodings()[i as usize].props
-        } else {
-            fallback_encoding_props(bytes)
-        }
+/// Pure Safe Rust lookup of canonical encoding property flags by encoding name bytes.
+fn enc_canon_props_bytes(bytes: &[u8]) -> i32 {
+    let i = enc_canon_search_bytes(bytes);
+    if i >= 0 {
+        retired::mbyte_hf::encodings()[i as usize].props
+    } else {
+        fallback_encoding_props(bytes)
     }
 }
+
+/// # Safety
+/// Caller passes a valid NUL-terminated encoding name.
+pub unsafe extern "C" fn reovim_enc_canon_props(name: *const u8) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+    enc_canon_props_bytes(bytes)
+}
+
 /// Pure Safe Rust encoding canonicalization returning `None` for `"default"` (caller substitutes `fenc_default`).
 fn enc_canonize_bytes(input: &[u8]) -> Option<Vec<u8>> {
     if input == b"default" {
@@ -214,21 +210,42 @@ fn enc_canonize_bytes(input: &[u8]) -> Option<Vec<u8>> {
     Some(normalized)
 }
 
-unsafe fn enc_canonize(name: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name.
+/// Allocates a C-owned NUL-terminated copy of `bytes` via `xmemdupz`.
+#[inline]
+fn alloc_c_bytes(bytes: &[u8]) -> *mut u8 {
+    // SAFETY: `bytes` is a valid readable slice; `xmemdupz` allocates `bytes.len() + 1` bytes with a trailing NUL.
+    unsafe { crate::allocation::xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
+}
+
+/// Reads the editor's live default encoding (`fenc_default`) as owned bytes.
+fn default_encoding_bytes() -> Vec<u8> {
+    // SAFETY: `default_encoding()` returns a pointer to the editor's live NUL-terminated default encoding string.
     unsafe {
-        let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        match enc_canonize_bytes(input) {
-            None => {
-                crate::allocation::xstrdup((*retired::mbyte_hf::default_encoding()).cast()).cast()
-            }
-            Some(canon) => crate::allocation::xmemdupz(canon.as_ptr().cast(), canon.len()).cast(),
-        }
+        core::ffi::CStr::from_ptr((*retired::mbyte_hf::default_encoding()).cast())
+            .to_bytes()
+            .to_vec()
     }
 }
-unsafe fn enc_locale() -> *mut u8 {
+
+/// Allocates a C-owned canonicalized encoding name string from `input` bytes.
+fn enc_canonize_alloc(input: &[u8]) -> *mut u8 {
+    match enc_canonize_bytes(input) {
+        None => alloc_c_bytes(&default_encoding_bytes()),
+        Some(canon) => alloc_c_bytes(&canon),
+    }
+}
+
+/// # Safety
+/// Caller passes a valid NUL-terminated encoding name.
+pub unsafe extern "C" fn reovim_enc_canonize(name: *mut u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated encoding name.
+    let input = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
+    enc_canonize_alloc(input)
+}
+
+fn enc_locale() -> *mut u8 {
     // SAFETY: Queries locale C strings via `mbyte_hf` and normalizes into a stack buffer.
-    unsafe {
+    let buf = unsafe {
         let mut s = retired::mbyte_hf::locale_codeset();
         if s.is_null() || *s == 0 {
             s = retired::mbyte_hf::locale_setting();
@@ -246,11 +263,18 @@ unsafe fn enc_locale() -> *mut u8 {
             return ptr::null_mut();
         }
         let locale_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        let mut buf = normalize_locale_encoding(locale_bytes, |b| {
+        normalize_locale_encoding(locale_bytes, |b| {
             retired::mbyte_hf::locale_alnum(i32::from(b))
-        });
-        enc_canonize(buf.as_mut_ptr())
-    }
+        })
+    };
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    enc_canonize_alloc(&buf[..len])
+}
+
+/// # Safety
+/// Borrowed host state satisfies the pinned C contract.
+pub unsafe extern "C" fn reovim_enc_locale() -> *mut u8 {
+    enc_locale()
 }
 fn mb_toupper(c: i32) -> i32 {
     // SAFETY: Reads `cmp_flags` global and calls stateless libc/utf8proc case conversion on `i32`.
@@ -326,42 +350,47 @@ fn format_utf8_hex_bytes(
     out
 }
 
-unsafe fn utf_head_off(base: *const u8, p: *const u8) -> i32 {
-    // SAFETY: Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
+/// Slice-based grapheme-cluster head offset for byte index `pos` inside `buf`.
+/// `buf` must contain `0..=pos` and at least up to the end of the UTF-8 character starting at or before `pos` (or NUL).
+fn utf_head_off_slice(buf: &[u8], pos: usize) -> usize {
+    let Some(&byte_at_pos) = buf.get(pos) else {
+        return 0;
+    };
+    if byte_at_pos < 128 {
+        return 0;
+    }
+    let mut start = pos;
+    while start > 0 && buf[start] & 0xc0 == 0x80 && pos - start < 6 {
+        start -= 1;
+    }
+    let last_len = utf8::lead_length(buf[start]);
+    // SAFETY: `buf` is backed by a live UTF-8 slice (NUL-terminated or bounded by `buf.len()`).
     unsafe {
-        if *p < 128 {
+        let mut current = utf8::reovim_utf_ptr2char_info(buf[start..].as_ptr(), last_len);
+        if current < 0 || pos - start >= last_len {
             return 0;
         }
-        let mut start = p;
-        while start > base && *start & 0xc0 == 0x80 && p.offset_from(start) < 6 {
-            start = start.sub(1);
-        }
-        let last_len = utf8::lead_length(*start);
-        let mut current = utf8::reovim_utf_ptr2char_info(start, last_len);
-        if current < 0 || p.offset_from(start) as usize >= last_len {
-            return 0;
-        }
-        let end = start.add(last_len);
+        let end = (start + last_len).min(buf.len());
         let mut bc = retired::reovim_mbyte_boundclass(current);
-        if bc == 4 || start == base {
-            return p.offset_from(start) as i32;
+        if bc == 4 || start == 0 {
+            return pos - start;
         }
         let mut current_pos = start;
         let original = start;
         loop {
-            if *start.sub(1) == 0 {
+            if buf[start - 1] == 0 {
                 break;
             }
-            start = start.sub(1);
-            if *start < 128 {
+            start -= 1;
+            if buf[start] < 128 {
                 break;
             }
-            while start > base && *start & 0xc0 == 0x80 && current_pos.offset_from(start) < 6 {
-                start = start.sub(1);
+            while start > 0 && buf[start] & 0xc0 == 0x80 && current_pos - start < 6 {
+                start -= 1;
             }
-            let len = utf8::lead_length(*start);
-            let previous = utf8::reovim_utf_ptr2char_info(start, len);
-            if previous < 0 || len < current_pos.offset_from(start) as usize {
+            let len = utf8::lead_length(buf[start]);
+            let previous = utf8::reovim_utf_ptr2char_info(buf[start..].as_ptr(), len);
+            if previous < 0 || len < current_pos - start {
                 start = current_pos;
                 break;
             }
@@ -372,35 +401,56 @@ unsafe fn utf_head_off(base: *const u8, p: *const u8) -> i32 {
                 start = current_pos;
                 break;
             }
-            if start == base {
+            if start == 0 {
                 break;
             }
             current_pos = start;
             bc = prev_bc;
             current = previous;
         }
-        if start == original && last_len > p.offset_from(start) as usize {
-            return p.offset_from(start) as i32;
+        if start == original && last_len > pos - start {
+            return pos - start;
         }
         let mut q = start;
-        while q < p {
+        while q < pos {
             let len = grapheme::reovim_utfc_ptr2len_len(
-                q,
-                end.offset_from(q) as i32,
+                buf[q..].as_ptr(),
+                (end.saturating_sub(q)) as i32,
                 retired::utf_composinglike,
             ) as usize;
-            if q.add(len) > p {
-                return p.offset_from(q) as i32;
+            if q + len > pos {
+                return pos - q;
             }
-            q = q.add(len);
+            q += len;
         }
         0
     }
 }
-unsafe fn mb_off_next(base: *const u8, p: *const u8) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+
+/// # Safety
+/// Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
+pub unsafe extern "C" fn reovim_utf_head_off(base: *const u8, p: *const u8) -> i32 {
+    // SAFETY: Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
+    let (buf, pos) = unsafe {
+        if *p < 128 {
+            return 0;
+        }
+        let pos = p.offset_from(base) as usize;
+        let mut tail = 0usize;
+        while tail < 6 && *p.add(tail) != 0 {
+            tail += 1;
+        }
+        (core::slice::from_raw_parts(base, pos + tail), pos)
+    };
+    utf_head_off_slice(buf, pos) as i32
+}
+
+/// # Safety
+/// Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
+pub unsafe extern "C" fn reovim_mb_off_next(base: *const u8, p: *const u8) -> i32 {
+    // SAFETY: Caller guarantees `base <= p` within a NUL-terminated UTF-8 buffer.
     unsafe {
-        let off = utf_head_off(base, p);
+        let off = reovim_utf_head_off(base, p);
         if off == 0 {
             0
         } else {
@@ -409,8 +459,9 @@ unsafe fn mb_off_next(base: *const u8, p: *const u8) -> i32 {
         }
     }
 }
-unsafe fn show_utf8() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+
+fn show_utf8() {
+    // SAFETY: Reads the current cursor line and writes formatted hex into `IObuff` on the main thread.
     unsafe {
         let line = cursor_text();
         let len = grapheme::reovim_utfc_ptr2len(line, retired::utf_composinglike);
@@ -421,19 +472,29 @@ unsafe fn show_utf8() {
         let bytes = core::slice::from_raw_parts(line, len as usize);
         let formatted = format_utf8_hex_bytes(
             bytes,
-            |i| utf8::reovim_utf_ptr2len(line.add(i)) as usize,
+            |i| utf8::reovim_utf_ptr2len(bytes[i..].as_ptr()) as usize,
             crate::value::mbyte::retired::IOSIZE - 20,
         );
-        let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-        let copy_len = formatted
-            .len()
-            .min(crate::value::mbyte::retired::IOSIZE - 1);
-        ptr::copy_nonoverlapping(formatted.as_ptr(), io, copy_len);
-        *io.add(copy_len) = 0;
-        retired::mbyte_hf::show(io);
+        let io = core::slice::from_raw_parts_mut(
+            crate::startup::globals_retired::IObuff.get().cast::<u8>(),
+            crate::value::mbyte::retired::IOSIZE,
+        );
+        let copy_len = formatted.len().min(io.len() - 1);
+        io[..copy_len].copy_from_slice(&formatted[..copy_len]);
+        io[copy_len] = 0;
+        retired::mbyte_hf::show(io.as_mut_ptr());
     }
 }
-unsafe fn mb_check_adjust_col(window: *mut c_void) {
+
+/// # Safety
+/// Borrowed host state satisfies the pinned C contract.
+pub unsafe extern "C" fn reovim_show_utf8() {
+    show_utf8();
+}
+
+/// # Safety
+/// Caller passes a live writable `win_T*` on the editor main thread.
+pub unsafe extern "C" fn reovim_mb_check_adjust_col(window: *mut c_void) {
     use reovim_base::typed_refs::{LiveWindowMut, win};
     // SAFETY: Caller passes a live writable `win_T*` on the editor main thread.
     unsafe {
@@ -449,16 +510,21 @@ unsafe fn mb_check_adjust_col(window: *mut c_void) {
             return;
         };
         let line = retired::mbyte_hf::get_line(live_buf.as_ptr(), cursor.line);
-        let len = garray::string_len(line) as i32;
+        let line_bytes = core::ffi::CStr::from_ptr(line.cast()).to_bytes();
+        let len = line_bytes.len() as i32;
         if len == 0 || old < 0 {
             cursor.col = 0;
         } else {
             if old > len {
                 cursor.col = len - 1;
             }
-            cursor.col -= utf_head_off(line, line.offset(cursor.col as isize));
+            cursor.col -= utf_head_off_slice(line_bytes, cursor.col as usize) as i32;
         }
-        let p = line.offset(cursor.col as isize);
+        let p = if (cursor.col as usize) < line_bytes.len() {
+            line_bytes[cursor.col as usize..].as_ptr()
+        } else {
+            line.add(line_bytes.len())
+        };
         if cursor.extra == 1
             && *p != 9
             && retired::mbyte_hf::print(utf8::reovim_utf_ptr2char(p))
@@ -469,9 +535,7 @@ unsafe fn mb_check_adjust_col(window: *mut c_void) {
         live_win.write(win::CURSOR, cursor);
     }
 }
-export!(reovim_enc_canon_props, enc_canon_props, (name: *const u8) -> i32);
-export!(reovim_enc_canonize, enc_canonize, (name: *mut u8) -> *mut u8);
-export!(reovim_enc_locale, enc_locale, () -> *mut u8);
+
 #[allow(non_snake_case)]
 pub extern "C" fn reovim_mb_toupper(c: i32) -> i32 {
     mb_toupper(c)
@@ -480,22 +544,23 @@ pub extern "C" fn reovim_mb_toupper(c: i32) -> i32 {
 pub extern "C" fn reovim_mb_tolower(c: i32) -> i32 {
     mb_tolower(c)
 }
-export!(reovim_utf_head_off, utf_head_off, (base: *const u8, p: *const u8) -> i32);
-export!(reovim_mb_off_next, mb_off_next, (base: *const u8, p: *const u8) -> i32);
-export!(reovim_show_utf8, show_utf8, () -> ());
-export!(reovim_mb_check_adjust_col, mb_check_adjust_col, (window: *mut c_void) -> ());
-unsafe fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+
+/// # Safety
+/// Caller passes valid NUL-terminated encoding names on the editor main thread.
+pub unsafe extern "C" fn reovim_my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
+    // SAFETY: Caller passes valid NUL-terminated encoding names on the editor main thread.
     unsafe {
         let bad = usize::MAX as *mut c_void;
         if retired::mbyte_hf::iconv_status() == 2 {
             return bad;
         }
-        let to_bytes = core::ffi::CStr::from_ptr(to.cast()).to_bytes();
-        let from_bytes = core::ffi::CStr::from_ptr(from.cast()).to_bytes();
+        let to_cstr = core::ffi::CStr::from_ptr(to.cast()).to_bytes_with_nul();
+        let from_cstr = core::ffi::CStr::from_ptr(from.cast()).to_bytes_with_nul();
+        let to_skip = encoding_prefix_len(&to_cstr[..to_cstr.len() - 1]);
+        let from_skip = encoding_prefix_len(&from_cstr[..from_cstr.len() - 1]);
         let mut fd = retired::mbyte_hf::iconv_open(
-            to.add(encoding_prefix_len(to_bytes)),
-            from.add(encoding_prefix_len(from_bytes)),
+            to_cstr[to_skip..].as_ptr().cast_mut(),
+            from_cstr[from_skip..].as_ptr().cast_mut(),
         );
         if fd != bad && retired::mbyte_hf::iconv_status() == 0 {
             let mut buffer = [0u8; 400];
@@ -606,71 +671,117 @@ fn convert_single_byte_to_utf8(input: &[u8], latin9: bool) -> Vec<u8> {
     out
 }
 
-unsafe fn convert_setup_ext(
+/// RAII wrapper around `Conversion` that automatically closes any open `iconv` descriptor on drop.
+struct ActiveConversion(Conversion);
+
+impl ActiveConversion {
+    fn new() -> Self {
+        Self(Conversion {
+            kind: 0,
+            factor: 0,
+            fd: ptr::null_mut(),
+            fail: false,
+        })
+    }
+
+    fn setup(
+        &mut self,
+        from: Option<&core::ffi::CStr>,
+        from_unicode: bool,
+        to: Option<&core::ffi::CStr>,
+        to_unicode: bool,
+    ) -> i32 {
+        convert_setup_ext_live(&mut self.0, from, from_unicode, to, to_unicode)
+    }
+}
+
+impl Drop for ActiveConversion {
+    fn drop(&mut self) {
+        convert_setup_ext_live(&mut self.0, None, true, None, true);
+    }
+}
+
+fn convert_setup_ext_live(
+    conv: &mut Conversion,
+    from: Option<&core::ffi::CStr>,
+    from_unicode: bool,
+    to: Option<&core::ffi::CStr>,
+    to_unicode: bool,
+) -> i32 {
+    if conv.kind == 5 && conv.fd != usize::MAX as *mut c_void {
+        // SAFETY: `conv.fd` is an open iconv descriptor owned by `conv`.
+        unsafe { retired::mbyte_hf::iconv_close(conv.fd) };
+    }
+    *conv = Conversion {
+        kind: 0,
+        factor: 1,
+        fd: ptr::null_mut(),
+        fail: false,
+    };
+    let (Some(from_cstr), Some(to_cstr)) = (from, to) else {
+        return 1;
+    };
+    let (from_bytes, to_bytes) = (from_cstr.to_bytes(), to_cstr.to_bytes());
+    if from_bytes.is_empty() || to_bytes.is_empty() || from_bytes == to_bytes {
+        return 1;
+    }
+    let a = enc_canon_props_bytes(from_bytes);
+    let b = enc_canon_props_bytes(to_bytes);
+    match classify_conversion(a, from_unicode, b, to_unicode) {
+        BuiltinConversion::Latin1ToUtf8 => {
+            conv.kind = 1;
+            conv.factor = 2;
+        }
+        BuiltinConversion::Latin9ToUtf8 => {
+            conv.kind = 2;
+            conv.factor = 3;
+        }
+        BuiltinConversion::Utf8ToLatin1 => {
+            conv.kind = 3;
+        }
+        BuiltinConversion::Utf8ToLatin9 => {
+            conv.kind = 4;
+        }
+        BuiltinConversion::Iconv { from_utf8, to_utf8 } => {
+            let to_ptr = if to_utf8 {
+                c"utf-8".as_ptr().cast_mut().cast()
+            } else {
+                to_cstr.as_ptr().cast_mut().cast()
+            };
+            let from_ptr = if from_utf8 {
+                c"utf-8".as_ptr().cast_mut().cast()
+            } else {
+                from_cstr.as_ptr().cast_mut().cast()
+            };
+            // SAFETY: Both `to_ptr` and `from_ptr` point to valid NUL-terminated encoding names.
+            conv.fd = unsafe { reovim_my_iconv_open(to_ptr, from_ptr) };
+            if conv.fd != usize::MAX as *mut c_void {
+                conv.kind = 5;
+                conv.factor = 4;
+            }
+        }
+    }
+    i32::from(conv.kind != 0)
+}
+
+/// # Safety
+/// Caller passes a valid writable `Conversion*` and optional NUL-terminated encoding names.
+pub unsafe extern "C" fn reovim_convert_setup_ext(
     conv: *mut Conversion,
     from: *mut u8,
     from_unicode: bool,
     to: *mut u8,
     to_unicode: bool,
 ) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if (*conv).kind == 5 && (*conv).fd != usize::MAX as *mut c_void {
-            retired::mbyte_hf::iconv_close((*conv).fd);
-        }
-        *conv = Conversion {
-            kind: 0,
-            factor: 1,
-            fd: ptr::null_mut(),
-            fail: false,
-        };
-        if from.is_null()
-            || *from == 0
-            || to.is_null()
-            || *to == 0
-            || core::ffi::CStr::from_ptr(from.cast()).to_bytes()
-                == core::ffi::CStr::from_ptr(to.cast()).to_bytes()
-        {
-            return 1;
-        }
-        let a = enc_canon_props(from);
-        let b = enc_canon_props(to);
-        match classify_conversion(a, from_unicode, b, to_unicode) {
-            BuiltinConversion::Latin1ToUtf8 => {
-                (*conv).kind = 1;
-                (*conv).factor = 2;
-            }
-            BuiltinConversion::Latin9ToUtf8 => {
-                (*conv).kind = 2;
-                (*conv).factor = 3;
-            }
-            BuiltinConversion::Utf8ToLatin1 => {
-                (*conv).kind = 3;
-            }
-            BuiltinConversion::Utf8ToLatin9 => {
-                (*conv).kind = 4;
-            }
-            BuiltinConversion::Iconv { from_utf8, to_utf8 } => {
-                (*conv).fd = my_iconv_open(
-                    if to_utf8 {
-                        c"utf-8".as_ptr().cast_mut().cast()
-                    } else {
-                        to
-                    },
-                    if from_utf8 {
-                        c"utf-8".as_ptr().cast_mut().cast()
-                    } else {
-                        from
-                    },
-                );
-                if (*conv).fd != usize::MAX as *mut c_void {
-                    (*conv).kind = 5;
-                    (*conv).factor = 4;
-                }
-            }
-        }
-        i32::from((*conv).kind != 0)
-    }
+    // SAFETY: Caller passes a valid `Conversion*` and valid NUL-terminated `from`/`to` when non-null.
+    let (conv_ref, from_cstr, to_cstr) = unsafe {
+        (
+            &mut *conv,
+            (!from.is_null()).then(|| core::ffi::CStr::from_ptr(from.cast())),
+            (!to.is_null()).then(|| core::ffi::CStr::from_ptr(to.cast())),
+        )
+    };
+    convert_setup_ext_live(conv_ref, from_cstr, from_unicode, to_cstr, to_unicode)
 }
 /// Pure Safe Rust UTF-8 → Latin1/Latin9 converter replacing raw `xmalloc`/pointer-stepping
 /// in `string_convert_ext` (`kind == 3 || kind == 4`). Returns `None` on invalid UTF-8 lead
@@ -736,40 +847,43 @@ fn convert_utf8_to_single_byte(
     Some((out, 0))
 }
 
-unsafe fn iconv_string(
-    conv: *const Conversion,
-    text: *const u8,
-    len: usize,
-    unconverted: *mut usize,
-    converted: *mut usize,
+fn iconv_string_slice(
+    conv: &Conversion,
+    input: &[u8],
+    mut unconverted: Option<&mut usize>,
+    converted: Option<&mut usize>,
 ) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: `conv.fd` is an open iconv descriptor and `input` is a valid byte slice.
     unsafe {
-        let mut from = text;
-        let mut left = len;
+        let errnos = core::slice::from_raw_parts(retired::mbyte_hf::errnos(), 3);
+        let mut from = input.as_ptr();
+        let mut left = input.len();
         let mut done = 0usize;
         let mut buf: Vec<u8> = Vec::new();
         let mut out;
         loop {
-            if buf.is_empty() || retired::mbyte_hf::get_errno() == *retired::mbyte_hf::errnos() {
+            if buf.is_empty() || retired::mbyte_hf::get_errno() == errnos[0] {
                 let new_cap = buf.len() + left * 2 + 40;
                 buf.resize(new_cap, 0);
             }
-            out = buf.as_mut_ptr().add(done);
+            out = buf[done..].as_mut_ptr();
             let mut room = buf.len() - done - 2;
-            if retired::mbyte_hf::iconv((*conv).fd, &mut from, &mut left, &mut out, &mut room)
+            if retired::mbyte_hf::iconv(conv.fd, &mut from, &mut left, &mut out, &mut room)
                 != usize::MAX
             {
                 *out = 0;
                 break;
             }
             let error = retired::mbyte_hf::get_errno();
-            let invalid = error == *retired::mbyte_hf::errnos().add(1);
-            if !(*conv).fail && !unconverted.is_null() && invalid {
+            let invalid = error == errnos[1];
+            if !conv.fail
+                && let Some(unconv_out) = unconverted.as_deref_mut()
+                && invalid
+            {
                 *out = 0;
-                *unconverted = left;
+                *unconv_out = left;
                 break;
-            } else if !(*conv).fail && (invalid || error == *retired::mbyte_hf::errnos().add(2)) {
+            } else if !conv.fail && (invalid || error == errnos[2]) {
                 *out = b'?';
                 out = out.add(1);
                 if retired::utf_ptr2cells(from) > 1 {
@@ -783,132 +897,128 @@ unsafe fn iconv_string(
                 ) as usize;
                 from = from.add(n);
                 left -= n;
-            } else if error != *retired::mbyte_hf::errnos() {
+            } else if error != errnos[0] {
                 return ptr::null_mut();
             }
             done = out.offset_from(buf.as_ptr()) as usize;
         }
         let final_len = out.offset_from(buf.as_ptr()) as usize;
-        if !converted.is_null() {
-            *converted = final_len;
+        if let Some(conv_out) = converted {
+            *conv_out = final_len;
         }
         crate::allocation::xmemdupz(buf.as_ptr().cast(), final_len).cast()
     }
 }
-unsafe fn string_convert_ext(
+
+fn string_convert_ext_live(
+    conv: &Conversion,
+    input: &[u8],
+    out_len: Option<&mut usize>,
+    unconverted: Option<&mut usize>,
+) -> *mut u8 {
+    if input.is_empty() {
+        return alloc_c_bytes(b"");
+    }
+    let kind = conv.kind;
+    if kind == 5 {
+        return iconv_string_slice(conv, input, unconverted, out_len);
+    }
+    if !(1..=4).contains(&kind) {
+        return ptr::null_mut();
+    }
+    let encoded = if kind <= 2 {
+        convert_single_byte_to_utf8(input, kind == 2)
+    } else {
+        let Some((out, tail)) =
+            convert_utf8_to_single_byte(input, kind == 4, conv.fail, unconverted.is_some(), |c| {
+                retired::mbyte_hf::char_cells(c)
+            })
+        else {
+            return ptr::null_mut();
+        };
+        if let Some(unconv_out) = unconverted
+            && tail > 0
+        {
+            *unconv_out = tail;
+        }
+        out
+    };
+    let result = alloc_c_bytes(&encoded);
+    if let Some(len_out) = out_len {
+        *len_out = encoded.len();
+    }
+    result
+}
+
+/// # Safety
+/// Caller passes a valid `Conversion*`, `text` buffer, and optional writable `lenp`/`unconverted` pointers.
+pub unsafe extern "C" fn reovim_string_convert_ext(
     conv: *const Conversion,
     text: *mut u8,
     lenp: *mut usize,
     unconverted: *mut usize,
 ) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
+    // SAFETY: Caller guarantees `conv` is valid, `text` has `*lenp` bytes (or is NUL-terminated when `lenp` is null),
+    // and `lenp`/`unconverted` are writable when non-null.
+    let (conv_ref, input, out_len, unconv) = unsafe {
         let len = if lenp.is_null() {
             garray::string_len(text)
         } else {
             *lenp
         };
-        if len == 0 {
-            return crate::allocation::xmemdupz(c"".as_ptr().cast(), 0).cast();
-        }
-        let kind = (*conv).kind;
-        if kind == 5 {
-            return iconv_string(conv, text, len, unconverted, lenp);
-        }
-        if !(1..=4).contains(&kind) {
-            return ptr::null_mut();
-        }
-        let input = core::slice::from_raw_parts(text, len);
-        let encoded = if kind <= 2 {
-            convert_single_byte_to_utf8(input, kind == 2)
-        } else {
-            let Some((out, tail)) = convert_utf8_to_single_byte(
-                input,
-                kind == 4,
-                (*conv).fail,
-                !unconverted.is_null(),
-                |c| retired::mbyte_hf::char_cells(c),
-            ) else {
-                return ptr::null_mut();
-            };
-            if !unconverted.is_null() && tail > 0 {
-                *unconverted = tail;
-            }
-            out
-        };
-        let result =
-            crate::allocation::xmemdupz(encoded.as_ptr().cast(), encoded.len()).cast::<u8>();
-        if !lenp.is_null() {
-            *lenp = encoded.len();
-        }
-        result
-    }
+        (
+            &*conv,
+            core::slice::from_raw_parts(text, len),
+            (!lenp.is_null()).then(|| &mut *lenp),
+            (!unconverted.is_null()).then(|| &mut *unconverted),
+        )
+    };
+    string_convert_ext_live(conv_ref, input, out_len, unconv)
 }
-unsafe fn f_iconv(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller passes valid `UNKNOWN`-terminated `argvars` and writable `rettv` on the main thread.
-    unsafe {
-        let (eval_args, mut ret_val) = (EvalArgs::from_raw(args), ValueMut::from_raw(ret));
-        ret_val.set_empty_string();
-        let mut string_buf = [0u8; 65];
-        let text = eval_args
-            .get(0)
-            .and_then(|v| v.str_bytes(&mut string_buf))
-            .unwrap_or(b"");
-        let mut from_buf = [0u8; 65];
-        let from_slice = skip_encoding_bytes(
-            eval_args
-                .get(1)
-                .and_then(|v| v.str_bytes(&mut from_buf))
-                .unwrap_or(b""),
-        );
-        let mut from_vec = enc_canonize_bytes(from_slice).unwrap_or_else(|| {
-            core::ffi::CStr::from_ptr((*retired::mbyte_hf::default_encoding()).cast())
-                .to_bytes()
-                .to_vec()
-        });
-        from_vec.push(0);
 
-        let mut to_buf = [0u8; 65];
-        let to_slice = skip_encoding_bytes(
-            eval_args
-                .get(2)
-                .and_then(|v| v.str_bytes(&mut to_buf))
-                .unwrap_or(b""),
-        );
-        let mut to_vec = enc_canonize_bytes(to_slice).unwrap_or_else(|| {
-            core::ffi::CStr::from_ptr((*retired::mbyte_hf::default_encoding()).cast())
-                .to_bytes()
-                .to_vec()
-        });
-        to_vec.push(0);
+fn canonical_encoding_cstr(slice: &[u8]) -> Vec<u8> {
+    let mut out = enc_canonize_bytes(slice).unwrap_or_else(default_encoding_bytes);
+    out.push(0);
+    out
+}
 
-        let mut conv = Conversion {
-            kind: 0,
-            factor: 0,
-            fd: ptr::null_mut(),
-            fail: false,
-        };
-        convert_setup_ext(
-            &mut conv,
-            from_vec.as_mut_ptr(),
-            true,
-            to_vec.as_mut_ptr(),
-            true,
-        );
-        if conv.kind == 0 {
-            ret_val.set_bytes(text);
-        } else {
-            let mut text_nul = Vec::with_capacity(text.len() + 1);
-            text_nul.extend_from_slice(text);
-            text_nul.push(0);
-            (*ret).data.string = string_convert_ext(
-                &conv,
-                text_nul.as_mut_ptr(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-        }
-        convert_setup_ext(&mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
+pub(super) fn f_iconv_live(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
+    ret_val.set_empty_string();
+    let mut string_buf = [0u8; 65];
+    let text = eval_args
+        .get(0)
+        .and_then(|v| v.str_bytes(&mut string_buf))
+        .unwrap_or(b"");
+    let mut from_buf = [0u8; 65];
+    let from_slice = skip_encoding_bytes(
+        eval_args
+            .get(1)
+            .and_then(|v| v.str_bytes(&mut from_buf))
+            .unwrap_or(b""),
+    );
+    let from_vec = canonical_encoding_cstr(from_slice);
+
+    let mut to_buf = [0u8; 65];
+    let to_slice = skip_encoding_bytes(
+        eval_args
+            .get(2)
+            .and_then(|v| v.str_bytes(&mut to_buf))
+            .unwrap_or(b""),
+    );
+    let to_vec = canonical_encoding_cstr(to_slice);
+
+    let mut conv = ActiveConversion::new();
+    conv.setup(
+        core::ffi::CStr::from_bytes_until_nul(&from_vec).ok(),
+        true,
+        core::ffi::CStr::from_bytes_until_nul(&to_vec).ok(),
+        true,
+    );
+    if conv.0.kind == 0 {
+        ret_val.set_bytes(text);
+    } else {
+        let converted = string_convert_ext_live(&conv.0, text, None, None);
+        ret_val.set_owned_string(converted);
     }
 }
 /// Pure Safe Rust scanner returning the byte offset of the first illegal/overlong UTF-8 byte in `bytes`.
@@ -931,41 +1041,46 @@ fn find_illegal_utf8_offset(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-unsafe fn utf_find_illegal() {
+fn utf_find_illegal() {
     use reovim_base::typed_refs::{buf, win};
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
-            return;
-        };
-        let Some(curbuf) = crate::value::window::host::curbuf_live() else {
-            return;
-        };
-        let saved = curwin.read(win::CURSOR);
-        let mut conv = Conversion {
-            kind: 0,
-            factor: 0,
-            fd: ptr::null_mut(),
-            fail: false,
-        };
+    let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
+        return;
+    };
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let saved = curwin.read(win::CURSOR);
+    let mut conv = ActiveConversion::new();
+    let fenc_bytes = curbuf.read_cstr_bytes(buf::FILEENCODING);
+    if enc_canon_props_bytes(fenc_bytes) & 1 != 0 {
         let encoding = curbuf.read(buf::FILEENCODING);
-        if enc_canon_props(encoding) & 1 != 0 {
+        // SAFETY: `p_enc` and `curbuf`'s `b_p_fenc` are live NUL-terminated encoding strings on the main thread.
+        let (from_cstr, to_cstr) = unsafe {
             let p_enc = *crate::startup::globals_retired::p_enc
                 .get()
                 .cast_const()
                 .cast::<*mut u8>();
-            convert_setup_ext(&mut conv, p_enc, true, encoding, true);
-        }
-        let mut allocated: *mut u8 = ptr::null_mut();
-        let mut pos = saved;
-        pos.extra = 0;
-        curwin.write(win::CURSOR, pos);
+            (
+                (!p_enc.is_null()).then(|| core::ffi::CStr::from_ptr(p_enc.cast())),
+                (!encoding.is_null()).then(|| core::ffi::CStr::from_ptr(encoding.cast())),
+            )
+        };
+        conv.setup(from_cstr, true, to_cstr, true);
+    }
+    let mut allocated: *mut u8 = ptr::null_mut();
+    let mut pos = saved;
+    pos.extra = 0;
+    curwin.write(win::CURSOR, pos);
+    // SAFETY: Main-thread scan over live current-buffer lines; `allocated` is freed on every iteration and exit.
+    unsafe {
         'scan: {
             loop {
-                let mut text = cursor_text();
-                if conv.kind != 0 {
+                let raw_text = cursor_text();
+                let mut text = raw_text;
+                if conv.0.kind != 0 {
                     crate::allocation::xfree(allocated.cast());
-                    allocated = string_convert_ext(&conv, text, ptr::null_mut(), ptr::null_mut());
+                    let raw_bytes = core::ffi::CStr::from_ptr(raw_text.cast()).to_bytes();
+                    allocated = string_convert_ext_live(&conv.0, raw_bytes, None, None);
                     if allocated.is_null() {
                         break;
                     }
@@ -973,16 +1088,18 @@ unsafe fn utf_find_illegal() {
                 }
                 let line_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
                 if let Some(off) = find_illegal_utf8_offset(line_bytes) {
-                    if conv.kind == 0 {
+                    if conv.0.kind == 0 {
                         pos.col += off as i32;
                     } else {
-                        let mut remaining = off as i32;
-                        let mut original = cursor_text();
-                        while *original != 0 && remaining > 0 {
+                        let orig_bytes = core::ffi::CStr::from_ptr(cursor_text().cast()).to_bytes();
+                        let mut remaining = off;
+                        let mut cursor_off = 0usize;
+                        while cursor_off < orig_bytes.len() && remaining > 0 {
                             remaining -= 1;
-                            let n = utf8::reovim_utf_ptr2len(original);
-                            original = original.add(n as usize);
-                            pos.col += n;
+                            let n = utf8::reovim_utf_ptr2len(orig_bytes[cursor_off..].as_ptr())
+                                as usize;
+                            cursor_off += n;
+                            pos.col += n as i32;
                         }
                     }
                     curwin.write(win::CURSOR, pos);
@@ -999,19 +1116,17 @@ unsafe fn utf_find_illegal() {
             retired::mbyte_hf::beep();
         }
         crate::allocation::xfree(allocated.cast());
-        convert_setup_ext(&mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
     }
 }
-export!(reovim_my_iconv_open, my_iconv_open, (to: *mut u8, from: *mut u8) -> *mut c_void);
-export!(reovim_convert_setup_ext, convert_setup_ext, (conv: *mut Conversion, from: *mut u8, from_unicode: bool, to: *mut u8, to_unicode: bool) -> i32);
-export!(reovim_string_convert_ext, string_convert_ext, (conv: *const Conversion, text: *mut u8, len: *mut usize, unconverted: *mut usize) -> *mut u8);
-export!(reovim_f_iconv, f_iconv, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
-export!(reovim_utf_find_illegal, utf_find_illegal, () -> ());
 
-unsafe fn f_getcellwidths(_args: *mut Value, ret: *mut Value, _data: *mut c_void) {
+/// # Safety
+/// Borrowed host state satisfies the pinned C contract.
+pub unsafe extern "C" fn reovim_utf_find_illegal() {
+    utf_find_illegal();
+}
+
+pub(super) fn f_getcellwidths_live(ret_val: &mut ValueMut<'_>) {
     let rows = retired::cellwidths_snapshot();
-    // SAFETY: Caller passes writable `rettv` on the editor main thread.
-    let mut ret_val = unsafe { ValueMut::from_raw(ret) };
     let Some(mut outer) = ret_val.alloc_list(rows.len() as isize) else {
         return;
     };
@@ -1025,7 +1140,7 @@ unsafe fn f_getcellwidths(_args: *mut Value, ret: *mut Value, _data: *mut c_void
 }
 /// Pure Safe Rust validation error for `setcellwidths()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CellWidthError {
+pub(super) enum CellWidthError {
     EndBeforeStart(i64),
     InvalidWidth(i64),
     BelowAscii,
@@ -1033,7 +1148,7 @@ enum CellWidthError {
 }
 
 impl CellWidthError {
-    fn to_code_and_arg(self) -> (i32, i64) {
+    pub(super) fn to_code_and_arg(self) -> (i32, i64) {
         match self {
             Self::EndBeforeStart(index) => (3, index),
             Self::InvalidWidth(index) => (4, index),
@@ -1044,7 +1159,7 @@ impl CellWidthError {
 }
 
 /// Pure Safe Rust validation of a single `[start, end, width]` cellwidth row.
-fn validate_cellwidth_row(
+pub(super) fn validate_cellwidth_row(
     start: i64,
     end: i64,
     width: i64,
@@ -1067,7 +1182,9 @@ fn validate_cellwidth_row(
 }
 
 /// Pure Safe Rust sort and overlap check for `setcellwidths()` intervals.
-fn sort_and_verify_cellwidths(rows: &mut [unicode::CellInterval]) -> Result<(), CellWidthError> {
+pub(super) fn sort_and_verify_cellwidths(
+    rows: &mut [unicode::CellInterval],
+) -> Result<(), CellWidthError> {
     rows.sort_unstable_by_key(|r| r.first);
     for pair in rows.windows(2) {
         if pair[1].first <= pair[0].last {
@@ -1076,84 +1193,6 @@ fn sort_and_verify_cellwidths(rows: &mut [unicode::CellInterval]) -> Result<(), 
     }
     Ok(())
 }
-
-unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        if (*args).kind != LIST || (*args).data.list.is_null() {
-            retired::mbyte_hf::width_error(0, 0);
-            return;
-        }
-        let list = (*args).data.list;
-        let len = (*list).len as usize;
-        let mut rows = Vec::<unicode::CellInterval>::with_capacity(len);
-        let mut item = (*list).first;
-        let mut index = 0i64;
-        while !item.is_null() {
-            let value = &raw const (*item).value;
-            if (*value).kind != LIST || (*value).data.list.is_null() {
-                retired::mbyte_hf::width_error(1, index);
-                return;
-            }
-            let row = (*value).data.list;
-            let mut number = (*row).first;
-            let mut vals = [0i64; 3];
-            let mut count = 0usize;
-            while !number.is_null() {
-                if (*number).value.kind != NUMBER {
-                    break;
-                }
-                let n = (*number).value.data.number;
-                if count == 0 && n < 128 {
-                    retired::mbyte_hf::width_error(5, 0);
-                    return;
-                } else if count == 1 && n < vals[0] {
-                    retired::mbyte_hf::width_error(3, index);
-                    return;
-                } else if count == 2 && !(1..=2).contains(&n) {
-                    retired::mbyte_hf::width_error(4, index);
-                    return;
-                }
-                if count < 3 {
-                    vals[count] = n;
-                }
-                number = (*number).next;
-                count += 1;
-            }
-            if count != 3 {
-                retired::mbyte_hf::width_error(2, index);
-                return;
-            }
-            match validate_cellwidth_row(vals[0], vals[1], vals[2], index) {
-                Ok(interval) => rows.push(interval),
-                Err(err) => {
-                    let (code, arg) = err.to_code_and_arg();
-                    retired::mbyte_hf::width_error(code, arg);
-                    return;
-                }
-            }
-            index += 1;
-            item = (*item).next;
-        }
-        if let Err(err) = sort_and_verify_cellwidths(&mut rows) {
-            let (code, arg) = err.to_code_and_arg();
-            retired::mbyte_hf::width_error(code, arg);
-            return;
-        }
-        let old = retired::cellwidths_swap(rows);
-        let error = retired::mbyte_hf::check_options();
-        if !error.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(error);
-            let _ = retired::cellwidths_swap(old);
-            return;
-        }
-        crate::unicode::bump_cellwidths_generation();
-        changed_windows();
-        retired::mbyte_hf::redraw();
-    }
-}
-export!(reovim_f_getcellwidths, f_getcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
-export!(reovim_f_setcellwidths, f_setcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 
 fn encoding_name(index: i32) -> *mut u8 {
     if index < 0 {
@@ -1167,17 +1206,18 @@ fn encoding_name(index: i32) -> *mut u8 {
 pub extern "C" fn reovim_get_encoding_name(index: i32) -> *mut u8 {
     encoding_name(index)
 }
-unsafe fn previous_pointer(base: *mut u8, text: *mut u8) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+/// # Safety
+/// Caller guarantees `base <= text` within a NUL-terminated UTF-8 buffer.
+pub unsafe extern "C" fn reovim_mb_prevptr(base: *mut u8, text: *mut u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `base <= text` within a NUL-terminated UTF-8 buffer.
     unsafe {
         if text > base {
-            text.sub(utf_head_off(base, text.sub(1)) as usize + 1)
+            text.sub(reovim_utf_head_off(base, text.sub(1)) as usize + 1)
         } else {
             text
         }
     }
 }
-export!(reovim_mb_prevptr,previous_pointer,(base:*mut u8,text:*mut u8)->*mut u8);
 fn lowercase(character: i32) -> bool {
     mb_toupper(character) != character
 }
@@ -1225,7 +1265,8 @@ pub unsafe extern "C" fn reovim_utf16_to_utf8(
             *output = ptr::null_mut();
             return error();
         }
-        *(*output).add(actual as usize) = 0;
+        let out_slice = core::slice::from_raw_parts_mut(*output, count as usize + 1);
+        out_slice[actual as usize] = 0;
         0
     }
 }
@@ -1254,7 +1295,8 @@ pub unsafe extern "C" fn reovim_utf8_to_utf16(
             *output = ptr::null_mut();
             return error();
         }
-        *(*output).add(actual as usize) = 0;
+        let out_slice = core::slice::from_raw_parts_mut(*output, count as usize + 1);
+        out_slice[actual as usize] = 0;
         0
     }
 }
@@ -1382,15 +1424,7 @@ pub unsafe extern "C" fn reovim_mb_strcmp_ic(
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all as changed_windows;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as cursor_text;
 
-pub unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
-    // SAFETY: Caller passes valid `Conversion` and NUL-terminated encoding names.
-    unsafe { reovim_convert_setup_ext(conv, from, true, to, true) }
-}
-
-pub unsafe fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut usize) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_string_convert_ext(conv, text, len, core::ptr::null_mut()) }
-}
+pub use retired::{convert_setup, string_convert};
 
 pub mod direct {
     pub use super::reovim_mb_check_adjust_col as mb_check_adjust_col;
@@ -1621,5 +1655,26 @@ mod tests {
             super::enc_canonize_bytes(b"custom_enc"),
             Some(b"custom-enc".to_vec())
         );
+    }
+
+    #[test]
+    fn enc_canon_props_bytes_and_utf_head_off_slice_work() {
+        assert_eq!(super::enc_canon_props_bytes(b"utf-8") & 4, 4);
+        assert_eq!(super::enc_canon_props_bytes(b"latin1") & 0x200, 0x200);
+        assert_eq!(super::enc_canon_props_bytes(b"2byte-custom"), 2);
+        assert_eq!(super::enc_canon_props_bytes(b"8bit-custom"), 1);
+
+        // ASCII bytes always have head offset 0.
+        assert_eq!(super::utf_head_off_slice(b"hello", 0), 0);
+        assert_eq!(super::utf_head_off_slice(b"hello", 4), 0);
+        // Out-of-bounds index safely returns 0.
+        assert_eq!(super::utf_head_off_slice(b"hello", 99), 0);
+        // 3-byte UTF-8 '한' (0xED 0x95 0x9C) reports 0, 1, 2 for its 3 bytes.
+        let hangul = "a한b".as_bytes();
+        assert_eq!(super::utf_head_off_slice(hangul, 0), 0);
+        assert_eq!(super::utf_head_off_slice(hangul, 1), 0);
+        assert_eq!(super::utf_head_off_slice(hangul, 2), 1);
+        assert_eq!(super::utf_head_off_slice(hangul, 3), 2);
+        assert_eq!(super::utf_head_off_slice(hangul, 4), 0);
     }
 }

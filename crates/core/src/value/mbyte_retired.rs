@@ -416,7 +416,7 @@ pub unsafe extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
     unsafe { towlower(c as u32) as i32 }
 }
 
-pub(crate) unsafe extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
+pub(crate) extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
     crate::utf8proc::boundclass(c)
 }
 
@@ -1001,11 +1001,11 @@ pub use super::{
 };
 pub use crate::text_unicode::reovim_text_encoding_skip as enc_skip;
 
-pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Vimscript builtin ABI passes valid `argvars`/`rettv` pointers.
-    unsafe {
-        reovim_f_iconv(argvars, rettv, fptr.null.cast_mut());
-    }
+pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Vimscript builtin ABI passes valid `UNKNOWN`-terminated `argvars` and writable `rettv`.
+    let (eval_args, mut ret_val) =
+        unsafe { (EvalArgs::from_raw(argvars), ValueMut::from_raw(rettv)) };
+    super::f_iconv_live(eval_args, &mut ret_val);
 }
 
 pub unsafe extern "C" fn convert_setup(vcp: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
@@ -1048,18 +1048,86 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
     }
 }
 
-pub unsafe extern "C" fn f_setcellwidths(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Vimscript builtin ABI passes valid `argvars`/`rettv` pointers.
+pub unsafe extern "C" fn f_setcellwidths(args: *mut Value, _rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Vimscript builtin ABI passes valid `UNKNOWN`-terminated `argvars` on the main thread.
     unsafe {
-        reovim_f_setcellwidths(argvars, rettv, fptr.null.cast_mut());
+        if (*args).kind != crate::value::LIST || (*args).data.list.is_null() {
+            mbyte_hf::width_error(0, 0);
+            return;
+        }
+        let list = (*args).data.list;
+        let len = (*list).len as usize;
+        let mut rows = Vec::<crate::unicode::CellInterval>::with_capacity(len);
+        let mut item = (*list).first;
+        let mut index = 0i64;
+        while !item.is_null() {
+            let value = &raw const (*item).value;
+            if (*value).kind != crate::value::LIST || (*value).data.list.is_null() {
+                mbyte_hf::width_error(1, index);
+                return;
+            }
+            let row = (*value).data.list;
+            let mut number = (*row).first;
+            let mut vals = [0i64; 3];
+            let mut count = 0usize;
+            while !number.is_null() {
+                if (*number).value.kind != crate::value::NUMBER {
+                    break;
+                }
+                let n = (*number).value.data.number;
+                if count == 0 && n < 128 {
+                    mbyte_hf::width_error(5, 0);
+                    return;
+                } else if count == 1 && n < vals[0] {
+                    mbyte_hf::width_error(3, index);
+                    return;
+                } else if count == 2 && !(1..=2).contains(&n) {
+                    mbyte_hf::width_error(4, index);
+                    return;
+                }
+                if count < 3 {
+                    vals[count] = n;
+                }
+                number = (*number).next;
+                count += 1;
+            }
+            if count != 3 {
+                mbyte_hf::width_error(2, index);
+                return;
+            }
+            match super::validate_cellwidth_row(vals[0], vals[1], vals[2], index) {
+                Ok(interval) => rows.push(interval),
+                Err(err) => {
+                    let (code, arg) = err.to_code_and_arg();
+                    mbyte_hf::width_error(code, arg);
+                    return;
+                }
+            }
+            index += 1;
+            item = (*item).next;
+        }
+        if let Err(err) = super::sort_and_verify_cellwidths(&mut rows) {
+            let (code, arg) = err.to_code_and_arg();
+            mbyte_hf::width_error(code, arg);
+            return;
+        }
+        let old = cellwidths_swap(rows);
+        let error = mbyte_hf::check_options();
+        if !error.is_null() {
+            (crate::value::typval_retired::reovim_value_message)(error);
+            let _ = cellwidths_swap(old);
+            return;
+        }
+        crate::unicode::bump_cellwidths_generation();
+        super::changed_windows();
+        mbyte_hf::redraw();
     }
 }
 
-pub unsafe extern "C" fn f_getcellwidths(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    // SAFETY: Vimscript builtin ABI passes valid `argvars`/`rettv` pointers.
-    unsafe {
-        reovim_f_getcellwidths(argvars, rettv, fptr.null.cast_mut());
-    }
+pub unsafe extern "C" fn f_getcellwidths(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    // SAFETY: Vimscript builtin ABI passes writable `rettv` pointer.
+    let mut ret_val = unsafe { ValueMut::from_raw(rettv) };
+    super::f_getcellwidths_live(&mut ret_val);
 }
 
 pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {

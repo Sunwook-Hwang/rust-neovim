@@ -6288,7 +6288,9 @@ unsafe fn ui_ext_win_position(window: *mut c_void, validate: bool) {
 }
 export!(reovim_ui_ext_win_position,ui_ext_win_position,(window:*mut c_void,validate:bool)->());
 
-unsafe fn win_new_float(
+/// # Safety
+/// Borrowed editor objects and value arguments satisfy the pinned C contract.
+pub unsafe fn reovim_win_new_float(
     mut window: *mut c_void,
     last: bool,
     config: *mut c_void,
@@ -6414,7 +6416,7 @@ unsafe fn win_new_float(
         window
     }
 }
-export!(internal reovim_win_new_float, win_new_float, (window: *mut c_void, last: bool, config: *mut c_void, error: *mut ApiError) -> *mut c_void);
+use reovim_win_new_float as win_new_float;
 
 unsafe fn win_split_ins(
     size: i32,
