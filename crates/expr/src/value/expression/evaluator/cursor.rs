@@ -53,8 +53,7 @@ pub(crate) unsafe fn chartab_size(a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(a0.cast(), a1, a2) }
 }
 #[inline]
-pub(crate) unsafe fn find_tab(a0: i32) -> *mut u8 {
-    // SAFETY: Main-thread tabpage lookup via window host.
+pub(crate) fn find_tab(a0: i32) -> *mut u8 {
     crate::value::window::reovim_find_tabpage(a0).cast()
 }
 cursor!(getpos_both,reovim_getpos_both,(args:*mut Value,ret:*mut Value,current_only:bool,charcol:bool)->(),{
@@ -224,7 +223,7 @@ cursor!(f_charcol,reovim_f_charcol,(args:*mut Value,ret:*mut Value)->(),{unsafe{
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 cursor!(f_col,reovim_f_col,(args:*mut Value,ret:*mut Value)->(),{unsafe{get_col(args,ret,false)}});
 
-unsafe fn blank_line(line: i32) -> bool {
+fn blank_line(line: i32) -> bool {
     // SAFETY: `line` is within the current buffer's line range and `ml_get_buf` returns a NUL-terminated C string.
     unsafe {
         let p = crate::storage::memline::native::ml_get_buf(*current_buffer(), line);

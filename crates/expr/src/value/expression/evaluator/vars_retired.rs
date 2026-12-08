@@ -372,18 +372,21 @@ static reovim_vars_expr_indices: [i32; 7] = [16, 17, 18, 19, 20, 21, 35];
 static reovim_vars_expr_options: [i32; 4] = [36, 72, 215, 288];
 
 #[inline]
-unsafe fn script_item_slot(id: i32) -> *mut *mut ScriptVars {
+fn script_item_slot(id: i32) -> *mut *mut ScriptVars {
+    // SAFETY: `id` is a valid 1-based script id in `script_items` on the editor main thread.
     unsafe {
         let items = (*script_items.get()).data.cast::<*mut *mut ScriptVars>();
         *items.add((id - 1) as usize)
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
+pub(crate) fn reovim_evaluator_script_dict(id: i32) -> *mut Dict {
+    // SAFETY: `script_item_slot(id)` points to an initialized `ScriptVars` entry.
     unsafe { ptr::addr_of_mut!((**script_item_slot(id)).dict) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_resolve_context() {
+pub(crate) fn reovim_evaluator_resolve_context() {
+    // SAFETY: `current_sctx` is live on the editor main thread.
     unsafe { crate::upcalls::reovim_lua_set_sctx(globals_retired::current_sctx.get().cast()) }
 }
 
@@ -393,7 +396,8 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_new_script(sid: *mut i32) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_redraw_some() {
+pub(crate) fn reovim_evaluator_redraw_some() {
+    // SAFETY: Main-thread redraw request with `UPD_SOME_VALID`.
     unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID) }
 }
 
@@ -403,7 +407,8 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_sourcing(eap: *const c_void) ->
 
 pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as reovim_evaluator_aborting;
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_lua_callback(ref_id: i32) -> bool {
+pub(crate) fn reovim_evaluator_lua_callback(ref_id: i32) -> bool {
+    // SAFETY: Invokes a zero-arg Lua callback ref on the editor main thread.
     unsafe {
         let rv = crate::upcalls::reovim_lua_call_ref(
             ref_id,
@@ -461,7 +466,8 @@ pub(crate) use crate::options::option_retired::c_is_tty_option as reovim_evaluat
 pub(crate) use crate::options::option_retired::c_option_has_type as reovim_evaluator_option_type;
 pub(crate) use crate::value::typval_retired::entry_tv_item_lock as reovim_evaluator_item_lock;
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
+pub(crate) fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
+    // SAFETY: `opt_idx` is a valid option descriptor index with flags at byte offset 16.
     unsafe { (*get_option(opt_idx).cast::<u8>().add(16).cast::<u32>() & OPT_FLAG_FUNC) != 0 }
 }
 

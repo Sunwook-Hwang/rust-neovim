@@ -16,16 +16,13 @@ impl ExpressionFrame {
         crate::startup::globals_retired::did_emsg.get().cast()
     }
     #[inline]
-    unsafe fn variable(&self, which: usize) -> *mut Value {
+    fn variable(&self, which: usize) -> *mut Value {
         let slot = &self.variables[which];
         let mut value = slot.get();
         if value.is_null() {
-            // SAFETY: the host returns a stable address for v:key or v:val.
-            value = unsafe {
-                crate::value::expression::evaluator::retired::hosts::reovim_expression_get_var(
-                    which as i32,
-                )
-            };
+            value = crate::value::expression::evaluator::retired::hosts::reovim_expression_get_var(
+                which as i32,
+            );
             slot.set(value);
         }
         value

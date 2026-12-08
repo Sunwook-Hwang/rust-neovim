@@ -58,7 +58,8 @@ pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {
     globals::garbage_collect_at_exit.get().cast()
 }
 #[inline]
-pub(crate) unsafe fn first_tabpage() -> *mut c_void {
+pub(crate) fn first_tabpage() -> *mut c_void {
+    // SAFETY: `first_tabpage` global is initialized on the editor main thread.
     unsafe {
         *globals::first_tabpage
             .get()
@@ -67,15 +68,18 @@ pub(crate) unsafe fn first_tabpage() -> *mut c_void {
     }
 }
 #[inline]
-pub(crate) unsafe fn curbuf() -> *mut c_void {
+pub(crate) fn curbuf() -> *mut c_void {
+    // SAFETY: `curbuf` global is initialized on the editor main thread.
     unsafe { *globals::curbuf.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
-pub(crate) unsafe fn curwin() -> *mut c_void {
+pub(crate) fn curwin() -> *mut c_void {
+    // SAFETY: `curwin` global is initialized on the editor main thread.
     unsafe { *globals::curwin.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
-pub(crate) unsafe fn p_verbose() -> i64 {
+pub(crate) fn p_verbose() -> i64 {
+    // SAFETY: `p_verbose` global is initialized on the editor main thread.
     unsafe { *globals::p_verbose.get().cast_const().cast::<i64>() }
 }
 #[inline]
@@ -344,7 +348,8 @@ pub(crate) unsafe extern "C" fn reovim_expression_fixed_check(
 fn vv_key_or_val(which: i32) -> i32 {
     if which == 0 { VV_KEY } else { VV_VAL }
 }
-pub(crate) unsafe extern "C" fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value {
+pub(crate) fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value {
+    // SAFETY: `vv_key_or_val(which)` selects `v:key` or `v:val` on the editor main thread.
     unsafe { get_vim_var_tv(vv_key_or_val(which)).cast() }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_prepare_var(
@@ -485,7 +490,8 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const
         }
     }
 }
-pub(crate) unsafe extern "C" fn reovim_lvalue_invalid_blob(value: i64) {
+pub(crate) fn reovim_lvalue_invalid_blob(value: i64) {
+    // SAFETY: Main-thread error diagnostic with static NUL-terminated format string.
     unsafe {
         crate::message::semsg_fmt(
             (&raw const globals::e_invalid_value_for_blob_nr).cast(),
@@ -497,7 +503,8 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_invalid_blob(value: i64) {
 pub static reovim_lvalue_host: u8 = 0;
 
 // --- reovim_iteration_host --------------------------------------------------------------
-pub(crate) unsafe extern "C" fn reovim_iteration_diagnostic(code: i32) {
+pub(crate) fn reovim_iteration_diagnostic(code: i32) {
+    // SAFETY: Main-thread error diagnostic with static NUL-terminated message.
     unsafe {
         if code == 0 {
             emsg(c"E690: Missing \"in\" after :for".as_ptr().cast());
@@ -598,7 +605,8 @@ pub static reovim_prompt_host: u8 = 0;
 pub(crate) unsafe extern "C" fn reovim_system_lines(buffer: *mut c_void) -> i32 {
     unsafe { read(buffer, B_ML_LINE_COUNT) }
 }
-pub(crate) unsafe extern "C" fn reovim_system_missing_buffer(number: i64) {
+pub(crate) fn reovim_system_missing_buffer(number: i64) {
+    // SAFETY: Main-thread error diagnostic with static NUL-terminated format string.
     unsafe {
         crate::message::semsg_fmt(
             (&raw const globals::e_nobufnr).cast(),
@@ -650,7 +658,8 @@ pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
         verbose_leave_scroll();
     }
 }
-pub(crate) unsafe extern "C" fn reovim_system_shell_error(status: i64) {
+pub(crate) fn reovim_system_shell_error(status: i64) {
+    // SAFETY: Sets `v:shell_error` on the editor main thread.
     unsafe { set_vim_var_nr(VV_SHELL_ERROR, status) }
 }
 
@@ -733,7 +742,8 @@ pub static reovim_position_host: u8 = 0;
 pub static reovim_expression_completion_host: u8 = 0;
 
 // --- reovim_message_host ----------------------------------------------------------------
-pub(crate) unsafe extern "C" fn reovim_message_empty() {
+pub(crate) fn reovim_message_empty() {
+    // SAFETY: Emits an empty `:echo` message on the editor main thread.
     unsafe { msg_puts_len(c"".as_ptr().cast(), 0, 0, false) }
 }
 pub(crate) use crate::upcalls_l6_ui::ui_has_messages as reovim_message_has_messages;

@@ -100,7 +100,8 @@ pub(super) static TYPE_NAMES: [TypeNamePtr; 14] = [
     TypeNamePtr(c"float".as_ptr().cast()),
 ];
 
-unsafe fn option_string(opt_idx: i32) -> *const u8 {
+fn option_string(opt_idx: i32) -> *const u8 {
+    // SAFETY: `opt_idx` is a valid global string option index on the editor main thread.
     unsafe {
         let opt = crate::options::retired::get_option(opt_idx);
         let varp = *(opt
@@ -111,17 +112,16 @@ unsafe fn option_string(opt_idx: i32) -> *const u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn text_option(kind: i32) -> *const u8 {
-    unsafe {
-        match kind {
-            0 => option_string(K_OPT_ISIDENT),
-            1 => option_string(K_OPT_ISPRINT),
-            _ => option_string(K_OPT_ISFNAME),
-        }
+pub(super) fn text_option(kind: i32) -> *const u8 {
+    match kind {
+        0 => option_string(K_OPT_ISIDENT),
+        1 => option_string(K_OPT_ISPRINT),
+        _ => option_string(K_OPT_ISFNAME),
     }
 }
 
-pub(super) unsafe extern "C" fn text_uhex() -> bool {
+pub(super) fn text_uhex() -> bool {
+    // SAFETY: `dy_flags()` points to the live `'display'` flags cell on the main thread.
     unsafe { ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0 }
 }
 
@@ -139,7 +139,8 @@ pub(super) unsafe extern "C" fn text_buffer_lisp(buffer: *mut c_void) -> bool {
 
 pub(super) use crate::filesystem::buffered::errno_ptr as text_errno;
 
-pub(super) unsafe extern "C" fn text_shell_kind(kind: i32) -> bool {
+pub(super) fn text_shell_kind(kind: i32) -> bool {
+    // SAFETY: Queries `'shell'` flavor flags on the editor main thread.
     unsafe {
         if kind == 0 {
             csh_like_shell() != 0
@@ -223,9 +224,10 @@ pub(super) unsafe extern "C" fn text_format_error(
     }
 }
 
-pub(super) unsafe extern "C" fn text_windows_quote() -> bool {
+pub(super) fn text_windows_quote() -> bool {
     #[cfg(windows)]
     {
+        // SAFETY: `p_ssl` is a live global option cell on the editor main thread.
         unsafe { *p_ssl.get() == 0 }
     }
     #[cfg(not(windows))]

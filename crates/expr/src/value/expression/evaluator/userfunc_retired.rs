@@ -108,12 +108,13 @@ thread_local! {
         const { core::cell::UnsafeCell::new(ptr::null_mut()) };
 }
 
-pub(crate) unsafe extern "C" fn reovim_user_testing() -> bool {
+pub(crate) fn reovim_user_testing() -> bool {
+    // SAFETY: Reads `v:testing` on the editor main thread.
     unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
 }
 
 #[inline]
-unsafe fn estack_top() -> *mut u8 {
+fn estack_top() -> *mut u8 {
     // SAFETY: `exestack` holds at least one active frame during user-function execution.
     unsafe {
         (*exestack.get())
@@ -123,12 +124,11 @@ unsafe fn estack_top() -> *mut u8 {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_userfunc_source_line() -> *mut i32 {
-    // SAFETY: Top `estack` entry begins with `i32` line number.
-    unsafe { estack_top().cast::<i32>() }
+pub(super) fn reovim_userfunc_source_line() -> *mut i32 {
+    estack_top().cast::<i32>()
 }
 
-pub(super) unsafe extern "C" fn reovim_userfunc_source_name() -> *const u8 {
+pub(super) fn reovim_userfunc_source_name() -> *const u8 {
     // SAFETY: Top `estack` entry stores name pointer at byte offset 8.
     unsafe { *estack_top().add(8).cast::<*const u8>() }
 }
@@ -178,7 +178,7 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_userfunc_command_ui() -> bool {
+pub(crate) fn reovim_userfunc_command_ui() -> bool {
     // SAFETY: Queries UI capabilities on the main editor thread.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_CMDLINE) }
 }

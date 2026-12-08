@@ -323,8 +323,8 @@ impl Drop for OwnedOptionValue {
     }
 }
 
-unsafe fn slot(index: i32) -> *mut Value {
-    // SAFETY: Caller guarantees `index` is a valid `VimVar` table index (`0..VIMVAR_COUNT`).
+fn slot(index: i32) -> *mut Value {
+    // SAFETY: `index` is a valid `VimVar` table index (`0..VIMVAR_COUNT`) on the editor main thread.
     unsafe {
         ptr::addr_of_mut!(
             (*retired::var_runtime_host::vimvars().add(index as usize))
@@ -534,9 +534,11 @@ pub unsafe extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
 variable!(reovim_vars_get_name,(index:i32)->*mut u8,{
     (*retired::var_runtime_host::vimvars().add(index as usize)).name
 });
-variable!(reovim_vars_get_value,(index:i32)->*mut Value,{
+/// # Safety
+/// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
+pub unsafe extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
     slot(index)
-});
+}
 variable!(reovim_vars_get_number,(index:i32)->i64,{
     (*slot(index)).data.number
 });
@@ -1689,8 +1691,8 @@ variable!(reovim_vars_let_option,(arg:*mut u8,input:*mut Value,constant:bool,end
         end
 });
 
-unsafe fn adopt_option_context(which: usize) {
-    // SAFETY: Caller guarantees `which` is a valid index into `expr_options()` on the main thread.
+fn adopt_option_context(which: usize) {
+    // SAFETY: `which` is a valid index into `expr_options()` on the editor main thread.
     unsafe {
         let context =
             retired::get_option_sctx(*retired::var_runtime_host::expr_options().add(which));
@@ -1999,8 +2001,8 @@ variable!(reovim_vars_getbufvar,(args:*mut Value,result:*mut Value)->(),{
 });
 
 #[inline]
-pub(crate) unsafe fn completion_table(a0: i32) -> *mut HashTable {
-    // SAFETY: Caller guarantees the current window, buffer, and tabpage globals are initialized.
+pub(crate) fn completion_table(a0: i32) -> *mut HashTable {
+    // SAFETY: Current window, buffer, and tabpage globals are initialized on the editor main thread.
     unsafe {
         let dict = if a0 == 1 || a0 == 2 {
             let window = crate::value::window::control::reovim_prevwin_curwin();
