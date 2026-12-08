@@ -591,7 +591,8 @@ pub(crate) fn ex_sign(ex: &mut Exarg) {
     unsafe {
         let mut arg = ex.arg;
         let p = end_word(arg);
-        let index = sign_cmd_idx(arg, p);
+        let len = p.offset_from(arg).max(0) as usize;
+        let index = sign_cmd_idx_bytes(core::slice::from_raw_parts(arg, len));
         if index == 6 {
             report_sign_error(SignError::UnknownSignCommand, CStr::from_ptr(arg.cast()));
             return;
@@ -720,7 +721,8 @@ pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut 
         if *end == 0 {
             return;
         }
-        let cmd = sign_cmd_idx(arg, end);
+        let len = end.offset_from(arg).max(0) as usize;
+        let cmd = sign_cmd_idx_bytes(core::slice::from_raw_parts(arg, len));
         let begin = white(end);
         let mut p = begin;
         let mut last;

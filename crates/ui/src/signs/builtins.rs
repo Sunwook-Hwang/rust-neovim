@@ -353,7 +353,9 @@ pub(crate) fn f_sign_undefine(args: &[Value], ret: &mut Value) {
     unsafe {
         if arg0.kind == LIST && arg1.is_none_or(|v| v.kind == UNKNOWN) {
             let out = return_list(ret, -3);
-            sign_undefine_multiple(arg0.data.list.as_ref(), &mut *out);
+            if let Some(mut list_out) = crate::value::ListMut::from_raw(out) {
+                sign_undefine_multiple(arg0.data.list.as_ref(), &mut list_out);
+            }
             return;
         }
         ret.data.number = -1;

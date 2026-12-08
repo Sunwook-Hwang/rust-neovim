@@ -339,17 +339,6 @@ pub(crate) fn sign_cmd_idx_bytes(word: &[u8]) -> i32 {
     .unwrap_or(6) as i32
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub(crate) unsafe fn sign_cmd_idx(begin: *const u8, end: *mut u8) -> i32 {
-    // SAFETY: Caller passes valid pointers into the same buffer with `begin <= end`.
-    let word = unsafe {
-        let len = end.offset_from(begin).max(0) as usize;
-        core::slice::from_raw_parts(begin, len)
-    };
-    sign_cmd_idx_bytes(word)
-}
-
 pub(crate) fn describe_sign_text_into(buffer: &mut [u8], text: &[u32; 2]) -> usize {
     let mut position = 0;
     for &sc in text {
@@ -569,6 +558,20 @@ pub(crate) unsafe fn sign_define_by_name(
     }
 }
 
+pub(crate) fn sign_undefine_by_bytes(name: &[u8]) -> i32 {
+    let removed = SIGN_DEFINITIONS.with(|reg| reg.borrow_mut().remove(name));
+    if !removed {
+        let mut buf = Vec::with_capacity(name.len() + 1);
+        buf.extend_from_slice(name);
+        buf.push(0);
+        if let Ok(cstr) = CStr::from_bytes_with_nul(&buf) {
+            report_sign_error(SignError::UnknownSign, cstr);
+        }
+        return 0;
+    }
+    1
+}
+
 pub(crate) fn sign_undefine_by_name(name: &CStr) -> i32 {
     let removed = SIGN_DEFINITIONS.with(|reg| reg.borrow_mut().remove(name.to_bytes()));
     if !removed {
@@ -700,24 +703,21 @@ pub(crate) fn sign_define_multiple(list: Option<&List>, out: &mut List) {
     }
 }
 
-pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut List) {
+pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut value::ListMut<'_>) {
     let Some(list) = list else {
         return;
     };
     let mut num_buf = [0u8; 65];
     for tv in reovim_features::safe_facade::ListRef::from_ref(list).iter() {
-        let name_ptr = tv.to_cstr_ptr(&mut num_buf);
-        // SAFETY: `name_ptr` (when `Some`) is a NUL-terminated string and `out` is a live writable `List`.
-        unsafe {
-            let result = if let Some(name) = name_ptr
-                && sign_undefine_by_name(CStr::from_ptr(name.cast())) == 1
-            {
-                0
-            } else {
-                -1
-            };
-            value::reovim_tv_list_append_number(out, result);
-        }
+        let result = if let Some(name) =
+            value::ValueRef::from_value(tv.as_raw()).str_bytes(&mut num_buf)
+            && sign_undefine_by_bytes(name) == 1
+        {
+            0
+        } else {
+            -1
+        };
+        out.append_number(result);
     }
 }
 pub(crate) fn tree(buffer: BufferRef) -> *mut crate::marktree::Tree {
