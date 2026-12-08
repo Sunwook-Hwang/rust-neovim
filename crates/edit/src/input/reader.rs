@@ -450,10 +450,10 @@ pub unsafe extern "C" fn reovim_handle_mapping(
     }
 }
 
-/// # Safety
-/// Host script index remains live during the call.
-pub unsafe extern "C" fn reovim_using_script() -> i32 {
-    unsafe { i32::from(*crate::input::buffer::buffer_hf::current_script() >= 0) }
+pub extern "C" fn reovim_using_script() -> i32 {
+    i32::from(super::buffer::retired::with_getchar_state(|s| {
+        s.curscript >= 0
+    }))
 }
 
 /// # Safety
@@ -501,10 +501,6 @@ pub(crate) mod rh_hf {
             .get()
             .cast_const()
             .cast::<i64>()
-    }
-    #[inline(always)]
-    pub(crate) fn previous_normal_key() -> *mut i32 {
-        super::buffer::retired::reovim_reader_previous_normal_key.get()
     }
     #[inline(always)]
     pub(crate) fn lazy_redraw() -> *const i32 {
@@ -657,14 +653,14 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
         let mut mode_deleted = false;
         let mut character;
         loop {
-            character = if *crate::input::buffer::buffer_hf::noflush_character() != 0 {
-                let result = *crate::input::buffer::buffer_hf::noflush_character();
-                if advance {
-                    *crate::input::buffer::buffer_hf::noflush_character() = 0;
+            character = {
+                let noflush =
+                    super::buffer::retired::with_getchar_state(|s| s.take_noflush(advance));
+                if noflush != 0 {
+                    noflush
+                } else {
+                    buffer::reovim_read_readbuffers(advance)
                 }
-                result
-            } else {
-                buffer::reovim_read_readbuffers(advance)
             };
             if character != 0 && !*crate::input::state::state_hf::interrupted() {
                 if advance {
@@ -728,8 +724,10 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                                             1,
                                         );
                                     }
-                                    *crate::input::buffer::buffer_hf::key_noremap().cast_mut() =
-                                        *(*t).noremap.add((*t).offset as usize) as i32;
+                                    let nr = *(*t).noremap.add((*t).offset as usize) as i32;
+                                    super::buffer::retired::with_getchar_state(|s| {
+                                        s.key_noremap = nr;
+                                    });
                                     buffer::reovim_del_typebuf(1, 0);
                                 }
                                 break;
@@ -781,13 +779,16 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         }
                         character = if *crate::input::state::state_hf::mode() & 8 != 0
                             || (reovim_base::editor_globals::cmdwin_type() > 0
-                                && *rh_hf::previous_normal_key() == 27)
-                        {
+                                && super::buffer::retired::with_getchar_state(|s| {
+                                    s.previous_normal_key == 27
+                                })) {
                             3
                         } else {
                             27
                         };
-                        *rh_hf::previous_normal_key() = character;
+                        super::buffer::retired::with_getchar_state(|s| {
+                            s.previous_normal_key = character;
+                        });
                         if advance {
                             reovim_base::editor_globals::set_typebuf_was_empty(1);
                         }

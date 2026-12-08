@@ -3189,7 +3189,7 @@ export!(reovim_check_elapsed_time,()->(),{
     if elapsed>*host::timeout() {*host::time_expired()=true;if *host::timeout()>5 {*host::timeout()/=2;}}
 });
 export!(reovim_ins_compl_check_keys,(frequency:i32,in_function:bool)->(),{
-    if !in_function && (*crate::input::buffer::buffer_hf::current_script()>=0 || reovim_base::editor_globals::ex_normal_busy()!=0) {return;}
+    if !in_function && (crate::input::buffer::retired::with_getchar_state(|s| s.curscript >= 0) || reovim_base::editor_globals::ex_normal_busy()!=0) {return;}
     *host::check_key_count()+=1;if *host::check_key_count()<frequency {return;}*host::check_key_count()=0;
     let mut character=super::buffer::reovim_vpeekc_any();
     if character!=0 && !*crate::input::buffer::buffer_hf::disable_available() {
