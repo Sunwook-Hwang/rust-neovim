@@ -349,7 +349,7 @@ unsafe fn dispatch_command(s: *mut NormalState) -> bool {
         }
         let command = &*crate::value::normal_mode::host::commands().add((*s).idx as usize);
         (*s).ca.argument = i32::from(command.argument);
-        (command.handler)((&raw mut (*s).ca).cast());
+        (command.handler)(&raw mut (*s).ca);
         true
     }
 }

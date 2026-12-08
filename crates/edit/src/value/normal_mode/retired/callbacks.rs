@@ -376,8 +376,12 @@ pub(in crate::value::normal_mode) unsafe fn redraw_for_hlsearch() {
 pub(in crate::value::normal_mode) unsafe fn check_cursor_cb() {
     unsafe { check_cursor(curwin()) }
 }
-pub(in crate::value::normal_mode) unsafe fn search_char(cap: *mut c_void, t_cmd: bool) -> bool {
-    unsafe { searchc(cap, t_cmd) != 0 }
+pub(in crate::value::normal_mode) unsafe fn search_char(
+    cap: *mut crate::cursor::mouse::control::Command,
+    t_cmd: bool,
+) -> bool {
+    // SAFETY: Caller passes a valid `Command` (`cmdarg_T`) pointer.
+    unsafe { searchc(cap.cast(), t_cmd) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe fn find_match(oap: *mut c_void) -> *mut Pos {
     unsafe { findmatch(oap, 0) }

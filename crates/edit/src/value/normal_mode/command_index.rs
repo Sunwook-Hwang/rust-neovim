@@ -1,10 +1,10 @@
 //! Key lookup in normal.c's immutable nv_cmds table.
-use core::ffi::c_void;
+use crate::cursor::mouse::control::Command;
 
 #[repr(C)]
 pub struct NormalCommand {
     key: i32,
-    pub(super) handler: unsafe fn(*mut c_void),
+    pub(super) handler: unsafe fn(*mut Command),
     pub(super) flags: u16,
     pub(super) argument: i16,
 }
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn lookup_returns_original_rows_across_the_linear_boundary() {
-        unsafe fn handler(_: *mut c_void) {}
+        unsafe fn handler(_: *mut Command) {}
         let commands = [-1024, 1, 0, 126, -3].map(|key| NormalCommand {
             key,
             handler,
