@@ -552,10 +552,7 @@ pub extern "C" fn reovim_qf_decrement_busy() {
         }
     }
     if abort_on_internal() && remaining < 0 {
-        // SAFETY: Static NUL-terminated error message on the editor main thread.
-        unsafe {
-            crate::message::emsg(c"quickfix_busy has become negative".as_ptr().cast());
-        }
+        crate::message::emsg_cstr(c"quickfix_busy has become negative");
         std::process::abort();
     }
 }

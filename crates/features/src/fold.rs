@@ -50,8 +50,7 @@ pub mod host {
     }
     #[inline(always)]
     pub(crate) fn current_window() -> *mut c_void {
-        // SAFETY: Runs on the editor main thread where `curwin` is initialized.
-        unsafe { *current() }
+        crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
     }
     #[inline(always)]
     pub(crate) fn foldclose() -> *const *const u8 {
