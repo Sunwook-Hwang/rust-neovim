@@ -529,24 +529,28 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
                 }
             }
             if error.kind != -1 {
-                crate::ffi::luajit::luaL_where(state, 1);
-                lua_pushstring(state, error.message);
+                let msg = if error.message.is_null() {
+                    String::new()
+                } else {
+                    core::ffi::CStr::from_ptr(error.message.cast())
+                        .to_string_lossy()
+                        .into_owned()
+                };
                 crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
-                crate::ffi::luajit::lua_concat(state, 2);
-                true
+                Some(msg)
             } else {
-                false
+                None
             }
         };
-        if !failed && mode == 0 {
+        if failed.is_none() && mode == 0 {
             lua.push_bytes(&out);
         }
         failed
     };
 
-    if err_pushed {
+    if let Some(msg) = err_pushed {
         // `out` has already been dropped; safe to raise Lua error via longjmp.
-        return lua.rethrow_error();
+        lua.raise_error(&msg);
     }
     match mode {
         0 | 2 => 1,

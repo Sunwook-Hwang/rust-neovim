@@ -4,11 +4,8 @@ use super::{
     HandleKind, LuvStack, REGISTRY, context, fs, fs_event, fs_poll, handle, hooks, pipe, process,
     req, signal, stream, tty,
 };
-use crate::runtime_rs::uv::{error::UvError, luv_handle, luv_loop};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::runtime_rs::uv::{luv_handle, luv_loop};
+use core::{ffi::c_void, ptr};
 
 unsafe extern "C-unwind" fn close_walk(handle: *mut c_void, _: *mut c_void) {
     // SAFETY: libuv calls this on initialized handles from the owned loop.
@@ -45,10 +42,12 @@ pub(super) fn open_common_stack(s: LuvStack) -> i32 {
             let loop_ = s.inner().new_userdata(luv_loop::size());
             let status = luv_loop::init(loop_);
             if status < 0 {
-                let error = UvError(status);
-                let name = CStr::from_ptr(error.name_ptr().cast()).to_string_lossy();
-                let msg = CStr::from_ptr(error.message_ptr().cast()).to_string_lossy();
-                s.raise_error(&format!("{name}: {msg}\n"));
+                let (name, msg) = super::constants::uv_error_name_and_desc(status);
+                s.raise_error(&format!(
+                    "{}: {}\n",
+                    String::from_utf8_lossy(name),
+                    String::from_utf8_lossy(msg),
+                ));
             }
             loop_
         };
