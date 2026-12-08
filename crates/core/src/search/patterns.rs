@@ -4561,6 +4561,7 @@ mod tests {
 
     #[test]
     fn match_exact_line_and_invalid_arg_error_are_pure_safe_rust() {
+        use super::{format_invalid_arg_error, match_exact_line_bytes};
         assert_eq!(
             match_exact_line_bytes(b"  hello world", b"hello", false, false, 5),
             (2, true)
