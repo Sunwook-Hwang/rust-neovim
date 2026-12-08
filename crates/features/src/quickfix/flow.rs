@@ -1,7 +1,7 @@
 //! Line parsing, directory/file stacks and entry creation share one Quickfix owner.
 use super::{
     Entry, List,
-    input::State,
+    input::{LineStatus, State},
     parser::{self, Fields, Format},
     retired,
 };
@@ -198,25 +198,20 @@ unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         } else {
             name
         };
-        let cache_ref = retired::qf_last_bufref.get().cast::<buffer::Reference>();
-        let b;
-        if !(*retired::qf_last_bufname.get()).is_null()
-            && CStr::from_ptr(text.cast()).to_bytes()
-                == CStr::from_ptr((*retired::qf_last_bufname.get()).cast()).to_bytes()
+        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+        let cache_ref = retired::qf_last_bufref.get();
+        let last_name = &mut *retired::qf_last_bufname.get();
+        let b = if last_name.as_deref() == Some(text_bytes)
             && window::reovim_bufref_valid(cache_ref.cast())
         {
-            b = (*cache_ref).buffer;
-            crate::allocation::xfree(allocated.cast());
+            (*cache_ref).buffer
         } else {
-            crate::allocation::xfree((*retired::qf_last_bufname.get()).cast());
-            b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
-            *retired::qf_last_bufname.get() = if text == allocated {
-                text
-            } else {
-                duplicate(text)
-            };
+            let b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16);
+            *last_name = Some(text_bytes.to_vec());
             buffer::reovim_buffer_reference(cache_ref.cast(), b);
-        }
+            b
+        };
+        crate::allocation::xfree(allocated.cast());
         if b.is_null() {
             return 0;
         }
@@ -517,20 +512,23 @@ pub(super) unsafe fn reovim_qf_add_entry(
 pub(super) unsafe fn reovim_qf_process_line(
     list: *mut List,
     formats: &mut [Format],
-    s: *mut State,
+    s: &mut State,
     f: &mut Fields,
-) -> i32 {
-    // SAFETY: Caller passes valid `List` and `State` pointers on the editor thread.
+) -> LineStatus {
+    // SAFETY: Caller passes valid `List` pointer and initialized `State` on the editor thread.
     unsafe {
-        let result = (*s).next_line();
-        if result != 1 {
+        let result = s.next_line();
+        if result != LineStatus::Line {
             return result;
         }
-        let result = line(list, (*s).line, (*s).length, formats, f);
-        if result != 1 {
-            return result;
+        let result = line(list, s.line_ptr(), s.line_len(), formats, f);
+        if result == 2 {
+            return LineStatus::Eof;
         }
-        reovim_qf_add_entry(
+        if result != 1 {
+            return LineStatus::Error;
+        }
+        let added = reovim_qf_add_entry(
             list,
             (*list).current_directory_ptr(),
             filename(&*list, f),
@@ -547,7 +545,12 @@ pub(super) unsafe fn reovim_qf_process_line(
             f.kind,
             f.user,
             f.valid as i8,
-        )
+        );
+        match added {
+            1 => LineStatus::Line,
+            2 => LineStatus::Eof,
+            _ => LineStatus::Error,
+        }
     }
 }
 

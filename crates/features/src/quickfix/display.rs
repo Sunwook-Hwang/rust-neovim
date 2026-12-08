@@ -1,6 +1,6 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
 use super::{Entry, Stack, command, render, retired};
-use crate::{garray, message, text, value::abi_types::Exarg, value::window};
+use crate::{message, text, value::abi_types::Exarg, value::window};
 use core::{ffi::c_void, ptr};
 const FALLBACK: [i32; 3] = [5, 12, 58];
 use crate::options::field;
@@ -190,38 +190,38 @@ unsafe fn list_entry(e: *mut Entry, index: i32, selected: bool) {
         if (*e).line != 0 {
             separator();
         }
-        let mut a = render::reovim_qf_render_get();
+        let mut buf = render::scratch_buf();
         if (*e).line != 0 {
-            render::reovim_qf_render_range(a, e);
+            render::append_qf_range(buf, &*e);
         }
         let mut type_buf = [0u8; 32];
         let type_len =
             render::format_qf_type_label(i32::from((*e).kind), (*e).number, &mut type_buf);
         if type_len > 0 {
-            garray::concat(a, type_buf.as_ptr(), type_len);
+            buf.extend_from_slice(&type_buf[..type_len]);
         }
-        garray::reovim_ga_append(a, 0);
-        if *(*a).data != 0 {
-            message::reovim_msg_puts_hl((*a).data, *retired::qfLine_hl_id.get(), false);
+        buf.push(0);
+        if buf[0] != 0 {
+            message::reovim_msg_puts_hl(buf.as_ptr(), *retired::qfLine_hl_id.get(), false);
         }
         separator();
         if !(*e).pattern.is_null() {
-            a = render::reovim_qf_render_get();
-            render::reovim_qf_render_format(a, (*e).pattern);
-            garray::reovim_ga_append(a, 0);
-            message::reovim_msg_puts((*a).data);
+            buf = render::scratch_buf();
+            render::append_collapsed_cstr(buf, (*e).pattern);
+            buf.push(0);
+            message::reovim_msg_puts(buf.as_ptr());
             separator();
         }
         message::reovim_msg_puts(c" ".as_ptr().cast());
-        a = render::reovim_qf_render_get();
+        buf = render::scratch_buf();
         let value = if !fname.is_null() || (*e).line != 0 {
             text::reovim_text_skipwhite((*e).text)
         } else {
             (*e).text
         };
-        render::reovim_qf_render_format(a, value);
-        garray::reovim_ga_append(a, 0);
-        message::reovim_msg_prt_line((*a).data, false);
+        render::append_collapsed_cstr(buf, value);
+        buf.push(0);
+        message::reovim_msg_prt_line(buf.as_ptr(), false);
     }
 }
 /// # Safety
@@ -285,7 +285,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_list(e: *mut Exarg) {
             item = (*item).next;
             i += 1;
         }
-        render::reovim_qf_render_clear();
+        render::scratch_clear();
     }
 }
 /// # Safety
@@ -299,7 +299,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
 ) {
     // SAFETY: `s`, `e`, and `old` are valid main-thread quickfix/buffer pointers.
     unsafe {
-        let a = render::reovim_qf_render_get();
+        let buf = render::scratch_buf();
         if *crate::message::host::scrolled() == 0 {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
                 *crate::value::window::host::current_win(),
@@ -321,9 +321,9 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
             (*e).cleared != 0,
             &type_buf[..type_len],
         );
-        garray::concat(a, io, length);
-        render::reovim_qf_render_format(a, text::reovim_text_skipwhite((*e).text));
-        garray::reovim_ga_append(a, 0);
+        buf.extend_from_slice(&io_buf[..length]);
+        render::append_collapsed_cstr(buf, text::reovim_text_skipwhite((*e).text));
+        buf.push(0);
         let scroll = reovim_base::editor_globals::msg_scroll();
         if *crate::value::window::host::current_buf() == old
             && (*field::<crate::value::mbyte::Position>(
@@ -342,9 +342,9 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
             reovim_base::editor_globals::set_msg_scroll(0);
         }
         message::reovim_msg_ext_set_kind(c"quickfix".as_ptr().cast());
-        message::reovim_msg_keep((*a).data, 0, true, false);
+        message::reovim_msg_keep(buf.as_ptr(), 0, true, false);
         reovim_base::editor_globals::set_msg_scroll(scroll);
-        render::reovim_qf_render_clear();
+        render::scratch_clear();
     }
 }
 

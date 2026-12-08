@@ -20,13 +20,12 @@ pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_s
 pub(super) use crate::value::window::retired::check_lnums;
 use crate::{
     filesystem::reovim_os_fileinfo_link,
-    garray::GArray,
     startup::globals_retired,
     storage::buffer,
     upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
     value::abi_types::Exarg,
     value::{
-        Callback, Value, abi_types::EvalFuncData,
+        Callback, CallbackPayload, Value, abi_types::EvalFuncData,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
     },
 };
@@ -102,14 +101,21 @@ pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);
 pub(super) static quickfix_busy: AtomicI32 = AtomicI32::new(0);
 pub(super) static qf_delq: SyncCell<Vec<*mut Stack>> = SyncCell::new(Vec::new());
 pub(super) static fmt_start_idx: SyncCell<Option<usize>> = SyncCell::new(None);
-pub(super) static qf_last_bufname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-pub(super) static qf_last_bufref: SyncCell<MaybeUninit<buffer::Reference>> =
-    SyncCell::new(MaybeUninit::zeroed());
+pub(super) static qf_last_bufname: SyncCell<Option<Vec<u8>>> = SyncCell::new(None);
+pub(super) static qf_last_bufref: SyncCell<buffer::Reference> = SyncCell::new(buffer::Reference {
+    buffer: ptr::null_mut(),
+    number: 0,
+    free_count: 0,
+});
 pub(super) static qf_format_cache: SyncCell<Option<(Vec<u8>, Vec<Format>)>> = SyncCell::new(None);
 pub(super) static reovim_qf_buffer_error_seen: SyncCell<bool> = SyncCell::new(false);
-pub(super) static qftf_cb: SyncCell<MaybeUninit<Callback>> = SyncCell::new(MaybeUninit::zeroed());
-pub(super) static qfga: SyncCell<MaybeUninit<GArray>> = SyncCell::new(MaybeUninit::zeroed());
-pub(super) static reovim_qf_render_initialized: SyncCell<bool> = SyncCell::new(false);
+pub(super) static qftf_cb: SyncCell<Callback> = SyncCell::new(Callback {
+    data: CallbackPayload {
+        pointer: ptr::null_mut(),
+    },
+    kind: 0,
+});
+pub(super) static qf_render_buf: SyncCell<Vec<u8>> = SyncCell::new(Vec::new());
 pub(super) static reovim_qf_render_recursive: SyncCell<bool> = SyncCell::new(false);
 pub(super) static reovim_qf_command_recursive: SyncCell<i32> = SyncCell::new(0);
 pub(super) static reovim_qf_command_title_buffer: SyncCell<[u8; IOSIZE]> =

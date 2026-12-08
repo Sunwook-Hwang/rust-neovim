@@ -34,7 +34,8 @@ fn format_quoted_command(dst: &mut [u8], shq: &[u8], command: &[u8]) -> usize {
     pos
 }
 
-unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
+unsafe fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
+    // SAFETY: Caller passes valid NUL-terminated command and errorfile C strings on the main thread.
     unsafe {
         let shq = core::ffi::CStr::from_ptr((*retired::p_shq_ptr()).cast()).to_bytes();
         let cmd = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
@@ -42,12 +43,11 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
         if **retired::p_sp_ptr() != 0 {
             len += string_len(*retired::p_sp_ptr()) + string_len(file) + 3;
         }
-        let out = crate::allocation::xmalloc(len).cast::<u8>();
-        let out_buf = core::slice::from_raw_parts_mut(out, len);
-        format_quoted_command(out_buf, shq, cmd);
+        let mut out = vec![0u8; len];
+        format_quoted_command(&mut out, shq, cmd);
         if **retired::p_sp_ptr() != 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_filter_append_redir(
-                out,
+                out.as_mut_ptr(),
                 len,
                 *retired::p_sp_ptr(),
                 file,
@@ -58,26 +58,32 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
         }
         message::reovim_msg_start();
         message::reovim_msg_puts(c":!".as_ptr().cast());
-        message::reovim_msg_outtrans(out, 0, false);
+        message::reovim_msg_outtrans(out.as_ptr(), 0, false);
         out
     }
 }
-unsafe fn errorfile() -> *mut u8 {
+unsafe fn errorfile() -> Option<Vec<u8>> {
+    // SAFETY: Option pointers and tempname allocation run on the editor main thread.
     unsafe {
         if **retired::p_mef_ptr() == 0 {
             let p = crate::fileio::retired::c_vim_tempname();
             if p.is_null() {
                 crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
+                return None;
             }
-            return p;
+            let mut out = CStr::from_ptr(p.cast()).to_bytes().to_vec();
+            out.push(0);
+            crate::allocation::xfree(p.cast());
+            return Some(out);
         }
         let template = CStr::from_ptr((*retired::p_mef_ptr()).cast()).to_bytes();
         let Some(index) = template.windows(2).position(|w| w == b"##") else {
-            let len = template.len() + 1;
-            let p = crate::allocation::xmalloc(len).cast::<u8>();
-            ptr::copy_nonoverlapping(*retired::p_mef_ptr(), p, len);
-            return p;
+            let mut out = Vec::with_capacity(template.len() + 1);
+            out.extend_from_slice(template);
+            out.push(0);
+            return Some(out);
         };
+        let mut candidate = vec![0u8; template.len() + 30];
         loop {
             if *retired::reovim_qf_make_start.get() == -1 {
                 *retired::reovim_qf_make_start.get() =
@@ -86,20 +92,16 @@ unsafe fn errorfile() -> *mut u8 {
                 *retired::reovim_qf_make_offset.get() =
                     (*retired::reovim_qf_make_offset.get()).wrapping_add(19);
             }
-            let cap = template.len() + 30;
-            let p = crate::allocation::xmalloc(cap).cast::<u8>();
-            let out_buf = core::slice::from_raw_parts_mut(p, cap);
             format_errorfile_candidate(
-                out_buf,
+                &mut candidate,
                 template,
                 index,
                 *retired::reovim_qf_make_start.get(),
                 *retired::reovim_qf_make_offset.get(),
             );
-            if !retired::reovim_qf_make_exists(p) {
-                return p;
+            if !retired::reovim_qf_make_exists(candidate.as_ptr()) {
+                return Some(candidate);
             }
-            crate::allocation::xfree(p.cast());
         }
     }
 }
@@ -161,13 +163,12 @@ pub unsafe extern "C-unwind" fn reovim_qf_make(e: *mut Exarg) {
             ptr::null_mut()
         };
         crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all();
-        let file = errorfile();
-        if file.is_null() {
+        let Some(file) = errorfile() else {
             return;
-        }
-        crate::filesystem::operations::reovim_os_remove(file);
-        let cmd = full_command((*e).arg, file);
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd, 0);
+        };
+        crate::filesystem::operations::reovim_os_remove(file.as_ptr());
+        let mut cmd = full_command((*e).arg, file.as_ptr());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd.as_mut_ptr(), 0);
         super::reovim_qf_increment_busy();
         let format = if IDS[..2].contains(&(*e).cmdidx) {
             *retired::p_efm_ptr()
@@ -182,7 +183,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_make(e: *mut Exarg) {
         };
         let result = command::reovim_qf_command_initialize(
             win,
-            file,
+            file.as_ptr(),
             format,
             i32::from(!IDS[4..].contains(&(*e).cmdidx)),
             command::reovim_qf_command_title(*(*e).cmdlinep),
@@ -214,9 +215,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_make(e: *mut Exarg) {
             }
         }
         super::reovim_qf_decrement_busy();
-        crate::filesystem::operations::reovim_os_remove(file);
-        crate::allocation::xfree(file.cast());
-        crate::allocation::xfree(cmd.cast());
+        crate::filesystem::operations::reovim_os_remove(file.as_ptr());
     }
 }
 /// # Safety

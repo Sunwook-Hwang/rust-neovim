@@ -1,46 +1,62 @@
-//! Quickfix display bytes and callback ownership share the Native scratch buffers.
+//! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
 use super::{Entry, List, retired};
-use crate::{
-    garray::{self, GArray},
-    value::{self, Callback, Payload, Value},
+use crate::value::{self, Callback, Payload, Value};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
 };
-use core::{ffi::c_void, ptr};
 pub(super) const BUFFER_NAME: usize = 176;
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
+const SCRATCH_INITIAL_CAP: usize = 256;
+const SCRATCH_MAX_RETAIN_CAP: usize = 1000;
 use crate::options::field;
+
+/// Runs `f` with exclusive access to the main-thread quickfix scratch buffer.
+#[inline]
+fn with_scratch<R>(f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
+    // SAFETY: `qf_render_buf` is owned exclusively by the editor main thread and `f` does not re-enter.
+    let buf = unsafe { &mut *retired::qf_render_buf.get() };
+    f(buf)
+}
+
+/// Returns the cleared main-thread quickfix scratch buffer, reserving initial capacity on first use.
+///
 /// # Safety
-/// Editor-thread scratch `GArray` is initialized once and reused exclusively on the main thread.
-pub unsafe extern "C" fn reovim_qf_render_get() -> *mut GArray {
-    // SAFETY: `qfga` and `reovim_qf_render_initialized` are main-thread quickfix scratch statics.
+/// Must be called exclusively on the editor main thread without overlapping borrows of `qf_render_buf`.
+pub(super) unsafe fn scratch_buf() -> &'static mut Vec<u8> {
+    // SAFETY: `qf_render_buf` is owned exclusively by the editor main thread.
     unsafe {
-        let array = retired::qfga.get().cast::<GArray>();
-        if !*retired::reovim_qf_render_initialized.get() {
-            *retired::reovim_qf_render_initialized.get() = true;
-            garray::reovim_ga_init(array, 1, 256);
+        let buf = &mut *retired::qf_render_buf.get();
+        if buf.capacity() == 0 {
+            buf.reserve(SCRATCH_INITIAL_CAP);
         }
-        (*array).len = 0;
-        array
+        buf.clear();
+        buf
     }
 }
 
-/// # Safety
-/// Editor-thread scratch `GArray` is owned exclusively on the main thread.
-pub unsafe extern "C" fn reovim_qf_render_clear() {
-    // SAFETY: `qfga` is a main-thread quickfix scratch `GArray`.
-    unsafe {
-        let array = retired::qfga.get().cast::<GArray>();
-        if (*array).maxlen > 1000 {
-            garray::reovim_ga_clear(array);
+/// Clears the main-thread quickfix scratch buffer, releasing memory if it grew past 1000 bytes.
+pub(super) fn scratch_clear() {
+    with_scratch(|buf| {
+        if buf.capacity() > SCRATCH_MAX_RETAIN_CAP {
+            *buf = Vec::new();
         } else {
-            (*array).len = 0;
+            buf.clear();
         }
-    }
+    });
 }
 
-/// Pure Safe Rust quickfix text normalizer: replaces each `\n` (plus any immediately following
+/// Releases the main-thread quickfix scratch buffer completely (used on editor teardown).
+pub(super) fn scratch_release() {
+    with_scratch(|buf| {
+        *buf = Vec::new();
+    });
+}
+
+/// Appends `input` into `out`, replacing each `\n` (plus any immediately following
 /// `' '`, `'\t'`, or `'\n'`) with a single `' '` byte while preserving all other bytes verbatim.
-pub(crate) fn collapse_qf_text(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
+pub(crate) fn append_collapsed_qf_text(out: &mut Vec<u8>, input: &[u8]) {
+    out.reserve(input.len());
     let mut rest = input;
     while !rest.is_empty() {
         match rest.iter().position(|&b| b == b'\n') {
@@ -59,23 +75,19 @@ pub(crate) fn collapse_qf_text(input: &[u8]) -> Vec<u8> {
             }
         }
     }
-    out
 }
 
+/// Appends a C-string's collapsed quickfix text into `out`.
+///
 /// # Safety
-/// `gap` is a valid initialized `GArray` and `text` is a valid NUL-terminated C string.
-pub unsafe extern "C" fn reovim_qf_render_format(gap: *mut GArray, text: *const u8) {
+/// If `text` is non-null, it must point to a valid NUL-terminated C string.
+pub(super) unsafe fn append_collapsed_cstr(out: &mut Vec<u8>, text: *const u8) {
     if text.is_null() {
         return;
     }
-    // SAFETY: `text` is a valid NUL-terminated C string; `gap` is a valid byte `GArray`.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-        let collapsed = collapse_qf_text(bytes);
-        if !collapsed.is_empty() {
-            garray::reovim_ga_concat_len(gap, collapsed.as_ptr(), collapsed.len());
-        }
-    }
+    // SAFETY: `text` is a valid NUL-terminated C string.
+    let bytes = unsafe { CStr::from_ptr(text.cast()).to_bytes() };
+    append_collapsed_qf_text(out, bytes);
 }
 // i32::MIN is representable after widening; no allocation or printf dispatch.
 fn decimal(n: i32, out: &mut [u8; 11]) -> &[u8] {
@@ -158,19 +170,11 @@ pub(crate) fn format_qf_type_label(c: i32, n: i32, out: &mut [u8]) -> usize {
     len
 }
 
-/// # Safety
-/// `gap` and `e` are valid main-thread quickfix pointers.
-pub unsafe extern "C" fn reovim_qf_render_range(gap: *mut GArray, e: *const Entry) {
-    // SAFETY: `gap` and `e` are valid main-thread pointers; `IOSIZE > 64`.
-    unsafe {
-        let mut output = [0u8; 64];
-        let e = &*e;
-        let len = format_qf_range(e.line, e.end_line, e.column, e.end_column, &mut output);
-        let io = retired::iobuff_ptr();
-        ptr::copy_nonoverlapping(output.as_ptr(), io, len);
-        *io.add(len) = 0;
-        garray::reovim_ga_concat_len(gap, io, len);
-    }
+/// Pure Safe Rust helper appending a quickfix entry's `line[-end_line][ col col[-end_col]]` range.
+pub(super) fn append_qf_range(out: &mut Vec<u8>, e: &Entry) {
+    let mut buf = [0u8; 64];
+    let len = format_qf_range(e.line, e.end_line, e.column, e.end_column, &mut buf);
+    out.extend_from_slice(&buf[..len]);
 }
 
 /// # Safety
@@ -187,22 +191,23 @@ pub unsafe extern "C" fn reovim_qf_render_line(
 ) -> i32 {
     // SAFETY: Caller passes valid main-thread buffer, quickfix entry, and optional C-string pointers.
     unsafe {
-        let gap = reovim_qf_render_get();
+        let buf = scratch_buf();
         if !custom.is_null() && *custom != 0 {
-            garray::reovim_ga_concat(gap, custom);
+            buf.extend_from_slice(CStr::from_ptr(custom.cast()).to_bytes());
         } else {
-            if !(*e).module.is_null() {
-                garray::reovim_ga_concat(gap, (*e).module);
-            } else if (*e).buffer != 0 {
-                let error_buffer = value::window::reovim_buflist_findnr((*e).buffer);
+            let entry = &*e;
+            if !entry.module.is_null() {
+                buf.extend_from_slice(CStr::from_ptr(entry.module.cast()).to_bytes());
+            } else if entry.buffer != 0 {
+                let error_buffer = value::window::reovim_buflist_findnr(entry.buffer);
                 if !error_buffer.is_null()
                     && !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(error_buffer)
                         .field(reovim_state::typed_refs::buf::FNAME))
                     .is_null()
                 {
-                    if (*e).kind == 1 {
+                    if entry.kind == 1 {
                         let tail = crate::paths::path_tail(*field(error_buffer, BUFFER_NAME));
-                        garray::reovim_ga_concat(gap, tail);
+                        buf.extend_from_slice(CStr::from_ptr(tail.cast()).to_bytes());
                     } else {
                         let short =
                             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(error_buffer)
@@ -216,42 +221,47 @@ pub unsafe extern "C" fn reovim_qf_render_line(
                             }
                             retired::shorten_buf_fname(error_buffer, directory, 0);
                         }
-                        let name = if (*e).filename.is_null() {
+                        let name = if entry.filename.is_null() {
                             *field(error_buffer, BUFFER_NAME)
                         } else {
-                            (*e).filename
+                            entry.filename
                         };
-                        garray::reovim_ga_concat(gap, name);
+                        buf.extend_from_slice(CStr::from_ptr(name.cast()).to_bytes());
                     }
                 }
             }
-            garray::reovim_ga_append(gap, b'|');
-            if (*e).line > 0 {
-                reovim_qf_render_range(gap, e);
+            buf.push(b'|');
+            if entry.line > 0 {
+                append_qf_range(buf, entry);
                 let mut type_buf = [0u8; 32];
                 let type_len =
-                    format_qf_type_label(i32::from((*e).kind), (*e).number, &mut type_buf);
+                    format_qf_type_label(i32::from(entry.kind), entry.number, &mut type_buf);
                 if type_len > 0 {
-                    garray::reovim_ga_concat_len(gap, type_buf.as_ptr(), type_len);
+                    buf.extend_from_slice(&type_buf[..type_len]);
                 }
-            } else if !(*e).pattern.is_null() {
-                reovim_qf_render_format(gap, (*e).pattern);
+            } else if !entry.pattern.is_null() {
+                append_collapsed_cstr(buf, entry.pattern);
             }
-            garray::reovim_ga_append(gap, b'|');
-            garray::reovim_ga_append(gap, b' ');
-            reovim_qf_render_format(
-                gap,
-                if (*gap).len > 3 {
-                    crate::text::reovim_text_skipwhite((*e).text)
+            buf.push(b'|');
+            buf.push(b' ');
+            append_collapsed_cstr(
+                buf,
+                if buf.len() > 3 {
+                    crate::text::reovim_text_skipwhite(entry.text)
                 } else {
-                    (*e).text
+                    entry.text
                 },
             );
         }
-        garray::reovim_ga_append(gap, 0);
+        buf.push(0);
         i32::from(
-            crate::storage::memline::reovim_ml_append_buffer(b, n, (*gap).data, (*gap).len, false)
-                != 0,
+            crate::storage::memline::reovim_ml_append_buffer(
+                b,
+                n,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+                false,
+            ) != 0,
         )
     }
 }
@@ -342,13 +352,15 @@ mod tests {
 
     #[test]
     fn collapse_qf_text_replaces_newlines_and_following_ws() {
-        assert_eq!(collapse_qf_text(b""), b"");
-        assert_eq!(collapse_qf_text(b"plain error"), b"plain error");
-        assert_eq!(collapse_qf_text(b"line1\n  \t\nline2"), b"line1 line2");
-        assert_eq!(collapse_qf_text(b"\n\t lead\ntrail\n"), b" lead trail ");
-        assert_eq!(
-            collapse_qf_text(&[0xfe, b'\n', b' ', 0xff]),
-            &[0xfe, b' ', 0xff]
-        );
+        let collapse = |input: &[u8]| {
+            let mut out = Vec::new();
+            append_collapsed_qf_text(&mut out, input);
+            out
+        };
+        assert_eq!(collapse(b""), b"");
+        assert_eq!(collapse(b"plain error"), b"plain error");
+        assert_eq!(collapse(b"line1\n  \t\nline2"), b"line1 line2");
+        assert_eq!(collapse(b"\n\t lead\ntrail\n"), b" lead trail ");
+        assert_eq!(collapse(&[0xfe, b'\n', b' ', 0xff]), &[0xfe, b' ', 0xff]);
     }
 }

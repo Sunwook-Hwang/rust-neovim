@@ -229,7 +229,7 @@ pub unsafe extern "C" fn reovim_qf_buffer_fill(
             if old.is_null() {
                 crate::storage::memline::reovim_ml_delete_current(n + 1, 0);
             }
-            render::reovim_qf_render_clear();
+            render::scratch_clear();
         }
         retired::check_lnums(true);
         if old.is_null() {

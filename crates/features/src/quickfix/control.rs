@@ -3,7 +3,7 @@ use super::{
     Entry, List, Stack,
     adjacent::EntryNode,
     flow,
-    input::State,
+    input::{LineStatus, State},
     parser::{self, Fields},
     retired,
 };
@@ -36,9 +36,8 @@ pub unsafe extern "C" fn reovim_qf_initialize(
         let mut fields = Fields::new();
         let mut old = ptr::null_mut();
         let mut result = -1;
-        crate::allocation::xfree((*retired::qf_last_bufname.get()).cast());
-        *retired::qf_last_bufname.get() = ptr::null_mut();
-        if state.setup(encoding, file, value, buffer, first, last) != 0 {
+        *retired::qf_last_bufname.get() = None;
+        if state.setup(encoding, file, value, buffer, first, last) {
             let list;
             let adding;
             if new || index == (*stack).count {
@@ -76,19 +75,18 @@ pub unsafe extern "C" fn reovim_qf_initialize(
             if let Some((_, formats)) = cache.as_mut() {
                 ptr::write_volatile(retired::got_int_ptr(), false);
                 while !ptr::read_volatile(retired::got_int_ptr()) {
-                    let status =
-                        flow::reovim_qf_process_line(list, formats, &mut state, &mut fields);
-                    if status == 2 {
-                        break;
-                    }
-                    if status == 0 {
-                        failed = true;
-                        break;
+                    match flow::reovim_qf_process_line(list, formats, &mut state, &mut fields) {
+                        LineStatus::Eof => break,
+                        LineStatus::Error => {
+                            failed = true;
+                            break;
+                        }
+                        LineStatus::Line => {}
                     }
                     crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                 }
                 if !failed {
-                    if state.file.is_null() || retired::ferror(state.file) == 0 {
+                    if !state.has_file_error() {
                         if (*list).index == 0 {
                             (*list).current = (*list).first;
                             (*list).index = 1;
@@ -117,7 +115,7 @@ pub unsafe extern "C" fn reovim_qf_initialize(
         if index == (*stack).current {
             super::buffer::reovim_qf_buffer_update_native(stack, old);
         }
-        state.cleanup();
+        // `state` closes its file/conversion on drop.
         result
     }
 }

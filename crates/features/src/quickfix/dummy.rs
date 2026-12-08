@@ -2,7 +2,7 @@
 use super::{Stack, jump, retired};
 use crate::{
     autocmd::{context, dispatch},
-    garray, options,
+    options,
     storage::memfile::MemFile,
     value::abi_types::Exarg,
     value::{
@@ -111,7 +111,11 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
             return ptr::null_mut();
         }
         let mut failed = true;
-        let mut original: BufferReference = mem::zeroed();
+        let mut original = BufferReference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        };
         crate::storage::buffer_retired::set_bufref((&raw mut original).cast(), b);
         options::reovim_buf_copy_options(b, FLAGS[2]);
         if crate::value::window::eval_retired::reovim_buffer_open_memline(b) == 1 {
@@ -130,7 +134,11 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
                 *crate::value::window::host::current_buf(),
             )
             .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
-            let mut to_wipe: BufferReference = mem::zeroed();
+            let mut to_wipe = BufferReference {
+                buffer: ptr::null_mut(),
+                number: 0,
+                free_count: 0,
+            };
             let read = crate::fileio::retired::c_readfile(
                 name,
                 ptr::null_mut(),
@@ -253,7 +261,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_dummy_free_all() {
                 .field(reovim_state::typed_refs::tab::NEXT)
                 .cast();
         }
-        garray::reovim_ga_clear(retired::qfga.get().cast());
+        super::render::scratch_release();
     }
 }
 /// # Safety
