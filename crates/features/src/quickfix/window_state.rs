@@ -88,46 +88,33 @@ pub unsafe extern "C" fn reovim_qf_find_buffer(s: *mut Stack) -> *mut c_void {
         ptr::null_mut()
     }
 }
-/// # Safety
-/// `w` is a live `win_T*` on the editor main thread.
 pub(crate) fn reovim_qf_current(w: *mut c_void) -> i32 {
-    // SAFETY: `w` and the global quickfix stack are live on the editor main thread.
-    unsafe {
-        let mut s = *super::global();
-        assert!(!s.is_null());
-        if properties::ll_window(w) {
-            s = WindowRef::from_raw_unchecked(w).read(win::LLIST_REF).cast();
-        }
-        if s.is_null() {
-            return 0;
-        }
-        (*s).current_slot().map_or(0, |l| l.index)
+    let mut s = retired::global_stack_ptr();
+    assert!(!s.is_null());
+    if properties::ll_window(w) {
+        s = retired::win_ll_ref(w);
     }
+    retired::stack_ref(s)
+        .and_then(Stack::current_slot)
+        .map_or(0, |l| l.index)
 }
-/// # Safety
-/// `w` is null or a live `win_T*` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_valid_id(w: *mut c_void, id: u32) -> bool {
-    // SAFETY: Global quickfix stack and current tabpage are live on the editor main thread.
-    unsafe {
-        let mut s = *super::global();
-        if !w.is_null() {
-            if !window::reovim_tabpage_win_valid(*crate::value::window::host::current_tab(), w) {
-                return false;
-            }
-            s = *field(
-                w,
-                if properties::ll_window(w) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                },
-            );
-        }
-        if s.is_null() {
+pub(crate) fn reovim_qf_valid_id(w: *mut c_void, id: u32) -> bool {
+    let mut s = retired::global_stack_ptr();
+    if !w.is_null() {
+        // SAFETY: `current_tab()` is a live main-thread `tabpage_T*`.
+        let valid = unsafe {
+            window::reovim_tabpage_win_valid(*crate::value::window::host::current_tab(), w)
+        };
+        if !valid {
             return false;
         }
-        (*s).id_index(id).is_some()
+        s = if properties::ll_window(w) {
+            retired::win_ll_ref(w)
+        } else {
+            retired::win_ll(w)
+        };
     }
+    retired::stack_ref(s).is_some_and(|st| st.id_index(id).is_some())
 }
 /// # Safety
 /// `b` is a live `buf_T*` and `w` is null or a live `win_T*` on the editor main thread.

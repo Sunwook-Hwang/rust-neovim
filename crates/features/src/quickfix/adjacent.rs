@@ -45,6 +45,11 @@ impl<'a> EntryNode<'a> {
     }
 
     #[inline]
+    pub(super) const fn as_ref(self) -> &'a Entry {
+        self.0
+    }
+
+    #[inline]
     pub(super) fn next(self) -> Option<Self> {
         if self.0.next.is_null() {
             None

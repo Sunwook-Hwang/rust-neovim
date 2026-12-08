@@ -50,120 +50,86 @@ fn emit_error(err: QfCommandError) {
 
 use crate::options::field;
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_stack(e: *const Exarg, print: bool) -> *mut Stack {
+pub(crate) fn reovim_qf_command_stack(e: *const Exarg, print: bool) -> *mut Stack {
+    let mut s = retired::global_stack_ptr();
+    assert!(!s.is_null());
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    unsafe {
-        let mut s = *super::global();
-        assert!(!s.is_null());
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            let w = *crate::value::window::host::current_win();
-            s = *field(
-                w,
-                if properties::ll_window(w) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                },
-            );
-            if s.is_null() {
-                if print {
-                    emit_error(QfCommandError::NoLoclist);
-                }
-                return ptr::null_mut();
+    let is_loc = unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) };
+    if is_loc {
+        let w = retired::current_win();
+        s = if properties::ll_window(w) {
+            retired::win_ll_ref(w)
+        } else {
+            retired::win_ll(w)
+        };
+        if s.is_null() {
+            if print {
+                emit_error(QfCommandError::NoLoclist);
             }
+            return ptr::null_mut();
         }
-        s
     }
+    s
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_allocate(
-    e: *const Exarg,
-    w: *mut *mut c_void,
-) -> *mut Stack {
+fn stack_ref(e: *const Exarg, print: bool) -> Option<&'static Stack> {
+    retired::stack_ref(reovim_qf_command_stack(e, print))
+}
+
+fn exarg_cmdidx(e: *const Exarg) -> i32 {
+    // SAFETY: Caller passes a live `exarg_T*` on the editor main thread.
+    unsafe { (*e).cmdidx }
+}
+
+pub(crate) fn reovim_qf_command_allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
     // SAFETY: `e` and `w` are valid main-thread pointers.
     unsafe {
-        let mut s = *super::global();
+        let mut s = retired::global_stack_ptr();
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            s = lifecycle::reovim_qf_location(*crate::value::window::host::current_win());
-            *w = *crate::value::window::host::current_win();
+            let cur = retired::current_win();
+            s = lifecycle::reovim_qf_location(cur);
+            *w = cur;
         }
         s
     }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_size(e: *const Exarg) -> usize {
-    // SAFETY: Caller passes a valid `Exarg`; `reovim_qf_command_stack()` returns null or a live `Stack`.
-    unsafe {
-        let s = reovim_qf_command_stack(e, false);
-        if s.is_null() {
-            0
-        } else {
-            (*s).current_slot().map_or(0, |l| l.count as usize)
-        }
-    }
+    stack_ref(e, false)
+        .and_then(Stack::current_slot)
+        .map_or(0, |l| l.count as usize)
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_valid_size(e: *const Exarg) -> usize {
-    // SAFETY: Caller passes a valid `Exarg`; quickfix list and `got_int` are live on the main thread.
-    unsafe {
-        let s = reovim_qf_command_stack(e, false);
-        if s.is_null() {
-            return 0;
-        }
-        let Some(l) = (*s).current_slot() else {
-            return 0;
-        };
-        let first = EntryNode::list_nodes(l).first;
-        let by_file = !((*e).cmdidx == IDS[0] || (*e).cmdidx == IDS[1]);
-        count_valid_entries(first, l.count, by_file, || *retired::got_int_ptr())
-    }
+    let Some(l) = stack_ref(e, false).and_then(Stack::current_slot) else {
+        return 0;
+    };
+    let first = EntryNode::list_nodes(l).first;
+    let cmdidx = exarg_cmdidx(e);
+    let by_file = !(cmdidx == IDS[0] || cmdidx == IDS[1]);
+    count_valid_entries(first, l.count, by_file, retired::got_int)
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_index(e: *const Exarg) -> usize {
-    // SAFETY: Caller passes a valid `Exarg`; `reovim_qf_command_stack()` returns null or a live `Stack`.
-    unsafe {
-        let s = reovim_qf_command_stack(e, false);
-        if s.is_null() {
-            return 0;
-        }
-        let Some(l) = (*s).current_slot() else {
-            return 0;
-        };
-        assert!(l.index >= 0);
-        l.index as usize
-    }
+    let Some(l) = stack_ref(e, false).and_then(Stack::current_slot) else {
+        return 0;
+    };
+    assert!(l.index >= 0);
+    l.index as usize
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
-    // SAFETY: Caller passes a valid `Exarg`; quickfix list is live on the main thread.
-    unsafe {
-        let s = reovim_qf_command_stack(e, false);
-        if s.is_null() {
-            return 1;
-        }
-        let Some(l) = (*s).current_slot() else {
-            return 1;
-        };
-        if !l.is_valid() {
-            return 1;
-        }
-        assert!(l.index >= 0);
-        let first = EntryNode::list_nodes(l).first;
-        let by_file = (*e).cmdidx == IDS[2] || (*e).cmdidx == IDS[3];
-        count_valid_index(first, l.index as usize, by_file)
+    let Some(l) = stack_ref(e, false).and_then(Stack::current_slot) else {
+        return 1;
+    };
+    if !l.is_valid() {
+        return 1;
     }
+    assert!(l.index >= 0);
+    let first = EntryNode::list_nodes(l).first;
+    let cmdidx = exarg_cmdidx(e);
+    let by_file = cmdidx == IDS[2] || cmdidx == IDS[3];
+    count_valid_index(first, l.index as usize, by_file)
 }
 
 fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
@@ -383,9 +349,7 @@ pub(crate) fn format_qf_title(cmd: &[u8], out: &mut [u8]) -> usize {
     total
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_title(cmd: *const u8) -> *mut u8 {
+pub(crate) fn reovim_qf_command_title(cmd: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated command string; `reovim_qf_command_title_buffer`
     // is an editor-thread static buffer of `IOSIZE` bytes.
     unsafe {
@@ -397,19 +361,16 @@ pub unsafe extern "C" fn reovim_qf_command_title(cmd: *const u8) -> *mut u8 {
     }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_bottom(e: *mut Exarg) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    unsafe {
-        let s = reovim_qf_command_stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let w = properties::reovim_qf_find_window(s);
-        if !w.is_null() {
-            let b = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::BUFFER);
+    let s = reovim_qf_command_stack(e, true);
+    if s.is_null() {
+        return;
+    }
+    let w = properties::reovim_qf_find_window(s);
+    if !w.is_null() {
+        let b = retired::win_buffer(w);
+        // SAFETY: `b` and `w` are live main-thread `buf_T*` and `win_T*`.
+        unsafe {
             let n = (*field::<crate::storage::memline::Lines>(
                 b,
                 crate::storage::memline::LINES_OFFSET,
@@ -424,40 +385,30 @@ pub(crate) fn reovim_qf_command_bottom(e: *mut Exarg) {
     }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_close(e: *mut Exarg) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    unsafe {
-        let s = reovim_qf_command_stack(e, false);
-        if s.is_null() {
-            return;
-        }
-        let w = properties::reovim_qf_find_window(s);
-        if !w.is_null() {
-            window::reovim_win_close(w, false, false);
-        }
+    let s = reovim_qf_command_stack(e, false);
+    if s.is_null() {
+        return;
+    }
+    let w = properties::reovim_qf_find_window(s);
+    if !w.is_null() {
+        // SAFETY: `w` is a live main-thread `win_T*`.
+        unsafe { window::reovim_win_close(w, false, false) };
     }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_window(e: *mut Exarg) {
-    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
-    unsafe {
-        let s = reovim_qf_command_stack(e, true);
-        if s.is_null() {
-            return;
+    let Some(s) = stack_ref(e, true) else {
+        return;
+    };
+    let l = s.current_slot();
+    let w = properties::reovim_qf_find_window(s);
+    if s.is_empty() || !l.is_some_and(super::List::is_valid) {
+        if !w.is_null() {
+            reovim_qf_command_close(e);
         }
-        let l = (*s).current_slot();
-        let w = properties::reovim_qf_find_window(s);
-        if s.as_ref().is_none_or(super::Stack::is_empty) || !l.is_some_and(super::List::is_valid) {
-            if !w.is_null() {
-                reovim_qf_command_close(e);
-            }
-        } else if w.is_null() {
-            super::open::reovim_qf_open_native(e);
-        }
+    } else if w.is_null() {
+        super::open::reovim_qf_open_native(e);
     }
 }
 

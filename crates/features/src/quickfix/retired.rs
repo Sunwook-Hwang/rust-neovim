@@ -84,6 +84,102 @@ pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
     dict_num_buf.get().cast()
 }
 
+/// Safe read of the editor main-thread interrupt flag (`got_int`).
+#[inline]
+pub(super) fn got_int() -> bool {
+    // SAFETY: `got_int` is a live main-thread static flag.
+    unsafe { ptr::read_volatile(got_int_ptr()) }
+}
+
+/// Safe read of the global `firstwin` pointer.
+#[inline]
+pub(super) fn first_win() -> *mut c_void {
+    // SAFETY: `firstwin` is a live main-thread static pointer.
+    unsafe { *crate::value::window::host::first_win() }
+}
+
+/// Safe read of the global `curwin` pointer.
+#[inline]
+pub(super) fn current_win() -> *mut c_void {
+    // SAFETY: `curwin` is a live main-thread static pointer.
+    unsafe { *crate::value::window::host::current_win() }
+}
+
+/// Safe read of the global `ql_info` quickfix stack pointer.
+#[inline]
+pub(super) fn global_stack_ptr() -> *mut Stack {
+    // SAFETY: `ql_info` is initialized on the editor main thread.
+    unsafe { *super::global() }
+}
+
+/// Safe shared borrow of a non-null main-thread `Stack*`.
+#[inline]
+pub(super) fn stack_ref(s: *const Stack) -> Option<&'static Stack> {
+    // SAFETY: Non-null `Stack*` values live on the editor main thread.
+    unsafe { s.as_ref() }
+}
+
+/// Safe read of `w->w_buffer` for a live main-thread `win_T*`.
+#[inline]
+pub(super) fn win_buffer(w: *const c_void) -> *mut c_void {
+    // SAFETY: `w` is a live main-thread `win_T*`.
+    unsafe {
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast()
+    }
+}
+
+/// Safe read of `w->w_next` for a live main-thread `win_T*`.
+#[inline]
+pub(super) fn win_next(w: *const c_void) -> *mut c_void {
+    // SAFETY: `w` is a live main-thread `win_T*`.
+    unsafe {
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
+            .read(reovim_state::typed_refs::win::NEXT)
+            .cast()
+    }
+}
+
+/// Safe read of `w->handle` for a live main-thread `win_T*`.
+#[inline]
+pub(super) fn win_handle(w: *const c_void) -> i32 {
+    // SAFETY: `w` is a live main-thread `win_T*`.
+    unsafe {
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
+            .read(reovim_state::typed_refs::win::HANDLE)
+    }
+}
+
+/// Safe read of `w->w_llist` for a live main-thread `win_T*`.
+#[inline]
+pub(super) fn win_ll(w: *const c_void) -> *mut Stack {
+    // SAFETY: `w` is a live main-thread `win_T*` with `w_llist` at `OFF_WIN_LL`.
+    unsafe {
+        *w.cast::<u8>()
+            .add(crate::quickfix::OFF_WIN_LL)
+            .cast::<*mut Stack>()
+    }
+}
+
+/// Safe read of `w->w_llist_ref` for a live main-thread `win_T*`.
+#[inline]
+pub(super) fn win_ll_ref(w: *const c_void) -> *mut Stack {
+    // SAFETY: `w` is a live main-thread `win_T*` with `w_llist_ref` at `OFF_WIN_LL_REF`.
+    unsafe {
+        *w.cast::<u8>()
+            .add(crate::quickfix::OFF_WIN_LL_REF)
+            .cast::<*mut Stack>()
+    }
+}
+
+/// Safe read of `reovim_buffer_type(buf, 2)` (whether `buf` is a quickfix buffer).
+#[inline]
+pub(super) fn is_qf_buf(buf: *mut c_void) -> bool {
+    // SAFETY: `buf` is a live main-thread `buf_T*`.
+    unsafe { crate::storage::buffer::reovim_buffer_type(buf, 2) }
+}
+
 pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
 
 pub const IOSIZE: usize = 1025;

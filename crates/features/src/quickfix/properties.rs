@@ -5,114 +5,63 @@ use crate::value::{self, Dict, DictItem, List as Values, Value, window};
 use core::{ffi::c_void, ptr};
 
 pub(super) fn ll_window(w: *const c_void) -> bool {
-    // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
-    unsafe {
-        let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut());
-        let b = win.read(reovim_state::typed_refs::win::BUFFER).cast();
-        crate::storage::buffer::reovim_buffer_type(b, 2)
-            && !(*w
-                .cast::<u8>()
-                .add(crate::quickfix::OFF_WIN_LL_REF)
-                .cast::<*mut Stack>())
-            .is_null()
-    }
+    let b = retired::win_buffer(w);
+    retired::is_qf_buf(b) && !retired::win_ll_ref(w).is_null()
 }
 
 fn stack(w: *const c_void) -> *mut Stack {
-    // SAFETY: Caller passes NULL or a valid `win_T*`; global quickfix stack is initialized.
-    unsafe {
-        if w.is_null() {
-            *super::global()
-        } else {
-            *w.cast::<u8>()
-                .add(if ll_window(w) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                })
-                .cast::<*mut Stack>()
-        }
+    if w.is_null() {
+        retired::global_stack_ptr()
+    } else if ll_window(w) {
+        retired::win_ll_ref(w)
+    } else {
+        retired::win_ll(w)
     }
 }
 
-/// # Safety
-/// Borrowed Native state and arguments retain the original Quickfix query contract.
-pub unsafe extern "C" fn reovim_qf_is_window(w: *const c_void, s: *const Stack) -> i32 {
-    // SAFETY: Caller passes valid `win_T*` and `qf_info_T*` pointers on the main thread.
-    unsafe {
-        let b = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w.cast_mut())
-            .read(reovim_state::typed_refs::win::BUFFER)
-            .cast();
-        if window::reovim_buf_valid(b) && crate::storage::buffer::reovim_buffer_type(b, 2) {
-            let r = *w
-                .cast::<u8>()
-                .add(crate::quickfix::OFF_WIN_LL_REF)
-                .cast::<*const Stack>();
-            if ((*s).kind == 0 && r.is_null()) || ((*s).kind == 1 && r == s) {
-                return 1;
-            }
+pub fn reovim_qf_is_window(w: *const c_void, s: *const Stack) -> i32 {
+    let b = retired::win_buffer(w);
+    if window::reovim_buf_valid(b) && retired::is_qf_buf(b) {
+        let r = retired::win_ll_ref(w) as *const Stack;
+        let kind = retired::stack_ref(s).map_or(-1, |st| st.kind);
+        if (kind == 0 && r.is_null()) || (kind == 1 && r == s) {
+            return 1;
         }
-        0
     }
+    0
 }
 
-/// # Safety
-/// Borrowed Native state and arguments retain the original Quickfix query contract.
-pub unsafe extern "C" fn reovim_qf_find_window(s: *const Stack) -> *mut c_void {
-    // SAFETY: `firstwin` list and `s` remain valid across this read-only walk.
-    unsafe {
-        let mut w = *crate::value::window::host::first_win();
-        while !w.is_null() {
-            if reovim_qf_is_window(w, s) != 0 {
-                return w;
-            }
-            w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::NEXT)
-                .cast();
+pub fn reovim_qf_find_window(s: *const Stack) -> *mut c_void {
+    let mut w = retired::first_win();
+    while !w.is_null() {
+        if reovim_qf_is_window(w, s) != 0 {
+            return w;
         }
-        ptr::null_mut()
+        w = retired::win_next(w);
     }
+    ptr::null_mut()
 }
 
-/// # Safety
-/// Borrowed Native state and arguments retain the original Quickfix query contract.
-pub unsafe extern "C" fn reovim_qf_find_file_window(s: *const Stack) -> *mut c_void {
-    // SAFETY: `firstwin` list and `s` remain valid across this read-only walk.
-    unsafe {
-        let mut w = *crate::value::window::host::first_win();
-        while !w.is_null() {
-            let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-            if *w
-                .cast::<u8>()
-                .add(crate::quickfix::OFF_WIN_LL)
-                .cast::<*const Stack>()
-                == s
-                && !crate::storage::buffer::reovim_buffer_type(
-                    win.read(reovim_state::typed_refs::win::BUFFER).cast(),
-                    2,
-                )
-            {
-                return w;
-            }
-            w = win.read(reovim_state::typed_refs::win::NEXT).cast();
+pub(crate) fn reovim_qf_find_file_window(s: *const Stack) -> *mut c_void {
+    let mut w = retired::first_win();
+    while !w.is_null() {
+        if ptr::eq(retired::win_ll(w), s) && !retired::is_qf_buf(retired::win_buffer(w)) {
+            return w;
         }
-        ptr::null_mut()
+        w = retired::win_next(w);
     }
+    ptr::null_mut()
 }
 
 fn winid(s: Option<&Stack>) -> i32 {
     let Some(stack) = s else {
         return 0;
     };
-    // SAFETY: `stack` is a valid `Stack`; `reovim_qf_find_window` returns NULL or a valid `win_T*`.
-    unsafe {
-        let w = reovim_qf_find_window(stack);
-        if w.is_null() {
-            0
-        } else {
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .read(reovim_state::typed_refs::win::HANDLE)
-        }
+    let w = reovim_qf_find_window(stack);
+    if w.is_null() {
+        0
+    } else {
+        retired::win_handle(w)
     }
 }
 
@@ -128,17 +77,13 @@ fn buffer_number_val(s: Option<&Stack>) -> i32 {
 }
 
 fn filewinid_val(w: *const c_void, s: &Stack) -> i32 {
-    // SAFETY: `w` is a valid main-thread `win_T*` when non-null; `s` is a live `Stack`.
-    unsafe {
-        if !w.is_null() && ll_window(w) {
-            let other = reovim_qf_find_file_window(s);
-            if !other.is_null() {
-                return reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
-                    .read(reovim_state::typed_refs::win::HANDLE);
-            }
+    if !w.is_null() && ll_window(w) {
+        let other = reovim_qf_find_file_window(s);
+        if !other.is_null() {
+            return retired::win_handle(other);
         }
-        0
     }
+    0
 }
 
 fn entry(ent: &Entry, list: *mut Values) -> i32 {
@@ -191,70 +136,72 @@ fn entry(ent: &Entry, list: *mut Values) -> i32 {
     }
 }
 
-/// # Safety
-/// Borrowed Native state and arguments retain the original Quickfix query contract.
-pub unsafe extern "C" fn reovim_qf_export_errors(
+pub(crate) fn reovim_qf_export_errors(
     mut s: *mut Stack,
     w: *mut c_void,
     mut index: i32,
     selected: i32,
     list: *mut Values,
 ) -> i32 {
-    // SAFETY: `s`/`w` and `list` obey Neovim quickfix main-thread contracts.
-    unsafe {
+    if s.is_null() {
+        s = stack(w);
         if s.is_null() {
-            s = stack(w);
-            if s.is_null() {
-                return 0;
-            }
-        }
-        if selected < 0 {
-            return 1;
-        }
-        if index == -1 {
-            index = (*s).current;
-        }
-        if index < 0 || index >= (*s).count {
             return 0;
         }
-        let Some(l) = (*s).get_mut(index as usize) else {
-            return 0;
-        };
-        if l.count <= 0 {
-            return 0;
-        }
-        let l: *mut List = l;
-        if selected > (*l).count {
-            return 1;
-        }
-        if selected > (*l).count / 2 {
-            let mut e = (*l).last;
-            for i in (selected..=(*l).count).rev() {
-                if ptr::read_volatile(retired::got_int_ptr()) || e.is_null() {
-                    break;
-                }
-                if i == selected {
-                    return entry(&*e, list);
-                }
-                e = (*e).previous;
-            }
-            return 1;
-        }
-        let mut e = (*l).first;
-        let mut i = 1;
-        while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*l).count && !e.is_null() {
-            if selected > 0 {
-                if selected == i {
-                    return entry(&*e, list);
-                }
-            } else if entry(&*e, list) == 0 {
-                return 0;
-            }
-            i += 1;
-            e = (*e).next;
-        }
-        1
     }
+    if selected < 0 {
+        return 1;
+    }
+    // SAFETY: `s` is a non-null live `Stack` on the editor main thread.
+    let stack_mut = unsafe { &mut *s };
+    if index == -1 {
+        index = stack_mut.current;
+    }
+    if index < 0 || index >= stack_mut.count {
+        return 0;
+    }
+    let Some(l) = stack_mut.get_mut(index as usize) else {
+        return 0;
+    };
+    if l.count <= 0 {
+        return 0;
+    }
+    if selected > l.count {
+        return 1;
+    }
+    if selected > l.count / 2 {
+        let mut cur = super::adjacent::EntryNode::list_nodes(l).last;
+        for i in (selected..=l.count).rev() {
+            let Some(node) = cur else {
+                break;
+            };
+            if retired::got_int() {
+                break;
+            }
+            if i == selected {
+                return entry(node.as_ref(), list);
+            }
+            cur = node.prev();
+        }
+        return 1;
+    }
+    let mut cur = super::adjacent::EntryNode::list_nodes(l).first;
+    let mut i = 1;
+    while !retired::got_int() && i <= l.count {
+        let Some(node) = cur else {
+            break;
+        };
+        if selected > 0 {
+            if selected == i {
+                return entry(node.as_ref(), list);
+            }
+        } else if entry(node.as_ref(), list) == 0 {
+            return 0;
+        }
+        i += 1;
+        cur = node.next();
+    }
+    1
 }
 
 fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
@@ -412,16 +359,9 @@ fn write_context(l: &List, out: &mut DictMut<'_>) -> i32 {
     if l.context.is_null() {
         return i32::from(out.add_empty_str("context"));
     }
-    // SAFETY: `l.context` is a non-null owned `Value`; `out` is a valid mutable `Dict`.
-    unsafe {
-        let di = value::reovim_tv_dict_item_alloc_len(c"context".as_ptr().cast(), 7);
-        value::reovim_tv_copy(l.context, &raw mut (*di).value);
-        let status = value::reovim_tv_dict_add(out.as_mut_ptr(), di);
-        if status == 0 {
-            value::reovim_tv_dict_item_free(di);
-        }
-        status
-    }
+    // SAFETY: `l.context` is a non-null owned `Value`.
+    let ctx = unsafe { &*l.context };
+    i32::from(out.add_tv("context", ctx))
 }
 
 fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {

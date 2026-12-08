@@ -505,9 +505,7 @@ pub fn reovim_qf_alloc_stack(kind: i32, n: i32) -> *mut Stack {
     }
 }
 
-/// # Safety
-/// `stack` is an initialized `Stack` and `n` is a validated positive capacity.
-pub unsafe extern "C" fn reovim_qf_resize(stack: *mut Stack, n: i32) {
+pub(crate) fn reovim_qf_resize(stack: *mut Stack, n: i32) {
     // SAFETY: `stack` is a valid `Stack` on the editor main thread.
     unsafe {
         if n == (*stack).capacity {
@@ -525,9 +523,7 @@ pub unsafe extern "C" fn reovim_qf_resize(stack: *mut Stack, n: i32) {
     }
 }
 
-/// # Safety
-/// `slot` points to a window's location-list `Stack` pointer slot.
-pub unsafe extern "C" fn reovim_qf_free_location(slot: *mut *mut Stack) {
+pub(crate) fn reovim_qf_free_location(slot: *mut *mut Stack) {
     // SAFETY: `slot` is a valid pointer to a nullable `*mut Stack` owned by a window or delete queue.
     unsafe {
         let stack = *slot;
@@ -552,8 +548,7 @@ pub extern "C" fn reovim_qf_decrement_busy() {
     let remaining = decrement_busy_count();
     if remaining == 0 {
         while let Some(mut stack) = retired::pop_delete_queue() {
-            // SAFETY: `stack` was queued by `reovim_qf_free_location` while `quickfix_busy > 0`.
-            unsafe { reovim_qf_free_location(&mut stack) };
+            reovim_qf_free_location(&mut stack);
         }
     }
     if abort_on_internal() && remaining < 0 {
@@ -593,21 +588,15 @@ pub extern "C" fn reovim_qf_init_stack(n: i32) {
 }
 /// Returns the buffer number of the global quickfix stack.
 pub extern "C" fn reovim_qf_stack_buffer() -> i32 {
-    // SAFETY: The global quickfix stack is initialized before buffer queries.
-    unsafe {
-        let stack = *global();
-        assert!(!stack.is_null());
-        (*stack).buffer
-    }
+    let stack = retired::stack_ref(retired::global_stack_ptr());
+    assert!(stack.is_some());
+    stack.map_or(0, |s| s.buffer)
 }
 /// Resizes the global quickfix stack to `n` entries.
 pub extern "C" fn reovim_qf_resize_global(n: i32) {
-    // SAFETY: The global quickfix stack is initialized and `n` is a validated capacity.
-    unsafe {
-        let stack = *global();
-        assert!(!stack.is_null());
-        reovim_qf_resize(stack, n)
-    }
+    let stack = retired::global_stack_ptr();
+    assert!(!stack.is_null());
+    reovim_qf_resize(stack, n)
 }
 
 #[cfg(test)]
