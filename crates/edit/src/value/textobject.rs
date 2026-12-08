@@ -173,8 +173,7 @@ fn set_wrapscan(value: i32) {
 fn has_folding(w: WindowRef, line: i32, first: Option<&mut i32>, last: Option<&mut i32>) -> bool {
     let first_ptr = first.map_or(ptr::null_mut(), |r| r);
     let last_ptr = last.map_or(ptr::null_mut(), |r| r);
-    // SAFETY: `WindowRef` carries a live `win_T` pointer; optional out-params are valid `&mut i32` or null.
-    unsafe { crate::fold::retired::entry_hasFolding(w.as_ptr(), line, first_ptr, last_ptr) }
+    crate::fold::retired::entry_hasFolding(w.as_ptr(), line, first_ptr, last_ptr)
 }
 
 #[inline]
