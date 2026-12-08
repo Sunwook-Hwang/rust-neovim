@@ -58,18 +58,10 @@ pub fn reovim_search_free_patterns() {
     }
 }
 pub fn reovim_search_save_incremental() {
-    // SAFETY: Called on the editor main thread where incremental match globals are exclusively accessed.
-    unsafe {
-        super::retired::saved_endcol().store(*super::retired::match_endcol(), Ordering::Relaxed);
-        super::retired::saved_lines().store(*super::retired::match_lines(), Ordering::Relaxed);
-    }
+    super::retired::save_incremental_match();
 }
 pub fn reovim_search_restore_incremental() {
-    // SAFETY: Called on the editor main thread where incremental match globals are exclusively accessed.
-    unsafe {
-        *super::retired::match_endcol() = super::retired::saved_endcol().load(Ordering::Relaxed);
-        *super::retired::match_lines() = super::retired::saved_lines().load(Ordering::Relaxed);
-    }
+    super::retired::restore_incremental_match();
 }
 pub fn reovim_search_last_pattern() -> *mut u8 {
     super::retired::pattern_slot(PatternSlot::Search).pattern
@@ -78,7 +70,7 @@ pub fn reovim_search_last_pattern_len() -> usize {
     super::retired::pattern_slot(PatternSlot::Search).len
 }
 export!(reovim_search_ignorecase, (pat: *mut u8) -> i32, {
-    super::reovim_ignorecase_opt(pat, *super::retired::ignorecase(), *super::retired::smartcase())
+    super::reovim_ignorecase_opt(pat, super::retired::ignorecase_val(), super::retired::smartcase_val())
 });
 pub fn reovim_search_last_character() -> *const u8 {
     super::retired::char_bytes()

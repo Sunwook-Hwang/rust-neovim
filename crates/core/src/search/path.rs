@@ -121,8 +121,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 let mut pat = build_path_pattern(pat_slice, whole);
                 matched.ic = ignorecase_opt(
                     core::ffi::CStr::from_bytes_until_nul(&pat).unwrap_or(c""),
-                    *retired::ignorecase(),
-                    *retired::smartcase(),
+                    retired::ignorecase_val(),
+                    retired::smartcase_val(),
                 ) != 0;
                 matched.prog = reovim_vim_regcomp(pat.as_mut_ptr(), i32::from(super::magic_set()));
                 if matched.prog.is_null() {
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             {
                                 start = reovim_base::text::reovim_text_skipwhite(p);
                                 hit = super::compare_prefix(
-                                    *retired::ignorecase() != 0,
+                                    retired::is_ignorecase(),
                                     core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
                                     core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
                                     len,
@@ -515,7 +515,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     crate::upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
                                         aux,
                                         n as i32,
-                                        *retired::ignorecase() != 0,
+                                        retired::is_ignorecase(),
                                         filename,
                                         direction,
                                         continuation,
@@ -579,7 +579,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     shown = true;
                                 } else {
                                     if preview != 0 {
-                                        saved_window = *retired::current_win();
+                                        saved_window = super::curwin_ptr();
                                         super::retired::prepare_path_window(
                                             super::retired::PathPrepareAction::TagPreview,
                                         );
@@ -641,7 +641,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     set_curwin_cursor_col_and_want(start.offset_from(line) as i32);
                                 }
                                 if preview != 0
-                                    && *retired::current_win() != saved_window
+                                    && super::curwin_ptr() != saved_window
                                     && valid_window(saved_window)
                                     && let Some(saved_live) = LiveWindow::from_raw(saved_window)
                                 {

@@ -83,16 +83,16 @@ impl PatternSlot {
 }
 
 thread_local! {
-    static spats: core::cell::UnsafeCell<[Pattern; 2]> =
-        const { core::cell::UnsafeCell::new([EMPTY_PATTERN, EMPTY_PATTERN]) };
+    static spats: core::cell::RefCell<[Pattern; 2]> =
+        const { core::cell::RefCell::new([EMPTY_PATTERN, EMPTY_PATTERN]) };
 }
 static last_idx: AtomicI32 = AtomicI32::new(0);
 static LASTC: AtomicU8 = AtomicU8::new(0);
 static lastcdir: AtomicI32 = AtomicI32::new(1);
 static last_t_cmd: AtomicBool = AtomicBool::new(true);
 thread_local! {
-    static lastc_bytes: core::cell::UnsafeCell<[u8; 33]> =
-        const { core::cell::UnsafeCell::new([0; 33]) };
+    static lastc_bytes: core::cell::RefCell<[u8; 33]> =
+        const { core::cell::RefCell::new([0; 33]) };
 }
 static lastc_bytelen: AtomicI32 = AtomicI32::new(1);
 
@@ -116,22 +116,15 @@ impl SavedPattern {
         additional: ptr::null_mut(),
     };
 
-    pub(super) fn from_pattern(src: &Pattern) -> Self {
-        let pattern = if src.pattern.is_null() {
-            None
-        } else {
-            // SAFETY: `src.pattern` is readable for `src.len` bytes on the main thread.
-            let bytes = unsafe { core::slice::from_raw_parts(src.pattern, src.len) };
-            Some(bytes.into())
-        };
-        Self {
-            pattern,
+    pub(super) fn from_slot(slot: PatternSlot) -> Self {
+        with_pattern_view(slot, |bytes, _, src| Self {
+            pattern: (!src.pattern.is_null()).then(|| bytes.into()),
             magic: src.magic,
             no_scs: src.no_scs,
             timestamp: src.timestamp,
             offset: src.offset,
             additional: src.additional,
-        }
+        })
     }
 
     pub(super) fn into_pattern(self) -> Pattern {
@@ -175,32 +168,55 @@ static saved_no_hlsearch: AtomicBool = AtomicBool::new(false);
 static saved_search_match_endcol: AtomicI32 = AtomicI32::new(0);
 static saved_search_match_lines: AtomicI32 = AtomicI32::new(0);
 
+#[repr(C)]
+/// Safe Rust owner for `SearchStatCache` and its cached pattern bytes.
+pub(super) struct StatCacheEntry {
+    pub(super) cache: SearchStatCache,
+    owned_pattern: Option<Box<[u8]>>,
+}
+
+impl StatCacheEntry {
+    pub(super) fn pattern_matches(&self, pat: &[u8]) -> bool {
+        self.owned_pattern
+            .as_deref()
+            .is_some_and(|cached| cached == pat)
+    }
+
+    pub(super) fn set_pattern(&mut self, pat: &[u8]) {
+        self.owned_pattern = Some(pat.into());
+        self.cache.pattern_len = pat.len();
+    }
+}
+
 thread_local! {
-    static reovim_search_stat_cache: core::cell::UnsafeCell<SearchStatCache> = const {
-        core::cell::UnsafeCell::new(SearchStatCache {
-            last: Position {
-                line: 0,
-                col: 0,
-                extra: 0,
+    static reovim_search_stat_cache: core::cell::RefCell<StatCacheEntry> = const {
+        core::cell::RefCell::new(StatCacheEntry {
+            cache: SearchStatCache {
+                last: Position {
+                    line: 0,
+                    col: 0,
+                    extra: 0,
+                },
+                stat: SearchStat {
+                    current: 0,
+                    count: 0,
+                    exact: false,
+                    incomplete: 0,
+                    last_maxcount: 0,
+                },
+                changedtick: 0,
+                pattern: ptr::null_mut(),
+                pattern_len: 0,
+                buffer: ptr::null_mut(),
             },
-            stat: SearchStat {
-                current: 0,
-                count: 0,
-                exact: false,
-                incomplete: 0,
-                last_maxcount: 0,
-            },
-            changedtick: 0,
-            pattern: ptr::null_mut(),
-            pattern_len: 0,
-            buffer: ptr::null_mut(),
+            owned_pattern: None,
         })
     };
 }
 
 thread_local! {
-    static reovim_search_match_position: core::cell::UnsafeCell<Position> = const {
-        core::cell::UnsafeCell::new(Position {
+    static reovim_search_match_position: core::cell::RefCell<Position> = const {
+        core::cell::RefCell::new(Position {
             line: 0,
             col: 0,
             extra: 0,
@@ -389,15 +405,6 @@ pub(super) fn prepare_path_window(action: PathPrepareAction) {
 }
 
 #[inline(always)]
-pub(crate) fn saved_endcol() -> &'static AtomicI32 {
-    &saved_search_match_endcol
-}
-#[inline(always)]
-pub(crate) fn saved_lines() -> &'static AtomicI32 {
-    &saved_search_match_lines
-}
-
-#[inline(always)]
 pub(crate) fn include_option() -> *const *mut u8 {
     globals::p_inc.get().cast_const().cast()
 }
@@ -414,21 +421,66 @@ pub(crate) fn io_buffer() -> *mut u8 {
     globals::IObuff.get().cast()
 }
 #[inline(always)]
+fn read_global<T: Copy, const N: usize>(
+    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
+) -> T {
+    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
+    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively accessed on the main thread.
+    unsafe { *cell.get().cast::<T>() }
+}
+
+#[inline(always)]
+fn write_global<T: Copy, const N: usize>(
+    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
+    val: T,
+) {
+    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
+    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively mutated on the main thread.
+    unsafe {
+        *cell.get().cast::<T>() = val;
+    }
+}
+
+#[inline]
+fn with_cstr_global<R>(
+    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<8>>,
+    f: impl FnOnce(&CStr) -> R,
+) -> R {
+    let ptr: *const u8 = read_global(cell);
+    let cstr = if ptr.is_null() {
+        c""
+    } else {
+        // SAFETY: String option pointers in `globals_retired` point to live NUL-terminated strings.
+        unsafe { CStr::from_ptr(ptr.cast()) }
+    };
+    f(cstr)
+}
+
+#[inline(always)]
 pub fn patterns() -> *mut Pattern {
-    spats.with(|cell| cell.get().cast())
+    spats.with(|cell| cell.as_ptr().cast())
 }
 #[inline(always)]
 fn with_spats<R>(f: impl FnOnce(&mut [Pattern; 2]) -> R) -> R {
-    spats.with(|cell| {
-        // SAFETY: `spats` is main-thread editor search state with 2 initialized `Pattern` slots;
-        // closures here are leaf field reads/writes that never re-enter search state.
-        let slots = unsafe { &mut *cell.get() };
-        f(slots)
-    })
+    spats.with_borrow_mut(f)
 }
 #[inline(always)]
 pub(super) fn pattern_slot(slot: PatternSlot) -> Pattern {
     with_spats(|slots| slots[slot as usize])
+}
+#[inline(always)]
+pub(super) fn with_pattern_view<R>(
+    slot: PatternSlot,
+    f: impl FnOnce(&[u8], &CStr, &Pattern) -> R,
+) -> R {
+    let pat = pattern_slot(slot);
+    if pat.pattern.is_null() {
+        return f(&[], c"", &pat);
+    }
+    // SAFETY: Non-null `pat.pattern` is a NUL-terminated allocation of `pat.len + 1` bytes.
+    let with_nul = unsafe { core::slice::from_raw_parts(pat.pattern, pat.len + 1) };
+    let cstr = CStr::from_bytes_until_nul(with_nul).unwrap_or(c"");
+    f(&with_nul[..pat.len], cstr, &pat)
 }
 #[inline(always)]
 pub(super) fn write_pattern_slot(slot: PatternSlot, pat: Pattern) {
@@ -522,7 +574,31 @@ pub fn last_char() -> &'static AtomicU8 {
 }
 #[inline(always)]
 pub fn char_bytes() -> *mut u8 {
-    lastc_bytes.with(|cell| cell.get().cast())
+    lastc_bytes.with(|cell| cell.as_ptr().cast())
+}
+pub(super) fn set_last_char_bytes(bytes: &[u8]) {
+    lastc_bytes.with_borrow_mut(|buf| {
+        if bytes.is_empty() {
+            buf.fill(0);
+        } else {
+            let n = bytes.len().min(buf.len());
+            buf[..n].copy_from_slice(&bytes[..n]);
+        }
+    });
+}
+pub(super) fn clear_last_char_bytes() {
+    lastc_bytes.with_borrow_mut(|buf| buf.fill(0));
+}
+pub(super) fn set_last_char_from_code(c: i32) -> i32 {
+    let mut tmp = [0u8; 33];
+    // SAFETY: `tmp` is a 33-byte writable stack buffer (exceeds UTF-8 max length).
+    let len = unsafe { crate::unicode::reovim_utf_char2bytes(c, tmp.as_mut_ptr()) };
+    let n = len.max(0) as usize;
+    set_last_char_bytes(&tmp[..n.min(tmp.len())]);
+    len
+}
+pub(super) fn with_last_char_bytes<R>(len: usize, f: impl FnOnce(&[u8]) -> R) -> R {
+    lastc_bytes.with_borrow(|buf| f(&buf[..len.min(buf.len())]))
 }
 #[inline(always)]
 pub fn char_len() -> &'static AtomicI32 {
@@ -598,7 +674,10 @@ pub fn max_search_count() -> *const i64 {
 }
 #[inline(always)]
 pub fn stat_cache() -> *mut SearchStatCache {
-    reovim_search_stat_cache.with(|cell| cell.get())
+    reovim_search_stat_cache.with(|cell| cell.as_ptr().cast())
+}
+pub(super) fn with_stat_cache<R>(f: impl FnOnce(&mut StatCacheEntry) -> R) -> R {
+    reovim_search_stat_cache.with_borrow_mut(f)
 }
 #[inline(always)]
 pub fn match_lines() -> *mut i32 {
@@ -607,6 +686,33 @@ pub fn match_lines() -> *mut i32 {
 #[inline(always)]
 pub fn match_endcol() -> *mut i32 {
     globals::search_match_endcol.get().cast()
+}
+#[inline(always)]
+pub(super) fn set_match_span(lines: i32, endcol: i32) {
+    write_global(&globals::search_match_lines, lines);
+    write_global(&globals::search_match_endcol, endcol);
+}
+#[inline(always)]
+pub(super) fn save_incremental_match() {
+    saved_search_match_endcol.store(
+        read_global(&globals::search_match_endcol),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    saved_search_match_lines.store(
+        read_global(&globals::search_match_lines),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+}
+#[inline(always)]
+pub(super) fn restore_incremental_match() {
+    write_global(
+        &globals::search_match_endcol,
+        saved_search_match_endcol.load(core::sync::atomic::Ordering::Relaxed),
+    );
+    write_global(
+        &globals::search_match_lines,
+        saved_search_match_lines.load(core::sync::atomic::Ordering::Relaxed),
+    );
 }
 #[inline(always)]
 pub fn rows() -> *const i32 {
@@ -626,7 +732,128 @@ pub fn message_scrolled() -> *const i32 {
 }
 #[inline(always)]
 pub fn match_position() -> *mut crate::value::mbyte::Position {
-    reovim_search_match_position.with(|cell| cell.get())
+    reovim_search_match_position.with(|cell| cell.as_ptr())
+}
+#[inline(always)]
+pub(super) fn set_match_position(pos: Position) -> *mut Position {
+    reovim_search_match_position.with(|cell| {
+        *cell.borrow_mut() = pos;
+        cell.as_ptr()
+    })
+}
+#[inline(always)]
+pub(super) fn is_hlsearch() -> bool {
+    read_global::<i32, 4>(&globals::p_hls) != 0
+}
+#[inline(always)]
+pub(super) fn ignorecase_val() -> i32 {
+    read_global(&globals::p_ic)
+}
+#[inline(always)]
+pub(super) fn is_ignorecase() -> bool {
+    ignorecase_val() != 0
+}
+#[inline(always)]
+pub(super) fn smartcase_val() -> i32 {
+    read_global(&globals::p_scs)
+}
+#[inline(always)]
+pub(super) fn is_smartcase() -> bool {
+    smartcase_val() != 0
+}
+#[inline(always)]
+pub(super) fn wrapscan_val() -> i32 {
+    read_global(&globals::p_ws)
+}
+#[inline(always)]
+pub(super) fn is_wrapscan() -> bool {
+    wrapscan_val() != 0
+}
+#[inline(always)]
+pub(super) fn set_wrapscan_val(val: i32) {
+    write_global(&globals::p_ws, val);
+}
+#[inline(always)]
+pub(super) fn cpo_contains(flag: u8) -> bool {
+    with_cstr_global(&globals::p_cpo, |cstr| cstr.to_bytes().contains(&flag))
+}
+#[inline(always)]
+pub(super) fn is_selection_exclusive() -> bool {
+    with_cstr_global(&globals::p_sel, |cstr| {
+        cstr.to_bytes().first() == Some(&b'e')
+    })
+}
+#[inline(always)]
+pub(super) fn reverse_insert_val() -> i32 {
+    read_global(&globals::p_ri)
+}
+#[inline(always)]
+pub(super) fn scrolloff_val() -> i64 {
+    read_global(&globals::p_so)
+}
+#[inline(always)]
+pub(super) fn set_scrolloff_val(val: i64) {
+    write_global(&globals::p_so, val);
+}
+#[inline(always)]
+pub(super) fn sidescrolloff_val() -> i64 {
+    read_global(&globals::p_siso)
+}
+#[inline(always)]
+pub(super) fn set_sidescrolloff_val(val: i64) {
+    write_global(&globals::p_siso, val);
+}
+#[inline(always)]
+pub(super) fn matchtime_val() -> i64 {
+    read_global(&globals::p_mat)
+}
+#[inline(always)]
+pub(super) fn editor_state() -> i32 {
+    read_global(&globals::State)
+}
+#[inline(always)]
+pub(super) fn set_editor_state(val: i32) {
+    write_global(&globals::State, val);
+}
+#[inline(always)]
+pub(super) fn fold_flags_val() -> u32 {
+    read_global(&globals::fdo_flags)
+}
+#[inline(always)]
+pub(super) fn is_key_typed() -> bool {
+    read_global(&globals::KeyTyped)
+}
+#[inline(always)]
+pub(super) fn max_search_count_val() -> i64 {
+    read_global(&globals::p_msc)
+}
+#[inline(always)]
+pub(super) fn maxmempattern_val() -> i64 {
+    read_global(&globals::p_mmp)
+}
+#[inline(always)]
+pub(super) fn cmd_flags_val() -> i32 {
+    read_global(&globals::cmdmod)
+}
+#[inline(always)]
+pub(super) fn rows_val() -> i32 {
+    read_global(&globals::Rows)
+}
+#[inline(always)]
+pub(super) fn columns_val() -> i32 {
+    read_global(&globals::Columns)
+}
+#[inline(always)]
+pub(super) fn message_row_val() -> i32 {
+    read_global(&globals::msg_row)
+}
+#[inline(always)]
+pub(super) fn message_scrolled_val() -> i32 {
+    read_global(&globals::msg_scrolled)
+}
+#[inline(always)]
+pub(super) fn is_interrupted() -> bool {
+    read_global(&globals::got_int)
 }
 
 macro_rules! search_entry {
