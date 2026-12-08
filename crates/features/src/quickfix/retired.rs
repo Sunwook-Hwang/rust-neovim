@@ -2,7 +2,7 @@
 //! and static C callback shims.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{Delete, Stack, command, parser::Format};
+use super::{Stack, command, parser::Format};
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
 pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
 pub(super) use crate::message::reovim_internal_error as internal_error;
@@ -34,6 +34,7 @@ use core::{
     ffi::c_void,
     mem::{MaybeUninit, size_of},
     ptr,
+    sync::atomic::{AtomicI32, AtomicU32},
 };
 use reovim_base::SyncCell;
 
@@ -98,9 +99,9 @@ const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 pub(super) static ql_info_actual: SyncCell<MaybeUninit<Stack>> =
     SyncCell::new(MaybeUninit::zeroed());
 pub(super) static ql_info: SyncCell<*mut Stack> = SyncCell::new(ptr::null_mut());
-pub(super) static last_qf_id: SyncCell<u32> = SyncCell::new(0);
-pub(super) static quickfix_busy: SyncCell<i32> = SyncCell::new(0);
-pub(super) static qf_delq_head: SyncCell<*mut Delete> = SyncCell::new(ptr::null_mut());
+pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);
+pub(super) static quickfix_busy: AtomicI32 = AtomicI32::new(0);
+pub(super) static qf_delq: SyncCell<Vec<*mut Stack>> = SyncCell::new(Vec::new());
 pub(super) static fmt_start: SyncCell<*mut Format> = SyncCell::new(ptr::null_mut());
 pub(super) static qf_last_bufname: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 pub(super) static qf_last_bufref: SyncCell<MaybeUninit<buffer::Reference>> =

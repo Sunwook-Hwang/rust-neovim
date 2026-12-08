@@ -200,8 +200,7 @@ pub unsafe extern "C" fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> 
             return 0;
         }
         (*to).index = (*from).index;
-        *super::last_id() = (*super::last_id()).wrapping_add(1);
-        (*to).id = *super::last_id();
+        (*to).id = super::next_list_id();
         (*to).changed = 0;
         if (*to).none_valid {
             (*to).current = (*to).first;

@@ -22,7 +22,7 @@ pub mod setters;
 pub mod vimgrep;
 pub mod window_state;
 use crate::value::{self, Callback, Value};
-use core::{ffi::c_void, mem::size_of, ptr};
+use core::{ffi::c_void, mem::size_of, ptr, sync::atomic::Ordering};
 #[repr(C)]
 pub struct Directory {
     pub next: *mut Directory,
@@ -242,11 +242,6 @@ impl Stack {
     }
 }
 
-#[repr(C)]
-pub struct Delete {
-    pub next: *mut Delete,
-    pub stack: *mut Stack,
-}
 pub(crate) const OFF_WIN_LL: usize = 10928;
 pub(crate) const OFF_WIN_LL_REF: usize = 10936;
 #[inline(always)]
@@ -258,22 +253,43 @@ pub(crate) fn global() -> *mut *mut Stack {
     retired::ql_info.get()
 }
 #[inline(always)]
-pub(crate) fn last_id() -> *mut u32 {
-    retired::last_qf_id.get()
+pub(crate) fn next_list_id() -> u32 {
+    retired::last_qf_id
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
 }
 #[inline(always)]
-pub(crate) fn busy() -> *mut i32 {
-    retired::quickfix_busy.get()
+pub(crate) fn busy_count() -> i32 {
+    retired::quickfix_busy.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub(crate) fn delete_queue() -> *mut *mut Delete {
-    retired::qf_delq_head.get()
+fn increment_busy() {
+    retired::quickfix_busy.fetch_add(1, Ordering::Relaxed);
+}
+#[inline(always)]
+fn decrement_busy_count() -> i32 {
+    retired::quickfix_busy
+        .fetch_sub(1, Ordering::Relaxed)
+        .wrapping_sub(1)
+}
+#[inline(always)]
+fn delete_queue() -> *mut Vec<*mut Stack> {
+    retired::qf_delq.get()
 }
 #[inline(always)]
 pub(crate) const fn abort_on_internal() -> bool {
     false
 }
+#[inline]
+fn adjusted_current_after_pop(current: i32, new_count: i32) -> i32 {
+    if current == 0 {
+        new_count - 1
+    } else {
+        current - 1
+    }
+}
 pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
+    // SAFETY: `path` is a NUL-terminated path pointer and `dir` is a 4096-byte scratch buffer.
     unsafe {
         let mut dir = [0u8; 4096];
         let mut result = path;
@@ -287,6 +303,7 @@ pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
     }
 }
 unsafe fn clear_directory(slot: *mut *mut Directory) {
+    // SAFETY: `*slot` is a singly-linked list of `xmalloc`-allocated `Directory` nodes.
     unsafe {
         while !(*slot).is_null() {
             let d = *slot;
@@ -296,7 +313,11 @@ unsafe fn clear_directory(slot: *mut *mut Directory) {
         }
     }
 }
-unsafe fn free_items(list: *mut List) {
+
+/// # Safety
+/// `list` is a valid mutable `List` whose entry and directory pointers follow the quickfix contract.
+pub unsafe extern "C" fn reovim_qf_free_items(list: *mut List) {
+    // SAFETY: `list` is a live `List` whose linked entries and directory stacks are owned by quickfix.
     unsafe {
         let mut stop = false;
         while (*list).count != 0 && !(*list).first.is_null() {
@@ -332,9 +353,13 @@ unsafe fn free_items(list: *mut List) {
         (*list).scan = false;
     }
 }
-unsafe fn free_list(list: *mut List) {
+
+/// # Safety
+/// `list` is a valid mutable `List` whose owned title, context, callback, and items may be freed.
+pub unsafe extern "C" fn reovim_qf_free_list(list: *mut List) {
+    // SAFETY: `list` is a live `List` whose owned fields follow the quickfix lifetime contract.
     unsafe {
-        free_items(list);
+        reovim_qf_free_items(list);
         crate::allocation::xfree((*list).title.cast());
         (*list).title = ptr::null_mut();
         value::reovim_tv_free((*list).context);
@@ -348,18 +373,26 @@ unsafe fn free_stack_items(stack: *mut Stack) {
     // SAFETY: `stack` is a valid mutable `Stack` whose active lists are initialized.
     unsafe {
         for list in (*stack).lists_mut() {
-            free_list(list);
+            reovim_qf_free_list(list);
         }
     }
 }
-unsafe fn free_stack(stack: *mut Stack) {
+
+/// # Safety
+/// `stack` is a heap-allocated `Stack` whose `lists` array and items may be freed.
+pub unsafe extern "C" fn reovim_qf_free_stack(stack: *mut Stack) {
+    // SAFETY: `stack` and `(*stack).lists` were allocated via `reovim_qf_alloc_stack`.
     unsafe {
         free_stack_items(stack);
         crate::allocation::xfree((*stack).lists.cast());
         crate::allocation::xfree(stack.cast());
     }
 }
-unsafe fn title(list: *mut List, text: *const u8) {
+
+/// # Safety
+/// `list` is a valid `List` and `text` is either null or a NUL-terminated string.
+pub unsafe extern "C" fn reovim_qf_title(list: *mut List, text: *const u8) {
+    // SAFETY: `list` is a valid `List`; when `text` is non-null it is NUL-terminated.
     unsafe {
         crate::allocation::xfree((*list).title.cast());
         (*list).title = ptr::null_mut();
@@ -375,8 +408,9 @@ unsafe fn title(list: *mut List, text: *const u8) {
     }
 }
 unsafe fn pop(stack: *mut Stack, adjust: bool) {
+    // SAFETY: `stack` has `count >= 1` valid `List` slots in `(*stack).lists`.
     unsafe {
-        free_list((*stack).lists);
+        reovim_qf_free_list((*stack).lists);
         ptr::copy(
             (*stack).lists.add(1),
             (*stack).lists,
@@ -385,21 +419,21 @@ unsafe fn pop(stack: *mut Stack, adjust: bool) {
         ptr::write_bytes((*stack).list_ptr_mut((*stack).count - 1), 0, 1);
         if adjust {
             (*stack).count -= 1;
-            (*stack).current = if (*stack).current == 0 {
-                (*stack).count - 1
-            } else {
-                (*stack).current - 1
-            };
+            (*stack).current = adjusted_current_after_pop((*stack).current, (*stack).count);
         }
     }
 }
-unsafe fn new_list(stack: *mut Stack, text: *const u8) {
+
+/// # Safety
+/// `stack` is an initialized `Stack` and `text` is either null or a NUL-terminated title.
+pub unsafe extern "C" fn reovim_qf_new_list(stack: *mut Stack, text: *const u8) {
+    // SAFETY: `stack` is a live `Stack` with `capacity >= 1` allocated `List` slots.
     unsafe {
         while (*stack).count > (*stack).current + 1 {
             let last_idx = (*stack).count - 1;
             let list_ptr = (*stack).list_ptr_mut(last_idx);
             (*stack).count = last_idx;
-            free_list(list_ptr);
+            reovim_qf_free_list(list_ptr);
         }
         if (*stack).count == (*stack).capacity {
             pop(stack, false);
@@ -410,17 +444,17 @@ unsafe fn new_list(stack: *mut Stack, text: *const u8) {
         }
         let list = (*stack).current_list_ptr();
         ptr::write_bytes(list, 0, 1);
-        title(list, text);
+        reovim_qf_title(list, text);
         (*list).kind = (*stack).kind;
-        *last_id() = (*last_id()).wrapping_add(1);
-        (*list).id = *last_id();
+        (*list).id = next_list_id();
         (*list).has_user = false;
     }
 }
-unsafe fn alloc_lists(n: i32) -> *mut List {
-    unsafe { crate::allocation::xcalloc(n as usize, size_of::<List>()).cast() }
-}
-unsafe fn alloc_stack(kind: i32, n: i32) -> *mut Stack {
+
+/// # Safety
+/// `n` is a positive `'chistory'` / `'lhistory'` capacity.
+pub unsafe extern "C" fn reovim_qf_alloc_stack(kind: i32, n: i32) -> *mut Stack {
+    // SAFETY: Allocates zero-initialized `Stack` (when `kind != 0`) and `n` `List` slots via `xcalloc`.
     unsafe {
         let stack = if kind == 0 {
             actual()
@@ -436,7 +470,11 @@ unsafe fn alloc_stack(kind: i32, n: i32) -> *mut Stack {
         stack
     }
 }
-unsafe fn resize(stack: *mut Stack, n: i32) {
+
+/// # Safety
+/// `stack` is an initialized `Stack` and `n` is a validated positive capacity.
+pub unsafe extern "C" fn reovim_qf_resize(stack: *mut Stack, n: i32) {
+    // SAFETY: `stack` is a valid `Stack` whose `lists` array is `xcalloc`/`xrealloc` owned.
     unsafe {
         if n == (*stack).capacity {
             return;
@@ -461,50 +499,58 @@ unsafe fn resize(stack: *mut Stack, n: i32) {
         buffer::reovim_qf_buffer_update_native(stack, ptr::null_mut());
     }
 }
-unsafe fn queue_delete(stack: *mut Stack) {
-    unsafe {
-        let p = crate::allocation::xmalloc(size_of::<Delete>()).cast::<Delete>();
-        (*p).stack = stack;
-        (*p).next = *delete_queue();
-        *delete_queue() = p;
-    }
-}
-unsafe fn free_location(slot: *mut *mut Stack) {
+
+/// # Safety
+/// `slot` points to a window's location-list `Stack` pointer slot.
+pub unsafe extern "C" fn reovim_qf_free_location(slot: *mut *mut Stack) {
+    // SAFETY: `slot` is a valid pointer to a nullable `*mut Stack` owned by a window or delete queue.
     unsafe {
         let stack = *slot;
         if stack.is_null() {
             return;
         }
         *slot = ptr::null_mut();
-        if *busy() > 0 {
-            queue_delete(stack);
+        if busy_count() > 0 {
+            (*delete_queue()).push(stack);
             return;
         }
         (*stack).refs -= 1;
         if (*stack).refs < 1 {
             dummy::reovim_qf_dummy_wipe_stack_native(stack);
-            free_stack(stack);
+            reovim_qf_free_stack(stack);
         }
     }
 }
-unsafe fn decrement_busy() {
-    unsafe {
-        *busy() -= 1;
-        if *busy() == 0 {
-            while !(*delete_queue()).is_null() {
-                let p = *delete_queue();
-                *delete_queue() = (*p).next;
-                free_location(&raw mut (*p).stack);
-                crate::allocation::xfree(p.cast());
-            }
+
+/// # Safety
+/// Called paired with `reovim_qf_increment_busy` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_decrement_busy() {
+    let remaining = decrement_busy_count();
+    if remaining == 0 {
+        loop {
+            // SAFETY: `delete_queue()` is a main-thread `SyncCell<Vec<*mut Stack>>`; popping
+            // one pointer per iteration avoids holding a `&mut Vec` across `reovim_qf_free_location`.
+            let next = unsafe { (*delete_queue()).pop() };
+            let Some(mut stack) = next else {
+                break;
+            };
+            // SAFETY: `stack` was queued by `reovim_qf_free_location` while `quickfix_busy > 0`.
+            unsafe { reovim_qf_free_location(&mut stack) };
         }
-        if abort_on_internal() && *busy() < 0 {
+    }
+    if abort_on_internal() && remaining < 0 {
+        // SAFETY: Static NUL-terminated error message on the editor main thread.
+        unsafe {
             crate::message::emsg(c"quickfix_busy has become negative".as_ptr().cast());
-            std::process::abort();
         }
+        std::process::abort();
     }
 }
-unsafe fn free_all(window: *mut c_void) {
+
+/// # Safety
+/// `window` is either null (to free the global quickfix stack items) or a valid `win_T` pointer.
+pub unsafe extern "C" fn reovim_qf_free_all(window: *mut c_void) {
+    // SAFETY: `window` is null or a live `win_T` with `w_llist`/`w_llist_ref` at known offsets.
     unsafe {
         let stack = *global();
         if window.is_null() {
@@ -512,45 +558,27 @@ unsafe fn free_all(window: *mut c_void) {
                 free_stack_items(stack);
             }
         } else {
-            free_location(window.cast::<u8>().add(OFF_WIN_LL).cast());
-            free_location(window.cast::<u8>().add(OFF_WIN_LL_REF).cast());
+            reovim_qf_free_location(window.cast::<u8>().add(OFF_WIN_LL).cast());
+            reovim_qf_free_location(window.cast::<u8>().add(OFF_WIN_LL_REF).cast());
         }
     }
 }
-macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Native quickfix structures and their owned fields obey the original lifetime/refcount contract.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_clear_directory,clear_directory,(slot:*mut *mut Directory)->());
-export!(reovim_qf_free_items,free_items,(list:*mut List)->());
-export!(reovim_qf_free_list,free_list,(list:*mut List)->());
-export!(reovim_qf_free_stack_items,free_stack_items,(stack:*mut Stack)->());
-export!(reovim_qf_free_stack,free_stack,(stack:*mut Stack)->());
-export!(reovim_qf_title,title,(list:*mut List,text:*const u8)->());
-export!(reovim_qf_pop,pop,(stack:*mut Stack,adjust:bool)->());
-export!(reovim_qf_new_list,new_list,(stack:*mut Stack,text:*const u8)->());
-export!(reovim_qf_alloc_lists,alloc_lists,(n:i32)->*mut List);
-export!(reovim_qf_alloc_stack,alloc_stack,(kind:i32,n:i32)->*mut Stack);
-export!(reovim_qf_resize,resize,(stack:*mut Stack,n:i32)->());
-export!(reovim_qf_queue_delete,queue_delete,(stack:*mut Stack)->());
-export!(reovim_qf_free_location,free_location,(slot:*mut *mut Stack)->());
-export!(reovim_qf_decrement_busy,decrement_busy,()->());
-export!(reovim_qf_free_all,free_all,(window:*mut c_void)->());
 
 /// # Safety
 /// The editor owns the busy counter on its single thread.
 pub unsafe extern "C" fn reovim_qf_increment_busy() {
-    unsafe { *busy() += 1 }
+    increment_busy();
 }
 /// # Safety
 /// Initialization is called once using the validated 'chistory' capacity.
 pub unsafe extern "C" fn reovim_qf_init_stack(n: i32) {
-    unsafe { *global() = alloc_stack(0, n) }
+    // SAFETY: Called once during startup on the editor main thread.
+    unsafe { *global() = reovim_qf_alloc_stack(0, n) }
 }
 /// # Safety
 /// The global quickfix stack has already been initialized.
 pub unsafe extern "C" fn reovim_qf_stack_buffer() -> i32 {
+    // SAFETY: The global quickfix stack is initialized before buffer queries.
     unsafe {
         let stack = *global();
         assert!(!stack.is_null());
@@ -560,10 +588,11 @@ pub unsafe extern "C" fn reovim_qf_stack_buffer() -> i32 {
 /// # Safety
 /// The initialized stack and validated capacity follow the Native resize contract.
 pub unsafe extern "C" fn reovim_qf_resize_global(n: i32) {
+    // SAFETY: The global quickfix stack is initialized and `n` is a validated capacity.
     unsafe {
         let stack = *global();
         assert!(!stack.is_null());
-        resize(stack, n)
+        reovim_qf_resize(stack, n)
     }
 }
 
@@ -700,5 +729,12 @@ mod tests {
         assert!(allocated_empty.list_ptr_mut(2).is_null());
         assert!(allocated_empty.restore(0));
         assert!(!allocated_empty.restore(42));
+    }
+
+    #[test]
+    fn adjusted_current_after_pop_clamps_and_wraps() {
+        assert_eq!(super::adjusted_current_after_pop(0, 3), 2);
+        assert_eq!(super::adjusted_current_after_pop(1, 3), 0);
+        assert_eq!(super::adjusted_current_after_pop(2, 3), 1);
     }
 }

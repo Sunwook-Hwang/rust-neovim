@@ -303,14 +303,15 @@ pub unsafe extern "C" fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut
 /// # Safety
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub unsafe extern "C" fn reovim_qf_command_busy() {
-    // SAFETY: Quickfix busy counter is a live main-thread static.
-    unsafe {
-        if *super::busy() != 0 {
-            let n = i64::from(*super::busy());
+    let busy = super::busy_count();
+    if busy != 0 {
+        let n = i64::from(busy);
+        // SAFETY: `semsg_bytes` formats a valid byte slice on the editor main thread.
+        unsafe {
             crate::message::semsg_bytes(format!("quickfix_busy not zero on exit: {n}").as_bytes());
-            if super::abort_on_internal() {
-                std::process::abort();
-            }
+        }
+        if super::abort_on_internal() {
+            std::process::abort();
         }
     }
 }
