@@ -253,13 +253,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 c"1".as_ptr().cast(),
             );
         }
-        let mut status = core::mem::MaybeUninit::<i64>::uninit();
+        let mut status: i64 = 0;
         let channel = super::ex_docmd_retired::reovim_command_restart_job(
             argv,
             executable,
             environment,
             !cfg!(windows),
-            status.as_mut_ptr(),
+            &raw mut status,
         );
         if channel.is_null() {
             restart_error(1, ptr::null());

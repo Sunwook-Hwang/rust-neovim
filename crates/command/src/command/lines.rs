@@ -15,6 +15,18 @@ pub struct Cookie {
     pub getter: Option<Getter>,
     pub cookie: *mut c_void,
 }
+
+impl Default for Cookie {
+    fn default() -> Self {
+        Self {
+            lines: ptr::null_mut(),
+            current: 0,
+            repeating: 0,
+            getter: None,
+            cookie: ptr::null_mut(),
+        }
+    }
+}
 #[repr(C)]
 pub struct StoredLine {
     pub line: *mut u8,

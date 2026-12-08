@@ -13,7 +13,7 @@ use crate::{
     text::reovim_text_skipwhite,
     value::mbyte::Position,
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
 /// Parse a signed ASCII decimal integer after skipping C whitespace (` `, `\t`, `\n`, `\r`, `\x0b`, `\x0c`).
 pub(crate) fn parse_atol_bytes(bytes: &[u8]) -> i64 {
     let trimmed = bytes
@@ -70,10 +70,9 @@ pub unsafe fn reovim_do_ecmd(
         } else {
             (*e).do_ecmd_cmd
         };
-        let mut old = MaybeUninit::<BufferReference>::uninit();
-        super::ex_cmds_retired::set_bufref(old.as_mut_ptr().cast(), *super::ranges::buffer());
-        let mut old = old.assume_init();
-        let mut reference = MaybeUninit::<BufferReference>::uninit();
+        let mut old = BufferReference::default();
+        super::ex_cmds_retired::set_bufref((&raw mut old).cast(), *super::ranges::buffer());
+        let mut reference = BufferReference::default();
         'edit: {
             let other = if number != 0 {
                 if number == read::<i32>(*super::ranges::buffer(), 3) {
@@ -225,9 +224,9 @@ pub unsafe fn reovim_do_ecmd(
                 }
                 old_buffer = !read::<*mut c_void>(buffer, 2).is_null();
                 if old_buffer {
-                    super::ex_cmds_retired::set_bufref(reference.as_mut_ptr().cast(), buffer);
+                    super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
                     super::ex_cmds_retired::reovim_buffer_check_timestamp(buffer);
-                    if !super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr().cast())
+                    if !super::ex_cmds_retired::bufref_valid((&raw mut reference).cast())
                         || *super::ranges::buffer() != old.buffer
                         || reovim_aborting()
                     {
@@ -253,12 +252,7 @@ pub unsafe fn reovim_do_ecmd(
                         } else {
                             reovim_xstrdup(*super::slot_offset(buffer, native::offset(1)))
                         };
-                    let mut saved_new = MaybeUninit::<BufferReference>::uninit();
-                    ptr::copy_nonoverlapping(
-                        native::new_autocmd_buffer(),
-                        saved_new.as_mut_ptr(),
-                        1,
-                    );
+                    let saved_new = *native::new_autocmd_buffer();
                     super::ex_cmds_retired::set_bufref(native::new_autocmd_buffer().cast(), buffer);
                     crate::autocmd::apply_autocmds(
                         id(4),
@@ -272,20 +266,12 @@ pub unsafe fn reovim_do_ecmd(
                     *native::command_window_old() = saved_old;
                     if !super::ex_cmds_retired::bufref_valid(native::new_autocmd_buffer().cast()) {
                         super::ex_cmds_retired::delbuf_msg(name);
-                        ptr::copy_nonoverlapping(
-                            saved_new.as_ptr(),
-                            native::new_autocmd_buffer(),
-                            1,
-                        );
+                        *native::new_autocmd_buffer() = saved_new;
                         break 'edit;
                     }
                     if reovim_aborting() {
                         reovim_xfree(name.cast());
-                        ptr::copy_nonoverlapping(
-                            saved_new.as_ptr(),
-                            native::new_autocmd_buffer(),
-                            1,
-                        );
+                        *native::new_autocmd_buffer() = saved_new;
                         break 'edit;
                     }
                     if buffer == *super::ranges::buffer() {
@@ -331,22 +317,14 @@ pub unsafe fn reovim_do_ecmd(
                             .is_null()
                         {
                             reovim_xfree(name.cast());
-                            ptr::copy_nonoverlapping(
-                                saved_new.as_ptr(),
-                                native::new_autocmd_buffer(),
-                                1,
-                            );
+                            *native::new_autocmd_buffer() = saved_new;
                             break 'edit;
                         }
                         if !super::ex_cmds_retired::bufref_valid(
                             native::new_autocmd_buffer().cast(),
                         ) {
                             super::ex_cmds_retired::delbuf_msg(name);
-                            ptr::copy_nonoverlapping(
-                                saved_new.as_ptr(),
-                                native::new_autocmd_buffer(),
-                                1,
-                            );
+                            *native::new_autocmd_buffer() = saved_new;
                             break 'edit;
                         }
                         if buffer == *super::ranges::buffer() {
@@ -398,7 +376,7 @@ pub unsafe fn reovim_do_ecmd(
                         got_options = true;
                     }
                     reovim_xfree(name.cast());
-                    ptr::copy_nonoverlapping(saved_new.as_ptr(), native::new_autocmd_buffer(), 1);
+                    *native::new_autocmd_buffer() = saved_new;
                 }
                 let mark =
                     super::slot_offset::<Position>(*super::ranges::window(), native::offset(25));
@@ -438,7 +416,7 @@ pub unsafe fn reovim_do_ecmd(
                 } else {
                     reovim_xstrdup(*super::slot_offset(buffer, native::offset(1)))
                 };
-                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr().cast(), buffer);
+                super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
                 if *super::slot_offset::<i32>(*super::ranges::buffer(), native::offset(11)) & 4 == 0
                     && (*native::undo_reload() < 0 || lines() as i64 <= *native::undo_reload())
                 {
@@ -460,7 +438,7 @@ pub unsafe fn reovim_do_ecmd(
                 } else {
                     super::ex_cmds_retired::buf_freeall(*super::ranges::buffer(), 0);
                 }
-                if !super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr().cast()) {
+                if !super::ex_cmds_retired::bufref_valid((&raw mut reference).cast()) {
                     super::ex_cmds_retired::delbuf_msg(name);
                     break 'edit;
                 }

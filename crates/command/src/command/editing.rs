@@ -177,10 +177,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
                 || *super::buffer_commands::modifier_flags() & id(6) != 0)
                 && *super::buffer_commands::write() != 0
             {
-                let mut reference = mem::MaybeUninit::<BufferReference>::uninit();
-                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr().cast(), buffer);
+                let mut reference = BufferReference::default();
+                super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
                 reovim_cmd_dialog_changed(buffer, false);
-                if super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr().cast())
+                if super::ex_cmds_retired::bufref_valid((&raw mut reference).cast())
                     && super::ex_cmds_retired::bufIsChanged(buffer)
                 {
                     return;
@@ -446,15 +446,14 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                             editing_native::offset(2),
                         ) <= 1;
                     if !hide || super::ex_cmds_retired::buf_hide(*super::ranges::buffer()) {
-                        let mut cleanup =
-                            mem::MaybeUninit::<crate::ex_eval::cleanup::Cleanup>::uninit();
-                        super::ex_docmd_retired::enter_cleanup(cleanup.as_mut_ptr());
+                        let mut cleanup = crate::ex_eval::cleanup::Cleanup::default();
+                        super::ex_docmd_retired::enter_cleanup(&raw mut cleanup);
                         win_close(
                             *super::ranges::window(),
                             !hide && !super::ex_cmds_retired::buf_hide(*super::ranges::buffer()),
                             false,
                         );
-                        super::ex_docmd_retired::leave_cleanup(cleanup.as_mut_ptr());
+                        super::ex_docmd_retired::leave_cleanup(&raw mut cleanup);
                     }
                 }
             } else if reovim_base::editor_globals::readonlymode()

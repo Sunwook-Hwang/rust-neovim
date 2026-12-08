@@ -99,6 +99,24 @@ pub struct DebugState {
     pub check_stack: i32,
     pub current: *mut c_void,
 }
+
+impl Default for DebugState {
+    fn default() -> Self {
+        Self {
+            try_level: 0,
+            force_abort: 0,
+            caught: ptr::null_mut(),
+            exception: ptr::null_mut(),
+            throwpoint: ptr::null_mut(),
+            errors: 0,
+            interrupted: 0,
+            thrown: false,
+            rethrow: 0,
+            check_stack: 0,
+            current: ptr::null_mut(),
+        }
+    }
+}
 use super::ranges::cur_window as win;
 use native::id;
 /// # Safety

@@ -26,10 +26,37 @@ pub struct ConditionalStack {
     pub silent_states: *mut SilentState,
     pub loop_flags: i32,
 }
+
+impl Default for ConditionalStack {
+    fn default() -> Self {
+        Self {
+            flags: [0; 50],
+            pending: [0; 50],
+            values: [ptr::null_mut(); 50],
+            for_info: [ptr::null_mut(); 50],
+            lines: [0; 50],
+            index: -1,
+            loop_level: 0,
+            try_level: 0,
+            silent_states: ptr::null_mut(),
+            loop_flags: 0,
+        }
+    }
+}
+
 #[repr(C)]
 pub struct Cleanup {
     pub pending: i32,
     pub exception: *mut Exception,
+}
+
+impl Default for Cleanup {
+    fn default() -> Self {
+        Self {
+            pending: 0,
+            exception: ptr::null_mut(),
+        }
+    }
 }
 /// # Safety
 /// Native stack, pending ownership and callbacks follow cleanup_conditionals's contract.
@@ -220,5 +247,26 @@ pub unsafe extern "C-unwind" fn reovim_do_throw(stack: *mut ConditionalStack) {
             (*stack).values[slot] = *exc::current();
         }
         *exc::thrown() = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cleanup, ConditionalStack};
+
+    #[test]
+    fn conditional_stack_and_cleanup_defaults_are_initialized() {
+        let stack = ConditionalStack::default();
+        assert_eq!(stack.index, -1);
+        assert_eq!(stack.loop_level, 0);
+        assert_eq!(stack.try_level, 0);
+        assert_eq!(stack.loop_flags, 0);
+        assert!(stack.silent_states.is_null());
+        assert!(stack.values.iter().all(|p| p.is_null()));
+        assert!(stack.for_info.iter().all(|p| p.is_null()));
+
+        let cleanup = Cleanup::default();
+        assert_eq!(cleanup.pending, 0);
+        assert!(cleanup.exception.is_null());
     }
 }

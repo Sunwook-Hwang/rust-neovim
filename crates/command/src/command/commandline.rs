@@ -64,8 +64,7 @@ pub unsafe fn reovim_do_cmdline(
         let mut did_inc = false;
         let mut did_block = false;
         let mut result = 1;
-        let mut stack: ConditionalStack = mem::zeroed();
-        stack.index = -1;
+        let mut stack = ConditionalStack::default();
         let mut lines = GArray {
             len: 0,
             maxlen: 0,
@@ -77,9 +76,9 @@ pub unsafe fn reovim_do_cmdline(
         let mut name = ptr::null_mut();
         let mut breakpoint = ptr::null_mut();
         let mut debug_tick = ptr::null_mut();
-        let mut saved_debug: DebugState = mem::zeroed();
+        let mut saved_debug = DebugState::default();
         let mut private_messages: *mut Message = ptr::null_mut();
-        let mut loop_cookie: Cookie = mem::zeroed();
+        let mut loop_cookie = Cookie::default();
         let saved_messages = *ex_exc::messages();
         *ex_exc::messages() = &mut private_messages;
         if reovim_do_cmdline_start() == 0 {
@@ -622,11 +621,10 @@ impl CompiledBody {
                 private: Box::new(ptr::null_mut()),
                 saved_messages: *ex_exc::messages(),
                 initial_try: 0,
-                stack: mem::zeroed(),
+                stack: ConditionalStack::default(),
                 cookie,
                 entered_nesting: false,
             };
-            body.stack.index = -1;
             *ex_exc::messages() = &mut *body.private;
             if reovim_do_cmdline_start() == 0 {
                 (ex_life::error())(commandline_error_text(0));

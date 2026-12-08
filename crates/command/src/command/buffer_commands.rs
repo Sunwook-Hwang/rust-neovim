@@ -3,6 +3,7 @@ use super::{lines::Getter, ranges::Exarg};
 use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
 use core::{ffi::c_void, mem, ptr};
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct BufferReference {
     pub buffer: *mut c_void,
     pub number: i32,
@@ -173,7 +174,7 @@ use super::ranges::cur_buffer as current;
 use super::ranges::cur_window as window;
 unsafe fn reference(b: *mut c_void) -> BufferReference {
     unsafe {
-        let mut r: BufferReference = mem::zeroed();
+        let mut r = BufferReference::default();
         super::ex_cmds_retired::set_bufref((&mut r as *mut BufferReference).cast(), b);
         r
     }
