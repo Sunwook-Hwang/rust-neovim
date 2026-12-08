@@ -16,7 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_base::SyncCell;
+use std::{cell::RefCell, collections::HashMap};
 #[repr(C)]
 pub struct RemoteUi {
     pub rgb: bool,
@@ -56,9 +56,40 @@ pub struct RemoteUi {
     /// Appended last so `crate::ui::RemoteUi` stays a layout prefix.
     pub ascii_runs: bool,
 }
-/// Retired `api/ui.c` file-scope `static PMap(uint64_t) connected_uis = MAP_INIT;`.
-// SAFETY: `crate::maps::Map` is a C-layout POD struct whose all-zero bit pattern is `MAP_INIT`.
-static CONNECTED_UIS: SyncCell<crate::maps::Map> = SyncCell::new(unsafe { mem::zeroed() });
+/// Safe Rust registry of attached remote UIs (`connected_uis`), replacing the C `Map`
+/// (`SyncCell<crate::maps::Map>`) and `reovim_map_{ref,put_ref,del,destroy}` calls.
+struct ConnectedUiRegistry<T> {
+    by_channel: HashMap<u64, T>,
+}
+
+impl<T: Copy> ConnectedUiRegistry<T> {
+    fn new() -> Self {
+        Self {
+            by_channel: HashMap::new(),
+        }
+    }
+
+    fn get(&self, id: u64) -> Option<T> {
+        self.by_channel.get(&id).copied()
+    }
+
+    fn insert(&mut self, id: u64, ui: T) {
+        self.by_channel.insert(id, ui);
+    }
+
+    fn remove(&mut self, id: u64) -> Option<T> {
+        self.by_channel.remove(&id)
+    }
+
+    fn drain_all(&mut self) -> Vec<T> {
+        self.by_channel.drain().map(|(_, ui)| ui).collect()
+    }
+}
+
+std::thread_local! {
+    static CONNECTED_UIS: RefCell<ConnectedUiRegistry<*mut RemoteUi>> =
+        RefCell::new(ConnectedUiRegistry::new());
+}
 
 use crate::autocmd::retired::do_autocmd_focusgained;
 pub(crate) use crate::autocmd::retired::may_trigger_vim_suspend_resume;
@@ -1079,28 +1110,17 @@ export!(reovim_api_ui_contents,contents,(ui:*mut RemoteUi,input:Array,a:*mut Are
 export!(reovim_api_ui_firstarg,firstarg,(ui:*mut RemoteUi,args:Array,a:*mut Arena)->Array);
 export!(reovim_api_ui_event,event,(ui:*mut RemoteUi,name:*mut u8,args:Array)->());
 unsafe fn lookup(id: u64, e: *mut crate::decoration::ApiError) -> *mut RemoteUi {
-    unsafe {
-        let slot = crate::maps::reovim_map_ref(
-            CONNECTED_UIS.get(),
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            mem::size_of::<*mut RemoteUi>(),
-            ptr::null_mut(),
-        );
-        let ui = if slot.is_null() {
-            ptr::null_mut()
-        } else {
-            slot.cast::<*mut RemoteUi>().read()
-        };
-        if ui.is_null() && !e.is_null() {
-            let text = format!("UI not attached to channel: {}", id as i64);
-            helpers::set_error(e, 0, text.as_bytes());
-        }
-        ui
+    let ui = CONNECTED_UIS
+        .with_borrow(|reg| reg.get(id))
+        .unwrap_or(ptr::null_mut());
+    if ui.is_null() && !e.is_null() {
+        let text = format!("UI not attached to channel: {}", id as i64);
+        // SAFETY: Caller passes a valid writable `ApiError` pointer.
+        unsafe { helpers::set_error(e, 0, text.as_bytes()) };
     }
+    ui
 }
-unsafe fn disconnect(mut id: u64, e: *mut crate::decoration::ApiError, error_exit: bool) {
+unsafe fn disconnect(id: u64, e: *mut crate::decoration::ApiError, error_exit: bool) {
     unsafe {
         let ui = lookup(id, e);
         if ui.is_null() {
@@ -1111,16 +1131,7 @@ unsafe fn disconnect(mut id: u64, e: *mut crate::decoration::ApiError, error_exi
             push(ui, c"error_exit".as_ptr().cast(), borrowed_array(&mut args));
             flush_buffer(ui, false);
         }
-        let mut removed = ptr::null_mut::<RemoteUi>();
-        crate::maps::reovim_map_del(
-            CONNECTED_UIS.get(),
-            ptr::addr_of_mut!(id).cast(),
-            8,
-            1,
-            mem::size_of::<*mut RemoteUi>(),
-            ptr::addr_of_mut!(removed).cast(),
-            ptr::null_mut(),
-        );
+        let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
         crate::ui::reovim_ui_detach_impl(ui.cast(), id);
         let channel = crate::event::channel::find(id);
         if !channel.is_null() {
@@ -1135,19 +1146,12 @@ unsafe fn disconnect(mut id: u64, e: *mut crate::decoration::ApiError, error_exi
     }
 }
 unsafe fn free_all() {
+    let uis = CONNECTED_UIS.with_borrow_mut(ConnectedUiRegistry::drain_all);
+    // SAFETY: Caller invokes during shutdown; each stored `RemoteUi` is uniquely owned.
     unsafe {
-        let mut i = 0;
-        let connected = CONNECTED_UIS.get();
-        while i < (*connected).set.hash.keys {
-            let ui = (*connected)
-                .values
-                .cast::<*mut RemoteUi>()
-                .add(i as usize)
-                .read();
+        for ui in uis {
             destroy(ui);
-            i += 1;
         }
-        crate::maps::reovim_map_destroy(CONNECTED_UIS.get());
     }
 }
 unsafe fn wait() {
@@ -1354,18 +1358,7 @@ unsafe fn attach(
             integer: 0,
             flush: flush_callback,
         };
-        let initial = ptr::null_mut::<RemoteUi>();
-        let slot = crate::maps::reovim_map_put_ref(
-            CONNECTED_UIS.get(),
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            mem::size_of::<*mut RemoteUi>(),
-            ptr::addr_of!(initial).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        slot.cast::<*mut RemoteUi>().write(ui);
+        CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, ui));
         *crate::startup::globals_retired::current_ui
             .get()
             .cast::<u64>() = id;
@@ -1730,5 +1723,27 @@ mod tests {
         assert_eq!(run_byte(u32::from_ne_bytes([0x1f, 0, 0, 0])), None);
         assert_eq!(run_byte(u32::from_ne_bytes([0x7f, 0, 0, 0])), None);
         assert_eq!(run_byte(u32::from_ne_bytes([b'a', 1, 0, 0])), None);
+    }
+
+    #[test]
+    fn connected_ui_registry_insert_lookup_remove_and_drain() {
+        let mut reg = ConnectedUiRegistry::<usize>::new();
+        assert_eq!(reg.get(1), None);
+
+        reg.insert(1, 100);
+        reg.insert(2, 200);
+        assert_eq!(reg.get(1), Some(100));
+        assert_eq!(reg.get(2), Some(200));
+
+        assert_eq!(reg.remove(1), Some(100));
+        assert_eq!(reg.get(1), None);
+        assert_eq!(reg.remove(1), None);
+
+        reg.insert(3, 300);
+        let mut drained = reg.drain_all();
+        drained.sort_unstable();
+        assert_eq!(drained, vec![200, 300]);
+        assert_eq!(reg.get(2), None);
+        assert_eq!(reg.get(3), None);
     }
 }

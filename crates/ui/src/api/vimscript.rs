@@ -13,12 +13,12 @@ use crate::{
     },
     viml::{self, expressions as ast},
 };
+use core::cell::Cell;
 use core::{
     ffi::CStr,
     mem::{self, MaybeUninit},
     ptr,
 };
-use reovim_base::SyncCell;
 #[repr(C)]
 pub struct ExecOptions {
     pub output: bool,
@@ -82,9 +82,54 @@ unsafe fn add(a: &mut Array, value: Object) {
 }
 use super::helpers::{reovim_api_try_enter as begin, reovim_api_try_leave as end};
 use crate::value::typval_retired::entry_tv_clear as clear;
-unsafe fn reset(depth: *mut i32) {
-    unsafe {
-        if *depth == 0 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VimscriptDepthKind {
+    Eval,
+    Call,
+}
+
+std::thread_local! {
+    static EVAL_DEPTH: Cell<i32> = const { Cell::new(0) };
+    static CALL_DEPTH: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Unwind-safe RAII guard for Vimscript `eval`/`call` reentrancy depth,
+/// replacing `EVAL_DEPTH`/`CALL_DEPTH` `SyncCell<i32>` globals.
+struct VimscriptDepthGuard {
+    kind: VimscriptDepthKind,
+}
+
+impl VimscriptDepthGuard {
+    /// Increments depth and returns `(guard, was_outermost)`.
+    fn enter(kind: VimscriptDepthKind) -> (Self, bool) {
+        let cell = match kind {
+            VimscriptDepthKind::Eval => &EVAL_DEPTH,
+            VimscriptDepthKind::Call => &CALL_DEPTH,
+        };
+        let was_outermost = cell.with(|d| {
+            let prev = d.get();
+            d.set(prev + 1);
+            prev == 0
+        });
+        (Self { kind }, was_outermost)
+    }
+}
+
+impl Drop for VimscriptDepthGuard {
+    fn drop(&mut self) {
+        let cell = match self.kind {
+            VimscriptDepthKind::Eval => &EVAL_DEPTH,
+            VimscriptDepthKind::Call => &CALL_DEPTH,
+        };
+        cell.with(|d| d.set(d.get() - 1));
+    }
+}
+
+unsafe fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
+    let (guard, was_outermost) = VimscriptDepthGuard::enter(kind);
+    if was_outermost {
+        // SAFETY: Caller invokes on the main editor thread where Vimscript error globals are live.
+        unsafe {
             *crate::api::helpers::helpers_hf::force_abort() = false;
             *crate::startup::globals_retired::suppress_errthrow
                 .get()
@@ -92,8 +137,8 @@ unsafe fn reset(depth: *mut i32) {
             *crate::api::helpers::helpers_hf::throwing() = false;
             *crate::api::helpers::helpers_hf::emsg() = 0;
         }
-        *depth += 1;
     }
+    guard
 }
 unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> String {
     unsafe {
@@ -262,7 +307,7 @@ fn format_eval_error(expr: &[u8], out: &mut [u8; EVAL_ERROR_BUF_LEN]) -> usize {
 
 unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
     unsafe {
-        reset(EVAL_DEPTH.get());
+        let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
         let mut value: Value = mem::zeroed();
         let mut s = mem::zeroed();
         begin(&mut s);
@@ -297,7 +342,6 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
             converter::vim_to_object(&mut value, a, false)
         };
         clear(&mut value);
-        *EVAL_DEPTH.get() -= 1;
         result
     }
 }
@@ -318,7 +362,7 @@ pub unsafe fn call_function_typvals(
     e: *mut Error,
 ) {
     unsafe {
-        reset(CALL_DEPTH.get());
+        let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
         *out = mem::zeroed();
         let mut execution = evaluator::FuncExec::evaluated();
         let line = cursor_line();
@@ -336,7 +380,6 @@ pub unsafe fn call_function_typvals(
             &mut execution,
         );
         end(&s, e);
-        *CALL_DEPTH.get() -= 1;
     }
 }
 
@@ -763,12 +806,10 @@ export!(reovim_api_vimscript_call_dict,call_dict,(input:Object,name:String,args:
 export!(reovim_api_vimscript_parse,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
 
 // The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
+use crate::runtime::reovim_do_source_str as source_text;
 use crate::viml::expressions::retired::{
     ccs_tab, east_node_type_tab, eltkn_cmp_type_tab, expr_asgn_type_tab,
 };
-static EVAL_DEPTH: SyncCell<i32> = SyncCell::new(0);
-static CALL_DEPTH: SyncCell<i32> = SyncCell::new(0);
-use crate::runtime::reovim_do_source_str as source_text;
 unsafe extern "C" fn cursor_line() -> i32 {
     // curwin->w_cursor.lnum (pos_T starts with lnum).
     unsafe {
@@ -817,5 +858,29 @@ mod tests {
             );
             assert_eq!(buf[EVAL_ERROR_PREFIX.len() + expected_expr], b'\'');
         }
+    }
+
+    #[test]
+    fn vimscript_depth_guard_tracks_nesting_and_restores_on_unwind() {
+        use super::{CALL_DEPTH, EVAL_DEPTH, VimscriptDepthGuard, VimscriptDepthKind};
+
+        assert_eq!(EVAL_DEPTH.with(core::cell::Cell::get), 0);
+        {
+            let (_g1, outermost1) = VimscriptDepthGuard::enter(VimscriptDepthKind::Eval);
+            assert!(outermost1);
+            assert_eq!(EVAL_DEPTH.with(core::cell::Cell::get), 1);
+            let (_g2, outermost2) = VimscriptDepthGuard::enter(VimscriptDepthKind::Eval);
+            assert!(!outermost2);
+            assert_eq!(EVAL_DEPTH.with(core::cell::Cell::get), 2);
+        }
+        assert_eq!(EVAL_DEPTH.with(core::cell::Cell::get), 0);
+
+        let _ = std::panic::catch_unwind(|| {
+            let (_g, outermost) = VimscriptDepthGuard::enter(VimscriptDepthKind::Call);
+            assert!(outermost);
+            assert_eq!(CALL_DEPTH.with(core::cell::Cell::get), 1);
+            panic!("simulated vimscript call panic");
+        });
+        assert_eq!(CALL_DEPTH.with(core::cell::Cell::get), 0);
     }
 }
