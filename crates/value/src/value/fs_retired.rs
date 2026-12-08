@@ -38,10 +38,6 @@ pub(super) use crate::ffi::libc_ext::fileno;
 pub(super) use crate::ffi::libc_ext::fseeko;
 pub(super) use crate::filesystem::reovim_os_fileinfo_fd as os_fileinfo_fd;
 
-const XP_CONTEXT: usize = 8;
-const XP_NUMFILES: usize = 80;
-const XP_FILES: usize = 104;
-const EXPAND_FILES: i32 = 2;
 use crate::options::ids::{K_OPT_PATH, K_OPT_WILDIGNORECASE};
 
 unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
@@ -54,28 +50,17 @@ unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
     }
 }
 
-pub(super) unsafe extern "C" fn fs_lstat(path: *const u8, out: *mut FileData) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated `path` and writable `FileData` output pointer.
-    unsafe {
-        let mut info = crate::filesystem::Stat::default();
-        if !crate::filesystem::reovim_os_fileinfo_link(path, &mut info) {
-            return false;
-        }
-        *out = FileData::from_stat(&info);
-        true
-    }
+pub(super) unsafe fn fs_lstat(path: *const u8) -> Option<FileData> {
+    let mut info = crate::filesystem::Stat::default();
+    // SAFETY: Caller passes a valid NUL-terminated `path`.
+    unsafe { crate::filesystem::reovim_os_fileinfo_link(path, &mut info) }
+        .then(|| FileData::from_stat(&info))
 }
 
-pub(super) unsafe extern "C" fn fs_stream_info(stream: *mut c_void, out: *mut FileData) -> bool {
-    // SAFETY: Caller passes a valid `FILE*` stream and writable `FileData` output pointer.
-    unsafe {
-        let mut info = crate::filesystem::Stat::default();
-        if !os_fileinfo_fd(fileno(stream), &mut info) {
-            return false;
-        }
-        *out = FileData::from_stat(&info);
-        true
-    }
+pub(super) unsafe fn fs_stream_info(stream: *mut c_void) -> Option<FileData> {
+    let mut info = crate::filesystem::Stat::default();
+    // SAFETY: Caller passes a valid `FILE*` stream.
+    unsafe { os_fileinfo_fd(fileno(stream), &mut info) }.then(|| FileData::from_stat(&info))
 }
 
 pub(super) unsafe extern "C" fn fs_stream_seek(
@@ -163,21 +148,6 @@ pub(super) unsafe extern "C" fn fs_lua_script() -> bool {
                 .cast::<i32>(),
         )
     }
-}
-
-pub(super) unsafe extern "C" fn fs_expand_init(context: *mut c_void) {
-    unsafe {
-        ExpandInit(context);
-        *(context.cast::<u8>().add(XP_CONTEXT).cast::<i32>()) = EXPAND_FILES;
-    }
-}
-
-pub(super) unsafe extern "C" fn fs_expand_count(context: *mut c_void) -> i32 {
-    unsafe { *(context.cast::<u8>().add(XP_NUMFILES).cast::<i32>()) }
-}
-
-pub(super) unsafe extern "C" fn fs_expand_files(context: *mut c_void) -> *mut *mut u8 {
-    unsafe { *(context.cast::<u8>().add(XP_FILES).cast::<*mut *mut u8>()) }
 }
 
 pub(super) unsafe extern "C" fn fs_wild_ignorecase() -> bool {
