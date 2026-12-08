@@ -3,7 +3,6 @@ use super::*;
 #[path = "text_retired.rs"]
 pub mod retired;
 use crate::ffi::libc_ext::strtoimax;
-use crate::unicode::reovim_utf_char2bytes as char_bytes;
 use crate::utf8::reovim_utf_ptr2char as code;
 #[repr(C)]
 pub struct StringBuilder {
@@ -26,6 +25,12 @@ pub mod host {
     #[inline(always)]
     pub fn translate_buf() -> *mut u8 {
         retired::transchar_charbuf_ptr()
+    }
+    #[inline]
+    pub(crate) fn with_chartab_state<R>(f: impl FnOnce(&[u8; 256], bool) -> R) -> R {
+        // SAFETY: `G_CHARTAB` and `CHARTAB_INITIALIZED` are live main-thread editor cells.
+        let (table, init) = unsafe { (&*chartab().cast::<[u8; 256]>(), *initialized()) };
+        f(table, init)
     }
     #[inline]
     pub(crate) fn display_width(a0: i32, a1: &core::ffi::CStr) -> i32 {
@@ -57,27 +62,23 @@ fn translation_cluster(bytes: &[u8]) -> (usize, i32) {
     let Some(first) = crate::render::decode_bounded_slice(bytes) else {
         return (1, i32::from(bytes[0]));
     };
-    // SAFETY: `bytes` is non-empty, `decoded_cluster::<true>` bounds reads to `bytes.len()`,
-    // and `p_arshape`/`p_tbidi` are live editor globals.
-    unsafe {
-        let len = crate::grapheme::decoded_cluster::<true>(
-            bytes.as_ptr(),
-            bytes.len(),
-            first,
-            crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            *crate::startup::globals_retired::p_arshape
+    // SAFETY: `p_arshape` and `p_tbidi` are live editor globals on the main thread.
+    let arabic = unsafe {
+        *crate::startup::globals_retired::p_arshape
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+            && *crate::startup::globals_retired::p_tbidi
                 .get()
                 .cast_const()
                 .cast::<i32>()
-                != 0
-                && *crate::startup::globals_retired::p_tbidi
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    == 0,
-        );
-        (len, first.1)
-    }
+                == 0
+    };
+    let len = crate::grapheme::cluster_len_slice::<true>(bytes, arabic, |c1, c2, st| {
+        crate::utf8proc::grapheme_break_stateful(c1, c2, Some(st))
+    });
+    (len, first.1)
 }
 
 #[inline]
@@ -197,69 +198,10 @@ pub fn reovim_tv_float(args: &[Value], index: &mut i32) -> f64 {
     }
 }
 
-/// # Safety
-/// `spec` must point to a valid printf conversion specifier byte.
-unsafe fn format_typename(spec: *const u8) -> *mut u8 {
-    // SAFETY: `spec` is valid for `reovim_text_format_type`; `TYPE_NAMES` has 14 entries.
-    unsafe {
-        let kind = crate::format::reovim_text_format_type(spec);
-        retired::text_gettext(
-            *retired::TYPE_NAMES
-                .as_ptr()
-                .cast::<*const u8>()
-                .offset((kind + 1) as isize),
-        )
-    }
-}
-
-/// # Safety
-/// `types`, `count`, and `spec` must obey `parse_fmt_types` ABI invariants.
-unsafe fn adjust_types(
-    types: *mut *mut *const u8,
-    arg: i32,
-    count: *mut i32,
-    spec: *const u8,
-) -> i32 {
-    // SAFETY: `types`, `count`, and `spec` are valid pointers from `parse_fmt_types`.
-    unsafe {
-        if arg <= 0 {
-            retired::text_format_error(0, arg, spec, ptr::null());
-            return 0;
-        }
-        if (*types).is_null() || *count < arg {
-            let n = arg as usize * size_of::<*const u8>();
-            let new = if (*types).is_null() {
-                crate::allocation::xcalloc(arg as usize, size_of::<*const u8>())
-            } else {
-                crate::value::expression::evaluator::retired::hosts::xrealloc((*types).cast(), n)
-            }
-            .cast::<*const u8>();
-            if !(*types).is_null() {
-                for i in *count..arg {
-                    *new.add(i as usize) = ptr::null();
-                }
-            }
-            *types = new;
-            *count = arg;
-        }
-        let old = *(*types).add((arg - 1) as usize);
-        if !old.is_null() {
-            if *old == b'*' || *spec == b'*' {
-                let p = if *spec == b'*' { old } else { spec };
-                if !matches!(*p, b'*' | b'd' | b'i') {
-                    retired::text_format_error(1, arg, format_typename(old), format_typename(spec));
-                    return 0;
-                }
-            } else if crate::format::reovim_text_format_type(old)
-                != crate::format::reovim_text_format_type(spec)
-            {
-                retired::text_format_error(2, arg, format_typename(spec), format_typename(old));
-                return 0;
-            }
-        }
-        *(*types).add((arg - 1) as usize) = spec;
-        1
-    }
+fn format_typename(kind: i32) -> *mut u8 {
+    let idx = usize::try_from(kind + 1).unwrap_or(0).min(13);
+    // SAFETY: `idx` is bounded to `0..=13` within the 14-entry static `TYPE_NAMES` table.
+    unsafe { retired::text_gettext(*retired::TYPE_NAMES.as_ptr().cast::<*const u8>().add(idx)) }
 }
 
 /// # Safety
@@ -450,60 +392,99 @@ pub fn reovim_f_charidx(args: &mut [Value], ret: &mut Value) {
 }
 
 #[inline]
-fn skip_ascii_ws_with_nul(bytes: &[u8]) -> &[u8] {
+fn skip_ascii_ws(bytes: &[u8]) -> &[u8] {
     let i = bytes
         .iter()
         .position(|&b| !matches!(b, b' ' | b'\t'))
-        .unwrap_or(bytes.len().saturating_sub(1));
+        .unwrap_or(bytes.len());
     &bytes[i..]
+}
+
+#[inline]
+fn str2nr_digit(c: u8, base: u64) -> Option<u64> {
+    let digit = c.wrapping_sub(b'0');
+    if base <= 10 {
+        return (u64::from(digit) < base).then_some(u64::from(digit));
+    }
+    if digit < 10 {
+        return Some(u64::from(digit));
+    }
+    let alpha = (c | 32).wrapping_sub(b'a');
+    (alpha < 6).then_some(u64::from(alpha) + 10)
+}
+
+/// Pure Safe Rust `str2nr(expr[, base[, quote]])` matching `reovim_text_str2nr` semantics.
+fn str2nr_eval_bytes(bytes: &[u8], base: i32, quotes: bool) -> i64 {
+    let mut rest = skip_ascii_ws(bytes);
+    let outer_negative = rest.first() == Some(&b'-');
+    if rest.first().is_some_and(|&b| matches!(b, b'+' | b'-')) {
+        rest = skip_ascii_ws(&rest[1..]);
+    }
+    let inner_negative = rest.first() == Some(&b'-');
+    let mut offset = usize::from(inner_negative);
+    let radix = u64::try_from(base).unwrap_or(10);
+    let prefix_letter = match base {
+        2 => Some(b'b'),
+        8 => Some(b'o'),
+        16 => Some(b'x'),
+        _ => None,
+    };
+    if let Some(letter) = prefix_letter
+        && offset + 2 < rest.len()
+        && rest[offset] == b'0'
+        && rest[offset + 1].to_ascii_lowercase() == letter
+        && str2nr_digit(rest[offset + 2], radix).is_some()
+    {
+        offset += 2;
+    }
+    let initial = offset;
+    let mut value = 0u64;
+    while offset < rest.len() {
+        if quotes
+            && offset > initial
+            && rest[offset] == b'\''
+            && offset + 1 < rest.len()
+            && str2nr_digit(rest[offset + 1], radix).is_some()
+        {
+            offset += 1;
+            continue;
+        }
+        let Some(d) = str2nr_digit(rest[offset], radix) else {
+            break;
+        };
+        value = value
+            .checked_mul(radix)
+            .and_then(|v| v.checked_add(d))
+            .unwrap_or(u64::MAX);
+        offset += 1;
+    }
+    let n = if value > i64::MAX as u64 {
+        if inner_negative { i64::MIN } else { i64::MAX }
+    } else if inner_negative {
+        -(value as i64)
+    } else {
+        value as i64
+    };
+    if outer_negative { n.wrapping_neg() } else { n }
 }
 
 pub fn reovim_f_str2nr(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     let mut base = 10i32;
-    let mut flags = 0i32;
+    let mut quotes = false;
     if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
         base = safe_tv::get_number(arg1) as i32;
         if !matches!(base, 2 | 8 | 10 | 16) {
             safe_tv::emit_error(c"E474: Invalid argument");
             return;
         }
-        if args
+        quotes = args
             .get(2)
             .filter(|v| v.kind != UNKNOWN)
-            .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0)
-        {
-            flags |= 16;
-        }
+            .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
     }
     let s = safe_tv::get_string(&args[0]);
-    let mut rest = skip_ascii_ws_with_nul(s.to_bytes_with_nul());
-    let negative = rest[0] == b'-';
-    if matches!(rest[0], b'+' | b'-') {
-        rest = skip_ascii_ws_with_nul(&rest[1..]);
-    }
-    flags |= match base {
-        2 => 129,
-        8 => 138,
-        16 => 132,
-        _ => 0,
-    };
-    let mut n = 0;
-    // SAFETY: `rest` is a non-empty NUL-terminated subslice of `s`, and `n` is writable.
-    unsafe {
-        crate::text::reovim_text_str2nr(
-            rest.as_ptr(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            flags,
-            &mut n,
-            ptr::null_mut(),
-            0,
-            false,
-            ptr::null_mut(),
-        );
-    }
-    safe_tv::set_number(ret, if negative { n.wrapping_neg() } else { n });
+    safe_tv::set_number(ret, str2nr_eval_bytes(s.to_bytes(), base, quotes));
 }
 /// Pure Safe Rust UTF-8 codepoint byte-length scanner (only codepoint bytes, never composing marks).
 #[inline]
@@ -1796,18 +1777,71 @@ fn transstr_len_bytes(
 /// # Safety
 /// `source` must be a valid NUL-terminated string.
 pub unsafe extern "C" fn reovim_transstr_len(source: *const u8, untab: bool) -> usize {
-    // SAFETY: `source` is NUL-terminated; `G_CHARTAB` and `entry_vim_isprintc` are main-thread services.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        let chartab = &*host::chartab().cast::<[u8; 256]>();
+    // SAFETY: `source` is a valid NUL-terminated string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
+    host::with_chartab_state(|chartab, _| {
         transstr_len_bytes(
             bytes,
             untab,
             chartab,
-            |c| retired::entry_vim_isprintc(c),
+            |c| crate::unicode::isprint_with_chartab(c, chartab),
             translation_step,
         )
+    })
+}
+
+#[inline]
+fn translate_byte_pure(
+    byte: u8,
+    chartab: &[u8; 256],
+    initialized: bool,
+    uhex: bool,
+    out: &mut [u8; 11],
+) -> usize {
+    let c = i32::from(byte);
+    let printable = (!initialized && (32..=126).contains(&c))
+        || (byte > 0 && chartab[byte as usize] & 0x10 != 0);
+    if printable {
+        out[0] = byte;
+        1
+    } else {
+        let code = if byte == b'\n' { 0 } else { c };
+        if uhex || code > 127 {
+            let mut hex = [0u8; 9];
+            let formatted = format_hexchar(&mut hex, code);
+            out[..formatted.len()].copy_from_slice(formatted);
+            formatted.len()
+        } else {
+            out[0] = b'^';
+            out[1] = (code ^ 0x40) as u8;
+            2
+        }
     }
+}
+
+fn transstr_vec(bytes: &[u8], untab: bool) -> Vec<u8> {
+    let uhex = retired::text_uhex();
+    host::with_chartab_state(|chartab, initialized| {
+        let len = transstr_len_bytes(
+            bytes,
+            untab,
+            chartab,
+            |c| crate::unicode::isprint_with_chartab(c, chartab),
+            translation_step,
+        );
+        let mut out = vec![0u8; len + 1];
+        let written = transstr_buf_bytes(
+            bytes,
+            None,
+            &mut out,
+            untab,
+            |c| crate::unicode::isprint_with_chartab(c, chartab),
+            translation_step,
+            |byte, buf| translate_byte_pure(byte, chartab, initialized, uhex, buf),
+        );
+        out.truncate(written);
+        out
+    })
 }
 
 /// Pure Safe Rust translated-string buffer writer (`transstr_buf`).
@@ -1893,7 +1927,7 @@ pub unsafe extern "C" fn reovim_transstr_buf(
             limit,
             out,
             untab,
-            |c| retired::entry_vim_isprintc(c),
+            |c| crate::unicode::isprint_with_chartab(c, chartab),
             translation_step,
             |byte, buf| {
                 if byte >= 128 {
@@ -1927,13 +1961,20 @@ pub unsafe extern "C" fn reovim_transstr_buf(
 /// # Safety
 /// `source` must be a valid NUL-terminated string.
 pub unsafe extern "C" fn reovim_transstr(source: *const u8, untab: bool) -> *mut u8 {
-    // SAFETY: `source` is NUL-terminated; `out` has `capacity` writable bytes.
-    unsafe {
-        let capacity = reovim_transstr_len(source, untab) + 1;
-        let out = crate::allocation::xmalloc(capacity).cast();
-        reovim_transstr_buf(source, -1, out, capacity, untab);
-        out
-    }
+    // SAFETY: `source` is a valid NUL-terminated string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
+    alloc_nul_terminated(&transstr_vec(bytes, untab))
+}
+
+#[inline]
+fn next_pow2_capacity(required: usize) -> usize {
+    let mut capacity = required - 1;
+    capacity |= capacity >> 1;
+    capacity |= capacity >> 2;
+    capacity |= capacity >> 4;
+    capacity |= capacity >> 8;
+    capacity |= capacity >> 16;
+    capacity + 1
 }
 
 /// # Safety
@@ -1943,21 +1984,15 @@ pub unsafe extern "C" fn reovim_kv_transstr(
     source: *const u8,
     untab: bool,
 ) -> usize {
+    if source.is_null() {
+        return 0;
+    }
     // SAFETY: `builder` and `source` obey the `StringBuilder` ABI contract.
     unsafe {
-        if source.is_null() {
-            return 0;
-        }
         let len = reovim_transstr_len(source, untab);
         let required = (*builder).size + len + 1;
         if (*builder).capacity < required {
-            let mut capacity = required - 1;
-            capacity |= capacity >> 1;
-            capacity |= capacity >> 2;
-            capacity |= capacity >> 4;
-            capacity |= capacity >> 8;
-            capacity |= capacity >> 16;
-            capacity += 1;
+            let capacity = next_pow2_capacity(required);
             (*builder).capacity = capacity;
             (*builder).items = crate::value::expression::evaluator::retired::hosts::xrealloc(
                 (*builder).items.cast(),
@@ -2035,29 +2070,26 @@ pub unsafe extern "C" fn reovim_str_foldcase(
         }
         Some(cap)
     };
-    // SAFETY: `source` is valid for `len` readable bytes; `char_bytes` writes <= 6 bytes into `buf`.
-    let folded = unsafe {
-        let input = core::slice::from_raw_parts(source, len);
-        foldcase_bytes(
-            input,
-            max_len,
-            |rest| {
-                let (step, c) = crate::utf8::decode_with_length_slice(rest);
-                (c, step)
-            },
-            |c| retired::mb_tolower(c),
-            |c, buf| char_bytes(c, buf.as_mut_ptr()) as usize,
-            |rest| step_slice(rest, true),
-        )
-    };
+    // SAFETY: `source` is valid for `len` readable bytes.
+    let input = unsafe { core::slice::from_raw_parts(source, len) };
+    let folded = foldcase_bytes(
+        input,
+        max_len,
+        |rest| {
+            let (step, c) = crate::utf8::decode_with_length_slice(rest);
+            (c, step)
+        },
+        |c| retired::mb_tolower(c),
+        |c, buf| crate::unicode::char2bytes_slice(c, buf),
+        |rest| step_slice(rest, true),
+    );
     if allocated {
         alloc_nul_terminated(&folded)
     } else {
-        // SAFETY: `buffer` has at least `folded.len() + 1` writable bytes bounded by `capacity`.
-        unsafe {
-            ptr::copy_nonoverlapping(folded.as_ptr(), buffer, folded.len());
-            *buffer.add(folded.len()) = 0;
-        }
+        // SAFETY: `buffer` has `capacity` writable bytes, exceeding `folded.len() + 1`.
+        let out = unsafe { core::slice::from_raw_parts_mut(buffer, capacity.max(0) as usize) };
+        out[..folded.len()].copy_from_slice(&folded);
+        out[folded.len()] = 0;
         buffer
     }
 }
@@ -2076,15 +2108,23 @@ pub unsafe extern "C" fn reovim_transchar_byte_buf(buffer: *const c_void, c: i32
     }
 }
 
-/// # Safety
-/// `G_CHARTAB` must be initialized on the editor main thread.
-pub unsafe extern "C" fn reovim_char2cells(c: i32) -> i32 {
+#[inline]
+fn chartab_has_flag(c: i32, table: &[u8; 256], mask: u8, multi: bool) -> bool {
+    if c >= 256 {
+        return multi;
+    }
+    if c <= 0 {
+        return false;
+    }
+    table[c as usize] & mask != 0
+}
+
+pub extern "C" fn reovim_char2cells(c: i32) -> i32 {
     let (bias, code) = if c < 0 { (2, (-c) & 255) } else { (0, c) };
     let cells = if code >= 128 {
         retired::utf_char2cells(code)
     } else {
-        // SAFETY: `0 <= (code & 255) < 256` indexes the 256-byte `G_CHARTAB`.
-        unsafe { i32::from(*host::chartab().add((code & 255) as usize) & 7) }
+        host::with_chartab_state(|chartab, _| i32::from(chartab[(code & 255) as usize] & 7))
     };
     cells + bias
 }
@@ -2116,16 +2156,13 @@ pub unsafe extern "C" fn reovim_vim_iswordp_buf(p: *const u8, buffer: *mut c_voi
     }
 }
 
-/// # Safety
-/// `G_CHARTAB` must be initialized on the editor main thread.
-pub unsafe extern "C" fn reovim_vim_isfilec_or_wc(c: i32) -> bool {
-    let b = [c as u8, 0];
-    // SAFETY: `G_CHARTAB` is 256 bytes and `b` is a 2-byte NUL-terminated array.
-    unsafe {
-        crate::text::reovim_text_chartab(c, host::chartab(), 64, true)
-            || c == 93
-            || retired::path_has_wildcard(b.as_ptr())
+pub extern "C" fn reovim_vim_isfilec_or_wc(c: i32) -> bool {
+    if host::with_chartab_state(|chartab, _| chartab_has_flag(c, chartab, 64, true)) || c == 93 {
+        return true;
     }
+    let b = [c as u8, 0];
+    // SAFETY: `b` is a 2-byte NUL-terminated array passed to `path_has_wildcard`.
+    unsafe { retired::path_has_wildcard(b.as_ptr()) }
 }
 
 /// Pure Safe Rust signed base-10 integer parser matching `strtoimax(..., 10)` overflow
@@ -2141,18 +2178,18 @@ pub unsafe extern "C" fn reovim_try_getdigits(cursor: *mut *mut u8, number: *mut
         let errno = retired::text_errno();
         *errno = 0;
         let original = *cursor;
-        let mut p = original;
-        while retired::isspace(i32::from(*p)) != 0 {
-            p = p.add(1);
-        }
-        let slice = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let Some((val, consumed, overflow)) = parse_decimal_i64(slice) else {
+        let raw = core::ffi::CStr::from_ptr(original.cast()).to_bytes();
+        let ws = raw
+            .iter()
+            .position(|&b| retired::isspace(i32::from(b)) == 0)
+            .unwrap_or(raw.len());
+        let Some((val, consumed, overflow)) = parse_decimal_i64(&raw[ws..]) else {
             // Native libc differs across platforms on no-conversion errno
             // (Darwin sets EINVAL). Preserve that original C side effect.
             *number = strtoimax(original.cast(), cursor.cast(), 10);
             return true;
         };
-        *cursor = p.add(consumed);
+        *cursor = original.add(ws + consumed);
         *number = val;
         if overflow {
             *errno = retired::ERANGE_VAL;
@@ -2228,16 +2265,18 @@ fn rem_backslash_bytes(bytes: &[u8], is_windows: bool, is_file_char: impl Fn(u8)
 /// `p` must point to a valid NUL-terminated string.
 pub unsafe extern "C" fn reovim_rem_backslash(p: *const u8) -> bool {
     // SAFETY: `p` points to a valid NUL-terminated string; reading `*p` and (if non-NUL) `*p.add(1)` is in bounds.
-    unsafe {
+    let pair = unsafe {
         let first = *p;
         if first != b'\\' {
             return false;
         }
-        let pair = [first, *p.add(1)];
+        [first, *p.add(1)]
+    };
+    host::with_chartab_state(|chartab, _| {
         rem_backslash_bytes(&pair, cfg!(windows), |b| {
-            crate::text::reovim_text_chartab(i32::from(b), host::chartab(), 64, true)
+            chartab_has_flag(i32::from(b), chartab, 64, true)
         })
-    }
+    })
 }
 
 const MAX_PRINTF_WIDTH: u32 = 1_048_576;
@@ -2443,6 +2482,182 @@ fn parse_printf_format_bytes(
     Ok(())
 }
 
+#[inline]
+fn format_spec_kind(bytes: &[u8]) -> i32 {
+    let Some(&first) = bytes.first() else {
+        return -1;
+    };
+    if !matches!(first, b'h' | b'l' | b'z') {
+        return i32::from(crate::format::REOVIM_FORMAT_TYPES[first as usize]);
+    }
+    let second = bytes.get(1).copied().unwrap_or(0);
+    let (modifier, mut spec) = if first == b'l' && second == b'l' {
+        (b'L', bytes.get(2).copied().unwrap_or(0))
+    } else {
+        (first, second)
+    };
+    let mut eff_mod = modifier;
+    match spec {
+        b'i' => spec = b'd',
+        b'*' => {
+            spec = b'd';
+            eff_mod = b'h';
+        }
+        b'D' => {
+            spec = b'd';
+            eff_mod = b'l';
+        }
+        b'U' => {
+            spec = b'u';
+            eff_mod = b'l';
+        }
+        b'O' => {
+            spec = b'o';
+            eff_mod = b'l';
+        }
+        _ => {}
+    }
+    match spec {
+        b'%' => 9,
+        b'c' => 10,
+        b's' | b'S' => 11,
+        b'p' => 8,
+        b'b' | b'B' => 6,
+        b'd' => match eff_mod {
+            0 | b'h' => 0,
+            b'l' => 1,
+            b'L' => 2,
+            b'z' => 3,
+            _ => -1,
+        },
+        b'u' | b'o' | b'x' | b'X' => match eff_mod {
+            0 | b'h' => 4,
+            b'l' => 5,
+            b'L' => 6,
+            b'z' => 7,
+            _ => -1,
+        },
+        b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => 12,
+        _ => -1,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FmtValidateError {
+    PositionalArg {
+        spec_off: Option<usize>,
+        arg: i32,
+    },
+    WidthReuseMismatch {
+        arg: i32,
+        old_kind: i32,
+        spec_kind: i32,
+    },
+    TypeMismatch {
+        arg: i32,
+        spec_kind: i32,
+        old_kind: i32,
+    },
+    Overflow {
+        start: usize,
+        digit_len: usize,
+    },
+    MixedOrInvalid,
+    UnusedArg {
+        arg: i32,
+    },
+    MissingValue {
+        arg: i32,
+    },
+}
+
+fn validate_fmt_slots_bytes(
+    format: &[u8],
+    check_overflow: bool,
+    has_value: impl Fn(usize) -> bool,
+) -> Result<Vec<usize>, FmtValidateError> {
+    let mut slots: Vec<Option<usize>> = Vec::new();
+    let mut slot_err: Option<FmtValidateError> = None;
+    let res = parse_printf_format_bytes(format, check_overflow, |arg, spec_off| {
+        if arg <= 0 {
+            slot_err = Some(FmtValidateError::PositionalArg {
+                spec_off: Some(spec_off),
+                arg,
+            });
+            return false;
+        }
+        let idx = (arg - 1) as usize;
+        if slots.len() <= idx {
+            slots.resize(idx + 1, None);
+        }
+        if let Some(old_off) = slots[idx] {
+            let old_byte = format.get(old_off).copied().unwrap_or(0);
+            let spec_byte = format.get(spec_off).copied().unwrap_or(0);
+            if old_byte == b'*' || spec_byte == b'*' {
+                let p_byte = if spec_byte == b'*' {
+                    old_byte
+                } else {
+                    spec_byte
+                };
+                if !matches!(p_byte, b'*' | b'd' | b'i') {
+                    slot_err = Some(FmtValidateError::WidthReuseMismatch {
+                        arg,
+                        old_kind: format_spec_kind(&format[old_off..]),
+                        spec_kind: format_spec_kind(&format[spec_off..]),
+                    });
+                    return false;
+                }
+            } else {
+                let old_kind = format_spec_kind(&format[old_off..]);
+                let spec_kind = format_spec_kind(&format[spec_off..]);
+                if old_kind != spec_kind {
+                    slot_err = Some(FmtValidateError::TypeMismatch {
+                        arg,
+                        spec_kind,
+                        old_kind,
+                    });
+                    return false;
+                }
+            }
+        }
+        slots[idx] = Some(spec_off);
+        true
+    });
+    match res {
+        Ok(()) => {}
+        Err(PrintfParseError::PositionalArg) => {
+            return Err(FmtValidateError::PositionalArg {
+                spec_off: None,
+                arg: 0,
+            });
+        }
+        Err(PrintfParseError::Overflow { start, digit_len }) => {
+            return Err(FmtValidateError::Overflow { start, digit_len });
+        }
+        Err(PrintfParseError::MixedOrInvalid) => {
+            return Err(FmtValidateError::MixedOrInvalid);
+        }
+        Err(PrintfParseError::TypeMismatch) => {
+            return Err(slot_err.unwrap_or(FmtValidateError::MixedOrInvalid));
+        }
+    }
+    let mut out = Vec::with_capacity(slots.len());
+    for (index, slot) in slots.into_iter().enumerate() {
+        let Some(off) = slot else {
+            return Err(FmtValidateError::UnusedArg {
+                arg: (index + 1) as i32,
+            });
+        };
+        if !has_value(index) {
+            return Err(FmtValidateError::MissingValue {
+                arg: (index + 1) as i32,
+            });
+        }
+        out.push(off);
+    }
+    Ok(out)
+}
+
 /// # Safety
 /// `types`, `count`, `format`, and `values` must obey `parse_fmt_types` ABI invariants.
 pub unsafe extern "C" fn reovim_parse_fmt_types(
@@ -2451,51 +2666,88 @@ pub unsafe extern "C" fn reovim_parse_fmt_types(
     format: *const u8,
     values: *mut Value,
 ) -> i32 {
-    // SAFETY: `format` is NULL or NUL-terminated; `types`, `count`, and `values` obey `parse_fmt_types` ABI.
+    if format.is_null() {
+        return 1;
+    }
+    // SAFETY: `format` is NUL-terminated; `types`, `count`, and `values` obey `parse_fmt_types` ABI.
     unsafe {
-        let parse = || -> bool {
-            if format.is_null() {
-                return true;
+        let slice = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
+        let validated = validate_fmt_slots_bytes(slice, !values.is_null(), |index| {
+            values.is_null() || (*values.add(index)).kind != UNKNOWN
+        });
+        match validated {
+            Ok(offsets) => {
+                if !(*types).is_null() {
+                    crate::allocation::xfree((*types).cast());
+                }
+                let n = offsets.len();
+                let buf = if n == 0 {
+                    ptr::null_mut()
+                } else {
+                    let arr =
+                        crate::allocation::xcalloc(n, size_of::<*const u8>()).cast::<*const u8>();
+                    for (i, off) in offsets.into_iter().enumerate() {
+                        *arr.add(i) = format.add(off);
+                    }
+                    arr
+                };
+                *types = buf;
+                *count = n as i32;
+                1
             }
-            let slice = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
-            let result = parse_printf_format_bytes(slice, !values.is_null(), |arg, spec_off| {
-                adjust_types(types, arg, count, format.add(spec_off)) != 0
-            });
-            match result {
-                Ok(()) => {}
-                Err(PrintfParseError::PositionalArg) => {
-                    retired::text_format_error(0, 0, format, ptr::null());
-                    return false;
+            Err(err) => {
+                match err {
+                    FmtValidateError::PositionalArg { spec_off, arg } => {
+                        let p = spec_off.map_or(format, |off| format.add(off));
+                        retired::text_format_error(0, arg, p, ptr::null());
+                    }
+                    FmtValidateError::WidthReuseMismatch {
+                        arg,
+                        old_kind,
+                        spec_kind,
+                    } => {
+                        retired::text_format_error(
+                            1,
+                            arg,
+                            format_typename(old_kind),
+                            format_typename(spec_kind),
+                        );
+                    }
+                    FmtValidateError::TypeMismatch {
+                        arg,
+                        spec_kind,
+                        old_kind,
+                    } => {
+                        retired::text_format_error(
+                            2,
+                            arg,
+                            format_typename(spec_kind),
+                            format_typename(old_kind),
+                        );
+                    }
+                    FmtValidateError::Overflow { start, digit_len } => {
+                        retired::text_format_error(
+                            3,
+                            digit_len as i32,
+                            format.add(start),
+                            ptr::null(),
+                        );
+                    }
+                    FmtValidateError::MixedOrInvalid => {
+                        retired::text_format_error(4, 0, format, ptr::null());
+                    }
+                    FmtValidateError::UnusedArg { arg } => {
+                        retired::text_format_error(5, arg, format, ptr::null());
+                    }
+                    FmtValidateError::MissingValue { arg } => {
+                        retired::text_format_error(6, arg, format, ptr::null());
+                    }
                 }
-                Err(PrintfParseError::Overflow { start, digit_len }) => {
-                    retired::text_format_error(3, digit_len as i32, format.add(start), ptr::null());
-                    return false;
-                }
-                Err(PrintfParseError::MixedOrInvalid) => {
-                    retired::text_format_error(4, 0, format, ptr::null());
-                    return false;
-                }
-                Err(PrintfParseError::TypeMismatch) => return false,
+                crate::allocation::xfree((*types).cast());
+                *types = ptr::null_mut();
+                *count = 0;
+                0
             }
-            for index in 0..*count {
-                if (*(*types).add(index as usize)).is_null() {
-                    retired::text_format_error(5, index + 1, format, ptr::null());
-                    return false;
-                }
-                if !values.is_null() && (*values.add(index as usize)).kind == UNKNOWN {
-                    retired::text_format_error(6, index + 1, format, ptr::null());
-                    return false;
-                }
-            }
-            true
-        };
-        if parse() {
-            1
-        } else {
-            crate::allocation::xfree((*types).cast());
-            *types = ptr::null_mut();
-            *count = 0;
-            0
         }
     }
 }
@@ -2539,9 +2791,7 @@ pub fn reovim_f_strlen(args: &mut [Value], ret: &mut Value) {
 
 pub fn reovim_f_strtrans(args: &mut [Value], ret: &mut Value) {
     let s = super::safe_tv::get_string(&args[0]);
-    ret.kind = STRING;
-    // SAFETY: `s` is a valid NUL-terminated CStr on the main editor thread.
-    ret.data.string = unsafe { reovim_transstr(s.as_ptr().cast(), true) };
+    super::safe_tv::set_string_bytes(ret, &transstr_vec(s.to_bytes(), true));
 }
 
 pub fn reovim_f_tolower(args: &mut [Value], ret: &mut Value) {
@@ -2566,13 +2816,15 @@ pub unsafe fn reovim_f_charclass(
     if !safe_tv::check_string_arg(args, 0) {
         return;
     }
-    // SAFETY: `check_string_arg` verified `args[0].kind == STRING`; `table` and `property` are valid.
+    let Some(bytes) =
+        reovim_features::safe_facade::TypvalRef::from_ref(&args[0]).as_nonnull_str_bytes()
+    else {
+        return;
+    };
+    // SAFETY: `table` points to 4 readable `u64` keyword bitsets and `property` is valid.
     let class = unsafe {
-        let s = args[0].data.string;
-        if s.is_null() {
-            return;
-        }
-        crate::unicode::reovim_mb_class(s, table, property)
+        let chartab = &*table.cast::<[u64; 4]>();
+        crate::unicode::mb_class_slice(bytes, chartab, |c| property(c))
     };
     safe_tv::set_number(ret, i64::from(class));
 }
@@ -2606,14 +2858,14 @@ pub unsafe fn reovim_f_strwidth(
 #[cfg(test)]
 mod text_safe_tests {
     use super::{
-        IsOptEntry, IsOptTarget, PrintfParseError, ShellEscapeOptions, TrimDir,
+        FmtValidateError, IsOptEntry, IsOptTarget, PrintfParseError, ShellEscapeOptions, TrimDir,
         apply_isopt_entries, ascii_leading_count_bytes, bounded_slice_bytes, byteidx_bytes,
-        charidx_bytes, foldcase_bytes, parse_decimal_i64, parse_isopt_bytes,
-        parse_printf_format_bytes, parse_printf_uint, rem_backslash_bytes,
-        scanned_codepoint_length_bytes, shellescape_bytes, strcase_bytes, strcharpart_bytes,
-        strgetchar_bytes, strpart_bytes, trans_characters_slice, translate_bytes,
-        transstr_buf_bytes, transstr_len_bytes, trim_bytes, utf16_index_bytes,
-        utf16idx_cluster_bytes,
+        charidx_bytes, chartab_has_flag, foldcase_bytes, format_spec_kind, next_pow2_capacity,
+        parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes, parse_printf_uint,
+        rem_backslash_bytes, scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes,
+        strcase_bytes, strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
+        translate_byte_pure, translate_bytes, transstr_buf_bytes, transstr_len_bytes, trim_bytes,
+        utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
     };
 
     #[test]
@@ -3114,5 +3366,102 @@ mod text_safe_tests {
             },
         );
         assert_eq!(&in_place[..5], b"a^Ib\0");
+    }
+
+    #[test]
+    fn str2nr_eval_bytes_handles_bases_prefixes_quotes_and_overflow() {
+        assert_eq!(str2nr_eval_bytes(b"  -42abc", 10, false), -42);
+        assert_eq!(str2nr_eval_bytes(b"+ 99", 10, false), 99);
+        assert_eq!(str2nr_eval_bytes(b"--5", 10, false), 5);
+        assert_eq!(str2nr_eval_bytes(b"0xff", 10, false), 0);
+        assert_eq!(str2nr_eval_bytes(b"0xff", 16, false), 255);
+        assert_eq!(str2nr_eval_bytes(b"0x", 16, false), 0);
+        assert_eq!(str2nr_eval_bytes(b"0b1010", 2, false), 10);
+        assert_eq!(str2nr_eval_bytes(b"0o77", 8, false), 63);
+        assert_eq!(str2nr_eval_bytes(b"1'000'2", 10, true), 10002);
+        assert_eq!(str2nr_eval_bytes(b"1'000", 10, false), 1);
+        assert_eq!(
+            str2nr_eval_bytes(b"999999999999999999999", 10, false),
+            i64::MAX
+        );
+        assert_eq!(
+            str2nr_eval_bytes(b"-999999999999999999999", 10, false),
+            -i64::MAX
+        );
+    }
+
+    #[test]
+    fn validate_fmt_slots_bytes_handles_types_reuse_and_errors() {
+        assert_eq!(format_spec_kind(b"d"), 0);
+        assert_eq!(format_spec_kind(b"lld"), 2);
+        assert_eq!(format_spec_kind(b"s"), 11);
+        assert_eq!(format_spec_kind(b"z"), -1);
+
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%2$*1$.*3$s", true, |_| true),
+            Ok(vec![3, 10, 7])
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%1$*1$d", true, |_| true),
+            Ok(vec![5])
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%1$*1$s", true, |_| true),
+            Err(FmtValidateError::WidthReuseMismatch {
+                arg: 1,
+                old_kind: 0,
+                spec_kind: 11,
+            })
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%1$d %1$s", true, |_| true),
+            Err(FmtValidateError::TypeMismatch {
+                arg: 1,
+                spec_kind: 11,
+                old_kind: 0,
+            })
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%2$s", true, |_| true),
+            Err(FmtValidateError::UnusedArg { arg: 1 })
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%1$s", true, |_| false),
+            Err(FmtValidateError::MissingValue { arg: 1 })
+        );
+    }
+
+    #[test]
+    fn translate_byte_pure_and_chartab_helpers_match_rules() {
+        let mut chartab = [0u8; 256];
+        chartab[b'A' as usize] = 0x10;
+        chartab[b'_' as usize] = 0x40;
+        assert!(chartab_has_flag(i32::from(b'_'), &chartab, 64, true));
+        assert!(!chartab_has_flag(0, &chartab, 64, true));
+        assert!(chartab_has_flag(300, &chartab, 64, true));
+
+        let mut out = [0u8; 11];
+        assert_eq!(
+            translate_byte_pure(b'A', &chartab, true, false, &mut out),
+            1
+        );
+        assert_eq!(out[0], b'A');
+        assert_eq!(
+            translate_byte_pure(b'\t', &chartab, true, false, &mut out),
+            2
+        );
+        assert_eq!(&out[..2], b"^I");
+        assert_eq!(
+            translate_byte_pure(b'\n', &chartab, true, true, &mut out),
+            4
+        );
+        assert_eq!(&out[..4], b"<00>");
+        assert_eq!(
+            translate_byte_pure(0x80, &chartab, true, false, &mut out),
+            4
+        );
+        assert_eq!(&out[..4], b"<80>");
+        assert_eq!(next_pow2_capacity(1), 1);
+        assert_eq!(next_pow2_capacity(5), 8);
     }
 }

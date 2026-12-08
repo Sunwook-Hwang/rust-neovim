@@ -1,10 +1,10 @@
 //! Evaluator builtin bodies use typed Native editor services.
 use super::*;
-use crate::allocation::reovim_xstrdup as duplicate;
 use crate::value::expression::safe_tv;
 use builtin_funcs_retired as bfr;
-use control::reovim_value_get_string as string;
-use reovim_features::safe_facade::{TypvalKind, TypvalRef};
+use core::ffi::CStr;
+use reovim_features::safe_facade::TypvalKind;
+use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
     FieldOffset, LiveBuffer, LiveWinInfo, LiveWindow, MemfileTag, buf, win, wininfo,
 };
@@ -72,21 +72,26 @@ fn build_state_bytes(include: Option<&[u8]>, flags: StateFlags) -> Vec<u8> {
 }
 
 fn read_state_flags() -> StateFlags {
-    // SAFETY: Queries main-thread input/completion/autocmd/message globals and upcalls.
-    unsafe {
-        StateFlags {
-            stuff_nonempty: !(crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
+    // SAFETY: Queries main-thread input/completion/message globals and upcalls.
+    let (stuff_nonempty, op_pending, compl_active, unsafe_state, scrolled) = unsafe {
+        (
+            !(crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
                 && *bfr::typebuf_length() == 0
                 && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0),
-            op_pending: crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending(),
-            autocmd_busy: reovim_base::editor_globals::autocmd_busy() != 0,
-            compl_active:
-                crate::value::expression::evaluator::funcs_retired::native::ins_compl_active(),
-            unsafe_state:
-                !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state(),
-            callback_depth: crate::value::expression::evaluator::lifecycle::get_callback_depth(),
-            scrolled: *bfr::message_scrolled() > 0,
-        }
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending(),
+            crate::value::expression::evaluator::funcs_retired::native::ins_compl_active(),
+            !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state(),
+            *bfr::message_scrolled() > 0,
+        )
+    };
+    StateFlags {
+        stuff_nonempty,
+        op_pending,
+        autocmd_busy: reovim_base::editor_globals::autocmd_busy() != 0,
+        compl_active,
+        unsafe_state,
+        callback_depth: crate::value::expression::evaluator::lifecycle::get_callback_depth(),
+        scrolled,
     }
 }
 
@@ -102,13 +107,13 @@ pub(crate) fn reovim_builtin_serverstart(args: &mut [Value], ret: &mut Value) {
     if safe_tv::is_secure() {
         return;
     }
-    // SAFETY: `args` and `ret` are valid references on the editor main thread; server RPC C FFI owns address strings.
+    let arg_address = args
+        .first()
+        .map(|arg0| crate::value::duplicate_bytes(safe_tv::get_string(arg0).to_bytes()));
+    // SAFETY: `ret` is a valid reference on the editor main thread; server RPC C FFI owns address strings.
     unsafe {
-        let address = if let Some(arg0) = args.first() {
-            duplicate(string(arg0))
-        } else {
-            crate::event::server::reovim_server_address_new(ptr::null())
-        };
+        let address = arg_address
+            .unwrap_or_else(|| crate::event::server::reovim_server_address_new(ptr::null()));
         let result = crate::event::server::reovim_server_start(address);
         crate::allocation::xfree(address.cast());
         if result != 0 {
@@ -161,33 +166,45 @@ pub(crate) fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
     }
 }
 
+fn dict_add_cstr(dict: &mut DictMut<'_>, key: &[u8], value: &CStr) {
+    // SAFETY: `dict` is a live `DictMut`, `key` is a valid byte slice, and `value` is a NUL-terminated CStr.
+    unsafe {
+        reovim_tv_dict_add_str_len(
+            dict.as_ptr(),
+            key.as_ptr(),
+            key.len(),
+            value.as_ptr().cast(),
+            -1,
+        );
+    }
+}
+
 pub(crate) fn reovim_builtin_getcharsearch(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut dict) = ret_val.alloc_dict() else {
         return;
     };
     // SAFETY: `last_csearch*` query main-thread search globals and return a NUL-terminated static/owned string.
-    unsafe {
-        reovim_tv_dict_add_str_len(
-            dict.as_ptr(),
-            c"char".as_ptr().cast(),
-            4,
-            crate::value::expression::evaluator::funcs_retired::native::last_csearch(),
-            -1,
-        );
-        dict.add_number(
-            b"forward",
+    let (ch, forward, until) = unsafe {
+        let ptr = crate::value::expression::evaluator::funcs_retired::native::last_csearch();
+        let ch = if ptr.is_null() {
+            c""
+        } else {
+            CStr::from_ptr(ptr.cast())
+        };
+        (
+            ch,
             i64::from(
                 crate::value::expression::evaluator::funcs_retired::native::last_csearch_forward(),
             ),
-        );
-        dict.add_number(
-            b"until",
             i64::from(
                 crate::value::expression::evaluator::funcs_retired::native::last_csearch_until(),
             ),
-        );
-    }
+        )
+    };
+    dict_add_cstr(&mut dict, b"char", ch);
+    dict.add_number(b"forward", forward);
+    dict.add_number(b"until", until);
 }
 
 pub(crate) fn reovim_builtin_searchdecl(args: &mut [Value], ret: &mut Value) {
@@ -242,18 +259,23 @@ pub(crate) fn reovim_builtin_taglist(args: &mut [Value], ret: &mut Value) {
     }
 }
 
+fn mode_bytes(raw: &[u8; 4], full: bool) -> &[u8] {
+    let bounded = if full { &raw[..] } else { &raw[..1] };
+    let len = bounded
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(bounded.len());
+    &bounded[..len]
+}
+
 pub(crate) fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
     let mut buffer = [0u8; 4];
     // SAFETY: `buffer` is a 4-byte writable buffer for `get_mode`.
     unsafe {
         crate::value::expression::evaluator::funcs_retired::native::get_mode(buffer.as_mut_ptr());
     }
-    let nonzero = args.first().is_some_and(safe_tv::is_non_zero);
-    if !nonzero {
-        buffer[1] = 0;
-    }
-    let len = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-    safe_tv::set_string_bytes(ret, &buffer[..len]);
+    let full = args.first().is_some_and(safe_tv::is_non_zero);
+    safe_tv::set_string_bytes(ret, mode_bytes(&buffer, full));
 }
 
 pub(crate) fn reovim_builtin_debugbreak(args: &mut [Value], ret: &mut Value) {
@@ -313,7 +335,7 @@ pub(crate) fn reovim_builtin_pumvisible(ret: &mut Value) {
 }
 
 pub(crate) fn reovim_builtin_wildmenumode(ret: &mut Value) {
-    // SAFETY: `wild_menu` and `state` are main-thread editor globals.
+    // SAFETY: `wild_menu`, `state`, and `reovim_cmdline_pum_active` query main-thread editor globals.
     let active = unsafe {
         *bfr::wild_menu() != 0
             || (*bfr::state() & COMMAND_MODE != 0 && crate::completion::reovim_cmdline_pum_active())
@@ -372,10 +394,16 @@ pub(crate) fn reovim_builtin_swapinfo(args: &mut [Value], ret: &mut Value) {
     }
 }
 
+struct JumpEntry<'a> {
+    position: mbyte::Position,
+    bufnr: i32,
+    filename: Option<&'a CStr>,
+}
+
 fn append_mark_dict(
     list: &mut ListMut<'_>,
     position: mbyte::Position,
-    jump: Option<(i32, *const u8)>,
+    jump: Option<(i32, Option<&CStr>)>,
 ) {
     let Some(mut dict) = DictMut::alloc() else {
         return;
@@ -385,20 +413,43 @@ fn append_mark_dict(
     dict.add_number(b"coladd", position.extra as i64);
     if let Some((bufnr, filename)) = jump {
         dict.add_number(b"bufnr", i64::from(bufnr));
-        if !filename.is_null() {
-            // SAFETY: Non-null `XfMark::fname` is a NUL-terminated C string owned by the jumplist entry.
-            unsafe {
-                reovim_tv_dict_add_str_len(
-                    dict.as_ptr(),
-                    c"filename".as_ptr().cast(),
-                    8,
-                    filename,
-                    -1,
-                );
-            }
+        if let Some(filename) = filename {
+            dict_add_cstr(&mut dict, b"filename", filename);
         }
     }
     list.append_dict(dict);
+}
+
+fn read_jumplist<'a>(win_ref: LiveWindow<'a>) -> Vec<JumpEntry<'a>> {
+    let count = usize::try_from(win_ref.read(win::JUMPLIST_LEN)).unwrap_or(0);
+    if count == 0 {
+        return Vec::new();
+    }
+    let jumplist_base = win_ref.field_ptr(win::JUMPLIST).cast::<XfMark>();
+    // SAFETY: `w_jumplist` holds `w_jumplistlen` initialized `xfmark_T` (`XfMark`) entries with NUL-terminated `fname`.
+    unsafe {
+        core::slice::from_raw_parts(jumplist_base, count)
+            .iter()
+            .filter(|entry| entry.mark.position.line != 0)
+            .map(|entry| JumpEntry {
+                position: entry.mark.position,
+                bufnr: entry.mark.number,
+                filename: (!entry.fname.is_null()).then(|| CStr::from_ptr(entry.fname.cast())),
+            })
+            .collect()
+    }
+}
+
+fn read_change_marks(buf_ref: LiveBuffer<'_>, change_count: i32) -> &[reovim_base::Mark] {
+    let count = usize::try_from(change_count).unwrap_or(0);
+    if count == 0 {
+        return &[];
+    }
+    let marks_base = buf_ref
+        .field_ptr(buf::CHANGE_MARKS)
+        .cast::<reovim_base::Mark>();
+    // SAFETY: `b_changelist` holds `b_changelistlen` initialized `fmark_T` (`reovim_base::Mark`) entries.
+    unsafe { core::slice::from_raw_parts(marks_base, count) }
 }
 
 pub(crate) fn reovim_builtin_getmarklist(args: &mut [Value], ret: &mut Value) {
@@ -453,20 +504,12 @@ pub(crate) fn reovim_builtin_getjumplist(args: &mut [Value], ret: &mut Value) {
     let Some(mut list) = outer.append_new_list(jump_len as isize) else {
         return;
     };
-    let count = usize::try_from(jump_len).unwrap_or(0);
-    if count > 0 {
-        let jumplist_base = win_ref.field_ptr(win::JUMPLIST).cast::<XfMark>();
-        // SAFETY: `w_jumplist` holds `w_jumplistlen` initialized `xfmark_T` (`XfMark`) entries.
-        let entries = unsafe { core::slice::from_raw_parts(jumplist_base, count) };
-        for entry in entries {
-            if entry.mark.position.line != 0 {
-                append_mark_dict(
-                    &mut list,
-                    entry.mark.position,
-                    Some((entry.mark.number, entry.fname)),
-                );
-            }
-        }
+    for entry in read_jumplist(win_ref) {
+        append_mark_dict(
+            &mut list,
+            entry.position,
+            Some((entry.bufnr, entry.filename)),
+        );
     }
     outer.append_number(i64::from(jump_idx));
 }
@@ -519,17 +562,9 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
     let Some(mut list) = outer.append_new_list(change_count as isize) else {
         return;
     };
-    let count = usize::try_from(change_count).unwrap_or(0);
-    if count > 0 {
-        let marks_base = buf_ref
-            .field_ptr(buf::CHANGE_MARKS)
-            .cast::<reovim_base::Mark>();
-        // SAFETY: `b_changelist` holds `b_changelistlen` initialized `fmark_T` (`reovim_base::Mark`) entries.
-        let marks = unsafe { core::slice::from_raw_parts(marks_base, count) };
-        for mark in marks {
-            if mark.position.line != 0 {
-                append_mark_dict(&mut list, mark.position, None);
-            }
+    for mark in read_change_marks(buf_ref, change_count) {
+        if mark.position.line != 0 {
+            append_mark_dict(&mut list, mark.position, None);
         }
     }
     outer.append_number(i64::from(change_index));
@@ -545,21 +580,37 @@ pub(crate) fn reovim_builtin_swapname(args: &mut [Value], ret: &mut Value) {
     }
 }
 
+fn build_block_bytes(start: usize, text: &[u8], end: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(start + text.len() + end);
+    out.resize(start, b' ');
+    out.extend_from_slice(text);
+    out.resize(out.len() + end, b' ');
+    out
+}
+
 pub(crate) fn reovim_builtin_block_string(
     block: &crate::value::abi_types::BlockDefinition,
 ) -> crate::decoration::ApiString {
-    let start = block.start_spaces as usize;
-    let end = block.end_spaces as usize;
-    let length = block.text_length as usize;
-    let size = start + end + length;
-    // SAFETY: `block.text` is valid for `length` bytes and `xmalloc(size + 1)` allocates `size + 1` writable bytes.
-    unsafe {
-        let data = crate::allocation::xmalloc(size + 1).cast::<u8>();
-        ptr::write_bytes(data, b' ', start);
-        ptr::copy(block.text, data.add(start), length);
-        ptr::write_bytes(data.add(start + length), b' ', end);
-        *data.add(size) = 0;
-        crate::decoration::ApiString { data, size }
+    let start = usize::try_from(block.start_spaces).unwrap_or(0);
+    let end = usize::try_from(block.end_spaces).unwrap_or(0);
+    let length = usize::try_from(block.text_length).unwrap_or(0);
+    let text = if length == 0 || block.text.is_null() {
+        &[]
+    } else {
+        // SAFETY: `block.text` is non-null and valid for `length` readable bytes.
+        unsafe { core::slice::from_raw_parts(block.text, length) }
+    };
+    let bytes = build_block_bytes(start, text, end);
+    let size = bytes.len();
+    let data = crate::value::duplicate_bytes(&bytes);
+    crate::decoration::ApiString { data, size }
+}
+
+struct ScopedValue(Value);
+
+impl Drop for ScopedValue {
+    fn drop(&mut self) {
+        safe_tv::clear_val(&mut self.0);
     }
 }
 
@@ -568,26 +619,27 @@ pub(crate) fn reovim_builtin_region_range(
     first: mbyte::Position,
     last: mbyte::Position,
 ) {
-    let Some(list_ptr) = TypvalRef::from_ref(result).as_list_ptr() else {
+    if safe_tv::is_null_container(result, LIST) {
         return;
-    };
+    }
     let bufnr = crate::value::window::host::curbuf_live()
         .map_or(0, |buf_ref| i64::from(buf_ref.read(buf::NUMBER)));
-    // SAFETY: `list_ptr` is a valid `List*` owned by `result` on the editor main thread.
-    let Some(mut outer) = (unsafe { ListMut::from_raw(list_ptr) }) else {
-        return;
-    };
-    let Some(mut pair) = outer.append_new_list(2) else {
-        return;
-    };
-    for position in [first, last] {
-        if let Some(mut entry) = pair.append_new_list(4) {
-            entry.append_number(bufnr);
-            entry.append_number(position.line as i64);
-            entry.append_number(position.col as i64);
-            entry.append_number(position.extra as i64);
+    let mut pair_val = ScopedValue(Value::unknown());
+    {
+        let mut pair_out = ValueMut::from_value(&mut pair_val.0);
+        let Some(mut pair) = pair_out.alloc_list(2) else {
+            return;
+        };
+        for position in [first, last] {
+            if let Some(mut entry) = pair.append_new_list(4) {
+                entry.append_number(bufnr);
+                entry.append_number(position.line as i64);
+                entry.append_number(position.col as i64);
+                entry.append_number(position.extra as i64);
+            }
         }
     }
+    let _ = safe_tv::list_insert_at(result, &pair_val.0, None);
 }
 
 #[path = "builtin_funcs_retired.rs"]
@@ -595,7 +647,7 @@ pub(crate) mod builtin_funcs_retired;
 
 #[cfg(test)]
 mod tests {
-    use super::{StateFlags, build_state_bytes};
+    use super::{StateFlags, build_block_bytes, build_state_bytes, mode_bytes};
 
     #[test]
     fn build_state_bytes_formats_flags_and_respects_filter() {
@@ -612,5 +664,21 @@ mod tests {
         assert_eq!(build_state_bytes(Some(b"xc"), all), b"xccc");
         assert_eq!(build_state_bytes(Some(b""), all), b"");
         assert_eq!(build_state_bytes(None, StateFlags::default()), b"");
+    }
+
+    #[test]
+    fn mode_bytes_truncates_unless_full_and_stops_at_nul() {
+        let buf = *b"no\0\0";
+        assert_eq!(mode_bytes(&buf, false), b"n");
+        assert_eq!(mode_bytes(&buf, true), b"no");
+        assert_eq!(mode_bytes(&[0, b'x', 0, 0], false), b"");
+        assert_eq!(mode_bytes(b"cv\x16x", true), b"cv\x16x");
+    }
+
+    #[test]
+    fn build_block_bytes_pads_around_text() {
+        assert_eq!(build_block_bytes(2, b"abc", 3), b"  abc   ");
+        assert_eq!(build_block_bytes(0, b"", 0), b"");
+        assert_eq!(build_block_bytes(1, b"", 2), b"   ");
     }
 }
