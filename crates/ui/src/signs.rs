@@ -110,59 +110,6 @@ pub(super) fn host_expand_contexts() -> [i32; 5] {
 pub(super) fn host_message_formats() -> *const *const u8 {
     (&raw const retired::MESSAGE_FORMATS).cast()
 }
-struct Scratch<T> {
-    data: NativeVec<T>,
-}
-impl<T> Scratch<T> {
-    fn new() -> Self {
-        Self {
-            data: NativeVec {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        }
-    }
-    unsafe fn push(&mut self, value: T) {
-        unsafe {
-            if self.data.size == self.data.capacity {
-                self.data.capacity = if self.data.capacity == 0 {
-                    8
-                } else {
-                    self.data.capacity * 2
-                };
-                self.data.items = allocation::reovim_xrealloc(
-                    self.data.items.cast(),
-                    self.data.capacity * mem::size_of::<T>(),
-                )
-                .cast();
-            }
-            self.data.items.add(self.data.size).write(value);
-            self.data.size += 1;
-        }
-    }
-    fn as_mut_slice(&mut self) -> &mut [T] {
-        if self.data.size == 0 {
-            &mut []
-        } else {
-            unsafe { core::slice::from_raw_parts_mut(self.data.items, self.data.size) }
-        }
-    }
-    fn as_slice(&self) -> &[T] {
-        if self.data.size == 0 {
-            &[]
-        } else {
-            unsafe { core::slice::from_raw_parts(self.data.items, self.data.size) }
-        }
-    }
-}
-impl<T> Drop for Scratch<T> {
-    fn drop(&mut self) {
-        unsafe {
-            reovim_base::allocation::ops::free(self.data.items.cast());
-        }
-    }
-}
 
 unsafe fn lookup(name: *const u8) -> *mut Definition {
     unsafe {
@@ -503,12 +450,13 @@ pub unsafe extern "C" fn sign_undefine_by_name(name: *const u8) -> i32 {
 pub unsafe extern "C" fn free_signs() {
     unsafe {
         let count = (*host_names()).set.hash.keys as usize;
-        let names = (*host_names()).set.keys.cast::<*const u8>();
-        let mut saved = Scratch::new();
-        for i in 0..count {
-            saved.push(*names.add(i));
-        }
-        for &name in saved.as_slice() {
+        let names = if count == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*host_names()).set.keys.cast::<*const u8>(), count)
+        };
+        let saved: Vec<*const u8> = names.to_vec();
+        for name in saved {
             sign_undefine_by_name(name);
         }
     }
@@ -1076,7 +1024,7 @@ pub unsafe extern "C" fn sign_get_placed_in_buf(
         }
         let t = tree(buffer);
         let mut itr = mem::zeroed();
-        let mut signs = Scratch::new();
+        let mut signs: Vec<crate::marktree::Key> = Vec::new();
         let start_row = if line != 0 { line - 1 } else { 0 };
         let stop_row = if line != 0 { line } else { i32::MAX };
         let stop_col = if line != 0 { 0 } else { i32::MAX };

@@ -275,41 +275,11 @@ unsafe fn parse_bordertext(text: Object, kind: i32, c: *mut Config, e: *mut Erro
         *present = true;
     }
 }
-unsafe fn parse_bordertext_pos(
-    wp: *mut c_void,
-    s: String,
-    kind: i32,
-    c: *mut Config,
-    e: *mut Error,
-) -> bool {
-    unsafe {
-        let align = if kind == 0 {
-            ptr::addr_of_mut!((*c).title_pos)
-        } else {
-            ptr::addr_of_mut!((*c).footer_pos)
-        };
-        if s.size == 0 {
-            if wp.is_null() {
-                *align = 0
-            }
-            return true;
-        }
-        let value = helpers::bytes(s.data);
-        let Some(n) = parse_bordertext_align(value) else {
-            invalid(
-                e,
-                if kind == 0 {
-                    c"title_pos"
-                } else {
-                    c"footer_pos"
-                },
-                s.data,
-            );
-            return false;
-        };
-        *align = n;
-        true
+fn resolve_bordertext_pos(is_new_window: bool, value: &[u8]) -> Result<Option<i32>, ()> {
+    if value.is_empty() {
+        return Ok(is_new_window.then_some(0));
     }
+    parse_bordertext_align(value).map(Some).ok_or(())
 }
 unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
     unsafe {
@@ -710,8 +680,18 @@ unsafe fn parse_config_inner(
             if (*e).kind != -1 {
                 return false;
             }
-            if !parse_bordertext_pos(wp, o.title_pos, 0, c, e) {
-                return false;
+            let title_pos_bytes: &[u8] = if o.title_pos.size == 0 {
+                &[]
+            } else {
+                helpers::bytes(o.title_pos.data)
+            };
+            match resolve_bordertext_pos(wp.is_null(), title_pos_bytes) {
+                Ok(Some(align)) => c.title_pos = align,
+                Ok(None) => {}
+                Err(()) => {
+                    invalid(e, c"title_pos", o.title_pos.data);
+                    return false;
+                }
             }
         } else if has(o, TITLE_POS) {
             required(e, c"'title' requires 'title_pos'");
@@ -726,8 +706,18 @@ unsafe fn parse_config_inner(
             if (*e).kind != -1 {
                 return false;
             }
-            if !parse_bordertext_pos(wp, o.footer_pos, 1, c, e) {
-                return false;
+            let footer_pos_bytes: &[u8] = if o.footer_pos.size == 0 {
+                &[]
+            } else {
+                helpers::bytes(o.footer_pos.data)
+            };
+            match resolve_bordertext_pos(wp.is_null(), footer_pos_bytes) {
+                Ok(Some(align)) => c.footer_pos = align,
+                Ok(None) => {}
+                Err(()) => {
+                    invalid(e, c"footer_pos", o.footer_pos.data);
+                    return false;
+                }
             }
         } else if has(o, FOOTER_POS) {
             required(e, c"'footer' requires 'footer_pos'");
@@ -1807,5 +1797,15 @@ mod tests {
         assert!(parse_winborder_parts(b"a,b,c,d,e,f,g").is_none());
         assert!(parse_winborder_parts(b"a,b,c,d,e,f,g,h,i").is_none());
         assert!(parse_winborder_parts(b"a,,c,d,e,f,g,h").is_none());
+    }
+
+    #[test]
+    fn resolve_bordertext_pos_defaults_and_validates_alignment() {
+        assert_eq!(resolve_bordertext_pos(true, b""), Ok(Some(0)));
+        assert_eq!(resolve_bordertext_pos(false, b""), Ok(None));
+        assert_eq!(resolve_bordertext_pos(false, b"left"), Ok(Some(0)));
+        assert_eq!(resolve_bordertext_pos(false, b"center"), Ok(Some(1)));
+        assert_eq!(resolve_bordertext_pos(false, b"right"), Ok(Some(2)));
+        assert_eq!(resolve_bordertext_pos(true, b"top"), Err(()));
     }
 }
