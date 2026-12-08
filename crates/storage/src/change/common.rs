@@ -55,9 +55,12 @@ fn record_changelist_mark(
         let add = match previous {
             None => true,
             Some(prev) if prev.line != mark.position.line => true,
-            Some(prev) => {
-                should_add_changelist_entry(Some(prev), mark.position.line, mark.position.col, textwidth())
-            }
+            Some(prev) => should_add_changelist_entry(
+                Some(prev),
+                mark.position.line,
+                mark.position.col,
+                textwidth(),
+            ),
         };
         if add {
             *new_change = false;
@@ -284,7 +287,13 @@ mod tests {
         }
         let mut length = JUMP_CAPACITY;
         let mut new_change = true;
-        let update = record_changelist_mark(&mut changes, &mut length, &mut new_change, dummy_mark(999), || 0);
+        let update = record_changelist_mark(
+            &mut changes,
+            &mut length,
+            &mut new_change,
+            dummy_mark(999),
+            || 0,
+        );
         assert!(update.shifted);
         assert!(update.appended);
         assert_eq!(update.pre_increment_len, JUMP_CAPACITY - 1);

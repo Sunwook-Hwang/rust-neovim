@@ -52,7 +52,8 @@ pub(crate) fn reovim_source_finished(getter: Option<Getter>, cookie: *mut c_void
     let func = getter.map_or(ptr::null(), |f| f as *const c_void);
     // SAFETY: `cookie` matches `getter` and points to a valid `Cookie` when `is_source` is true.
     unsafe {
-        is_source(func, cookie) && (*reovim_cmd_getline_cookie(func, cookie).cast::<Cookie>()).finished
+        is_source(func, cookie)
+            && (*reovim_cmd_getline_cookie(func, cookie).cast::<Cookie>()).finished
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

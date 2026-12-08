@@ -256,7 +256,10 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
             0,
         );
         if retired::spell_check_window(*window::current_win())
-            && line < BufferRef::from_raw_unchecked(current()).as_live().line_count()
+            && line
+                < BufferRef::from_raw_unchecked(current())
+                    .as_live()
+                    .line_count()
             && !CStr::from_ptr((*glob::CPO.ptr()).cast())
                 .to_bytes()
                 .contains(&b'$')

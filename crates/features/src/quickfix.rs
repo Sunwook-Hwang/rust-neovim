@@ -840,7 +840,10 @@ mod tests {
         stack.rotate_oldest_slot(true);
         assert_eq!(stack.count, 2);
         assert_eq!(stack.current, 1);
-        assert_eq!(stack.lists().iter().map(|l| l.id).collect::<Vec<_>>(), [20, 30]);
+        assert_eq!(
+            stack.lists().iter().map(|l| l.id).collect::<Vec<_>>(),
+            [20, 30]
+        );
         assert_eq!(stack.slots().get(2).map(|l| l.id), Some(0));
     }
 }

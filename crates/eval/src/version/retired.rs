@@ -141,8 +141,7 @@ unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
                 .get()
                 .cast_const()
                 .cast::<*mut c_void>();
-            LiveWindow::from_raw(firstwin)
-                .map_or(ptr::null_mut(), |w| w.field_ptr(win::GRIDVIEW))
+            LiveWindow::from_raw(firstwin).map_or(ptr::null_mut(), |w| w.field_ptr(win::GRIDVIEW))
         } else {
             globals_retired::default_gridview.get().cast()
         };

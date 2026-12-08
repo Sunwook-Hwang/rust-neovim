@@ -253,8 +253,7 @@ pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) ->
     begin(&mut state);
     let mut result = helpers::empty_string();
     {
-        let mut guard =
-            ExecCaptureGuard::enter(id, o.output, &mut local, &state, e, &mut result);
+        let mut guard = ExecCaptureGuard::enter(id, o.output, &mut local, &state, e, &mut result);
         // SAFETY: `src.data` is a NUL-terminated caller string on the main thread.
         unsafe { source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast()) };
         guard.completed = true;
@@ -735,11 +734,8 @@ fn parse(
                 core::slice::from_raw_parts(tree.error.argument, tree.error.length as usize)
             };
             let arg = copied_bytes(a.as_deref_mut(), arg_bytes);
-            let err_dict = arena_dict_from_pairs(
-                a.as_deref_mut(),
-                2,
-                &[(c"message", msg), (c"arg", arg)],
-            );
+            let err_dict =
+                arena_dict_from_pairs(a.as_deref_mut(), 2, &[(c"message", msg), (c"arg", arg)]);
             ret_pairs.push((c"error", dictionary(err_dict)));
         }
         if highlight {
@@ -859,10 +855,7 @@ fn parse(
                 21 => {
                     let v = (*node).data.comparison;
                     pairs.push((c"cmp_type", string(borrowed(cmp_type_name(v.kind)))));
-                    pairs.push((
-                        c"ccs_strategy",
-                        string(borrowed(ccs_strategy_name(v.case))),
-                    ));
+                    pairs.push((c"ccs_strategy", string(borrowed(ccs_strategy_name(v.case)))));
                     pairs.push((c"invert", boolean(v.inverted)));
                 }
                 25 => pairs.push((

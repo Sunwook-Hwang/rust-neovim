@@ -1,7 +1,7 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
 use super::ex_cmds_retired::substitution_native as native;
-pub use crate::value::abi_types::Replacement;
 use crate::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
+pub use crate::value::abi_types::Replacement;
 use core::{ffi::CStr, ptr, slice};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -326,8 +326,12 @@ const SUB_GROW_SLACK: i32 = 50;
 /// Growth decision for an `xcalloc`-managed `:substitute` replacement buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubGrowPlan {
-    Init { new_capacity: i32 },
-    Keep { write_offset: usize },
+    Init {
+        new_capacity: i32,
+    },
+    Keep {
+        write_offset: usize,
+    },
     Realloc {
         write_offset: usize,
         previous_capacity: usize,

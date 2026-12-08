@@ -499,10 +499,8 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_characters(count: i32, fix:
         let mut tail = CStr::from_ptr(memline::reovim_ml_position(cursor()).cast()).to_bytes();
         let mut i = 0;
         while i < count && !tail.is_empty() {
-            let len = crate::grapheme::reovim_utfc_ptr2len(
-                tail.as_ptr(),
-                retired::utf_composinglike,
-            );
+            let len =
+                crate::grapheme::reovim_utfc_ptr2len(tail.as_ptr(), retired::utf_composinglike);
             bytes += len;
             tail = &tail[len as usize..];
             i += 1;

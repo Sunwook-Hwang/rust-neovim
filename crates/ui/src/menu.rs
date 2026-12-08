@@ -43,9 +43,7 @@ pub(crate) fn menu_name_equal_bytes(
     let matches_english = english.is_some_and(|(en, en_disp)| {
         menu_namecmp_bytes(name, en) || menu_namecmp_bytes(name, en_disp)
     });
-    matches_english
-        || menu_namecmp_bytes(name, translated)
-        || menu_namecmp_bytes(name, displayed)
+    matches_english || menu_namecmp_bytes(name, translated) || menu_namecmp_bytes(name, displayed)
 }
 
 pub(crate) fn parse_menu_cmd_modes_bytes(cmd: &[u8], force: bool) -> (i32, i32, bool) {
@@ -334,18 +332,8 @@ mod pure_tests {
             b"Datei\tD",
             None
         ));
-        assert!(menu_name_equal_bytes(
-            b"Datei",
-            b"Datei",
-            b"&Datei",
-            None
-        ));
-        assert!(!menu_name_equal_bytes(
-            b"File",
-            b"Datei",
-            b"&Datei",
-            None
-        ));
+        assert!(menu_name_equal_bytes(b"Datei", b"Datei", b"&Datei", None));
+        assert!(!menu_name_equal_bytes(b"File", b"Datei", b"&Datei", None));
         assert!(menu_name_equal_bytes(
             b"File",
             b"Datei",

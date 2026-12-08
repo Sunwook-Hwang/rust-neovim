@@ -8,8 +8,8 @@ use super::{
     },
 };
 use crate::{
-    allocation::xfree,
-    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd, value::abi_types::Exarg,
+    allocation::xfree, upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
+    value::abi_types::Exarg,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -262,10 +262,9 @@ pub(crate) fn reovim_load_plugins() {
         } else {
             None
         };
-        let path_cstr = owned_path.as_deref().map_or_else(
-            || Ok(CStr::from_ptr(rtp.cast())),
-            CStr::from_bytes_with_nul,
-        );
+        let path_cstr = owned_path
+            .as_deref()
+            .map_or_else(|| Ok(CStr::from_ptr(rtp.cast())), CStr::from_bytes_with_nul);
         if let Ok(path_cstr) = path_cstr {
             reovim_source_in_path_vim_lua(path_cstr, pattern, ALL | NO_AFTER);
         }

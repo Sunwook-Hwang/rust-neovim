@@ -227,11 +227,7 @@ pub unsafe extern "C" fn object_to_color(
 }
 #[inline]
 fn decode_cterm_color(color: i16) -> i32 {
-    if color == 0 {
-        -1
-    } else {
-        i32::from(color) - 1
-    }
+    if color == 0 { -1 } else { i32::from(color) - 1 }
 }
 
 #[inline]

@@ -113,12 +113,7 @@ pub(crate) fn reovim_get_scriptname(context: ScriptContext, should_free: *mut bo
             id => {
                 let path = name(id);
                 if path.is_null() {
-                    snprintf(
-                        IOBUFF,
-                        retired::IOBUFF_SIZE,
-                        retired::script_message(0),
-                        id,
-                    );
+                    snprintf(IOBUFF, retired::IOBUFF_SIZE, retired::script_message(0), id);
                     IOBUFF
                 } else if should_free.is_null() {
                     path

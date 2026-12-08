@@ -1,5 +1,6 @@
 //! Vimscript script listings and script-local variable/function inspection.
 use super::{IOBUFF, NAMEBUFF, retired, script_items, scripts};
+use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::{
     allocation::xfree,
     message,
@@ -21,7 +22,6 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
 pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.

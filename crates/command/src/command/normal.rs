@@ -170,8 +170,7 @@ pub(crate) fn should_profile_command(
             .copied()
             .unwrap_or(0)
     };
-    let outer_active =
-        !ex_skip || index == 0 || (index > 0 && (flag_at(index - 1) & id(10)) != 0);
+    let outer_active = !ex_skip || index == 0 || (index > 0 && (flag_at(index - 1) & id(10)) != 0);
     if !outer_active {
         return false;
     }
@@ -567,11 +566,9 @@ pub extern "C" fn reovim_ex_syncbind() {
                 if w.read(win::SCROLLBIND) != 0
                     && let Some(b) = w.buffer()
                 {
-                    let y = super::ex_docmd_retired::plines_m_win_fill(
-                        w.as_ptr(),
-                        1,
-                        b.line_count(),
-                    ) - super::ex_docmd_retired::get_scrolloff_value(cw.as_ptr()) as i32;
+                    let y =
+                        super::ex_docmd_retired::plines_m_win_fill(w.as_ptr(), 1, b.line_count())
+                            - super::ex_docmd_retired::get_scrolloff_value(cw.as_ptr()) as i32;
                     top = top.min(y);
                 }
             }
@@ -594,9 +591,7 @@ pub extern "C" fn reovim_ex_syncbind() {
             }
             next_win = w.into_next();
         }
-        if crate::value::window::host::curwin_live()
-            .is_some_and(|w| w.read(win::SCROLLBIND) != 0)
-        {
+        if crate::value::window::host::curwin_live().is_some_and(|w| w.read(win::SCROLLBIND) != 0) {
             reovim_base::editor_globals::set_did_syncbind(true);
             super::ex_docmd_retired::checkpcmark();
             if old_line != current_cursor_line() {
@@ -653,9 +648,7 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
         if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
             let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
             if reovim_cmd_getline_equal(getter, cookie, native::function_getter()) {
-                super::ex_docmd_retired::func_line_exec(reovim_cmd_getline_cookie(
-                    getter, cookie,
-                ));
+                super::ex_docmd_retired::func_line_exec(reovim_cmd_getline_cookie(getter, cookie));
             } else if reovim_cmd_getline_equal(getter, cookie, native::source_getter()) {
                 super::ex_docmd_retired::script_line_exec();
             }

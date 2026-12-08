@@ -158,11 +158,8 @@ pub(crate) fn reovim_ex_options() {
 pub(super) fn reovim_open_script(filename: &CStr) -> *mut c_void {
     // SAFETY: `filename` is a valid NUL-terminated C string.
     unsafe {
-        let fd = crate::filesystem::reovim_os_open(
-            filename.as_ptr().cast(),
-            retired::OPEN_FLAGS,
-            0,
-        );
+        let fd =
+            crate::filesystem::reovim_os_open(filename.as_ptr().cast(), retired::OPEN_FLAGS, 0);
         if fd < 0 {
             return ptr::null_mut();
         }
