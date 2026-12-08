@@ -167,8 +167,7 @@ fn push_error_string(lua: LuaStack) {
             } else {
                 super::lua_type_name(kind).to_owned()
             };
-            // SAFETY: `lua.as_ptr()` is a live `lua_State*`; `lua_topointer` never errors.
-            let ptr = unsafe { lua::lua_topointer(lua.as_ptr(), index) };
+            let ptr = lua.to_pointer(index);
             let formatted = format!("{name}: {ptr:p}");
             lua.push_str(&formatted);
         }

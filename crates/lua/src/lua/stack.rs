@@ -79,16 +79,16 @@ use super::converter::executor::retired::{
     nlua_get_empty_dict_ref, nlua_get_nil_ref, nlua_pushref,
 };
 use crate::ffi::luajit::{
-    lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_error, lua_getfenv,
-    lua_getfield, lua_getmetatable, lua_gettable, lua_gettop, lua_insert, lua_isnumber,
-    lua_isstring, lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean,
+    lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_dump, lua_error,
+    lua_getfenv, lua_getfield, lua_getmetatable, lua_gettable, lua_gettop, lua_insert,
+    lua_isnumber, lua_isstring, lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean,
     lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil,
     lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti,
     lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
-    lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_touserdata, lua_type,
-    luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
-    luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable, luaL_newstate,
-    luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
+    lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_topointer, lua_touserdata,
+    lua_type, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber,
+    luaL_checktype, luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable,
+    luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
 
 /// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
@@ -508,6 +508,49 @@ impl LuaStack {
     pub(crate) fn to_userdata(self, idx: i32) -> *mut core::ffi::c_void {
         // SAFETY: `self.0` is a live `lua_State*`.
         unsafe { lua_touserdata(self.0, idx) }
+    }
+
+    #[inline]
+    pub(crate) fn to_pointer(self, idx: i32) -> *const core::ffi::c_void {
+        // SAFETY: `self.0` is a live `lua_State*`; `lua_topointer` never errors.
+        unsafe { lua_topointer(self.0, idx) }
+    }
+
+    #[inline]
+    pub(crate) fn push_where(self, level: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`.
+        unsafe { luaL_where(self.0, level) };
+    }
+
+    #[inline]
+    pub(crate) fn concat(self, n: i32) {
+        // SAFETY: `self.0` is a live `lua_State*` with at least `n` values on top of stack.
+        unsafe { lua_concat(self.0, n) };
+    }
+
+    /// Dumps the Lua function at `index` into bytecode bytes via `lua_dump`.
+    pub(crate) fn dump_function(self, index: i32) -> Result<Vec<u8>, ()> {
+        unsafe extern "C" fn dump_writer(
+            _l: *mut State,
+            p: *const core::ffi::c_void,
+            sz: usize,
+            ud: *mut core::ffi::c_void,
+        ) -> i32 {
+            // SAFETY: `ud` is `&mut Vec<u8>` owned by `dump_function`; `p` is valid for `sz` bytes.
+            unsafe {
+                let buf = &mut *ud.cast::<Vec<u8>>();
+                if sz > 0 && !p.is_null() {
+                    buf.extend_from_slice(core::slice::from_raw_parts(p.cast::<u8>(), sz));
+                }
+            }
+            0
+        }
+        self.push_value(index);
+        let mut bytes = Vec::new();
+        // SAFETY: `self.0` is a live `lua_State*` with the function to dump on top of the stack.
+        let ret = unsafe { lua_dump(self.0, dump_writer, (&raw mut bytes).cast()) };
+        self.pop(1);
+        if ret != 0 { Err(()) } else { Ok(bytes) }
     }
 
     /// Borrows the raw byte slice of a full Lua userdata at `idx`, or `None` if null or empty.

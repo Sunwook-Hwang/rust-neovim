@@ -8,8 +8,8 @@ use crate::api::incoming::{
     reovim_api_indirect_reovim_lua_try_leave,
 };
 use crate::ffi::luajit::{
-    lua_close, lua_concat, lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction, luaL_error,
-    luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_where,
+    lua_close, lua_getinfo, lua_getstack, lua_iscfunction, lua_tocfunction, luaL_error,
+    luaL_loadbuffer, luaL_newstate, luaL_openlibs,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, SafeLuaFn};
@@ -2144,10 +2144,10 @@ runtime!(reovim_lua_thread_runtime,(_h,state:*mut State)->i32,{
     };
     let pattern = reovim_lua_pop_array(state, ptr::null_mut(), &mut error);
     if error.kind != super::ERROR_NONE {
-        luaL_where(state, 1);
+        lua.push_where(1);
         lua.push_cstr(core::ffi::CStr::from_ptr(error.message.cast()));
         reovim_api_direct_api_clear_error(&mut error);
-        lua_concat(state, 2);
+        lua.concat(2);
         lua.rethrow_error();
     }
     let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, pattern, all);

@@ -3,7 +3,6 @@
 use super::stack::{LuaStack, Stack};
 use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
-use crate::ffi::luajit::lua_type;
 use crate::value::decode;
 use crate::value::expression::evaluator::userfunc;
 use crate::value::{self, Payload, Value};

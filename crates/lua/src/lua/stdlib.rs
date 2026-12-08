@@ -1,6 +1,5 @@
 //! Lua standard-library string, regular-expression and scoped-value control.
 use super::*;
-use crate::ffi::luajit::luaL_where;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
 #[path = "stdlib_retired.rs"]
@@ -126,7 +125,6 @@ fn open_bit() -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32> {
 fn vendor_bit() -> bool {
     false
 }
-use crate::ffi::luajit::lua_concat;
 
 macro_rules! stdlib {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
@@ -903,9 +901,10 @@ stdlib!(reovim_lua_std_iconv,(state:*mut State)->i32,{
 });
 
 stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mut c_void)->(),{
-    luaL_where(state, 1);
+    let lua = LuaStack::from_raw(state);
+    lua.push_where(1);
     retired::lua_pushvfstring(state, format, args.cast::<retired::VaList<'_>>().read());
-    lua_concat(state, 2);
+    lua.concat(2);
 });
 
 #[cfg(test)]

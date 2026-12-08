@@ -4,7 +4,7 @@ use super::posix as libc;
 use core::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use crate::ffi::{libc_ext, libuv, luajit};
+use crate::ffi::{libc_ext, libuv};
 use crate::lua::converter::State;
 
 use super::thread_arg::{
@@ -119,37 +119,13 @@ struct WorkPayload {
 // SAFETY: `owner_ctx` is only dereferenced on the owning event-loop thread in `after_work_cb`.
 unsafe impl Send for WorkPayload {}
 
-unsafe extern "C" fn dump_writer(
-    _l: *mut State,
-    p: *const c_void,
-    sz: usize,
-    ud: *mut c_void,
-) -> i32 {
-    // SAFETY: `ud` is `&mut Vec<u8>` owned by `dump_lua_function`; `p` is valid for `sz` bytes.
-    unsafe {
-        let buf = &mut *ud.cast::<Vec<u8>>();
-        if sz > 0 && !p.is_null() {
-            buf.extend_from_slice(core::slice::from_raw_parts(p.cast::<u8>(), sz));
-        }
-    }
-    0
-}
-
 /// Dump the Lua function at `index` into bytecode bytes.
 pub(super) fn dump_lua_function(s: LuvStack, index: i32) -> Result<Vec<u8>, ()> {
     if s.is_string(index) {
         return Ok(s.bytes_at(index).to_vec());
     }
     s.check_type(index, 6);
-    s.push_value(index);
-    let mut bytes = Vec::new();
-    // SAFETY: `s.raw()` is a live Lua state with a validated Lua function on top of the stack.
-    let ret = unsafe { luajit::lua_dump(s.raw(), dump_writer, (&raw mut bytes).cast()) };
-    s.pop(1);
-    if ret != 0 {
-        return Err(());
-    }
-    Ok(bytes)
+    s.inner().dump_function(index)
 }
 
 fn luv_work_ctx_tostring(s: LuvStack) -> i32 {

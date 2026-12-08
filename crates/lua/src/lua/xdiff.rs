@@ -1,9 +1,10 @@
-//! Lua diff option selection and hunk emission retain the external diff engine.
+//! Pure Safe Rust `vim.diff` option parsing and hunk/unified diff emission via `xdiff`.
 use super::*;
 use crate::linematch::File;
-use crate::lua::converter::executor::retired::api_free_luaref;
-use core::ffi::{CStr, c_long};
-use reovim_state::diff_engine::{Configuration, Emit, Parameters, xdl_diff};
+use core::ffi::c_long;
+use reovim_state::diff_engine::{Configuration, Emit, Parameters};
+
+#[allow(dead_code)]
 #[repr(C)]
 pub struct Hunk {
     state: *mut State,
@@ -13,6 +14,8 @@ pub struct Hunk {
     linematch: i64,
     ignore_white: bool,
 }
+
+#[allow(dead_code)]
 #[repr(C)]
 struct Options {
     set: u64,
@@ -29,6 +32,7 @@ struct Options {
     blank: bool,
     indent: bool,
 }
+
 /// Normalizes 0-based xdiff hunk coordinates to 1-based Neovim diff hunk coordinates.
 #[inline]
 const fn normalize_hunk_coords(
@@ -56,6 +60,7 @@ fn push_hunk(lua: LuaStack, a: c_long, ca: c_long, b: c_long, cb: c_long) {
     let index = (lua.obj_len(-2) as i32).wrapping_add(1);
     lua.raw_seti(-2, index);
 }
+
 /// Classified `vim.diff` `result_type` option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffResultType {
@@ -100,6 +105,19 @@ impl DiffAlgorithm {
             Self::Patience => 1 << 14,
             Self::Histogram => 1 << 15,
         }
+    }
+}
+
+/// Pure Safe Rust mapping from `vim.diff` boolean option key to xdiff parameter bitmask.
+pub fn parse_diff_flag_key(key: &[u8]) -> Option<u64> {
+    match key {
+        b"ignore_whitespace" => Some(1 << 1),
+        b"ignore_whitespace_change" => Some(1 << 2),
+        b"ignore_whitespace_change_at_eol" => Some(1 << 3),
+        b"ignore_cr_at_eol" => Some(1 << 4),
+        b"ignore_blank_lines" => Some(1 << 7),
+        b"indent_heuristic" => Some(1 << 23),
+        _ => None,
     }
 }
 
@@ -167,125 +185,36 @@ pub fn group_linematch_decisions(
     out
 }
 
-/// # Safety
-/// Native file ranges and linematch decisions are valid and use the Native allocator.
-pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
-    state: *mut State,
-    a: *mut File,
-    b: *mut File,
-    start_a: i32,
-    count_a: i32,
-    start_b: i32,
-    count_b: i32,
-    white: bool,
-) {
-    // SAFETY: Caller supplies valid `state`, `a`, and `b` handles for `linematch_nbuffers`.
-    unsafe {
-        let a0 = (*a).fastforward_buf_to_lnum(start_a.wrapping_add(1));
-        let b0 = (*b).fastforward_buf_to_lnum(start_b.wrapping_add(1));
-        let decisions = crate::linematch::linematch_nbuffers(&[a0, b0], &[count_a, count_b], white);
-        let lua = LuaStack::from_raw(state);
-        for hunk in group_linematch_decisions(start_a, count_a, start_b, count_b, &decisions) {
-            push_hunk(
-                lua,
-                hunk.start_a as c_long,
-                hunk.count_a as c_long,
-                hunk.start_b as c_long,
-                hunk.count_b as c_long,
-            );
+/// Output mode selected by `vim.diff` options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiffMode {
+    Unified,
+    OnHunk,
+    Indices,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ParsedDiffOptions {
+    mode: DiffMode,
+    flags: u64,
+    ctxlen: isize,
+    interhunkctxlen: isize,
+    linematch: i64,
+}
+
+impl Default for ParsedDiffOptions {
+    fn default() -> Self {
+        Self {
+            mode: DiffMode::Unified,
+            flags: 0,
+            ctxlen: 0,
+            interhunkctxlen: 0,
+            linematch: 0,
         }
     }
 }
-unsafe extern "C-unwind" fn write_callback(
-    private: *mut c_void,
-    segments: *mut File,
-    count: i32,
-) -> i32 {
-    // SAFETY: `private` points to stack-owned `Vec<u8>`, and `segments` has `count` entries.
-    unsafe {
-        let out = &mut *private.cast::<Vec<u8>>();
-        for i in 0..count {
-            let segment = &*segments.add(i as usize);
-            if segment.size > 0 && !segment.data.is_null() {
-                let bytes = core::slice::from_raw_parts(segment.data, segment.size as usize);
-                if out.try_reserve(bytes.len()).is_err() {
-                    return -1;
-                }
-                out.extend_from_slice(bytes);
-            }
-        }
-        0
-    }
-}
-/// # Safety
-/// Callback private storage retains the Lua state and input strings during xdl_diff.
-pub unsafe extern "C-unwind" fn reovim_xdiff_locations(
-    a: i32,
-    ca: i32,
-    b: i32,
-    cb: i32,
-    private: *mut c_void,
-) -> i32 {
-    unsafe {
-        let p = &*private.cast::<Hunk>();
-        if p.linematch > 0 && ca >= 0 && cb >= 0 && i64::from(ca) + i64::from(cb) <= p.linematch {
-            reovim_xdiff_linematch(p.state, p.a, p.b, a, ca, b, cb, p.ignore_white);
-        } else {
-            push_hunk(
-                LuaStack::from_raw(p.state),
-                a as c_long,
-                ca as c_long,
-                b as c_long,
-                cb as c_long,
-            );
-        }
-        0
-    }
-}
-/// # Safety
-/// Lua function atop the stack is protected with the original lua_pcall semantics.
-pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
-    mut a: i32,
-    ca: i32,
-    mut b: i32,
-    cb: i32,
-    private: *mut c_void,
-) -> i32 {
-    if ca > 0 {
-        a = a.wrapping_add(1);
-    }
-    if cb > 0 {
-        b = b.wrapping_add(1);
-    }
-    // SAFETY: `private` points to stack-owned `Hunk` with a live Lua state and `ApiError`.
-    unsafe {
-        let p = &*private.cast::<Hunk>();
-        let lua = LuaStack::from_raw(p.state);
-        let top = lua.get_top();
-        lua.push_value(top);
-        for n in [a, ca, b, cb] {
-            lua.push_integer(n as isize);
-        }
-        if lua.pcall(4, 1, 0) != 0 {
-            let err_ptr = if lua.is_string(-1) {
-                lua.bytes_at(-1).as_ptr()
-            } else {
-                ptr::null()
-            };
-            crate::api::incoming::reovim_api_indirect_reovim_xdiff_hunk_error(p.error, err_ptr);
-            return -1;
-        }
-        let result = if lua.is_number(-1) {
-            lua.to_number(-1) as i32
-        } else {
-            0
-        };
-        lua.pop(1);
-        lua.set_top(top);
-        result
-    }
-}
-fn read_diff_string(lua: LuaStack, index: i32) -> File {
+
+fn read_diff_bytes(lua: &LuaStack, index: i32) -> &[u8] {
     if lua.type_at(index) != STRING {
         lua.arg_error(index, c"expected string");
     }
@@ -293,163 +222,138 @@ fn read_diff_string(lua: LuaStack, index: i32) -> File {
     if bytes.len() > i32::MAX as usize {
         lua.arg_error(index, c"string too long");
     }
-    File {
-        data: bytes.as_ptr().cast_mut(),
-        size: bytes.len() as i32,
-    }
+    bytes
 }
-/// # Safety
-/// Options table is consumed through the existing typed key dictionary converter.
-pub unsafe extern "C-unwind" fn reovim_xdiff_options(
-    state: *mut State,
-    configuration: *mut Configuration,
-    parameters: *mut Parameters,
-    linematch: *mut i64,
-    error: *mut ApiError,
-) -> i32 {
-    unsafe {
-        let mut options: Options = core::mem::zeroed();
-        let mut option_error = ptr::null_mut();
-        reovim_lua_pop_keydict(
-            state,
-            ptr::addr_of_mut!(options).cast(),
-            KeyDict_xdl_diff_get_field,
-            &mut option_error,
-            ptr::null_mut(),
-            error,
-        );
-        let has = |index: u32| options.set & (1u64 << index) != 0;
-        let mut mode = 0;
-        'select: {
-            let mut indices = false;
-            if has(5) {
-                let bytes = if options.result.data.is_null() {
-                    b""
-                } else {
-                    CStr::from_ptr(options.result.data.cast()).to_bytes()
-                };
-                match DiffResultType::parse(bytes) {
-                    Some(DiffResultType::Unified) => {}
-                    Some(DiffResultType::Indices) => indices = true,
-                    None => {
-                        crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
-                            error,
-                            1,
-                            c"not a valid result_type".as_ptr().cast(),
-                        );
-                        break 'select;
-                    }
-                }
-            }
-            if has(3) {
-                let bytes = if options.algorithm.data.is_null() {
-                    b""
-                } else {
-                    CStr::from_ptr(options.algorithm.data.cast()).to_bytes()
-                };
-                let Some(algorithm) = DiffAlgorithm::parse(bytes) else {
-                    crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
-                        error,
-                        1,
-                        c"not a valid algorithm".as_ptr().cast(),
-                    );
-                    break 'select;
-                };
-                (*parameters).flags |= algorithm.xdiff_flag();
-            }
-            if has(1) {
-                (*configuration).context = options.context as c_long;
-            }
-            if has(6) {
-                (*configuration).interhunk = options.interhunk as c_long;
-            }
-            if has(4) {
-                *linematch = match options.linematch.kind {
-                    1 => {
-                        if options.linematch.data.boolean {
-                            i64::MAX
-                        } else {
-                            0
-                        }
-                    }
-                    2 => options.linematch.data.integer,
-                    _ => {
-                        crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
-                            error,
-                            1,
-                            c"linematch must be a boolean or integer".as_ptr().cast(),
-                        );
-                        break 'select;
-                    }
-                };
-            }
-            for (enabled, flag) in [
-                (options.white, 1 << 1),
-                (options.white_change, 1 << 2),
-                (options.white_eol, 1 << 3),
-                (options.cr_eol, 1 << 4),
-                (options.blank, 1 << 7),
-                (options.indent, 1 << 23),
-            ] {
-                if enabled {
-                    (*parameters).flags |= flag;
-                }
-            }
-            if has(2) {
-                mode = 1;
-                super::executor::retired::nlua_pushref(state, options.on_hunk);
-                if lua_type(state, -1) != 6 {
-                    crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
-                        error,
-                        1,
-                        c"on_hunk is not a function".as_ptr().cast(),
-                    );
-                }
-            } else if indices {
-                mode = 2;
-            }
-        }
-        crate::api::incoming::reovim_api_direct_api_free_string(options.result);
-        crate::api::incoming::reovim_api_direct_api_free_string(options.algorithm);
-        api_free_luaref(options.on_hunk);
-        mode
-    }
+
+fn conv_err_string(err: ConvError) -> String {
+    err.as_validation_cstr()
+        .map(|(_, msg)| msg.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "invalid option".to_owned())
 }
-/// Fast path for empty `{}` or `{ result_type = "indices" | "unified" }` without
-/// `nlua_pop_keydict` or heap string allocation/free.
-fn try_fast_diff_mode(lua: LuaStack) -> Option<i32> {
-    let mut fast_mode = 0i32;
-    let mut saw_any = false;
-    let mut fast_ok = true;
+
+/// Pure Safe Rust parser for the `vim.diff(a, b, opts)` options table at `opts_idx`.
+fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions, String> {
+    let mut opts = ParsedDiffOptions::default();
+    let mut indices = false;
+    let mut has_on_hunk = false;
+
     lua.push_nil();
-    while lua.next(3) {
-        if saw_any {
-            fast_ok = false;
-            break;
-        }
-        saw_any = true;
-        if lua.type_at(-2) == STRING && lua.type_at(-1) == STRING {
-            if lua.bytes_at(-2) == b"result_type" {
-                match DiffResultType::parse(lua.bytes_at(-1)) {
-                    Some(DiffResultType::Indices) => fast_mode = 2,
-                    Some(DiffResultType::Unified) => fast_mode = 0,
-                    None => {
-                        fast_ok = false;
-                        break;
+    let res: Result<(), String> = (|| {
+        while lua.next(opts_idx) {
+            if lua.type_at(-2) != STRING {
+                return Err("invalid key: ".to_owned());
+            }
+            let key = lua.bytes_at(-2);
+            match key {
+                b"result_type" => {
+                    if lua.type_at(-1) != STRING {
+                        return Err("Expected Lua string".to_owned());
+                    }
+                    match DiffResultType::parse(lua.bytes_at(-1)) {
+                        Some(DiffResultType::Unified) => {}
+                        Some(DiffResultType::Indices) => indices = true,
+                        None => return Err("not a valid result_type".to_owned()),
                     }
                 }
-            } else {
-                fast_ok = false;
-                break;
+                b"algorithm" => {
+                    if lua.type_at(-1) != STRING {
+                        return Err("Expected Lua string".to_owned());
+                    }
+                    let Some(alg) = DiffAlgorithm::parse(lua.bytes_at(-1)) else {
+                        return Err("not a valid algorithm".to_owned());
+                    };
+                    opts.flags |= alg.xdiff_flag();
+                }
+                b"ctxlen" => {
+                    opts.ctxlen = read_integer_at(lua, -1).map_err(conv_err_string)? as isize;
+                }
+                b"interhunkctxlen" => {
+                    opts.interhunkctxlen =
+                        read_integer_at(lua, -1).map_err(conv_err_string)? as isize;
+                }
+                b"linematch" => match lua.type_at(-1) {
+                    BOOLEAN => {
+                        opts.linematch = if lua.to_bool(-1) { i64::MAX } else { 0 };
+                    }
+                    NUMBER => {
+                        let Some(n) = lua_number_to_i64(lua.to_number(-1)) else {
+                            return Err("linematch must be a boolean or integer".to_owned());
+                        };
+                        opts.linematch = n;
+                    }
+                    _ => return Err("linematch must be a boolean or integer".to_owned()),
+                },
+                b"on_hunk" => {
+                    if lua.type_at(-1) != 6 {
+                        return Err("on_hunk is not a function".to_owned());
+                    }
+                    has_on_hunk = true;
+                }
+                other => {
+                    if let Some(flag) = parse_diff_flag_key(other) {
+                        if lua.type_at(-1) != BOOLEAN {
+                            return Err("not a boolean".to_owned());
+                        }
+                        if lua.to_bool(-1) {
+                            opts.flags |= flag;
+                        }
+                    } else {
+                        return Err(format!("invalid key: {}", String::from_utf8_lossy(other)));
+                    }
+                }
             }
-        } else {
-            fast_ok = false;
-            break;
+            lua.pop(1);
         }
-        lua.pop(1);
+        Ok(())
+    })();
+    lua.set_top(opts_idx);
+    res?;
+    opts.mode = if has_on_hunk {
+        DiffMode::OnHunk
+    } else if indices {
+        DiffMode::Indices
+    } else {
+        DiffMode::Unified
+    };
+    Ok(opts)
+}
+
+fn push_linematch_hunks(
+    lua: LuaStack,
+    a_bytes: &[u8],
+    b_bytes: &[u8],
+    span: HunkSpan,
+    ignore_white: bool,
+) {
+    let a_file = File {
+        data: a_bytes.as_ptr().cast_mut(),
+        size: a_bytes.len() as i32,
+    };
+    let b_file = File {
+        data: b_bytes.as_ptr().cast_mut(),
+        size: b_bytes.len() as i32,
+    };
+    // SAFETY: `a_file` and `b_file` borrow valid live byte slices for the synchronous linematch call.
+    let decisions = unsafe {
+        let a0 = a_file.fastforward_buf_to_lnum(span.start_a.wrapping_add(1));
+        let b0 = b_file.fastforward_buf_to_lnum(span.start_b.wrapping_add(1));
+        crate::linematch::linematch_nbuffers(&[a0, b0], &[span.count_a, span.count_b], ignore_white)
+    };
+    for hunk in group_linematch_decisions(
+        span.start_a,
+        span.count_a,
+        span.start_b,
+        span.count_b,
+        &decisions,
+    ) {
+        push_hunk(
+            lua,
+            hunk.start_a as c_long,
+            hunk.count_a as c_long,
+            hunk.start_b as c_long,
+            hunk.count_b as c_long,
+        );
     }
-    lua.set_top(3);
-    fast_ok.then_some(fast_mode)
 }
 
 /// Safe Lua entry point for `vim.diff(a, b, opts?)`, replacing `nlua_xdl_diff`.
@@ -457,106 +361,131 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
     if lua.get_top() < 2 {
         lua.raise_error("Expected at least 2 arguments");
     }
-    let mut a = read_diff_string(lua, 1);
-    let mut b = read_diff_string(lua, 2);
-    let fast_mode = if lua.get_top() == 3 {
+    let lua_a = lua;
+    let lua_b = lua;
+    let a_bytes = read_diff_bytes(&lua_a, 1);
+    let b_bytes = read_diff_bytes(&lua_b, 2);
+
+    let opts = if lua.get_top() == 3 {
         if lua.type_at(3) != TABLE {
             return lua.arg_error(3, c"expected table");
         }
-        try_fast_diff_mode(lua)
+        match parse_diff_options(lua, 3) {
+            Ok(opts) => opts,
+            Err(msg) => lua.raise_error(&msg),
+        }
     } else {
-        Some(0)
+        ParsedDiffOptions::default()
     };
 
-    let mut error = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
+    let params = ::xdiff::Params {
+        flags: opts.flags,
+        anchors: &[],
     };
-    let mut mode = fast_mode.unwrap_or(0);
+    let cfg = ::xdiff::EmitConfig {
+        ctxlen: opts.ctxlen,
+        interhunkctxlen: opts.interhunkctxlen,
+        flags: 0,
+    };
 
-    let err_pushed = {
-        let mut out: Vec<u8> = Vec::new();
-        // SAFETY: `a`, `b`, `error`, and `out` stay live for the entire synchronous `xdl_diff` call;
-        // `out` is dropped before any `lua_error` longjmp below.
-        let failed = unsafe {
-            let state = lua.as_ptr();
-            let mut configuration: Configuration = core::mem::zeroed();
-            let mut parameters: Parameters = core::mem::zeroed();
-            let mut emit: Emit = core::mem::zeroed();
-            let mut linematch = 0;
-            'diff: {
-                if fast_mode.is_none() {
-                    mode = reovim_xdiff_options(
-                        state,
-                        &mut configuration,
-                        &mut parameters,
-                        &mut linematch,
-                        &mut error,
-                    );
-                    if error.kind != -1 {
-                        break 'diff;
+    let err_msg: Option<String> = match opts.mode {
+        DiffMode::Unified => {
+            let mut out: Vec<u8> = Vec::new();
+            let diff_res = ::xdiff::diff_unified(a_bytes, b_bytes, &params, &cfg, |segs| {
+                for seg in segs {
+                    if out.try_reserve(seg.len()).is_err() {
+                        return -1;
                     }
+                    out.extend_from_slice(seg);
                 }
-                let mut hunk = Hunk {
-                    state,
-                    error: &mut error,
-                    a: &mut a,
-                    b: &mut b,
-                    linematch,
-                    ignore_white: parameters.flags & 2 != 0,
-                };
-                match mode {
-                    0 => {
-                        emit.private = ptr::addr_of_mut!(out).cast();
-                        emit.out_line = Some(write_callback);
-                    }
-                    1 => {
-                        configuration.hunk = Some(reovim_xdiff_on_hunk);
-                        emit.private = ptr::addr_of_mut!(hunk).cast();
-                    }
-                    _ => {
-                        configuration.hunk = Some(reovim_xdiff_locations);
-                        emit.private = ptr::addr_of_mut!(hunk).cast();
-                        lua.create_table(0, 0);
-                    }
+                0
+            });
+            match diff_res {
+                Ok(()) => {
+                    lua.push_bytes(&out);
+                    None
                 }
-                if xdl_diff(&mut a, &mut b, &parameters, &configuration, &mut emit) == -1
-                    && error.kind == -1
-                {
-                    crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
-                        &mut error,
-                        0,
-                        c"diff operation failed".as_ptr().cast(),
-                    );
-                }
+                Err(_) => Some("diff operation failed".to_owned()),
             }
-            if error.kind != -1 {
-                let msg = if error.message.is_null() {
-                    String::new()
+        }
+        DiffMode::OnHunk => {
+            lua.get_field(3, c"on_hunk");
+            let cb_slot = lua.get_top();
+            let mut cb_err: Option<String> = None;
+            let diff_res = ::xdiff::diff_hunks(a_bytes, b_bytes, &params, &cfg, |a, ca, b, cb| {
+                let coords =
+                    normalize_hunk_coords(a as c_long, ca as c_long, b as c_long, cb as c_long);
+                lua.push_value(cb_slot);
+                for n in coords {
+                    lua.push_integer(n as isize);
+                }
+                if lua.pcall(4, 1, 0) != 0 {
+                    let text = if lua.is_string(-1) {
+                        String::from_utf8_lossy(lua.bytes_at(-1)).into_owned()
+                    } else {
+                        String::new()
+                    };
+                    cb_err = Some(format!("on_hunk: {text}"));
+                    lua.set_top(cb_slot);
+                    return -1;
+                }
+                let result = if lua.is_number(-1) {
+                    lua.to_number(-1) as i32
                 } else {
-                    core::ffi::CStr::from_ptr(error.message.cast())
-                        .to_string_lossy()
-                        .into_owned()
+                    0
                 };
-                crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
-                Some(msg)
+                lua.set_top(cb_slot);
+                result
+            });
+            lua.pop(1);
+            if cb_err.is_some() {
+                cb_err
+            } else if diff_res.is_err() {
+                Some("diff operation failed".to_owned())
             } else {
                 None
             }
-        };
-        if failed.is_none() && mode == 0 {
-            lua.push_bytes(&out);
         }
-        failed
+        DiffMode::Indices => {
+            lua.create_table(0, 0);
+            let ignore_white = (opts.flags & (1 << 1)) != 0;
+            let diff_res = ::xdiff::diff_hunks(a_bytes, b_bytes, &params, &cfg, |a, ca, b, cb| {
+                if opts.linematch > 0
+                    && ca >= 0
+                    && cb >= 0
+                    && i64::from(ca) + i64::from(cb) <= opts.linematch
+                {
+                    push_linematch_hunks(
+                        lua,
+                        a_bytes,
+                        b_bytes,
+                        HunkSpan {
+                            start_a: a,
+                            count_a: ca,
+                            start_b: b,
+                            count_b: cb,
+                        },
+                        ignore_white,
+                    );
+                } else {
+                    push_hunk(lua, a as c_long, ca as c_long, b as c_long, cb as c_long);
+                }
+                0
+            });
+            if diff_res.is_err() {
+                Some("diff operation failed".to_owned())
+            } else {
+                None
+            }
+        }
     };
 
-    if let Some(msg) = err_pushed {
-        // `out` has already been dropped; safe to raise Lua error via longjmp.
+    if let Some(msg) = err_msg {
         lua.raise_error(&msg);
     }
-    match mode {
-        0 | 2 => 1,
-        _ => 0,
+    match opts.mode {
+        DiffMode::Unified | DiffMode::Indices => 1,
+        DiffMode::OnHunk => 0,
     }
 }
 
@@ -623,15 +552,6 @@ crate::foundations::layout!(
     }
 );
 
-#[allow(non_snake_case)]
-unsafe extern "C-unwind" fn KeyDict_xdl_diff_get_field(
-    str_: *const u8,
-    len: usize,
-) -> *mut KeyField {
-    // SAFETY: Forwarded to generated `KeyDict_xdl_diff_get_field` with ABI-identical `KeyField` layout.
-    unsafe { crate::api::dispatch_retired::KeyDict_xdl_diff_get_field(str_, len).cast() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,5 +562,85 @@ mod tests {
         assert_eq!(normalize_hunk_coords(0, 2, 0, 0), [1, 2, 0, 0]);
         assert_eq!(normalize_hunk_coords(3, 0, 5, 4), [3, 0, 6, 4]);
         assert_eq!(normalize_hunk_coords(10, 1, 20, 3), [11, 1, 21, 3]);
+    }
+
+    #[test]
+    fn parse_diff_options_helpers_map_all_modes_algorithms_and_flags() {
+        assert_eq!(
+            DiffResultType::parse(b"unified"),
+            Some(DiffResultType::Unified)
+        );
+        assert_eq!(
+            DiffResultType::parse(b"indices"),
+            Some(DiffResultType::Indices)
+        );
+        assert_eq!(DiffResultType::parse(b"bogus"), None);
+
+        assert_eq!(
+            DiffAlgorithm::parse(b"myers").map(DiffAlgorithm::xdiff_flag),
+            Some(0)
+        );
+        assert_eq!(
+            DiffAlgorithm::parse(b"minimal").map(DiffAlgorithm::xdiff_flag),
+            Some(1)
+        );
+        assert_eq!(
+            DiffAlgorithm::parse(b"patience").map(DiffAlgorithm::xdiff_flag),
+            Some(1 << 14)
+        );
+        assert_eq!(
+            DiffAlgorithm::parse(b"histogram").map(DiffAlgorithm::xdiff_flag),
+            Some(1 << 15)
+        );
+        assert_eq!(DiffAlgorithm::parse(b"unknown"), None);
+
+        assert_eq!(parse_diff_flag_key(b"ignore_whitespace"), Some(1 << 1));
+        assert_eq!(
+            parse_diff_flag_key(b"ignore_whitespace_change"),
+            Some(1 << 2)
+        );
+        assert_eq!(
+            parse_diff_flag_key(b"ignore_whitespace_change_at_eol"),
+            Some(1 << 3)
+        );
+        assert_eq!(parse_diff_flag_key(b"ignore_cr_at_eol"), Some(1 << 4));
+        assert_eq!(parse_diff_flag_key(b"ignore_blank_lines"), Some(1 << 7));
+        assert_eq!(parse_diff_flag_key(b"indent_heuristic"), Some(1 << 23));
+        assert_eq!(parse_diff_flag_key(b"bogus"), None);
+    }
+
+    #[test]
+    fn safe_xdiff_unified_and_hunks_round_trip() {
+        let params = ::xdiff::Params {
+            flags: DiffAlgorithm::Histogram.xdiff_flag(),
+            anchors: &[],
+        };
+        let cfg = ::xdiff::EmitConfig {
+            ctxlen: 0,
+            interhunkctxlen: 0,
+            flags: 0,
+        };
+        let mut unified = Vec::new();
+        ::xdiff::diff_unified(b"a\nb\n", b"a\nc\n", &params, &cfg, |segs| {
+            for seg in segs {
+                unified.extend_from_slice(seg);
+            }
+            0
+        })
+        .expect("unified diff succeeds");
+        assert!(String::from_utf8_lossy(&unified).contains("-b\n+c\n"));
+
+        let mut hunks = Vec::new();
+        ::xdiff::diff_hunks(b"a\nb\n", b"a\nc\n", &params, &cfg, |a, ca, b, cb| {
+            hunks.push(normalize_hunk_coords(
+                a as c_long,
+                ca as c_long,
+                b as c_long,
+                cb as c_long,
+            ));
+            0
+        })
+        .expect("hunk diff succeeds");
+        assert_eq!(hunks, vec![[2, 1, 2, 1]]);
     }
 }

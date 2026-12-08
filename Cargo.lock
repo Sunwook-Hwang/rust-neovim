@@ -310,6 +310,7 @@ dependencies = [
  "reovim-options",
  "reovim-state",
  "reovim-ui",
+ "xdiff",
 ]
 
 [[package]]
