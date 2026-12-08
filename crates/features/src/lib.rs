@@ -449,6 +449,7 @@ pub extern "C-unwind" fn reovim_upcall_l2_fold_method_syntax(w: *mut core::ffi::
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_update_all")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_update_all(w: *mut core::ffi::c_void) {
+    // SAFETY: Caller passes a live `win_T*` on the editor main thread.
     unsafe { crate::fold::reovim_fold_update_all(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_new_level")]
@@ -459,7 +460,7 @@ pub extern "C-unwind" fn reovim_upcall_l2_fold_new_level() {
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_deepest_window(
     w: *mut core::ffi::c_void,
 ) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
+    // SAFETY: Caller passes a live `win_T*` on the editor main thread.
     unsafe { crate::fold::reovim_fold_deepest_window(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_delete_tree")]
@@ -482,6 +483,7 @@ pub extern "C-unwind" fn reovim_upcall_l2_fold_init(w: *mut core::ffi::c_void) {
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_clear")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fold_clear(w: *mut core::ffi::c_void) {
+    // SAFETY: Caller passes a live `win_T*` on the editor main thread.
     unsafe { crate::fold::reovim_fold_clear(w) }
 }
 #[unsafe(export_name = "reovim_upcall_l2_fold_clone")]
@@ -495,6 +497,7 @@ pub extern "C-unwind" fn reovim_upcall_l2_fold_clone(
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_has_any_folding(
     win: *mut core::ffi::c_void,
 ) -> i32 {
+    // SAFETY: Caller passes a live `win_T*` on the editor main thread.
     unsafe { crate::fold::retired::entry_hasAnyFolding(win) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_has_folding")]
@@ -536,6 +539,7 @@ pub extern "C-unwind" fn reovim_upcall_feat_fold_update(
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_update_all")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_fold_update_all(win: *mut core::ffi::c_void) {
+    // SAFETY: Caller passes a live `win_T*` on the editor main thread.
     unsafe { crate::fold::retired::entry_foldUpdateAll(win) }
 }
 #[unsafe(export_name = "reovim_upcall_feat_fold_open_cursor")]
@@ -566,12 +570,14 @@ pub extern "C-unwind" fn reovim_upcall_l4e_cause_errthrow(
 #[unsafe(export_name = "reovim_upcall_l4e_enter_cleanup")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_enter_cleanup(csp: *mut core::ffi::c_void) {
     // SAFETY: Caller passes a valid `cleanup_T` pointer on the editor main thread.
-    unsafe { crate::ex_eval::cleanup::reovim_enter_cleanup(csp.cast()) }
+    let cleanup = unsafe { &mut *csp.cast::<crate::ex_eval::cleanup::Cleanup>() };
+    crate::ex_eval::cleanup::reovim_enter_cleanup(cleanup)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_leave_cleanup")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l4e_leave_cleanup(csp: *mut core::ffi::c_void) {
     // SAFETY: Caller passes a previously entered `cleanup_T` pointer on the editor main thread.
-    unsafe { crate::ex_eval::cleanup::reovim_leave_cleanup(csp.cast()) }
+    let cleanup = unsafe { &mut *csp.cast::<crate::ex_eval::cleanup::Cleanup>() };
+    crate::ex_eval::cleanup::reovim_leave_cleanup(cleanup)
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_aborting")]
 pub extern "C-unwind" fn reovim_upcall_feat_ex_aborting() -> bool {
@@ -618,30 +624,30 @@ pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_cleanup_conditionals(
     searched: i32,
     inclusive: i32,
 ) -> i32 {
-    unsafe {
-        crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack.cast(), searched, inclusive)
-    }
+    // SAFETY: Caller passes a valid `cstack_T` pointer on the editor main thread.
+    let stack = unsafe { &mut *stack.cast::<crate::ex_eval::cleanup::ConditionalStack>() };
+    crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack, searched, inclusive)
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_cstack_index")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_cstack_index(
     stack: *const core::ffi::c_void,
 ) -> i32 {
+    // SAFETY: Caller passes a valid `cstack_T` pointer on the editor main thread.
     unsafe { (*stack.cast::<crate::ex_eval::cleanup::ConditionalStack>()).index }
 }
 #[unsafe(export_name = "reovim_upcall_feat_ex_finish_cstack")]
 pub unsafe extern "C-unwind" fn reovim_upcall_feat_ex_finish_cstack(
     stack: *mut core::ffi::c_void,
 ) -> bool {
-    unsafe {
-        let stack = stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
-        let index = crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack, 0, 1);
-        if index >= 0 {
-            (*stack).pending[index as usize] = 32;
-            crate::ex_eval::pending::reovim_report_make_pending(32, core::ptr::null_mut());
-            true
-        } else {
-            false
-        }
+    // SAFETY: Caller passes a valid `cstack_T` pointer on the editor main thread.
+    let stack = unsafe { &mut *stack.cast::<crate::ex_eval::cleanup::ConditionalStack>() };
+    let index = crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack, 0, 1);
+    if index >= 0 {
+        stack.pending[index as usize] = 32;
+        crate::ex_eval::pending::reovim_report_make_pending(32, core::ptr::null_mut());
+        true
+    } else {
+        false
     }
 }
 

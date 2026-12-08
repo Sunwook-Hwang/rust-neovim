@@ -16,11 +16,12 @@ use crate::ex_eval::retired::{exc as ex_exc, life as ex_life};
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     ex_eval::{
-        Message,
+        Message, RewindTarget,
         cleanup::{ConditionalStack, reovim_cleanup_conditionals},
+        has_loop_cmd,
         lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
         pending::reovim_report_make_pending,
-        reovim_aborting, reovim_has_loop_cmd, reovim_rewind_conditionals,
+        reovim_aborting, rewind_conditionals,
     },
     garray::{GArray, clear, string_len},
 };
@@ -306,24 +307,25 @@ pub unsafe fn reovim_do_cmdline(
             }
             copy = next;
             let mut before = 0;
-            let (command_getter, command_cookie) =
-                if stack.loop_level > 0 || reovim_has_loop_cmd(next) {
-                    loop_cookie.lines = &mut lines;
-                    loop_cookie.current = current_line;
-                    loop_cookie.getter = getter;
-                    loop_cookie.cookie = cookie;
-                    loop_cookie.repeating = (current_line < lines.len) as i32;
-                    if current_line == lines.len {
-                        reovim_cmd_store_line(&mut lines, next);
-                    }
-                    before = current_line;
-                    (
-                        commandline_native::loop_getter(),
-                        (&mut loop_cookie as *mut Cookie).cast(),
-                    )
-                } else {
-                    (getter, cookie)
-                };
+            let (command_getter, command_cookie) = if stack.loop_level > 0
+                || has_loop_cmd(core::ffi::CStr::from_ptr(next.cast()).to_bytes())
+            {
+                loop_cookie.lines = &mut lines;
+                loop_cookie.current = current_line;
+                loop_cookie.getter = getter;
+                loop_cookie.cookie = cookie;
+                loop_cookie.repeating = (current_line < lines.len) as i32;
+                if current_line == lines.len {
+                    reovim_cmd_store_line(&mut lines, next);
+                }
+                before = current_line;
+                (
+                    commandline_native::loop_getter(),
+                    (&mut loop_cookie as *mut Cookie).cast(),
+                )
+            } else {
+                (getter, cookie)
+            };
             reovim_base::editor_globals::set_did_endif(false);
             let previous_count = count;
             count += 1;
@@ -396,12 +398,8 @@ pub unsafe fn reovim_do_cmdline(
                             *debug_tick = reovim_base::editor_globals::debug_tick();
                         }
                     } else if stack.index >= 0 {
-                        reovim_rewind_conditionals(
-                            (&mut stack as *mut ConditionalStack).cast(),
-                            stack.index - 1,
-                            24,
-                            &mut stack.loop_level,
-                        );
+                        let next_index = stack.index - 1;
+                        rewind_conditionals(&mut stack, next_index, RewindTarget::Loop);
                     }
                 } else if stack.loop_flags & 1 != 0 {
                     stack.loop_flags &= !1;
@@ -485,12 +483,7 @@ pub unsafe fn reovim_do_cmdline(
                 if index >= 0 {
                     index -= 1;
                 }
-                reovim_rewind_conditionals(
-                    (&mut stack as *mut ConditionalStack).cast(),
-                    index,
-                    24,
-                    &mut stack.loop_level,
-                );
+                rewind_conditionals(&mut stack, index, RewindTarget::Loop);
                 if stack.index < 0 {
                     break;
                 }

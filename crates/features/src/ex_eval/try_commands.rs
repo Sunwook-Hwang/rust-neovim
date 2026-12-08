@@ -1,13 +1,15 @@
 //! Try/catch/finally state transitions compose the existing exception kernels.
 use super::retired::{exc, life};
 use super::{
+    RewindTarget,
     cleanup::{reovim_cleanup_conditionals, reovim_do_throw},
     commands::{error, field, reovim_ex_break, reovim_ex_continue, stack},
+    get_end_emsg,
     lifecycle::{
         Exception, reovim_catch_exception, reovim_discard_current_exception, reovim_do_intthrow,
     },
     pending::{reovim_report_discard_pending, reovim_report_resume_pending},
-    reovim_discard_pending_return, reovim_get_end_emsg, reovim_rewind_conditionals, retired,
+    reovim_discard_pending_return, retired, rewind_conditionals,
 };
 use core::{ffi::c_void, ptr};
 
@@ -23,7 +25,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
             give_up = true;
         } else {
             if (*s).flags[(*s).index as usize] & 256 == 0 {
-                *field::<*const u8>(e, 3) = reovim_get_end_emsg(s.cast());
+                *field::<*const u8>(e, 3) = get_end_emsg(&*s);
                 skipped = true;
             }
             index = (*s).index;
@@ -34,7 +36,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
                 error(e, 20);
                 give_up = true;
             } else {
-                reovim_rewind_conditionals(s.cast(), index, 24, ptr::addr_of_mut!((*s).loop_level));
+                rewind_conditionals(&mut *s, index, RewindTarget::Loop);
             }
         }
         let argument = *field::<*mut u8>(e, 0);
@@ -113,12 +115,12 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
                 *exc::errors() = 0;
                 *exc::interrupted().cast_mut() = false;
                 *exc::thrown() = false;
-                reovim_catch_exception((*s).values[index as usize].cast());
+                reovim_catch_exception(&mut *(*s).values[index as usize].cast::<Exception>());
                 if (*s).values[(*s).index as usize] != *exc::current() {
                     (life::internal_error())(c"ex_catch()".as_ptr().cast());
                 }
             } else {
-                reovim_cleanup_conditionals(s, 256, 1);
+                reovim_cleanup_conditionals(&mut *s, 256, 1);
             }
         }
         if !end.is_null() {
@@ -140,19 +142,19 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
             return;
         }
         if (*s).flags[(*s).index as usize] & 256 == 0 {
-            *field::<*const u8>(e, 3) = reovim_get_end_emsg(s.cast());
+            *field::<*const u8>(e, 3) = get_end_emsg(&*s);
             pending = 1;
         }
         if (*s).flags[index as usize] & 512 != 0 {
             error(e, 18);
             return;
         }
-        reovim_rewind_conditionals(s.cast(), index, 24, ptr::addr_of_mut!((*s).loop_level));
+        rewind_conditionals(&mut *s, index, RewindTarget::Loop);
         if (*s).flags[(*s).index as usize] & 1 != 0 {
             if retired::reovim_ex_command_debug(e) {
                 reovim_do_intthrow(s.cast());
             }
-            reovim_cleanup_conditionals(s, 256, 0);
+            reovim_cleanup_conditionals(&mut *s, 256, 0);
             if pending == 1 || *exc::errors() != 0 || *exc::interrupted() || *exc::thrown() {
                 if (*s).pending[(*s).index as usize] == 24 {
                     reovim_report_discard_pending(24, (*s).values[(*s).index as usize]);
@@ -198,8 +200,8 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
             || *exc::thrown()
             || (*s).flags[(*s).index as usize] & 1 == 0;
         if (*s).flags[(*s).index as usize] & 256 == 0 {
-            *field::<*const u8>(e, 3) = reovim_get_end_emsg(s.cast());
-            reovim_rewind_conditionals(s.cast(), index, 24, ptr::addr_of_mut!((*s).loop_level));
+            *field::<*const u8>(e, 3) = get_end_emsg(&*s);
+            rewind_conditionals(&mut *s, index, RewindTarget::Loop);
             skipped = true;
             if *exc::thrown() {
                 reovim_discard_current_exception();
@@ -234,7 +236,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
                 *exc::current() = (*s).values[index as usize];
             }
         }
-        reovim_cleanup_conditionals(s, 256 | 16384, 1);
+        reovim_cleanup_conditionals(&mut *s, 256 | 16384, 1);
         if (*s).index >= 0 && (*s).flags[(*s).index as usize] & 256 != 0 {
             (*s).index -= 1;
         }
@@ -270,7 +272,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
             }
         }
         if rethrow {
-            reovim_do_throw(s);
+            reovim_do_throw(&mut *s);
         }
     }
 }

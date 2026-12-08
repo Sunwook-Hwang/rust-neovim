@@ -58,58 +58,55 @@ impl Default for Cleanup {
         }
     }
 }
-/// # Safety
-/// Native stack, pending ownership and callbacks follow cleanup_conditionals's contract.
-pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
-    stack: *mut ConditionalStack,
+pub fn reovim_cleanup_conditionals(
+    stack: &mut ConditionalStack,
     searched: i32,
     inclusive: i32,
 ) -> i32 {
+    // SAFETY: Exception globals and pending/silent pointers obey editor-thread invariants.
     unsafe {
-        let mut index = (*stack).index;
+        let mut index = stack.index;
         let mut stop = false;
         while index >= 0 {
             let slot = index as usize;
-            if (*stack).flags[slot] & 256 != 0 {
-                if *exc::errors() != 0 || *exc::interrupted() || (*stack).flags[slot] & 512 != 0 {
-                    match (*stack).pending[slot] as i32 {
+            if stack.flags[slot] & 256 != 0 {
+                if *exc::errors() != 0 || *exc::interrupted() || stack.flags[slot] & 512 != 0 {
+                    match stack.pending[slot] as i32 {
                         0 => {}
                         16 | 8 | 32 => {
                             reovim_report_discard_pending(
-                                (*stack).pending[slot] as i32,
+                                stack.pending[slot] as i32,
                                 ptr::null_mut(),
                             );
-                            (*stack).pending[slot] = 0;
+                            stack.pending[slot] = 0;
                         }
                         24 => {
-                            reovim_report_discard_pending(24, (*stack).values[slot]);
-                            reovim_discard_pending_return((*stack).values[slot].cast());
-                            (*stack).pending[slot] = 0;
+                            reovim_report_discard_pending(24, stack.values[slot]);
+                            reovim_discard_pending_return(stack.values[slot].cast());
+                            stack.pending[slot] = 0;
                         }
                         _ => {
-                            if (*stack).flags[slot] & 512 != 0 {
-                                if (*stack).pending[slot] & 4 != 0
-                                    && !(*stack).values[slot].is_null()
-                                {
-                                    reovim_discard_exception((*stack).values[slot].cast(), false);
+                            if stack.flags[slot] & 512 != 0 {
+                                if stack.pending[slot] & 4 != 0 && !stack.values[slot].is_null() {
+                                    reovim_discard_exception(stack.values[slot].cast(), false);
                                 } else {
                                     reovim_report_discard_pending(
-                                        (*stack).pending[slot] as i32,
+                                        stack.pending[slot] as i32,
                                         ptr::null_mut(),
                                     );
                                 }
-                                (*stack).pending[slot] = 0;
+                                stack.pending[slot] = 0;
                             }
                         }
                     }
                 }
-                if (*stack).flags[slot] & 512 == 0 {
-                    let catch_flags = (*stack).flags[slot];
+                if stack.flags[slot] & 512 == 0 {
+                    let catch_flags = stack.flags[slot];
                     if catch_flags & (2 | 4096 | 8192) == (2 | 4096) {
-                        reovim_finish_exception((*stack).values[slot].cast());
-                        (*stack).flags[slot] |= 8192;
+                        reovim_finish_exception(stack.values[slot].cast());
+                        stack.flags[slot] |= 8192;
                     }
-                    if (*stack).flags[slot] & 1 != 0 {
+                    if stack.flags[slot] & 1 != 0 {
                         if searched == 0 && inclusive == 0 {
                             break;
                         }
@@ -117,22 +114,22 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
                     }
                 }
             }
-            if (*stack).flags[slot] & searched != 0 {
+            if stack.flags[slot] & searched != 0 {
                 if inclusive == 0 {
                     break;
                 }
                 stop = true;
             }
-            (*stack).flags[slot] &= !2;
+            stack.flags[slot] &= !2;
             if stop && searched != (256 | 16384) {
                 break;
             }
-            if (*stack).flags[slot] & 256 != 0 && (*stack).flags[slot] & 16384 != 0 {
-                let element = (*stack).silent_states;
-                (*stack).silent_states = (*element).next;
+            if stack.flags[slot] & 256 != 0 && stack.flags[slot] & 16384 != 0 {
+                let element = stack.silent_states;
+                stack.silent_states = (*element).next;
                 *exc::silent().cast_mut() = (*element).saved;
                 reovim_base::allocation::ops::free(element.cast());
-                (*stack).flags[slot] &= !16384;
+                stack.flags[slot] &= !16384;
             }
             if stop {
                 break;
@@ -142,26 +139,22 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
         index
     }
 }
-/// # Safety
-/// Native globals and cleanup storage obey enter_cleanup; exception ownership transfers to cleanup.
-/// # Safety
-/// `cleanup` points to valid `cleanup_T` storage on the editor main thread.
-pub unsafe extern "C-unwind" fn reovim_enter_cleanup(cleanup: *mut Cleanup) {
-    // SAFETY: Caller passes valid `cleanup` storage on the editor main thread.
+pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
+    // SAFETY: Exception globals are valid on the editor main thread.
     unsafe {
         if *exc::errors() != 0
             || *exc::interrupted()
             || *exc::thrown()
             || reovim_base::editor_globals::need_rethrow()
         {
-            (*cleanup).pending = i32::from(*exc::errors() != 0)
+            cleanup.pending = i32::from(*exc::errors() != 0)
                 | (i32::from(*exc::interrupted()) << 1)
                 | (i32::from(*exc::thrown() | reovim_base::editor_globals::need_rethrow()) << 2);
             if *exc::thrown() || reovim_base::editor_globals::need_rethrow() {
-                (*cleanup).exception = (*exc::current()).cast();
+                cleanup.exception = (*exc::current()).cast();
                 *exc::current() = ptr::null_mut();
             } else {
-                (*cleanup).exception = ptr::null_mut();
+                cleanup.exception = ptr::null_mut();
                 if *exc::errors() != 0 {
                     *exc::force_abort() |= exc::get_cause_abort();
                     exc::set_cause_abort(false);
@@ -172,27 +165,23 @@ pub unsafe extern "C-unwind" fn reovim_enter_cleanup(cleanup: *mut Cleanup) {
             *exc::interrupted().cast_mut() = false;
             *exc::errors() = 0;
             // Native intentionally reports the local CSTP_NONE, not cleanup.pending.
-            reovim_report_make_pending(0, (*cleanup).exception.cast());
+            reovim_report_make_pending(0, cleanup.exception.cast());
         } else {
-            (*cleanup).pending = 0;
-            (*cleanup).exception = ptr::null_mut();
+            cleanup.pending = 0;
+            cleanup.exception = ptr::null_mut();
         }
     }
 }
-/// # Safety
-/// Cleanup storage came from enter_cleanup and Native services preserve original lifetimes.
-/// # Safety
-/// `cleanup` points to previously initialized `cleanup_T` storage on the editor main thread.
-pub unsafe extern "C-unwind" fn reovim_leave_cleanup(cleanup: *mut Cleanup) {
-    // SAFETY: Caller passes previously initialized `cleanup` storage on the editor main thread.
+pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
+    // SAFETY: Exception globals are valid on the editor main thread.
     unsafe {
-        let pending = (*cleanup).pending;
+        let pending = cleanup.pending;
         if pending == 0 {
             return;
         }
         if reovim_aborting() || reovim_base::editor_globals::need_rethrow() {
             if pending & 4 != 0 {
-                reovim_discard_exception((*cleanup).exception, false);
+                reovim_discard_exception(cleanup.exception, false);
             } else {
                 reovim_report_discard_pending(pending, ptr::null_mut());
             }
@@ -201,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_leave_cleanup(cleanup: *mut Cleanup) {
             }
         } else {
             if pending & 4 != 0 {
-                *exc::current() = (*cleanup).exception.cast();
+                *exc::current() = cleanup.exception.cast();
             } else if pending & 1 != 0 {
                 exc::set_cause_abort(*exc::force_abort());
                 *exc::force_abort() = false;
@@ -226,9 +215,8 @@ pub unsafe extern "C-unwind" fn reovim_leave_cleanup(cleanup: *mut Cleanup) {
         }
     }
 }
-/// # Safety
-/// Native conditional stack and exception state obey the original do_throw contract.
-pub unsafe extern "C-unwind" fn reovim_do_throw(stack: *mut ConditionalStack) {
+pub fn reovim_do_throw(stack: &mut ConditionalStack) {
+    // SAFETY: Exception globals are valid on the editor main thread.
     unsafe {
         let mut inactivate = false;
         if clean::policy_checks() & 1 != 0 && *exc::errors() != 0 && !(pend::errors_throw())() {
@@ -242,15 +230,15 @@ pub unsafe extern "C-unwind" fn reovim_do_throw(stack: *mut ConditionalStack) {
         let index = reovim_cleanup_conditionals(stack, 0, i32::from(inactivate));
         if index >= 0 {
             let slot = index as usize;
-            if (*stack).flags[slot] & 4096 == 0 {
-                if (*stack).flags[slot] & 2 != 0 {
-                    (*stack).flags[slot] |= 2048;
+            if stack.flags[slot] & 4096 == 0 {
+                if stack.flags[slot] & 2 != 0 {
+                    stack.flags[slot] |= 2048;
                 } else {
-                    (*stack).flags[slot] &= !2048;
+                    stack.flags[slot] &= !2048;
                 }
             }
-            (*stack).flags[slot] &= !2;
-            (*stack).values[slot] = *exc::current();
+            stack.flags[slot] &= !2;
+            stack.values[slot] = *exc::current();
         }
         *exc::thrown() = true;
     }

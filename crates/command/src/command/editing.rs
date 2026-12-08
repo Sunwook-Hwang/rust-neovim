@@ -443,13 +443,13 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                         ) <= 1;
                     if !hide || super::ex_cmds_retired::buf_hide(*super::ranges::buffer()) {
                         let mut cleanup = crate::ex_eval::cleanup::Cleanup::default();
-                        super::ex_docmd_retired::enter_cleanup(&raw mut cleanup);
+                        super::ex_docmd_retired::enter_cleanup(&mut cleanup);
                         win_close(
                             *super::ranges::window(),
                             !hide && !super::ex_cmds_retired::buf_hide(*super::ranges::buffer()),
                             false,
                         );
-                        super::ex_docmd_retired::leave_cleanup(&raw mut cleanup);
+                        super::ex_docmd_retired::leave_cleanup(&mut cleanup);
                     }
                 }
             } else if reovim_base::editor_globals::readonlymode()

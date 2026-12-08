@@ -62,7 +62,8 @@ pub(super) extern "C-unwind" fn stacktrace_create() -> *mut c_void {
     unsafe { crate::runtime::retired::c_stacktrace_create().cast() }
 }
 #[inline]
-pub(super) unsafe extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
+pub(super) extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
+    // SAFETY: `l` is a valid `list_T*` (or null) on the editor main thread.
     unsafe { crate::value::typval_retired::entry_tv_list_unref(l.cast()) }
 }
 use crate::options::option_retired::p_vfile;
@@ -91,9 +92,6 @@ const _: () = assert!(size_of::<RegMatch>() == REGMATCH_SIZE);
 
 /// File-scope `static bool cause_abort = false;` from `ex_eval.c`.
 static CAUSE_ABORT: AtomicBool = AtomicBool::new(false);
-
-/// `offsetof(cstack_T, cs_idx / cs_flags / cs_forinfo)`.
-static reovim_exception_stack_offsets: [usize; 3] = [1256, 0, 656];
 
 /// `offsetof(exarg_T, arg / cmdidx / skip / errmsg / cstack)`.
 pub(super) static reovim_ex_command_offsets: [usize; 5] = [0, 64, 72, 160, 184];
@@ -153,17 +151,15 @@ extern "C" fn reovim_exception_source_line() -> i32 {
 
 use stacktrace_create as reovim_exception_trace;
 
-unsafe extern "C" fn reovim_exception_list_ref(list: *mut c_void) {
+extern "C" fn reovim_exception_list_ref(list: *mut c_void) {
+    // SAFETY: `list` is a valid `list_T*` (or null) on the editor main thread.
     unsafe { crate::value::headers::reovim_header_list_ref(list.cast()) }
 }
 
 use tv_list_unref as reovim_exception_list_unref;
 
-unsafe extern "C-unwind" fn reovim_exception_set_string(
-    kind: i32,
-    value: *const u8,
-    length: isize,
-) {
+extern "C-unwind" fn reovim_exception_set_string(kind: i32, value: *const u8, length: isize) {
+    // SAFETY: `value` is a valid string pointer (or null when `length == -1`) on the editor main thread.
     unsafe {
         set_vim_var_string(
             if kind == 0 {
@@ -177,19 +173,21 @@ unsafe extern "C-unwind" fn reovim_exception_set_string(
     }
 }
 
-unsafe extern "C-unwind" fn reovim_exception_set_list(list: *mut c_void) {
+extern "C-unwind" fn reovim_exception_set_list(list: *mut c_void) {
+    // SAFETY: `list` is a valid `list_T*` (or null) on the editor main thread.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(VV_STACKTRACE, list.cast())
     }
 }
 
-unsafe extern "C" fn reovim_exception_format_point(
+extern "C" fn reovim_exception_format_point(
     dest: *mut u8,
     size: usize,
     format: *const u8,
     name: *const u8,
     line: i64,
 ) -> usize {
+    // SAFETY: `dest` has `size` writable bytes and `format`/`name` are NUL-terminated C strings.
     unsafe {
         if line != 0 {
             crate::message::format_to_buf_safelen(
@@ -236,7 +234,8 @@ extern "C" fn reovim_exception_text(kind: i32) -> *const u8 {
     .cast()
 }
 
-unsafe extern "C-unwind" fn reovim_exception_emit(format: *const u8, value: *const u8) {
+extern "C-unwind" fn reovim_exception_emit(format: *const u8, value: *const u8) {
+    // SAFETY: `format` and `value` are NUL-terminated C strings on the editor main thread.
     unsafe {
         let _ = crate::message::smsg_fmt(0, format, &[crate::message::FormatArg::Str(value)]);
     }
@@ -250,14 +249,17 @@ use crate::message::reovim_verbose_leave as reovim_exception_verbose_leave;
 
 use crate::message::reovim_internal_error as reovim_exception_internal_error;
 
-unsafe extern "C-unwind" fn reovim_exception_error(message: *const u8) {
+extern "C-unwind" fn reovim_exception_error(message: *const u8) {
+    // SAFETY: `message` is a NUL-terminated error string on the editor main thread.
     unsafe {
         let _ = emsg(message);
     }
 }
 
-unsafe extern "C-unwind" fn reovim_exception_do_throw(stack: *mut c_void) {
-    unsafe { c_do_throw(stack.cast()) }
+extern "C-unwind" fn reovim_exception_do_throw(stack: *mut c_void) {
+    // SAFETY: `stack` is a valid `cstack_T*` on the editor main thread.
+    let stack = unsafe { &mut *stack.cast::<super::cleanup::ConditionalStack>() };
+    c_do_throw(stack)
 }
 
 extern "C" fn reovim_exception_interrupt_throws() -> bool {
@@ -272,12 +274,13 @@ extern "C" fn reovim_pending_errors_throw() -> bool {
     true
 }
 
-unsafe extern "C" fn reovim_pending_format(
+extern "C" fn reovim_pending_format(
     dest: *mut u8,
     size: usize,
     format: *const u8,
     value: *const u8,
 ) {
+    // SAFETY: `dest` has `size` writable bytes and `format`/`value` are NUL-terminated C strings.
     unsafe {
         let _ = crate::message::format_to_buf(
             dest,
@@ -457,10 +460,6 @@ pub mod exc {
         reovim_exception_handle_throw
     }
     #[inline(always)]
-    pub(crate) fn stack_offsets() -> *const usize {
-        (&raw const reovim_exception_stack_offsets).cast()
-    }
-    #[inline(always)]
     pub(crate) fn free_for() -> unsafe extern "C-unwind" fn(*mut c_void) {
         reovim_exception_free_for
     }
@@ -523,44 +522,44 @@ pub mod life {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn source_name() -> unsafe extern "C-unwind" fn() -> *mut u8 {
+    pub(crate) fn source_name() -> extern "C-unwind" fn() -> *mut u8 {
         reovim_exception_source
     }
     #[inline(always)]
-    pub(crate) fn source_line() -> unsafe extern "C" fn() -> i32 {
+    pub(crate) fn source_line() -> extern "C" fn() -> i32 {
         reovim_exception_source_line
     }
     #[inline(always)]
-    pub(crate) fn stacktrace() -> unsafe extern "C-unwind" fn() -> *mut c_void {
+    pub(crate) fn stacktrace() -> extern "C-unwind" fn() -> *mut c_void {
         reovim_exception_trace
     }
     #[inline(always)]
-    pub(crate) fn list_ref() -> unsafe extern "C" fn(*mut c_void) {
+    pub(crate) fn list_ref() -> extern "C" fn(*mut c_void) {
         reovim_exception_list_ref
     }
     #[inline(always)]
-    pub(crate) fn list_unref() -> unsafe extern "C-unwind" fn(*mut c_void) {
+    pub(crate) fn list_unref() -> extern "C-unwind" fn(*mut c_void) {
         reovim_exception_list_unref
     }
     #[inline(always)]
-    pub(crate) fn set_string() -> unsafe extern "C-unwind" fn(i32, *const u8, isize) {
+    pub(crate) fn set_string() -> extern "C-unwind" fn(i32, *const u8, isize) {
         reovim_exception_set_string
     }
     #[inline(always)]
-    pub(crate) fn set_list() -> unsafe extern "C-unwind" fn(*mut c_void) {
+    pub(crate) fn set_list() -> extern "C-unwind" fn(*mut c_void) {
         reovim_exception_set_list
     }
     #[inline(always)]
-    pub(crate) fn format_point()
-    -> unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8, i64) -> usize {
+    pub(crate) fn format_point() -> extern "C" fn(*mut u8, usize, *const u8, *const u8, i64) -> usize
+    {
         reovim_exception_format_point
     }
     #[inline(always)]
-    pub(crate) fn text() -> unsafe extern "C" fn(i32) -> *const u8 {
+    pub(crate) fn text() -> extern "C" fn(i32) -> *const u8 {
         reovim_exception_text
     }
     #[inline(always)]
-    pub(crate) fn emit() -> unsafe extern "C-unwind" fn(*const u8, *const u8) {
+    pub(crate) fn emit() -> extern "C-unwind" fn(*const u8, *const u8) {
         reovim_exception_emit
     }
     #[inline(always)]
@@ -580,11 +579,11 @@ pub mod life {
         reovim_exception_internal_error
     }
     #[inline(always)]
-    pub fn error() -> unsafe extern "C-unwind" fn(*const u8) {
+    pub fn error() -> extern "C-unwind" fn(*const u8) {
         reovim_exception_error
     }
     #[inline(always)]
-    pub fn do_throw() -> unsafe extern "C-unwind" fn(*mut c_void) {
+    pub fn do_throw() -> extern "C-unwind" fn(*mut c_void) {
         reovim_exception_do_throw
     }
     #[inline(always)]
@@ -608,7 +607,7 @@ pub mod pend {
         reovim_pending_return_command
     }
     #[inline(always)]
-    pub(crate) fn format() -> unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8) {
+    pub(crate) fn format() -> extern "C" fn(*mut u8, usize, *const u8, *const u8) {
         reovim_pending_format
     }
 }

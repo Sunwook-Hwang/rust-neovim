@@ -1,10 +1,11 @@
 //! Ex conditional commands compose existing evaluation/iteration and cleanup kernels.
 use super::retired::{exc, life};
 use super::{
+    RewindTarget,
     cleanup::{ConditionalStack, SilentState, reovim_cleanup_conditionals, reovim_do_throw},
     lifecycle::{reovim_do_intthrow, reovim_throw_exception},
     pending::reovim_report_make_pending,
-    reovim_rewind_conditionals, retired,
+    retired, rewind_conditionals,
 };
 use crate::{
     allocation::reovim_xmalloc,
@@ -246,10 +247,10 @@ command!(reovim_ex_continue, e, {
     if (*s).loop_level <= 0 || (*s).index < 0 {
         error(e, 7);
     } else {
-        let index = reovim_cleanup_conditionals(s, 8 | 16, 0);
+        let index = reovim_cleanup_conditionals(&mut *s, 8 | 16, 0);
         assert!(index >= 0);
         if (*s).flags[index as usize] & (8 | 16) != 0 {
-            reovim_rewind_conditionals(s.cast(), index, 256, ptr::addr_of_mut!((*s).try_level));
+            rewind_conditionals(&mut *s, index, RewindTarget::Try);
             (*s).loop_flags |= 4;
         } else {
             (*s).pending[index as usize] = 16;
@@ -262,7 +263,7 @@ command!(reovim_ex_break, e, {
     if (*s).loop_level <= 0 || (*s).index < 0 {
         error(e, 8);
     } else {
-        let index = reovim_cleanup_conditionals(s, 8 | 16, 1);
+        let index = reovim_cleanup_conditionals(&mut *s, 8 | 16, 1);
         if index >= 0 && (*s).flags[index as usize] & (8 | 16) == 0 {
             (*s).pending[index as usize] = 8;
             reovim_report_make_pending(8, ptr::null_mut());
@@ -305,8 +306,8 @@ command!(reovim_ex_endwhile, e, {
                 }
                 index -= 1;
             }
-            reovim_cleanup_conditionals(s, 8 | 16, 0);
-            reovim_rewind_conditionals(s.cast(), index, 256, ptr::addr_of_mut!((*s).try_level));
+            reovim_cleanup_conditionals(&mut *s, 8 | 16, 0);
+            rewind_conditionals(&mut *s, index, RewindTarget::Try);
         } else if (*s).flags[(*s).index as usize] & 1 != 0
             && (*s).flags[(*s).index as usize] & 2 == 0
             && retired::reovim_ex_command_debug(e)
@@ -333,7 +334,7 @@ command!(reovim_ex_throw, e, {
         if reovim_throw_exception(value.cast(), 0, ptr::null()) == 0 {
             reovim_base::allocation::ops::free(value.cast());
         } else {
-            reovim_do_throw(stack(e));
+            reovim_do_throw(&mut *stack(e));
         }
     }
 });

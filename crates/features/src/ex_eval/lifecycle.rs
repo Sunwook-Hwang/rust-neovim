@@ -147,13 +147,7 @@ pub unsafe extern "C-unwind" fn reovim_get_exception_string(
         result
     }
 }
-/// # Safety
-/// Exception storage and services follow the original throw_exception contract.
-pub unsafe extern "C-unwind" fn reovim_throw_exception(
-    value: *mut c_void,
-    kind: i32,
-    command: *const u8,
-) -> i32 {
+pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *const u8) -> i32 {
     // SAFETY: `value` is a valid NUL-terminated string when `kind == 0`, or a `Message*` when `kind == 1`.
     unsafe {
         if kind == 0 && is_reserved_vim_exception(CStr::from_ptr(value.cast()).to_bytes()) {
@@ -195,8 +189,9 @@ pub unsafe extern "C-unwind" fn reovim_throw_exception(
     }
 }
 /// # Safety
-/// Exception and owned fields are valid until the original discard points.
+/// `ex` is a live `except_T*` (or null) whose owned fields are valid to free on the editor main thread.
 pub unsafe extern "C-unwind" fn reovim_discard_exception(ex: *mut Exception, finished: bool) {
+    // SAFETY: Caller upholds the enclosing `unsafe fn` contract for `ex`.
     unsafe {
         if *exc::current() == ex.cast() {
             *exc::current() = ptr::null_mut();
@@ -245,21 +240,19 @@ fn throwpoint(ex: *mut Exception) {
         }
     }
 }
-/// # Safety
-/// Exception/caught stack and Native variable setters obey the original contract.
-pub unsafe extern "C-unwind" fn reovim_catch_exception(ex: *mut Exception) {
+pub(crate) fn reovim_catch_exception(ex: &mut Exception) {
+    // SAFETY: `ex` is a live `except_T` and caught-stack globals are valid on the editor main thread.
     unsafe {
-        (*ex).caught = *life::caught();
+        ex.caught = *life::caught();
         *life::caught() = ex;
-        (life::set_string())(0, (*ex).value, -1);
-        (life::set_list())((*ex).stacktrace);
+        (life::set_string())(0, ex.value, -1);
+        (life::set_list())(ex.stacktrace);
         throwpoint(ex);
         report(ex, 7, false);
     }
 }
-/// # Safety
-/// Caught stack is nonempty and exception ownership follows finish_exception.
-pub unsafe extern "C-unwind" fn reovim_finish_exception(ex: *mut Exception) {
+pub(crate) fn reovim_finish_exception(ex: *mut Exception) {
+    // SAFETY: `ex` matches the top of the caught stack on the editor main thread.
     unsafe {
         if ex != *life::caught() {
             (life::internal_error())(c"finish_exception()".as_ptr().cast());
@@ -277,9 +270,8 @@ pub unsafe extern "C-unwind" fn reovim_finish_exception(ex: *mut Exception) {
         reovim_discard_exception(ex, true);
     }
 }
-/// # Safety
-/// Native pending messages and conditional stack follow do_errthrow.
-pub unsafe extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const u8) {
+pub extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const u8) {
+    // SAFETY: `stack` is a valid `cstack_T*` (or null) and `command` is null or NUL-terminated.
     unsafe {
         if exc::get_cause_abort() {
             exc::set_cause_abort(false);
@@ -298,9 +290,8 @@ pub unsafe extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: 
         **exc::messages() = ptr::null_mut();
     }
 }
-/// # Safety
-/// Native interrupt/exception/conditional state follows do_intthrow.
-pub unsafe extern "C-unwind" fn reovim_do_intthrow(stack: *mut c_void) -> bool {
+pub extern "C-unwind" fn reovim_do_intthrow(stack: *mut c_void) -> bool {
+    // SAFETY: `stack` is a valid `cstack_T*` on the editor main thread.
     unsafe {
         if !*exc::interrupted() || (*exc::try_level() == 0 && !*exc::thrown()) {
             return false;

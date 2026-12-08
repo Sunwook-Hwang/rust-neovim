@@ -93,13 +93,8 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
         true
     }
 }
-/// # Safety
-/// Pending throw values are nonnull exceptions; return values and diagnostics follow Native contracts.
-pub unsafe extern "C-unwind" fn reovim_report_pending(
-    action: i32,
-    pending: i32,
-    value: *mut c_void,
-) {
+fn report_pending(action: i32, pending: i32, value: *mut c_void) {
+    // SAFETY: `value` is valid for `pending` flags on the editor main thread.
     unsafe {
         assert!(!value.is_null() || pending & 4 == 0);
         let mut message = (life::text())(match action {
@@ -161,7 +156,7 @@ fn report_action(action: i32, pending: i32, value: *mut c_void) {
             if reovim_base::editor_globals::debug_break_level() <= 0 {
                 (life::verbose_enter())();
             }
-            reovim_report_pending(action, pending, value);
+            report_pending(action, pending, value);
             if reovim_base::editor_globals::debug_break_level() <= 0 {
                 (life::verbose_leave())();
             }
