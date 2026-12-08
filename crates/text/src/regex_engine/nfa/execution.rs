@@ -106,7 +106,7 @@ unsafe fn interrupted() -> bool {
         if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             return true;
         }
-        if !(*time_limit()).is_null() && time_count_tick() {
+        if !time_limit_get().is_null() && time_count_tick() {
             return nfa_did_time_out() != 0;
         }
         false
@@ -345,7 +345,7 @@ pub(super) unsafe fn nfa_regmatch(
                             break;
                         }
                         NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG | NFA_END_PATTERN => {
-                            let end = *end_position();
+                            let end = end_position_get();
                             if !end.is_null()
                                 && if (*rex()).single.is_null() {
                                     (*rex()).line_number != (*end).location.pos.line
@@ -863,7 +863,7 @@ pub(super) unsafe fn nfa_regmatch(
                 }
                 if !finished {
                     let col = (*rex()).input.offset_from((*rex()).line) as i32;
-                    let end = *end_position();
+                    let end = end_position_get();
                     let before_end = !end.is_null()
                         && if (*rex()).single.is_null() {
                             (*rex()).line_number < (*end).location.pos.line
@@ -925,9 +925,9 @@ pub(super) unsafe fn nfa_regmatch(
                 if clen != 0 {
                     (*rex()).input = (*rex()).input.offset(clen as isize);
                 } else if next_line
-                    || (!(*end_position()).is_null()
+                    || (!end_position_get().is_null()
                         && (*rex()).single.is_null()
-                        && (*rex()).line_number < (**end_position()).location.pos.line)
+                        && (*rex()).line_number < (*end_position_get()).location.pos.line)
                 {
                     reg_nextline();
                 } else {

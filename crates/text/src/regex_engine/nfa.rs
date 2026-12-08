@@ -169,9 +169,9 @@ unsafe fn register_state_thread(
         if matches!(c, NFA_BOL | NFA_BOF)
             && (*rex()).input > (*rex()).line
             && *(*rex()).input != 0
-            && ((*end_position()).is_null()
+            && (end_position_get().is_null()
                 || !(*rex()).single.is_null()
-                || (*rex()).line_number == (**end_position()).location.pos.line)
+                || (*rex()).line_number == (*end_position_get()).location.pos.line)
         {
             return (subs, false);
         }
@@ -277,9 +277,9 @@ unsafe fn addstate(
             if matches!(c, NFA_BOL | NFA_BOF)
                 && (*rex()).input > (*rex()).line
                 && *(*rex()).input != 0
-                && ((*end_position()).is_null()
+                && (end_position_get().is_null()
                     || !(*rex()).single.is_null()
-                    || (*rex()).line_number == (**end_position()).location.pos.line)
+                    || (*rex()).line_number == (*end_position_get()).location.pos.line)
             {
                 return subs;
             }
@@ -608,8 +608,8 @@ pub(super) unsafe fn nfa_regtry(
 ) -> i32 {
     unsafe {
         (*rex()).input = (*rex()).line.offset(col as isize);
-        *time_limit() = time;
-        *super::timed_out() = timed_out;
+        time_limit_set(time);
+        super::timed_out_set(timed_out);
         time_count_reset();
         let mut subs: Subs = core::mem::zeroed();
         let mut m: Subs = core::mem::zeroed();
@@ -711,7 +711,7 @@ unsafe fn recursive_regmatch(
         let line = (*rex()).line_number;
         let matched = matched_get();
         let listid = (*rex()).listid;
-        let saved_end = *end_position();
+        let saved_end = end_position_get();
         if !pim.is_null() {
             (*rex()).input = if (*rex()).single.is_null() {
                 (*rex()).line.offset((*pim).end.pos.col as isize)
@@ -814,7 +814,7 @@ unsafe fn recursive_regmatch(
             nfa_ll_index_inc();
             (*rex()).listid = (*rex()).listid.max((*rex()).alt_listid);
         }
-        *end_position() = endp;
+        end_position_set(endp);
         let result = execution::nfa_regmatch(prog, (*state).out, submatch, m);
         if restore {
             nfa_restore_listids(prog, *ids);
@@ -831,7 +831,7 @@ unsafe fn recursive_regmatch(
             super::matched_set(matched);
             (*rex()).listid = listid;
         }
-        *end_position() = saved_end;
+        end_position_set(saved_end);
         result
     }
 }
@@ -1434,7 +1434,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             post2nfa(&postfix, 1);
             let size = offset_of!(NfaProg, state) + size_of::<State>() * nstate_get() as usize;
             prog = alloc(size).cast();
-            *state_ptr() = prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast();
+            state_ptr_set(prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast());
             (*prog).in_use = false;
             (*prog).start = post2nfa(&postfix, 0);
             if (*prog).start.is_null() {
@@ -1468,7 +1468,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             ptr::copy_nonoverlapping(expr, (*prog).pattern, len + 1);
         }
         super::postfix_return(postfix);
-        *state_ptr() = ptr::null_mut();
+        state_ptr_set(ptr::null_mut());
         prog.cast()
     }
 }
@@ -1584,18 +1584,17 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
             return ptr::null_mut();
         }
         let stack_need = nstate_get() as usize + 1;
-        let (stack, _stack_cap) = super::take_frag_stack(stack_need);
-        let mut stackp = stack;
-        let stack_end = stack.add(stack_need);
+        let mut stack = super::frag_stack_take(stack_need);
         let result = 'build: {
             macro_rules! pop {
                 () => {{
-                    let f = st_pop(&mut stackp, stack);
-                    if stackp < stack {
-                        message(c"E874: (NFA) Could not pop the stack!".as_ptr().cast());
-                        break 'build ptr::null_mut();
+                    match stack.pop() {
+                        Some(f) => f,
+                        None => {
+                            message(c"E874: (NFA) Could not pop the stack!".as_ptr().cast());
+                            break 'build ptr::null_mut();
+                        }
                     }
-                    f
                 }};
             }
             macro_rules! state {
@@ -1609,14 +1608,12 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
             }
             macro_rules! push {
                 ($start:expr,$out:expr) => {
-                    st_push(
-                        Frag {
+                    if stack.len() < stack_need {
+                        stack.push(Frag {
                             start: $start,
                             out: $out,
-                        },
-                        &mut stackp,
-                        stack_end,
-                    )
+                        });
+                    }
                 };
             }
             let mut p = postfix.as_ptr();
@@ -1748,7 +1745,7 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
                             NFA_ZOPEN..=NFA_ZOPEN9 => op + 10,
                             _ => op + 10,
                         };
-                        if stackp == stack {
+                        if stack.is_empty() {
                             let s = state!(op, ptr::null_mut(), ptr::null_mut());
                             let end = state!(close, ptr::null_mut(), ptr::null_mut());
                             patch(list1(ptr::addr_of_mut!((*s).out)), end);
@@ -1785,7 +1782,7 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
                 p = p.add(1);
             }
             let e = pop!();
-            if stackp != stack {
+            if !stack.is_empty() {
                 compile_error(c"E875: (NFA regexp) (While converting from postfix to NFA),too many states left on stack".as_ptr().cast());
                 break 'build ptr::null_mut();
             }
@@ -1797,7 +1794,7 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
                 );
                 break 'build ptr::null_mut();
             }
-            let matched = (*state_ptr()).add(istate_fetch_inc() as usize);
+            let matched = state_ptr_get().add(istate_fetch_inc() as usize);
             (*matched).c = NFA_MATCH;
             (*matched).out = ptr::null_mut();
             (*matched).out1 = ptr::null_mut();
@@ -1805,7 +1802,7 @@ unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
             patch(e.out, matched);
             e.start
         };
-        super::return_frag_stack();
+        super::frag_stack_return(stack);
         result
     }
 }

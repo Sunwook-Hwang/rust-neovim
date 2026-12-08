@@ -22,7 +22,9 @@ use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
     ptr,
-    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU16, AtomicU32, AtomicU64, Ordering},
+    sync::atomic::{
+        AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU16, AtomicU32, AtomicU64, Ordering,
+    },
 };
 use reovim_base::{
     allocation,
@@ -389,6 +391,7 @@ pub struct Frag {
     pub start: *mut State,
     pub out: *mut PtrList,
 }
+#[cfg(test)]
 impl Frag {
     const fn zeroed() -> Self {
         Self {
@@ -950,8 +953,12 @@ pub(crate) fn regcode() -> *mut *mut u8 {
     REGCODE.get()
 }
 #[inline(always)]
-pub(crate) fn state_ptr() -> *mut *mut State {
-    STATE_PTR.get()
+pub(crate) fn state_ptr_get() -> *mut State {
+    STATE_PTR.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn state_ptr_set(p: *mut State) {
+    STATE_PTR.store(p, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn rex() -> *mut Rex {
@@ -1123,12 +1130,20 @@ pub(crate) fn maxmem() -> *const i64 {
 }
 
 #[inline(always)]
-pub fn time_limit() -> *mut *mut u64 {
-    NFA_TIME_LIMIT.get()
+pub(crate) fn time_limit_get() -> *mut u64 {
+    NFA_TIME_LIMIT.load(Ordering::Relaxed)
 }
 #[inline(always)]
-pub fn timed_out() -> *mut *mut i32 {
-    NFA_TIMED_OUT.get()
+pub(crate) fn time_limit_set(p: *mut u64) {
+    NFA_TIME_LIMIT.store(p, Ordering::Relaxed);
+}
+#[inline(always)]
+pub(crate) fn timed_out_get() -> *mut i32 {
+    NFA_TIMED_OUT.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn timed_out_set(p: *mut i32) {
+    NFA_TIMED_OUT.store(p, Ordering::Relaxed);
 }
 #[inline(always)]
 pub fn meta_flags() -> *const u8 {
@@ -1145,8 +1160,12 @@ fn advance_breakcheck_atomic() -> bool {
     }
 }
 #[inline(always)]
-pub(crate) fn end_position() -> *mut *mut SaveExpr {
-    NFA_ENDP.get()
+pub(crate) fn end_position_get() -> *mut SaveExpr {
+    NFA_ENDP.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn end_position_set(p: *mut SaveExpr) {
+    NFA_ENDP.store(p, Ordering::Relaxed);
 }
 #[inline(always)]
 pub(crate) fn add_temp() -> *mut Subs {
@@ -2657,23 +2676,24 @@ pub(crate) fn postfix_return(mut buf: Vec<i32>) {
     }
 }
 
-pub(crate) fn take_frag_stack(min_len: usize) -> (*mut Frag, usize) {
+pub(crate) fn frag_stack_take(reserve: usize) -> Vec<Frag> {
     NFA_COMPILE_SCRATCH.with(|cell| {
-        let mut s = cell.borrow_mut();
-        if s.frag.len() < min_len {
-            s.frag.resize(min_len, Frag::zeroed());
+        let mut buf = core::mem::take(&mut cell.borrow_mut().frag);
+        buf.clear();
+        if buf.capacity() < reserve {
+            buf.reserve(reserve);
         }
-        (s.frag.as_mut_ptr(), s.frag.len())
+        buf
     })
 }
 
-pub(crate) fn return_frag_stack() {
-    NFA_COMPILE_SCRATCH.with(|cell| {
-        let mut s = cell.borrow_mut();
-        if s.frag.capacity() * size_of::<Frag>() > COMPILE_SCRATCH_MAX_BYTES {
-            s.frag = Vec::new();
-        }
-    });
+pub(crate) fn frag_stack_return(mut buf: Vec<Frag>) {
+    buf.clear();
+    if buf.capacity() * size_of::<Frag>() <= COMPILE_SCRATCH_MAX_BYTES {
+        NFA_COMPILE_SCRATCH.with(|cell| {
+            cell.borrow_mut().frag = buf;
+        });
+    }
 }
 
 kernel!(nfa_regcomp_start,(s:*mut u8,flags:i32)->(), {
@@ -2771,7 +2791,7 @@ kernel!(#[inline] alloc_state,(c:i32,out:*mut State,out1:*mut State)->*mut State
         return ptr::null_mut();
     }
     let idx = istate_fetch_inc();
-    let p = (*state_ptr()).offset(idx as isize);
+    let p = state_ptr_get().offset(idx as isize);
     (*p).c = c;
     (*p).out = out;
     (*p).out1 = out1;
@@ -2800,23 +2820,6 @@ kernel!(append,(first:*mut PtrList,last:*mut PtrList)->*mut PtrList, {
     }
     (*p).next = last;
     first
-});
-kernel!(#[inline] st_push,(s:Frag,p:*mut *mut Frag,end:*mut Frag)->(), {
-    if *p < end {
-        **p = s;
-        *p = (*p).add(1);
-    }
-});
-kernel!(#[inline] st_pop,(p:*mut *mut Frag,start:*mut Frag)->Frag, {
-    *p = (*p).wrapping_offset(-1);
-    if *p < start {
-        Frag {
-            start: ptr::null_mut(),
-            out: ptr::null_mut(),
-        }
-    } else {
-        **p
-    }
 });
 kernel!(copy_pim,(to:*mut Pim,from:*mut Pim)->(), {
     (*to).result = (*from).result;
@@ -3005,10 +3008,11 @@ fn nfa_re_num_cmp(value: u64, op: i32, pos: u64) -> bool {
     }
 }
 kernel!(nfa_did_time_out,()->i32, {
-    let limit = *time_limit();
+    let limit = time_limit_get();
     if !limit.is_null() && crate::upcalls::reovim_upcall_l4e_profile_passed_limit(*limit) {
-        if !(*timed_out()).is_null() {
-            **timed_out() = 1
+        let timed_out = timed_out_get();
+        if !timed_out.is_null() {
+            *timed_out = 1
         }
         1
     } else {
@@ -3481,10 +3485,11 @@ mod indent_host_tests {
         );
         assert_eq!(take_eval_sub_if(0, |_| true), None);
 
-        let (f1, fcap1) = take_frag_stack(32);
-        assert!(!f1.is_null());
-        assert!(fcap1 >= 32);
-        return_frag_stack();
+        let mut fstack = frag_stack_take(32);
+        assert!(fstack.capacity() >= 32);
+        fstack.push(Frag::zeroed());
+        assert_eq!(fstack.len(), 1);
+        frag_stack_return(fstack);
 
         let before = add_depth_get();
         assert_eq!(add_depth_inc(), before + 1);
@@ -5371,7 +5376,7 @@ static REGPARSE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static REGFLAGS: AtomicU32 = AtomicU32::new(0);
 static REGSIZE: AtomicI64 = AtomicI64::new(0);
 static REGCODE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static STATE_PTR: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
+static STATE_PTR: AtomicPtr<State> = AtomicPtr::new(ptr::null_mut());
 static REX: SyncCell<Rex> = SyncCell::new(Rex::zeroed());
 static RSM: SyncCell<SubMatch> = SyncCell::new(SubMatch::zeroed());
 static REGSTACK: SyncCell<GArray> = SyncCell::new(GArray {
@@ -5387,10 +5392,10 @@ static REG_STARTZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10
 static REG_ENDZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static REG_STARTZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
 static REG_ENDZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
-static NFA_TIME_LIMIT: SyncCell<*mut u64> = SyncCell::new(ptr::null_mut());
-static NFA_TIMED_OUT: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
+static NFA_TIME_LIMIT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
+static NFA_TIMED_OUT: AtomicPtr<i32> = AtomicPtr::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
-static NFA_ENDP: SyncCell<*mut SaveExpr> = SyncCell::new(ptr::null_mut());
+static NFA_ENDP: AtomicPtr<SaveExpr> = AtomicPtr::new(ptr::null_mut());
 static REOVIM_ADDSTATE_TEMP: SyncCell<Subs> = SyncCell::new(Subs::zeroed());
 static REOVIM_ADDSTATE_DEPTH: AtomicI32 = AtomicI32::new(0);
 static RE_EXTMATCH_IN: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
