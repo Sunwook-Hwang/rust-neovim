@@ -3698,7 +3698,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
         crate::value::window::eval_retired::reset_VIsual_and_resel();
         super::host::set_jumpmark();
         if had_tab > 0 {
-            goto_tabpage_tp(*super::host::first_tab(), true, true);
+            goto_tabpage_tp(super::host::firsttab_live(), true, true);
         }
         loop {
             let mut next_tab = super::host::curtab_live()
@@ -3770,11 +3770,15 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             if had_tab == 0 || next_tab.is_null() {
                 break;
             }
-            goto_tabpage_tp(next_tab, true, true);
+            goto_tabpage_tp(
+                reovim_base::typed_refs::LiveTabpage::from_raw(next_tab),
+                true,
+                true,
+            );
         }
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         win_enter_ext(
-            lastwin_nofloating(ptr::null_mut()),
+            LiveWindow::from_raw(lastwin_nofloating(ptr::null_mut())),
             crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD,
         );
         reovim_base::editor_globals::add_autocmd_no_leave(1);
@@ -3861,7 +3865,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
         }
         reovim_base::editor_globals::add_autocmd_no_enter(-1);
         win_enter_ext(
-            *super::host::first_win(),
+            super::host::firstwin_live(),
             crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD,
         );
         reovim_base::editor_globals::add_autocmd_no_leave(-1);

@@ -74,6 +74,14 @@ macro_rules! export {
             $kernel(unsafe { reovim_base::typed_refs::LiveWindowMut::from_raw(window) }, $($arg),*)
         }
     };
+    (live_tab $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub unsafe extern "C" fn $symbol(tab: *mut c_void, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `tab` is null or a live `tabpage_T*` on the editor main thread.
+            $kernel(unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) }, $($arg),*)
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -831,13 +839,10 @@ fn drag_window(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, status: bool) {
         return;
     }
     let offset = args.number_or_zero(1) as i32;
-    // SAFETY: `wp` is a validated live non-floating window in the current tabpage.
-    unsafe {
-        if status {
-            frame::win_drag_status_line(wp.as_ptr(), offset);
-        } else {
-            frame::win_drag_vsep_line(wp.as_ptr(), offset);
-        }
+    if status {
+        frame::win_drag_status_line(Some(wp), offset);
+    } else {
+        frame::win_drag_vsep_line(Some(wp), offset);
     }
     ret.set_number(1);
 }

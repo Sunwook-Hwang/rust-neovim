@@ -650,7 +650,7 @@ fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
         live_win.write(win::WRAP, 1);
         live_win.write(win::SCROLLOFF, 0);
         if enter {
-            enter_window(live_win.as_ptr(), false);
+            enter_window(Some(live_win.as_ref()), false);
         }
         live_win.as_ptr()
     }
