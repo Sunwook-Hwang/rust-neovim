@@ -96,12 +96,72 @@ thread_local! {
 }
 static lastc_bytelen: AtomicI32 = AtomicI32::new(1);
 
-thread_local! {
-    static saved_spats: core::cell::UnsafeCell<[Pattern; 2]> =
-        const { core::cell::UnsafeCell::new([ZERO_PATTERN, ZERO_PATTERN]) };
+/// Owned Safe Rust snapshot of a `Pattern` for save/restore stacks.
+pub(super) struct SavedPattern {
+    pub(super) pattern: Option<Box<[u8]>>,
+    pub(super) magic: bool,
+    pub(super) no_scs: bool,
+    pub(super) timestamp: u64,
+    pub(super) offset: Offset,
+    pub(super) additional: *mut c_void,
 }
-static saved_mr_pattern: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
-static saved_mr_patternlen: AtomicUsize = AtomicUsize::new(0);
+
+impl SavedPattern {
+    pub(super) const EMPTY: Self = Self {
+        pattern: None,
+        magic: false,
+        no_scs: false,
+        timestamp: 0,
+        offset: ZERO_OFFSET,
+        additional: ptr::null_mut(),
+    };
+
+    pub(super) fn from_pattern(src: &Pattern) -> Self {
+        let pattern = if src.pattern.is_null() {
+            None
+        } else {
+            // SAFETY: `src.pattern` is readable for `src.len` bytes on the main thread.
+            let bytes = unsafe { core::slice::from_raw_parts(src.pattern, src.len) };
+            Some(bytes.into())
+        };
+        Self {
+            pattern,
+            magic: src.magic,
+            no_scs: src.no_scs,
+            timestamp: src.timestamp,
+            offset: src.offset,
+            additional: src.additional,
+        }
+    }
+
+    pub(super) fn into_pattern(self) -> Pattern {
+        let (pattern, len) = match self.pattern {
+            Some(bytes) => {
+                let len = bytes.len();
+                (crate::value::duplicate_bytes(&bytes), len)
+            }
+            None => (ptr::null_mut(), 0),
+        };
+        Pattern {
+            pattern,
+            len,
+            magic: self.magic,
+            no_scs: self.no_scs,
+            timestamp: self.timestamp,
+            offset: self.offset,
+            additional: self.additional,
+        }
+    }
+}
+
+thread_local! {
+    static saved_spats: core::cell::RefCell<[SavedPattern; 2]> =
+        const { core::cell::RefCell::new([SavedPattern::EMPTY, SavedPattern::EMPTY]) };
+    static saved_mr_pattern: core::cell::RefCell<Option<Box<[u8]>>> =
+        const { core::cell::RefCell::new(None) };
+    static saved_last_search_spat: core::cell::RefCell<SavedPattern> =
+        const { core::cell::RefCell::new(SavedPattern::EMPTY) };
+}
 static saved_spats_last_idx: AtomicI32 = AtomicI32::new(0);
 static saved_spats_no_hlsearch: AtomicBool = AtomicBool::new(false);
 
@@ -109,10 +169,6 @@ static mr_pattern: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 static mr_patternlen: AtomicUsize = AtomicUsize::new(0);
 
 static SAVE_LEVEL: AtomicI32 = AtomicI32::new(0);
-thread_local! {
-    static saved_last_search_spat: core::cell::UnsafeCell<Pattern> =
-        const { core::cell::UnsafeCell::new(ZERO_PATTERN) };
-}
 static did_save_last_search_spat: AtomicI32 = AtomicI32::new(0);
 static saved_last_idx: AtomicI32 = AtomicI32::new(0);
 static saved_no_hlsearch: AtomicBool = AtomicBool::new(false);
@@ -387,12 +443,38 @@ pub(super) fn clear_pattern_slots() {
     with_spats(|slots| *slots = [ZERO_PATTERN, ZERO_PATTERN]);
 }
 #[inline(always)]
-pub fn saved_patterns() -> *mut Pattern {
-    saved_spats.with(|cell| cell.get().cast())
+pub(super) fn set_saved_pattern_slot(slot: PatternSlot, pat: SavedPattern) {
+    saved_spats.with(|cell| cell.borrow_mut()[slot as usize] = pat);
 }
 #[inline(always)]
-pub fn saved_last() -> *mut Pattern {
-    saved_last_search_spat.with(|cell| cell.get())
+pub(super) fn take_saved_pattern_slot(slot: PatternSlot) -> SavedPattern {
+    saved_spats
+        .with(|cell| core::mem::replace(&mut cell.borrow_mut()[slot as usize], SavedPattern::EMPTY))
+}
+#[inline(always)]
+pub(super) fn set_saved_last_pattern(pat: SavedPattern) {
+    saved_last_search_spat.with(|cell| *cell.borrow_mut() = pat);
+}
+#[inline(always)]
+pub(super) fn take_saved_last_pattern() -> SavedPattern {
+    saved_last_search_spat
+        .with(|cell| core::mem::replace(&mut *cell.borrow_mut(), SavedPattern::EMPTY))
+}
+pub(super) fn save_mr_pattern() {
+    let cur_pat = mr_pattern.load(core::sync::atomic::Ordering::Relaxed);
+    let saved = if cur_pat.is_null() {
+        None
+    } else {
+        let cur_len = mr_patternlen.load(core::sync::atomic::Ordering::Relaxed);
+        // SAFETY: `mr_pattern` is readable for `mr_patternlen` bytes on the main thread.
+        let bytes = unsafe { core::slice::from_raw_parts(cur_pat, cur_len) };
+        Some(bytes.into())
+    };
+    saved_mr_pattern.with(|cell| *cell.borrow_mut() = saved);
+}
+#[inline(always)]
+pub(super) fn take_saved_mr_pattern() -> Option<Box<[u8]>> {
+    saved_mr_pattern.with(|cell| cell.borrow_mut().take())
 }
 #[inline(always)]
 pub fn last_index() -> &'static AtomicI32 {
@@ -431,16 +513,8 @@ pub fn pattern() -> &'static AtomicPtr<u8> {
     &mr_pattern
 }
 #[inline(always)]
-pub fn saved_pattern() -> &'static AtomicPtr<u8> {
-    &saved_mr_pattern
-}
-#[inline(always)]
 pub fn pattern_len() -> &'static AtomicUsize {
     &mr_patternlen
-}
-#[inline(always)]
-pub fn saved_pattern_len() -> &'static AtomicUsize {
-    &saved_mr_patternlen
 }
 #[inline(always)]
 pub fn last_char() -> &'static AtomicU8 {

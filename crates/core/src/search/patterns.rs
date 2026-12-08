@@ -72,14 +72,6 @@ fn free_pattern(p: &mut Pattern) {
         crate::allocation::xfree(p.additional);
     }
 }
-fn copy_pattern(src: &Pattern, dest: &mut Pattern) {
-    *dest = *src;
-    if !src.pattern.is_null() {
-        // SAFETY: `src.pattern` is readable for `src.len` bytes.
-        let bytes = unsafe { core::slice::from_raw_parts(src.pattern, src.len) };
-        dest.pattern = crate::value::duplicate_bytes(bytes);
-    }
-}
 unsafe fn save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
     // SAFETY: `index` is 0 or 1 and `pat` is readable for `len` bytes on the main thread.
     unsafe {
@@ -107,65 +99,54 @@ unsafe fn save_re_pat(index: i32, pat: *mut u8, len: usize, magic: i32) {
 }
 export!(reovim_save_re_pat,save_re_pat,(index:i32,pat:*mut u8,len:usize,magic:i32) -> ());
 fn save_search_patterns() {
-    // SAFETY: Called on the editor main thread where search pattern slots are exclusively accessed.
-    unsafe {
-        let old = retired::save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        if old != 0 {
-            return;
-        }
-        for i in 0..2 {
-            let src = retired::pattern_slot(retired::PatternSlot::from_index(i));
-            copy_pattern(&src, &mut *retired::saved_patterns().add(i as usize));
-        }
-        let cur_pat = retired::pattern().load(core::sync::atomic::Ordering::Relaxed);
-        if cur_pat.is_null() {
-            retired::saved_pattern().store(ptr::null_mut(), core::sync::atomic::Ordering::Relaxed);
-            retired::saved_pattern_len().store(0, core::sync::atomic::Ordering::Relaxed);
-        } else {
-            let cur_len = retired::pattern_len().load(core::sync::atomic::Ordering::Relaxed);
-            retired::saved_pattern().store(
-                crate::value::duplicate_bytes(core::slice::from_raw_parts(cur_pat, cur_len)),
-                core::sync::atomic::Ordering::Relaxed,
-            );
-            retired::saved_pattern_len().store(cur_len, core::sync::atomic::Ordering::Relaxed);
-        }
-        retired::saved_index().store(
-            retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
-            core::sync::atomic::Ordering::Relaxed,
-        );
-        retired::saved_highlight().store(
-            reovim_base::editor_globals::no_hlsearch(),
-            core::sync::atomic::Ordering::Relaxed,
-        );
+    let old = retired::save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if old != 0 {
+        return;
     }
+    for i in 0..2 {
+        let slot = retired::PatternSlot::from_index(i);
+        let src = retired::pattern_slot(slot);
+        retired::set_saved_pattern_slot(slot, retired::SavedPattern::from_pattern(&src));
+    }
+    retired::save_mr_pattern();
+    retired::saved_index().store(
+        retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    retired::saved_highlight().store(
+        reovim_base::editor_globals::no_hlsearch(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
 }
 export_safe_abi!(reovim_save_search_patterns,save_search_patterns,() -> ());
 fn restore_search_patterns() {
-    // SAFETY: Called on the editor main thread matching a prior `save_search_patterns` call.
+    let remaining = retired::save_level().fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1;
+    if remaining != 0 {
+        return;
+    }
+    for i in 0..2 {
+        let slot = retired::PatternSlot::from_index(i);
+        let mut dst = retired::pattern_slot(slot);
+        free_pattern(&mut dst);
+        retired::write_pattern_slot(slot, retired::take_saved_pattern_slot(slot).into_pattern());
+    }
+    state::reovim_search_set_forward();
+    let (saved_pat, saved_len) = match retired::take_saved_mr_pattern() {
+        Some(bytes) => {
+            let len = bytes.len();
+            (crate::value::duplicate_bytes(&bytes), len)
+        }
+        None => (ptr::null_mut(), 0),
+    };
+    let old_pat = retired::pattern().swap(saved_pat, core::sync::atomic::Ordering::Relaxed);
+    retired::pattern_len().store(saved_len, core::sync::atomic::Ordering::Relaxed);
+    retired::last_index().store(
+        retired::saved_index().load(core::sync::atomic::Ordering::Relaxed),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    // SAFETY: `old_pat` was allocated via `xmalloc` (or null); setting `no_hlsearch` runs on the main thread.
     unsafe {
-        let remaining =
-            retired::save_level().fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1;
-        if remaining != 0 {
-            return;
-        }
-        for i in 0..2 {
-            let slot = retired::PatternSlot::from_index(i);
-            let mut dst = retired::pattern_slot(slot);
-            free_pattern(&mut dst);
-            retired::write_pattern_slot(slot, *retired::saved_patterns().add(i as usize));
-        }
-        state::reovim_search_set_forward();
-        let saved_pat = retired::saved_pattern().load(core::sync::atomic::Ordering::Relaxed);
-        let old_pat = retired::pattern().swap(saved_pat, core::sync::atomic::Ordering::Relaxed);
         crate::allocation::xfree(old_pat.cast());
-        retired::pattern_len().store(
-            retired::saved_pattern_len().load(core::sync::atomic::Ordering::Relaxed),
-            core::sync::atomic::Ordering::Relaxed,
-        );
-        retired::last_index().store(
-            retired::saved_index().load(core::sync::atomic::Ordering::Relaxed),
-            core::sync::atomic::Ordering::Relaxed,
-        );
         crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(
             retired::saved_highlight().load(core::sync::atomic::Ordering::Relaxed),
         );
@@ -173,53 +154,46 @@ fn restore_search_patterns() {
 }
 export_safe_abi!(reovim_restore_search_patterns,restore_search_patterns,() -> ());
 fn save_last_search_pattern() {
-    // SAFETY: Called on the editor main thread where saved search pattern slots are exclusively accessed.
-    unsafe {
-        let level =
-            retired::last_save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
-        if level != 1 {
-            return;
-        }
-        let src = retired::pattern_slot(retired::PatternSlot::Search);
-        copy_pattern(&src, &mut *retired::saved_last());
-        retired::saved_last_index().store(
-            retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
-            core::sync::atomic::Ordering::Relaxed,
-        );
-        retired::saved_last_highlight().store(
-            reovim_base::editor_globals::no_hlsearch(),
-            core::sync::atomic::Ordering::Relaxed,
-        );
+    let level = retired::last_save_level().fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
+    if level != 1 {
+        return;
     }
+    let src = retired::pattern_slot(retired::PatternSlot::Search);
+    retired::set_saved_last_pattern(retired::SavedPattern::from_pattern(&src));
+    retired::saved_last_index().store(
+        retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    retired::saved_last_highlight().store(
+        reovim_base::editor_globals::no_hlsearch(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
 }
 export_safe_abi!(reovim_save_last_search_pattern,save_last_search_pattern,() -> ());
 fn restore_last_search_pattern() {
-    // SAFETY: Called on the editor main thread matching a prior `save_last_search_pattern` call.
-    unsafe {
-        let level =
-            retired::last_save_level().fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1;
-        if level > 0 {
-            return;
-        }
-        if level != 0 {
-            error(
-                c"restore_last_search_pattern() called more often than save_last_search_pattern()"
-                    .as_ptr()
-                    .cast(),
-            );
-            return;
-        }
-        let dst = retired::pattern_slot(retired::PatternSlot::Search);
-        let saved = &mut *retired::saved_last();
-        crate::allocation::xfree(dst.pattern.cast());
-        retired::write_pattern_slot(retired::PatternSlot::Search, *saved);
-        saved.pattern = ptr::null_mut();
-        saved.len = 0;
-        state::reovim_search_set_forward();
-        retired::last_index().store(
-            retired::saved_last_index().load(core::sync::atomic::Ordering::Relaxed),
-            core::sync::atomic::Ordering::Relaxed,
+    let level = retired::last_save_level().fetch_sub(1, core::sync::atomic::Ordering::Relaxed) - 1;
+    if level > 0 {
+        return;
+    }
+    if level != 0 {
+        crate::message::iemsg_cstr(
+            c"restore_last_search_pattern() called more often than save_last_search_pattern()",
         );
+        return;
+    }
+    let dst = retired::pattern_slot(retired::PatternSlot::Search);
+    retired::write_pattern_slot(
+        retired::PatternSlot::Search,
+        retired::take_saved_last_pattern().into_pattern(),
+    );
+    state::reovim_search_set_forward();
+    retired::last_index().store(
+        retired::saved_last_index().load(core::sync::atomic::Ordering::Relaxed),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    // SAFETY: `dst.pattern` was allocated via `xmalloc` (or null); setting `no_hlsearch` runs on the main thread.
+    unsafe {
+        crate::allocation::xfree(dst.pattern.cast());
         crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(
             retired::saved_last_highlight().load(core::sync::atomic::Ordering::Relaxed),
         );
@@ -267,18 +241,16 @@ unsafe fn set_last_search_pat(s: *const u8, index: i32, magic: i32, setlast: boo
             retired::last_index().store(index, core::sync::atomic::Ordering::Relaxed);
         }
         if retired::save_level().load(core::sync::atomic::Ordering::Relaxed) != 0 {
-            let saved = &mut *retired::saved_patterns().add(index as usize);
-            free_pattern(saved);
             // Preserve the original source slot, including its offset and metadata.
-            *saved = retired::pattern_slot(retired::PatternSlot::Search);
-            if p.pattern.is_null() {
-                saved.pattern = ptr::null_mut();
-                saved.len = 0;
+            let mut saved = retired::SavedPattern::from_pattern(&retired::pattern_slot(
+                retired::PatternSlot::Search,
+            ));
+            saved.pattern = if p.pattern.is_null() {
+                None
             } else {
-                saved.pattern =
-                    crate::value::duplicate_bytes(core::slice::from_raw_parts(p.pattern, p.len));
-                saved.len = p.len;
-            }
+                Some(core::slice::from_raw_parts(p.pattern, p.len).into())
+            };
+            retired::set_saved_pattern_slot(slot, saved);
             retired::saved_index().store(
                 retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
                 core::sync::atomic::Ordering::Relaxed,
@@ -3715,7 +3687,6 @@ fn match_col(pos: &mut crate::value::mbyte::Position) -> i32 {
 
 use reovim_storage::filesystem_buffered::errno_ptr;
 
-use crate::message::reovim_iemsg as error;
 use crate::os_time::reovim_os_time as time;
 use crate::value::mbyte::reovim_mb_isupper as upper;
 #[inline]
