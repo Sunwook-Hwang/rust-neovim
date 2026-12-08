@@ -1,7 +1,6 @@
 //! Collect libvterm string fragments and deliver terminal requests after scrollback refresh.
 use super::*;
 use crate::{
-    allocation::{xfree, xmalloc, xmemdup, xmemdupz},
     api::helpers::{api_clear_error, dict_set_var},
     autocmd::dispatch::direct::has_event,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
@@ -132,10 +131,9 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
     unsafe {
         let h = retired::requests();
         let t = retired::transport();
-        let args = slice::from_raw_parts(argv, 8);
-        let seq = args[1].cast::<u8>();
-        let len = args[2] as usize;
-        let pending = args[3].cast::<Builder>();
+        let args = slice::from_raw_parts(argv, 7);
+        let seq_ptr = args[1].cast::<Vec<u8>>();
+        let pending = args[2].cast::<Vec<u8>>();
         let buf = crate::api::helpers::find_buffer(args[0] as isize as i32);
         let term = if buf.is_null() {
             ptr::null_mut()
@@ -143,37 +141,37 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
             read::<Terminal>(buf, t.buf_term)
         };
         if term.is_null() {
-            xfree(seq.cast());
-            xfree((*pending).items.cast());
-            xfree(pending.cast());
+            drop(Box::from_raw(seq_ptr));
+            drop(Box::from_raw(pending));
             return;
         }
         if read::<i32>(term, h.pending) > 0 {
             queue(read(term, h.events), reovim_terminal_emit_termrequest, args);
             return;
         }
-        set_vim_var_string(h.vvar, seq, len as isize);
-        let diff = read::<usize>(term, h.deleted).wrapping_sub(args[6] as usize) as i64;
+        let seq = Box::from_raw(seq_ptr);
+        set_vim_var_string(h.vvar, seq.as_ptr(), seq.len() as isize);
+        let diff = read::<usize>(term, h.deleted).wrapping_sub(args[5] as usize) as i64;
         fire(
             term,
             buf,
-            seq,
-            len,
-            (args[4] as isize as i32 as i64).wrapping_sub(diff),
-            args[5] as isize as i32 as i64,
-            args[7].is_null(),
+            seq.as_ptr(),
+            seq.len(),
+            (args[3] as isize as i32 as i64).wrapping_sub(diff),
+            args[4] as isize as i32 as i64,
+            args[6].is_null(),
         );
-        xfree(seq.cast());
-        let saved = read::<*mut Builder>(term, t.pending_send);
-        write(term, t.pending_send, ptr::null_mut::<Builder>());
-        if (*pending).size != 0 {
-            reovim_terminal_send(term, (*pending).items, (*pending).size);
-            xfree((*pending).items.cast());
+        drop(seq);
+        let saved = read::<*mut Vec<u8>>(term, t.pending_send);
+        write(term, t.pending_send, ptr::null_mut::<Vec<u8>>());
+        let pending_buf = Box::from_raw(pending);
+        if !pending_buf.is_empty() {
+            reovim_terminal_send(term, pending_buf.as_ptr(), pending_buf.len());
         }
         if saved != pending {
             write(term, t.pending_send, saved);
         }
-        xfree(pending.cast());
+        drop(pending_buf);
         if reovim_terminal_buf(term) == 0 && read::<usize>(term, h.refcount) == 0 {
             write(term, h.destroy, true);
             read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
@@ -184,22 +182,17 @@ unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
     unsafe {
         let h = retired::requests();
         let t = retired::transport();
-        let pending = xmalloc(core::mem::size_of::<Builder>()).cast::<Builder>();
-        pending.write(Builder {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        });
+        let pending = Box::into_raw(Box::<Vec<u8>>::default());
         write(term, t.pending_send, pending);
         let line = super::cells::reovim_terminal_row_to_linenr(term, read(term, h.cursor_row));
-        let b = term.byte_add(h.buffer).cast::<Builder>();
+        let b = &*term.byte_add(h.buffer).cast::<Vec<u8>>();
+        let seq = Box::into_raw(Box::new(b.clone()));
         queue(
             *t.events,
             reovim_terminal_emit_termrequest,
             &[
                 reovim_terminal_buf(term) as isize as Terminal,
-                xmemdup((*b).items.cast(), (*b).size),
-                (*b).size as Terminal,
+                seq.cast(),
                 pending.cast(),
                 line as isize as Terminal,
                 read::<i32>(term, h.cursor_col) as isize as Terminal,
@@ -263,43 +256,41 @@ unsafe fn collect(
     end: i32,
     uri: &mut Option<i32>,
 ) -> i32 {
-    // SAFETY: `term` is a valid terminal handle with live `Builder` and request state.
+    // SAFETY: `term` is a valid terminal handle with live `Vec<u8>` buffer and request state.
     unsafe {
         let h = retired::requests();
-        let (data, len) = (data.as_ptr(), data.len());
-        if len == 0 && !matches!(kind, Request::Dcs(..)) {
+        if data.is_empty() && !matches!(kind, Request::Dcs(..)) {
             return 0;
         }
         if !matches!(kind, Request::Osc(8)) && !has_event(h.event) {
             return 1;
         }
-        let buf = term.byte_add(h.buffer).cast::<Builder>();
+        let buf = &mut *term.byte_add(h.buffer).cast::<Vec<u8>>();
         if initial {
-            (*buf).size = 0;
+            buf.clear();
             match kind {
                 Request::Osc(n) => {
                     let mut prefix_buf = [0u8; 24];
                     let start = format_osc_prefix(n, &mut prefix_buf);
-                    append(buf, start.as_ptr(), start.len());
+                    buf.extend_from_slice(start);
                 }
                 Request::Dcs(cmd) => {
-                    append(buf, b"\x1bP".as_ptr(), 2);
-                    let cmd_bytes = dcs_command_prefix(cmd);
-                    append(buf, cmd_bytes.as_ptr(), cmd_bytes.len());
+                    buf.extend_from_slice(b"\x1bP");
+                    buf.extend_from_slice(dcs_command_prefix(cmd));
                 }
-                Request::Apc => append(buf, b"\x1b_".as_ptr(), 2),
+                Request::Apc => buf.extend_from_slice(b"\x1b_"),
             }
         }
-        append(buf, data, len);
+        buf.extend_from_slice(data);
         if last {
             write(term, h.terminator, end);
             if !matches!(kind, Request::Osc(_)) || has_event(h.event) {
                 reovim_terminal_schedule_termrequest(term);
             }
             if matches!(kind, Request::Osc(8)) {
-                append(buf, c"".as_ptr().cast(), 1);
-                if (*buf).size > 4 {
-                    let payload = CStr::from_ptr((*buf).items.add(4).cast()).to_bytes();
+                buf.push(0);
+                if buf.len() > 4 {
+                    let payload = buf[4..].split(|&b| b == 0).next().unwrap_or(&[]);
                     if let Some(url) = parse_osc8_uri(payload) {
                         *uri = Some(if url.is_empty() {
                             0
@@ -360,13 +351,13 @@ unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
         } else {
             b'+'
         };
-        let data = (*argv.add(1)).cast::<u8>();
+        let data = Box::from_raw((*argv.add(1)).cast::<Vec<u8>>());
         let lines = tv_list_alloc(-3);
-        let bytes = CStr::from_ptr(data.cast()).to_bytes();
+        let bytes = data.split(|&b| b == 0).next().unwrap_or(&[]);
         for line in bytes.split(|&b| b == b'\n') {
             tv_list_append_string(lines, line.as_ptr(), line.len() as isize);
         }
-        xfree(data.cast());
+        drop(data);
         let args = tv_list_alloc(3);
         tv_list_append_list(args, lines);
         tv_list_append_string(args, b"v".as_ptr(), 1);
@@ -388,15 +379,17 @@ pub(super) unsafe extern "C" fn reovim_term_selection_set(
     term: Terminal,
 ) -> i32 {
     unsafe {
-        let b = term
+        let b = &mut *term
             .byte_add(retired::requests().selection)
-            .cast::<Builder>();
+            .cast::<Vec<u8>>();
         if initial {
-            (*b).size = 0;
+            b.clear();
         }
-        append(b, p, len);
+        if len != 0 {
+            b.extend_from_slice(slice::from_raw_parts(p, len));
+        }
         if last {
-            let data = xmemdupz((*b).items.cast(), (*b).size);
+            let data = Box::into_raw(Box::new(b.clone()));
             queue(
                 *retired::transport().events,
                 reovim_term_clipboard_set,

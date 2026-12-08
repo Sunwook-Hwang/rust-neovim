@@ -13,7 +13,6 @@ use super::{
 };
 use crate::{
     event::{multiqueue::Queue, runtime as event_runtime},
-    format::output::Builder,
     maps::{self, Set},
     options::option_variable,
 };
@@ -94,7 +93,7 @@ struct TermCursor {
 struct TermPending {
     resize: bool,
     cursor: bool,
-    send: *mut Builder,
+    send: *mut Vec<u8>,
     events: *mut Queue,
 }
 
@@ -124,8 +123,8 @@ pub(super) struct TermData {
     synchronized_output: bool,
     sync_flush_pending: bool,
     color_set: [bool; 16],
-    selection: Builder,
-    termrequest_buffer: Builder,
+    selection: Vec<u8>,
+    termrequest_buffer: Vec<u8>,
     termrequest_terminator: i32,
     refcount: usize,
 }
@@ -167,16 +166,8 @@ pub(super) fn alloc_term_data(opts: TerminalOptions) -> Terminal {
         synchronized_output: false,
         sync_flush_pending: false,
         color_set: [false; 16],
-        selection: Builder {
-            items: ptr::null_mut(),
-            size: 0,
-            capacity: 0,
-        },
-        termrequest_buffer: Builder {
-            items: ptr::null_mut(),
-            size: 0,
-            capacity: 0,
-        },
+        selection: Vec::new(),
+        termrequest_buffer: Vec::new(),
         termrequest_terminator: 0,
         refcount: 0,
     });
@@ -415,8 +406,6 @@ pub(super) fn owner() -> &'static Owner {
             ffname: crate::value::window::BUFFER_FULL_NAME,
             old_height: offset_of!(TermData, old_height),
             scrollback: offset_of!(TermData, scrollback),
-            selection: offset_of!(TermData, selection),
-            request: offset_of!(TermData, termrequest_buffer),
             pending: offset_of!(TermData, pending) + offset_of!(TermPending, events),
             refcount: offset_of!(TermData, refcount),
             destroy: offset_of!(TermData, destroy),

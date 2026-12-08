@@ -37,8 +37,6 @@ pub(super) struct Owner {
     pub(super) ffname: usize,
     pub(super) old_height: usize,
     pub(super) scrollback: usize,
-    pub(super) selection: usize,
-    pub(super) request: usize,
     pub(super) pending: usize,
     pub(super) refcount: usize,
     pub(super) destroy: usize,
@@ -248,9 +246,6 @@ pub unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
             refresh::reovim_terminal_refresh_terminal(term);
             unblock_autocmds();
             maps::reovim_mh_delete(h.dirty, (&raw mut key).cast(), size, h.kind);
-        }
-        for off in [h.selection, h.request] {
-            xfree((*term.byte_add(off).cast::<Builder>()).items.cast());
         }
         emulator::free(term);
         q::reovim_multiqueue_free(read(term, h.pending));

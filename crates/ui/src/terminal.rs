@@ -13,13 +13,11 @@ mod requests;
 pub(crate) mod retired;
 use crate::cursor::shape_retired::shape_table;
 use crate::{
-    allocation::xrealloc,
     decoration::ApiString,
     event::{
         loop_state::{read, write},
         multiqueue::{Event, Queue, reovim_multiqueue_put_event},
     },
-    format::output::Builder,
     ui::vim_beep,
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len},
 };
@@ -78,10 +76,6 @@ unsafe fn paste_bracket(term: Terminal, start: bool) {
         });
     }
 }
-fn next_builder_capacity(required: usize) -> usize {
-    required.next_power_of_two()
-}
-
 fn filter_char_flag(c: i32) -> u32 {
     match c {
         8 => 1,
@@ -96,32 +90,17 @@ fn filter_char_flag(c: i32) -> u32 {
     }
 }
 
-unsafe fn append(builder: *mut Builder, data: *const u8, len: usize) {
-    if len == 0 {
-        return;
-    }
-    // SAFETY: `builder` is a valid `Builder` and `data` is readable for `len` bytes.
-    unsafe {
-        let end = (*builder).size + len;
-        if end > (*builder).capacity {
-            (*builder).capacity = next_builder_capacity(end);
-            (*builder).items = xrealloc((*builder).items.cast(), (*builder).capacity).cast();
-        }
-        ptr::copy_nonoverlapping(data, (*builder).items.add((*builder).size), len);
-        (*builder).size = end;
-    }
-}
 unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: usize) {
     unsafe {
         let h = retired::transport();
         if read::<bool>(term, h.closed) {
             return;
         }
-        let pending = read::<*mut Builder>(term, h.pending_send);
+        let pending = read::<*mut Vec<u8>>(term, h.pending_send);
         if pending.is_null() {
             read::<Writer>(term, h.write_cb)(data, len, read(term, h.data));
-        } else {
-            append(pending, data, len);
+        } else if len != 0 {
+            (&mut *pending).extend_from_slice(slice::from_raw_parts(data, len));
         }
     }
 }
@@ -297,12 +276,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builder_capacity_and_filter_char_flags() {
-        assert_eq!(next_builder_capacity(1), 1);
-        assert_eq!(next_builder_capacity(2), 2);
-        assert_eq!(next_builder_capacity(3), 4);
-        assert_eq!(next_builder_capacity(9), 16);
-
+    fn filter_char_flags_match_control_table() {
         assert_eq!(filter_char_flag(8), 1);
         assert_eq!(filter_char_flag(9), 2);
         assert_eq!(filter_char_flag(10), 0);
