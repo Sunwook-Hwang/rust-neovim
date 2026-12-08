@@ -4,7 +4,13 @@ use crate::options::field;
 use crate::safe_facade::TypvalRef;
 use crate::value::{Callback, Dict, List as Values, Value};
 use core::{ffi::c_void, ptr};
-unsafe fn location(w: *mut c_void) -> *mut Stack {
+
+const ACTION_FREE: i32 = b'f' as i32;
+
+/// # Safety
+/// `w` is a live `win_T*` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_location(w: *mut c_void) -> *mut Stack {
+    // SAFETY: `w` is a live `win_T*` with valid location-list fields on the editor thread.
     unsafe {
         if properties::ll_window(w) {
             return *field(w, crate::quickfix::OFF_WIN_LL_REF);
@@ -16,36 +22,42 @@ unsafe fn location(w: *mut c_void) -> *mut Stack {
                 1,
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::LHISTORY) as i32,
-            )
+            );
         }
         *slot
     }
 }
-unsafe fn set_location(w: *mut c_void, s: *mut Stack) {
+
+/// # Safety
+/// `w` is a live `win_T*` and `s` is a valid location-list `Stack*`.
+pub unsafe extern "C" fn reovim_qf_set_location(w: *mut c_void, s: *mut Stack) {
+    // SAFETY: `w` and `s` are live main-thread pointers.
     unsafe {
         *field(w, crate::quickfix::OFF_WIN_LL) = s;
         (*s).refs = (*s).refs.wrapping_add(1);
     }
 }
-unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
+
+unsafe fn clear_stack(mut w: *mut c_void, s: *mut Stack) {
+    // SAFETY: `s` is a valid quickfix/loclist `Stack` and `w` is null or a live `win_T*`.
     unsafe {
         let qfwin = properties::reovim_qf_find_window(s);
         if !qfwin.is_null() {
-            if (*s).current < (*s).count {
-                super::reovim_qf_free_list((*s).lists.add((*s).current as usize))
+            if let Some(cur) = (*s).current_list_mut() {
+                super::reovim_qf_free_list(cur);
             }
             super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());
         }
         if !w.is_null() && properties::ll_window(w) {
             let normal = properties::reovim_qf_find_file_window(s);
             if !normal.is_null() {
-                w = normal
+                w = normal;
             }
         }
         super::reovim_qf_free_all(w);
         if w.is_null() {
             (*s).current = 0;
-            (*s).count = 0
+            (*s).count = 0;
         } else if !qfwin.is_null() {
             let new = super::reovim_qf_alloc_stack(
                 1,
@@ -60,27 +72,31 @@ unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
             super::reovim_qf_free_location(field(qfwin, crate::quickfix::OFF_WIN_LL_REF));
             *field(qfwin, crate::quickfix::OFF_WIN_LL_REF) = new;
             if w != qfwin {
-                set_location(w, new)
+                reovim_qf_set_location(w, new);
             }
         }
     }
 }
-unsafe fn set_errors(
+
+/// # Safety
+/// Quickfix, window, value and GC state follow the original main-thread ownership contract.
+pub unsafe extern "C" fn reovim_qf_set_errors(
     w: *mut c_void,
     items: *mut Values,
     action: i32,
     title: *mut u8,
     what: *mut Dict,
 ) -> i32 {
+    // SAFETY: Caller passes valid optional `win_T*`, `List*`, `Dict*`, and `title` on the editor thread.
     unsafe {
         let s = if w.is_null() {
             *super::global()
         } else {
-            location(w)
+            reovim_qf_location(w)
         };
         assert!(!s.is_null());
-        if action == 102 {
-            free(w, s);
+        if action == ACTION_FREE {
+            clear_stack(w, s);
             return 1;
         }
         if !items.is_null() && (*items).len != 0 && !what.is_null() {
@@ -107,65 +123,69 @@ unsafe fn set_errors(
         result
     }
 }
-unsafe fn mark_value(v: *mut Value, id: i32) -> bool {
+
+unsafe fn mark_stack_roots(s: *mut Stack, id: i32) -> bool {
+    // SAFETY: `s` is a live `Stack` on the editor main thread during GC marking.
     unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(v, id, ptr::null_mut(), ptr::null_mut())
-    }
-}
-unsafe fn mark_callback(cb: *mut Callback, id: i32) -> bool {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
-            cb,
-            id,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    }
-}
-unsafe fn mark_users(s: *mut Stack, id: i32) -> bool {
-    unsafe {
-        let mut abort = false;
-        let mut index = 0;
-        while index < (*s).capacity && !abort {
-            let l = &mut *(*s).lists.add(index as usize);
+        for l in (*s).slots_mut() {
+            if !l.context.is_null()
+                && TypvalRef::from_ref(&*l.context).is_complex()
+                && crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
+                    l.context,
+                    id,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            {
+                return true;
+            }
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
+                &raw mut l.callback,
+                id,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            ) {
+                return true;
+            }
+        }
+        for l in (*s).slots_mut() {
             if l.has_user {
                 let mut e = l.first;
                 let mut n = 1;
                 while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
-                    if TypvalRef::from_ref(&(*e).user).is_complex() {
-                        abort = abort || mark_value(&raw mut (*e).user, id)
+                    if TypvalRef::from_ref(&(*e).user).is_complex()
+                        && crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
+                            &raw mut (*e).user,
+                            id,
+                            ptr::null_mut(),
+                            ptr::null_mut(),
+                        )
+                    {
+                        return true;
                     }
                     n += 1;
                     e = (*e).next;
                 }
             }
-            index += 1;
         }
-        abort
+        false
     }
 }
-unsafe fn mark_context(s: *mut Stack, id: i32) -> bool {
-    unsafe {
-        let mut abort = false;
-        let mut index = 0;
-        while index < (*s).capacity && !abort {
-            let l = &mut *(*s).lists.add(index as usize);
-            if !l.context.is_null() && TypvalRef::from_ref(&*l.context).is_complex() {
-                abort = mark_value(l.context, id)
-            }
-            abort = abort || mark_callback(&raw mut l.callback, id);
-            index += 1;
-        }
-        abort
-    }
-}
-unsafe fn mark(id: i32) -> bool {
+
+/// # Safety
+/// Quickfix, window, value and GC state follow the original main-thread ownership contract.
+pub unsafe extern "C" fn reovim_qf_mark(id: i32) -> bool {
+    // SAFETY: Global quickfix stack and tabpage/window lists are live on the editor main thread.
     unsafe {
         let s = *super::global();
         assert!(!s.is_null());
-        if mark_context(s, id)
-            || mark_users(s, id)
-            || mark_callback(retired::qftf_cb.get().cast(), id)
+        if mark_stack_roots(s, id)
+            || crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
+                retired::qftf_cb.get().cast::<Callback>(),
+                id,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
         {
             return true;
         }
@@ -180,12 +200,12 @@ unsafe fn mark(id: i32) -> bool {
             };
             while !w.is_null() {
                 let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
-                if !s.is_null() && (mark_context(s, id) || mark_users(s, id)) {
+                if !s.is_null() && mark_stack_roots(s, id) {
                     return true;
                 }
                 if properties::ll_window(w) {
                     let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF);
-                    if (*s).refs == 1 && (mark_context(s, id) || mark_users(s, id)) {
+                    if !s.is_null() && (*s).refs == 1 && mark_stack_roots(s, id) {
                         return true;
                     }
                 }
@@ -200,15 +220,3 @@ unsafe fn mark(id: i32) -> bool {
         false
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Quickfix, window, value and GC state follow the original main-thread ownership contract.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_location,location,(w:*mut c_void)->*mut Stack);
-export!(reovim_qf_set_location,set_location,(w:*mut c_void,s:*mut Stack)->());
-export!(reovim_qf_clear_stack,free,(w:*mut c_void,s:*mut Stack)->());
-export!(reovim_qf_set_errors,set_errors,(w:*mut c_void,items:*mut Values,action:i32,title:*mut u8,what:*mut Dict)->i32);
-export!(reovim_qf_mark_users,mark_users,(s:*mut Stack,id:i32)->bool);
-export!(reovim_qf_mark_context,mark_context,(s:*mut Stack,id:i32)->bool);
-export!(reovim_qf_mark,mark,(id:i32)->bool);
