@@ -37,7 +37,9 @@ unsafe fn stack(w: *const c_void) -> *mut Stack {
     }
 }
 
-unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
+/// # Safety
+/// Borrowed Native state and arguments retain the original Quickfix query contract.
+pub unsafe extern "C" fn reovim_qf_is_window(w: *const c_void, s: *const Stack) -> i32 {
     // SAFETY: Caller passes valid `win_T*` and `qf_info_T*` pointers on the main thread.
     unsafe {
         let b = *w
@@ -57,12 +59,14 @@ unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
     }
 }
 
-unsafe fn find_window(s: *const Stack) -> *mut c_void {
+/// # Safety
+/// Borrowed Native state and arguments retain the original Quickfix query contract.
+pub unsafe extern "C" fn reovim_qf_find_window(s: *const Stack) -> *mut c_void {
     // SAFETY: `firstwin` list and `s` remain valid across this read-only walk.
     unsafe {
         let mut w = *crate::value::window::host::first_win();
         while !w.is_null() {
-            if is_window(w, s) != 0 {
+            if reovim_qf_is_window(w, s) != 0 {
                 return w;
             }
             w = *w
@@ -74,7 +78,9 @@ unsafe fn find_window(s: *const Stack) -> *mut c_void {
     }
 }
 
-unsafe fn find_file_window(s: *const Stack) -> *mut c_void {
+/// # Safety
+/// Borrowed Native state and arguments retain the original Quickfix query contract.
+pub unsafe extern "C" fn reovim_qf_find_file_window(s: *const Stack) -> *mut c_void {
     // SAFETY: `firstwin` list and `s` remain valid across this read-only walk.
     unsafe {
         let mut w = *crate::value::window::host::first_win();
@@ -106,9 +112,9 @@ unsafe fn winid(s: *const Stack) -> i32 {
     if s.is_null() {
         return 0;
     }
-    // SAFETY: `s` is non-null; `find_window` returns NULL or a valid `win_T*`.
+    // SAFETY: `s` is non-null; `reovim_qf_find_window` returns NULL or a valid `win_T*`.
     unsafe {
-        let w = find_window(s);
+        let w = reovim_qf_find_window(s);
         if w.is_null() {
             0
         } else {
@@ -134,7 +140,7 @@ unsafe fn filewinid_val(w: *const c_void, s: *const Stack) -> i32 {
     // SAFETY: `w` and `s` are valid main-thread pointers when non-null.
     unsafe {
         if !w.is_null() && ll_window(w) {
-            let other = find_file_window(s);
+            let other = reovim_qf_find_file_window(s);
             if !other.is_null() {
                 return *other
                     .cast::<u8>()
@@ -197,7 +203,9 @@ unsafe fn entry(e: *mut Entry, list: *mut Values) -> i32 {
     }
 }
 
-unsafe fn errors(
+/// # Safety
+/// Borrowed Native state and arguments retain the original Quickfix query contract.
+pub unsafe extern "C" fn reovim_qf_export_errors(
     mut s: *mut Stack,
     w: *mut c_void,
     mut index: i32,
@@ -291,7 +299,7 @@ unsafe fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> 
             ptr::null_mut(),
         ) > 0
         {
-            errors(s, ptr::null_mut(), 0, 0, list);
+            reovim_qf_export_errors(s, ptr::null_mut(), 0, 0, list);
             super::reovim_qf_free_list((*s).lists);
         }
         super::reovim_qf_free_stack(s);
@@ -443,7 +451,13 @@ unsafe fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {
     }
 }
 
-unsafe fn properties(w: *mut c_void, what: *mut Dict, out_ptr: *mut Dict) -> i32 {
+/// # Safety
+/// Borrowed Native state and arguments retain the original Quickfix query contract.
+pub unsafe extern "C" fn reovim_qf_query_properties(
+    w: *mut c_void,
+    what: *mut Dict,
+    out_ptr: *mut Dict,
+) -> i32 {
     // SAFETY: `what`, `out_ptr`, and optional `w` obey Neovim quickfix query contracts.
     unsafe {
         let mut s = *super::global();
@@ -484,7 +498,7 @@ unsafe fn properties(w: *mut c_void, what: *mut Dict, out_ptr: *mut Dict) -> i32
                     8 => i32::from(out.add_number("winid", winid(s) as i64)),
                     2 => {
                         let list = value::reovim_tv_list_alloc(-3);
-                        errors(s, ptr::null_mut(), selected, eidx, list);
+                        reovim_qf_export_errors(s, ptr::null_mut(), selected, eidx, list);
                         out.add_list_ptr("items", list);
                         1
                     }
@@ -503,19 +517,3 @@ unsafe fn properties(w: *mut c_void, what: *mut Dict, out_ptr: *mut Dict) -> i32
         status
     }
 }
-
-macro_rules! export {
-    ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed Native state and arguments retain the original Quickfix query contract.
-        pub unsafe extern "C" fn $symbol($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys the Quickfix query FFI contract.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
-export!(reovim_qf_export_errors, errors, (s: *mut Stack, w: *mut c_void, index: i32, selected: i32, list: *mut Values) -> i32);
-export!(reovim_qf_query_properties, properties, (w: *mut c_void, what: *mut Dict, out: *mut Dict) -> i32);
-export!(reovim_qf_is_window, is_window, (w: *const c_void, s: *const Stack) -> i32);
-export!(reovim_qf_find_window, find_window, (s: *const Stack) -> *mut c_void);
-export!(reovim_qf_find_file_window, find_file_window, (s: *const Stack) -> *mut c_void);

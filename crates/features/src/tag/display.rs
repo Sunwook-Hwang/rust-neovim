@@ -392,18 +392,60 @@ pub(crate) unsafe fn reovim_tag_print_matches(
         }
     }
 }
-use crate::ffi::libc_ext::atoi;
-use crate::ffi::libc_ext::snprintf;
+#[derive(Debug, PartialEq, Eq)]
+enum TagLocationTarget {
+    Line(i32),
+    Pattern(Vec<u8>),
+}
+
+/// Pure Safe Rust parser for tag location-list commands: either a numeric line number
+/// (`atoi` semantics on leading ASCII digits) or a `\V`-escaped search pattern NUL-terminated.
+fn parse_tag_location_command(raw_cmd: &[u8], max_cmd_size: usize) -> TagLocationTarget {
+    if raw_cmd.first().is_some_and(u8::is_ascii_digit) {
+        let mut n: i32 = 0;
+        for &b in raw_cmd.iter().take_while(|b| b.is_ascii_digit()) {
+            n = n.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+        }
+        return TagLocationTarget::Line(n);
+    }
+    let line_end = raw_cmd
+        .iter()
+        .position(|&b| matches!(b, b'\r' | b'\n'))
+        .unwrap_or(raw_cmd.len());
+    let mut body = &raw_cmd[..line_end];
+    if body.first().is_some_and(|&b| matches!(b, b'/' | b'?')) {
+        body = &body[1..];
+    }
+    if body.last().is_some_and(|&b| matches!(b, b'/' | b'?')) {
+        body = &body[..body.len() - 1];
+    }
+    let mut out = Vec::with_capacity(body.len().min(max_cmd_size) + 6);
+    if body.first() == Some(&b'^') {
+        out.push(b'^');
+        body = &body[1..];
+    }
+    out.extend_from_slice(b"\\V");
+    let cap = max_cmd_size.saturating_sub(5);
+    let take = body.len().min(cap);
+    out.extend_from_slice(&body[..take]);
+    if out.last() == Some(&b'$') {
+        out.pop();
+        out.extend_from_slice(b"\\$");
+    }
+    out.push(0);
+    TagLocationTarget::Pattern(out)
+}
+
 pub(crate) unsafe fn reovim_tag_location_list(
     tag: *const u8,
     count: i32,
     matches: *mut *mut u8,
     frame: *mut c_void,
 ) -> i32 {
+    // SAFETY: Caller supplies valid `tag`, `matches[..count]`, and `frame` on the editor main thread.
     unsafe {
         let mut name = [0u8; 129];
-        let fname = crate::regex::alloc(super::files::MAX_PATH + 1).cast::<u8>();
-        let cmd = crate::regex::alloc((COMMAND_SIZE + 1) as usize).cast::<u8>();
+        let mut fname = Vec::with_capacity(super::files::MAX_PATH + 1);
         let list = value::reovim_tv_list_alloc(0);
         let mut t = MaybeUninit::<Pointers>::uninit();
         let t = t.as_mut_ptr();
@@ -416,67 +458,43 @@ pub(crate) unsafe fn reovim_tag_location_list(
             if full.is_null() {
                 continue;
             }
-            crate::text::reovim_text_strlcpy(fname, full, super::files::MAX_PATH);
+            let full_bytes = core::ffi::CStr::from_ptr(full.cast()).to_bytes();
+            let fname_len = full_bytes.len().min(super::files::MAX_PATH - 1);
+            fname.clear();
+            fname.extend_from_slice(&full_bytes[..fname_len]);
+            fname.push(0);
             crate::regex::free(full.cast());
-            let mut line = 0;
-            if (*(*t).command).is_ascii_digit() {
-                line = atoi((*t).command.cast());
+            let raw_cmd = if (*t).command_end.is_null() {
+                core::ffi::CStr::from_ptr((*t).command.cast()).to_bytes()
             } else {
-                let mut start = (*t).command;
-                let mut end = (*t).command_end;
-                if end.is_null() {
-                    end = start;
-                    while !matches!(*end, 0 | b'\r' | b'\n') {
-                        end = end.add(1);
-                    }
-                }
-                end = end.sub(1);
-                if matches!(*start, b'/' | b'?') {
-                    start = start.add(1);
-                }
-                if matches!(*end, b'/' | b'?') {
-                    end = end.sub(1);
-                }
-                let mut len = 0;
-                *cmd = 0;
-                if *start == b'^' {
-                    *cmd = b'^';
-                    start = start.add(1);
-                    len += 1;
-                }
-                *cmd.add(len) = b'\\';
-                *cmd.add(len + 1) = b'V';
-                *cmd.add(len + 2) = 0;
-                len += 2;
-                let n = (end.offset_from(start).wrapping_add(1) as i32).min(COMMAND_SIZE - 5);
-                if n >= 0 {
-                    // The delimiter scan established this bounded, NUL-free prefix.
-                    ptr::copy_nonoverlapping(start, cmd.add(len), n as usize);
-                    *cmd.add(len + n as usize) = 0;
-                } else {
-                    snprintf(
-                        cmd.add(len).cast(),
-                        (COMMAND_SIZE + 1 - len as i32) as usize,
-                        c"%.*s".as_ptr().cast(),
-                        n,
-                        start,
-                    );
-                }
-                len = (len as i32).wrapping_add(n) as usize;
-                if *cmd.add(len - 1) == b'$' {
-                    *cmd.add(len - 1) = b'\\';
-                    *cmd.add(len) = b'$';
-                    len += 1;
-                }
-                *cmd.add(len) = 0;
-            }
+                let cmd_len = (*t).command_end.offset_from((*t).command).max(0) as usize;
+                core::slice::from_raw_parts((*t).command, cmd_len)
+            };
+            let target = parse_tag_location_command(raw_cmd, COMMAND_SIZE as usize);
             let d = value::reovim_tv_dict_alloc();
             value::reovim_tv_list_append_dict(list, d);
             value::reovim_tv_dict_add_str_len(d, c"text".as_ptr().cast(), 4, name.as_ptr(), -1);
-            value::reovim_tv_dict_add_str_len(d, c"filename".as_ptr().cast(), 8, fname, -1);
-            value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
-            if line == 0 {
-                value::reovim_tv_dict_add_str_len(d, c"pattern".as_ptr().cast(), 7, cmd, -1);
+            value::reovim_tv_dict_add_str_len(
+                d,
+                c"filename".as_ptr().cast(),
+                8,
+                fname.as_ptr(),
+                -1,
+            );
+            match target {
+                TagLocationTarget::Line(line) => {
+                    value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
+                }
+                TagLocationTarget::Pattern(cmd) => {
+                    value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, 0);
+                    value::reovim_tv_dict_add_str_len(
+                        d,
+                        c"pattern".as_ptr().cast(),
+                        7,
+                        cmd.as_ptr(),
+                        -1,
+                    );
+                }
             }
         }
         format(2, 0, 0, tag, 0, 0);
@@ -488,8 +506,6 @@ pub(crate) unsafe fn reovim_tag_location_list(
             ptr::null_mut(),
         );
         value::reovim_tv_list_free(list);
-        crate::regex::free(fname.cast());
-        crate::regex::free(cmd.cast());
         1
     }
 }
@@ -555,5 +571,30 @@ mod tag_display_format_tests {
             },
         );
         assert_eq!(&buf[..n], b"ltag \xffx");
+    }
+
+    #[test]
+    fn parse_tag_location_command_handles_lines_patterns_and_edge_cases() {
+        use super::{TagLocationTarget, parse_tag_location_command};
+        assert_eq!(
+            parse_tag_location_command(b"42;\"\tf", 512),
+            TagLocationTarget::Line(42)
+        );
+        assert_eq!(
+            parse_tag_location_command(b"/^fn foo() {$/", 512),
+            TagLocationTarget::Pattern(b"^\\Vfn foo() {\\$\0".to_vec())
+        );
+        assert_eq!(
+            parse_tag_location_command(b"?bar?", 512),
+            TagLocationTarget::Pattern(b"\\Vbar\0".to_vec())
+        );
+        assert_eq!(
+            parse_tag_location_command(b"", 512),
+            TagLocationTarget::Pattern(b"\\V\0".to_vec())
+        );
+        assert_eq!(
+            parse_tag_location_command(b"/", 512),
+            TagLocationTarget::Pattern(b"\\V\0".to_vec())
+        );
     }
 }

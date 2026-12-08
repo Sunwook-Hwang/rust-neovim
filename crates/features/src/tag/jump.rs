@@ -23,7 +23,28 @@ unsafe fn search(dir: i32, p: *mut u8, len: usize, flags: i32) -> i32 {
         )
     }
 }
-use crate::ffi::libc_ext::snprintf;
+/// Pure Safe Rust formatter for fallback tag-jump guess regexes (`^<name>\s*(` or
+/// `^\[#a-zA-Z_]\.\*\<<name>\s*(`), NUL-terminated into `dst`.
+fn format_tag_guess_pattern(dst: &mut [u8], name: &[u8], fallback: bool) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let prefix: &[u8] = if fallback {
+        b"^\\[#a-zA-Z_]\\.\\*\\<"
+    } else {
+        b"^"
+    };
+    let mut pos = 0usize;
+    for part in [prefix, name, b"\\s\\*(".as_slice()] {
+        let take = part.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
+
 /// # Safety
 /// Packed match bytes and canonical live globals obey Native ownership and recursive callback lifetimes.
 pub(crate) unsafe fn reovim_tag_jump(
@@ -247,26 +268,16 @@ pub(crate) unsafe fn reovim_tag_jump(
                         {
                             found = 2;
                             super::static_tag(t);
-                            let byte = *(*t).name_end;
-                            *(*t).name_end = 0;
-                            len = snprintf(
-                                pattern,
-                                LINE_SIZE,
-                                c"^%s\\s\\*(".as_ptr().cast(),
-                                (*t).name,
-                            ) as usize;
+                            let name_len = (*t).name_end.offset_from((*t).name).max(0) as usize;
+                            let name_bytes = core::slice::from_raw_parts((*t).name, name_len);
+                            let pat_buf = core::slice::from_raw_parts_mut(pattern, LINE_SIZE);
+                            len = format_tag_guess_pattern(pat_buf, name_bytes, false);
                             if search(47, pattern, len, flags) == 0 {
-                                len = snprintf(
-                                    pattern,
-                                    LINE_SIZE,
-                                    c"^\\[#a-zA-Z_]\\.\\*\\<%s\\s\\*(".as_ptr().cast(),
-                                    (*t).name,
-                                ) as usize;
+                                len = format_tag_guess_pattern(pat_buf, name_bytes, true);
                                 if search(47, pattern, len, flags) == 0 {
                                     found = 0;
                                 }
                             }
-                            *(*t).name_end = byte;
                         }
                         if found == 0 {
                             crate::message::reovim_emsg(super::display::translate(
@@ -379,5 +390,24 @@ pub(crate) unsafe fn reovim_tag_jump(
         crate::regex::free(owned_filename.cast());
         crate::regex::free(full.cast());
         ret
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_tag_guess_pattern;
+
+    #[test]
+    fn format_tag_guess_pattern_formats_primary_and_fallback() {
+        let mut buf = [0xffu8; 64];
+        let n = format_tag_guess_pattern(&mut buf, b"my_func", false);
+        assert_eq!(&buf[..n + 1], b"^my_func\\s\\*(\0");
+
+        let n = format_tag_guess_pattern(&mut buf, b"my_func", true);
+        assert_eq!(&buf[..n + 1], b"^\\[#a-zA-Z_]\\.\\*\\<my_func\\s\\*(\0");
+
+        let mut tiny = [0xffu8; 6];
+        let n = format_tag_guess_pattern(&mut tiny, b"abcdef", false);
+        assert_eq!(&tiny[..n + 1], b"^abcd\0");
     }
 }

@@ -15,7 +15,56 @@ const NAME_BUFFER: *mut u8 = NameBuff.get().cast();
 const HOST_NAME_SIZE: usize = NAME_SIZE;
 const IO: *mut u8 = IObuff.get().cast();
 const HOST_IO_SIZE: usize = IO_SIZE;
-use crate::ffi::libc_ext::snprintf;
+
+/// Pure Safe Rust formatter for terminal buffer names: `"term://<cwd>//<pid>:<cmd>\0"`,
+/// stripping a trailing `/` or `\` when `cwd.len() > 1` and expanding `"/"` to `"/."`.
+pub(crate) fn format_terminal_bufname(
+    dst: &mut [u8],
+    cwd: &[u8],
+    pid: i32,
+    command: &[u8],
+) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let norm_cwd: &[u8] = if cwd == b"/" {
+        b"/."
+    } else if cwd.len() > 1 && matches!(cwd.last(), Some(b'\\' | b'/')) {
+        &cwd[..cwd.len() - 1]
+    } else {
+        cwd
+    };
+    let mut pid_buf = [0u8; 16];
+    let mut start = pid_buf.len();
+    let mut mag = i64::from(pid).unsigned_abs();
+    loop {
+        start -= 1;
+        pid_buf[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if pid < 0 {
+        start -= 1;
+        pid_buf[start] = b'-';
+    }
+    push(b"term://");
+    push(norm_cwd);
+    push(b"//");
+    push(&pid_buf[start..]);
+    push(b":");
+    push(command);
+    dst[pos] = 0;
+    pos
+}
 unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {
     unsafe { crate::value::reovim_tv_dict_get_number_def(dict, key, 0) }
 }
@@ -235,21 +284,10 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
             }
             funcs_retired::native::vim_FullName(cwd, NAME_BUFFER, HOST_NAME_SIZE, false);
             let len = job_start_funcs_retired::reovim_job_home(NAME_BUFFER, IO, HOST_IO_SIZE);
-            if len > 1 && matches!(*IO.add(len.wrapping_sub(1)), b'\\' | b'/') {
-                *IO.add(len.wrapping_sub(1)) = 0;
-            }
-            if len == 1 && *IO == b'/' {
-                *IO.add(1) = b'.';
-                *IO.add(2) = 0;
-            }
-            snprintf(
-                NAME_BUFFER,
-                HOST_NAME_SIZE,
-                c"term://%s//%d:%s".as_ptr().cast(),
-                IO,
-                pid,
-                command,
-            );
+            let cwd_slice = core::slice::from_raw_parts(IO, len.min(HOST_IO_SIZE));
+            let cmd_slice = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
+            let name_slice = core::slice::from_raw_parts_mut(NAME_BUFFER, HOST_NAME_SIZE);
+            format_terminal_bufname(name_slice, cwd_slice, pid, cmd_slice);
             funcs_retired::native::setfname(buffer.cast(), NAME_BUFFER, ptr::null_mut(), true);
             job_start_funcs_retired::reovim_job_autocmd(EVENTS[1], buffer);
             if !live_terminal(channel.cast()) {
@@ -289,3 +327,21 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
 
 #[path = "job_start_funcs_retired.rs"]
 pub mod job_start_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::format_terminal_bufname;
+
+    #[test]
+    fn format_terminal_bufname_normalizes_root_and_trailing_slashes() {
+        let mut buf = [0xffu8; 64];
+        let n = format_terminal_bufname(&mut buf, b"/tmp/work/", 1234, b"/bin/sh");
+        assert_eq!(&buf[..n + 1], b"term:///tmp/work//1234:/bin/sh\0");
+
+        let n = format_terminal_bufname(&mut buf, b"/", 7, b"zsh");
+        assert_eq!(&buf[..n + 1], b"term:///.//7:zsh\0");
+
+        let n = format_terminal_bufname(&mut buf, b"~/proj", 42, b"bash");
+        assert_eq!(&buf[..n + 1], b"term://~/proj//42:bash\0");
+    }
+}
