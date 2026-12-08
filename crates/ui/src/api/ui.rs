@@ -1406,17 +1406,21 @@ fn wait() {
     }
 }
 
-const UI_EXT_NAMES: [&[u8]; 10] = [
-    b"ext_cmdline",
-    b"ext_popupmenu",
-    b"ext_tabline",
-    b"ext_wildmenu",
-    b"ext_messages",
-    b"ext_linegrid",
-    b"ext_multigrid",
-    b"ext_hlstate",
-    b"ext_termcolors",
-    b"_debug_float",
+const UI_EXT_GLOBAL_COUNT: usize = 5;
+const UI_EXT_LINEGRID: usize = 5;
+const UI_EXT_TERMCOLORS: usize = 8;
+
+const UI_EXT_NAMES: [&CStr; 10] = [
+    c"ext_cmdline",
+    c"ext_popupmenu",
+    c"ext_tabline",
+    c"ext_wildmenu",
+    c"ext_messages",
+    c"ext_linegrid",
+    c"ext_multigrid",
+    c"ext_hlstate",
+    c"ext_termcolors",
+    c"_debug_float",
 ];
 
 #[derive(Clone, Copy)]
@@ -1443,7 +1447,11 @@ enum UiOptionEffect {
     None,
     Refresh,
     SetTermColors(i32),
-    SetExtOption { idx: usize, enabled: bool },
+    EmitExtOption {
+        option_name: Option<&'static CStr>,
+        enabled: bool,
+        reset_default_colors: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1609,7 +1617,8 @@ fn apply_ui_option(
         _ => {}
     }
     if let Some(i) = UI_EXT_NAMES.iter().position(|&ext_name| {
-        ext_name == key || (ext_name == b"ext_popupmenu" && key == b"popupmenu_external")
+        let ext_bytes = ext_name.to_bytes();
+        ext_bytes == key || (ext_bytes == b"ext_popupmenu" && key == b"popupmenu_external")
     }) {
         let UiOptionValue::Boolean(enabled) = value else {
             return UiOptionOutcome::err(UiOptionError::ExpectKind {
@@ -1618,7 +1627,7 @@ fn apply_ui_option(
             });
         };
         let mut error = None;
-        if !init && i == 5 && enabled != ui.extensions[i] {
+        if !init && i == UI_EXT_LINEGRID && enabled != ui.extensions[i] {
             error = Some(UiOptionError::Message {
                 kind: 1,
                 msg: b"ext_linegrid option cannot be changed",
@@ -1627,8 +1636,17 @@ fn apply_ui_option(
         ui.extensions[i] = enabled;
         let effect = if init {
             UiOptionEffect::None
+        } else if i < UI_EXT_GLOBAL_COUNT {
+            UiOptionEffect::Refresh
         } else {
-            UiOptionEffect::SetExtOption { idx: i, enabled }
+            let ext_name = UI_EXT_NAMES[i];
+            let option_name =
+                (!ext_name.to_bytes().starts_with(b"_") || enabled).then_some(ext_name);
+            UiOptionEffect::EmitExtOption {
+                option_name,
+                enabled,
+                reset_default_colors: i == UI_EXT_TERMCOLORS,
+            }
         };
         return UiOptionOutcome {
             effect,
@@ -1700,10 +1718,17 @@ fn set_option(
             }
             false
         }
-        UiOptionEffect::SetExtOption { idx, enabled } => {
-            // SAFETY: `ui` is a live `RemoteUi` on the main thread and `idx < 10`.
-            unsafe {
-                crate::ui::reovim_ui_set_ext_option(ptr::from_mut(ui).cast(), idx as i32, enabled);
+        UiOptionEffect::EmitExtOption {
+            option_name,
+            enabled,
+            reset_default_colors,
+        } => {
+            if let Some(name) = option_name {
+                let mut args = [object_string(api_string(name)), boolean_object(enabled)];
+                push(ui, c"option_set", borrowed_array(&mut args));
+            }
+            if reset_default_colors {
+                crate::ui::reovim_ui_default_colors_set();
             }
             false
         }
@@ -2216,12 +2241,43 @@ mod tests {
                 || NO_SCREEN,
                 |_| {},
             ),
-            UiOptionOutcome::ok(UiOptionEffect::SetExtOption {
-                idx: 1,
-                enabled: true,
-            })
+            UiOptionOutcome::ok(UiOptionEffect::Refresh)
         );
         assert!(ui.extensions[1]);
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                false,
+                b"ext_termcolors",
+                UiOptionValue::Boolean(true),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::ok(UiOptionEffect::EmitExtOption {
+                option_name: Some(c"ext_termcolors"),
+                enabled: true,
+                reset_default_colors: true,
+            })
+        );
+        assert!(ui.extensions[UI_EXT_TERMCOLORS]);
+
+        assert_eq!(
+            apply_ui_option(
+                &mut ui,
+                false,
+                b"_debug_float",
+                UiOptionValue::Boolean(false),
+                || NO_SCREEN,
+                |_| {},
+            ),
+            UiOptionOutcome::ok(UiOptionEffect::EmitExtOption {
+                option_name: None,
+                enabled: false,
+                reset_default_colors: false,
+            })
+        );
+        assert!(!ui.extensions[9]);
 
         assert_eq!(
             apply_ui_option(
@@ -2233,9 +2289,10 @@ mod tests {
                 |_| {},
             ),
             UiOptionOutcome {
-                effect: UiOptionEffect::SetExtOption {
-                    idx: 5,
+                effect: UiOptionEffect::EmitExtOption {
+                    option_name: Some(c"ext_linegrid"),
                     enabled: true,
+                    reset_default_colors: false,
                 },
                 term_name: None,
                 error: Some(UiOptionError::Message {
@@ -2244,7 +2301,7 @@ mod tests {
                 }),
             }
         );
-        assert!(ui.extensions[5]);
+        assert!(ui.extensions[UI_EXT_LINEGRID]);
 
         assert_eq!(
             apply_ui_option(

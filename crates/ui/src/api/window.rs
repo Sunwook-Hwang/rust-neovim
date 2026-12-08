@@ -6,7 +6,7 @@ use crate::{
     command::editing,
     cursor,
     decoration::{
-        ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
+        ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair as Pair, ApiString as String,
     },
     screen, upcalls as executor,
@@ -166,19 +166,14 @@ impl CursorPosError {
     }
 }
 
-fn parse_and_validate_cursor_pos(
-    items: &[Object],
+fn validate_cursor_pos(
+    coords: Option<(i64, i64)>,
     max_line: i64,
     max_col: i64,
 ) -> Result<(i32, i32), CursorPosError> {
-    let [row_obj, col_obj] = items else {
+    let Some((row, col)) = coords else {
         return Err(CursorPosError::InvalidShape);
     };
-    if row_obj.kind != 2 || col_obj.kind != 2 {
-        return Err(CursorPosError::InvalidShape);
-    }
-    // SAFETY: Checked `kind == 2` (Integer) on both elements above.
-    let (row, col) = unsafe { (row_obj.data.integer, col_obj.data.integer) };
     if row <= 0 || row > max_line {
         return Err(CursorPosError::LineOutOfRange);
     }
@@ -338,10 +333,17 @@ fn arena_array_slice(arena: Option<&mut Arena>, items: &[Object]) -> Array {
 fn window_object(handle: i32) -> Object {
     Object {
         kind: WINDOW_KIND,
-        data: ApiData {
-            integer: handle as i64,
+        data: crate::decoration::ApiData {
+            integer: i64::from(handle),
         },
     }
+}
+
+fn emit_cmdwin_error(e: &mut Error) {
+    error(
+        e,
+        helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
+    );
 }
 
 fn win_set_buf_live(win: LiveWindow<'_>, buf: LiveBuffer<'_>, e: &mut Error) {
@@ -395,14 +397,6 @@ impl Drop for SwitchWinGuard {
     }
 }
 
-fn array_as_slice(arr: &Array) -> &[Object] {
-    if arr.items.is_null() || arr.size == 0 {
-        return &[];
-    }
-    // SAFETY: `arr.items` has `arr.size` initialized `Object`s when non-null.
-    unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
-}
-
 /// Re-evaluate expression fold levels without resetting manually opened folds.
 pub fn update_folds(id: i32, last: i32) {
     let mut err = OwnedError::new();
@@ -411,12 +405,7 @@ pub fn update_folds(id: i32, last: i32) {
     }
 }
 
-fn number(n: i64) -> Object {
-    Object {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
+use super::helpers::integer as number;
 fn get_buf(id: i32, e: &mut Error) -> i32 {
     helpers::find_window_live(id, e)
         .and_then(LiveWindow::buffer)
@@ -429,14 +418,11 @@ fn set_buf(id: i32, bid: i32, e: &mut Error) {
     let (Some(p), Some(b)) = (p, b) else {
         return;
     };
-    let cmdwin = WindowRef::from_raw(crate::value::window::host::command_win_ptr());
-    let cmdwin_old = WindowRef::from_raw(crate::value::window::host::cmdwin_old_win_ptr());
-    let cmdwin_buf = BufferRef::from_raw(crate::value::window::host::cmdwin_buffer_ptr());
+    let cmdwin = WindowRef::from_raw(window::host::command_win_ptr());
+    let cmdwin_old = WindowRef::from_raw(window::host::cmdwin_old_win_ptr());
+    let cmdwin_buf = BufferRef::from_raw(window::host::cmdwin_buffer_ptr());
     if is_cmdwin_restricted(p.raw(), b.raw(), cmdwin, cmdwin_old, cmdwin_buf) {
-        error(
-            e,
-            helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
-        );
+        emit_cmdwin_error(e);
         return;
     }
     win_set_buf_live(p, b, e);
@@ -458,14 +444,13 @@ pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
     let pos = w.read(win_fields::CURSOR);
     Ok((pos.line as i64, pos.col as i64))
 }
-fn set_cursor(id: i32, pos: Array, e: &mut Error) {
+fn set_cursor(id: i32, coords: Option<(i64, i64)>, e: &mut Error) {
     let Some(mut w) = find_window_live_mut(id, e) else {
         return;
     };
     let max_line = w.as_ref().buffer().map_or(0, LiveBuffer::line_count) as i64;
-    let max_col = crate::api::helpers::helpers_hf::max_column();
-    let items = array_as_slice(&pos);
-    let (row, col) = match parse_and_validate_cursor_pos(items, max_line, max_col) {
+    let max_col = helpers::helpers_hf::max_column();
+    let (row, col) = match validate_cursor_pos(coords, max_line, max_col) {
         Ok(coords) => coords,
         Err(err) => {
             err.emit(e);
@@ -485,8 +470,7 @@ fn set_cursor(id: i32, pos: Array, e: &mut Error) {
     w.write(win_fields::SET_CURSWANT, 1);
     {
         let _switch_guard = SwitchWinGuard::enter(w.as_ref());
-        let cur_win =
-            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
+        let cur_win = window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
         // SAFETY: `cur_win` is the active window switched into by `SwitchWinGuard`.
         unsafe {
             cursor::viewport::scroll::reovim_update_topline(cur_win);
@@ -638,16 +622,60 @@ impl CloseTarget<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CmdwinCloseDecision {
+    Allow,
+    QuitCmdwin,
+    BlockedOldWin,
+}
+
+fn check_cmdwin_close(
+    win: WindowRef,
+    cmdwin_type: i32,
+    cmdwin: Option<WindowRef>,
+    cmdwin_old: Option<WindowRef>,
+) -> CmdwinCloseDecision {
+    if cmdwin_type != 0 {
+        if Some(win) == cmdwin {
+            return CmdwinCloseDecision::QuitCmdwin;
+        }
+        if Some(win) == cmdwin_old {
+            return CmdwinCloseDecision::BlockedOldWin;
+        }
+    }
+    CmdwinCloseDecision::Allow
+}
+
+fn can_close_in_cmdwin_live(win: LiveWindow<'_>, e: &mut Error) -> bool {
+    let cmdwin = WindowRef::from_raw(window::host::command_win_ptr());
+    let cmdwin_old = WindowRef::from_raw(window::host::cmdwin_old_win_ptr());
+    match check_cmdwin_close(
+        win.raw(),
+        reovim_base::editor_globals::cmdwin_type(),
+        cmdwin,
+        cmdwin_old,
+    ) {
+        CmdwinCloseDecision::Allow => true,
+        CmdwinCloseDecision::QuitCmdwin => {
+            reovim_base::editor_globals::set_cmdwin_result(window::CTRL_C);
+            false
+        }
+        CmdwinCloseDecision::BlockedOldWin => {
+            if e.kind == -1 {
+                emit_cmdwin_error(e);
+            }
+            false
+        }
+    }
+}
+
 fn prepare_window_close<'a>(id: i32, e: &mut Error) -> Option<CloseTarget<'a>> {
     let win = helpers::find_window_live(id, e)?;
-    // SAFETY: `win` is a live window on the main thread.
-    let can_close =
-        unsafe { window::reovim_can_close_in_cmdwin(win.as_ptr(), ptr::from_mut(e).cast()) };
-    if !can_close {
+    if !can_close_in_cmdwin_live(win, e) {
         return None;
     }
     let tab = find_win_tabpage_live(win);
-    let curtab = crate::value::window::host::curtab_live().map(LiveTabpage::raw);
+    let curtab = window::host::curtab_live().map(LiveTabpage::raw);
     let in_curtab = is_same_tab(curtab, tab.map(LiveTabpage::raw));
     Some(CloseTarget {
         win,
@@ -944,16 +972,13 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
     let Some(b) = helpers::find_buffer_live(bid, e) else {
         return 0;
     };
-    let cmdwin_buf = BufferRef::from_raw(crate::value::window::host::cmdwin_buffer_ptr());
+    let cmdwin_buf = BufferRef::from_raw(window::host::cmdwin_buffer_ptr());
     if should_block_open_tab(
         reovim_base::editor_globals::cmdwin_type(),
         enter,
         cmdwin_buf.is_some_and(|cb| cb == b.raw()),
     ) {
-        error(
-            e,
-            helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
-        );
+        emit_cmdwin_error(e);
         return 0;
     }
     let after = opts.after_index();
@@ -991,34 +1016,34 @@ fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
     }
     live_tp.handle()
 }
-macro_rules! export {
-    (entry $c_name:literal, $entry:ident, safe, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+macro_rules! entry_export {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
         /// # Safety
-        /// Retains Neovim's C tabpage API entry point contract (`C-unwind` for LuaJIT/error unwinding).
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C-unwind" fn $entry($($arg: $ty),*) -> $ret {
+        /// Retains Neovim's C API entry point contract (`C-unwind` for LuaJIT/error unwinding).
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
             $body
         }
     };
-    (entry $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
         /// # Safety
-        /// Retains Neovim's C tabpage API entry point contract (`C-unwind` for LuaJIT/error unwinding).
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C-unwind" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the Neovim C tabpage API entry point contract.
+        /// Retains Neovim's C API entry point contract (`C-unwind` for LuaJIT/error unwinding).
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller upholds the Neovim C API entry point contract.
             unsafe { $body }
         }
     };
 }
-export!(entry "nvim_tabpage_list_wins", entry_nvim_tabpage_list_wins, (tabpage: i32, arena: *mut Arena, err: *mut Error) -> Array, list_wins(tabpage, arena.as_mut(), &mut *err));
-export!(entry "nvim_tabpage_get_var", entry_nvim_tabpage_get_var, (tabpage: i32, name: String, arena: *mut Arena, err: *mut Error) -> Object, tab_get_var(tabpage, name, arena.as_mut(), &mut *err));
-export!(entry "nvim_tabpage_set_var", entry_nvim_tabpage_set_var, (tabpage: i32, name: String, value: Object, err: *mut Error) -> (), tab_set_var(tabpage, name, value, &mut *err));
-export!(entry "nvim_tabpage_del_var", entry_nvim_tabpage_del_var, (tabpage: i32, name: String, err: *mut Error) -> (), tab_del_var(tabpage, name, &mut *err));
-export!(entry "nvim_tabpage_get_win", entry_nvim_tabpage_get_win, (tabpage: i32, err: *mut Error) -> i32, tab_get_win(tabpage, &mut *err));
-export!(entry "nvim_tabpage_set_win", entry_nvim_tabpage_set_win, (tabpage: i32, win: i32, err: *mut Error) -> (), tab_set_win(tabpage, win, &mut *err));
-export!(entry "nvim_tabpage_get_number", entry_nvim_tabpage_get_number, (tabpage: i32, err: *mut Error) -> i64, tab_number(tabpage, &mut *err));
-export!(entry "nvim_tabpage_is_valid", entry_nvim_tabpage_is_valid, safe, (tabpage: i32) -> bool, tab_valid(tabpage));
-export!(entry "nvim_open_tabpage", entry_nvim_open_tabpage, (buf: i32, enter: bool, config: *const TabOptions, err: *mut Error) -> i32, open_tab(buf, enter, &*config, &mut *err));
+entry_export!("nvim_tabpage_list_wins",entry_nvim_tabpage_list_wins,(tabpage:i32,arena:*mut Arena,err:*mut Error)->Array,list_wins(tabpage,arena.as_mut(),&mut *err));
+entry_export!("nvim_tabpage_get_var",entry_nvim_tabpage_get_var,(tabpage:i32,name:String,arena:*mut Arena,err:*mut Error)->Object,tab_get_var(tabpage,name,arena.as_mut(),&mut *err));
+entry_export!("nvim_tabpage_set_var",entry_nvim_tabpage_set_var,(tabpage:i32,name:String,value:Object,err:*mut Error)->(),tab_set_var(tabpage,name,value,&mut *err));
+entry_export!("nvim_tabpage_del_var",entry_nvim_tabpage_del_var,(tabpage:i32,name:String,err:*mut Error)->(),tab_del_var(tabpage,name,&mut *err));
+entry_export!("nvim_tabpage_get_win",entry_nvim_tabpage_get_win,(tabpage:i32,err:*mut Error)->i32,tab_get_win(tabpage,&mut *err));
+entry_export!("nvim_tabpage_set_win",entry_nvim_tabpage_set_win,(tabpage:i32,win:i32,err:*mut Error)->(),tab_set_win(tabpage,win,&mut *err));
+entry_export!("nvim_tabpage_get_number",entry_nvim_tabpage_get_number,(tabpage:i32,err:*mut Error)->i64,tab_number(tabpage,&mut *err));
+entry_export!("nvim_tabpage_is_valid",entry_nvim_tabpage_is_valid,safe,(tabpage:i32)->bool,tab_valid(tabpage));
+entry_export!("nvim_open_tabpage",entry_nvim_open_tabpage,(buf:i32,enter:bool,config:*const TabOptions,err:*mut Error)->i32,open_tab(buf,enter,&*config,&mut *err));
 
 // Retired `api/window.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
@@ -1048,21 +1073,23 @@ macro_rules! entry {
         }
     };
 }
-macro_rules! entry_export {
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `api/window.c`.
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
-            // SAFETY: C API caller satisfies Neovim's `api/window.c` entry-point contract.
-            unsafe { $body }
-        }
-    };
-}
 entry!("nvim_win_get_buf",entry_nvim_win_get_buf,(id:i32,e:*mut Error)->i32,get_buf(id,&mut *e));
 entry!("nvim_win_set_buf",entry_nvim_win_set_buf,(id:i32,bid:i32,e:*mut Error)->(),set_buf(id,bid,&mut *e));
 entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array,get_cursor(id,a.as_mut(),&mut *e));
-entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,(id:i32,pos:Array,e:*mut Error)->(),set_cursor(id,pos,&mut *e));
+entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,(id:i32,pos:Array,e:*mut Error)->(),{
+    let items = if pos.items.is_null() || pos.size == 0 {
+        &[][..]
+    } else {
+        core::slice::from_raw_parts(pos.items, pos.size)
+    };
+    let coords = match items {
+        [row_obj, col_obj] if row_obj.kind == 2 && col_obj.kind == 2 => {
+            Some((row_obj.data.integer, col_obj.data.integer))
+        }
+        _ => None,
+    };
+    set_cursor(id, coords, &mut *e)
+});
 entry!("nvim_win_get_height",entry_nvim_win_get_height,(id:i32,e:*mut Error)->i64,get_height(id,&mut *e));
 entry!("nvim_win_set_height",entry_nvim_win_set_height,(id:i32,n:i64,e:*mut Error)->(),set_height(id,n,&mut *e));
 entry!("nvim_win_get_width",entry_nvim_win_get_width,(id:i32,e:*mut Error)->i64,get_width(id,&mut *e));
@@ -1136,46 +1163,38 @@ pub static reovim_api_window_host: u8 = 0;
 #[cfg(test)]
 mod window_api_safe_tests {
     use super::{
-        CursorPosError, HeightOptionError, HeightOptions, OwnedError, TabOptions,
-        TextHeightMetrics, ValidatedHeightRange, WINDOW_KIND, WinExecute, is_cmdwin_restricted,
-        is_same_tab, number, parse_and_validate_cursor_pos, resolve_hl_ns, resolve_window_number,
-        should_block_open_tab, validate_height_options, window_object,
+        CmdwinCloseDecision, CursorPosError, HeightOptionError, HeightOptions, OwnedError,
+        TabOptions, TextHeightMetrics, ValidatedHeightRange, WINDOW_KIND, WinExecute,
+        check_cmdwin_close, is_cmdwin_restricted, is_same_tab, resolve_hl_ns,
+        resolve_window_number, should_block_open_tab, validate_cursor_pos, validate_height_options,
+        window_object,
     };
-    use crate::decoration::{ApiData, ApiObject as Object};
     use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef};
 
     #[test]
-    fn parse_and_validate_cursor_pos_checks_shape_and_bounds() {
-        let non_int = Object {
-            kind: 1,
-            data: ApiData { boolean: true },
-        };
+    fn validate_cursor_pos_checks_shape_and_bounds() {
         assert_eq!(
-            parse_and_validate_cursor_pos(&[], 10, 100),
+            validate_cursor_pos(None, 10, 100),
             Err(CursorPosError::InvalidShape)
         );
         assert_eq!(
-            parse_and_validate_cursor_pos(&[number(1), non_int], 10, 100),
-            Err(CursorPosError::InvalidShape)
-        );
-        assert_eq!(
-            parse_and_validate_cursor_pos(&[number(0), number(0)], 10, 100),
+            validate_cursor_pos(Some((0, 0)), 10, 100),
             Err(CursorPosError::LineOutOfRange)
         );
         assert_eq!(
-            parse_and_validate_cursor_pos(&[number(11), number(0)], 10, 100),
+            validate_cursor_pos(Some((11, 0)), 10, 100),
             Err(CursorPosError::LineOutOfRange)
         );
         assert_eq!(
-            parse_and_validate_cursor_pos(&[number(1), number(-1)], 10, 100),
+            validate_cursor_pos(Some((1, -1)), 10, 100),
             Err(CursorPosError::ColOutOfRange)
         );
         assert_eq!(
-            parse_and_validate_cursor_pos(&[number(1), number(101)], 10, 100),
+            validate_cursor_pos(Some((1, 101)), 10, 100),
             Err(CursorPosError::ColOutOfRange)
         );
         assert_eq!(
-            parse_and_validate_cursor_pos(&[number(10), number(100)], 10, 100),
+            validate_cursor_pos(Some((10, 100)), 10, 100),
             Ok((10, 100))
         );
     }
@@ -1380,5 +1399,32 @@ mod window_api_safe_tests {
         let mut err = OwnedError::new();
         assert!(!err.has_error());
         assert_eq!(err.take_message("fallback"), "fallback");
+    }
+
+    #[test]
+    fn check_cmdwin_close_decisions_are_pure_safe_rust() {
+        let mut w1 = 0u8;
+        let mut w2 = 0u8;
+        let mut w3 = 0u8;
+        let win1 = WindowRef::from_raw(core::ptr::from_mut(&mut w1).cast()).unwrap();
+        let win2 = WindowRef::from_raw(core::ptr::from_mut(&mut w2).cast()).unwrap();
+        let win3 = WindowRef::from_raw(core::ptr::from_mut(&mut w3).cast()).unwrap();
+
+        assert_eq!(
+            check_cmdwin_close(win1, 0, Some(win1), Some(win2)),
+            CmdwinCloseDecision::Allow
+        );
+        assert_eq!(
+            check_cmdwin_close(win1, 1, Some(win1), Some(win2)),
+            CmdwinCloseDecision::QuitCmdwin
+        );
+        assert_eq!(
+            check_cmdwin_close(win2, 1, Some(win1), Some(win2)),
+            CmdwinCloseDecision::BlockedOldWin
+        );
+        assert_eq!(
+            check_cmdwin_close(win3, 1, Some(win1), Some(win2)),
+            CmdwinCloseDecision::Allow
+        );
     }
 }
