@@ -481,6 +481,73 @@ macro_rules! export {
             $kernel(name_cstr, file_id, valid)
         }
     };
+    (switch_win $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `s` must be a valid writable `SwitchWin`, and `w`/`t` must be null or live editor pointers.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C" fn $symbol(
+            s: *mut SwitchWin,
+            w: *mut c_void,
+            t: *mut c_void,
+            no_display: bool,
+        ) -> i32 {
+            // SAFETY: Caller passes writable `s` and null/live `t` on the editor main thread.
+            let (s_ref, target_tab) = unsafe { (&mut *s, LiveTabpage::from_raw(t)) };
+            $kernel(s_ref, WindowRef::from_raw(w), target_tab, no_display)
+        }
+    };
+    (buflist_name_nr $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `name` and `line` are null or writable out-pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(number: i32, name: *mut *mut u8, line: *mut i32) -> i32 {
+            // SAFETY: Caller guarantees `name` and `line` are null or writable.
+            let (name_ref, line_ref) = unsafe { (name.as_mut(), line.as_mut()) };
+            $kernel(number, name_ref, line_ref)
+        }
+    };
+    (cstr_opt_out_ptr $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `text` is null or NUL-terminated and `last` is null or writable on the main thread.
+        pub unsafe extern "C" fn $symbol(text: *mut u8, last: *mut *mut u8) -> bool {
+            // SAFETY: Caller guarantees `text` is null or NUL-terminated and `last` is null or writable.
+            let (text_cstr, last_ref) = unsafe {
+                (
+                    (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast())),
+                    last.as_mut(),
+                )
+            };
+            $kernel(text_cstr, last_ref)
+        }
+    };
+    (live_buf_ptr_pair $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `buffer` is null or live and `full`/`short` are null or writable out-pointers.
+        pub unsafe extern "C" fn $symbol(buffer: *mut c_void, full: *mut *mut u8, short: *mut *mut u8) {
+            // SAFETY: Caller guarantees `buffer` is null or live and `full`/`short` are null or writable.
+            let (live_buf, full_ref, short_ref) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                    full.as_mut(),
+                    short.as_mut(),
+                )
+            };
+            $kernel(live_buf, full_ref, short_ref);
+        }
+    };
+    (read_buffer_into $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `buffer` is null or live and `builder` is null or a valid writable `StringBuilder`.
+        pub unsafe extern "C" fn $symbol(buffer: *mut c_void, start: i32, end: i32, builder: *mut c_void) {
+            // SAFETY: Caller guarantees `buffer` is null or live and `builder` is null or a writable `StringBuilder`.
+            let (live_buf, builder_ref) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                    builder.cast::<eval_retired::StringBuilder>().as_mut(),
+                )
+            };
+            $kernel(live_buf, start, end, builder_ref);
+        }
+    };
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -1596,34 +1663,17 @@ fn switch_win_noblock_live(
     1
 }
 
-/// # Safety
-/// `s` must be a valid writable `SwitchWin`, and `w`/`t` must be null or live editor pointers.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_switch_win_noblock(
-    s: *mut SwitchWin,
-    w: *mut c_void,
-    t: *mut c_void,
-    no_display: bool,
-) -> i32 {
-    // SAFETY: Caller passes writable `s` and null/live `t` on the editor main thread.
-    let (s_ref, target_tab) = unsafe { (&mut *s, LiveTabpage::from_raw(t)) };
-    switch_win_noblock_live(s_ref, WindowRef::from_raw(w), target_tab, no_display)
-}
-
-/// # Safety
-/// `s` must be a valid writable `SwitchWin`, and `w`/`t` must be null or live editor pointers.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_switch_win(
-    s: *mut SwitchWin,
-    w: *mut c_void,
-    t: *mut c_void,
+fn switch_win_live(
+    s: &mut SwitchWin,
+    target_win: Option<WindowRef>,
+    target_tab: Option<LiveTabpage<'_>>,
     no_display: bool,
 ) -> i32 {
     crate::value::window::eval_retired::reovim_window_block(true);
-    // SAFETY: Caller passes writable `s` and null/live `t` on the editor main thread.
-    let (s_ref, target_tab) = unsafe { (&mut *s, LiveTabpage::from_raw(t)) };
-    switch_win_noblock_live(s_ref, WindowRef::from_raw(w), target_tab, no_display)
+    switch_win_noblock_live(s, target_win, target_tab, no_display)
 }
+export!(switch_win reovim_switch_win_noblock, switch_win_noblock_live);
+export!(switch_win reovim_switch_win, switch_win_live);
 
 /// Safe kernel restoring the window/tabpage saved by `switch_win_noblock_live`.
 pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
