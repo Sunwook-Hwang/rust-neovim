@@ -89,8 +89,8 @@ pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
 pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
 // `buf_T` field offsets of the original initializers.
-pub const B_OP_START: usize = 7704;
-pub const B_OP_END: usize = 7728;
+pub const B_OP_START: usize = reovim_base::typed_refs::buf::OP_START.offset();
+pub const B_OP_END: usize = reovim_base::typed_refs::buf::OP_END.offset();
 
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
