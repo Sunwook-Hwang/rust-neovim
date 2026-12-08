@@ -1,6 +1,5 @@
 //! File, buffer and expression intake preserves autocommand and list lifetimes.
 use super::{List, Stack, command, control, jump, properties, render, retired, window_state};
-use crate::ffi::libc_ext::snprintf;
 use crate::{
     autocmd::dispatch,
     options::{self, OptionData, OptionString, OptionValue},
@@ -145,7 +144,10 @@ fn new_list(cmd: i32, group: usize) -> bool {
 fn jumps(cmd: i32, group: usize) -> bool {
     cmd == IDS[group * 6] || cmd == IDS[group * 6 + 3]
 }
-unsafe fn file(e: *mut Exarg) {
+/// # Safety
+/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_intake_file(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
@@ -259,7 +261,10 @@ unsafe fn buffer_args(
         1
     }
 }
-unsafe fn buffer(e: *mut Exarg) {
+/// # Safety
+/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_intake_buffer(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         if !pre((*e).cmdidx, 1, true) {
             return;
@@ -319,9 +324,6 @@ unsafe fn buffer(e: *mut Exarg) {
         super::reovim_qf_decrement_busy();
     }
 }
-unsafe fn expr_pre(cmd: i32) -> i32 {
-    unsafe { i32::from(pre(cmd, 2, true)) }
-}
 unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
     // SAFETY: Caller guarantees `e` and `tv` are valid pointers.
     unsafe {
@@ -363,7 +365,10 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
         1
     }
 }
-unsafe fn expr(e: *mut Exarg) {
+/// # Safety
+/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_intake_expr(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         if !pre((*e).cmdidx, 2, true) {
             return;
@@ -377,17 +382,6 @@ unsafe fn expr(e: *mut Exarg) {
         value::reovim_tv_free(tv);
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_qf_intake_file,file,(e:*mut Exarg)->());
-export!(reovim_qf_intake_buffer_args,buffer_args,(e:*mut Exarg,out:*mut *mut c_void,first:*mut i32,last:*mut i32)->i32);
-export!(reovim_qf_intake_buffer,buffer,(e:*mut Exarg)->());
-export!(reovim_qf_intake_expr_pre,expr_pre,(cmd:i32)->i32);
-export!(reovim_qf_intake_expr_core,expr_core,(e:*const Exarg,tv:*mut Value)->i32);
-export!(reovim_qf_intake_expr,expr,(e:*mut Exarg)->());
 
 fn format_buffer_title(dst: &mut [u8], title: &[u8], short_name: &[u8]) -> usize {
     if dst.is_empty() {

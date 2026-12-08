@@ -1,6 +1,5 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
 use super::Pointers;
-use crate::ffi::libc_ext::snprintf;
 use crate::value::{self, Dict, List};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
@@ -75,22 +74,46 @@ fn parse_extension_fields<'a>(
     fields
 }
 
+/// Pure Safe Rust formatter for `"Duplicate field name: <field>\0"` into a bounded buffer.
+fn format_duplicate_field(dst: &mut [u8], field: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    for part in [
+        b"Duplicate field name: ".as_slice(),
+        field.unwrap_or(b"[NULL]"),
+    ] {
+        let take = part.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
+
+/// Pure Safe Rust builder for `<name>\0<kind>\0` prefix used by `reovim_tag_expand`.
+fn build_expanded_tag_prefix(name: &[u8], kind: Option<u8>, out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(name.len() + 3);
+    out.extend_from_slice(name);
+    out.push(0);
+    out.push(kind.filter(|&b| b != 0).unwrap_or(b'f'));
+    out.push(0);
+}
+
 unsafe fn duplicate(field: *const u8) {
     // SAFETY: Caller guarantees `field` is null or NUL-terminated and message IO buffer is valid.
     unsafe {
         crate::message::reovim_verbose_enter();
-        let fmt = c"Duplicate field name: %s".as_ptr().cast();
-        let arg = if field.is_null() {
-            c"[NULL]".as_ptr().cast()
-        } else {
-            field
-        };
-        snprintf(
-            crate::message::host::io_buffer(),
-            crate::message::host::io_capacity(),
-            fmt,
-            arg,
-        );
+        let cap = crate::message::host::io_capacity();
+        if cap > 0 {
+            let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
+            let field_bytes =
+                (!field.is_null()).then(|| core::ffi::CStr::from_ptr(field.cast()).to_bytes());
+            format_duplicate_field(dst, field_bytes);
+        }
         crate::message::reovim_smsg(0);
         crate::message::reovim_verbose_leave();
     }
@@ -113,8 +136,6 @@ pub(crate) unsafe fn reovim_tag_expand(
 ) -> i32 {
     // SAFETY: Caller guarantees `pat`, `count`, `output`, `frame`, and `curbuf` are valid.
     unsafe {
-        let mut size = 100;
-        let mut buffer = crate::regex::alloc(size).cast::<u8>();
         let slash = *pat == b'/';
         let flags = tag_expand_flags(names, slash);
         let filename = *(*super::retired::curbuf_ptr())
@@ -131,36 +152,23 @@ pub(crate) unsafe fn reovim_tag_expand(
             frame,
         );
         if result == 1 && !names {
-            let mut i = 0;
-            while i < *count {
+            let mut scratch = Vec::with_capacity(100);
+            for i in 0..*count {
                 let mut tag = MaybeUninit::<Pointers>::uninit();
                 let t = tag.as_mut_ptr();
-                super::parse_match(*(*output).add(i as usize), t);
-                let mut len = (*t).name_end.offset_from((*t).name) as usize;
-                if len > size - 3 {
-                    size = len + 3;
-                    buffer = crate::regex::reovim_regex_realloc(buffer.cast(), size).cast();
-                }
-                ptr::copy((*t).name, buffer, len);
-                *buffer.add(len) = 0;
-                len += 1;
-                *buffer.add(len) = if !(*t).kind.is_null() && *(*t).kind != 0 {
-                    *(*t).kind
-                } else {
-                    b'f'
-                };
-                len += 1;
-                *buffer.add(len) = 0;
-                len += 1;
                 let record = *(*output).add(i as usize);
+                super::parse_match(record, t);
+                let name_len = (*t).name_end.offset_from((*t).name) as usize;
+                let name_bytes = core::slice::from_raw_parts((*t).name, name_len);
+                let kind_byte = (!(*t).kind.is_null()).then(|| *(*t).kind);
+                build_expanded_tag_prefix(name_bytes, kind_byte, &mut scratch);
+                let prefix_len = scratch.len();
                 let filename_len = (*t).filename_end.offset_from((*t).filename) as usize;
-                ptr::copy((*t).filename, record.add(len), filename_len);
-                *record.add(len + filename_len) = 0;
-                ptr::copy(buffer, record, len);
-                i += 1;
+                ptr::copy((*t).filename, record.add(prefix_len), filename_len);
+                *record.add(prefix_len + filename_len) = 0;
+                ptr::copy_nonoverlapping(scratch.as_ptr(), record, prefix_len);
             }
         }
-        crate::regex::free(buffer.cast());
         result
     }
 }
@@ -173,8 +181,7 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) 
             }
             return 0;
         }
-        let buffer = crate::regex::alloc(super::files::MAX_PATH).cast::<u8>();
-        let mut len = 0;
+        let mut buf = Vec::new();
         if !start.is_null() {
             let slice = if end.is_null() {
                 trim_trailing_crlf(core::slice::from_raw_parts(
@@ -184,15 +191,12 @@ unsafe fn field(d: *mut Dict, key: *const u8, start: *const u8, end: *const u8) 
             } else {
                 core::slice::from_raw_parts(start, end.offset_from(start) as usize)
             };
-            len = slice.len().min(super::files::MAX_PATH - 1);
-            ptr::copy_nonoverlapping(slice.as_ptr(), buffer, len);
-            *buffer.add(len) = 0;
+            let len = slice.len().min(super::files::MAX_PATH - 1);
+            buf.reserve_exact(len + 1);
+            buf.extend_from_slice(&slice[..len]);
         }
-        *buffer.add(len) = 0;
-        let result =
-            value::reovim_tv_dict_add_str_len(d, key, crate::text::length(key), buffer, -1);
-        crate::regex::free(buffer.cast());
-        result
+        buf.push(0);
+        value::reovim_tv_dict_add_str_len(d, key, crate::text::length(key), buf.as_ptr(), -1)
     }
 }
 pub(crate) unsafe fn reovim_tag_get_results(
@@ -352,5 +356,22 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn format_duplicate_field_and_expanded_tag_prefix_handle_edge_cases() {
+        let mut buf = [0xffu8; 40];
+        let n = format_duplicate_field(&mut buf, Some(b"kind"));
+        assert_eq!(&buf[..n + 1], b"Duplicate field name: kind\0");
+        let n = format_duplicate_field(&mut buf, None);
+        assert_eq!(&buf[..n + 1], b"Duplicate field name: [NULL]\0");
+
+        let mut prefix = Vec::new();
+        build_expanded_tag_prefix(b"my_fn", Some(b'v'), &mut prefix);
+        assert_eq!(prefix, b"my_fn\0v\0");
+        build_expanded_tag_prefix(b"my_fn", None, &mut prefix);
+        assert_eq!(prefix, b"my_fn\0f\0");
+        build_expanded_tag_prefix(b"my_fn", Some(0), &mut prefix);
+        assert_eq!(prefix, b"my_fn\0f\0");
     }
 }

@@ -3,7 +3,6 @@ use super::{
     Pointers,
     stream::{MatchArgs, SearchInfo, State},
 };
-use crate::ffi::libc_ext::snprintf;
 use core::{ffi::c_void, mem, ptr};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TagFileError {
@@ -105,21 +104,91 @@ unsafe fn position_error(offset: i64) {
         crate::message::reovim_semsg();
     }
 }
+/// Pure Safe Rust formatter for `"Searching tags file <filename>\0"`.
+fn format_searching_tags(dst: &mut [u8], filename: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    for part in [
+        b"Searching tags file ".as_slice(),
+        filename.unwrap_or(b"[NULL]"),
+    ] {
+        let take = part.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
+
+/// Pure Safe Rust formatter matching C `snprintf(dst, dst.len(), "%06d", rank)`.
+fn format_help_rank(dst: &mut [u8], rank: i32) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut tmp = [0u8; 16];
+    let mut start = tmp.len();
+    let mut mag = i64::from(rank).unsigned_abs();
+    loop {
+        start -= 1;
+        tmp[start] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    let digits = &tmp[start..];
+    let neg = rank < 0;
+    let total_width = (digits.len() + usize::from(neg)).max(6);
+    let zeros = total_width - digits.len() - usize::from(neg);
+    let mut pos = 0usize;
+    if neg && pos < max_len {
+        dst[pos] = b'-';
+        pos += 1;
+    }
+    let z_take = zeros.min(max_len - pos);
+    dst[pos..pos + z_take].fill(b'0');
+    pos += z_take;
+    let d_take = digits.len().min(max_len - pos);
+    dst[pos..pos + d_take].copy_from_slice(&digits[..d_take]);
+    pos += d_take;
+    dst[pos] = 0;
+    pos
+}
+
+/// Pure Safe Rust bucket selector for tag match priority (`0..16`).
+#[inline]
+fn tag_match_bucket(static_tag: bool, current: bool, ic_mismatch: bool, regexp: bool) -> usize {
+    let mut bucket = if static_tag {
+        if current { 0 } else { 3 }
+    } else if current {
+        1
+    } else {
+        2
+    };
+    if ic_mismatch {
+        bucket += 4;
+    }
+    if regexp {
+        bucket += 8;
+    }
+    bucket
+}
+
 unsafe fn searching(filename: *mut u8) {
+    // SAFETY: `filename` is null or NUL-terminated; message IO buffer is valid on main thread.
     unsafe {
         crate::message::reovim_verbose_enter();
-        let fmt = c"Searching tags file %s".as_ptr().cast();
-        let arg = if filename.is_null() {
-            c"[NULL]".as_ptr().cast()
-        } else {
-            filename.cast_const()
-        };
-        snprintf(
-            crate::message::host::io_buffer(),
-            crate::message::host::io_capacity(),
-            fmt,
-            arg,
-        );
+        let cap = crate::message::host::io_capacity();
+        if cap > 0 {
+            let dst = core::slice::from_raw_parts_mut(crate::message::host::io_buffer(), cap);
+            let fname = (!filename.is_null())
+                .then(|| core::ffi::CStr::from_ptr(filename.cast()).to_bytes());
+            format_searching_tags(dst, fname);
+        }
         crate::message::reovim_smsg(0);
         crate::message::reovim_verbose_leave();
     }
@@ -141,19 +210,12 @@ unsafe fn add(
             frame,
         ) != 0;
         let static_tag = super::static_tag(t);
-        let mut bucket = if static_tag {
-            if current { 0 } else { 3 }
-        } else if current {
-            1
-        } else {
-            2
-        };
-        if (*(*s).pattern).matched.ic && !(*a).exact_case {
-            bucket += 4;
-        }
-        if (*a).regexp {
-            bucket += 8;
-        }
+        let bucket = tag_match_bucket(
+            static_tag,
+            current,
+            (*(*s).pattern).matched.ic && !(*a).exact_case,
+            (*a).regexp,
+        );
         let record;
         if (*s).help_only {
             *(*t).name_end = 0;
@@ -169,12 +231,8 @@ unsafe fn add(
                 if (*a).regexp { (*a).offset } else { 0 },
                 !(*a).exact_case,
             ) + (*s).priority;
-            snprintf(
-                record.add(len + 4),
-                size - (len + 4),
-                c"%06d".as_ptr().cast(),
-                rank,
-            );
+            let rank_dst = core::slice::from_raw_parts_mut(record.add(len + 4), size - (len + 4));
+            format_help_rank(rank_dst, rank);
             *(*t).name_end = b'\t';
         } else if (*s).flags & 2 != 0 {
             if (*s).search_pattern {
@@ -373,7 +431,10 @@ pub(crate) unsafe fn reovim_tag_in_file(
 
 #[cfg(test)]
 mod tag_collect_format_tests {
-    use super::{TagFileError, format_position_error, format_tag_file_error};
+    use super::{
+        TagFileError, format_help_rank, format_position_error, format_searching_tags,
+        format_tag_file_error, tag_match_bucket,
+    };
 
     #[test]
     fn format_tag_file_and_position_errors_handle_raw_bytes_and_i64() {
@@ -389,5 +450,28 @@ mod tag_collect_format_tests {
 
         let n = format_position_error(&mut buf, 123456789012);
         assert_eq!(&buf[..n + 1], b"Before byte 123456789012\0");
+    }
+
+    #[test]
+    fn format_searching_tags_help_rank_and_bucket_match_c_behavior() {
+        let mut buf = [0xffu8; 40];
+        let n = format_searching_tags(&mut buf, Some(b"tags"));
+        assert_eq!(&buf[..n + 1], b"Searching tags file tags\0");
+        let n = format_searching_tags(&mut buf, None);
+        assert_eq!(&buf[..n + 1], b"Searching tags file [NULL]\0");
+
+        let mut rbuf = [0xffu8; 11];
+        let n = format_help_rank(&mut rbuf, 42);
+        assert_eq!(&rbuf[..n + 1], b"000042\0");
+        let n = format_help_rank(&mut rbuf, -7);
+        assert_eq!(&rbuf[..n + 1], b"-00007\0");
+        let n = format_help_rank(&mut rbuf, 1234567);
+        assert_eq!(&rbuf[..n + 1], b"1234567\0");
+
+        assert_eq!(tag_match_bucket(true, true, false, false), 0);
+        assert_eq!(tag_match_bucket(false, true, false, false), 1);
+        assert_eq!(tag_match_bucket(false, false, false, false), 2);
+        assert_eq!(tag_match_bucket(true, false, false, false), 3);
+        assert_eq!(tag_match_bucket(false, true, true, true), 1 + 4 + 8);
     }
 }
