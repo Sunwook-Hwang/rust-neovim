@@ -3,7 +3,6 @@
 use self::job_start_funcs_retired::*;
 use super::*;
 use crate::decoration::ApiError;
-const SYSTEM: *const system::SystemHost = &raw const reovim_system_host;
 const BUFFER: *const *mut u8 = curbuf.get().cast_const().cast();
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const OFFSETS: [usize; 13] = [
@@ -66,17 +65,19 @@ pub(crate) fn format_terminal_bufname(
     pos
 }
 unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {
+    // SAFETY: `dict` is a live `Dict*` and `key` is a static NUL-terminated ASCII string.
     unsafe { crate::value::reovim_tv_dict_get_number_def(dict, key, 0) }
 }
 unsafe fn live_terminal(channel: *mut u8) -> bool {
+    // SAFETY: `channel` is a live `Channel*` on the editor main thread.
     unsafe {
         let term = *channel.add(OFFSETS[11]).cast::<*mut u8>();
         !term.is_null() && funcs_retired::native::terminal_buf(term.cast()) != 0
     }
 }
-/// # Safety
-/// Native channel services take argv/environment/callback ownership and can reenter buffer state.
-pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) {
+
+pub(crate) unsafe fn reovim_job_start(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
     unsafe {
         (*result).kind = NUMBER;
         (*result).data.number = 0;
@@ -85,7 +86,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
         }
         let mut command = ptr::null();
         let mut executable = true;
-        let argv = system::reovim_system_argv(SYSTEM, args, &mut command, &mut executable);
+        let argv = system::reovim_system_argv(args, &mut command, &mut executable);
         if argv.is_null() {
             (*result).data.number = if executable { 0 } else { -1 };
             return;
@@ -170,13 +171,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            if !system::reovim_system_job_callbacks(
-                SYSTEM,
-                options,
-                &mut stdout,
-                &mut stderr,
-                &mut exit,
-            ) {
+            if !system::reovim_system_job_callbacks(options, &mut stdout, &mut stderr, &mut exit) {
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
@@ -208,7 +203,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
                 }
                 funcs_retired::native::buf_close_terminal((*BUFFER).cast());
             }
-            job_start_funcs_retired::reovim_job_assert(!rpc);
+            debug_assert!(!rpc);
             term_name = c"xterm-256color".as_ptr().cast();
             if cwd.is_null() {
                 cwd = c".".as_ptr().cast();

@@ -1958,8 +1958,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
                 data: ptr::null_mut(),
             },
         );
-        *var_host::redir_end() = lvalue::reovim_lvalue_get(
-            super::vars::retired::var_runtime_host::lvalue(),
+        *var_host::redir_end() = lvalue::get_lval(
             *var_host::redir_name(),
             ptr::null_mut(),
             *var_host::redir_value(),
@@ -1970,10 +1969,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
         );
         let end = *var_host::redir_end();
         if end.is_null() || (**var_host::redir_value()).name.is_null() || *end != 0 {
-            lvalue::reovim_lvalue_clear(
-                super::vars::retired::var_runtime_host::lvalue(),
-                *var_host::redir_value(),
-            );
+            lvalue::clear_lval(*var_host::redir_value());
             if !end.is_null() && *end != 0 {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     eval_host::trailing_arg(),
@@ -1998,8 +1994,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
                 string: crate::value::host::empty().cast_mut(),
             },
         };
-        lvalue::reovim_lvalue_set(
-            super::vars::retired::var_runtime_host::lvalue(),
+        lvalue::set_var_lval(
             *var_host::redir_value(),
             end,
             &mut tv,
@@ -2011,10 +2006,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
                 c"=".as_ptr().cast()
             },
         );
-        lvalue::reovim_lvalue_clear(
-            super::vars::retired::var_runtime_host::lvalue(),
-            *var_host::redir_value(),
-        );
+        lvalue::clear_lval(*var_host::redir_value());
         if reovim_base::editor_globals::called_emsg() > before {
             *var_host::redir_end() = ptr::null_mut();
             var_redir_stop(e);
@@ -2050,8 +2042,7 @@ parser!(var_redir_stop, (e) -> (), {
                         string: (*var_host::redir_array()).data,
                     },
                 };
-                *var_host::redir_end() = lvalue::reovim_lvalue_get(
-                    super::vars::retired::var_runtime_host::lvalue(),
+                *var_host::redir_end() = lvalue::get_lval(
                     *var_host::redir_name(),
                     ptr::null_mut(),
                     *var_host::redir_value(),
@@ -2063,8 +2054,7 @@ parser!(var_redir_stop, (e) -> (), {
                 if !(*var_host::redir_end()).is_null()
                     && !(**var_host::redir_value()).name.is_null()
                 {
-                    lvalue::reovim_lvalue_set(
-                        super::vars::retired::var_runtime_host::lvalue(),
+                    lvalue::set_var_lval(
                         *var_host::redir_value(),
                         *var_host::redir_end(),
                         &mut tv,
@@ -2073,10 +2063,7 @@ parser!(var_redir_stop, (e) -> (), {
                         c".".as_ptr().cast(),
                     );
                 }
-                lvalue::reovim_lvalue_clear(
-                    super::vars::retired::var_runtime_host::lvalue(),
-                    *var_host::redir_value(),
-                );
+                lvalue::clear_lval(*var_host::redir_value());
             }
             crate::allocation::xfree((*var_host::redir_array()).data.cast());
             (*var_host::redir_array()).data = ptr::null_mut();

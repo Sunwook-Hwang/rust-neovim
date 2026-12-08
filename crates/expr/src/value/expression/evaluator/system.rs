@@ -48,10 +48,7 @@ fn strip_crnl_in_place(buf: &mut [u8]) -> usize {
     write
 }
 
-/// # Safety
-/// Native storage, platform services and ownership obey pinned system contracts.
-pub unsafe extern "C" fn reovim_system_save_string(
-    _host: *const SystemHost,
+pub(crate) unsafe fn reovim_system_save_string(
     tv: *mut Value,
     length: *mut isize,
     endnl: bool,
@@ -114,10 +111,7 @@ pub unsafe extern "C" fn reovim_system_save_string(
     }
 }
 
-/// # Safety
-/// Native storage, platform services and ownership obey pinned system contracts.
-pub unsafe extern "C" fn reovim_system_argv(
-    _host: *const SystemHost,
+pub(crate) unsafe fn reovim_system_argv(
     tv: *mut Value,
     command: *mut *const u8,
     executable: *mut bool,
@@ -173,14 +167,7 @@ pub unsafe extern "C" fn reovim_system_argv(
     }
 }
 
-/// # Safety
-/// Native storage, platform services and ownership obey pinned system contracts.
-pub unsafe extern "C" fn reovim_system_output(
-    host: *const SystemHost,
-    args: *mut Value,
-    ret: *mut Value,
-    retlist: bool,
-) {
+pub(crate) unsafe fn reovim_system_output(args: *mut Value, ret: *mut Value, retlist: bool) {
     // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the editor main thread.
     unsafe {
         let profiling = reovim_base::editor_globals::do_profiling() == PROFILE_YES;
@@ -190,13 +177,13 @@ pub unsafe extern "C" fn reovim_system_output(
             return;
         }
         let mut len = 0;
-        let input = reovim_system_save_string(host, args.add(1), &mut len, false, false);
+        let input = reovim_system_save_string(args.add(1), &mut len, false, false);
         if len < 0 {
             assert!(input.is_null());
             return;
         }
         let mut executable = true;
-        let argv = reovim_system_argv(host, args, ptr::null_mut(), &mut executable);
+        let argv = reovim_system_argv(args, ptr::null_mut(), &mut executable);
         if argv.is_null() {
             if !executable {
                 hosts::reovim_system_shell_error(-1);
@@ -253,32 +240,7 @@ pub unsafe extern "C" fn reovim_system_output(
     }
 }
 
-/// # Safety
-/// Native storage, platform services and ownership obey pinned system contracts.
-pub unsafe extern "C" fn reovim_f_system(
-    host: *const SystemHost,
-    args: *mut Value,
-    ret: *mut Value,
-) {
-    // SAFETY: Forwards validated builtin arguments to `reovim_system_output`.
-    unsafe { reovim_system_output(host, args, ret, false) }
-}
-
-/// # Safety
-/// Native storage, platform services and ownership obey pinned system contracts.
-pub unsafe extern "C" fn reovim_f_systemlist(
-    host: *const SystemHost,
-    args: *mut Value,
-    ret: *mut Value,
-) {
-    // SAFETY: Forwards validated builtin arguments to `reovim_system_output`.
-    unsafe { reovim_system_output(host, args, ret, true) }
-}
-
-/// # Safety
-/// Native storage, platform services and ownership obey pinned system contracts.
-pub unsafe extern "C" fn reovim_system_job_callbacks(
-    _host: *const SystemHost,
+pub(crate) unsafe fn reovim_system_job_callbacks(
     options: *mut Dict,
     stdout: *mut CallbackReader,
     stderr: *mut CallbackReader,
@@ -322,13 +284,7 @@ pub unsafe extern "C" fn reovim_system_job_callbacks(
     }
 }
 
-/// # Safety
-/// Native storage, platform services and ownership obey pinned system contracts.
-pub unsafe extern "C" fn reovim_system_find_job(
-    _host: *const SystemHost,
-    id: u64,
-    show: bool,
-) -> *mut u8 {
+pub(crate) fn reovim_system_find_job(id: u64, show: bool) -> *mut u8 {
     // SAFETY: Live `ChannelTable` is queried on the editor main thread via `channel::find`.
     unsafe {
         let channel = crate::event::channel::find(id).cast::<u8>();

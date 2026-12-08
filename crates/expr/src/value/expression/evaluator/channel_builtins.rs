@@ -1,9 +1,8 @@
 //! Channel builtin argument control uses Rust value serialization and job lookup.
-use self::channel_builtins_funcs_retired::{on_print, reovim_system_host};
+use self::channel_builtins_funcs_retired::on_print;
 use super::*;
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef, tv_string_or_empty as string};
 
-const SYSTEM: *const system::SystemHost = &raw const reovim_system_host;
 const UNIX: bool = cfg!(unix);
 const PARTS: [i32; 5] = [4, 0, 1, 2, 3];
 const PTY_TYPE: i32 = 1;
@@ -182,7 +181,7 @@ pub(crate) unsafe fn reovim_f_chansend(args: *mut Value, ret: *mut Value) {
                 ptr::null_mut()
             }
         } else {
-            system::reovim_system_save_string(SYSTEM, args.add(1), &mut len, false, crlf)
+            system::reovim_system_save_string(args.add(1), &mut len, false, crlf)
         };
         if input.is_null() {
             return;
@@ -211,7 +210,7 @@ pub(crate) unsafe fn reovim_f_jobpid(args: *mut Value, ret: *mut Value) {
             invalid();
             return;
         }
-        let channel = system::reovim_system_find_job(SYSTEM, (*args).data.number as u64, true);
+        let channel = system::reovim_system_find_job((*args).data.number as u64, true);
         if channel.is_null() {
             return;
         }
@@ -233,7 +232,7 @@ pub(crate) unsafe fn reovim_f_jobresize(args: *mut Value, ret: *mut Value) {
             invalid();
             return;
         }
-        let channel = system::reovim_system_find_job(SYSTEM, (*args).data.number as u64, true);
+        let channel = system::reovim_system_find_job((*args).data.number as u64, true);
         if channel.is_null() {
             return;
         }
@@ -262,7 +261,7 @@ pub(crate) unsafe fn reovim_f_jobstop(args: *mut Value, ret: *mut Value) {
             invalid();
             return;
         }
-        let channel = system::reovim_system_find_job(SYSTEM, (*args).data.number as u64, false);
+        let channel = system::reovim_system_find_job((*args).data.number as u64, false);
         if channel.is_null() {
             return;
         }

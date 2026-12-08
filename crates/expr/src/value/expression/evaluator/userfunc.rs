@@ -1499,7 +1499,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
         let mut lead=parser::reovim_eval_fname_script(start);
         if lead>2{start=start.add(lead as usize);}
         let mut lv = LValue::default();
-        let end=lvalue::reovim_lvalue_get(fn_host::lvalue(),start,ptr::null_mut(),&mut lv,false,skip,flags|16,if lead>2{0}else{2});
+        let end=lvalue::get_lval(start,ptr::null_mut(),&mut lv,false,skip,flags|16,if lead>2{0}else{2});
         let lp: *mut LValue = &mut lv;let mut output=ptr::null_mut();
         'translate: {
             if end==start{if !skip{argument_error(FuncArgError::FuncNameRequired,start);}break 'translate;}
@@ -1602,7 +1602,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
             *output.add(total_len) = 0;
             *cursor = end;
         }
-        lvalue::reovim_lvalue_clear(fn_host::lvalue(),lp);output
+        lvalue::clear_lval(lp);output
     }
 });
 

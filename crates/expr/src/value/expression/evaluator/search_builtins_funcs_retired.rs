@@ -12,7 +12,8 @@ pub(crate) use crate::options::ids::K_OPT_CPOPTIONS;
 pub(crate) const K_OPT_VAL_TYPE_STRING: i32 = 2;
 
 /// `set_option_value_give_err(kOptCpoptions, CSTR_AS_OPTVAL(value), 0)`.
-pub unsafe extern "C" fn reovim_search_restore_option(value: *const u8) {
+pub(super) unsafe fn reovim_search_restore_option(value: *const u8) {
+    // SAFETY: `value` is null or a valid NUL-terminated `'cpoptions'` string on the main thread.
     unsafe {
         let size = if value.is_null() {
             0
@@ -31,10 +32,6 @@ pub unsafe extern "C" fn reovim_search_restore_option(value: *const u8) {
         set_option_value_give_err(K_OPT_CPOPTIONS, value, 0);
     }
 }
-/// `assert(condition)`.
-pub extern "C" fn reovim_search_assert(condition: bool) {
-    debug_assert!(condition);
-}
 
 /// # Safety
 /// As the C function.
@@ -50,6 +47,7 @@ pub unsafe extern "C" fn do_searchpair(
     lnum_stop: i32,
     time_limit: i64,
 ) -> i32 {
+    // SAFETY: Caller supplies valid search pattern/skip/position pointers on the main thread.
     unsafe {
         super::reovim_search_pair(
             spat, mpat, epat, dir, skip, flags, match_pos, lnum_stop, time_limit,

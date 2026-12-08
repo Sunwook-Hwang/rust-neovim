@@ -28,7 +28,8 @@ const KEEP: i32 = 0x400;
 const SEARCH_START: i32 = 0x100;
 const SEARCH_END: i32 = 0x40;
 const SEARCH_COLUMN: i32 = 0x1000;
-unsafe fn cursor() -> *mut Position {
+fn cursor() -> *mut Position {
+    // SAFETY: `curwin` is live on the editor main thread and `CURSOR` is `offsetof(win_T, w_cursor)`.
     unsafe { (*WINDOW).add(CURSOR).cast() }
 }
 fn equal(a: Position, b: Position) -> bool {
@@ -325,7 +326,7 @@ unsafe fn fast_search_pair_ascii(
 }
 /// # Safety
 /// Arguments, positions and live Native window/buffer pointers satisfy search's contract.
-pub unsafe extern "C" fn reovim_search_common(
+pub(crate) unsafe fn reovim_search_common(
     args: *mut Value,
     matched: *mut Position,
     output_flags: *mut i32,
@@ -441,7 +442,7 @@ pub unsafe extern "C" fn reovim_search_common(
 /// # Safety
 /// Patterns are live NUL-terminated strings; skip may change window and option state.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_search_pair(
+pub(crate) unsafe fn reovim_search_pair(
     start: *const u8,
     middle: *const u8,
     end: *const u8,
@@ -610,10 +611,7 @@ pub unsafe extern "C" fn reovim_search_pair(
 }
 /// # Safety
 /// Pair arguments follow Vimscript's optional flags/skip/line/timeout order.
-pub unsafe extern "C" fn reovim_search_pair_common(
-    args: *mut Value,
-    matched: *mut Position,
-) -> i32 {
+pub(crate) unsafe fn reovim_search_pair_common(args: *mut Value, matched: *mut Position) -> i32 {
     unsafe {
         let saved = *WRAPSCAN != 0;
         let mut returned = 0;
@@ -681,7 +679,7 @@ pub unsafe extern "C" fn reovim_f_search(args: *mut Value, result: *mut Value) {
 }
 /// # Safety
 /// Builtin arguments and return list follow the Native searchpos contract.
-pub unsafe extern "C" fn reovim_f_searchpos(args: *mut Value, result: *mut Value) {
+pub(crate) unsafe fn reovim_f_searchpos(args: *mut Value, result: *mut Value) {
     unsafe {
         let mut matched = zero();
         let mut flags = 0;
@@ -698,14 +696,14 @@ pub unsafe extern "C" fn reovim_f_searchpos(args: *mut Value, result: *mut Value
 }
 /// # Safety
 /// Builtin arguments follow the Native searchpair contract.
-pub unsafe extern "C" fn reovim_f_searchpair(args: *mut Value, result: *mut Value) {
+pub(crate) unsafe fn reovim_f_searchpair(args: *mut Value, result: *mut Value) {
     unsafe {
         (*result).data.number = i64::from(reovim_search_pair_common(args, ptr::null_mut()));
     }
 }
 /// # Safety
 /// Return list is allocated before the paired search, preserving callback-visible order.
-pub unsafe extern "C" fn reovim_f_searchpairpos(args: *mut Value, result: *mut Value) {
+pub(crate) unsafe fn reovim_f_searchpairpos(args: *mut Value, result: *mut Value) {
     unsafe {
         let mut matched = zero();
         crate::value::reovim_tv_list_alloc_ret(result, 2);

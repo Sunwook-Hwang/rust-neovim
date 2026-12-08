@@ -11,21 +11,20 @@ pub(super) const NAME_SIZE: usize = 4096;
 pub(super) const IO_SIZE: usize = 1025;
 
 /// `apply_autocmds(event, NULL.cast(), NULL.cast(), false, buf.cast())`.
-pub unsafe extern "C" fn reovim_job_autocmd(event: i32, buf: *mut u8) {
+pub(super) unsafe fn reovim_job_autocmd(event: i32, buf: *mut u8) {
+    // SAFETY: `buf` is a valid `buf_T*` and `event` is a valid autocmd event id.
     unsafe {
         apply_autocmds(event, ptr::null_mut(), ptr::null_mut(), false, buf.cast());
     }
 }
 /// `home_replace(NULL.cast(), name, dest, size, true)`.
-pub unsafe extern "C" fn reovim_job_home(name: *const u8, dest: *mut u8, size: usize) -> usize {
+pub(super) unsafe fn reovim_job_home(name: *const u8, dest: *mut u8, size: usize) -> usize {
+    // SAFETY: `name` is NUL-terminated and `dest` is writable for `size` bytes.
     unsafe { home_replace(ptr::null(), name, dest, size, true) }
 }
-/// `assert(condition)`.
-pub extern "C" fn reovim_job_assert(condition: bool) {
-    debug_assert!(condition);
-}
 /// Reports an invalid `jobstart()` request.
-pub unsafe extern "C" fn reovim_job_diagnostic(kind: i32, text: *const u8, number: i32) {
+pub(super) unsafe fn reovim_job_diagnostic(kind: i32, text: *const u8, number: i32) {
+    // SAFETY: `text` is a valid NUL-terminated string when used by `kind == 0 | 1`.
     unsafe {
         match kind {
             0 => {

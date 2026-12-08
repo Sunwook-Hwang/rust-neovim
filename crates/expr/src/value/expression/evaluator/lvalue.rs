@@ -729,45 +729,7 @@ pub(super) unsafe fn set_var_lval(
     }
 }
 
-macro_rules! lvalue_abi {
-    ($symbol:ident => $inner:ident ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Native arguments and host services satisfy the pinned lvalue contract.
-        pub unsafe extern "C" fn $symbol(_host: *const LValueHost, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the native lvalue ABI contract.
-            unsafe { $inner($($arg),*) }
-        }
-    };
-}
-
-lvalue_abi!(reovim_lvalue_get => get_lval(
-    name: *mut u8,
-    result: *mut Value,
-    lp: *mut LValue,
-    unlet: bool,
-    skip: bool,
-    flags: i32,
-    name_flags: i32
-) -> *mut u8);
-
-lvalue_abi!(reovim_lvalue_clear => clear_lval(lp: *mut LValue) -> ());
-
-lvalue_abi!(reovim_lvalue_set => set_var_lval(
-    lp: *mut LValue,
-    end: *mut u8,
-    result: *mut Value,
-    copy: bool,
-    constant: bool,
-    op: *const u8
-) -> ());
-
-/// # Safety
-/// Native arguments and host services satisfy the pinned lvalue contract.
-pub unsafe extern "C" fn reovim_f_islocked(
-    _host: *const LValueHost,
-    args: *mut Value,
-    ret: *mut Value,
-) {
+pub(crate) unsafe fn reovim_f_islocked(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller guarantees `args` and `ret` are valid Vimscript builtin `Value` pointers.
     unsafe {
         (*ret).data.number = -1;
