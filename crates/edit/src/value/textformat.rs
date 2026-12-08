@@ -841,7 +841,7 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
                 *plinep.add(len as usize + 1) = 0;
                 let _ = retired::ml_replace((*cursor()).line, plinep, false);
                 // remove the space later
-                *retired::did_add_space.get() = true;
+                DID_ADD_SPACE.with(|c| c.set(true));
             } else {
                 // may remove added space
                 check_auto_format(false);
@@ -853,19 +853,24 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
 }
 export!(reovim_auto_format,auto_format,(trailblank:bool,prev_line:bool) -> ());
 
+std::thread_local! {
+    /// `auto_format()` added an extra space under the cursor.
+    static DID_ADD_SPACE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
 /// When an extra space was added to continue a paragraph for auto-formatting,
 /// delete it now.  The space must be under the cursor, just after the insert
 /// position.
 unsafe fn check_auto_format(end_insert: bool) {
     unsafe {
-        if !*retired::did_add_space.get() {
+        if !DID_ADD_SPACE.with(core::cell::Cell::get) {
             return;
         }
 
         let cc = retired::gchar_cursor();
         if !whitechar(cc) {
             // Somehow the space was removed already.
-            *retired::did_add_space.get() = false;
+            DID_ADD_SPACE.with(|c| c.set(false));
         } else {
             let mut c = i32::from(b' ');
             if !end_insert {
@@ -876,7 +881,7 @@ unsafe fn check_auto_format(end_insert: bool) {
             if c != 0 {
                 // The space is no longer at the end of the line, delete it.
                 let _ = retired::del_char(false);
-                *retired::did_add_space.get() = false;
+                DID_ADD_SPACE.with(|c| c.set(false));
             }
         }
     }

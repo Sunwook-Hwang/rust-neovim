@@ -5,26 +5,13 @@
 //! `tests/display_retired_plines_move_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::scroll::{self, LineOffset};
-use crate::value::mbyte::Position;
-use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use core::ffi::c_void;
 
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
 pub(super) use crate::value::normal_mode::retired::{
     entry_nv_g_home_m_cmd as nv_g_home_m_cmd, entry_nv_screengo as nv_screengo,
 };
 pub(super) use reovim_display::diff::retired::diff_get_corresponding_line;
-
-// File-scope state of the retired C file: the window and cursor position
-// `do_check_cursorbind` saw last.
-pub(super) static reovim_cursorbind_previous_window: SyncCell<*mut c_void> =
-    SyncCell::new(ptr::null_mut());
-pub(super) static reovim_cursorbind_previous_position: SyncCell<Position> =
-    SyncCell::new(Position {
-        line: 0,
-        col: 0,
-        extra: 0,
-    });
 
 /// Port of the static `reovim_scroll_normal_screen_move` callback (drops the result).
 /// The other static callbacks of `move.c` only forwarded to a C function of the same

@@ -1,7 +1,7 @@
 #![allow(unused_variables)]
 //! Editor APIs compose canonical owners; callbacks retain Native ordering and lifetimes.
 #![allow(clippy::too_many_arguments)]
-use reovim_base::SyncCell;
+use core::cell::Cell;
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = 10576;
 use super::{converter, helpers};
@@ -210,10 +210,6 @@ pub mod vim_hf {
     #[inline(always)]
     pub(crate) fn runtime_flags() -> [i32; 2] {
         ([512, 1])
-    }
-    #[inline(always)]
-    pub(crate) fn paste_cancelled() -> *mut bool {
-        PASTE_CANCELLED.get()
     }
     #[inline(always)]
     pub(crate) fn no_wait_return() -> *mut i32 {
@@ -1638,21 +1634,18 @@ unsafe fn paste(
             invalid_integer(err, c"phase", phase);
             return false;
         }
-        if phase == -1 || phase == 1 {
-            *vim_hf::paste_cancelled() = false;
-            let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *crate::value::window::host::current_buf(),
-            )
-            .read(reovim_state::typed_refs::buf::TERMINAL);
-            if !term.is_null() {
-                crate::terminal::retired::c_terminal_set_streamed_paste(term, true);
+        match with_paste_stream_state(|st| st.begin_phase(phase)) {
+            PasteBeginAction::StartStream => {
+                let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    *crate::value::window::host::current_buf(),
+                )
+                .read(reovim_state::typed_refs::buf::TERMINAL);
+                if !term.is_null() {
+                    crate::terminal::retired::c_terminal_set_streamed_paste(term, true);
+                }
             }
-        } else if *vim_hf::paste_cancelled() {
-            let result = !*vim_hf::paste_cancelled();
-            if phase == 3 {
-                *vim_hf::paste_cancelled() = false;
-            }
-            return result;
+            PasteBeginAction::ShortCircuitFalse => return false,
+            PasteBeginAction::Continue => {}
         }
         let lines = helpers::reovim_api_string_to_array(data, crlf, arena);
         let mut items = [
@@ -1675,32 +1668,26 @@ unsafe fn paste(
             arena,
             err,
         );
-        let accepted = !(rv.kind == 1 && !rv.data.boolean);
-        if (*err).kind != -1 || !accepted {
-            *vim_hf::paste_cancelled() = true;
-        }
+        let accepted = (*err).kind == -1 && !(rv.kind == 1 && !rv.data.boolean);
+        let plan = with_paste_stream_state(|st| st.finish_phase(phase, accepted));
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
         let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
         )
         .read(reovim_state::typed_refs::buf::TERMINAL);
-        if (phase == -1 || phase == 3 || *vim_hf::paste_cancelled()) && !term.is_null() {
+        if plan.clear_streamed_paste && !term.is_null() {
             crate::terminal::retired::c_terminal_set_streamed_paste(term, false);
         }
-        if !*vim_hf::paste_cancelled() && (phase == -1 || phase == 1) {
+        if plan.store_start {
             buffer::reovim_paste_store(id, 0, helpers::empty_string(), crlf);
         }
-        if !*vim_hf::paste_cancelled() {
+        if plan.store_chunk {
             buffer::reovim_paste_store(id, -1, data, crlf);
         }
-        if phase == 3 || phase == if *vim_hf::paste_cancelled() { 2 } else { -1 } {
+        if plan.store_end {
             buffer::reovim_paste_store(id, 1, helpers::empty_string(), crlf);
         }
-        let result = !*vim_hf::paste_cancelled();
-        if phase == -1 || phase == 3 {
-            *vim_hf::paste_cancelled() = false;
-        }
-        result
+        plan.result
     }
 }
 unsafe fn put_text(
@@ -2716,7 +2703,82 @@ use crate::os_proc::os_proc_children;
 use crate::os_proc::os_proc_info;
 use crate::runtime::retired::c_script_autoload as script_autoload;
 use crate::ui::retired::ui_call_screenshot;
-static PASTE_CANCELLED: SyncCell<bool> = SyncCell::new(false);
+
+/// Pure Safe Rust state machine for `nvim_paste` streamed-paste cancellation (`phase` -1/1/2/3),
+/// replacing `PASTE_CANCELLED: SyncCell<bool>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PasteStreamState {
+    cancelled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PasteBeginAction {
+    StartStream,
+    Continue,
+    ShortCircuitFalse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PasteFinishPlan {
+    clear_streamed_paste: bool,
+    store_start: bool,
+    store_chunk: bool,
+    store_end: bool,
+    result: bool,
+}
+
+impl PasteStreamState {
+    const fn new() -> Self {
+        Self { cancelled: false }
+    }
+
+    fn begin_phase(&mut self, phase: i64) -> PasteBeginAction {
+        if phase == -1 || phase == 1 {
+            self.cancelled = false;
+            PasteBeginAction::StartStream
+        } else if self.cancelled {
+            if phase == 3 {
+                self.cancelled = false;
+            }
+            PasteBeginAction::ShortCircuitFalse
+        } else {
+            PasteBeginAction::Continue
+        }
+    }
+
+    fn finish_phase(&mut self, phase: i64, accepted: bool) -> PasteFinishPlan {
+        if !accepted {
+            self.cancelled = true;
+        }
+        let cancelled = self.cancelled;
+        let plan = PasteFinishPlan {
+            clear_streamed_paste: phase == -1 || phase == 3 || cancelled,
+            store_start: !cancelled && (phase == -1 || phase == 1),
+            store_chunk: !cancelled,
+            store_end: phase == 3 || phase == if cancelled { 2 } else { -1 },
+            result: !cancelled,
+        };
+        if phase == -1 || phase == 3 {
+            self.cancelled = false;
+        }
+        plan
+    }
+}
+
+std::thread_local! {
+    static PASTE_STREAM_STATE: Cell<PasteStreamState> =
+        const { Cell::new(PasteStreamState::new()) };
+}
+
+fn with_paste_stream_state<R>(f: impl FnOnce(&mut PasteStreamState) -> R) -> R {
+    PASTE_STREAM_STATE.with(|cell| {
+        let mut st = cell.get();
+        let out = f(&mut st);
+        cell.set(st);
+        out
+    })
+}
+
 unsafe extern "C" fn process_info(pid: i32, arena: *mut Arena) -> Dict {
     #[cfg(windows)]
     {
@@ -2873,3 +2935,53 @@ native_callback_export!(reovim_api_vim_term_write_native,term_write,(bytes:*cons
 native_callback!(reovim_api_vim_term_resize_native,term_resize,(width:u16,height:u16,ch:*mut c_void));
 native_callback!(reovim_api_vim_term_resume_native,term_resume,(ch:*mut c_void));
 native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));
+
+#[cfg(test)]
+mod vim_api_safe_tests {
+    use super::{PasteBeginAction, PasteFinishPlan, PasteStreamState};
+
+    #[test]
+    fn paste_stream_state_handles_oneshot_stream_and_cancellation() {
+        let mut st = PasteStreamState::new();
+        assert_eq!(st.begin_phase(-1), PasteBeginAction::StartStream);
+        assert_eq!(
+            st.finish_phase(-1, true),
+            PasteFinishPlan {
+                clear_streamed_paste: true,
+                store_start: true,
+                store_chunk: true,
+                store_end: true,
+                result: true,
+            }
+        );
+        assert!(!st.cancelled);
+
+        assert_eq!(st.begin_phase(1), PasteBeginAction::StartStream);
+        assert_eq!(
+            st.finish_phase(1, true),
+            PasteFinishPlan {
+                clear_streamed_paste: false,
+                store_start: true,
+                store_chunk: true,
+                store_end: false,
+                result: true,
+            }
+        );
+        assert_eq!(st.begin_phase(2), PasteBeginAction::Continue);
+        assert_eq!(
+            st.finish_phase(2, false),
+            PasteFinishPlan {
+                clear_streamed_paste: true,
+                store_start: false,
+                store_chunk: false,
+                store_end: true,
+                result: false,
+            }
+        );
+        assert!(st.cancelled);
+        assert_eq!(st.begin_phase(2), PasteBeginAction::ShortCircuitFalse);
+        assert!(st.cancelled);
+        assert_eq!(st.begin_phase(3), PasteBeginAction::ShortCircuitFalse);
+        assert!(!st.cancelled);
+    }
+}

@@ -328,6 +328,11 @@ unsafe fn start_ps(lnum: i32, para: i32, both: bool) -> bool {
 }
 export!(reovim_start_ps,start_ps,(lnum:i32,para:i32,both:bool) -> bool);
 
+std::thread_local! {
+    /// True for "W", "B" or "E" (bigword class mode in `cls()`).
+    static CLS_BIGWORD: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
 /// Class of the character under the cursor: 0 for blank or NUL, 1 for
 /// punctuation, 2 or higher for keyword characters.  With a big word every
 /// non-blank is class 1.
@@ -339,7 +344,7 @@ unsafe fn cls() -> i32 {
         }
         c = retired::utf_class(c);
         // If cls_bigword is true, report all non-blank characters as class 1.
-        if c != 0 && *retired::cls_bigword.get() {
+        if c != 0 && CLS_BIGWORD.with(core::cell::Cell::get) {
             return 1;
         }
         c
@@ -351,7 +356,7 @@ unsafe fn cls() -> i32 {
 unsafe fn fwd_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        *retired::cls_bigword.get() = bigword;
+        CLS_BIGWORD.with(|c| c.set(bigword));
         loop {
             count -= 1;
             if count < 0 {
@@ -415,7 +420,7 @@ export!(reovim_fwd_word,fwd_word,(count:i32,bigword:bool,eol:bool) -> i32);
 unsafe fn bck_word(mut count: i32, bigword: bool, mut stop: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        *retired::cls_bigword.get() = bigword;
+        CLS_BIGWORD.with(|c| c.set(bigword));
         loop {
             count -= 1;
             if count < 0 {
@@ -473,7 +478,7 @@ export!(reovim_bck_word,bck_word,(count:i32,bigword:bool,stop:bool) -> i32);
 unsafe fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        *retired::cls_bigword.get() = bigword;
+        CLS_BIGWORD.with(|c| c.set(bigword));
 
         // If adjusted cursor position previously, unadjust it.
         if *(*retired::p_sel()) == b'e'
@@ -545,7 +550,7 @@ export!(reovim_end_word,end_word,(count:i32,bigword:bool,stop:bool,empty:bool) -
 unsafe fn bckend_word(mut count: i32, bigword: bool, eol: bool) -> i32 {
     unsafe {
         (*cursor()).extra = 0;
-        *retired::cls_bigword.get() = bigword;
+        CLS_BIGWORD.with(|c| c.set(bigword));
         loop {
             count -= 1;
             if count < 0 {
@@ -675,7 +680,7 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
         let mut inclusive = true;
         let mut include_white = false;
 
-        *retired::cls_bigword.get() = bigword;
+        CLS_BIGWORD.with(|c| c.set(bigword));
 
         // Correct cursor when 'selection' is exclusive
         if (*retired::VIsual_active())

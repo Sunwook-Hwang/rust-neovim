@@ -7,7 +7,6 @@
 use super::textobject as kernel;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
 
 pub(crate) use crate::cursor::retired::{
     entry_coladvance as coladvance, entry_dec_cursor as dec_cursor,
@@ -73,9 +72,6 @@ pub(crate) fn VIsual() -> *mut Position {
 pub(crate) fn p_ws() -> *mut i32 {
     crate::startup::globals_retired::p_ws.get().cast()
 }
-
-/// `static bool cls_bigword;` -- true for "W", "B" or "E".
-pub(crate) static cls_bigword: SyncCell<bool> = SyncCell::new(false);
 
 /// `MAXCOL` (pos_defs.h).
 pub(crate) const MAXCOL: i32 = 0x7fff_ffff;

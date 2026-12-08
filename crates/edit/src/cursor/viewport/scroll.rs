@@ -19,13 +19,43 @@ fn mouse_dragging_ptr() -> *const i32 {
         .cast_const()
         .cast()
 }
-#[inline]
-fn cursorbind_previous_window_ptr() -> *mut *mut c_void {
-    super::retired::reovim_cursorbind_previous_window.get()
+/// Safe Rust snapshot of the last `(window, position)` seen by `do_check_cursorbind`,
+/// replacing `reovim_cursorbind_previous_window` and `reovim_cursorbind_previous_position`.
+#[derive(Clone, Copy)]
+struct CursorbindState {
+    window: *mut c_void,
+    position: Position,
 }
-#[inline]
-fn cursorbind_previous_position_ptr() -> *mut Position {
-    super::retired::reovim_cursorbind_previous_position.get()
+
+impl CursorbindState {
+    const fn empty() -> Self {
+        Self {
+            window: ptr::null_mut(),
+            position: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+        }
+    }
+
+    fn update_if_changed(&mut self, window: *mut c_void, pos: Position) -> bool {
+        if self.window == window
+            && self.position.line == pos.line
+            && self.position.col == pos.col
+            && self.position.extra == pos.extra
+        {
+            return false;
+        }
+        self.window = window;
+        self.position = pos;
+        true
+    }
+}
+
+std::thread_local! {
+    static CURSORBIND_STATE: core::cell::RefCell<CursorbindState> =
+        const { core::cell::RefCell::new(CursorbindState::empty()) };
 }
 #[inline]
 fn visual_select_ptr() -> *mut bool {
@@ -1166,16 +1196,9 @@ unsafe fn cursor_bind() {
     unsafe {
         let current = || *crate::value::window::host::current_win();
         let p = *position(current());
-        let old = *cursorbind_previous_position_ptr();
-        if current() == *cursorbind_previous_window_ptr()
-            && p.line == old.line
-            && p.col == old.col
-            && p.extra == old.extra
-        {
+        if !CURSORBIND_STATE.with_borrow_mut(|st| st.update_if_changed(current(), p)) {
             return;
         }
-        *cursorbind_previous_window_ptr() = current();
-        *cursorbind_previous_position_ptr() = p;
         let want = reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
             .read(reovim_state::typed_refs::win::CURSWANT);
         let set_want = reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
@@ -2973,3 +2996,32 @@ scroll!(reovim_curs_columns,(w:*mut c_void,may_scroll:i32)->(),s,{columns(w,may_
 
 pub use reovim_curs_columns as curs_columns;
 pub(crate) use reovim_update_topline as update_topline;
+
+#[cfg(test)]
+mod scroll_safe_tests {
+    use super::CursorbindState;
+    use crate::value::mbyte::Position;
+
+    #[test]
+    fn cursorbind_state_detects_window_and_position_changes() {
+        let mut st = CursorbindState::empty();
+        let w1 = core::ptr::without_provenance_mut::<core::ffi::c_void>(0x1000);
+        let w2 = core::ptr::without_provenance_mut::<core::ffi::c_void>(0x2000);
+        let p1 = Position {
+            line: 5,
+            col: 2,
+            extra: 0,
+        };
+        let p2 = Position {
+            line: 5,
+            col: 3,
+            extra: 0,
+        };
+
+        assert!(st.update_if_changed(w1, p1));
+        assert!(!st.update_if_changed(w1, p1));
+        assert!(st.update_if_changed(w1, p2));
+        assert!(!st.update_if_changed(w1, p2));
+        assert!(st.update_if_changed(w2, p2));
+    }
+}
