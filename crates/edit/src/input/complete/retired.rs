@@ -233,17 +233,6 @@ pub mod host_retired {
         i32::MAX
     }
     #[inline(always)]
-    pub fn completion_formats() -> [*const u8; 6] {
-        [
-            s(c"E684: List index out of range: %lld"),
-            s(c"match %d of %d"),
-            s(c"match %d"),
-            s(c"Scanning dictionary: %s"),
-            s(c"Scanning: %s"),
-            s(c"Scanning tags."),
-        ]
-    }
-    #[inline(always)]
     pub fn match_reference_capacity() -> usize {
         81
     }

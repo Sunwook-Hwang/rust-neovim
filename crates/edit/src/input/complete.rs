@@ -1049,42 +1049,31 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) unsafe fn index_error(index: i32) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+        let mut buf = [0u8; 64];
+        let _ = super::format_index_error_into(&mut buf, index);
+        // SAFETY: `buf` is a NUL-terminated error message; caller upholds main-thread runtime.
         unsafe {
-            crate::message::typed_error_value(
-                completion_formats()[0],
-                Value {
-                    kind: 1,
-                    lock: 0,
-                    data: crate::value::Payload {
-                        number: index as i64,
-                    },
-                },
-                false,
-            )
+            crate::message::reovim_emsg(buf.as_ptr());
         }
     }
     #[inline]
-    pub(crate) unsafe fn format_filename(lead: *const u8, truncated: bool, name: *const u8) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) unsafe fn show_filename_message(lead: *const u8, truncated: bool, name: *const u8) {
+        let mut buf = [0u8; 1025];
+        // SAFETY: Caller passes valid NUL-terminated `lead` and `name` pointers.
         unsafe {
-            let mut args = [
-                completion_string(lead),
-                completion_string(if truncated {
-                    c"<".as_ptr().cast()
-                } else {
-                    c"".as_ptr().cast()
-                }),
-                completion_string(name),
-                completion_unknown(),
-            ];
-            format_into(
-                io_buffer(),
-                io_capacity() as usize,
-                c"%s %s%s".as_ptr().cast(),
-                args.as_mut_ptr(),
-                false,
-            );
+            let lead_bytes = if lead.is_null() {
+                &[][..]
+            } else {
+                core::ffi::CStr::from_ptr(lead.cast()).to_bytes()
+            };
+            let name_bytes = if name.is_null() {
+                &[][..]
+            } else {
+                core::ffi::CStr::from_ptr(name.cast()).to_bytes()
+            };
+            let _ =
+                super::format_completion_filename_into(&mut buf, lead_bytes, truncated, name_bytes);
+            crate::input::message(buf.as_ptr(), 0);
         }
     }
     #[inline]
@@ -1097,15 +1086,26 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) unsafe fn scan_message(name: *const u8) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+        let mut buf = [0u8; 1025];
+        // SAFETY: Caller passes a valid NUL-terminated dictionary path `name`.
         unsafe {
-            let mut args = [completion_string(name), completion_unknown()];
-            scan_format(completion_formats()[3], args.as_mut_ptr());
+            let name_bytes = if name.is_null() {
+                &[][..]
+            } else {
+                core::ffi::CStr::from_ptr(name.cast()).to_bytes()
+            };
+            let _ = super::format_scan_progress_into(
+                &mut buf,
+                b"Scanning dictionary: ",
+                Some(name_bytes),
+            );
+            emit_scan_progress(buf.as_mut_ptr());
         }
     }
     #[inline]
     pub(crate) unsafe fn scan_buffer_message(buffer: *mut c_void) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+        let mut buf = [0u8; 1025];
+        // SAFETY: Caller passes a valid `buf_T` pointer; `buf_spname` returns a NUL-terminated name.
         unsafe {
             let name = field::<*mut u8>(buffer, buffer_name_offset());
             let short = field::<*mut u8>(buffer, buffer_scan_offsets()[4]);
@@ -1116,52 +1116,30 @@ pub(crate) mod host {
             } else {
                 short
             };
-            let mut args = [completion_string(name), completion_unknown()];
-            scan_format(completion_formats()[4], args.as_mut_ptr());
+            let name_bytes = if name.is_null() {
+                &[][..]
+            } else {
+                core::ffi::CStr::from_ptr(name.cast()).to_bytes()
+            };
+            let _ = super::format_scan_progress_into(&mut buf, b"Scanning: ", Some(name_bytes));
+            emit_scan_progress(buf.as_mut_ptr());
         }
     }
     #[inline]
     pub(crate) unsafe fn scan_tags_message() {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+        let mut buf = [0u8; 1025];
+        let _ = super::format_scan_progress_into(&mut buf, b"Scanning tags.", None);
+        // SAFETY: `buf` is a NUL-terminated status message; caller upholds main-thread runtime.
         unsafe {
-            let mut args = [
-                completion_string((crate::input::prompt::prompt_hf::translate)(
-                    completion_formats()[5],
-                )),
-                completion_unknown(),
-            ];
-            scan_format(c"%s".as_ptr().cast(), args.as_mut_ptr());
+            emit_scan_progress(buf.as_mut_ptr());
         }
     }
-    unsafe fn format_into(
-        out: *mut u8,
-        size: usize,
-        format: *const u8,
-        args: *mut Value,
-        translate: bool,
-    ) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    #[inline]
+    unsafe fn emit_scan_progress(message: *mut u8) {
+        // SAFETY: `message` is NUL-terminated; caller upholds main-thread Neovim UI invariants.
         unsafe {
-            let format = if translate {
-                (crate::input::prompt::prompt_hf::translate)(format)
-            } else {
-                format
-            };
-            crate::format::output::reovim_vsnprintf_typval(
-                out,
-                size,
-                format,
-                ptr::null_mut(),
-                args,
-            );
-        }
-    }
-    unsafe fn scan_format(format: *const u8, args: *mut Value) {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            format_into(io_buffer(), io_capacity() as usize, format, args, true);
             crate::message::reovim_msg_progress(
-                io_buffer(),
+                message,
                 c"completion".as_ptr().cast(),
                 c"running".as_ptr().cast(),
                 highlights()[3],
@@ -1441,27 +1419,19 @@ unsafe extern "C" fn completion_set_previous(entry: *mut c_void, previous: *mut 
     }
 }
 
-fn completion_string(s: *const u8) -> Value {
-    Value {
-        kind: 2,
-        lock: 0,
-        data: crate::value::Payload {
-            string: s.cast_mut(),
-        },
+/// Unwind-safe 0-unsafe RAII guard ensuring `msg_hist_off` is always cleared on exit.
+struct MsgHistOffGuard;
+
+impl MsgHistOffGuard {
+    fn enter() -> Self {
+        reovim_base::editor_globals::set_msg_hist_off(true);
+        Self
     }
 }
-fn completion_number(n: i32) -> Value {
-    Value {
-        kind: 1,
-        lock: 0,
-        data: crate::value::Payload { number: n as i64 },
-    }
-}
-fn completion_unknown() -> Value {
-    Value {
-        kind: 0,
-        lock: 0,
-        data: crate::value::Payload { number: 0 },
+
+impl Drop for MsgHistOffGuard {
+    fn drop(&mut self) {
+        reovim_base::editor_globals::set_msg_hist_off(false);
     }
 }
 
@@ -3942,7 +3912,12 @@ export!(reovim_ins_compl_show_filename,()->(),{
         while space<0 {space+=crate::value::expression::text::reovim_ptr2cells(start);start=start.add(crate::grapheme::reovim_utfc_ptr2len(start,compose) as usize);}
         end=end.add(crate::grapheme::reovim_utfc_ptr2len(end,compose) as usize);
     }
-    if !compl_state(|s| s.autocomplete.get()) {reovim_base::editor_globals::set_msg_hist_off(true);host::format_filename(lead,start>filename,start);crate::input::message(host::io_buffer(),0);reovim_base::editor_globals::set_msg_hist_off(false);reovim_base::editor_globals::set_redraw_cmdline(false);}
+    if !compl_state(|s| s.autocomplete.get()) {
+        let _guard = MsgHistOffGuard::enter();
+        host::show_filename_message(lead, start > filename, start);
+        drop(_guard);
+        reovim_base::editor_globals::set_redraw_cmdline(false);
+    }
 });
 export!(reovim_spell_back_to_badword,()->(),{
     let mut previous= *completion_cursor();compl_state(|s| s.spell_bad_len.set(host::spell_previous(*crate::input::buffer::buffer_hf::current_window())));
@@ -5026,6 +5001,57 @@ mod safe_scanner_tests {
     }
 }
 
+/// Copy `src` bytes into `out[pos..limit]` and return the updated cursor position.
+fn append_bytes_bounded(out: &mut [u8], pos: usize, src: &[u8]) -> usize {
+    let limit = out.len().saturating_sub(1);
+    let avail = limit.saturating_sub(pos);
+    let n = src.len().min(avail);
+    out[pos..pos + n].copy_from_slice(&src[..n]);
+    pos + n
+}
+
+/// Pure Safe Rust formatter for `"E684: List index out of range: <index>"`.
+fn format_index_error_into<const N: usize>(out: &mut [u8; N], index: i32) -> usize {
+    crate::message::format_into_stack_buf(
+        out,
+        format_args!("E684: List index out of range: {}", i64::from(index)),
+    )
+}
+
+/// Pure Safe Rust byte-preserving formatter for `"<lead> [<]<name>"` completion filename status.
+fn format_completion_filename_into(
+    out: &mut [u8],
+    lead: &[u8],
+    truncated: bool,
+    name: &[u8],
+) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut pos = 0;
+    pos = append_bytes_bounded(out, pos, lead);
+    pos = append_bytes_bounded(out, pos, b" ");
+    if truncated {
+        pos = append_bytes_bounded(out, pos, b"<");
+    }
+    pos = append_bytes_bounded(out, pos, name);
+    out[pos] = 0;
+    pos
+}
+
+/// Pure Safe Rust byte-preserving formatter for completion scan progress messages.
+fn format_scan_progress_into(out: &mut [u8], prefix: &[u8], name: Option<&[u8]>) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut pos = append_bytes_bounded(out, 0, prefix);
+    if let Some(name) = name {
+        pos = append_bytes_bounded(out, pos, name);
+    }
+    out[pos] = 0;
+    pos
+}
+
 /// Pure Safe Rust formatter for the insert-completion status reference (`"match N of M"` or `"match N"`).
 fn format_match_reference_into<const N: usize>(
     out: &mut [u8; N],
@@ -5631,5 +5657,36 @@ mod arena_tests {
         assert!(!ev.saved);
         assert!(ev.table.array.is_null());
         assert!(ev.table.smallarray.iter().all(|slot| slot.is_empty()));
+    }
+
+    #[test]
+    fn completion_message_formatters_preserve_bytes_and_truncate_safely() {
+        let mut err = [0xAAu8; 64];
+        let n = format_index_error_into(&mut err, -3);
+        assert_eq!(&err[..n], b"E684: List index out of range: -3");
+        assert_eq!(err[n], 0);
+
+        let mut fname = [0xAAu8; 64];
+        let n1 = format_completion_filename_into(&mut fname, b"match 1 of 2", false, b"foo.rs");
+        assert_eq!(&fname[..n1], b"match 1 of 2 foo.rs");
+        assert_eq!(fname[n1], 0);
+
+        let n2 = format_completion_filename_into(&mut fname, b"match 1", true, b"bar/\xFF.rs");
+        assert_eq!(&fname[..n2], b"match 1 <bar/\xFF.rs");
+        assert_eq!(fname[n2], 0);
+
+        let mut tiny = [0xAAu8; 10];
+        let n3 = format_completion_filename_into(&mut tiny, b"match 1", true, b"longname");
+        assert_eq!(n3, 9);
+        assert_eq!(&tiny[..10], b"match 1 <\0");
+
+        let mut scan = [0xAAu8; 64];
+        let s1 = format_scan_progress_into(&mut scan, b"Scanning dictionary: ", Some(b"/tmp/d"));
+        assert_eq!(&scan[..s1], b"Scanning dictionary: /tmp/d");
+        assert_eq!(scan[s1], 0);
+
+        let s2 = format_scan_progress_into(&mut scan, b"Scanning tags.", None);
+        assert_eq!(&scan[..s2], b"Scanning tags.");
+        assert_eq!(scan[s2], 0);
     }
 }
