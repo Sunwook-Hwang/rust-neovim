@@ -27,6 +27,12 @@ pub(crate) mod retired {
     #[cfg(not(unix))]
     #[repr(C, align(8))]
     pub(super) struct DirectoryStorage([u8; 456]);
+    #[cfg(not(unix))]
+    impl DirectoryStorage {
+        pub(super) const fn zeroed() -> Self {
+            Self([0u8; 456])
+        }
+    }
 
     pub(super) const MAXPATHL: usize = 4096;
     pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;

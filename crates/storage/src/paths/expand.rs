@@ -5,15 +5,9 @@ use super::resolve::reovim_path_save_full_name;
 use super::retired::{MAXPATHL, PATHSEP_STR, globpath, isalpha, os_can_exe, os_dirname};
 use super::search::reovim_path_expand_option;
 use crate::upcalls::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
-use core::{
-    ffi::c_char,
-    mem::{MaybeUninit, size_of},
-    ptr, slice,
-};
+use core::{ffi::c_char, mem::size_of, ptr, slice};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
-use reovim_base::garray::{
-    GArray, reovim_ga_clear_strings, reovim_ga_concat_strings, reovim_ga_init,
-};
+use reovim_base::garray::{GArray, reovim_ga_clear_strings, reovim_ga_concat_strings};
 use reovim_base::text::{length, reovim_text_strlcat, reovim_text_strlcpy};
 use reovim_base::text_unicode::equals;
 
@@ -63,9 +57,13 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
         };
         let mut cwd = vec![0u8; MAXPATHL];
         os_dirname(cwd.as_mut_ptr(), MAXPATHL);
-        let mut dirs = MaybeUninit::<GArray>::uninit();
-        reovim_ga_init(dirs.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
-        let mut dirs = dirs.assume_init();
+        let mut dirs = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: size_of::<*mut u8>() as i32,
+            growsize: 1,
+            data: ptr::null_mut(),
+        };
         reovim_path_expand_option(
             cwd.as_mut_ptr(),
             option,

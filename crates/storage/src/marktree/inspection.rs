@@ -161,8 +161,13 @@ pub unsafe fn mt_inspect(tree: *mut Tree, keys: bool, dot: bool) -> ApiString {
                 inspect_node_into(&mut buf, keys, (*tree).root, Pos::default());
             }
         }
-        let mut ga: GArray = mem::zeroed();
-        garray::reovim_ga_init(&mut ga, 1, 80);
+        let mut ga = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: 1,
+            growsize: 80,
+            data: ptr::null_mut(),
+        };
         if !buf.is_empty() {
             garray::reovim_ga_concat_len(&mut ga, buf.as_ptr(), buf.len());
         }

@@ -435,8 +435,8 @@ impl Expansion {
             }
             #[cfg(not(unix))]
             if os_file_is_readable(dirpath) {
-                let mut dir = core::mem::MaybeUninit::<DirectoryStorage>::uninit();
-                let dir_ptr = dir.as_mut_ptr().cast();
+                let mut dir = DirectoryStorage::zeroed();
+                let dir_ptr = core::ptr::addr_of_mut!(dir).cast();
                 if os_scandir(dir_ptr, dirpath) {
                     scandir_next_with_dots(ptr::null_mut());
                     while !(crate::startup::globals_retired::got_int

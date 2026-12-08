@@ -10,12 +10,12 @@ use super::unique::reovim_path_uniquefy;
 use super::wildcard::{reovim_path_add_file, reovim_path_backtick, reovim_path_expand_backtick};
 use super::{UNIX, absolute, reovim_path_special_wild, reovim_path_wild, separator};
 use core::{
-    mem::{MaybeUninit, size_of},
+    mem::size_of,
     ptr, slice,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
-use reovim_base::garray::{GArray, reovim_ga_clear_strings, reovim_ga_init};
+use reovim_base::garray::{GArray, reovim_ga_clear_strings};
 use reovim_base::text::{halve_with, length};
 
 const K_OPT_PATH: i32 = 3;
@@ -96,10 +96,21 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
         } else {
             Vec::new()
         };
+        struct RecursiveGuard;
+        impl Drop for RecursiveGuard {
+            fn drop(&mut self) {
+                RECURSIVE.store(false, Relaxed);
+            }
+        }
         RECURSIVE.store(true, Relaxed);
-        let mut ga = MaybeUninit::<GArray>::uninit();
-        reovim_ga_init(ga.as_mut_ptr(), size_of::<*mut u8>() as i32, 30);
-        let mut ga = ga.assume_init();
+        let _recursive_guard = RecursiveGuard;
+        let mut ga = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: size_of::<*mut u8>() as i32,
+            growsize: 30,
+            data: ptr::null_mut(),
+        };
         let mut expanded_in_path = false;
         for i in 0..count {
             if (crate::startup::globals_retired::got_int

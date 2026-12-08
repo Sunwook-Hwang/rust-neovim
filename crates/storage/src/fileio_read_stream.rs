@@ -132,6 +132,39 @@ pub struct Output {
     pub read_undo: bool,
     pub hash: Context,
 }
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            buffer: ptr::null_mut(),
+            cursor: ptr::null_mut(),
+            start: ptr::null_mut(),
+            tail: 0,
+            fd: 0,
+            line: 0,
+            remaining: 0,
+            format: 0,
+            format_error: 0,
+            splits: 0,
+            conv_error: 0,
+            illegal: 0,
+            bad: 0,
+            bytes: 0,
+            encoding: ptr::null_mut(),
+            temp: ptr::null_mut(),
+            iconv: ptr::null_mut(),
+            error: false,
+            owned: false,
+            converted: false,
+            not_converted: false,
+            read_undo: false,
+            hash: Context {
+                total: [0; 2],
+                state: [0; 8],
+                buffer: [0; 64],
+            },
+        }
+    }
+}
 pub struct Stream<'a> {
     pub input: &'a mut Input,
     pub state: Output,
@@ -211,13 +244,14 @@ impl<'a> Stream<'a> {
             let current = BufferRef::from_raw_unchecked(
                 *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
             );
-            // All fields here are C integer, boolean, byte or pointer storage.
-            let mut state: Output = core::mem::zeroed();
-            state.fd = input.fd;
-            state.line = input.from;
-            state.format_error = read_lines::UNKNOWN;
-            state.iconv = NO_ICONV;
-            state.bad = i32::from(b'?');
+            let mut state = Output {
+                fd: input.fd,
+                line: input.from,
+                format_error: read_lines::UNKNOWN,
+                iconv: NO_ICONV,
+                bad: i32::from(b'?'),
+                ..Output::default()
+            };
             let mut bad_char = 0i32;
             let mut _force_ff = 0i32;
             let mut force_enc_ptr = ptr::null_mut();
@@ -1112,5 +1146,20 @@ mod tests {
         assert!(input.stdin());
         assert!(!input.buffer());
         assert!(input.fifo());
+    }
+
+    #[test]
+    fn output_default_zero_initializes_all_fields() {
+        let out = Output::default();
+        assert!(out.buffer.is_null() && out.cursor.is_null() && out.start.is_null());
+        assert!(out.encoding.is_null() && out.temp.is_null() && out.iconv.is_null());
+        assert_eq!(
+            (out.fd, out.line, out.format_error, out.bad, out.bytes),
+            (0, 0, 0, 0, 0)
+        );
+        assert!(!out.error && !out.owned && !out.converted && !out.not_converted && !out.read_undo);
+        assert_eq!(out.hash.total, [0; 2]);
+        assert_eq!(out.hash.state, [0; 8]);
+        assert_eq!(out.hash.buffer, [0; 64]);
     }
 }

@@ -1,6 +1,5 @@
 //! Undo digest, filename selection and evaluator tree construction.
 use super::{retired, *};
-use core::mem::MaybeUninit;
 use reovim_base::sha256;
 
 /// Formats a `'.'`-directory undofile name: inserts `'.'` before the basename at `tail_offset`
@@ -59,15 +58,19 @@ fn munge_path_seps(
 pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) {
     // SAFETY: Caller guarantees `b` is a live `buf_T*` and `hash` points to 32 writable bytes.
     unsafe {
-        let mut ctx = MaybeUninit::<sha256::Context>::uninit();
-        sha256::reovim_sha256_start(ctx.as_mut_ptr());
+        let mut ctx = sha256::Context {
+            total: [0; 2],
+            state: [0; 8],
+            buffer: [0; 64],
+        };
+        sha256::reovim_sha256_start(&mut ctx);
         let mut n = 1;
         while n <= (*state(b)).count {
             let p = memline::reovim_ml_get_buf(b, n);
-            sha256::reovim_sha256_update(ctx.as_mut_ptr(), p, string_len(p) + 1);
+            sha256::reovim_sha256_update(&mut ctx, p, string_len(p) + 1);
             n += 1;
         }
-        sha256::reovim_sha256_finish(ctx.as_mut_ptr(), hash);
+        sha256::reovim_sha256_finish(&mut ctx, hash);
     }
 }
 

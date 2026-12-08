@@ -19,8 +19,6 @@ pub(crate) mod garray {
     pub(crate) use reovim_base::array_host::GArray;
     pub(crate) use reovim_base::garray::ga_free;
 
-    pub(crate) use crate::upcalls::ga_init as reovim_ga_init;
-
     pub(crate) use crate::upcalls::ga_concat_len as reovim_ga_concat_len;
 }
 pub(crate) use reovim_base::{grapheme, maps, unicode, utf8};

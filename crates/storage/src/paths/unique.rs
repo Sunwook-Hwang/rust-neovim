@@ -9,14 +9,9 @@ use super::search::{
     reovim_path_unique,
 };
 use super::{Compare, absolute, reovim_path_shorten, separator};
-use core::{
-    mem::{MaybeUninit, size_of},
-    ptr,
-};
+use core::{mem::size_of, ptr};
 use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
-use reovim_base::garray::{
-    GArray, reovim_ga_clear_strings, reovim_ga_init, reovim_ga_remove_duplicate_strings,
-};
+use reovim_base::garray::{GArray, reovim_ga_clear_strings, reovim_ga_remove_duplicate_strings};
 use reovim_base::text::length;
 
 fn build_prefixed_pattern(pattern: &[u8]) -> Vec<u8> {
@@ -38,9 +33,13 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
     unsafe {
         let names = (*gap).data.cast::<*mut u8>();
         reovim_ga_remove_duplicate_strings(gap);
-        let mut dirs = MaybeUninit::<GArray>::uninit();
-        reovim_ga_init(dirs.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
-        let mut dirs = dirs.assume_init();
+        let mut dirs = GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: size_of::<*mut u8>() as i32,
+            growsize: 1,
+            data: ptr::null_mut(),
+        };
         let pattern_bytes = core::ffi::CStr::from_ptr(pattern.cast()).to_bytes();
         let prefixed = build_prefixed_pattern(pattern_bytes);
         let regex_pattern =

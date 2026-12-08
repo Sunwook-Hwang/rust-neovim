@@ -47,9 +47,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
         crate::upcalls::reovim_upcall_l5e_m_setpcmark();
         let marks = current_buf().field(buf::NAMED_MARKS).cast::<Mark>();
         reovim_undo_clear_mark_data(marks);
-        let mut saved_marks = core::mem::MaybeUninit::<[Mark; 26]>::uninit();
-        ptr::copy(marks, saved_marks.as_mut_ptr().cast(), 26);
-        let saved_marks = saved_marks.assume_init();
+        let saved_marks = *marks.cast::<[Mark; 26]>();
         let visual = *current_buf().field(buf::VISUAL).cast::<Visual>();
         (*operator(current_buf(), buf::OPERATION_START)).line = (*state(current())).count;
         (*operator(current_buf(), buf::OPERATION_START)).col = 0;
