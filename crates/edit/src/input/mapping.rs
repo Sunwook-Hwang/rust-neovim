@@ -1106,65 +1106,148 @@ unsafe fn advance_cluster(text: *mut u8) -> *mut u8 {
         ) as usize)
     }
 }
-export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*const u8,h,{
-    crate::garray::clear(host::language_array());
-    reovim_langmap_init();
-    let mut source= *host::language_option();
-    while *source!=0 {
-        let mut paired=source;
-        while *paired!=0 && *paired!=b',' && *paired!=b';' {
-            if *paired==92 && *paired.add(1)!=0 { paired=paired.add(1); }
-            paired=advance_cluster(paired);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LangmapError<'a> {
+    MissingCharacter(i32),
+    ExtraCharacters(&'a [u8]),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LangmapPair<'a> {
+    from: i32,
+    from_bytes: &'a [u8],
+    to: i32,
+    to_bytes: &'a [u8],
+}
+
+/// Pure Safe Rust parser for `'langmap'` (both paired `ab,cd` and semicolon `ab;cd` forms,
+/// with `\` escaping). Invokes `on_pair` for each mapped character pair.
+fn parse_langmap_bytes<'a>(
+    input: &'a [u8],
+    cluster_len: impl Fn(&[u8]) -> usize,
+    decode_char: impl Fn(&[u8]) -> i32,
+    mut on_pair: impl FnMut(LangmapPair<'a>),
+) -> Result<(), LangmapError<'a>> {
+    let mut source = 0usize;
+    while source < input.len() {
+        let mut scan = source;
+        while scan < input.len() && !matches!(input[scan], b',' | b';') {
+            if input[scan] == b'\\' && scan + 1 < input.len() {
+                scan += 1;
+            }
+            scan = (scan + cluster_len(&input[scan..]).max(1)).min(input.len());
         }
-        paired=if *paired==b';' { paired.add(1) } else { ptr::null_mut() };
-        while *source!=0 {
-            if *source==b',' { source=source.add(1);break; }
-            if *source==92 && *source.add(1)!=0 { source=source.add(1); }
-            let from=crate::utf8::reovim_utf_ptr2char(source);
-            let from_pointer=source;
-            let mut to=0;
-            let mut to_pointer=c"".as_ptr().cast::<u8>();
-            if paired.is_null() {
-                source=advance_cluster(source);
-                if *source!=b',' {
-                    if *source==92 { source=source.add(1); }
-                    to_pointer=source;
-                    to=crate::utf8::reovim_utf_ptr2char(source);
+        let mut paired = (input.get(scan) == Some(&b';')).then_some(scan + 1);
+        while source < input.len() {
+            if input[source] == b',' {
+                source += 1;
+                break;
+            }
+            if input[source] == b'\\' && source + 1 < input.len() {
+                source += 1;
+            }
+            let from_bytes = &input[source..];
+            let from = decode_char(from_bytes);
+            let mut to = 0i32;
+            let mut to_bytes: &[u8] = b"";
+            if let Some(ref mut p) = paired {
+                if *p < input.len() && input[*p] != b',' {
+                    if input[*p] == b'\\' {
+                        *p = (*p + 1).min(input.len());
+                    }
+                    if *p < input.len() {
+                        to_bytes = &input[*p..];
+                        to = decode_char(to_bytes);
+                    }
                 }
-            } else if *paired!=b',' {
-                if *paired==92 { paired=paired.add(1); }
-                to_pointer=paired;
-                to=crate::utf8::reovim_utf_ptr2char(paired);
-            }
-            if to==0 {
-                host::missing_character((*arguments).error,(*arguments).error_capacity,from);
-                return (*arguments).error;
-            }
-            if from>=256 { reovim_langmap_set_entry(from,to); }
-            else {
-                if to>255 {
-                    host::warn_mapping(from_pointer,crate::utf8::reovim_utf_ptr2len(from_pointer),to_pointer,crate::utf8::reovim_utf_ptr2len(to_pointer));
+            } else {
+                source = (source + cluster_len(&input[source..]).max(1)).min(input.len());
+                if source < input.len() && input[source] != b',' {
+                    if input[source] == b'\\' {
+                        source = (source + 1).min(input.len());
+                    }
+                    if source < input.len() {
+                        to_bytes = &input[source..];
+                        to = decode_char(to_bytes);
+                    }
                 }
-                *host::language_characters().add((from & 255) as usize)=to as u8;
             }
-            source=advance_cluster(source);
-            if !paired.is_null() {
-                paired=advance_cluster(paired);
-                if *source==b';' {
-                    source=paired;
-                    if *source!=0 {
-                        if *source!=b',' {
-                            host::extra_characters((*arguments).error,(*arguments).error_capacity,source);
-                            return (*arguments).error;
+            if to == 0 {
+                return Err(LangmapError::MissingCharacter(from));
+            }
+            on_pair(LangmapPair {
+                from,
+                from_bytes,
+                to,
+                to_bytes,
+            });
+            source = (source + cluster_len(&input[source..]).max(1)).min(input.len());
+            if let Some(ref mut p) = paired {
+                *p = (*p + cluster_len(&input[*p..]).max(1)).min(input.len());
+                if input.get(source) == Some(&b';') {
+                    source = *p;
+                    if source < input.len() {
+                        if input[source] != b',' {
+                            return Err(LangmapError::ExtraCharacters(&input[source..]));
                         }
-                        source=source.add(1);
+                        source += 1;
                     }
                     break;
                 }
             }
         }
     }
-    ptr::null()
+    Ok(())
+}
+
+export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*const u8,h,{
+    crate::garray::clear(host::language_array());
+    reovim_langmap_init();
+    let input = CStr::from_ptr((*host::language_option()).cast()).to_bytes();
+    let arabic = *host::arabic_shape() != 0 && *host::terminal_bidi() == 0;
+    let res = parse_langmap_bytes(
+        input,
+        |rest| {
+            crate::grapheme::reovim_cluster_len(
+                rest.as_ptr(),
+                0,
+                false,
+                host::grapheme_break(),
+                arabic,
+            ) as usize
+        },
+        |rest| crate::utf8::reovim_utf_ptr2char(rest.as_ptr()),
+        |pair| {
+            if pair.from >= 256 {
+                reovim_langmap_set_entry(pair.from, pair.to);
+            } else {
+                if pair.to > 255 {
+                    host::warn_mapping(
+                        pair.from_bytes.as_ptr(),
+                        crate::utf8::reovim_utf_ptr2len(pair.from_bytes.as_ptr()),
+                        pair.to_bytes.as_ptr(),
+                        crate::utf8::reovim_utf_ptr2len(pair.to_bytes.as_ptr()),
+                    );
+                }
+                *host::language_characters().add((pair.from & 255) as usize) = pair.to as u8;
+            }
+        },
+    );
+    match res {
+        Ok(()) => ptr::null(),
+        Err(LangmapError::MissingCharacter(from)) => {
+            host::missing_character((*arguments).error, (*arguments).error_capacity, from);
+            (*arguments).error
+        }
+        Err(LangmapError::ExtraCharacters(tail)) => {
+            host::extra_characters(
+                (*arguments).error,
+                (*arguments).error_capacity,
+                tail.as_ptr(),
+            );
+            (*arguments).error
+        }
+    }
 });
 
 /// Maps a `:makemap` mode bitmask and abbreviation flag to its mode prefix bytes (empty slice
@@ -1990,5 +2073,40 @@ mod tests {
             ),
             b"<C-a>"
         );
+    }
+
+    #[test]
+    fn parse_langmap_bytes_handles_pairs_semicolon_escapes_and_errors() {
+        let ascii_decode = |s: &[u8]| i32::from(s[0]);
+
+        let mut pairs = Vec::new();
+        super::parse_langmap_bytes(
+            b"ab,cd\\,e,xy;XY",
+            |_| 1,
+            ascii_decode,
+            |p| {
+                pairs.push((p.from as u8, p.to as u8));
+            },
+        )
+        .expect("valid langmap");
+        assert_eq!(
+            pairs,
+            vec![
+                (b'a', b'b'),
+                (b'c', b'd'),
+                (b',', b'e'),
+                (b'x', b'X'),
+                (b'y', b'Y'),
+            ]
+        );
+
+        let missing = super::parse_langmap_bytes(b"abc", |_| 1, ascii_decode, |_| {});
+        assert_eq!(
+            missing,
+            Err(super::LangmapError::MissingCharacter(b'c'.into()))
+        );
+
+        let extra = super::parse_langmap_bytes(b"ab;XYZ", |_| 1, ascii_decode, |_| {});
+        assert_eq!(extra, Err(super::LangmapError::ExtraCharacters(b"Z")));
     }
 }
