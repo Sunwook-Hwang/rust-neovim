@@ -28,7 +28,6 @@ pub mod retired;
 use crate::garray::GArray;
 use core::{
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
     ptr,
 };
 const MAX: usize = 1024;
@@ -40,6 +39,17 @@ pub struct MatchState {
     pub lower_haystack: [i32; MAX],
     pub bonus: [f64; MAX],
 }
+impl MatchState {
+    fn new_zeroed() -> Self {
+        Self {
+            needle_length: 0,
+            haystack_length: 0,
+            lower_needle: [0; MAX],
+            lower_haystack: [0; MAX],
+            bonus: [0.0; MAX],
+        }
+    }
+}
 #[repr(C)]
 pub struct StringMatch {
     pub index: i32,
@@ -50,81 +60,121 @@ pub struct StringMatch {
 fn property() -> crate::unicode::Property {
     crate::value::mbyte::retired::reovim_unicode_property
 }
-#[inline(always)]
-fn breaks() -> crate::grapheme::Break {
-    crate::grapheme::utf8proc_grapheme_break_stateful
-}
 
-#[inline]
-unsafe fn character_at(p: *const u8) -> i32 {
-    unsafe {
-        if *p < 128 {
-            i32::from(*p)
-        } else {
-            crate::utf8::reovim_utf_ptr2char(p)
-        }
+/// Host character-classification and case-mapping operations for fuzzy matching.
+trait FuzzyCharOps {
+    fn arabic_shaping(&self) -> bool;
+    fn to_lower(&self, ch: i32) -> i32;
+    fn to_upper(&self, ch: i32) -> i32;
+    fn is_word(&self, ch: i32) -> bool;
+    fn is_upper(&self, ch: i32) -> bool;
+    fn is_lower(&self, ch: i32) -> bool;
+    /// Cache key for `NEEDLE_CACHE`: `(arabic_shaping, ascii_cmp)`.
+    fn cache_key(&self) -> Option<(bool, bool)> {
+        None
     }
 }
 
-#[inline]
-unsafe fn lowercase_character(character: i32) -> i32 {
-    unsafe {
-        if character < 128
-            && *crate::startup::globals_retired::cmp_flags
+struct EditorFuzzyEnv {
+    ascii_cmp: bool,
+    arabic: bool,
+    chartab: *const u64,
+}
+
+impl EditorFuzzyEnv {
+    /// # Safety
+    /// Editor globals `curbuf` and `cmp_flags` must be initialized and live for the
+    /// duration of the returned `EditorFuzzyEnv`.
+    unsafe fn capture() -> Self {
+        // SAFETY: Caller guarantees `curbuf` and `cmp_flags` are initialized editor globals.
+        let (ascii_cmp, chartab) = unsafe {
+            let cmp_flags = *crate::startup::globals_retired::cmp_flags
                 .get()
                 .cast_const()
-                .cast::<u32>()
-                & 2
-                != 0
-        {
-            if (65..=90).contains(&character) {
-                character + 32
-            } else {
-                character
-            }
+                .cast::<u32>();
+            let curbuf = *crate::startup::globals_retired::curbuf
+                .get()
+                .cast_const()
+                .cast::<*mut c_void>();
+            let chartab = reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf)
+                .field(reovim_state::typed_refs::buf::CHARTAB)
+                .cast::<u64>();
+            ((cmp_flags & 2) != 0, chartab)
+        };
+        Self {
+            ascii_cmp,
+            arabic: crate::value::mbyte::arabic_shaping(),
+            chartab,
+        }
+    }
+}
+
+impl FuzzyCharOps for EditorFuzzyEnv {
+    #[inline]
+    fn arabic_shaping(&self) -> bool {
+        self.arabic
+    }
+    #[inline]
+    fn to_lower(&self, ch: i32) -> i32 {
+        if ch < 128 && self.ascii_cmp {
+            if (65..=90).contains(&ch) { ch + 32 } else { ch }
         } else {
-            crate::value::mbyte::reovim_mb_tolower(character)
+            crate::value::mbyte::reovim_mb_tolower(ch)
         }
+    }
+    #[inline]
+    fn to_upper(&self, ch: i32) -> i32 {
+        crate::value::mbyte::reovim_mb_toupper(ch)
+    }
+    #[inline]
+    fn is_word(&self, ch: i32) -> bool {
+        if matches!(ch, 48..=57 | 65..=90 | 97..=122) {
+            return true;
+        }
+        // SAFETY: `self.chartab` points to `curbuf->b_chartab`, captured live for this call.
+        unsafe { crate::unicode::reovim_isword(ch, self.chartab, property()) }
+    }
+    #[inline]
+    fn is_upper(&self, ch: i32) -> bool {
+        if ch < 128 && self.ascii_cmp {
+            (65..=90).contains(&ch)
+        } else {
+            crate::value::mbyte::reovim_mb_isupper(ch)
+        }
+    }
+    #[inline]
+    fn is_lower(&self, ch: i32) -> bool {
+        if ch < 128 && self.ascii_cmp {
+            (97..=122).contains(&ch)
+        } else {
+            crate::value::mbyte::reovim_mb_islower(ch)
+        }
+    }
+    #[inline]
+    fn cache_key(&self) -> Option<(bool, bool)> {
+        Some((self.arabic, self.ascii_cmp))
     }
 }
 
 #[inline]
-unsafe fn advance(p: *const u8) -> *const u8 {
-    unsafe {
-        if *p < 128 && *p.add(1) < 128 {
-            return p.add(1);
-        }
-        p.add(crate::grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            breaks(),
-            crate::value::mbyte::arabic_shaping(),
-        ) as usize)
+fn cluster_len(bytes: &[u8], arabic: bool) -> usize {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    if first < 128 && (bytes.len() == 1 || bytes[1] < 128) {
+        return 1;
     }
-}
-#[inline]
-unsafe fn advance_decoded(p: *const u8, character: i32) -> *const u8 {
-    unsafe {
-        if *p < 128 && *p.add(1) < 128 {
-            return p.add(1);
-        }
-        let length = crate::utf8::byte_length(p, usize::MAX);
-        p.add(crate::grapheme::decoded_cluster::<false>(
-            p,
-            usize::MAX,
-            (length, character),
-            breaks(),
-            crate::value::mbyte::arabic_shaping(),
-        ))
-    }
+    crate::grapheme::cluster_len_slice::<false>(bytes, arabic, |a, b, state| {
+        crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
+    })
+    .max(1)
 }
 
+#[inline]
 fn maximum(a: f64, b: f64) -> f64 {
     if a > b { a } else { b }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
+
 fn decode_fuzzy_char(bytes: &[u8]) -> Option<(usize, i32)> {
     let &first = bytes.first()?;
     if first < 0x80 {
@@ -163,131 +213,96 @@ pub fn has_match_with(needle: &[u8], haystack: &[u8], to_upper: impl Fn(i32) -> 
     true
 }
 
-pub unsafe extern "C" fn reovim_has_match(needle: *const u8, haystack: *const u8) -> i32 {
-    if needle.is_null() || haystack.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller passes valid NUL-terminated C strings.
-    unsafe {
-        let n = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
-        let h = core::ffi::CStr::from_ptr(haystack.cast()).to_bytes();
-        i32::from(has_match_with(n, h, |c| {
-            crate::value::mbyte::reovim_mb_toupper(c)
-        }))
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_compute_bonus_codepoint(previous: i32, character: i32) -> f64 {
-    unsafe {
-        if matches!(character,48..=57|65..=90|97..=122)
-            || crate::unicode::reovim_isword(
-                character,
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::startup::globals_retired::curbuf
-                        .get()
-                        .cast_const()
-                        .cast::<*mut c_void>(),
-                )
-                .field(reovim_state::typed_refs::buf::CHARTAB)
-                .cast(),
-                property(),
-            )
-        {
-            if previous == 47 {
-                return 0.9;
-            }
-            if matches!(previous, 45 | 95 | 32) {
-                return 0.8;
-            }
-            if previous == 46 {
-                return 0.6;
-            }
-            let camel_case = if character < 128
-                && previous < 128
-                && *crate::startup::globals_retired::cmp_flags
-                    .get()
-                    .cast_const()
-                    .cast::<u32>()
-                    & 2
-                    != 0
-            {
-                (65..=90).contains(&character) && (97..=122).contains(&previous)
-            } else {
-                crate::value::mbyte::reovim_mb_isupper(character)
-                    && crate::value::mbyte::reovim_mb_islower(previous)
-            };
-            if camel_case {
-                return 0.7;
-            }
+fn compute_bonus_codepoint_with(previous: i32, character: i32, env: &impl FuzzyCharOps) -> f64 {
+    if env.is_word(character) {
+        if previous == b'/' as i32 {
+            return 0.9;
         }
-        0.0
+        if matches!(previous, 45 | 95 | 32) {
+            return 0.8;
+        }
+        if previous == b'.' as i32 {
+            return 0.6;
+        }
+        if env.is_upper(character) && env.is_lower(previous) {
+            return 0.7;
+        }
     }
+    0.0
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_setup_match_struct(
-    state: *mut MatchState,
-    needle: *const u8,
-    haystack: *const u8,
+
+fn prepare_match_state(
+    state: &mut MatchState,
+    needle: &[u8],
+    haystack: &[u8],
+    env: &impl FuzzyCharOps,
 ) {
-    unsafe {
-        // The same needle is scored against every candidate of a query; decode and
-        // lowercase it once and reuse the result while the needle bytes are unchanged.
-        let needle_bytes = core::slice::from_raw_parts(needle, crate::garray::string_len(needle));
-        let cached = NEEDLE_CACHE.with_borrow(|entries| {
-            let Some((_, lowered)) = entries
+    let arabic = env.arabic_shaping();
+    let cache_key = env.cache_key();
+    let cached = cache_key.is_some_and(|flags| {
+        NEEDLE_CACHE.with_borrow(|entries| {
+            let Some(entry) = entries
                 .iter()
-                .find(|(key, _)| key.as_slice() == needle_bytes)
+                .find(|e| e.flags == flags && e.raw.as_slice() == needle)
             else {
                 return false;
             };
-            (&mut (*state).lower_needle)[..lowered.len()].copy_from_slice(lowered);
-            (*state).needle_length = lowered.len() as i32;
+            state.lower_needle[..entry.lowered.len()].copy_from_slice(&entry.lowered);
+            state.needle_length = entry.lowered.len() as i32;
             true
-        });
-        if !cached {
-            let mut i = 0;
-            let mut p = needle;
-            while *p != 0 && i < MAX {
-                let character = character_at(p);
-                (*state).lower_needle[i] = lowercase_character(character);
-                i += 1;
-                p = advance_decoded(p, character);
+        })
+    });
+    if !cached {
+        let mut i = 0;
+        let mut rest = needle;
+        while let Some((_, character)) = decode_fuzzy_char(rest) {
+            if i >= MAX {
+                break;
             }
-            (*state).needle_length = i as i32;
+            state.lower_needle[i] = env.to_lower(character);
+            i += 1;
+            let step = cluster_len(rest, arabic);
+            rest = &rest[step..];
+        }
+        state.needle_length = i as i32;
+        if let Some(flags) = cache_key {
             NEEDLE_CACHE.with_borrow_mut(|entries| {
                 // A multi-word query alternates its words per candidate; keep a few.
                 if entries.len() >= NEEDLE_CACHE_ENTRIES {
                     entries.clear();
                 }
-                entries.push((
-                    needle_bytes.to_vec(),
-                    (&(*state).lower_needle)[..i].to_vec(),
-                ));
+                entries.push(NeedleCacheEntry {
+                    flags,
+                    raw: needle.to_vec(),
+                    lowered: state.lower_needle[..i].to_vec(),
+                });
             });
         }
-        let mut i = 0;
-        let mut p = haystack;
-        let mut previous = 47;
-        while *p != 0 && i < MAX {
-            let character = character_at(p);
-            (*state).lower_haystack[i] = lowercase_character(character);
-            (*state).bonus[i] = reovim_compute_bonus_codepoint(previous, character);
-            previous = character;
-            p = advance_decoded(p, character);
-            i += 1;
-        }
-        (*state).haystack_length = i as i32;
     }
+    let mut i = 0;
+    let mut rest = haystack;
+    let mut previous = b'/' as i32;
+    while let Some((_, character)) = decode_fuzzy_char(rest) {
+        if i >= MAX {
+            break;
+        }
+        state.lower_haystack[i] = env.to_lower(character);
+        state.bonus[i] = compute_bonus_codepoint_with(previous, character, env);
+        previous = character;
+        let step = cluster_len(rest, arabic);
+        rest = &rest[step..];
+        i += 1;
+    }
+    state.haystack_length = i as i32;
 }
+
 fn match_row<const FIRST: bool, I: Iterator<Item = (f64, f64)>>(
     needle: i32,
     gap: f64,
     haystack: &[i32],
     bonus: &[f64],
-    current_d: &mut [MaybeUninit<f64>],
-    current_m: &mut [MaybeUninit<f64>],
+    current_d: &mut [f64],
+    current_m: &mut [f64],
     last: I,
 ) {
     let mut previous_score = f64::NEG_INFINITY;
@@ -315,106 +330,88 @@ fn match_row<const FIRST: bool, I: Iterator<Item = (f64, f64)>>(
             previous_d = next_d;
             previous_m = next_m;
         }
-        output_d.write(score);
+        *output_d = score;
         previous_score = if matched {
             maximum(score, previous_score + gap)
         } else {
             previous_score + gap
         };
-        output_m.write(previous_score);
+        *output_m = previous_score;
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_match_row(
-    state: *const MatchState,
-    row: i32,
-    current_d: *mut f64,
-    current_m: *mut f64,
-    last_d: *const f64,
-    last_m: *const f64,
+
+fn match_row_slice(
+    state: &MatchState,
+    row: usize,
+    current_d: &mut [f64],
+    current_m: &mut [f64],
+    last: Option<(&[f64], &[f64])>,
 ) {
-    unsafe {
-        let row = row as usize;
-        let count = (*state).haystack_length as usize;
-        let needle = *ptr::addr_of!((*state).lower_needle).cast::<i32>().add(row);
-        let haystack = core::slice::from_raw_parts(
-            ptr::addr_of!((*state).lower_haystack).cast::<i32>(),
-            count,
-        );
-        let bonus = core::slice::from_raw_parts(ptr::addr_of!((*state).bonus).cast::<f64>(), count);
-        let current_d =
-            core::slice::from_raw_parts_mut(current_d.cast::<MaybeUninit<f64>>(), count);
-        let current_m =
-            core::slice::from_raw_parts_mut(current_m.cast::<MaybeUninit<f64>>(), count);
-        let gap = if row + 1 == (*state).needle_length as usize {
-            -0.005
-        } else {
-            -0.01
-        };
-        if row == 0 {
-            // The first row can alias its uninitialized "last" outputs. Do not form
-            // initialized f64 references to those dead native inputs.
-            match_row::<true, _>(
-                needle,
-                gap,
-                haystack,
-                bonus,
-                current_d,
-                current_m,
-                core::iter::repeat((f64::NEG_INFINITY, f64::NEG_INFINITY)),
-            );
-        } else {
-            match_row::<false, _>(
-                needle,
-                gap,
-                haystack,
-                bonus,
-                current_d,
-                current_m,
-                core::slice::from_raw_parts(last_d, count)
-                    .iter()
-                    .copied()
-                    .zip(core::slice::from_raw_parts(last_m, count).iter().copied()),
-            );
-        }
+    let count = state.haystack_length as usize;
+    let needle = state.lower_needle[row];
+    let haystack = &state.lower_haystack[..count];
+    let bonus = &state.bonus[..count];
+    let gap = if row + 1 == state.needle_length as usize {
+        -0.005
+    } else {
+        -0.01
+    };
+    match last {
+        None => match_row::<true, _>(
+            needle,
+            gap,
+            haystack,
+            bonus,
+            &mut current_d[..count],
+            &mut current_m[..count],
+            core::iter::repeat((f64::NEG_INFINITY, f64::NEG_INFINITY)),
+        ),
+        Some((last_d, last_m)) => match_row::<false, _>(
+            needle,
+            gap,
+            haystack,
+            bonus,
+            &mut current_d[..count],
+            &mut current_m[..count],
+            last_d[..count]
+                .iter()
+                .copied()
+                .zip(last_m[..count].iter().copied()),
+        ),
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_match_positions(
-    needle: *const u8,
-    haystack: *const u8,
-    positions: *mut u32,
+
+fn match_positions_with(
+    needle: &[u8],
+    haystack: &[u8],
+    positions: Option<&mut [u32]>,
+    env: &impl FuzzyCharOps,
 ) -> f64 {
-    unsafe {
-        if needle.is_null() || haystack.is_null() || *needle == 0 {
-            return f64::NEG_INFINITY;
-        }
-        let mut storage = MaybeUninit::<MatchState>::uninit();
-        let state = storage.as_mut_ptr();
-        reovim_setup_match_struct(state, needle, haystack);
-        let n = (*state).needle_length as usize;
-        let m = (*state).haystack_length as usize;
-        if m > MAX || n > MAX || n > m {
-            return f64::NEG_INFINITY;
-        }
-        if n == m {
-            if !positions.is_null() {
-                for i in 0..n {
-                    *positions.add(i) = i as u32;
-                }
+    if needle.is_empty() {
+        return f64::NEG_INFINITY;
+    }
+    let mut state = MatchState::new_zeroed();
+    prepare_match_state(&mut state, needle, haystack, env);
+    let n = state.needle_length as usize;
+    let m = state.haystack_length as usize;
+    if m > MAX || n > MAX || n > m {
+        return f64::NEG_INFINITY;
+    }
+    if n == m {
+        if let Some(pos) = positions {
+            for (i, slot) in pos.iter_mut().take(n).enumerate() {
+                *slot = i as u32;
             }
-            return f64::INFINITY;
         }
-        if n > (usize::MAX / core::mem::size_of::<f64>()) / m / 2 {
-            return f64::NEG_INFINITY;
-        }
-        if positions.is_null() {
-            match_rows::<false>(state, n, m, positions)
-        } else {
-            match_rows::<true>(state, n, m, positions)
-        }
+        return f64::INFINITY;
+    }
+    if n > (usize::MAX / core::mem::size_of::<f64>()) / m / 2 {
+        return f64::NEG_INFINITY;
+    }
+    if positions.is_some() {
+        match_rows::<true>(&state, n, m, positions)
+    } else {
+        match_rows::<false>(&state, n, m, None)
     }
 }
 
@@ -432,20 +429,14 @@ pub fn dump_fuzzy_stats() {
 
 // Only position reconstruction needs prior rows. Specialize both storage and
 // row addressing so score-only consumers retain two rows without backtracking.
-unsafe fn match_rows<const POSITIONS: bool>(
-    state: *const MatchState,
+fn match_rows<const POSITIONS: bool>(
+    state: &MatchState,
     n: usize,
     m: usize,
-    positions: *mut u32,
+    positions: Option<&mut [u32]>,
 ) -> f64 {
     let rows = if POSITIONS { n } else { n.min(2) };
     let need = m * rows * 2;
-    let positions_slice = if POSITIONS {
-        // SAFETY: When `POSITIONS` is true, caller provides `n` writable `u32` slots.
-        Some(unsafe { core::slice::from_raw_parts_mut(positions, n) })
-    } else {
-        None
-    };
     // Reuse one growable DP block across candidates; the DP never calls back into
     // the editor, so the thread-local is not re-entered while borrowed.
     DP_SCRATCH.with_borrow_mut(|scratch| {
@@ -453,17 +444,19 @@ unsafe fn match_rows<const POSITIONS: bool>(
             FUZZY_PER_CALL_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             scratch.resize(need, 0.0);
         }
-        // SAFETY: `state` is a valid initialized `MatchState` for `n` needle and `m` haystack items.
-        unsafe {
-            match_rows_in::<POSITIONS>(state, n, m, rows, positions_slice, &mut scratch[..need])
-        }
+        match_rows_in::<POSITIONS>(state, n, m, rows, positions, &mut scratch[..need])
     })
+}
+
+struct NeedleCacheEntry {
+    flags: (bool, bool),
+    raw: Vec<u8>,
+    lowered: Vec<i32>,
 }
 
 thread_local! {
     static DP_SCRATCH: core::cell::RefCell<Vec<f64>> = const { core::cell::RefCell::new(Vec::new()) };
-    static PATTERN_SCRATCH: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
-    static NEEDLE_CACHE: core::cell::RefCell<Vec<(Vec<u8>, Vec<i32>)>> =
+    static NEEDLE_CACHE: core::cell::RefCell<Vec<NeedleCacheEntry>> =
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
@@ -488,8 +481,8 @@ fn backtrack_positions(d: &[f64], scores: &[f64], n: usize, m: usize, positions:
     }
 }
 
-unsafe fn match_rows_in<const POSITIONS: bool>(
-    state: *const MatchState,
+fn match_rows_in<const POSITIONS: bool>(
+    state: &MatchState,
     n: usize,
     m: usize,
     rows: usize,
@@ -497,28 +490,13 @@ unsafe fn match_rows_in<const POSITIONS: bool>(
     block: &mut [f64],
 ) -> f64 {
     let (d, scores) = block.split_at_mut(m * rows);
-    // SAFETY: `d` and `scores` each hold `m * rows` writable `f64` slots for `state`.
-    unsafe {
-        reovim_match_row(
-            state,
-            0,
-            d.as_mut_ptr(),
-            scores.as_mut_ptr(),
-            d.as_ptr(),
-            scores.as_ptr(),
-        );
-        for i in 1..n {
-            let current = if POSITIONS { i } else { i & 1 };
-            let previous = if POSITIONS { i - 1 } else { (i - 1) & 1 };
-            reovim_match_row(
-                state,
-                i as i32,
-                d.as_mut_ptr().add(current * m),
-                scores.as_mut_ptr().add(current * m),
-                d.as_ptr().add(previous * m),
-                scores.as_ptr().add(previous * m),
-            );
-        }
+    match_row_slice(state, 0, &mut d[..m], &mut scores[..m], None);
+    for i in 1..n {
+        let current = if POSITIONS { i } else { i & 1 };
+        let previous = if POSITIONS { i - 1 } else { (i - 1) & 1 };
+        let (prev_d, cur_d) = split_two_rows(d, m, previous, current);
+        let (prev_m, cur_m) = split_two_rows(scores, m, previous, current);
+        match_row_slice(state, i, cur_d, cur_m, Some((prev_d, prev_m)));
     }
     if POSITIONS && let Some(pos) = positions {
         backtrack_positions(d, scores, n, m, pos);
@@ -526,6 +504,110 @@ unsafe fn match_rows_in<const POSITIONS: bool>(
     let last = if POSITIONS { n - 1 } else { (n - 1) & 1 };
     scores[last * m + m - 1]
 }
+
+#[inline]
+fn split_two_rows(
+    buf: &mut [f64],
+    m: usize,
+    previous: usize,
+    current: usize,
+) -> (&[f64], &mut [f64]) {
+    debug_assert_ne!(previous, current);
+    if previous < current {
+        let (left, right) = buf.split_at_mut(current * m);
+        (&left[previous * m..(previous + 1) * m], &mut right[..m])
+    } else {
+        let (left, right) = buf.split_at_mut(previous * m);
+        (&right[..m], &mut left[current * m..(current + 1) * m])
+    }
+}
+
+fn weight_to_score(weight: f64) -> i32 {
+    if weight == f64::NEG_INFINITY {
+        i32::MIN + 1
+    } else if weight == f64::INFINITY {
+        i32::MAX
+    } else if weight < 0.0 {
+        (weight * 1000.0 - 0.5).ceil() as i32
+    } else {
+        (weight * 1000.0 + 0.5).floor() as i32
+    }
+}
+
+/// Core Safe Rust fuzzy matcher on UTF-8 byte slices.
+///
+/// Returns `(matched, score, matched_positions_count)`.
+fn fuzzy_match_bytes(
+    text: &[u8],
+    pattern: &[u8],
+    sequence: bool,
+    mut matches: Option<&mut [u32]>,
+    maximum_matches: usize,
+    env: &impl FuzzyCharOps,
+) -> (bool, i32, usize) {
+    let arabic = env.arabic_shaping();
+    let mut score = 0i32;
+    let mut matched = 0usize;
+    let mut rest = pattern;
+    loop {
+        let (word, word_length, complete) = if sequence {
+            let mut len = 0usize;
+            let mut cursor = rest;
+            while !cursor.is_empty() {
+                len += 1;
+                let step = cluster_len(cursor, arabic);
+                cursor = &cursor[step..];
+            }
+            (rest, len, true)
+        } else {
+            while let Some(&b) = rest.first() {
+                if matches!(b, b' ' | b'\t') {
+                    rest = &rest[1..];
+                } else {
+                    break;
+                }
+            }
+            if rest.is_empty() {
+                break;
+            }
+            let word_start = rest;
+            let mut word_bytes = 0usize;
+            let mut len = 0usize;
+            while let Some(&b) = rest.first() {
+                if matches!(b, b' ' | b'\t') {
+                    break;
+                }
+                len += 1;
+                let step = cluster_len(rest, arabic);
+                word_bytes += step;
+                rest = &rest[step..];
+            }
+            let done = rest.is_empty();
+            (&word_start[..word_bytes], len, done)
+        };
+        if word_length > MAX || matched + word_length > maximum_matches {
+            return (false, i32::MIN, 0);
+        }
+        let current = if has_match_with(word, text, |c| env.to_upper(c)) {
+            let pos_slice = matches
+                .as_deref_mut()
+                .map(|m| &mut m[matched..matched + word_length]);
+            weight_to_score(match_positions_with(word, text, pos_slice, env))
+        } else {
+            i32::MIN
+        };
+        if current == i32::MIN {
+            return (false, i32::MIN, 0);
+        }
+        score = accumulate_fuzzy_score(score, current);
+        matched += word_length;
+        if complete || matched >= maximum_matches {
+            break;
+        }
+    }
+    (matched != 0, score, matched)
+}
+
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_fuzzy_match(
@@ -536,111 +618,43 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
     matches: *mut u32,
     maximum_matches: i32,
 ) -> bool {
+    // SAFETY: Caller passes valid NUL-terminated `text`/`pattern`, writable `score`, and
+    // if `matches` is non-null, space for `maximum_matches.max(0)` `u32` positions.
     unsafe {
-        let mut complete = false;
-        let mut matched = 0i32;
-        *score = 0;
-        // Word splitting writes NULs into a private copy of the pattern. Reuse one
-        // buffer across candidates instead of an xstrdup/free per call.
-        let mut pattern_copy = if sequence {
-            Vec::new()
+        let max_matches = maximum_matches.max(0) as usize;
+        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+        let matches_slice = if matches.is_null() {
+            None
         } else {
-            PATTERN_SCRATCH.with_borrow_mut(core::mem::take)
+            Some(core::slice::from_raw_parts_mut(matches, max_matches))
         };
-        let saved = if sequence {
-            ptr::null_mut()
-        } else {
-            let len = crate::garray::string_len(pattern);
-            pattern_copy.clear();
-            if pattern_copy.capacity() < len + 1 {
-                FUZZY_PER_CALL_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            pattern_copy.extend_from_slice(core::slice::from_raw_parts(pattern, len + 1));
-            pattern_copy.as_mut_ptr()
-        };
-        let mut word = pattern;
-        let mut p = saved;
-        loop {
-            let mut word_length = 0usize;
-            if sequence {
-                complete = true;
-                let mut cursor = word;
-                while *cursor != 0 {
-                    word_length += 1;
-                    cursor = advance(cursor);
-                }
-            } else {
-                while matches!(*p, 32 | 9) {
-                    p = p.add(1);
-                }
-                if *p == 0 {
-                    break;
-                }
-                word = p;
-                while *p != 0 && !matches!(character_at(p), 32 | 9) {
-                    word_length += 1;
-                    p = advance(p).cast_mut();
-                }
-                if *p == 0 {
-                    complete = true;
-                }
-                *p = 0;
-            }
-            // The native loop checks capacity after writing a complete word. Reject
-            // a word which would overflow the caller's position buffer first.
-            if word_length > MAX || matched as usize + word_length > maximum_matches.max(0) as usize
-            {
-                *score = i32::MIN;
-                matched = 0;
-                break;
-            }
-            let mut current = i32::MIN;
-            if reovim_has_match(word, text) != 0 {
-                let positions = if matches.is_null() {
-                    ptr::null_mut()
-                } else {
-                    matches.add(matched as usize)
-                };
-                let weight = reovim_match_positions(word, text, positions);
-                current = if weight == f64::NEG_INFINITY {
-                    i32::MIN + 1
-                } else if weight == f64::INFINITY {
-                    i32::MAX
-                } else if weight < 0.0 {
-                    (weight * 1000.0 - 0.5).ceil() as i32
-                } else {
-                    (weight * 1000.0 + 0.5).floor() as i32
-                };
-            }
-            if current == i32::MIN {
-                matched = 0;
-                *score = i32::MIN;
-                break;
-            }
-            *score = accumulate_fuzzy_score(*score, current);
-            matched += word_length as i32;
-            if complete || matched >= maximum_matches {
-                break;
-            }
-            p = p.add(1);
-        }
-        if !sequence {
-            PATTERN_SCRATCH.with_borrow_mut(|slot| *slot = pattern_copy);
-        }
-        matched != 0
+        let env = EditorFuzzyEnv::capture();
+        let (ok, total, _) = fuzzy_match_bytes(
+            text_bytes,
+            pattern_bytes,
+            sequence,
+            matches_slice,
+            max_matches,
+            &env,
+        );
+        *score = total;
+        ok
     }
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_fuzzy_match_str(text: *mut u8, pattern: *const u8) -> i32 {
+    if text.is_null() || pattern.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes valid NUL-terminated `text` and `pattern` C strings.
     unsafe {
-        if text.is_null() || pattern.is_null() {
-            return 0;
-        }
-        let mut score = i32::MIN;
-        // The score-only caller has no use for position reconstruction or storage.
-        reovim_fuzzy_match(text, pattern, true, &mut score, ptr::null_mut(), MAX as i32);
-        score
+        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+        let env = EditorFuzzyEnv::capture();
+        let (ok, score, _) = fuzzy_match_bytes(text_bytes, pattern_bytes, true, None, MAX, &env);
+        if ok { score } else { i32::MIN }
     }
 }
 #[inline]
@@ -681,27 +695,13 @@ fn string_order<const FUNCTIONS: bool>(a: &StringMatch, b: &StringMatch) -> core
         FUNCTIONS, a_special, a.score, a.index, b_special, b.score, b.index,
     )
 }
-unsafe fn sort_strings<const FUNCTIONS: bool>(matches: *mut StringMatch, count: i32) {
-    unsafe {
-        if count > 1 {
-            let cmp: fn(&StringMatch, &StringMatch) -> core::cmp::Ordering =
-                string_order::<FUNCTIONS>;
-            core::slice::from_raw_parts_mut(matches, count as usize).sort_unstable_by(cmp);
+fn sort_string_matches(slice: &mut [StringMatch], functions: bool) {
+    if slice.len() > 1 {
+        if functions {
+            slice.sort_unstable_by(string_order::<true>);
+        } else {
+            slice.sort_unstable_by(string_order::<false>);
         }
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_str_sort(matches: *mut StringMatch, count: i32) {
-    unsafe {
-        sort_strings::<false>(matches, count);
-    }
-}
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_fuzzy_match_func_sort(matches: *mut StringMatch, count: i32) {
-    unsafe {
-        sort_strings::<true>(matches, count);
     }
 }
 /// # Safety
@@ -712,17 +712,16 @@ pub unsafe extern "C" fn reovim_fuzzymatches_to_strmatches(
     count: i32,
     functions: bool,
 ) {
+    // SAFETY: Caller passes an owned `fuzzy` array of `count` `StringMatch` items and writable `matches`.
     unsafe {
         if count > 0 {
-            *matches =
-                crate::codec::allocate(count as usize * core::mem::size_of::<*mut u8>()).cast();
-            if functions {
-                reovim_fuzzy_match_func_sort(fuzzy, count);
-            } else {
-                reovim_fuzzy_match_str_sort(fuzzy, count);
-            }
-            for i in 0..count as usize {
-                *(*matches).add(i) = (*fuzzy.add(i)).string;
+            let n = count as usize;
+            let dst = crate::codec::allocate(n * core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
+            *matches = dst;
+            let src = core::slice::from_raw_parts_mut(fuzzy, n);
+            sort_string_matches(src, functions);
+            for (i, item) in src.iter().enumerate() {
+                *dst.add(i) = item.string;
             }
         }
         crate::codec::free(fuzzy.cast());
@@ -734,35 +733,32 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
     text: *mut u8,
     pattern: *const u8,
 ) -> *mut GArray {
+    if text.is_null() || pattern.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller passes valid NUL-terminated `text` and `pattern` C strings.
     unsafe {
-        if text.is_null() || pattern.is_null() {
-            return ptr::null_mut();
-        }
-        let mut score = i32::MIN;
+        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
         let mut matches = [0u32; MAX];
-        if !reovim_fuzzy_match(
-            text,
-            pattern,
+        let env = EditorFuzzyEnv::capture();
+        let (ok, score, matched) = fuzzy_match_bytes(
+            text_bytes,
+            pattern_bytes,
             false,
-            &mut score,
-            matches.as_mut_ptr(),
-            MAX as i32,
-        ) || score == i32::MIN
-        {
+            Some(&mut matches),
+            MAX,
+            &env,
+        );
+        if !ok || score == i32::MIN {
             return ptr::null_mut();
         }
         let output = crate::codec::allocate(core::mem::size_of::<GArray>()).cast::<GArray>();
         crate::garray::reovim_ga_init(output, core::mem::size_of::<u32>() as i32, 10);
-        let mut p = pattern;
-        let mut j = 0;
-        while *p != 0 && j < MAX {
-            if !matches!(character_at(p), 32 | 9) {
-                crate::garray::reovim_ga_grow(output, 1);
-                *(*output).data.cast::<u32>().add((*output).len as usize) = matches[j];
-                (*output).len += 1;
-                j += 1;
-            }
-            p = advance(p);
+        for &pos in &matches[..matched] {
+            crate::garray::reovim_ga_grow(output, 1);
+            *(*output).data.cast::<u32>().add((*output).len as usize) = pos;
+            (*output).len += 1;
         }
         output
     }
@@ -833,11 +829,14 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
     position: *mut crate::value::mbyte::Position,
     score: *mut i32,
 ) -> bool {
+    // SAFETY: Caller passes valid out pointers and NUL-terminated `*text` and `pattern`.
     unsafe {
         let begin = *text;
         if begin.is_null() || pattern.is_null() {
             return false;
         }
+        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+        let env = EditorFuzzyEnv::capture();
         let end = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_line_end(begin);
         let mut cursor = begin;
         while cursor < end {
@@ -846,12 +845,13 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
                 break;
             }
             let stop = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(start);
-            let saved = *stop;
-            *stop = 0;
-            *score = reovim_fuzzy_match_str(start, pattern);
-            *stop = saved;
+            let word_len = stop.offset_from(start).max(0) as usize;
+            let word_slice = core::slice::from_raw_parts(start, word_len);
+            let (ok, word_score, _) =
+                fuzzy_match_bytes(word_slice, pattern_bytes, true, None, MAX, &env);
+            *score = if ok { word_score } else { i32::MIN };
             if *score != i32::MIN {
-                *length = stop.offset_from(start) as i32;
+                *length = word_len as i32;
                 *text = start;
                 if !position.is_null() {
                     (*position).col += stop.offset_from(begin) as i32;
@@ -859,12 +859,14 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
                 return true;
             }
             cursor = stop;
-            while *cursor != 0
-                && !crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
-                    crate::utf8::reovim_utf_ptr2char(cursor),
-                )
-            {
-                cursor = advance(cursor).cast_mut();
+            let mut rem = CStr::from_ptr(cursor.cast()).to_bytes();
+            while let Some((_, ch)) = decode_fuzzy_char(rem) {
+                if crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(ch) {
+                    break;
+                }
+                let step = cluster_len(rem, env.arabic_shaping());
+                cursor = cursor.add(step);
+                rem = &rem[step..];
             }
         }
         *text = end;
@@ -988,6 +990,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
     result: *mut crate::value::List,
     maximum_matches: i32,
 ) {
+    // SAFETY: Caller provides valid Vim list/pattern/callback/result pointers.
     unsafe {
         use crate::value::*;
         if list.is_null() || (*list).len == 0 {
@@ -997,13 +1000,12 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
         if maximum_matches > 0 {
             capacity = capacity.min(maximum_matches as usize);
         }
-        let mut items =
-            crate::codec::allocate(capacity * core::mem::size_of::<Item>()).cast::<Item>();
-        let mut count = 0usize;
+        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
+        let mut items: Vec<Item> = Vec::with_capacity(capacity);
         let mut item = (*list).first;
         let mut matches = [0u32; MAX];
         while !item.is_null() {
-            if maximum_matches > 0 && count >= maximum_matches as usize {
+            if maximum_matches > 0 && items.len() >= maximum_matches as usize {
                 break;
             }
             let value = ptr::addr_of!((*item).value);
@@ -1051,93 +1053,74 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                     reovim_tv_dict_unref((*value).data.dict);
                 }
             }
-            let mut score = 0;
-            if !text.is_null()
-                && reovim_fuzzy_match(
-                    text,
-                    pattern,
+            if !text.is_null() {
+                let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
+                let env = EditorFuzzyEnv::capture();
+                let (ok, score, matched) = fuzzy_match_bytes(
+                    text_bytes,
+                    pattern_bytes,
                     sequence,
-                    &mut score,
-                    matches.as_mut_ptr(),
-                    MAX as i32,
-                )
-            {
-                let copy = if allocated {
-                    crate::allocation::xstrdup(text)
-                } else {
-                    text
-                };
-                let mut matched_positions = ptr::null_mut();
-                if positions {
-                    matched_positions = reovim_tv_list_alloc(-3);
-                    let mut p = pattern;
-                    let mut j = 0;
-                    while *p != 0 && j < MAX {
-                        if !matches!(character_at(p), 32 | 9) || sequence {
-                            reovim_tv_list_append_number(matched_positions, matches[j] as i64);
-                            j += 1;
+                    Some(&mut matches),
+                    MAX,
+                    &env,
+                );
+                if ok {
+                    let copy = if allocated {
+                        crate::allocation::xstrdup(text)
+                    } else {
+                        text
+                    };
+                    let mut matched_positions = ptr::null_mut();
+                    if positions {
+                        matched_positions = reovim_tv_list_alloc(-3);
+                        for &pos in &matches[..matched] {
+                            reovim_tv_list_append_number(matched_positions, pos as i64);
                         }
-                        p = advance(p).cast_mut();
                     }
+                    items.push(Item {
+                        index: items.len() as i32,
+                        item,
+                        score,
+                        positions: matched_positions,
+                        pattern,
+                        text: copy,
+                        allocated,
+                        start: matches[0] as i32,
+                    });
                 }
-                // A text callback can append to the input list. Grow only when the
-                // newly visited items exceed the allocation made from its old length.
-                if count == capacity {
-                    let new_capacity = capacity.saturating_mul(2).max(1);
-                    let new_items =
-                        crate::codec::allocate(new_capacity * core::mem::size_of::<Item>())
-                            .cast::<Item>();
-                    ptr::copy_nonoverlapping(items, new_items, count);
-                    crate::codec::free(items.cast());
-                    items = new_items;
-                    capacity = new_capacity;
-                }
-                items.add(count).write(Item {
-                    index: count as i32,
-                    item,
-                    score,
-                    positions: matched_positions,
-                    pattern,
-                    text: copy,
-                    allocated,
-                    start: matches[0] as i32,
-                });
-                count += 1;
             }
             crate::value::typval_retired::entry_tv_clear(&mut returned);
             item = (*item).next;
         }
-        if count != 0 {
-            let length = CStr::from_ptr(pattern.cast()).count_bytes();
-            core::slice::from_raw_parts_mut(items, count)
-                .sort_unstable_by(|a, b| item_order(a, b, length));
+        if !items.is_empty() {
+            let length = pattern_bytes.len();
+            items.sort_unstable_by(|a, b| item_order(a, b, length));
             let output = if positions {
                 (*reovim_tv_list_find(result, 0)).value.data.list
             } else {
                 result
             };
-            for i in 0..count {
-                reovim_tv_list_append_tv(output, ptr::addr_of!((*(*items.add(i)).item).value));
+            for entry in &items {
+                reovim_tv_list_append_tv(output, ptr::addr_of!((*entry.item).value));
             }
             if positions {
                 let output = (*reovim_tv_list_find(result, -2)).value.data.list;
-                for i in 0..count {
-                    reovim_tv_list_append_list(output, (*items.add(i)).positions);
-                    (*items.add(i)).positions = ptr::null_mut();
+                for entry in &mut items {
+                    reovim_tv_list_append_list(output, entry.positions);
+                    entry.positions = ptr::null_mut();
                 }
                 let output = (*reovim_tv_list_find(result, -1)).value.data.list;
-                for i in 0..count {
-                    reovim_tv_list_append_number(output, (*items.add(i)).score as i64);
+                for entry in &items {
+                    reovim_tv_list_append_number(output, entry.score as i64);
                 }
             }
         }
-        for i in 0..count {
-            if (*items.add(i)).allocated {
-                crate::codec::free((*items.add(i)).text.cast());
+        for entry in &items {
+            if entry.allocated {
+                crate::codec::free(entry.text.cast());
             }
-            debug_assert!((*items.add(i)).positions.is_null());
+            debug_assert!(entry.positions.is_null());
         }
-        crate::codec::free(items.cast());
     }
 }
 /// # Safety
@@ -1412,5 +1395,141 @@ mod tests {
             "a한b글c".as_bytes(),
             to_upper
         ));
+    }
+
+    struct TestFuzzyEnv;
+    impl FuzzyCharOps for TestFuzzyEnv {
+        fn arabic_shaping(&self) -> bool {
+            false
+        }
+        fn to_lower(&self, ch: i32) -> i32 {
+            char::from_u32(ch as u32)
+                .and_then(|c| c.to_lowercase().next())
+                .map_or(ch, |c| c as i32)
+        }
+        fn to_upper(&self, ch: i32) -> i32 {
+            char::from_u32(ch as u32)
+                .and_then(|c| c.to_uppercase().next())
+                .map_or(ch, |c| c as i32)
+        }
+        fn is_word(&self, ch: i32) -> bool {
+            char::from_u32(ch as u32).is_some_and(|c| c.is_alphanumeric() || c == '_')
+        }
+        fn is_upper(&self, ch: i32) -> bool {
+            char::from_u32(ch as u32).is_some_and(char::is_uppercase)
+        }
+        fn is_lower(&self, ch: i32) -> bool {
+            char::from_u32(ch as u32).is_some_and(char::is_lowercase)
+        }
+    }
+
+    #[test]
+    fn compute_bonus_codepoint_scores_boundaries_and_camel_case() {
+        let env = TestFuzzyEnv;
+        assert_eq!(
+            compute_bonus_codepoint_with(b'/' as i32, b'a' as i32, &env),
+            0.9
+        );
+        assert_eq!(
+            compute_bonus_codepoint_with(b'-' as i32, b'a' as i32, &env),
+            0.8
+        );
+        assert_eq!(
+            compute_bonus_codepoint_with(b'_' as i32, b'a' as i32, &env),
+            0.8
+        );
+        assert_eq!(
+            compute_bonus_codepoint_with(b' ' as i32, b'a' as i32, &env),
+            0.8
+        );
+        assert_eq!(
+            compute_bonus_codepoint_with(b'.' as i32, b'a' as i32, &env),
+            0.6
+        );
+        assert_eq!(
+            compute_bonus_codepoint_with(b'a' as i32, b'B' as i32, &env),
+            0.7
+        );
+        assert_eq!(
+            compute_bonus_codepoint_with(b'a' as i32, b'b' as i32, &env),
+            0.0
+        );
+        assert_eq!(
+            compute_bonus_codepoint_with(b'/' as i32, b'!' as i32, &env),
+            0.0
+        );
+    }
+
+    #[test]
+    fn match_positions_with_exact_consecutive_and_boundary_scores() {
+        let env = TestFuzzyEnv;
+        let mut pos = [0u32; 8];
+        // Exact length match returns INFINITY and sequential positions.
+        assert_eq!(
+            match_positions_with(b"abc", b"abc", Some(&mut pos[..3]), &env),
+            f64::INFINITY
+        );
+        assert_eq!(&pos[..3], &[0, 1, 2]);
+        // Empty needle or needle longer than haystack returns NEG_INFINITY.
+        assert_eq!(
+            match_positions_with(b"", b"abc", None, &env),
+            f64::NEG_INFINITY
+        );
+        assert_eq!(
+            match_positions_with(b"abcd", b"abc", None, &env),
+            f64::NEG_INFINITY
+        );
+        // Word boundary match prefers "foo_bar" at [0, 4] over earlier non-boundary.
+        let score_boundary = match_positions_with(b"fb", b"foo_bar", Some(&mut pos[..2]), &env);
+        assert!(score_boundary.is_finite());
+        assert_eq!(&pos[..2], &[0, 4]);
+        let score_mid = match_positions_with(b"fb", b"afxbz", None, &env);
+        assert!(score_boundary > score_mid);
+    }
+
+    #[test]
+    fn fuzzy_match_bytes_handles_multiword_sequence_and_limits() {
+        let env = TestFuzzyEnv;
+        let mut pos = [0u32; 16];
+        // Multi-word (sequence = false) matches each space/tab-separated word.
+        let (ok, score, count) = fuzzy_match_bytes(
+            b"src/fuzzy_match.rs",
+            b"fuzz  rs",
+            false,
+            Some(&mut pos),
+            16,
+            &env,
+        );
+        assert!(ok);
+        assert!(score > 0);
+        assert_eq!(count, 6);
+        assert_eq!(&pos[..6], &[4, 5, 6, 7, 16, 17]);
+
+        // Whitespace-only pattern in multi-word mode does not match.
+        let (ok_ws, score_ws, count_ws) =
+            fuzzy_match_bytes(b"abc", b"  \t ", false, None, 16, &env);
+        assert!(!ok_ws);
+        assert_eq!(score_ws, 0);
+        assert_eq!(count_ws, 0);
+
+        // Sequence mode requires literal space to appear in haystack.
+        let (ok_seq, score_seq, _) =
+            fuzzy_match_bytes(b"foo_bar", b"foo bar", true, None, 16, &env);
+        assert!(!ok_seq);
+        assert_eq!(score_seq, i32::MIN);
+
+        // Exceeding maximum_matches fails cleanly.
+        let (ok_cap, score_cap, count_cap) =
+            fuzzy_match_bytes(b"abcdef", b"abc", false, Some(&mut pos[..2]), 2, &env);
+        assert!(!ok_cap);
+        assert_eq!(score_cap, i32::MIN);
+        assert_eq!(count_cap, 0);
+
+        // Combining grapheme cluster counts as one cluster position.
+        let text = "a\u{0301}b".as_bytes();
+        let (ok_u, _, count_u) = fuzzy_match_bytes(text, b"b", false, Some(&mut pos), 16, &env);
+        assert!(ok_u);
+        assert_eq!(count_u, 1);
+        assert_eq!(pos[0], 1);
     }
 }
