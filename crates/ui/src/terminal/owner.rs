@@ -167,27 +167,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
                 CStr::from_ptr(name.cast()).to_bytes().len(),
             );
         }
-        write(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Terminal>(),
-            h.scb,
-            0i32,
-        );
-        write(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Terminal>(),
-            h.crb,
-            0i32,
-        );
-        write(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Terminal>(),
-            h.cursor,
-            [1i32, 0, 0],
-        );
+        let curwin =
+            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+        write(curwin, h.scb, 0i32);
+        write(curwin, h.crb, 0i32);
+        write(curwin, h.cursor, [1i32, 0, 0]);
         crate::autocmd::apply_autocmds(h.open, ptr::null(), ptr::null(), false, buf);
         aucmd_restbuf(aco.cast());
         if (*slot).is_null() || reovim_terminal_buf(term) == 0 {
@@ -290,9 +274,8 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
                 read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
             }
         } else if !only_destroy {
-            let mut win = *crate::startup::globals_retired::firstwin
-                .get()
-                .cast::<Terminal>();
+            let mut win =
+                crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
             while !win.is_null() {
                 if read::<Terminal>(win, h.win_buf) == buf {
                     write(win, h.status, true);

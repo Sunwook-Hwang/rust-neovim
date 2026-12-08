@@ -64,10 +64,7 @@ pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: boo
             name.cast_mut(),
             core::ptr::null_mut(),
             false,
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>(),
+            crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| b.as_ptr()),
         );
         let mut menu = *crate::startup::globals_retired::root_menu
             .get()
@@ -123,14 +120,10 @@ pub unsafe fn reovim_execute_menu(
                 index = 1;
                 let line1 = load::<i32>(eap, retired::EXECUTION_OFFSETS[1]);
                 let line2 = load::<i32>(eap, retired::EXECUTION_OFFSETS[2]);
-                let curbuf = *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>();
-                let curwin = *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>();
+                let curbuf = crate::value::window::host::curbuf_live()
+                    .map_or(core::ptr::null_mut(), |b| b.as_ptr());
+                let curwin = crate::value::window::host::curwin_live()
+                    .map_or(core::ptr::null_mut(), |w| w.as_ptr());
                 let visual = curbuf.cast::<u8>().add(retired::EXECUTION_OFFSETS[3]);
                 let end;
                 if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2

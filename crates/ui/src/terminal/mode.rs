@@ -96,9 +96,7 @@ unsafe fn redraw_options(s: &Mode, win: Terminal) {
 unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
     unsafe {
         let h = retired::mode_host();
-        let win = *crate::startup::globals_retired::curwin
-            .get()
-            .cast::<Terminal>();
+        let win = crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         let opts = win.byte_add(h.onebuf);
         debug_assert_eq!(s.win_handle, 0);
         s.win_handle = read(win, h.win_handle);
@@ -307,12 +305,8 @@ unsafe extern "C" fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
             return false;
         }
         if s.win_handle
-            != read::<i32>(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<Terminal>(),
-                h.win_handle,
-            )
+            != crate::value::window::host::curwin_live()
+                .map_or(0, |w| w.read(reovim_base::typed_refs::win::HANDLE))
         {
             reovim_terminal_unset_terminal_winopts(s);
             reovim_terminal_set_terminal_winopts(s);
@@ -340,11 +334,9 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
         }
         refresh::reovim_terminal_check_refresh();
         refresh::reovim_terminal_check_cursor();
-        validate_cursor(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Terminal>(),
-        );
+        let curwin =
+            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+        validate_cursor(curwin);
         retain(s.term);
         if has_event(h.text) && read::<i64>(*CURBUF, h.last_i) != read::<i64>(*CURBUF, h.tick) {
             autocmd(h.text);
@@ -359,11 +351,9 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
             return 0;
         }
         refresh::reovim_terminal_check_cursor();
-        validate_cursor(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<Terminal>(),
-        );
+        let curwin =
+            crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
+        validate_cursor(curwin);
         show_cursor_info_later(false);
         if reovim_base::editor_globals::must_redraw() != 0 {
             update_screen();

@@ -306,9 +306,8 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 _ => None,
             };
             if let Some(dir) = scroll {
-                let save = *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<Terminal>();
+                let save = crate::value::window::host::curwin_live()
+                    .map_or(ptr::null_mut(), |w| w.as_ptr());
                 *crate::startup::globals_retired::curwin
                     .get()
                     .cast::<Terminal>() = win;
@@ -317,28 +316,17 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 clear_oparg((&raw mut op).cast());
                 let mut cmd = empty_mouse_command(&raw mut op, c, dir);
                 do_mousescroll(&raw mut cmd);
-                write(
-                    *crate::startup::globals_retired::curwin
-                        .get()
-                        .cast::<Terminal>(),
-                    h.redraw,
-                    true,
-                );
+                let curwin = crate::value::window::host::curwin_live()
+                    .map_or(ptr::null_mut(), |w| w.as_ptr());
+                write(curwin, h.redraw, true);
                 *crate::startup::globals_retired::curwin
                     .get()
                     .cast::<Terminal>() = save;
-                *CURBUF = read(
-                    *crate::startup::globals_retired::curwin
-                        .get()
-                        .cast::<Terminal>(),
-                    h.buffer,
-                );
+                *CURBUF = read(save, h.buffer);
                 redraw_later(win, h.invalid);
                 (h.invalidate)(term, -1, -1);
-                return win
-                    == *crate::startup::globals_retired::curwin
-                        .get()
-                        .cast::<Terminal>();
+                return crate::value::window::host::curwin_live()
+                    .is_some_and(|w| w.as_ptr() == win);
             }
             if c == K_LEFTRELEASE && own {
                 return false;

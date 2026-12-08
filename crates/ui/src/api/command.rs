@@ -736,11 +736,11 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
                 .cast::<Command>()
                 .add(ea.useridx as usize)
         } else if ea.cmdidx == usercmd_retired::CMD_USER_BUF {
-            (*(*crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>())
-            .byte_add(usercmd_retired::BUF_UCMDS)
-            .cast::<GArray>())
+            (*crate::value::window::host::curbuf_live()
+                .expect("live curbuf")
+                .as_ptr()
+                .byte_add(usercmd_retired::BUF_UCMDS)
+                .cast::<GArray>())
             .data
             .cast::<Command>()
             .add(ea.useridx as usize)
