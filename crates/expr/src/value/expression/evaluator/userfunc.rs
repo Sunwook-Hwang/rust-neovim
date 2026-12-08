@@ -1032,8 +1032,6 @@ function!(safe current_func_returned,reovim_user_current_func_returned,()->i32,{
     with_current_call(|fc| fc.returned).unwrap_or(0)
 });
 
-use crate::allocation::reovim_xstrnsave as duplicate;
-
 /// Pure Safe Rust formatter for `cat_func_name` (expands leading `K_SPECIAL`/`<SNR>` byte into `"<SNR>"`).
 /// Returns the written length (`(capacity - 1)` when truncated, or `total`).
 pub(crate) fn format_func_name_into(raw_name: &[u8], out: &mut [u8]) -> i32 {
@@ -1105,7 +1103,30 @@ fn alloc_ufunc(key: &[u8]) -> *mut Function {
     }
 }
 
-fn one_function_arg(arg: &CStr, newargs: Option<&mut GArray>, skip: bool) -> usize {
+/// Safe Rust collector for parsed function parameter names, default expressions, and `...` varargs.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ParsedFuncArgs {
+    args: Vec<Vec<u8>>,
+    defaults: Vec<Vec<u8>>,
+    varargs: bool,
+}
+
+impl ParsedFuncArgs {
+    /// Inserts `name` if not already present; returns `false` on duplicate.
+    fn push_unique_arg(&mut self, name: &[u8]) -> bool {
+        if self.args.iter().any(|old| old.as_slice() == name) {
+            return false;
+        }
+        self.args.push(name.to_vec());
+        true
+    }
+
+    fn push_default(&mut self, expr: &[u8]) {
+        self.defaults.push(expr.to_vec());
+    }
+}
+
+fn one_function_arg(arg: &CStr, parsed: Option<&mut ParsedFuncArgs>, skip: bool) -> usize {
     let arg_bytes = arg.to_bytes();
     let Some(length) = validate_func_arg_name(arg_bytes) else {
         if !skip {
@@ -1113,20 +1134,9 @@ fn one_function_arg(arg: &CStr, newargs: Option<&mut GArray>, skip: bool) -> usi
         }
         return 0;
     };
-    if let Some(args) = newargs {
+    if let Some(state) = parsed {
         let owned_bytes = &arg_bytes[..length];
-        // SAFETY: `args` is a live string `GArray` of NUL-terminated `*mut u8` entries.
-        let duplicate = unsafe {
-            let dup = ga_ptrs::<u8>(args)
-                .iter()
-                .any(|&old| CStr::from_ptr(old.cast()).to_bytes() == owned_bytes);
-            if !dup {
-                let owned = OwnedXString::from_bytes(owned_bytes);
-                ga_push_ptr(args, owned.into_raw());
-            }
-            dup
-        };
-        if duplicate {
+        if !state.push_unique_arg(owned_bytes) {
             if let Ok(dup_cstr) = std::ffi::CString::new(owned_bytes) {
                 argument_error(FuncArgError::DuplicateArg, Some(&dup_cstr));
             }
@@ -1139,19 +1149,16 @@ fn one_function_arg(arg: &CStr, newargs: Option<&mut GArray>, skip: bool) -> usi
 unsafe fn get_function_args(
     argp: &mut *mut u8,
     end: u8,
-    mut newargs: Option<&mut GArray>,
+    newargs: Option<&mut GArray>,
     mut varargs: Option<&mut i32>,
-    mut defaults: Option<&mut GArray>,
+    defaults: Option<&mut GArray>,
     skip: bool,
 ) -> bool {
+    let collect_args = newargs.is_some();
+    let collect_defaults = defaults.is_some();
+    let mut parsed = ParsedFuncArgs::default();
     // SAFETY: `argp` points to a mutable NUL-terminated cursor; `newargs`/`defaults` are initialized `GArray`s.
     unsafe {
-        if let Some(target) = newargs.as_deref_mut() {
-            garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
-        }
-        if let Some(target) = defaults.as_deref_mut() {
-            garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
-        }
         if let Some(v) = varargs.as_deref_mut() {
             *v = 0;
         }
@@ -1162,20 +1169,19 @@ unsafe fn get_function_args(
             let mut parse = || -> bool {
                 while *p != end {
                     if CStr::from_ptr(p.cast()).to_bytes().starts_with(b"...") {
-                        if let Some(v) = varargs.as_deref_mut() {
-                            *v = 1;
-                        }
+                        parsed.varargs = true;
                         p = p.add(3);
                         must_end = true;
                     } else {
                         let arg_cstr = CStr::from_ptr(p.cast());
-                        let consumed = one_function_arg(arg_cstr, newargs.as_deref_mut(), skip);
+                        let consumed =
+                            one_function_arg(arg_cstr, collect_args.then_some(&mut parsed), skip);
                         if consumed == 0 {
                             break;
                         }
                         p = p.add(consumed);
                         let white = crate::text::reovim_text_skipwhite(p);
-                        if *white == b'=' && defaults.is_some() {
+                        if *white == b'=' && collect_defaults {
                             any_default = true;
                             p = crate::text::reovim_text_skipwhite(white.add(1));
                             let expression = p;
@@ -1186,10 +1192,7 @@ unsafe fn get_function_args(
                                     core::slice::from_raw_parts(expression, raw_len),
                                 );
                                 p = expression.add(expr_slice.len());
-                                let owned = OwnedXString::from_bytes(expr_slice).into_raw();
-                                if let Some(defs) = defaults.as_deref_mut() {
-                                    ga_push_ptr(defs, owned);
-                                }
+                                parsed.push_default(expr_slice);
                             } else {
                                 must_end = true;
                             }
@@ -1238,6 +1241,21 @@ unsafe fn get_function_args(
                 garray::reovim_ga_clear_strings(target);
             }
             return false;
+        }
+        if let Some(target) = newargs {
+            garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
+            for arg in &parsed.args {
+                ga_push_ptr(target, OwnedXString::from_bytes(arg).into_raw());
+            }
+        }
+        if let Some(target) = defaults {
+            garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
+            for def in &parsed.defaults {
+                ga_push_ptr(target, OwnedXString::from_bytes(def).into_raw());
+            }
+        }
+        if let Some(v) = varargs {
+            *v = i32::from(parsed.varargs);
         }
         *argp = p.add(1);
         true
@@ -1966,8 +1984,7 @@ function!(call_simple_func,reovim_user_call_simple_func,(key:*const u8,length:us
     unsafe {
         *result = number_value(0);
         let raw = core::slice::from_raw_parts(key, length);
-        let n = raw.iter().position(|&b| b == 0).unwrap_or(length);
-        let owned = OwnedXString::from_bytes(&raw[..n]);
+        let owned = OwnedXString::from_bytes(cstr_prefix_before_nul(raw));
         let mut error=FuncCallError::Ok.as_code();let mut translated=OwnedXString::null();let mut buffer=[0u8;41];
         let fname = parser::reovim_fname_trans_sid(owned.as_ptr(), buffer.as_mut_ptr(), translated.slot_mut(), &mut error);
         let resolved = strip_global_scope_prefix(CStr::from_ptr(fname.cast()).to_bytes()).as_ptr();
@@ -2087,7 +2104,8 @@ function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core
             while (*fc).line<(*fp).lines.len && (*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize)).is_null(){(*fc).line+=1;}
             if (*fc).line<(*fp).lines.len {
                 let source=*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize);
-                line=duplicate(source,garray::string_len(source));FUNC_LINE_COPIES.fetch_add(1,core::sync::atomic::Ordering::Relaxed);(*fc).line+=1;*retired::reovim_userfunc_source_line()=(*fc).line;
+                line = OwnedXString::from_bytes(CStr::from_ptr(source.cast()).to_bytes()).into_raw();
+                FUNC_LINE_COPIES.fetch_add(1,core::sync::atomic::Ordering::Relaxed);(*fc).line+=1;*retired::reovim_userfunc_source_line()=(*fc).line;
                 if reovim_base::editor_globals::do_profiling()==1{crate::profile::reovim_profile_function_line_start(cookie);}
             }
         }
@@ -2139,9 +2157,9 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
         let mut start = *cursor;
         let start_bytes = CStr::from_ptr(start.cast()).to_bytes();
         if start_bytes.starts_with(&[128, 253, 82]) {
-            *cursor = (*cursor).add(3);
-            let n = crate::value::expression::reovim_get_id_len(cursor.cast());
-            return OwnedXString::from_bytes(&start_bytes[..(n + 3) as usize]).into_raw();
+            let (id_len, next_off) = crate::value::expression::scan_id_len_bytes(&start_bytes[3..]);
+            *cursor = (*cursor).add(3 + next_off);
+            return OwnedXString::from_bytes(&start_bytes[..3 + id_len]).into_raw();
         }
         let mut lead = parser::eval_fname_script_bytes(start_bytes);
         if lead > 2 {
@@ -2815,12 +2833,37 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
 });
 
 use crate::text::reovim_text_skipwhite as body_white;
+/// Matches `input` against an Ex command name prefix of at least `min` bytes,
+/// ensuring the match is not followed by an ASCII letter. On match, returns
+/// the byte offset after skipping trailing ASCII spaces and tabs.
 #[inline]
-fn body_command(p: &mut *mut u8, key: &core::ffi::CStr, min: i32) -> bool {
-    // SAFETY: `p` is a live command cursor and `key` is a NUL-terminated static literal.
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_checkforcmd(p, key.as_ptr().cast(), min)
+fn match_ex_cmd_bytes(input: &[u8], cmd: &[u8], min: usize) -> Option<usize> {
+    let matched = input
+        .iter()
+        .zip(cmd.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let next = input.get(matched).copied().unwrap_or(0);
+    if matched >= min && !next.is_ascii_alphabetic() {
+        Some(matched + skip_ascii_ws(&input[matched..]))
+    } else {
+        None
     }
+}
+
+/// Matches `:append`, `:change`, or `:insert` (min 1 char) followed by a command delimiter.
+#[inline]
+fn match_body_text_cmd_bytes(input: &[u8]) -> Option<usize> {
+    [b"append".as_slice(), b"change", b"insert"]
+        .into_iter()
+        .find_map(|cmd| {
+            let off = match_ex_cmd_bytes(input, cmd, 1)?;
+            matches!(
+                input.get(off).copied().unwrap_or(0),
+                0 | b' ' | b'\t' | b'\n' | b'!' | b'|'
+            )
+            .then_some(off)
+        })
 }
 
 /// Safe Rust heredoc language command matcher (`py`/`py3`/`pyx`, `pe`, `tc`, `lua`, `rub`, `mz`).
@@ -3069,7 +3112,9 @@ unsafe fn get_function_body(
                 }
             } else {
                 let mut p = line.add(skip_cmd_prefix_len(line_bytes));
-                if body_command(&mut p, c"endfunction", 4) {
+                let p_initial_bytes = CStr::from_ptr(p.cast()).to_bytes();
+                if let Some(off) = match_ex_cmd_bytes(p_initial_bytes, b"endfunction", 4) {
+                    p = p.add(off);
                     let outer = nesting == 0;
                     nesting -= 1;
                     if outer {
@@ -3102,7 +3147,8 @@ unsafe fn get_function_body(
                 }
                 let p_bytes = CStr::from_ptr(p.cast()).to_bytes();
                 indent = adjust_body_indent(indent, p_bytes);
-                if body_command(&mut p, c"function", 2) {
+                if let Some(off) = match_ex_cmd_bytes(p_bytes, b"function", 2) {
+                    p = p.add(off);
                     if *p == b'!' {
                         p = body_white(p.add(1));
                     }
@@ -3127,15 +3173,9 @@ unsafe fn get_function_body(
                     }
                 }
                 p = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(p, ptr::null_mut(), 0);
-                let saved = p;
-                if (body_command(&mut p, c"append", 1)
-                    || body_command(&mut p, c"change", 1)
-                    || body_command(&mut p, c"insert", 1))
-                    && matches!(*p, 0 | b' ' | b'\t' | b'\n' | b'!' | b'|')
-                {
+                if let Some(off) = match_body_text_cmd_bytes(CStr::from_ptr(p.cast()).to_bytes()) {
+                    p = p.add(off);
                     marker = Some(b".".to_vec());
-                } else {
-                    p = saved;
                 }
                 let p_cmd_bytes = CStr::from_ptr(p.cast()).to_bytes();
                 if let Some(spec) = parse_lang_heredoc_bytes(p_cmd_bytes, line_bytes) {
@@ -3146,7 +3186,17 @@ unsafe fn get_function_body(
                 }
                 if !heredoc {
                     let mut arg = p;
-                    if body_command(&mut arg, c"let", 2) || body_command(&mut p, c"const", 5) {
+                    let matched_let_or_const =
+                        if let Some(off) = match_ex_cmd_bytes(p_cmd_bytes, b"let", 2) {
+                            arg = arg.add(off);
+                            true
+                        } else if let Some(off) = match_ex_cmd_bytes(p_cmd_bytes, b"const", 5) {
+                            p = p.add(off);
+                            true
+                        } else {
+                            false
+                        };
+                    if matched_let_or_const {
                         let mut count = 0;
                         let mut semicolon = 0;
                         arg =
@@ -4571,5 +4621,45 @@ mod heredoc_tests {
             Some(b"/foo/bar.vim".as_slice())
         );
         assert_eq!(super::autoload_suffix_bytes(b"plain"), None);
+    }
+
+    #[test]
+    fn parsed_func_args_and_body_command_matchers_are_safe() {
+        let mut parsed = super::ParsedFuncArgs::default();
+        assert!(parsed.push_unique_arg(b"first"));
+        assert!(parsed.push_unique_arg(b"second"));
+        assert!(!parsed.push_unique_arg(b"first"));
+        parsed.push_default(b"42");
+        parsed.varargs = true;
+        assert_eq!(parsed.args, vec![b"first".to_vec(), b"second".to_vec()]);
+        assert_eq!(parsed.defaults, vec![b"42".to_vec()]);
+        assert!(parsed.varargs);
+
+        assert_eq!(
+            super::match_ex_cmd_bytes(b"endfunction | echo 1", b"endfunction", 4),
+            Some(12)
+        );
+        assert_eq!(
+            super::match_ex_cmd_bytes(b"endf! ", b"endfunction", 4),
+            Some(4)
+        );
+        assert_eq!(super::match_ex_cmd_bytes(b"end ", b"endfunction", 4), None);
+        assert_eq!(
+            super::match_ex_cmd_bytes(b"endfextra", b"endfunction", 4),
+            None
+        );
+        assert_eq!(
+            super::match_ex_cmd_bytes(b"let\t x = 1", b"let", 2),
+            Some(5)
+        );
+        assert_eq!(super::match_ex_cmd_bytes(b"le x = 1", b"let", 2), Some(3));
+        assert_eq!(super::match_ex_cmd_bytes(b"l x = 1", b"let", 2), None);
+
+        assert_eq!(super::match_body_text_cmd_bytes(b"append"), Some(6));
+        assert_eq!(super::match_body_text_cmd_bytes(b"a!"), Some(1));
+        assert_eq!(super::match_body_text_cmd_bytes(b"change\t"), Some(7));
+        assert_eq!(super::match_body_text_cmd_bytes(b"insert|echo"), Some(6));
+        assert_eq!(super::match_body_text_cmd_bytes(b"ab"), None);
+        assert_eq!(super::match_body_text_cmd_bytes(b"call Foo()"), None);
     }
 }
