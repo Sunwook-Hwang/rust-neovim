@@ -1,6 +1,6 @@
 //! Unique swap selection owns collision checks and SwapExists choice transitions.
 use super::{discovery, lifecycle, native, report, *};
-use crate::{allocation, storage::updates::Vector};
+use crate::allocation;
 use core::{ffi::CStr, mem::MaybeUninit};
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 
@@ -16,6 +16,25 @@ const ACTIONS: [i32; 4] = [0, 4, 3, 2];
 #[inline]
 fn is_swp_extension(name: &[u8]) -> bool {
     name.ends_with(b"wp")
+}
+
+/// Decrements the trailing two letters of a swapfile extension (`.swp` -> `.swo`,
+/// `.swa` -> `.svz`), returning `false` when `.saa` is exhausted.
+fn decrement_swap_extension(name: &mut [u8]) -> bool {
+    let len = name.len();
+    if len < 2 {
+        return false;
+    }
+    if name[len - 1] == b'a' {
+        if name[len - 2] == b'a' {
+            return false;
+        }
+        name[len - 2] -= 1;
+        name[len - 1] = b'z';
+    } else {
+        name[len - 1] -= 1;
+    }
+    true
 }
 
 /// # Safety
@@ -126,7 +145,7 @@ pub unsafe fn select_swap(
                             .cast::<i64>()
                             > 0
                         {
-                            native::selection_message(0);
+                            native::selection_message(native::SelectionNotice::DeletingUnused);
                         }
                     }
                     if choice == 0
@@ -143,30 +162,31 @@ pub unsafe fn select_swap(
                     native::set_proc_running(0);
                     if choice == 0 {
                         *lifecycle::no_wait() += 1;
-                        let mut message = Vector::<u8> {
-                            size: 0,
-                            capacity: native::IOSIZE,
-                            items: allocation::reovim_xmalloc(native::IOSIZE).cast(),
-                        };
+                        let mut message = Vec::with_capacity(native::IOSIZE);
                         let display = native::home_name(name);
-                        report::attention(buffer, name, display, ptr::addr_of_mut!(message).cast());
+                        report::attention(buffer, name, display, &mut message);
                         *crate::startup::globals_retired::got_int
                             .get()
                             .cast::<bool>() = false;
                         native::flush_input();
                         if reovim_base::editor_globals::swap_exists_action() != ACTIONS[0] {
-                            native::dialog_tail(ptr::addr_of_mut!(message).cast(), display);
+                            let display_bytes = if display.is_null() {
+                                &[][..]
+                            } else {
+                                CStr::from_ptr(display.cast()).to_bytes()
+                            };
+                            report::append_dialog_tail(&mut message, display_bytes);
+                            message.push(0);
                             choice =
-                                native::swap_dialog(message.items, native::proc_running() != 0);
+                                native::swap_dialog(message.as_ptr(), native::proc_running() != 0);
                             if native::proc_running() != 0 && choice >= 4 {
                                 choice += 1;
                             }
                             native::msg_reset_scroll();
                         } else {
-                            native::swap_multiline(ptr::addr_of_mut!(message).cast());
+                            native::swap_multiline(&message);
                         }
                         *lifecycle::no_wait() -= 1;
-                        allocation::reovim_xfree(message.items.cast());
                         allocation::reovim_xfree(display.cast());
                     }
                     match choice {
@@ -183,7 +203,7 @@ pub unsafe fn select_swap(
                                 .cast::<bool>() = true;
                         }
                         0 => {
-                            native::selection_message(1);
+                            native::selection_message(native::SelectionNotice::Newline);
                             if reovim_base::editor_globals::msg_silent() == 0 {
                                 *lifecycle::need_wait() = true;
                             }
@@ -195,17 +215,13 @@ pub unsafe fn select_swap(
                     }
                 }
             }
-            if *name.add(length - 1) == b'a' {
-                if *name.add(length - 2) == b'a' {
-                    native::selection_message(2);
-                    allocation::reovim_xfree(name.cast());
-                    name = ptr::null_mut();
-                    break;
-                }
-                *name.add(length - 2) -= 1;
-                *name.add(length - 1) = b'z' + 1;
+            let name_mut = core::slice::from_raw_parts_mut(name, length);
+            if !decrement_swap_extension(name_mut) {
+                native::selection_message(native::SelectionNotice::TooManySwapFiles);
+                allocation::reovim_xfree(name.cast());
+                name = ptr::null_mut();
+                break;
             }
-            *name.add(length - 1) -= 1;
         }
         if native::os_isdir(directory) {
             *found_directory = true;
@@ -226,5 +242,20 @@ mod tests {
         assert!(!is_swp_extension(b"p"));
         assert!(is_swp_extension(b".foo.swp"));
         assert!(!is_swp_extension(b".foo.swo"));
+    }
+
+    #[test]
+    fn decrement_swap_extension_steps_and_exhausts_at_saa() {
+        let mut s = *b".foo.swp";
+        assert!(decrement_swap_extension(&mut s));
+        assert_eq!(&s, b".foo.swo");
+
+        let mut borrow_wrap = *b".foo.swa";
+        assert!(decrement_swap_extension(&mut borrow_wrap));
+        assert_eq!(&borrow_wrap, b".foo.svz");
+
+        let mut exhausted = *b".foo.saa";
+        assert!(!decrement_swap_extension(&mut exhausted));
+        assert_eq!(&exhausted, b".foo.saa");
     }
 }

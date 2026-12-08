@@ -30,7 +30,7 @@ use super::{
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
-    allocation::{xfree, xrealloc},
+    allocation::xfree,
     decoration::ApiString,
     message::{self},
     value::{Dict, List, mbyte::Position},
@@ -81,12 +81,13 @@ struct FileInfo {
     mtime_nanos: i64,
     times: [i64; 4],
 }
-/// `StringBuilder` (`kvec_t(char)`).
-#[repr(C)]
-struct StringBuilder {
-    size: usize,
-    capacity: usize,
-    items: *mut u8,
+
+/// Typed status notice emitted by swapfile selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SelectionNotice {
+    DeletingUnused,
+    Newline,
+    TooManySwapFiles,
 }
 
 // The declarations use the exact Host field types; other modules declare some of the same C
@@ -313,20 +314,25 @@ pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
 }
 
 pub(crate) use selection::select_swap as find_swap_name;
+unsafe fn stat_file_info(name: *const u8) -> Option<FileInfo> {
+    let mut info = MaybeUninit::<FileInfo>::uninit();
+    // SAFETY: Caller passes a valid NUL-terminated path C string on the main thread.
+    unsafe { os_fileinfo(name, info.as_mut_ptr().cast()).then(|| info.assume_init()) }
+}
+
 pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Caller passes a valid NUL-terminated path and writable `FileStat` pointer.
     unsafe {
-        let mut info = MaybeUninit::<FileInfo>::uninit();
-        if !os_fileinfo(name, info.as_mut_ptr().cast()) {
+        let Some(info) = stat_file_info(name) else {
             return false;
-        }
-        let info = info.as_ptr();
+        };
+        let info_ptr = core::ptr::from_ref(&info);
         *out = FileStat {
-            seconds: (*info).mtime_seconds,
-            nanos: (*info).mtime_nanos,
-            size: os_fileinfo_size(info.cast()),
-            inode: os_fileinfo_inode(info.cast()),
-            mode: (*info).mode as i32,
+            seconds: info.mtime_seconds,
+            nanos: info.mtime_nanos,
+            size: os_fileinfo_size(info_ptr.cast()),
+            inode: os_fileinfo_inode(info_ptr.cast()),
+            mode: info.mode as i32,
         };
         true
     }
@@ -438,24 +444,19 @@ pub(super) unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) 
         msg_puts(c".    ".as_ptr());
         msg_puts(path_tail(name).cast());
         msg_putchar(i32::from(b'\n'));
-        let mut message = StringBuilder {
-            size: 0,
-            capacity: IOSIZE,
-            items: xrealloc(ptr::null_mut(), IOSIZE).cast(),
-        };
-        report::swap_info(name, (&raw mut message).cast());
+        let mut message = Vec::with_capacity(IOSIZE);
+        report::swap_info(name, &mut message);
         let mut need_clear = false;
         msg_multiline(
             ApiString {
-                data: message.items,
-                size: message.size,
+                data: message.as_mut_ptr(),
+                size: message.len(),
             },
             0,
             false,
             false,
             &mut need_clear,
         );
-        xfree(message.items.cast());
     }
 }
 pub(super) unsafe extern "C-unwind" fn recovery_none() {
@@ -469,95 +470,14 @@ pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: u
     }
 }
 
-pub(super) unsafe extern "C" fn report_stat(
-    name: *const u8,
-    stamp: *mut i64,
-    uid: *mut u64,
-) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        let mut info = MaybeUninit::<FileInfo>::uninit();
-        if !os_fileinfo(name, info.as_mut_ptr().cast()) {
-            return false;
-        }
-        *stamp = (*info.as_ptr()).mtime_seconds;
-        *uid = (*info.as_ptr()).uid;
-        true
-    }
+pub(super) unsafe fn report_stat_pair(name: *const u8) -> Option<(i64, u64)> {
+    // SAFETY: Caller passes a valid NUL-terminated path on the main thread.
+    let info = unsafe { stat_file_info(name) }?;
+    Some((info.mtime_seconds, info.uid))
 }
 pub(super) unsafe extern "C" fn report_username(uid: u64, out: *mut u8, len: usize) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { os_get_uname(uid as u32, out, len) }
-}
-pub(super) unsafe extern "C-unwind" fn report_append(
-    out: *mut c_void,
-    kind: i32,
-    text: *const u8,
-    number: i32,
-) {
-    let msg = out.cast::<crate::format::output::Builder>();
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    let fixed = |s: &core::ffi::CStr| unsafe {
-        crate::format::output::kv_push_bytes(msg, s.to_bytes());
-    };
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    let push_cstr = |p: *const u8| unsafe {
-        if !p.is_null() {
-            crate::format::output::kv_push_bytes(
-                msg,
-                core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
-            );
-        }
-    };
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        match kind {
-            3 => push_cstr(text),
-            16 => {
-                crate::format::output::kv_push_fmt(msg, format_args!("{number}"));
-            }
-            21 => fixed(c"\n"),
-            23 => {
-                push_cstr(text);
-                fixed(c"\"\n");
-            }
-            0 => {
-                fixed(c"          owned by: ");
-                push_cstr(text);
-            }
-            1 => fixed(c"   dated: "),
-            2 => fixed(c"             dated: "),
-            4 => fixed(c"         [from Vim version 3.0]"),
-            5 => fixed(c"         [does not look like a Nvim swap file]"),
-            6 => fixed(c"         [garbled strings (not nul terminated)]"),
-            7 => fixed(c"         file name: "),
-            8 => fixed(c"[No Name]"),
-            9 => fixed(c"\n          modified: "),
-            10 => fixed(c"YES"),
-            11 => fixed(c"no"),
-            12 => fixed(c"\n         user name: "),
-            13 => fixed(c"   host name: "),
-            14 => fixed(c"\n         host name: "),
-            15 => fixed(c"\n        process ID: "),
-            17 => fixed(c" (STILL RUNNING)"),
-            18 => fixed(c"\n         [not usable on this computer]"),
-            19 => fixed(c"         [cannot be read]"),
-            20 => fixed(c"         [cannot be opened]"),
-            22 => fixed(c"Found a swap file by the name \""),
-            24 => fixed(c"While opening file \""),
-            25 => fixed(c"      CANNOT BE FOUND"),
-            26 => fixed(c"      NEWER than swap file!\n"),
-            27 => fixed(
-                c"\n(1) Another program may be editing the same file.  If this is the case,\n    be careful not to end up with two different instances of the same\n    file when making changes.  Quit, or continue with caution.\n",
-            ),
-            28 => fixed(c"(2) An edit session for this file crashed.\n"),
-            29 => fixed(c"    If this is the case, use \":recover\" or \"nvim -r "),
-            30 => fixed(c"\"\n    to recover the changes (see \":help recovery\").\n"),
-            31 => fixed(c"    If you did this already, delete the swap file \""),
-            32 => fixed(c"\"\n    to avoid this message.\n"),
-            _ => {}
-        }
-    }
 }
 pub(super) unsafe extern "C-unwind" fn attention_error() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -602,30 +522,18 @@ pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn selection_message(kind: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) unsafe fn selection_message(notice: SelectionNotice) {
+    // SAFETY: Caller upholds editor main-thread invariants.
     unsafe {
-        if kind == 0 {
-            verb_msg(c"Found a swap file that is not useful, deleting it".as_ptr());
-        } else if kind == 1 {
-            msg_puts(c"\n".as_ptr());
-        } else {
-            emsg(c"E326: Too many swap files found".as_ptr());
+        match notice {
+            SelectionNotice::DeletingUnused => {
+                verb_msg(c"Found a swap file that is not useful, deleting it".as_ptr());
+            }
+            SelectionNotice::Newline => msg_puts(c"\n".as_ptr()),
+            SelectionNotice::TooManySwapFiles => {
+                emsg(c"E326: Too many swap files found".as_ptr());
+            }
         }
-    }
-}
-pub(super) unsafe extern "C-unwind" fn dialog_tail(out: *mut c_void, name: *const u8) {
-    let msg = out.cast::<crate::format::output::Builder>();
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        crate::format::output::kv_push_bytes(msg, b"Swap file \"");
-        if !name.is_null() {
-            crate::format::output::kv_push_bytes(
-                msg,
-                core::ffi::CStr::from_ptr(name.cast()).to_bytes(),
-            );
-        }
-        crate::format::output::kv_push_bytes(msg, b"\" already exists!");
     }
 }
 pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: bool) -> i32 {
@@ -647,16 +555,15 @@ pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: 
         )
     }
 }
-pub(super) unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+pub(super) unsafe fn swap_multiline(bytes: &[u8]) {
+    // SAFETY: Main-thread message subsystem upholds invariants; `bytes` is live for `msg_multiline`.
     unsafe {
-        let msg = out.cast::<StringBuilder>();
         let mut clear = false;
         msg_ext_set_kind(c"wmsg".as_ptr().cast());
         msg_multiline(
             ApiString {
-                data: (*msg).items,
-                size: (*msg).size,
+                data: bytes.as_ptr().cast_mut(),
+                size: bytes.len(),
             },
             0,
             false,
@@ -1060,11 +967,9 @@ mod tests {
         assert_eq!(offset_of!(FileInfo, uid), 24);
         assert_eq!(offset_of!(FileInfo, mtime_seconds), 112);
         assert_eq!(offset_of!(FileInfo, mtime_nanos), 120);
-        // sizeof(OptVal), offsetof(OptVal, data); sizeof(StringBuilder)
+        // sizeof(OptVal), offsetof(OptVal, data)
         assert_eq!(size_of::<crate::options::OptionValue>(), 24);
         assert_eq!(offset_of!(crate::options::OptionValue, data), 8);
-        assert_eq!(size_of::<StringBuilder>(), 24);
-        assert_eq!(offset_of!(StringBuilder, items), 16);
     }
 }
 
