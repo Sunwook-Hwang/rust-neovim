@@ -1160,6 +1160,187 @@ unsafe fn byte_length(text: *const u8) -> usize {
     // SAFETY: Caller passes a valid NUL-terminated byte string.
     unsafe { core::ffi::CStr::from_ptr(text.cast()).count_bytes() }
 }
+/// Finds the `%<` truncation marker item (or the first item if none exists) in `active_items`.
+/// Returns `(absolute_item_index, truncation_start_ptr)`.
+fn find_stl_truncation_item(active_items: &[StatusItem], start: i32) -> Option<(i32, *mut u8)> {
+    let first = active_items.first()?;
+    if let Some((offset, item)) = active_items
+        .iter()
+        .enumerate()
+        .find(|(_, item)| item.kind == 10)
+    {
+        Some((start + offset as i32, item.start))
+    } else {
+        Some((start, first.start))
+    }
+}
+
+/// Returns the relative offset of the first item in `active_items` whose `start` pointer lies
+/// strictly past `cutoff`.
+fn find_stl_items_past_cutoff(active_items: &[StatusItem], cutoff: *mut u8) -> Option<usize> {
+    active_items.iter().position(|item| item.start > cutoff)
+}
+
+/// Adjusts item `start` pointers in `items` after removing `removed` bytes at `truncation`
+/// and inserting the 1-byte `<` marker.
+fn shift_stl_items_after_truncation(
+    items: &mut [StatusItem],
+    truncation: *mut u8,
+    truncation_end: *mut u8,
+    removed: usize,
+) {
+    let delta = 1isize - removed as isize;
+    for item in items {
+        if item.start >= truncation_end {
+            item.start = item.start.wrapping_offset(delta);
+        } else {
+            item.start = truncation;
+        }
+    }
+}
+
+/// Collects absolute indices of all `%=` separator items (`kind == 3`) into `separators`.
+fn collect_stl_separators(
+    active_items: &[StatusItem],
+    start: i32,
+    separators: &mut [i32],
+) -> usize {
+    let mut count = 0;
+    for (offset, item) in active_items.iter().enumerate() {
+        if item.kind == 3 && count < separators.len() {
+            separators[count] = start + offset as i32;
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Computes `(per_separator_cells, last_separator_cells)` to distribute `maximum - width` fill
+/// cells across `separator_count` `%=` separators.
+fn compute_separator_fill_plan(width: i32, maximum: i32, separator_count: usize) -> (i32, i32) {
+    let count = separator_count as i32;
+    let spaces = (maximum - width) / count;
+    let last_spaces = maximum - width - spaces * (count - 1);
+    (spaces, last_spaces)
+}
+
+/// Populates `out` with highlight records from `active_items` (`kind` in `4..=7`) and writes a
+/// trailing sentinel record (`start = null, user_highlight = 0`). Returns the number of records
+/// written (excluding the sentinel).
+fn collect_stl_highlights(active_items: &[StatusItem], out: &mut [HighlightRecord]) -> usize {
+    let mut written = 0;
+    for item in active_items {
+        if matches!(item.kind, 4..=7) {
+            out[written] = HighlightRecord {
+                start: item.start,
+                user_highlight: item.minimum,
+                item: match item.kind {
+                    6 => b's' as i32,
+                    7 => b'C' as i32,
+                    5 => b'$' as i32,
+                    _ => 0,
+                },
+            };
+            written += 1;
+        }
+    }
+    out[written].start = ptr::null_mut();
+    out[written].user_highlight = 0;
+    written
+}
+
+/// Populates `out` with click records from `active_items` (`kind` `8` or `9`) and writes a
+/// trailing sentinel record. Returns the number of records written (excluding the sentinel).
+fn collect_stl_clicks(active_items: &[StatusItem], out: &mut [ClickRecord]) -> usize {
+    let mut written = 0;
+    for item in active_items {
+        if item.kind == 8 {
+            let tab = item.minimum;
+            out[written] = ClickRecord {
+                start: item.start,
+                definition: ClickDefinition {
+                    kind: if tab == 0 {
+                        0
+                    } else if tab > 0 {
+                        1
+                    } else {
+                        2
+                    },
+                    tab: tab.abs(),
+                    function: ptr::null_mut(),
+                },
+            };
+            written += 1;
+        } else if item.kind == 9 {
+            out[written] = ClickRecord {
+                start: item.start,
+                definition: ClickDefinition {
+                    kind: 3,
+                    tab: item.minimum,
+                    function: item.command,
+                },
+            };
+            written += 1;
+        }
+    }
+    out[written] = ClickRecord {
+        start: ptr::null(),
+        definition: ClickDefinition {
+            kind: 0,
+            tab: 0,
+            function: ptr::null_mut(),
+        },
+    };
+    written
+}
+
+/// Returns true when a `%(`...`%)` group at `group` contains no visible items (`kind == 0`)
+/// and leaves the active highlight unchanged, so the group should collapse to empty.
+fn should_collapse_empty_group(items: &[StatusItem], group: usize) -> bool {
+    if items.len() <= group + 1 || items[group].minimum != 0 {
+        return false;
+    }
+    let initial_highlight = items[..group]
+        .iter()
+        .rev()
+        .find(|item| matches!(item.kind, 4 | 5))
+        .map_or(0, |item| item.minimum);
+    let mut final_highlight = initial_highlight;
+    for item in &items[group + 1..] {
+        if item.kind == 0 {
+            return false;
+        }
+        if matches!(item.kind, 4 | 5) {
+            final_highlight = item.minimum;
+        }
+    }
+    initial_highlight == final_highlight
+}
+
+/// Neutralizes highlight items (`kind` `4 | 5` -> `1`) and resets tab click starts inside a
+/// collapsed empty `%(`...`%)` group.
+fn collapse_empty_group_items(group_items: &mut [StatusItem], output: *mut u8) {
+    for item in group_items {
+        if matches!(item.kind, 4 | 5) {
+            item.kind = 1;
+        }
+        if item.kind == 8 {
+            item.start = output;
+        }
+    }
+}
+
+/// Copies a run of non-`%` literal bytes from `input` into `out`, returning the byte count copied.
+fn copy_stl_literal_run(input: &[u8], out: &mut [u8]) -> usize {
+    let n = input
+        .iter()
+        .take(out.len())
+        .take_while(|&&b| b != b'%')
+        .count();
+    out[..n].copy_from_slice(&input[..n]);
+    n
+}
+
 /// # Safety
 /// All item/output arrays and their native allocations remain live through post-processing.
 /// Output includes the native builder's reserved terminator and fill capacity.
@@ -1183,24 +1364,19 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
     // SAFETY: Caller satisfies the statusline postprocess buffer and pointer ABI contracts.
     unsafe {
         let mut width = string_width(out);
+        let start_usize = start.max(0) as usize;
+        let active_len = (*count).max(0) as usize;
         if maximum > 0
             && width > maximum
             && (statuscolumn.is_null() || width > MAXIMUM_STATUS_WIDTH)
         {
-            let mut item_index = start;
-            let mut truncation;
-            if *count == 0 {
-                truncation = out;
+            let active_items = if active_len == 0 {
+                &mut []
             } else {
-                truncation = (*items.add(item_index as usize)).start;
-                for index in start..*count + start {
-                    if (*items.add(index as usize)).kind == 10 {
-                        truncation = (*items.add(index as usize)).start;
-                        item_index = index;
-                        break;
-                    }
-                }
-            }
+                core::slice::from_raw_parts_mut(items.add(start_usize), active_len)
+            };
+            let (item_index, mut truncation) =
+                find_stl_truncation_item(active_items, start).unwrap_or((start, out));
             if width - string_width(truncation) >= maximum {
                 truncation = out;
                 width = 0;
@@ -1214,19 +1390,15 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                         crate::value::mbyte::retired::utf_composinglike,
                     ) as usize);
                 }
-                for index in start..*count + start {
-                    if (*items.add(index as usize)).start > truncation {
-                        for later in index..*count + start {
-                            let item = items.add(later as usize);
-                            if (*item).kind == 9 {
-                                crate::allocation::reovim_xfree((*item).command.cast());
-                                (*item).command = ptr::null_mut();
-                            }
+                if let Some(cut) = find_stl_items_past_cutoff(active_items, truncation) {
+                    for item in &mut active_items[cut..] {
+                        if item.kind == 9 {
+                            crate::allocation::reovim_xfree(item.command.cast());
+                            item.command = ptr::null_mut();
                         }
-                        // Preserve the native recursive-index assignment, including its absolute index.
-                        *count = index;
-                        break;
                     }
+                    // Preserve the native recursive-index assignment, including its absolute index.
+                    *count = start + cut as i32;
                 }
                 *truncation = b'>';
                 *truncation.add(1) = 0;
@@ -1248,13 +1420,14 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                 );
                 end = end.sub(removed - 1);
                 *truncation = b'<';
-                for index in item_index..*count + start {
-                    let item = items.add(index as usize);
-                    if (*item).start >= truncation_end {
-                        (*item).start = (*item).start.sub(removed - 1);
-                    } else {
-                        (*item).start = truncation;
-                    }
+                let tail_offset = (item_index - start).max(0) as usize;
+                if tail_offset < active_items.len() {
+                    shift_stl_items_after_truncation(
+                        &mut active_items[tail_offset..],
+                        truncation,
+                        truncation_end,
+                        removed,
+                    );
                 }
                 if width + 1 < maximum {
                     truncation = end;
@@ -1275,99 +1448,61 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                 + 1
                 < capacity
         {
-            let mut separator_count = 0;
-            for index in start..*count + start {
-                if (*items.add(index as usize)).kind == 3 {
-                    *separators.add(separator_count) = index;
-                    separator_count += 1;
-                }
-            }
+            let active_items = if active_len == 0 {
+                &mut []
+            } else {
+                core::slice::from_raw_parts_mut(items.add(start_usize), active_len)
+            };
+            let sep_slice = if active_len == 0 {
+                &mut []
+            } else {
+                core::slice::from_raw_parts_mut(separators, active_len)
+            };
+            let separator_count = collect_stl_separators(active_items, start, sep_slice);
             if separator_count != 0 {
-                let spaces = (maximum - width) / separator_count as i32;
-                let last_spaces = maximum - width - spaces * (separator_count as i32 - 1);
-                for index in 0..separator_count {
+                let (spaces, last_spaces) =
+                    compute_separator_fill_plan(width, maximum, separator_count);
+                let fill_len = crate::grid::controller::abi::reovim_grid_schar_len(fill);
+                for (index, &item_index) in sep_slice[..separator_count].iter().enumerate() {
                     let cells = if index == separator_count - 1 {
                         last_spaces
                     } else {
                         spaces
                     };
-                    let displacement =
-                        cells as usize * crate::grid::controller::abi::reovim_grid_schar_len(fill);
-                    let item_index = *separators.add(index);
-                    let begin = (*items.add(item_index as usize)).start;
+                    let displacement = cells as usize * fill_len;
+                    let rel = (item_index - start) as usize;
+                    let begin = active_items[rel].start;
                     let end = begin.add(displacement);
                     ptr::copy(begin, end, byte_length(begin) + 1);
                     let mut pointer = begin;
                     while pointer < end {
                         pointer = pointer.add(write_cell(pointer, fill));
                     }
-                    for item in item_index + 1..*count + start {
-                        let item = items.add(item as usize);
-                        (*item).start = (*item).start.add(displacement);
+                    for item in &mut active_items[rel + 1..] {
+                        item.start = item.start.add(displacement);
                     }
                 }
                 width = maximum;
             }
         }
+        let final_len = (*count).max(0) as usize;
+        let final_items = if final_len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(items.add(start_usize), final_len)
+        };
         if !highlights.is_null() {
             *highlights = highlight_records;
-            let mut record = highlight_records;
-            for index in start..*count + start {
-                let item = items.add(index as usize);
-                if matches!((*item).kind, 4..=7) {
-                    (*record).start = (*item).start;
-                    (*record).user_highlight = (*item).minimum;
-                    (*record).item = match (*item).kind {
-                        6 => b's' as i32,
-                        7 => b'C' as i32,
-                        5 => b'$' as i32,
-                        _ => 0,
-                    };
-                    record = record.add(1);
-                }
-            }
-            (*record).start = ptr::null_mut();
-            (*record).user_highlight = 0;
+            let hl_out = core::slice::from_raw_parts_mut(highlight_records, final_len + 1);
+            collect_stl_highlights(final_items, hl_out);
         }
         if !highlight_length.is_null() {
             *highlight_length = *count as usize;
         }
         if !clicks.is_null() {
             *clicks = click_records;
-            let mut record = click_records;
-            for index in start..*count + start {
-                let item = items.add(index as usize);
-                if (*item).kind == 8 {
-                    (*record).start = (*item).start;
-                    let tab = (*item).minimum;
-                    (*record).definition = ClickDefinition {
-                        kind: if tab == 0 {
-                            0
-                        } else if tab > 0 {
-                            1
-                        } else {
-                            2
-                        },
-                        tab: if tab < 0 { -tab } else { tab },
-                        function: ptr::null_mut(),
-                    };
-                    record = record.add(1);
-                } else if (*item).kind == 9 {
-                    (*record).start = (*item).start;
-                    (*record).definition = ClickDefinition {
-                        kind: 3,
-                        tab: (*item).minimum,
-                        function: (*item).command,
-                    };
-                    record = record.add(1);
-                }
-            }
-            (*record).start = ptr::null();
-            (*record).definition = ClickDefinition {
-                kind: 0,
-                tab: 0,
-                function: ptr::null_mut(),
-            };
+            let click_out = core::slice::from_raw_parts_mut(click_records, final_len + 1);
+            collect_stl_clicks(final_items, click_out);
         }
         width
     }
@@ -1385,50 +1520,20 @@ pub unsafe extern "C" fn reovim_stl_close_group(
 ) {
     // SAFETY: Caller satisfies the statusline group-closing buffer and item array contracts.
     unsafe {
-        let mut begin = (*items.add(group as usize)).start;
+        let group_idx = group as usize;
+        let current_idx = current.max(group + 1) as usize;
+        let items_slice = core::slice::from_raw_parts_mut(items, current_idx);
+        let mut begin = items_slice[group_idx].start;
         **output = 0;
         let mut length = string_width(begin) as isize;
-        if current > group + 1 && (*items.add(group as usize)).minimum == 0 {
-            let mut initial_highlight = 0;
-            let mut final_highlight = 0;
-            let mut index = group - 1;
-            while index >= 0 {
-                let item = items.add(index as usize);
-                if matches!((*item).kind, 4 | 5) {
-                    initial_highlight = (*item).minimum;
-                    final_highlight = initial_highlight;
-                    break;
-                }
-                index -= 1;
-            }
-            index = group + 1;
-            while index < current {
-                let item = items.add(index as usize);
-                if (*item).kind == 0 {
-                    break;
-                }
-                if matches!((*item).kind, 4 | 5) {
-                    final_highlight = (*item).minimum;
-                }
-                index += 1;
-            }
-            if index == current && initial_highlight == final_highlight {
-                *output = begin;
-                length = 0;
-                for index in group + 1..current {
-                    let item = items.add(index as usize);
-                    if matches!((*item).kind, 4 | 5) {
-                        (*item).kind = 1;
-                    }
-                    if (*item).kind == 8 {
-                        (*item).start = *output;
-                    }
-                }
-            }
+        if should_collapse_empty_group(items_slice, group_idx) {
+            *output = begin;
+            length = 0;
+            collapse_empty_group_items(&mut items_slice[group_idx + 1..], *output);
         }
-        let mut minimum = (*items.add(group as usize)).minimum;
-        let maximum = (*items.add(group as usize)).maximum;
-        if length > maximum as isize && (*items.add(group as usize)).kind != 7 {
+        let mut minimum = items_slice[group_idx].minimum;
+        let maximum = items_slice[group_idx].maximum;
+        if length > maximum as isize && items_slice[group_idx].kind != 7 {
             let mut removed = 0;
             while length >= maximum as isize {
                 length -= character_cells(begin.add(removed)) as isize;
@@ -1452,14 +1557,11 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                 }
                 *output = (*output).add(write_cell(*output, fill));
             }
-            for index in group + 1..current {
-                let item = items.add(index as usize);
+            let delta = 1 - removed as isize;
+            for item in &mut items_slice[group_idx + 1..] {
                 // Clamp after displacement; wrapping arithmetic avoids forming an out-of-allocation
                 // pointer with in-bounds offset before the native clamp takes effect.
-                (*item).start = (*item)
-                    .start
-                    .wrapping_offset(1 - removed as isize)
-                    .max(begin);
+                item.start = item.start.wrapping_offset(delta).max(begin);
             }
         } else if minimum.abs() as isize > length {
             let cell_bytes = crate::grid::controller::abi::reovim_grid_schar_len(fill);
@@ -1483,9 +1585,8 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                     (*output).offset_from(begin) as usize,
                 );
                 *output = (*output).add(bytes);
-                for index in group + 1..current {
-                    let item = items.add(index as usize);
-                    (*item).start = (*item).start.add(bytes);
+                for item in &mut items_slice[group_idx + 1..] {
+                    item.start = item.start.add(bytes);
                 }
                 while cells > 0 {
                     begin = begin.add(write_cell(begin, fill));
@@ -2646,8 +2747,13 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     while *input != 0 {
         if (*state).current == (*state).capacity as i32 { (*state).grow(); }
         if *input != b'%' { previous_flag = false; previous_item = false; }
-        while *input != 0 && *input != b'%' && output < output_end {
-            *output = *input; output = output.add(1); input = input.add(1);
+        let rem_out = output_end.offset_from(output).max(0) as usize;
+        if rem_out > 0 {
+            let in_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+            let out_slice = core::slice::from_raw_parts_mut(output, rem_out);
+            let copied = copy_stl_literal_run(in_bytes, out_slice);
+            output = output.add(copied);
+            input = input.add(copied);
         }
         if *input == 0 || output >= output_end { break; }
         input = input.add(1);
@@ -3242,5 +3348,109 @@ mod layout_tests {
             Some(68)
         );
         assert_eq!(format_stl_filetype_into(&[b'a'; 68], true, &mut buf), None);
+    }
+
+    #[test]
+    fn stl_postprocess_truncation_separator_highlight_and_click_helpers() {
+        let ptr_at = core::ptr::without_provenance_mut::<u8>;
+        let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
+            start: ptr_at(start),
+            command: ptr_at(0x200),
+            minimum,
+            maximum: 0,
+            kind,
+        };
+
+        let mut items = [
+            mk(10, 0, 0),
+            mk(20, 3, 4),
+            mk(30, 0, 10),
+            mk(40, 0, 3),
+            mk(50, -2, 8),
+            mk(60, 7, 9),
+        ];
+
+        assert_eq!(find_stl_truncation_item(&items, 5), Some((7, ptr_at(30))));
+        assert_eq!(
+            find_stl_truncation_item(&items[..2], 5),
+            Some((5, ptr_at(10)))
+        );
+        assert_eq!(find_stl_truncation_item(&[], 5), None);
+
+        assert_eq!(find_stl_items_past_cutoff(&items, ptr_at(30)), Some(3));
+        assert_eq!(find_stl_items_past_cutoff(&items, ptr_at(99)), None);
+
+        let mut seps = [0i32; 6];
+        assert_eq!(collect_stl_separators(&items, 5, &mut seps), 1);
+        assert_eq!(seps[0], 8);
+        assert_eq!(compute_separator_fill_plan(10, 21, 3), (3, 5));
+
+        let mut hls = [HighlightRecord {
+            start: core::ptr::null_mut(),
+            user_highlight: 0,
+            item: 0,
+        }; 7];
+        assert_eq!(collect_stl_highlights(&items, &mut hls), 1);
+        assert_eq!(hls[0].start, ptr_at(20));
+        assert_eq!(hls[0].user_highlight, 3);
+        assert_eq!(hls[0].item, 0);
+        assert!(hls[1].start.is_null());
+
+        let mut clicks = [ClickRecord {
+            definition: ClickDefinition {
+                kind: 0,
+                tab: 0,
+                function: core::ptr::null_mut(),
+            },
+            start: core::ptr::null(),
+        }; 7];
+        assert_eq!(collect_stl_clicks(&items, &mut clicks), 2);
+        assert_eq!(clicks[0].definition.kind, 2);
+        assert_eq!(clicks[0].definition.tab, 2);
+        assert_eq!(clicks[1].definition.kind, 3);
+        assert_eq!(clicks[1].definition.tab, 7);
+        assert!(clicks[2].start.is_null());
+
+        shift_stl_items_after_truncation(&mut items[2..], ptr_at(30), ptr_at(45), 15);
+        assert_eq!(items[2].start, ptr_at(30));
+        assert_eq!(items[3].start, ptr_at(30));
+        assert_eq!(items[4].start, ptr_at(36));
+        assert_eq!(items[5].start, ptr_at(46));
+    }
+
+    #[test]
+    fn stl_close_group_collapse_and_literal_run_copy() {
+        let ptr_at = core::ptr::without_provenance_mut::<u8>;
+        let mk = |start: usize, minimum: i32, kind: i32| StatusItem {
+            start: ptr_at(start),
+            command: core::ptr::null_mut(),
+            minimum,
+            maximum: 0,
+            kind,
+        };
+
+        let mut items = [
+            mk(10, 5, 4), // initial highlight = 5
+            mk(10, 0, 2), // group start (minimum == 0)
+            mk(12, 9, 4), // inner highlight = 9
+            mk(14, 5, 4), // restores highlight to 5
+            mk(16, 1, 8), // tab click
+        ];
+        assert!(should_collapse_empty_group(&items, 1));
+        collapse_empty_group_items(&mut items[2..], ptr_at(10));
+        assert_eq!(items[2].kind, 1);
+        assert_eq!(items[3].kind, 1);
+        assert_eq!(items[4].start, ptr_at(10));
+
+        // Non-empty visible item (`kind == 0`) inside group prevents collapse.
+        items[2].kind = 0;
+        assert!(!should_collapse_empty_group(&items, 1));
+
+        let mut out = [0u8; 8];
+        assert_eq!(copy_stl_literal_run(b"hello%world", &mut out), 5);
+        assert_eq!(&out[..5], b"hello");
+        assert_eq!(copy_stl_literal_run(b"0123456789", &mut out), 8);
+        assert_eq!(&out, b"01234567");
+        assert_eq!(copy_stl_literal_run(b"%f", &mut out), 0);
     }
 }
