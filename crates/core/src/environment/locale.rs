@@ -1,8 +1,7 @@
 //! Locale discovery, message language and the :language command.
 use super::access;
-use crate::allocation::xfree;
 #[cfg(not(windows))]
-use crate::allocation::{xmalloc, xmemdupz};
+use crate::allocation::xfree;
 use crate::paths::{path_tail, path_tail_with_sep};
 use crate::text::{
     reovim_text_skiptowhite, reovim_text_skipwhite, reovim_text_strlcat, reovim_text_strlcpy,
@@ -12,7 +11,6 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_base::SyncCell;
 
 #[cfg(any(
     target_vendor = "apple",
@@ -310,13 +308,52 @@ pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
     }
 }
 
-static AVAILABLE: SyncCell<*mut *mut u8> = SyncCell::new(ptr::null_mut());
-static COUNT: SyncCell<usize> = SyncCell::new(0);
-#[cfg(not(windows))]
-static CHECKED: SyncCell<bool> = SyncCell::new(false);
+/// Safe Rust cache of `locale -a` entries, replacing `AVAILABLE` (`xmalloc`/`xmemdupz`/`xfree`),
+/// `COUNT`, and `CHECKED` globals.
+#[derive(Default)]
+struct LocaleCache {
+    #[cfg(not(windows))]
+    checked: bool,
+    /// NUL-terminated locale names returned to `ExpandGeneric()`.
+    entries: Vec<Vec<u8>>,
+}
+
+impl LocaleCache {
+    fn parse_output(output: &[u8]) -> Vec<Vec<u8>> {
+        output
+            .split(|&b| b == b'\n')
+            .filter(|s| !s.is_empty())
+            .map(|line| {
+                let mut v = Vec::with_capacity(line.len() + 1);
+                v.extend_from_slice(line);
+                v.push(0);
+                v
+            })
+            .collect()
+    }
+
+    fn get_ptr(&self, index: i32) -> *mut u8 {
+        let Ok(idx) = usize::try_from(index) else {
+            return ptr::null_mut();
+        };
+        self.entries
+            .get(idx)
+            .map_or(ptr::null_mut(), |entry| entry.as_ptr().cast_mut())
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+thread_local! {
+    static LOCALES: core::cell::RefCell<LocaleCache> =
+        core::cell::RefCell::new(LocaleCache::default());
+}
 
 #[cfg(not(windows))]
-unsafe fn find_locales(count: *mut usize) -> *mut *mut u8 {
+fn find_locales() -> Vec<Vec<u8>> {
+    // SAFETY: `reovim_get_cmd_output` returns null or a NUL-terminated xmalloc string owned by caller.
     unsafe {
         let output = crate::os_shell::reovim_get_cmd_output(
             c"locale -a".as_ptr().cast_mut().cast(),
@@ -325,49 +362,33 @@ unsafe fn find_locales(count: *mut usize) -> *mut *mut u8 {
             ptr::null_mut(),
         );
         if output.is_null() {
-            return ptr::null_mut();
+            return Vec::new();
         }
-        let lines = CStr::from_ptr(output.cast())
-            .to_bytes()
-            .split(|&b| b == b'\n')
-            .filter(|s| !s.is_empty());
-        let len = lines.clone().count();
-        let array = xmalloc((len + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
-        for (i, line) in lines.enumerate() {
-            *array.add(i) = xmemdupz(line.as_ptr().cast(), line.len()).cast();
-        }
-        *array.add(len) = ptr::null_mut();
+        let entries = LocaleCache::parse_output(CStr::from_ptr(output.cast()).to_bytes());
         xfree(output.cast());
-        if !count.is_null() {
-            *count = len;
-        }
-        array
+        entries
     }
 }
 
-unsafe fn init_locales() {
+fn init_locales() {
     #[cfg(not(windows))]
-    unsafe {
-        if !*CHECKED.get() {
-            *CHECKED.get() = true;
-            *AVAILABLE.get() = find_locales(COUNT.get());
+    {
+        let already_checked = LOCALES.with(|l| {
+            let mut cache = l.borrow_mut();
+            let was = cache.checked;
+            cache.checked = true;
+            was
+        });
+        if !already_checked {
+            let entries = find_locales();
+            LOCALES.with(|l| l.borrow_mut().entries = entries);
         }
     }
 }
 
 #[allow(dead_code)]
 pub unsafe extern "C" fn reovim_free_locales() {
-    unsafe {
-        if (*AVAILABLE.get()).is_null() {
-            return;
-        }
-        for index in 0..*COUNT.get() {
-            xfree((*(*AVAILABLE.get()).add(index)).cast());
-        }
-        xfree((*AVAILABLE.get()).cast());
-        *AVAILABLE.get() = ptr::null_mut();
-        *COUNT.get() = 0;
-    }
+    LOCALES.with(|l| l.borrow_mut().clear());
 }
 
 /// # Safety
@@ -378,14 +399,8 @@ pub use reovim_free_locales as free_locales;
 /// # Safety
 /// Callback for `ExpandGeneric()` per Neovim's `get_locales`.
 pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
-    unsafe {
-        init_locales();
-        if (index as usize) < *COUNT.get() {
-            *(*AVAILABLE.get()).add(index as usize)
-        } else {
-            ptr::null_mut()
-        }
-    }
+    init_locales();
+    LOCALES.with(|l| l.borrow().get_ptr(index))
 }
 
 /// # Safety
@@ -394,6 +409,7 @@ pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
     if let Some((name, _)) = CATEGORIES.get(index as usize) {
         name.as_ptr().cast_mut().cast()
     } else if index >= 4 {
+        // SAFETY: Delegates to `get_locales` with the shifted index per `ExpandGeneric()`.
         unsafe { get_locales(xp, index - 4) }
     } else {
         ptr::null_mut()
@@ -429,5 +445,30 @@ pub unsafe extern "C" fn lang_init() {
                 c"$LANG is empty and the macOS primary language cannot be inferred.",
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locale_cache_parses_indexes_and_clears_safely() {
+        let mut cache = LocaleCache {
+            entries: LocaleCache::parse_output(b"C\n\nen_US.UTF-8\nko_KR.UTF-8\n"),
+            ..LocaleCache::default()
+        };
+        assert_eq!(cache.entries.len(), 3);
+        assert_eq!(cache.entries[0], b"C\0");
+        assert_eq!(cache.entries[1], b"en_US.UTF-8\0");
+        assert_eq!(cache.entries[2], b"ko_KR.UTF-8\0");
+        assert!(!cache.get_ptr(0).is_null());
+        assert!(!cache.get_ptr(2).is_null());
+        assert!(cache.get_ptr(-1).is_null());
+        assert!(cache.get_ptr(3).is_null());
+
+        cache.clear();
+        assert!(cache.entries.is_empty());
+        assert!(cache.get_ptr(0).is_null());
     }
 }

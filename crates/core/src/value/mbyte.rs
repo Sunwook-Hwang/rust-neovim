@@ -979,16 +979,9 @@ export!(reovim_f_iconv, f_iconv, (args: *mut Value, ret: *mut Value, data: *mut 
 export!(reovim_utf_find_illegal, utf_find_illegal, () -> ());
 
 unsafe fn f_getcellwidths(_args: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    // SAFETY: Caller passes writable `rettv` and editor cellwidth table is valid on the main thread.
-    let (mut ret_val, rows) = unsafe {
-        let len = *retired::mbyte_hf::widths_len();
-        let slice = if len == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(*retired::mbyte_hf::widths(), len)
-        };
-        (ValueMut::from_raw(ret), slice)
-    };
+    let rows = retired::cellwidths_snapshot();
+    // SAFETY: Caller passes writable `rettv` on the editor main thread.
+    let mut ret_val = unsafe { ValueMut::from_raw(ret) };
     let Some(mut outer) = ret_val.alloc_list(rows.len() as isize) else {
         return;
     };
@@ -1117,31 +1110,13 @@ unsafe fn f_setcellwidths(args: *mut Value, _ret: *mut Value, _data: *mut c_void
             retired::mbyte_hf::width_error(code, arg);
             return;
         }
-        let table = if rows.is_empty() {
-            ptr::null_mut()
-        } else {
-            let buf = crate::allocation::xmalloc(
-                rows.len() * core::mem::size_of::<unicode::CellInterval>(),
-            )
-            .cast::<unicode::CellInterval>();
-            ptr::copy_nonoverlapping(rows.as_ptr(), buf, rows.len());
-            buf
-        };
-        let table_len = rows.len();
-        drop(rows);
-        let old = *retired::mbyte_hf::widths();
-        let old_len = *retired::mbyte_hf::widths_len();
-        *retired::mbyte_hf::widths() = table;
-        *retired::mbyte_hf::widths_len() = table_len;
+        let old = retired::cellwidths_swap(rows);
         let error = retired::mbyte_hf::check_options();
         if !error.is_null() {
             (crate::value::typval_retired::reovim_value_message)(error);
-            *retired::mbyte_hf::widths() = old;
-            *retired::mbyte_hf::widths_len() = old_len;
-            crate::allocation::xfree(table.cast());
+            let _ = retired::cellwidths_swap(old);
             return;
         }
-        crate::allocation::xfree(old.cast());
         crate::unicode::bump_cellwidths_generation();
         changed_windows();
         retired::mbyte_hf::redraw();

@@ -2,6 +2,7 @@
 use crate::utf8::{decode, lead_length};
 pub type Property = unsafe extern "C" fn(i32) -> u32;
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellInterval {
     pub first: i64,
     pub last: i64,

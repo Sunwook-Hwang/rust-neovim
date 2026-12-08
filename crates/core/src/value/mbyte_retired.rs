@@ -318,8 +318,30 @@ static ENC_ALIAS_TABLE: [Alias; 63] = [
 
 pub static reovim_mb_unescape_buffer: SyncCell<[u8; 6]> = SyncCell::new([0; 6]);
 
-static CW_TABLE: SyncCell<*mut CellInterval> = SyncCell::new(ptr::null_mut());
-static CW_TABLE_SIZE: SyncCell<usize> = SyncCell::new(0);
+thread_local! {
+    static CELLWIDTHS: core::cell::RefCell<Vec<CellInterval>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn cellwidths_snapshot() -> Vec<CellInterval> {
+    CELLWIDTHS.with(|c| c.borrow().clone())
+}
+
+pub(super) fn cellwidths_swap(next: Vec<CellInterval>) -> Vec<CellInterval> {
+    CELLWIDTHS.with(|c| core::mem::replace(&mut *c.borrow_mut(), next))
+}
+
+fn cellwidths_raw_parts() -> (*const CellInterval, usize) {
+    CELLWIDTHS.with(|c| {
+        let v = c.borrow();
+        if v.is_empty() {
+            (ptr::null(), 0)
+        } else {
+            (v.as_ptr(), v.len())
+        }
+    })
+}
+
 static REOVIM_ICONV_STATUS: SyncCell<i32> = SyncCell::new(0);
 static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ];
 
@@ -552,14 +574,6 @@ pub mod mbyte_hf {
     #[inline(always)]
     pub fn buffer_lines() -> usize {
         BUF_B_ML_LINE_COUNT
-    }
-    #[inline(always)]
-    pub fn widths() -> *mut *mut unicode::CellInterval {
-        CW_TABLE.get()
-    }
-    #[inline(always)]
-    pub fn widths_len() -> *mut usize {
-        CW_TABLE_SIZE.get()
     }
 }
 
@@ -1084,12 +1098,13 @@ pub unsafe extern "C" fn string_convert(
 pub use super::reovim_string_convert_ext as string_convert_ext;
 
 pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
-    // SAFETY: Reads main-thread width table and option globals (`p_ambw`, `p_emoji`).
+    let (intervals, count) = cellwidths_raw_parts();
+    // SAFETY: Reads main-thread option globals (`p_ambw`, `p_emoji`) and chartab.
     unsafe {
         WidthOptions {
             chartab: reovim_chartab(),
-            intervals: *CW_TABLE.get(),
-            count: *CW_TABLE_SIZE.get(),
+            intervals,
+            count,
             ambiguous: **crate::startup::globals_retired::p_ambw
                 .get()
                 .cast_const()
