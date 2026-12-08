@@ -505,7 +505,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_terminal_close(terminal: *mut *mut
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_chdir_file(name: *mut u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated file path C string.
-    unsafe { vim_chdirfile(name, CD_CAUSE_AUTO) }
+    unsafe { crate::paths::file_search::vim_chdirfile(name.cast_const().cast(), CD_CAUSE_AUTO) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) -> *mut u8 {
     #[cfg(windows)]
@@ -623,19 +623,27 @@ pub(crate) extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
     // SAFETY: Emits translated allocation error message and exits on fatal OOM on main thread.
     unsafe {
         if fatal {
-            emsg(reovim_text_gettext(
-                c"E82: Cannot allocate any buffer, exiting..."
-                    .as_ptr()
-                    .cast(),
-            ));
+            emsg(
+                crate::text::strings_retired::reovim_text_gettext(
+                    c"E82: Cannot allocate any buffer, exiting..."
+                        .as_ptr()
+                        .cast(),
+                )
+                .cast_const()
+                .cast(),
+            );
             reovim_base::editor_globals::set_v_dying(2);
             getout(2);
         } else {
-            emsg(reovim_text_gettext(
-                c"E83: Cannot allocate buffer, using other one..."
-                    .as_ptr()
-                    .cast(),
-            ));
+            emsg(
+                crate::text::strings_retired::reovim_text_gettext(
+                    c"E83: Cannot allocate buffer, using other one..."
+                        .as_ptr()
+                        .cast(),
+                )
+                .cast_const()
+                .cast(),
+            );
         }
     }
 }
@@ -655,7 +663,13 @@ pub(crate) unsafe extern "C" fn reovim_buffer_list_format_time(
 }
 pub(crate) unsafe extern "C" fn reovim_write_busy_message(buffer: *mut c_void, name: *mut u8) {
     // SAFETY: Caller passes a live `buf_T*` and valid NUL-terminated path C string.
-    unsafe { filemess(buffer, name, c"".as_ptr().cast_mut().cast()) }
+    unsafe {
+        crate::upcalls_l2::reovim_upcall_l2_filemess(
+            buffer,
+            name.cast_const().cast(),
+            c"".as_ptr().cast(),
+        )
+    }
 }
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_need_conversion as reovim_write_need_conversion;
 pub(crate) use iconv_close as reovim_write_iconv_close;
@@ -1043,43 +1057,12 @@ pub unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *m
     // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
     unsafe { crate::environment::home::home_replace_save_c(a0.cast_const().cast(), a1) }
 }
-use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
-unsafe extern "C" fn vim_chdirfile(a0: *mut u8, a1: i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated path C string.
-    unsafe { crate::paths::file_search::vim_chdirfile(a0.cast_const().cast(), a1) }
-}
 pub use crate::upcalls_l2::reovim_upcall_l2_prep_exarg as prep_exarg;
 use crate::upcalls_l2::reovim_upcall_l2_readfile as readfile;
-unsafe extern "C" fn reovim_text_gettext(a0: *const u8) -> *const u8 {
-    // SAFETY: Caller passes a valid NUL-terminated message C string.
-    unsafe {
-        crate::text::strings_retired::reovim_text_gettext(a0)
-            .cast_const()
-            .cast()
-    }
-}
-unsafe extern "C" fn filemess(a0: *mut c_void, a1: *mut u8, a2: *mut u8) {
-    // SAFETY: Caller passes a live `buf_T*` and valid NUL-terminated C strings.
-    unsafe {
-        crate::upcalls_l2::reovim_upcall_l2_filemess(
-            a0,
-            a1.cast_const().cast(),
-            a2.cast_const().cast(),
-        )
-    }
-}
+use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
 pub unsafe extern "C" fn buf_store_file_info(a0: *mut c_void, a1: *mut c_void) {
     // SAFETY: Caller passes live `buf_T*` and `FileInfo*` pointers.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_buf_store_file_info(a0, a1.cast_const()) }
-}
-pub(crate) unsafe extern "C" fn set_rw_fname(a0: *mut u8, a1: *mut u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated filename C strings.
-    unsafe {
-        crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
-            a0.cast_const().cast(),
-            a1.cast_const().cast(),
-        )
-    }
 }
 
 pub mod host_fns {

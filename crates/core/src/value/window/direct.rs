@@ -196,8 +196,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn find_filename_buffer(name: &CStr) -> *mut c_void {
-        // SAFETY: `name` is a valid NUL-terminated filename string on the editor main thread.
-        unsafe { super::frame::reovim_buflist_findname_exp(name.as_ptr().cast_mut().cast()) }
+        super::frame::buflist_findname_exp(Some(name))
     }
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick as init_changedtick;
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title as reset_title;

@@ -497,18 +497,8 @@ impl WriteError {
             self.clear();
             return;
         };
-        // SAFETY: `text` is a NUL-terminated `CStr`; `reovim_value_translate` runs on the main thread
-        // and returns a static/catalog NUL-terminated C string.
-        let translated = unsafe {
-            let ptr = crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast());
-            if ptr.is_null() {
-                None
-            } else {
-                Some(CStr::from_ptr(ptr.cast()).to_string_lossy().into_owned())
-            }
-        };
         self.number = None;
-        self.message = translated.map(std::borrow::Cow::Owned);
+        self.message = Some(std::borrow::Cow::Owned(text.to_string_lossy().into_owned()));
         self.argument = argument.unwrap_or(0);
     }
 }
@@ -791,7 +781,7 @@ unsafe fn buf_write_do_autocmds(
             context.as_mut_ptr().cast(),
             buffer,
         );
-        let mut reference = BufferRef {
+        let reference = BufferRef {
             buffer,
             number: live_buf.read(buf::NUMBER),
             free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
@@ -885,7 +875,7 @@ unsafe fn buf_write_do_autocmds(
         crate::value::window::eval_retired::reovim_buffer_restore_buffer(
             context.as_mut_ptr().cast(),
         );
-        if !bufref_valid(&mut reference) {
+        if !bufref_valid(&reference) {
             buffer = ptr::null_mut();
         }
         if buffer.is_null()
@@ -1318,7 +1308,11 @@ unsafe fn buf_write(
                 .to_bytes()
                 .contains(&b'F')
         {
-            if eval_retired::set_rw_fname(filename, short_name) == 0 {
+            if crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
+                filename.cast_const().cast(),
+                short_name.cast_const().cast(),
+            ) == 0
+            {
                 return 0;
             }
             buffer = *super::host::current_buf();

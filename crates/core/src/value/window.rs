@@ -115,6 +115,40 @@ macro_rules! export {
             $kernel(live_win, $a1, live_tab $(, $arg)*)
         }
     };
+    (bufref_opt $symbol:ident, $kernel:ident, () -> $ret:ty) => {
+        /// # Safety
+        /// `reference` is null or a valid `BufferRef*` on the editor main thread.
+        pub unsafe extern "C" fn $symbol(reference: *mut BufferRef) -> $ret {
+            // SAFETY: Caller guarantees `reference` is null or a valid `BufferRef*`.
+            $kernel(unsafe { reference.as_ref() })
+        }
+    };
+    (cstr_opt $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `name` is null or a valid NUL-terminated C string on the editor main thread.
+        pub unsafe extern "C" fn $symbol(name: *mut u8, $($arg: $ty),*) -> $ret {
+            // SAFETY: Caller guarantees `name` is null or a valid NUL-terminated C string.
+            let cstr = unsafe { (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast())) };
+            $kernel(cstr, $($arg),*)
+        }
+    };
+    (i32_cstr_opt $symbol:ident, $kernel:ident, () -> $ret:ty) => {
+        /// # Safety
+        /// `name` is null or a valid NUL-terminated C string on the editor main thread.
+        pub unsafe extern "C" fn $symbol(number: i32, name: *mut u8) -> $ret {
+            // SAFETY: Caller guarantees `name` is null or a valid NUL-terminated C string.
+            let cstr = unsafe { (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast())) };
+            $kernel(number, cstr)
+        }
+    };
+    (bool_live_exarg $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `args` is null or a live `exarg_T*` on the editor main thread.
+        pub unsafe extern "C" fn $symbol(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
+            // SAFETY: Caller guarantees `args` is null or a live `exarg_T*` on the editor main thread.
+            $kernel(stdin, unsafe { reovim_base::typed_refs::LiveExarg::from_raw(args) }, flags)
+        }
+    };
     (i32_live_win_mut $symbol:ident, $kernel:ident) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
