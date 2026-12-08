@@ -4,10 +4,7 @@ use crate::upcalls::{
     reovim_upcall_l3_enc_canonize,
 };
 use core::{ffi::CStr, ptr, slice};
-use reovim_base::{
-    allocation::{reovim_xfree, reovim_xmemdupz},
-    text::length,
-};
+use reovim_base::text::length;
 
 pub const LATIN1: i32 = 1;
 pub const UTF8: i32 = 2;
@@ -39,7 +36,7 @@ fn conversion_needed(enc_flags: i32, flags: i32) -> bool {
 }
 
 /// Detects a Unicode byte-order mark in `prefix` (up to 4 bytes) given allowed `flags`.
-fn detect_bom(prefix: &[u8], flags: i32) -> (Option<&'static CStr>, i32) {
+pub(crate) fn detect_bom(prefix: &[u8], flags: i32) -> (Option<&'static CStr>, i32) {
     if prefix.starts_with(&[0xef, 0xbb, 0xbf]) && matches!(flags, -1 | UTF8 | 0) {
         (Some(c"utf-8"), 3)
     } else if prefix.starts_with(&[0xff, 0xfe]) {
@@ -101,11 +98,11 @@ pub unsafe extern "C" fn reovim_fileio_next_encoding(
         }
         let bytes = slice::from_raw_parts(start, length(start));
         let name = if let Some(i) = bytes.iter().position(|&b| b == b',') {
-            let portion = reovim_xmemdupz(start.cast(), i);
+            let mut portion = Vec::with_capacity(i + 1);
+            portion.extend_from_slice(&bytes[..i]);
+            portion.push(0);
             *cursor = start.add(i + 1);
-            let result = reovim_upcall_l3_enc_canonize(portion.cast());
-            reovim_xfree(portion);
-            result
+            reovim_upcall_l3_enc_canonize(portion.as_ptr())
         } else {
             let result = reovim_upcall_l3_enc_canonize(start);
             *cursor = start.add(bytes.len());
@@ -114,20 +111,6 @@ pub unsafe extern "C" fn reovim_fileio_next_encoding(
         *owned = true;
         name
     }
-}
-
-pub unsafe extern "C" fn reovim_fileio_bom(
-    text: *const u8,
-    size: i32,
-    len: *mut i32,
-    flags: i32,
-) -> *mut u8 {
-    // SAFETY: Caller provides `text` readable for at least `size.clamp(0, 4)` bytes.
-    let prefix = unsafe { slice::from_raw_parts(text, size.clamp(0, 4) as usize) };
-    let (name, n) = detect_bom(prefix, flags);
-    // SAFETY: Caller provides a valid writable `len` pointer.
-    unsafe { *len = n };
-    name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast())
 }
 
 #[cfg(test)]

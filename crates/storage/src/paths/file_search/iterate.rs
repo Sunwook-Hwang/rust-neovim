@@ -1,7 +1,7 @@
 //! Resume a depth-first file search and ascend to each permitted parent directory.
 use super::{
     ApiString, CBytes, Context, PATHSEPSTR, StackFrame,
-    init::{append, needs_separator_ptr},
+    init::{append, needs_separator},
     isalpha,
     state::*,
     state_host,
@@ -49,7 +49,7 @@ unsafe fn children(
                 return Err(());
             }
             append(file, start.as_ptr(), start.len());
-            if needs_separator_ptr(start.as_ptr(), start.len(), flags) {
+            if needs_separator(start.as_bytes(), flags) {
                 append(file, sep, 1);
             }
         }
@@ -57,7 +57,7 @@ unsafe fn children(
             return Err(());
         }
         append(file, stack.fixed.as_ptr(), stack.fixed.len());
-        if needs_separator_ptr(stack.fixed.as_ptr(), stack.fixed.len(), flags) {
+        if needs_separator(stack.fixed.as_bytes(), flags) {
             append(file, sep, 1);
         }
         let mut wild_off = 0usize;
@@ -143,7 +143,7 @@ unsafe fn check_names(
             }
             file.size = 0;
             append(file, dir, n);
-            if needs_separator_ptr(dir, n, flags) {
+            if needs_separator(core::slice::from_raw_parts(dir, n), flags) {
                 append(file, sep, 1);
             }
             append(file, ctx.file.as_ptr(), ctx.file.cstr_len());
@@ -365,7 +365,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
             }
             file.size = 0;
             append(&mut file, start.as_ptr(), start.len());
-            if needs_separator_ptr(start.as_ptr(), start.len(), flags) {
+            if needs_separator(start.as_bytes(), flags) {
                 append(&mut file, sep, 1);
             }
             append(&mut file, ctx.fixed.as_ptr(), ctx.fixed.len());

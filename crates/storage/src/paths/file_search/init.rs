@@ -3,9 +3,7 @@ use super::{
     ApiString, CBytes, Context, FullName_save, PATHSEPSTR, StackFrame, cstr_into_cbytes,
     fs_full_name, isalpha, state::*, state_host,
 };
-use crate::paths::{
-    BACKSLASH, reovim_path_abs_name, reovim_path_after_separator, reovim_path_tail, separator,
-};
+use crate::paths::{BACKSLASH, reovim_path_abs_name, reovim_path_tail, separator};
 use core::ptr;
 use reovim_base::allocation::reovim_xmalloc;
 use reovim_base::text::length;
@@ -26,9 +24,10 @@ pub unsafe fn append(s: *mut ApiString, p: *const u8, size: usize) {
         (*s).size += size;
     }
 }
-pub unsafe fn needs_separator_ptr(data: *const u8, size: usize, flags: u32) -> bool {
-    // SAFETY: Caller guarantees `data` is readable for `size` bytes.
-    unsafe { reovim_path_after_separator(data, data.add(size), flags) == 0 }
+pub fn needs_separator(bytes: &[u8], flags: u32) -> bool {
+    bytes
+        .last()
+        .is_none_or(|&b| !separator(i32::from(b as i8), flags, false))
 }
 
 unsafe fn set_stops(ctx: &mut Context, mut walker: *mut u8, flags: u32) {
@@ -251,7 +250,7 @@ unsafe fn prepare(
             return false;
         }
         reset_scratch(scratch, start.as_ptr(), start.len());
-        if needs_separator_ptr(start.as_ptr(), start.len(), flags) {
+        if needs_separator(start.as_bytes(), flags) {
             append(scratch, sep, 1);
         }
         let mut candidate = Vec::with_capacity((*scratch).size + ctx.fixed.len() + 1);
@@ -264,7 +263,7 @@ unsafe fn prepare(
         if crate::upcalls::reovim_upcall_l3_os_isdir(candidate.as_ptr()) {
             if !ctx.fixed.is_empty() {
                 append(scratch, ctx.fixed.as_ptr(), ctx.fixed.len());
-                if needs_separator_ptr(ctx.fixed.as_ptr(), ctx.fixed.len(), flags) {
+                if needs_separator(ctx.fixed.as_bytes(), flags) {
                     append(scratch, sep, 1);
                 }
             }
@@ -280,7 +279,7 @@ unsafe fn prepare(
                     return false;
                 }
                 append(scratch, ctx.fixed.as_ptr(), n);
-                if needs_separator_ptr(ctx.fixed.as_ptr(), ctx.fixed.len(), flags) {
+                if needs_separator(ctx.fixed.as_bytes(), flags) {
                     append(scratch, sep, 1);
                 }
             }
@@ -405,5 +404,14 @@ mod tests {
             encode_wild_parts(b"*.rs", UNIX, 4096),
             WildEncodeResult::Complete(b"*.rs".to_vec())
         );
+    }
+
+    #[test]
+    fn needs_separator_checks_trailing_path_sep() {
+        assert!(needs_separator(b"", UNIX));
+        assert!(needs_separator(b"foo", UNIX));
+        assert!(!needs_separator(b"foo/", UNIX));
+        assert!(needs_separator(b"foo\\", UNIX));
+        assert!(!needs_separator(b"foo\\", BACKSLASH));
     }
 }

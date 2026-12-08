@@ -20,7 +20,7 @@ use crate::upcalls::{
     reovim_upcall_opt_reovim_set_fileformat as reovim_set_fileformat,
 };
 use reovim_base::{
-    allocation::{reovim_verbose_try_malloc, reovim_xfree},
+    allocation::{reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
     sha256::{Context, reovim_sha256_start},
     typed_refs::{BufferRef, BufferTag, FieldOffset, buf},
 };
@@ -148,6 +148,57 @@ pub struct Stream<'a> {
     keep_format: bool,
     reuse: bool,
 }
+#[cfg(unix)]
+enum FastPathEnc {
+    Unchanged,
+    Static(&'static CStr),
+    Owned(Vec<u8>),
+}
+
+#[cfg(unix)]
+struct FastPathEncoding {
+    bom_len: usize,
+    enc: FastPathEnc,
+    next_cursor: *mut u8,
+}
+
+#[cfg(unix)]
+impl FastPathEncoding {
+    unsafe fn commit(self, stream: &mut Stream<'_>, current: BufferRef) {
+        // SAFETY: Caller holds valid `Stream` and live `current` buffer on the main thread.
+        unsafe {
+            if self.bom_len > 0 && stream.input.set_options {
+                current.write(buf::BOM, 1);
+                current.write(buf::START_BOM, 1);
+            }
+            match self.enc {
+                FastPathEnc::Unchanged => {}
+                FastPathEnc::Static(cstr) => {
+                    if stream.state.owned {
+                        reovim_xfree(stream.state.encoding.cast());
+                    }
+                    stream.state.encoding = cstr.as_ptr().cast_mut().cast();
+                    stream.state.owned = false;
+                    stream.next = self.next_cursor;
+                    stream.fio = 0;
+                    stream.state.converted = false;
+                }
+                FastPathEnc::Owned(bytes) => {
+                    if stream.state.owned {
+                        reovim_xfree(stream.state.encoding.cast());
+                    }
+                    stream.state.encoding =
+                        reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast();
+                    stream.state.owned = true;
+                    stream.next = self.next_cursor;
+                    stream.fio = 0;
+                    stream.state.converted = false;
+                }
+            }
+        }
+    }
+}
+
 #[derive(PartialEq)]
 enum Action {
     Run,
@@ -481,14 +532,12 @@ impl<'a> Stream<'a> {
                         && s.temp.is_null()
                         && matches!(*s.encoding, b'u' | 0)))
             {
-                let mut len = 0;
-                let name = if b.size < 2 || curbuf.read(buf::BINARY) != 0 {
-                    ptr::null_mut()
+                let (name, len) = if b.size < 2 || curbuf.read(buf::BINARY) != 0 {
+                    (None, 0)
                 } else {
-                    reovim_fileio_bom(
-                        b.cursor,
-                        b.size as i32,
-                        &mut len,
+                    let prefix = core::slice::from_raw_parts(b.cursor, b.size.clamp(0, 4) as usize);
+                    detect_bom(
+                        prefix,
                         if self.fio == UCS_BOM {
                             -1
                         } else {
@@ -496,7 +545,7 @@ impl<'a> Stream<'a> {
                         },
                     )
                 };
-                if !name.is_null() {
+                if name.is_some() {
                     s.bytes += i64::from(len);
                     b.size -= len as isize;
                     ptr::copy(b.cursor.add(len as usize), b.cursor, b.size as usize);
@@ -506,14 +555,15 @@ impl<'a> Stream<'a> {
                     }
                 }
                 if self.fio == UCS_BOM {
-                    if name.is_null() {
-                        self.advance = true;
-                    } else {
-                        if s.owned {
-                            reovim_xfree(s.encoding.cast());
+                    match name {
+                        None => self.advance = true,
+                        Some(cstr) => {
+                            if s.owned {
+                                reovim_xfree(s.encoding.cast());
+                            }
+                            s.encoding = cstr.as_ptr().cast_mut().cast();
+                            s.owned = false;
                         }
-                        s.encoding = name;
-                        s.owned = false;
                     }
                     self.reuse = true;
                     return Action::Retry;
@@ -539,6 +589,91 @@ impl<'a> Stream<'a> {
                 self.advance = true;
             }
             self.rewind = true;
+        }
+    }
+
+    #[cfg(unix)]
+    unsafe fn probe_fast_path_encoding(
+        &self,
+        current: BufferRef,
+        head: &[u8],
+    ) -> Option<FastPathEncoding> {
+        // SAFETY: `current` is the live current buffer and `self.state.encoding` is a valid C string.
+        unsafe {
+            let mut enc = FastPathEncoding {
+                bom_len: 0,
+                enc: FastPathEnc::Unchanged,
+                next_cursor: self.next,
+            };
+            let check_bom = self.fio == UCS_BOM
+                || (current.read(buf::BOM) == 0 && matches!(*self.state.encoding, b'u' | 0));
+            if check_bom {
+                let (bom_name, blen) = detect_bom(
+                    &head[..head.len().min(4)],
+                    if self.fio == UCS_BOM {
+                        -1
+                    } else {
+                        reovim_fileio_encoding_flags(self.state.encoding)
+                    },
+                );
+                if let Some(cstr) = bom_name {
+                    if reovim_fileio_need_conversion(cstr.as_ptr().cast()) {
+                        return None;
+                    }
+                    enc.bom_len = blen as usize;
+                    if self.fio == UCS_BOM {
+                        enc.enc = FastPathEnc::Static(cstr);
+                    }
+                } else if self.fio == UCS_BOM {
+                    if self.forced || enc.next_cursor.is_null() {
+                        if reovim_fileio_need_conversion(c"".as_ptr().cast()) {
+                            return None;
+                        }
+                        enc.enc = FastPathEnc::Static(c"");
+                    } else {
+                        let mut owned = false;
+                        let raw = reovim_fileio_next_encoding(&mut enc.next_cursor, &mut owned);
+                        let needs_conv = reovim_fileio_need_conversion(raw);
+                        let copied = if !needs_conv && owned {
+                            Some(CStr::from_ptr(raw.cast()).to_bytes().to_vec())
+                        } else {
+                            None
+                        };
+                        if owned {
+                            reovim_xfree(raw.cast());
+                        }
+                        if needs_conv {
+                            return None;
+                        }
+                        enc.enc = match copied {
+                            Some(bytes) => FastPathEnc::Owned(bytes),
+                            None => FastPathEnc::Static(c""),
+                        };
+                    }
+                }
+            }
+            Some(enc)
+        }
+    }
+
+    #[cfg(unix)]
+    unsafe fn install_tail_buffer(&mut self, tail: &[u8]) {
+        if tail.is_empty() {
+            self.block.linerest = 0;
+            return;
+        }
+        // SAFETY: Allocates `tail.len() + 1` bytes and copies `tail` into `self.block`.
+        unsafe {
+            let tail_buf = reovim_verbose_try_malloc(tail.len() + 1).cast::<u8>();
+            if tail_buf.is_null() {
+                self.state.error = true;
+                return;
+            }
+            ptr::copy_nonoverlapping(tail.as_ptr(), tail_buf, tail.len());
+            self.block.buffer = tail_buf;
+            self.block.start = tail_buf;
+            self.block.cursor = tail_buf.add(tail.len());
+            self.block.linerest = tail.len() as isize;
         }
     }
 
@@ -631,58 +766,12 @@ impl<'a> Stream<'a> {
                 len: map_len,
             };
             let raw = core::slice::from_raw_parts(mapped.cast::<u8>(), map_len);
+            let Some(enc) = self.probe_fast_path_encoding(current, raw) else {
+                return false;
+            };
 
-            let mut bom_len = 0usize;
-            let mut next_enc: *mut u8 = self.state.encoding;
-            let mut next_owned = false;
-            let mut enc_changed = false;
-            let mut next_cursor = self.next;
-            let check_bom = self.fio == UCS_BOM
-                || (current.read(buf::BOM) == 0 && matches!(*self.state.encoding, b'u' | 0));
-            if check_bom {
-                let mut blen = 0i32;
-                let bom_name = reovim_fileio_bom(
-                    raw.as_ptr().cast_mut(),
-                    raw.len().min(4) as i32,
-                    &mut blen,
-                    if self.fio == UCS_BOM {
-                        -1
-                    } else {
-                        reovim_fileio_encoding_flags(self.state.encoding)
-                    },
-                );
-                if !bom_name.is_null() {
-                    if reovim_fileio_need_conversion(bom_name) {
-                        return false;
-                    }
-                    bom_len = blen as usize;
-                    if self.fio == UCS_BOM {
-                        next_enc = bom_name;
-                        next_owned = false;
-                        enc_changed = true;
-                    }
-                } else if self.fio == UCS_BOM {
-                    enc_changed = true;
-                    if self.forced || next_cursor.is_null() {
-                        next_enc = c"".as_ptr().cast_mut().cast();
-                        next_owned = false;
-                    } else {
-                        next_enc = reovim_fileio_next_encoding(&mut next_cursor, &mut next_owned);
-                    }
-                    if reovim_fileio_need_conversion(next_enc) {
-                        if next_owned {
-                            reovim_xfree(next_enc.cast());
-                        }
-                        return false;
-                    }
-                }
-            }
-
-            let body = &raw[bom_len..];
+            let body = &raw[enc.bom_len..];
             if core::str::from_utf8(body).is_err() || memchr::memchr(0, body).is_some() {
-                if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast());
-                }
                 return false;
             }
 
@@ -695,9 +784,6 @@ impl<'a> Stream<'a> {
             };
             let mut switched_to_unix = false;
             if fmt == read_lines::MAC {
-                if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast());
-                }
                 return false;
             }
             if fmt == read_lines::DOS && has_bare_lf(body) {
@@ -705,9 +791,6 @@ impl<'a> Stream<'a> {
                     fmt = read_lines::UNIX;
                     switched_to_unix = true;
                 } else {
-                    if enc_changed && next_owned {
-                        reovim_xfree(next_enc.cast());
-                    }
                     return false;
                 }
             }
@@ -720,26 +803,10 @@ impl<'a> Stream<'a> {
             let Some((lines_added, consumed)) =
                 ml_append_bulk_current(body, fmt == read_lines::DOS, hash_ptr)
             else {
-                if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast());
-                }
                 return false;
             };
 
-            if bom_len > 0 && self.input.set_options {
-                current.write(buf::BOM, 1);
-                current.write(buf::START_BOM, 1);
-            }
-            if enc_changed {
-                if self.state.owned {
-                    reovim_xfree(self.state.encoding.cast());
-                }
-                self.state.encoding = next_enc;
-                self.state.owned = next_owned;
-                self.next = next_cursor;
-                self.fio = 0;
-                self.state.converted = false;
-            }
+            enc.commit(self, current);
             self.input.formats = formats_copy;
             self.state.format = fmt;
             if self.input.set_options && (was_unknown || switched_to_unix) {
@@ -748,22 +815,7 @@ impl<'a> Stream<'a> {
             self.state.bytes = raw.len() as i64;
             self.state.line = lines_added;
             self.state.remaining = self.input.count - lines_added;
-
-            let tail_len = body.len() - consumed;
-            if tail_len > 0 {
-                let tail_buf = reovim_verbose_try_malloc(tail_len + 1).cast::<u8>();
-                if tail_buf.is_null() {
-                    self.state.error = true;
-                    return true;
-                }
-                ptr::copy_nonoverlapping(body.as_ptr().add(consumed), tail_buf, tail_len);
-                self.block.buffer = tail_buf;
-                self.block.start = tail_buf;
-                self.block.cursor = tail_buf.add(tail_len);
-                self.block.linerest = tail_len as isize;
-            } else {
-                self.block.linerest = 0;
-            }
+            self.install_tail_buffer(&body[consumed..]);
             true
         }
     }
@@ -793,54 +845,11 @@ impl<'a> Stream<'a> {
                 return false;
             }
             let head = &probe[..got];
+            let Some(enc) = self.probe_fast_path_encoding(current, head) else {
+                return false;
+            };
 
-            let mut bom_len = 0usize;
-            let mut next_enc: *mut u8 = self.state.encoding;
-            let mut next_owned = false;
-            let mut enc_changed = false;
-            let mut next_cursor = self.next;
-            let check_bom = self.fio == UCS_BOM
-                || (current.read(buf::BOM) == 0 && matches!(*self.state.encoding, b'u' | 0));
-            if check_bom {
-                let mut blen = 0i32;
-                let bom_name = reovim_fileio_bom(
-                    head.as_ptr().cast_mut(),
-                    head.len().min(4) as i32,
-                    &mut blen,
-                    if self.fio == UCS_BOM {
-                        -1
-                    } else {
-                        reovim_fileio_encoding_flags(self.state.encoding)
-                    },
-                );
-                if !bom_name.is_null() {
-                    if reovim_fileio_need_conversion(bom_name) {
-                        return false;
-                    }
-                    bom_len = blen as usize;
-                    if self.fio == UCS_BOM {
-                        next_enc = bom_name;
-                        next_owned = false;
-                        enc_changed = true;
-                    }
-                } else if self.fio == UCS_BOM {
-                    enc_changed = true;
-                    if self.forced || next_cursor.is_null() {
-                        next_enc = c"".as_ptr().cast_mut().cast();
-                        next_owned = false;
-                    } else {
-                        next_enc = reovim_fileio_next_encoding(&mut next_cursor, &mut next_owned);
-                    }
-                    if reovim_fileio_need_conversion(next_enc) {
-                        if next_owned {
-                            reovim_xfree(next_enc.cast());
-                        }
-                        return false;
-                    }
-                }
-            }
-
-            let head_body = &head[bom_len.min(head.len())..];
+            let head_body = &head[enc.bom_len.min(head.len())..];
             let mut formats_copy = self.input.formats;
             let was_unknown = self.state.format == read_lines::UNKNOWN;
             let mut fmt = if was_unknown {
@@ -849,22 +858,16 @@ impl<'a> Stream<'a> {
                 self.state.format
             };
             if fmt == read_lines::MAC {
-                if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast());
-                }
                 return false;
             }
 
             let Some(mut idx) = crate::large_file::index_fd_streaming(
                 self.state.fd,
-                bom_len,
+                enc.bom_len,
                 file_size,
                 fmt == read_lines::DOS,
                 formats_copy.unix != 0,
             ) else {
-                if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast());
-                }
                 return false;
             };
             let switched_to_unix = idx.switched_to_unix;
@@ -874,26 +877,10 @@ impl<'a> Stream<'a> {
             let tail = core::mem::take(&mut idx.tail);
 
             let Some(lines_added) = ml_attach_large_file_current(idx) else {
-                if enc_changed && next_owned {
-                    reovim_xfree(next_enc.cast());
-                }
                 return false;
             };
 
-            if bom_len > 0 && self.input.set_options {
-                current.write(buf::BOM, 1);
-                current.write(buf::START_BOM, 1);
-            }
-            if enc_changed {
-                if self.state.owned {
-                    reovim_xfree(self.state.encoding.cast());
-                }
-                self.state.encoding = next_enc;
-                self.state.owned = next_owned;
-                self.next = next_cursor;
-                self.fio = 0;
-                self.state.converted = false;
-            }
+            enc.commit(self, current);
             self.input.formats = formats_copy;
             self.state.format = fmt;
             if self.input.set_options && (was_unknown || switched_to_unix) {
@@ -902,22 +889,7 @@ impl<'a> Stream<'a> {
             self.state.bytes = file_size as i64;
             self.state.line = lines_added;
             self.state.remaining = self.input.count - lines_added;
-
-            if !tail.is_empty() {
-                let tail_len = tail.len();
-                let tail_buf = reovim_verbose_try_malloc(tail_len + 1).cast::<u8>();
-                if tail_buf.is_null() {
-                    self.state.error = true;
-                    return true;
-                }
-                ptr::copy_nonoverlapping(tail.as_ptr(), tail_buf, tail_len);
-                self.block.buffer = tail_buf;
-                self.block.start = tail_buf;
-                self.block.cursor = tail_buf.add(tail_len);
-                self.block.linerest = tail_len as isize;
-            } else {
-                self.block.linerest = 0;
-            }
+            self.install_tail_buffer(&tail);
             true
         }
     }
