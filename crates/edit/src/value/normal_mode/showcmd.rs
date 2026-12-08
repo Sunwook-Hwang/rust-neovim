@@ -86,7 +86,44 @@ fn with_showcmd_state<R>(f: impl FnOnce(&mut ShowcmdState) -> R) -> R {
     SHOWCMD_STATE.with(|cell| f(&mut cell.borrow_mut()))
 }
 
-unsafe fn enabled() -> bool {
+/// Unwind-safe RAII guard that temporarily clears global `'showbreak'` and window-local
+/// `w_p_sbr` while measuring Visual-block virtual columns, restoring both on drop.
+struct ShowbreakGuard {
+    saved_global: *mut u8,
+    saved_local: *mut u8,
+}
+
+impl ShowbreakGuard {
+    fn clear_for_block_measure() -> Self {
+        // SAFETY: Single-threaded editor runtime; `curwin` and `'showbreak'` option pointers are live.
+        let (saved_global, saved_local) = unsafe {
+            let empty = crate::value::normal_mode::host::empty_option();
+            let saved_global = crate::value::normal_mode::host::showbreak().replace(empty);
+            let saved_local =
+                field::<*mut u8>(*crate::value::normal_mode::host::current_win(), 1064_usize)
+                    .replace(empty);
+            (saved_global, saved_local)
+        };
+        Self {
+            saved_global,
+            saved_local,
+        }
+    }
+}
+
+impl Drop for ShowbreakGuard {
+    fn drop(&mut self) {
+        // SAFETY: Paired with `clear_for_block_measure`; `curwin` and `'showbreak'` remain live.
+        unsafe {
+            *crate::value::normal_mode::host::showbreak() = self.saved_global;
+            *field::<*mut u8>(*crate::value::normal_mode::host::current_win(), 1064_usize) =
+                self.saved_local;
+        }
+    }
+}
+
+fn enabled() -> bool {
+    // SAFETY: Single-threaded editor runtime; `p_sc` is a live `i32` option global.
     unsafe {
         *crate::startup::globals_retired::p_sc
             .get()
@@ -98,11 +135,18 @@ unsafe fn enabled() -> bool {
 
 use crate::input::prompt::external_messages as external;
 
-unsafe fn limit() -> usize {
-    unsafe { if external() { CAPACITY - 1 } else { COLS } }
+fn limit() -> usize {
+    // SAFETY: Single-threaded editor runtime; `external_messages` inspects initialized UI globals.
+    if unsafe { external() } {
+        CAPACITY - 1
+    } else {
+        COLS
+    }
 }
 
-unsafe fn display_showcmd() {
+pub fn reovim_display_showcmd() {
+    // SAFETY: Single-threaded editor runtime; showcmd buffer, `'showcmdloc'`, `curwin`, and UI
+    // grid/message globals are initialized.
     unsafe {
         let clear = *crate::value::normal_mode::host::showcmd() == 0;
         with_showcmd_state(|s| s.is_clear = clear);
@@ -162,9 +206,11 @@ unsafe fn display_showcmd() {
         }
     }
 }
-export!(reovim_display_showcmd,display_showcmd,() -> ());
+use reovim_display_showcmd as display_showcmd;
 
-unsafe fn selection_size() {
+fn selection_size() {
+    // SAFETY: Single-threaded editor runtime; `curwin`, `VIsual`, fold state, buffer lines, and
+    // the fixed-size `CAPACITY`-byte `showcmd_buf` global are initialized.
     unsafe {
         let cur = *cursor();
         let anchor = *crate::value::normal_mode::host::visual();
@@ -190,11 +236,7 @@ unsafe fn selection_size() {
         let out =
             core::slice::from_raw_parts_mut(crate::value::normal_mode::host::showcmd(), CAPACITY);
         let spec = if reovim_base::editor_globals::visual_mode() == CTRL_V {
-            let saved = crate::value::normal_mode::host::showbreak()
-                .replace(crate::value::normal_mode::host::empty_option());
-            let local =
-                field::<*mut u8>(*crate::value::normal_mode::host::current_win(), 1064_usize)
-                    .replace(crate::value::normal_mode::host::empty_option());
+            let _guard = ShowbreakGuard::clear_for_block_measure();
             let (mut left, mut right) = (0, 0);
             crate::value::normal_mode::retired::callbacks::vcols(
                 cursor(),
@@ -202,8 +244,6 @@ unsafe fn selection_size() {
                 &mut left,
                 &mut right,
             );
-            *crate::value::normal_mode::host::showbreak() = saved;
-            *field::<*mut u8>(*crate::value::normal_mode::host::current_win(), 1064_usize) = local;
             VisualShowcmd::Block {
                 lines,
                 cols: i64::from(right) - i64::from(left) + 1,
@@ -238,30 +278,32 @@ unsafe fn selection_size() {
     }
 }
 
-pub(super) unsafe fn clear_showcmd() {
-    unsafe {
-        if !enabled() {
+pub fn reovim_clear_showcmd() {
+    if !enabled() {
+        return;
+    }
+    // SAFETY: Single-threaded editor runtime; `VIsual_active` and input buffer globals are initialized.
+    let show_visual = unsafe {
+        *crate::value::normal_mode::host::visual_active()
+            && !crate::input::buffer::reovim_char_avail()
+    };
+    if show_visual {
+        selection_size();
+        with_showcmd_state(|s| s.visual = true);
+    } else {
+        // SAFETY: Single-threaded editor runtime; `showcmd_buf` is a live static buffer.
+        unsafe { *crate::value::normal_mode::host::showcmd() = 0 };
+        let already_clear = with_showcmd_state(|s| {
+            s.visual = false;
+            s.is_clear
+        });
+        if already_clear {
             return;
         }
-        if *crate::value::normal_mode::host::visual_active()
-            && !crate::input::buffer::reovim_char_avail()
-        {
-            selection_size();
-            with_showcmd_state(|s| s.visual = true);
-        } else {
-            *crate::value::normal_mode::host::showcmd() = 0;
-            let already_clear = with_showcmd_state(|s| {
-                s.visual = false;
-                s.is_clear
-            });
-            if already_clear {
-                return;
-            }
-        }
-        display_showcmd();
     }
+    display_showcmd();
 }
-export!(reovim_clear_showcmd,clear_showcmd,() -> ());
+pub(super) use reovim_clear_showcmd as clear_showcmd;
 
 /// Pure Safe Rust sliding-window append for `'showcmd'`.
 /// Keeps the trailing bytes of `buf[..current_len]` + `extra` that fit within `limit`
@@ -285,14 +327,16 @@ pub(crate) fn append_showcmd_tail(
     keep + appended
 }
 
-pub(super) unsafe fn add_to_showcmd(c: i32) -> bool {
-    unsafe {
-        if !enabled()
-            || reovim_base::editor_globals::msg_silent() != 0
-            || reovim_base::editor_globals::ex_normal_busy() != 0
-        {
-            return false;
-        }
+pub fn reovim_add_to_showcmd(c: i32) -> bool {
+    if !enabled()
+        || reovim_base::editor_globals::msg_silent() != 0
+        || reovim_base::editor_globals::ex_normal_busy() != 0
+    {
+        return false;
+    }
+    // SAFETY: Single-threaded editor runtime; `showcmd_buf`, `showcmd_ignored`, `chartab`, and
+    // `transchar` static buffer are live and properly NUL-terminated.
+    let should_display = unsafe {
         if with_showcmd_state(|s| core::mem::replace(&mut s.visual, false)) {
             *crate::value::normal_mode::host::showcmd() = 0;
         }
@@ -325,63 +369,60 @@ pub(super) unsafe fn add_to_showcmd(c: i32) -> bool {
         let buf_cap = len.max(limit) + 1;
         let showcmd_buf = core::slice::from_raw_parts_mut(showcmd_ptr, buf_cap);
         let _ = append_showcmd_tail(showcmd_buf, len, extra, limit);
-        if crate::input::buffer::reovim_char_avail() {
-            return false;
-        }
-        display_showcmd();
-        true
+        !crate::input::buffer::reovim_char_avail()
+    };
+    if !should_display {
+        return false;
     }
+    display_showcmd();
+    true
 }
-export!(reovim_add_to_showcmd,add_to_showcmd,(c:i32) -> bool);
+pub(super) use reovim_add_to_showcmd as add_to_showcmd;
 
-unsafe fn add_to_showcmd_c(c: i32) {
-    unsafe {
-        add_to_showcmd(c);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
+pub fn reovim_add_to_showcmd_c(c: i32) {
+    reovim_add_to_showcmd(c);
+    // SAFETY: Single-threaded editor runtime; screen cursor state is initialized.
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor() };
+}
+
+pub fn reovim_del_from_showcmd(count: i32) {
+    if !enabled() {
+        return;
     }
-}
-export!(reovim_add_to_showcmd_c,add_to_showcmd_c,(c:i32) -> ());
-
-pub(super) unsafe fn del_from_showcmd(count: i32) {
-    unsafe {
-        if !enabled() {
-            return;
-        }
+    // SAFETY: Single-threaded editor runtime; `showcmd_buf` is a valid NUL-terminated buffer.
+    let should_display = unsafe {
         let len = string_len(crate::value::normal_mode::host::showcmd());
         *crate::value::normal_mode::host::showcmd().add(len.saturating_sub(count as usize)) = 0;
-        if !crate::input::buffer::reovim_char_avail() {
-            display_showcmd();
-        }
+        !crate::input::buffer::reovim_char_avail()
+    };
+    if should_display {
+        display_showcmd();
     }
 }
-export!(reovim_del_from_showcmd,del_from_showcmd,(count:i32) -> ());
+pub(super) use reovim_del_from_showcmd as del_from_showcmd;
 
-unsafe fn push_showcmd() {
-    unsafe {
-        if enabled() {
-            let src = core::ffi::CStr::from_ptr(crate::value::normal_mode::host::showcmd().cast())
-                .to_bytes();
-            with_showcmd_state(|s| s.push_from_cstr(src));
-        }
+pub fn reovim_push_showcmd() {
+    if enabled() {
+        // SAFETY: Single-threaded editor runtime; `showcmd_buf` is a live NUL-terminated C string.
+        let src = unsafe {
+            core::ffi::CStr::from_ptr(crate::value::normal_mode::host::showcmd().cast()).to_bytes()
+        };
+        with_showcmd_state(|s| s.push_from_cstr(src));
     }
 }
-export!(reovim_push_showcmd,push_showcmd,() -> ());
 
-unsafe fn pop_showcmd() {
-    unsafe {
-        if enabled() {
-            let dst = core::slice::from_raw_parts_mut(
-                crate::value::normal_mode::host::showcmd(),
-                CAPACITY,
-            );
-            with_showcmd_state(|s| {
-                let _ = s.pop_into_slice(dst);
-            });
-            display_showcmd();
-        }
+pub fn reovim_pop_showcmd() {
+    if enabled() {
+        // SAFETY: Single-threaded editor runtime; `showcmd_buf` has capacity `CAPACITY` bytes.
+        let dst = unsafe {
+            core::slice::from_raw_parts_mut(crate::value::normal_mode::host::showcmd(), CAPACITY)
+        };
+        with_showcmd_state(|s| {
+            let _ = s.pop_into_slice(dst);
+        });
+        display_showcmd();
     }
 }
-export!(reovim_pop_showcmd,pop_showcmd,() -> ());
 
 #[cfg(test)]
 mod showcmd_safe_tests {

@@ -39,13 +39,7 @@ pub(crate) unsafe fn no_text() {
 pub(crate) use crate::input::complete::host::check_cursor;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_string as variable_string;
 
-#[inline]
-pub(crate) unsafe fn show_character(character: i32) {
-    unsafe {
-        crate::input::edit::edit_hf::show_command(character);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor()
-    }
-}
+pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd_c as show_character;
 
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing as redrawing;
 

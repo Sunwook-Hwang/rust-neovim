@@ -13,11 +13,19 @@ use core::ffi::{c_char, c_void};
 use core::ptr;
 
 // C entry points of the retired file (same names and signatures as normal.h).
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `normal.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
+    };
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `normal.c`; same contract as the C function.
+        #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+            // SAFETY: Caller upholds the C entry-point contract of the retired `normal.c`.
+            unsafe{$body}
+        }
+    };
+}
 entry!(
     "init_normal_cmds",
     entry_init_normal_cmds,
@@ -37,15 +45,15 @@ entry!("prep_redo",entry_prep_redo,(regname:i32,num:i32,cmd1:i32,cmd2:i32,cmd3:i
 entry!("prep_redo_num2",entry_prep_redo_num2,(regname:i32,num1:i32,cmd1:i32,cmd2:i32,num2:i32,cmd3:i32,cmd4:i32,cmd5:i32)->(),super::reovim_prep_redo_num2(regname, num1, cmd1, cmd2, num2, cmd3, cmd4, cmd5));
 entry!("clearop",entry_clearop,(oap:*mut c_void)->(),super::reovim_clearop(oap.cast()));
 entry!("clearopbeep",entry_clearopbeep,(oap:*mut c_void)->(),super::reovim_clearopbeep(oap.cast()));
-entry!("may_clear_cmdline",entry_may_clear_cmdline,()->(),super::reovim_may_clear_cmdline());
-entry!("clear_showcmd",entry_clear_showcmd,()->(),super::showcmd::reovim_clear_showcmd());
-entry!("add_to_showcmd",entry_add_to_showcmd,(c:i32)->bool,super::showcmd::reovim_add_to_showcmd(c));
-entry!("add_to_showcmd_c",entry_add_to_showcmd_c,(c:i32)->(),super::showcmd::reovim_add_to_showcmd_c(c));
-entry!("push_showcmd",entry_push_showcmd,()->(),super::showcmd::reovim_push_showcmd());
-entry!("pop_showcmd",entry_pop_showcmd,()->(),super::showcmd::reovim_pop_showcmd());
-entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind::reovim_get_vtopline(wp.cast()));
-entry!("do_check_scrollbind",entry_do_check_scrollbind,(check:bool)->(),super::scrollbind::reovim_do_check_scrollbind(check));
-entry!("check_scrollbind",entry_check_scrollbind,(vtopline_diff:i32,leftcol_diff:i32)->(),super::scrollbind::reovim_check_scrollbind(vtopline_diff, leftcol_diff));
+entry!(safe "may_clear_cmdline",entry_may_clear_cmdline,()->(),super::reovim_may_clear_cmdline());
+entry!(safe "clear_showcmd",entry_clear_showcmd,()->(),super::showcmd::reovim_clear_showcmd());
+entry!(safe "add_to_showcmd",entry_add_to_showcmd,(c:i32)->bool,super::showcmd::reovim_add_to_showcmd(c));
+entry!(safe "add_to_showcmd_c",entry_add_to_showcmd_c,(c:i32)->(),super::showcmd::reovim_add_to_showcmd_c(c));
+entry!(safe "push_showcmd",entry_push_showcmd,()->(),super::showcmd::reovim_push_showcmd());
+entry!(safe "pop_showcmd",entry_pop_showcmd,()->(),super::showcmd::reovim_pop_showcmd());
+entry!("get_vtopline",entry_get_vtopline,(wp:*mut c_void)->i32,super::scrollbind::reovim_get_vtopline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)));
+entry!(safe "do_check_scrollbind",entry_do_check_scrollbind,(check:bool)->(),super::scrollbind::reovim_do_check_scrollbind(check));
+entry!(safe "check_scrollbind",entry_check_scrollbind,(vtopline_diff:i32,leftcol_diff:i32)->(),super::scrollbind::reovim_check_scrollbind(vtopline_diff, leftcol_diff));
 entry!("find_decl",entry_find_decl,(ptr:*mut c_char,len:usize,locally:bool,thisblock:bool,flags_arg:i32)->bool,super::ident::reovim_find_decl(ptr.cast(), len, locally, thisblock, flags_arg));
 entry!("nv_screengo",entry_nv_screengo,(oap:*mut c_void,dir:i32,dist:i32,skip_conceal:bool)->bool,super::screen_motion::reovim_nv_screengo(oap.cast(), dir, dist, skip_conceal));
 entry!("nv_scroll_line",entry_nv_scroll_line,(cap:*mut c_void)->(),super::reovim_nv_scroll_line(cap.cast()));

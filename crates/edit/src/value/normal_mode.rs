@@ -313,17 +313,15 @@ unsafe fn start_selection() {
 export!(reovim_start_selection,start_selection,() -> ());
 
 /// Clear the command line or the pending-command display after a mode ends.
-unsafe fn may_clear_cmdline() {
-    unsafe {
-        if reovim_base::editor_globals::mode_displayed() {
-            // unshow visual mode later
-            reovim_base::editor_globals::set_clear_cmdline(true);
-        } else {
-            showcmd::clear_showcmd();
-        }
+pub fn reovim_may_clear_cmdline() {
+    if reovim_base::editor_globals::mode_displayed() {
+        // unshow visual mode later
+        reovim_base::editor_globals::set_clear_cmdline(true);
+    } else {
+        showcmd::clear_showcmd();
     }
 }
-export!(reovim_may_clear_cmdline,may_clear_cmdline,() -> ());
+use reovim_may_clear_cmdline as may_clear_cmdline;
 
 /// End Visual mode.
 /// This function should ALWAYS be called to end Visual mode, except from

@@ -625,12 +625,11 @@ pub use self::get_vts_sum as reovim_get_vts_sum;
 /// @param round   true if new indent is to be to a tabstop
 /// @param amount  number of shifts
 /// @param sw_val  shift width value
-unsafe fn get_new_sw_indent(left: bool, round: bool, amount: i64, sw_val: i64) -> i64 {
-    // SAFETY: Reads current line indent on the main editor thread.
-    let current = unsafe { i64::from(ops_hf::indent()) };
+pub fn reovim_get_new_sw_indent(left: bool, round: bool, amount: i64, sw_val: i64) -> i64 {
+    let current = i64::from(ops_hf::indent());
     compute_new_sw_indent(current, left, round, amount, sw_val)
 }
-export!(reovim_get_new_sw_indent,get_new_sw_indent,(left:bool,round:bool,amount:i64,sw_val:i64) -> i64);
+use reovim_get_new_sw_indent as get_new_sw_indent;
 
 /// @param left       true if shift is to the left
 /// @param round      true if new indent is to be to a tabstop

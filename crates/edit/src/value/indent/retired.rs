@@ -267,30 +267,6 @@ pub(super) use crate::storage::undo::retired::entry_u_clearline as native_edit_u
 /// `emsg_text_too_long()`.
 pub(super) use options::emsg_text_too_long as native_text_too_long;
 
-// Direct helpers for indent_options (previously IndentOptionHost).
-pub(crate) unsafe fn paste_flag() -> i32 {
-    unsafe {
-        *crate::startup::globals_retired::p_paste
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-}
-pub(crate) unsafe fn set_got_int_if_not_try() {
-    unsafe {
-        if *crate::startup::globals_retired::trylevel
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            == 0
-        {
-            *crate::startup::globals_retired::got_int
-                .get()
-                .cast::<bool>() = true;
-        }
-    }
-}
-
 // reovim_indent_option_host callbacks
 pub(crate) use crate::regex::reovim_tabstop_at as native_option_tabstop_at;
 pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
@@ -346,11 +322,19 @@ pub static reovim_indent_native_callbacks: [Callback; 32] = [
 ];
 
 // C entry points of the retired file.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `indent.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+    };
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `indent.c`; same contract as the C function.
+        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{
+            // SAFETY: Caller upholds the C entry-point contract of the retired `indent.c`.
+            unsafe{$body}
+        }
+    };
+}
 /// C entry points that kept a `CharsizeArg` on their stack for the Rust kernel.
 macro_rules! scratch {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$kernel:path,($($pass:expr),*))=>{
  entry!($c,$name,($($arg:$ty),*)->$ret,{
@@ -375,15 +359,17 @@ entry!("tabstop_copy",entry_tabstop_copy,(old:*const i32)->*mut i32,crate::regex
 entry!("tabstop_count",entry_tabstop_count,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_count(ts));
 entry!("tabstop_first",entry_tabstop_first,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_first(ts));
 pub(super) use crate::regex::reovim_tabstop_eq as tabstop_eq;
-entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,options::get_sw_value(b));
+entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,
+    options::get_sw_value(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)));
 entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
-    options::get_sw_value_indent(b,left));
+    options::get_sw_value_indent(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),left));
 entry!("get_sw_value_col",entry_get_sw_value_col,(b:Buffer,col:i32,left:bool)->i32,
-    options::get_sw_value_col(b,col,left));
-entry!("get_sts_value",entry_get_sts_value,()->i32,options::get_sts_value());
-entry!("get_indent",entry_get_indent,()->i32,options::get_indent());
-entry!("get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));
-entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,options::get_indent_buf(b,line));
+    options::get_sw_value_col(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),col,left));
+entry!(safe "get_sts_value",entry_get_sts_value,()->i32,options::get_sts_value());
+entry!(safe "get_indent",entry_get_indent,()->i32,options::get_indent());
+entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));
+entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,
+    options::get_indent_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),line));
 entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::indent_size_no_ts(p));
 entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::indent_size_ts(p,ts,vts));
 entry!("set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));
@@ -393,8 +379,8 @@ entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->
     super::get_breakindent_win(w,line));
 entry!("inindent",entry_inindent,(extra:i32)->bool,super::inindent(extra));
 scratch!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),super::op_reindent,(op,how));
-entry!("preprocs_left",entry_preprocs_left,()->bool,options::preprocs_left());
-entry!("may_do_si",entry_may_do_si,()->bool,options::may_do_si());
+entry!(safe "preprocs_left",entry_preprocs_left,()->bool,options::preprocs_left());
+entry!(safe "may_do_si",entry_may_do_si,()->bool,options::may_do_si());
 entry!("ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(c));
 scratch!("change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
     super::change_indent,(kind,amount,round,changed));
@@ -403,7 +389,7 @@ scratch!("ex_retab",entry_ex_retab,(eap:*mut c_void)->(),super::ex_retab,(eap));
 entry!("get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent());
 scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent,());
 entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::fixthisline(get));
-entry!("use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
+entry!(safe "use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
     options::use_indentexpr_for_lisp());
 entry!("fix_indent",entry_fix_indent,()->(),super::fix_indent());
 entry!("f_indent",entry_f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
