@@ -13,10 +13,6 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 #[inline(always)]
-pub(crate) fn offsets() -> *const usize {
-    super::ex_docmd_retired::reovim_lifecycle_offsets.as_ptr()
-}
-#[inline(always)]
 pub(crate) fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_lifecycle_ids.as_ptr()
 }
@@ -58,18 +54,17 @@ fn id(i: usize) -> i32 {
 use super::ranges::cur_buffer as buffer;
 use super::ranges::cur_window as window;
 fn arguments() -> i32 {
-    super::read_at(
-        super::read_at(window(), self::offsets(), 0),
-        self::offsets(),
-        1,
-    )
+    super::ranges::win_arglist_len(window())
 }
 /// # Safety
 /// Current argument-list and confirmation state remain live across dialogs.
 pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
     // SAFETY: Main-thread `curwin` and arglist state are initialized.
     unsafe {
-        let n = arguments() - super::read_at::<i32>(window(), self::offsets(), 2) - 1;
+        let n = arguments()
+            - reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                .read(reovim_state::typed_refs::win::ARG_INDEX)
+            - 1;
         if !force
             && only_one_window()
             && arguments() > 1
@@ -80,7 +75,9 @@ pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
             if message {
                 if (*super::buffer_commands::confirm() != 0
                     || *super::buffer_commands::modifier_flags() & id(0) != 0)
-                    && !super::read_at::<*mut u8>(buffer(), self::offsets(), 3).is_null()
+                    && !reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+                        .read(reovim_state::typed_refs::buf::FNAME)
+                        .is_null()
                 {
                     return i32::from(
                         super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2,
@@ -117,14 +114,18 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
             ptr::null(),
             ptr::null(),
             false,
-            super::read_at(w, self::offsets(), 4),
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::BUFFER),
         );
         if !crate::command::ex_docmd_retired::win_valid(w)
             || super::ex_docmd_retired::curbuf_locked()
             || {
-                let b = super::read_at::<*mut c_void>(w, self::offsets(), 4);
-                super::read_at::<i32>(b, self::offsets(), 5) == 1
-                    && super::read_at::<i32>(b, self::offsets(), 6) > 0
+                let b = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::BUFFER),
+                );
+                b.read(reovim_state::typed_refs::buf::WINDOWS) == 1
+                    && b.read(reovim_state::typed_refs::buf::LOCKED) > 0
             }
         {
             set_vim_var_string(id(1), ptr::null(), -1);
@@ -134,8 +135,11 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
             apply_autocmds(id(3), ptr::null(), ptr::null(), false, buffer());
             if !crate::command::ex_docmd_retired::win_valid(w)
                 || super::ex_docmd_retired::curbuf_locked()
-                || (super::read_at::<i32>(buffer(), self::offsets(), 5) == 1
-                    && super::read_at::<i32>(buffer(), self::offsets(), 6) > 0)
+                || {
+                    let cur = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer());
+                    cur.read(reovim_state::typed_refs::buf::WINDOWS) == 1
+                        && cur.read(reovim_state::typed_refs::buf::LOCKED) > 0
+                }
             {
                 set_vim_var_string(id(1), ptr::null(), -1);
                 return true;
@@ -164,8 +168,15 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(e: *mut Exarg) -> i32
     }
 }
 pub extern "C" fn reovim_cmd_expression_locked() -> bool {
-    reovim_base::editor_globals::expr_map_lock() > 0
-        && super::read_at::<i32>(buffer(), self::offsets(), 7) & id(6) == 0
+    reovim_base::editor_globals::expr_map_lock() > 0 && {
+        // SAFETY: Main-thread `curbuf` is initialized.
+        unsafe {
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer())
+                .read(reovim_state::typed_refs::buf::FLAGS)
+                & id(6)
+                == 0
+        }
+    }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.

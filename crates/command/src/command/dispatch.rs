@@ -250,10 +250,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
         let mut stack = ConditionalStack::default();
         'execute: {
             let buffer = *super::ranges::buffer();
-            let terminal = *buffer
-                .cast::<u8>()
-                .add(native::offset(0))
-                .cast::<*mut c_void>();
+            let terminal = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::TERMINAL);
             if !super::ex_docmd_retired::reovim_dispatch_modifiable(buffer)
                 && (*e).argt & id(15) as u32 != 0
                 && !(!terminal.is_null() && ((*e).cmdidx == id(16) || (*e).cmdidx == id(17)))

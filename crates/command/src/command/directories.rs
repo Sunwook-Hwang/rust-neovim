@@ -64,15 +64,32 @@ fn is_previous_dir_arg(arg: &[u8]) -> bool {
 fn should_expand_home(arg: &[u8], home_nonempty: bool) -> bool {
     arg.is_empty() && home_nonempty
 }
-fn slot(tab: bool, index: usize) -> *mut *mut u8 {
+#[derive(Clone, Copy)]
+enum DirSlot {
+    WinPrev,
+    TabPrev,
+    WinLocal,
+    TabLocal,
+}
+
+fn dir_slot(kind: DirSlot) -> *mut *mut u8 {
+    use reovim_state::typed_refs::{TabpageRef, WindowRef, tab, win};
     // SAFETY: Main-thread `curtab`/`curwin` globals are initialized.
     unsafe {
-        let p = if tab {
-            *super::ranges::tab()
-        } else {
-            *super::ranges::window()
-        };
-        p.cast::<u8>().add(*native::offsets().add(index)).cast()
+        match kind {
+            DirSlot::WinPrev => {
+                WindowRef::from_raw_unchecked(*super::ranges::window()).field(win::PREVDIR)
+            }
+            DirSlot::TabPrev => {
+                TabpageRef::from_raw_unchecked(*super::ranges::tab()).field(tab::PREVDIR)
+            }
+            DirSlot::WinLocal => {
+                WindowRef::from_raw_unchecked(*super::ranges::window()).field(win::LOCALDIR)
+            }
+            DirSlot::TabLocal => {
+                TabpageRef::from_raw_unchecked(*super::ranges::tab()).field(tab::LOCALDIR)
+            }
+        }
     }
 }
 use native::id;
@@ -82,8 +99,8 @@ pub fn reovim_cmd_previous_directory(scope: i32) -> *mut u8 {
     // SAFETY: Main-thread directory slots are initialized.
     unsafe {
         match scope {
-            1 => *slot(true, 1),
-            0 => *slot(false, 0),
+            1 => *dir_slot(DirSlot::TabPrev),
+            0 => *dir_slot(DirSlot::WinPrev),
             _ => *native::previous(),
         }
     }
@@ -109,10 +126,13 @@ pub(crate) extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
                 let context = if !(*native::reason()).is_null() {
                     *native::reason()
                 } else {
-                    pwd_scope_label(!(*slot(false, 2)).is_null(), !(*slot(true, 3)).is_null())
-                        .as_ptr()
-                        .cast_mut()
-                        .cast()
+                    pwd_scope_label(
+                        !(*dir_slot(DirSlot::WinLocal)).is_null(),
+                        !(*dir_slot(DirSlot::TabLocal)).is_null(),
+                    )
+                    .as_ptr()
+                    .cast_mut()
+                    .cast()
                 };
                 smsg_fmt(
                     0,
@@ -132,11 +152,11 @@ pub(crate) extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
 pub fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
     // SAFETY: Directory scope slots, `cpoptions`, and OS dirname buffers are valid for the duration of post-chdir.
     unsafe {
-        reovim_xfree((*slot(false, 2)).cast());
-        *slot(false, 2) = ptr::null_mut();
+        reovim_xfree((*dir_slot(DirSlot::WinLocal)).cast());
+        *dir_slot(DirSlot::WinLocal) = ptr::null_mut();
         if scope >= 1 {
-            reovim_xfree((*slot(true, 3)).cast());
-            *slot(true, 3) = ptr::null_mut();
+            reovim_xfree((*dir_slot(DirSlot::TabLocal)).cast());
+            *dir_slot(DirSlot::TabLocal) = ptr::null_mut();
         }
         if scope < 2 {
             let previous = reovim_cmd_previous_directory(scope);
@@ -156,11 +176,11 @@ pub fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
             }
             Some(DirScope::Tabpage) => {
                 let value = reovim_xstrdup(cwd.as_ptr());
-                *slot(true, 3) = value;
+                *dir_slot(DirSlot::TabLocal) = value;
             }
             Some(DirScope::Window) => {
                 let value = reovim_xstrdup(cwd.as_ptr());
-                *slot(false, 2) = value;
+                *dir_slot(DirSlot::WinLocal) = value;
             }
             None => {
                 std::process::abort();
@@ -221,8 +241,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
             }
         }
         let target = match scope {
-            1 => slot(true, 1),
-            0 => slot(false, 0),
+            1 => dir_slot(DirSlot::TabPrev),
+            0 => dir_slot(DirSlot::WinPrev),
             _ => native::previous(),
         };
         reovim_xfree((*target).cast());

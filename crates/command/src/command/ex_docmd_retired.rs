@@ -1358,14 +1358,11 @@ static reovim_ex_setting_files: SyncStrings<6> = SyncStrings([
     c"ftoff.vim".as_ptr().cast::<u8>().cast_mut(),
 ]);
 static reovim_ex_setting_ids: [i32; 2] = [57, 35];
-pub(super) static reovim_ex_display_offsets: [usize; 3] = [136, 148, 1108];
 pub(super) static reovim_ex_display_ids: [i32; 6] = [432, 434, 50, 40, 20, 105];
 static reovim_ex_feature_ids: [i32; 3] = [17, 166, 165];
 pub(super) static reovim_ex_file_offsets: [usize; 6] = [40, 160, 176, 0, 168, 184];
 pub(super) static reovim_ex_file_ids: [i32; 8] = [381, 375, 148, 23, 24, 133, 1, 10];
-static reovim_directory_offsets: [usize; 4] = [800, 232, 792, 224];
 static reovim_directory_ids: [i32; 5] = [448, 449, 225, 226, 0];
-pub(super) static reovim_lifecycle_offsets: [usize; 8] = [776, 0, 784, 176, 8, 136, 144, 140];
 pub(super) static reovim_lifecycle_ids: [i32; 7] = [128, 105, 91, 47, -14845, -15101, 128];
 static reovim_filename_offsets: [usize; 11] =
     [0, 112, 16, 10808, 10816, 176, 10352, 10360, 80, 12, 0];
@@ -1384,7 +1381,6 @@ static reovim_dispatch_ids: [i32; 26] = [
     1, 2, 8, 4, 16, 318, 1281, 6, 8, 32768, 25, 42, 41, 65536, 488, 1048576, 344, 197, 524288,
     16777216, 75, 133, 154, CMD_SIZE, 64, 0,
 ];
-static reovim_dispatch_offsets: [usize; 1] = [12480];
 static reovim_parser_ids: [i32; 40] = [
     128, 64, 64, 16, 128, 512, 256, 4096, 1024, 4, 32, 2048, 16, 8192, 1, 2, 4, 8, 2, 8, 1,
     CMD_SIZE, 1, 548, 360, 256, 2, 32, 8, 1, 0, 2147483647, 1024, 32, 12, 1, 0, -1, 1, 6,
@@ -1576,9 +1572,6 @@ pub(crate) mod directory_native {
     #[allow(dead_code)]
     pub(crate) use super::os_dirname as dirname;
     use super::*;
-    pub(crate) fn offsets() -> *const usize {
-        reovim_directory_offsets.as_ptr()
-    }
     pub(crate) fn ids() -> *const i32 {
         reovim_directory_ids.as_ptr()
     }
@@ -2036,10 +2029,6 @@ pub mod dispatch_native {
     #[inline]
     pub(crate) fn id(i: usize) -> i32 {
         reovim_dispatch_ids[i]
-    }
-    #[inline]
-    pub(crate) fn offset(i: usize) -> usize {
-        reovim_dispatch_offsets[i]
     }
     #[inline]
     pub(crate) fn sandbox() -> *mut i32 {

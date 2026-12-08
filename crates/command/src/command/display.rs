@@ -4,10 +4,6 @@ use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 
 #[inline(always)]
-pub(crate) fn offsets() -> *const usize {
-    super::ex_docmd_retired::reovim_ex_display_offsets.as_ptr()
-}
-#[inline(always)]
 pub(crate) fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_ex_display_ids.as_ptr()
 }
@@ -75,7 +71,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
         if (*e).forceit != 0 {
-            let p = super::slot_at::<Position>(window(), self::offsets(), 0);
+            let p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                .field(reovim_state::typed_refs::win::CURSOR)
+                .cast::<Position>();
             if (*p).line == 0 {
                 (*p).line = 1;
             }
@@ -95,7 +93,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
             if (*e).cmdidx == id(0) {
                 reovim_base::editor_globals::set_restart_edit(i32::from(b'i'));
             }
-            *super::slot_at::<i32>(window(), self::offsets(), 1) = 0;
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                .write(reovim_state::typed_refs::win::CURSWANT, 0);
         }
         if *self::visual() {
             crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
@@ -198,7 +197,10 @@ pub unsafe extern "C" fn reovim_update_topline_cursor() {
     unsafe {
         self::check_cursor(window());
         super::ex_docmd_retired::update_topline(window());
-        if *super::slot_at::<i32>(window(), self::offsets(), 2) == 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+            .read(reovim_state::typed_refs::win::WRAP)
+            == 0
+        {
             super::ex_docmd_retired::validate_cursor(window());
         }
         super::ex_docmd_retired::update_curswant();
