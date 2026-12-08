@@ -10,7 +10,7 @@ struct Work {
     saved_char: u8,
     next: *mut u8,
     leader: *mut u8,
-    allocated: *mut u8,
+    allocated: Vec<u8>,
     lead_len: i32,
     new_column: i32,
     new_indent: i32,
@@ -462,8 +462,8 @@ unsafe fn comment(
                 + second.max(0)
                 + 1;
             assert!(bytes >= 0);
-            w.leader = allocation::reovim_xmalloc(bytes as usize).cast();
-            w.allocated = w.leader;
+            w.allocated = vec![0u8; bytes as usize];
+            w.leader = w.allocated.as_mut_ptr();
             ptr::copy_nonoverlapping(w.saved, w.leader, w.lead_len as usize);
             *w.leader.add(w.lead_len as usize) = 0;
             for b in core::slice::from_raw_parts_mut(w.leader, start.max(0) as usize) {
@@ -671,7 +671,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             saved_char: 0,
             next: ptr::null_mut(),
             leader: ptr::null_mut(),
-            allocated: ptr::null_mut(),
+            allocated: Vec::new(),
             lead_len: 0,
             new_column: 0,
             new_indent: 0,
@@ -764,7 +764,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
         );
         let old = *cursor();
         let old_flags = *glob::CMDMOD.ptr();
-        let mut prompt_moved = ptr::null_mut();
+        let mut prompt_moved: Vec<u8> = Vec::new();
         let result = 'edit: {
             if dir != retired::FORWARD {
                 let b = current();
@@ -785,11 +785,13 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                         ptr::copy(text.add(len), text, string_len(text.add(len)) + 1);
                         *glob::CMDMOD.ptr() |= 2048;
                         memline::reovim_ml_replace_current((*cursor()).line, text, true);
-                        let extra = string_len(w.extra);
-                        prompt_moved = allocation::reovim_xmalloc(len + extra + 1).cast::<u8>();
-                        ptr::copy_nonoverlapping(prompt, prompt_moved, len);
-                        ptr::copy_nonoverlapping(w.extra, prompt_moved.add(len), extra + 1);
-                        w.extra = prompt_moved;
+                        let extra_bytes = CStr::from_ptr(w.extra.cast()).to_bytes();
+                        prompt_moved.clear();
+                        prompt_moved.reserve(prefix.len() + extra_bytes.len() + 1);
+                        prompt_moved.extend_from_slice(prefix);
+                        prompt_moved.extend_from_slice(extra_bytes);
+                        prompt_moved.push(0);
+                        w.extra = prompt_moved.as_mut_ptr();
                     }
                 }
                 (*cursor()).line -= 1;
@@ -976,12 +978,16 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 *glob::STATE.ptr() = virtual_state;
             }
             if *glob::STATE.ptr() & MODE_VREPLACE_FLAG != 0 {
-                let text = save_line((*cursor()).line);
-                memline::reovim_ml_replace_current((*cursor()).line, w.next, false);
+                let cur_line = (*cursor()).line;
+                let raw_text = memline::reovim_ml_get(cur_line);
+                let raw_len = memline::reovim_ml_get_length(current(), cur_line) as usize;
+                let mut text = Vec::with_capacity(raw_len + 1);
+                text.extend_from_slice(core::slice::from_raw_parts(raw_text, raw_len));
+                text.push(0);
+                memline::reovim_ml_replace_current(cur_line, w.next, false);
                 (*cursor()).col = 0;
                 (*cursor()).extra = 0;
-                reovim_change_insert_string_bytes(text);
-                allocation::reovim_xfree(text.cast());
+                reovim_change_insert_string_bytes(text.as_mut_ptr());
                 w.next = ptr::null_mut();
             }
             true
@@ -989,8 +995,6 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
         BufferRef::from_raw_unchecked(current()).write(buf::PRESERVEINDENT, saved_pi);
         allocation::reovim_xfree(w.saved.cast());
         allocation::reovim_xfree(w.next.cast());
-        allocation::reovim_xfree(w.allocated.cast());
-        allocation::reovim_xfree(prompt_moved.cast());
         *glob::CMDMOD.ptr() = old_flags;
         result
     }

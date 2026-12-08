@@ -1346,12 +1346,11 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool) {
             c"g:colors_name".as_ptr().cast(),
         );
         if !name.is_null() {
-            let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-            let copy = crate::allocation::reovim_xmalloc(length + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(name, copy, length + 1);
-            let result = load_colors(copy);
-            crate::allocation::reovim_xfree(copy.cast());
-            if result != 0 {
+            let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+            let mut copy = Vec::with_capacity(name_bytes.len() + 1);
+            copy.extend_from_slice(name_bytes);
+            copy.push(0);
+            if load_colors(copy.as_mut_ptr()) != 0 {
                 return;
             }
         }
