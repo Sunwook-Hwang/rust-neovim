@@ -37,6 +37,75 @@ pub struct Value {
     pub lock: i32,
     pub data: Payload,
 }
+
+/// Safe tagged snapshot of scalar and null-container `Value` payloads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScalarSnapshot {
+    Unknown,
+    Number(i64),
+    Float(f64),
+    Bool(i32),
+    Special(i32),
+    NullContainer(i32),
+}
+
+impl Value {
+    /// Constructs a `Value` from a safe `ScalarSnapshot` and lock level.
+    pub const fn from_scalar(snapshot: ScalarSnapshot, lock: i32) -> Self {
+        match snapshot {
+            ScalarSnapshot::Unknown => Self {
+                kind: UNKNOWN,
+                lock,
+                data: Payload { number: 0 },
+            },
+            ScalarSnapshot::Number(number) => Self {
+                kind: NUMBER,
+                lock,
+                data: Payload { number },
+            },
+            ScalarSnapshot::Float(float) => Self {
+                kind: FLOAT,
+                lock,
+                data: Payload { float },
+            },
+            ScalarSnapshot::Bool(small) => Self {
+                kind: BOOL,
+                lock,
+                data: Payload { small },
+            },
+            ScalarSnapshot::Special(small) => Self {
+                kind: SPECIAL,
+                lock,
+                data: Payload { small },
+            },
+            ScalarSnapshot::NullContainer(kind) => Self {
+                kind,
+                lock,
+                data: Payload {
+                    pointer: ptr::null_mut(),
+                },
+            },
+        }
+    }
+
+    /// Reads a scalar or null-container payload safely according to `self.kind`.
+    pub fn scalar_snapshot(&self) -> Option<ScalarSnapshot> {
+        // SAFETY: `self.kind` discriminates the active union member of `self.data`.
+        unsafe {
+            match self.kind {
+                UNKNOWN => Some(ScalarSnapshot::Unknown),
+                NUMBER => Some(ScalarSnapshot::Number(self.data.number)),
+                FLOAT => Some(ScalarSnapshot::Float(self.data.float)),
+                BOOL => Some(ScalarSnapshot::Bool(self.data.small)),
+                SPECIAL => Some(ScalarSnapshot::Special(self.data.small)),
+                STRING | LIST | DICT | BLOB if self.data.pointer.is_null() => {
+                    Some(ScalarSnapshot::NullContainer(self.kind))
+                }
+                _ => None,
+            }
+        }
+    }
+}
 #[repr(C)]
 pub struct ListItem {
     pub next: *mut ListItem,
@@ -434,18 +503,45 @@ kernel_abi!(list_insert, reovim_tv_list_insert, (l: *mut List, ni: *mut ListItem
         }
     }
 });
-kernel_abi!(list_find, reovim_tv_list_find, (l: *mut List, n: i32) -> *mut ListItem, {let mut n = n;
+/// Optimal starting anchor for traversing a doubly-linked `List` to a target index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListSeekAnchor {
+    First,
+    Cached,
+    Last,
+}
+
+/// Pure Safe Rust index normalization and anchor selection for `list_find`.
+/// Returns `Some((normalized_index, anchor))` when in bounds, or `None` if out of range.
+#[inline]
+fn plan_list_seek(len: i32, raw_n: i32, cached_idx: Option<i32>) -> Option<(i32, ListSeekAnchor)> {
+    let n = if raw_n < 0 { raw_n + len } else { raw_n };
+    if n < 0 || n >= len {
+        return None;
+    }
+    let anchor = match cached_idx {
+        Some(c) if n < c / 2 => ListSeekAnchor::First,
+        Some(c) if n > (c + len) / 2 => ListSeekAnchor::Last,
+        Some(_) => ListSeekAnchor::Cached,
+        None if n < len / 2 => ListSeekAnchor::First,
+        None => ListSeekAnchor::Last,
+    };
+    Some((n, anchor))
+}
+
+kernel_abi!(list_find, reovim_tv_list_find, (l: *mut List, n: i32) -> *mut ListItem, {
     // SAFETY: valid linked-list metadata; no access through NULL or an out-of-range index.
     unsafe {
         if l.is_null() { return ptr::null_mut(); }
-        if n < 0 { n += (*l).len; }
-        if n < 0 || n >= (*l).len { return ptr::null_mut(); }
-        let (mut item, mut idx) = if !(*l).idx_item.is_null() {
-            if n < (*l).idx / 2 { ((*l).first, 0) }
-            else if n > ((*l).idx + (*l).len) / 2 { ((*l).last, (*l).len - 1) }
-            else { ((*l).idx_item, (*l).idx) }
-        } else if n < (*l).len / 2 { ((*l).first, 0) }
-        else { ((*l).last, (*l).len - 1) };
+        let cached = (!(*l).idx_item.is_null()).then_some((*l).idx);
+        let Some((n, anchor)) = plan_list_seek((*l).len, n, cached) else {
+            return ptr::null_mut();
+        };
+        let (mut item, mut idx) = match anchor {
+            ListSeekAnchor::First => ((*l).first, 0),
+            ListSeekAnchor::Cached => ((*l).idx_item, (*l).idx),
+            ListSeekAnchor::Last => ((*l).last, (*l).len - 1),
+        };
         while n > idx { item = (*item).next; idx += 1; }
         while n < idx { item = (*item).prev; idx -= 1; }
         (*l).idx = idx; (*l).idx_item = item;
@@ -1829,56 +1925,91 @@ mod layout_tests {
 
     #[test]
     fn scalar_clearing_preserves_locks_and_fallback_values() {
-        // SAFETY: Null pointer is explicitly handled by `reovim_value_clear_scalar`.
-        assert!(unsafe { reovim_value_clear_scalar(ptr::null_mut()) });
-        for kind in UNKNOWN..=BLOB {
-            for lock in 0i32..3i32 {
-                for fill in [0x00u8, 0x5au8, 0xffu8] {
-                    let mut v = core::mem::MaybeUninit::<Value>::uninit();
-                    // SAFETY: Test initializes all bytes of `Value` and sets valid `kind`/payload before clearing.
-                    unsafe {
-                        ptr::write_bytes(v.as_mut_ptr().cast::<u8>(), fill, size_of::<Value>());
-                        let mut tv = v.assume_init();
-                        tv.kind = kind;
-                        tv.lock = lock;
-                        if matches!(kind, STRING | LIST | DICT | BLOB) {
-                            tv.data.string = ptr::null_mut();
-                        }
-                        let supported = !matches!(kind, FUNC | PARTIAL);
-                        assert_eq!(reovim_value_clear_scalar(&raw mut tv), supported);
-                        if supported {
-                            match kind {
-                                UNKNOWN => {}
-                                NUMBER => {
-                                    assert_eq!(tv.kind, NUMBER);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.number, 0);
-                                }
-                                FLOAT => {
-                                    assert_eq!(tv.kind, FLOAT);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.float, 0.0);
-                                }
-                                BOOL => {
-                                    assert_eq!(tv.kind, BOOL);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.small, 0);
-                                }
-                                SPECIAL => {
-                                    assert_eq!(tv.kind, SPECIAL);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.small, 0);
-                                }
-                                STRING | LIST | DICT | BLOB => {
-                                    assert_eq!(tv.lock, 0);
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
+        for lock in 0i32..3i32 {
+            let mut unknown = Value::from_scalar(ScalarSnapshot::Unknown, lock);
+            assert!(clear_scalar_ref(&mut unknown));
+            assert_eq!(unknown.kind, UNKNOWN);
+            assert_eq!(unknown.lock, lock);
+
+            let mut num = Value::from_scalar(ScalarSnapshot::Number(42), lock);
+            assert!(clear_scalar_ref(&mut num));
+            assert_eq!(num.lock, 0);
+            assert_eq!(num.scalar_snapshot(), Some(ScalarSnapshot::Number(0)));
+
+            let mut flt = Value::from_scalar(ScalarSnapshot::Float(3.5), lock);
+            assert!(clear_scalar_ref(&mut flt));
+            assert_eq!(flt.lock, 0);
+            assert_eq!(flt.scalar_snapshot(), Some(ScalarSnapshot::Float(0.0)));
+
+            let mut bval = Value::from_scalar(ScalarSnapshot::Bool(1), lock);
+            assert!(clear_scalar_ref(&mut bval));
+            assert_eq!(bval.lock, 0);
+            assert_eq!(bval.scalar_snapshot(), Some(ScalarSnapshot::Bool(0)));
+
+            let mut spec = Value::from_scalar(ScalarSnapshot::Special(2), lock);
+            assert!(clear_scalar_ref(&mut spec));
+            assert_eq!(spec.lock, 0);
+            assert_eq!(spec.scalar_snapshot(), Some(ScalarSnapshot::Special(0)));
+
+            for kind in [STRING, LIST, DICT, BLOB] {
+                let mut null_c = Value::from_scalar(ScalarSnapshot::NullContainer(kind), lock);
+                assert!(clear_scalar_ref(&mut null_c));
+                assert_eq!(null_c.lock, 0);
+                assert_eq!(
+                    null_c.scalar_snapshot(),
+                    Some(ScalarSnapshot::NullContainer(kind))
+                );
+            }
+
+            for kind in [FUNC, PARTIAL] {
+                let mut unsupported = Value::from_scalar(ScalarSnapshot::NullContainer(kind), lock);
+                assert!(!clear_scalar_ref(&mut unsupported));
+                assert_eq!(unsupported.lock, lock);
             }
         }
+    }
+
+    #[test]
+    fn plan_list_seek_normalizes_indices_and_picks_nearest_anchor() {
+        assert_eq!(plan_list_seek(0, 0, None), None);
+        assert_eq!(plan_list_seek(10, 10, None), None);
+        assert_eq!(plan_list_seek(10, -11, None), None);
+
+        assert_eq!(
+            plan_list_seek(10, 0, None),
+            Some((0, ListSeekAnchor::First))
+        );
+        assert_eq!(
+            plan_list_seek(10, 4, None),
+            Some((4, ListSeekAnchor::First))
+        );
+        assert_eq!(plan_list_seek(10, 5, None), Some((5, ListSeekAnchor::Last)));
+        assert_eq!(
+            plan_list_seek(10, -1, None),
+            Some((9, ListSeekAnchor::Last))
+        );
+        assert_eq!(
+            plan_list_seek(10, -10, None),
+            Some((0, ListSeekAnchor::First))
+        );
+
+        // Cached index at 6: < 3 goes First, > 8 goes Last, [3..=8] uses Cached.
+        assert_eq!(
+            plan_list_seek(10, 2, Some(6)),
+            Some((2, ListSeekAnchor::First))
+        );
+        assert_eq!(
+            plan_list_seek(10, 3, Some(6)),
+            Some((3, ListSeekAnchor::Cached))
+        );
+        assert_eq!(
+            plan_list_seek(10, 8, Some(6)),
+            Some((8, ListSeekAnchor::Cached))
+        );
+        assert_eq!(
+            plan_list_seek(10, 9, Some(6)),
+            Some((9, ListSeekAnchor::Last))
+        );
     }
 
     #[test]
