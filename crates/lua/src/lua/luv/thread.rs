@@ -1,7 +1,6 @@
 //! Rust `luv` OS threads and semaphores (`thread.c`, `synch.c`).
 
 use core::ffi::c_void;
-use core::mem::size_of;
 use core::ptr;
 use std::sync::{Condvar, Mutex};
 
@@ -111,6 +110,7 @@ struct ThreadStart {
     notify: *mut c_void,
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct ThreadHandle {
     tid: usize,
@@ -179,9 +179,10 @@ fn check_thread(s: LuvStack, index: i32) -> *mut ThreadHandle {
 }
 
 fn check_thread_tid(s: LuvStack, index: i32) -> usize {
-    let th = check_thread(s, index);
-    // SAFETY: `check_thread` guarantees `th` points to an initialized `ThreadHandle` userdata.
-    unsafe { (*th).tid }
+    let _ = check_thread(s, index);
+    s.inner()
+        .read_copy_userdata::<ThreadHandle>(index)
+        .map_or(0, |th| th.tid)
 }
 
 /// Returns the thread handle at `index`, or raises `ESRCH` once its native ID was released.
@@ -197,12 +198,7 @@ fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> 
 }
 
 fn new_thread_userdata(s: LuvStack, id: usize) -> *mut ThreadHandle {
-    let thread = s
-        .inner()
-        .new_userdata(size_of::<ThreadHandle>())
-        .cast::<ThreadHandle>();
-    // SAFETY: `new_userdata` allocated `size_of::<ThreadHandle>()` writable bytes.
-    unsafe { thread.write(ThreadHandle { tid: id }) };
+    let thread = s.inner().push_copy_userdata(ThreadHandle { tid: id });
     s.get_registry_field(THREAD_MT);
     s.set_metatable(-2);
     thread

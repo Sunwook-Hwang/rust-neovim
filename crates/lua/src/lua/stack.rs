@@ -487,6 +487,48 @@ impl LuaStack {
         unsafe { lua_touserdata(self.0, idx) }
     }
 
+    /// Borrows the raw byte slice of a full Lua userdata at `idx`, or `None` if null or empty.
+    #[inline]
+    pub(crate) fn userdata_bytes(&self, idx: i32) -> Option<&[u8]> {
+        let ptr = self.to_userdata(idx);
+        let len = self.obj_len(idx);
+        if ptr.is_null() || len == 0 {
+            return None;
+        }
+        // SAFETY: `to_userdata(idx)` is a live full userdata of `len` bytes rooted on the Lua stack.
+        Some(unsafe { core::slice::from_raw_parts(ptr.cast::<u8>(), len) })
+    }
+
+    /// Allocates a full Lua userdata of `bytes.len()` bytes and copies `bytes` into it.
+    #[inline]
+    pub(crate) fn push_userdata_bytes(self, bytes: &[u8]) {
+        let ud = self.new_userdata(bytes.len());
+        if !bytes.is_empty() {
+            // SAFETY: `ud` was just allocated by `lua_newuserdata` with `bytes.len()` writable bytes.
+            unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), ud.cast::<u8>(), bytes.len()) };
+        }
+    }
+
+    /// Allocates a full Lua userdata storing a `Copy` value `val` and returns its slot pointer.
+    #[inline]
+    pub(crate) fn push_copy_userdata<T: Copy>(self, val: T) -> *mut T {
+        let slot = self.new_userdata(core::mem::size_of::<T>()).cast::<T>();
+        // SAFETY: `slot` was just allocated by `lua_newuserdata` with `size_of::<T>()` writable bytes.
+        unsafe { slot.write_unaligned(val) };
+        slot
+    }
+
+    /// Reads a `Copy` value from a full Lua userdata at `idx` when non-null and exact `size_of::<T>()`.
+    #[inline]
+    pub(crate) fn read_copy_userdata<T: Copy>(self, idx: i32) -> Option<T> {
+        let slot = self.to_userdata(idx).cast::<T>();
+        if slot.is_null() || self.obj_len(idx) != core::mem::size_of::<T>() {
+            return None;
+        }
+        // SAFETY: `slot` is a non-null full userdata of exact size `size_of::<T>()` rooted on the stack.
+        Some(unsafe { slot.read_unaligned() })
+    }
+
     /// Allocates a Lua userdata holding a `Box<T>` pointer and attaches registry metatable `meta`.
     /// The metatable is attached before storing the pointer so a Lua error cannot leak `val`.
     pub(crate) fn push_boxed<T>(self, val: T, meta: &core::ffi::CStr) {
@@ -805,5 +847,28 @@ mod tests {
             assert_eq!(s.pop(), expected);
         }
         assert_eq!(s.len(), 0);
+    }
+
+    #[test]
+    fn userdata_bytes_and_copy_userdata_roundtrip_and_size_check() {
+        let vm = OwnedLuaState::new();
+        let lua = vm.stack();
+
+        lua.push_userdata_bytes(b"hello-ud");
+        assert_eq!(lua.userdata_bytes(-1), Some(&b"hello-ud"[..]));
+        // Size mismatch must return None rather than reading out-of-bounds.
+        assert_eq!(lua.read_copy_userdata::<u32>(-1), None);
+        assert_eq!(lua.read_copy_userdata::<[u8; 8]>(-1), Some(*b"hello-ud"));
+
+        lua.push_userdata_bytes(b"");
+        assert_eq!(lua.userdata_bytes(-1), None);
+
+        let _ = lua.push_copy_userdata(0x1234_5678u64);
+        assert_eq!(lua.read_copy_userdata::<u64>(-1), Some(0x1234_5678u64));
+        assert_eq!(lua.read_copy_userdata::<u32>(-1), None);
+
+        lua.push_nil();
+        assert_eq!(lua.userdata_bytes(-1), None);
+        assert_eq!(lua.read_copy_userdata::<u64>(-1), None);
     }
 }

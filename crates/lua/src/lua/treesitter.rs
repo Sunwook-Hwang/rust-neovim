@@ -123,13 +123,10 @@ pub(super) fn check_udata(lua: LuaStack, index: i32, meta: TsMeta) -> *mut c_voi
 
 /// Reads a `treesitter_node` userdata at `index` if present and non-null.
 fn node_check_opt(lua: LuaStack, index: i32) -> Option<Node> {
-    let node = check_udata(lua, index, TsMeta::Node).cast::<Node>();
-    if node.is_null() {
-        None
-    } else {
-        // SAFETY: `check_udata` guarantees `node` points to an initialized `Node` userdata.
-        Some(unsafe { *node })
+    if check_udata(lua, index, TsMeta::Node).is_null() {
+        return None;
     }
+    lua.read_copy_userdata::<Node>(index)
 }
 
 /// Validates and reads a `treesitter_node` userdata at `index` (raising Lua arg error on mismatch).
@@ -482,11 +479,7 @@ binding!(reovim_ts_node_named_descendant_for_range, (s), {
 
 /// Allocates a Lua userdata storing a single Tree-sitter handle pointer and attaches `meta`.
 pub(super) fn push_ts_ptr(lua: LuaStack, pointer: *const c_void, meta: TsMeta) {
-    let output = lua
-        .new_userdata(size_of::<*const c_void>())
-        .cast::<*const c_void>();
-    // SAFETY: `output` was just allocated by `lua.new_userdata` with `size_of::<*const c_void>()`.
-    unsafe { *output = pointer };
+    let _ = lua.push_copy_userdata(pointer);
     push_meta(lua, meta);
     lua.set_metatable(-2);
 }
@@ -500,9 +493,9 @@ pub(super) fn reovim_ts_push_tree(lua: LuaStack, tree: *const c_void) {
     push_ts_ptr(lua, tree, TsMeta::Tree);
 }
 fn check_udata_ptr(lua: LuaStack, index: i32, meta: TsMeta) -> *mut c_void {
-    let slot = check_udata(lua, index, meta).cast::<*mut c_void>();
-    // SAFETY: `check_udata` validates `meta` userdata storing a single `*mut c_void` handle.
-    unsafe { *slot }
+    let _ = check_udata(lua, index, meta);
+    lua.read_copy_userdata::<*mut c_void>(index)
+        .unwrap_or(ptr::null_mut())
 }
 fn tree(lua: LuaStack) -> *const c_void {
     check_udata_ptr(lua, 1, TsMeta::Tree).cast_const()

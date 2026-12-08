@@ -189,12 +189,10 @@ fn check(s: LuvStack, index: i32) -> RawReq {
         let is_scandir = s.inner().raw_equal(-1, -2);
         s.pop(2);
         if is_scandir {
-            if s.obj_len(index) == mem::size_of::<RawReq>() {
-                // SAFETY: Metatable and size match our `uv_fs_scandir` `RawReq` userdata layout.
-                let req = unsafe { s.inner().to_userdata(index).cast::<RawReq>().read() };
-                if !req.is_null() {
-                    return req;
-                }
+            if let Some(req) = s.inner().read_copy_userdata::<RawReq>(index)
+                && !req.is_null()
+            {
+                return req;
             }
             s.arg_error(index, c"Expected uv_req_t");
         }

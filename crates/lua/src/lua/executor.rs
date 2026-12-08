@@ -10,10 +10,10 @@ use crate::api::incoming::{
 use crate::ffi::luajit::{
     lua_call, lua_close, lua_concat, lua_error, lua_getfield, lua_getinfo, lua_getstack,
     lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata, lua_pcall,
-    lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_replace, lua_setfield,
-    lua_setmetatable, lua_tocfunction, lua_tointeger, luaL_checkinteger, luaL_checklstring,
-    luaL_checknumber, luaL_checktype, luaL_error, luaL_getmetafield, luaL_loadbuffer,
-    luaL_newstate, luaL_openlibs, luaL_where,
+    lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_setfield, lua_setmetatable,
+    lua_tocfunction, lua_tointeger, luaL_checkinteger, luaL_checklstring, luaL_checknumber,
+    luaL_checktype, luaL_error, luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs,
+    luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, SafeLuaFn};
@@ -59,43 +59,45 @@ macro_rules! runtime {
         }
     };
 }
-unsafe fn get_error(state: *mut State, length: *mut usize) -> *const u8 {
-    unsafe {
-        if luaL_getmetafield(state, -1, c"__tostring".as_ptr().cast()) != 0 {
-            if lua_type(state, -1) == 6 {
-                // C calls `luaL_callmeta` unprotected here; an error inside `__tostring`
-                // reaches LuaJIT's panic handler, which prints this line and exits 1.
-                // Run it protected so the error never unwinds through Rust frames, then
-                // end the process the same way.
-                lua_pushvalue(state, -2);
-                if lua_pcall(state, 1, 1, 0) != 0 {
-                    {
-                        let __t = lua_tolstring(state, -1, ptr::null_mut());
-                        let __t = if __t.is_null() {
-                            retired::s(c"error object is not a string")
-                        } else {
-                            __t
-                        };
-                        retired::fprintf(
-                            retired::stderr,
-                            retired::s(c"PANIC: unprotected error in call to Lua API (%s)\n"),
-                            __t,
-                        );
-                        crate::ffi::libc_ext::exit(1)
-                    }
-                }
-                lua_replace(state, -2);
-            } else {
-                LuaStack::from_raw(state).pop(1);
+/// Resolves the error object at the top of `lua` via `__tostring` (if callable) and returns
+/// its string bytes, or `None` when the resulting error object is not string-convertible.
+fn get_error_bytes(lua: &LuaStack) -> Option<&[u8]> {
+    if lua.get_metafield(-1, c"__tostring") {
+        if lua.type_at(-1) == 6 {
+            // C calls `luaL_callmeta` unprotected here; an error inside `__tostring`
+            // reaches LuaJIT's panic handler, which prints this line and exits 1.
+            // Run it protected so the error never unwinds through Rust frames, then
+            // end the process the same way.
+            lua.push_value(-2);
+            if lua.pcall(1, 1, 0) != 0 {
+                let msg = if lua.is_string(-1) {
+                    String::from_utf8_lossy(lua.bytes_at(-1)).into_owned()
+                } else {
+                    String::from("error object is not a string")
+                };
+                eprintln!("PANIC: unprotected error in call to Lua API ({msg})");
+                std::process::exit(1);
             }
+            lua.replace(-2);
+        } else {
+            lua.pop(1);
         }
-        lua_tolstring(state, -1, length)
+    }
+    if lua.is_string(-1) {
+        Some(lua.bytes_at(-1))
+    } else {
+        None
     }
 }
+
 unsafe fn report(state: *mut State, message: *const u8) {
+    // SAFETY: `state` is a live `lua_State*` and `message` is a valid format string with `%.*s`.
     unsafe {
-        let mut length = 0;
-        let text = get_error(state, &mut length);
+        let lua = LuaStack::from_raw(state);
+        let (text, length) = match get_error_bytes(&lua) {
+            Some(bytes) => (bytes.as_ptr(), bytes.len()),
+            None => (ptr::null(), 0),
+        };
         if *crate::lua::converter::executor::retired::in_script
             .get()
             .cast::<bool>()
@@ -112,7 +114,7 @@ unsafe fn report(state: *mut State, message: *const u8) {
                 ],
             );
         }
-        LuaStack::from_raw(state).pop(1);
+        lua.pop(1);
     }
 }
 use crate::script::lua_abi::ON_KEY_LUA_ROUNDTRIPS;
@@ -184,42 +186,40 @@ fn unreference(lua: LuaStack, refs: &mut RefState, reference: i32) {
         lua.unref_registry(REGISTRY, reference);
     }
 }
-unsafe fn duplicate_error(text: *const u8) -> *mut u8 {
-    unsafe {
-        if text.is_null() {
-            return ptr::null_mut();
-        }
-        let length = crate::garray::string_len(text);
-        let copy = allocation::reovim_xmalloc(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, copy, length + 1);
-        copy
-    }
+/// Duplicates an optional Lua error byte slice into an owned NUL-terminated `CString` pointer
+/// for deferred delivery to `reovim_lua_luv_error_event`.
+fn dup_error_cstring(bytes: Option<&[u8]>) -> *mut c_void {
+    let Some(bytes) = bytes else {
+        return ptr::null_mut();
+    };
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    std::ffi::CString::new(&bytes[..end])
+        .expect("prefix before first NUL cannot contain NUL")
+        .into_raw()
+        .cast()
 }
+
 unsafe fn fast_call(state: *mut State, nargs: i32, mut nresults: i32, flags: i32) -> i32 {
+    // SAFETY: `state` is a live `lua_State*` on the main editor thread.
     unsafe {
+        let lua = LuaStack::from_raw(state);
         crate::lua::converter::executor::retired::in_fast_callback
             .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let before = lua_gettop(state);
-        let status = pcall_lua(LuaStack::from_raw(state), nargs, nresults);
+        let before = lua.get_top();
+        let status = pcall_lua(lua, nargs, nresults);
         let result = if status != 0 {
             if status == crate::lua::converter::executor::retired::LUA_ERRMEM
                 && flags & crate::lua::converter::executor::retired::LUVF_CALLBACK_NOEXIT == 0
             {
                 retired::preserve_exit(retired::s(retired::E_OUTOFMEM).cast());
             }
-            let mut length = 0;
-            let text = get_error(state, &mut length);
-            retired::queue(
-                false,
-                retired::nlua_luv_error_event,
-                duplicate_error(text).cast(),
-                ptr::null_mut(),
-            );
-            LuaStack::from_raw(state).pop(1);
+            let text = dup_error_cstring(get_error_bytes(&lua));
+            retired::queue(false, retired::nlua_luv_error_event, text, ptr::null_mut());
+            lua.pop(1);
             -status
         } else {
             if nresults == -1 {
-                nresults = lua_gettop(state) - before + nargs + 1;
+                nresults = lua.get_top() - before + nargs + 1;
             }
             nresults
         };
@@ -235,9 +235,11 @@ unsafe fn thread_call(
     flags: i32,
     callback: bool,
 ) -> i32 {
+    // SAFETY: `state` is a live worker-thread `lua_State*`.
     unsafe {
-        let before = lua_gettop(state);
-        let status = lua_pcall(state, nargs, nresults, 0);
+        let lua = LuaStack::from_raw(state);
+        let before = lua.get_top();
+        let status = lua.pcall(nargs, nresults, 0);
         if status != 0 {
             if status == crate::lua::converter::executor::retired::LUA_ERRMEM
                 && flags & crate::lua::converter::executor::retired::LUVF_CALLBACK_NOEXIT == 0
@@ -252,18 +254,22 @@ unsafe fn thread_call(
                     retired::pthread_exit(ptr::null_mut());
                 }
             }
-            let text = lua_tolstring(state, -1, ptr::null_mut());
+            let err_bytes = if lua.is_string(-1) {
+                Some(lua.bytes_at(-1))
+            } else {
+                None
+            };
             retired::queue(
                 true,
                 retired::nlua_luv_error_event,
-                (duplicate_error(text)).cast(),
+                dup_error_cstring(err_bytes),
                 (if callback { 2 } else { 1 }) as isize as *mut c_void,
             );
-            LuaStack::from_raw(state).pop(1);
+            lua.pop(1);
             -status
         } else {
             if nresults == -1 {
-                nresults = lua_gettop(state) - before + nargs + 1;
+                nresults = lua.get_top() - before + nargs + 1;
             }
             nresults
         }
@@ -327,30 +333,13 @@ unsafe fn exec_values(
         }
     }
 }
-unsafe fn command(
-    text: *const u8,
-    length: usize,
-    prefix: &[u8],
-    suffix: &[u8],
-) -> (*mut u8, usize) {
-    unsafe {
-        let total = prefix.len() + length + suffix.len();
-        let output = if total < crate::lua::converter::executor::retired::IOSIZE {
-            crate::startup::globals_retired::IObuff.get().cast::<u8>()
-        } else {
-            allocation::reovim_xmalloc(total).cast()
-        };
-        ptr::copy_nonoverlapping(prefix.as_ptr(), output, prefix.len());
-        if length != 0 {
-            ptr::copy_nonoverlapping(text, output.add(prefix.len()), length);
-        }
-        ptr::copy_nonoverlapping(
-            suffix.as_ptr(),
-            output.add(prefix.len() + length),
-            suffix.len(),
-        );
-        (output, total)
-    }
+/// Concatenates `prefix`, `text`, and `suffix` into an owned buffer for Lua evaluation.
+fn build_command(text: &[u8], prefix: &[u8], suffix: &[u8]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(prefix.len() + text.len() + suffix.len());
+    output.extend_from_slice(prefix);
+    output.extend_from_slice(text);
+    output.extend_from_slice(suffix);
+    output
 }
 unsafe fn pop_result(
     state: *mut State,
@@ -427,7 +416,21 @@ runtime!(reovim_lua_get_global,(_h)->*mut State,{
 });
 runtime!(reovim_lua_get_error,(h,state:*mut State,length:*mut usize)->*const u8,{
     let _ = h;
-    get_error(state, length)
+    let lua = LuaStack::from_raw(state);
+    match get_error_bytes(&lua) {
+        Some(bytes) => {
+            if !length.is_null() {
+                *length = bytes.len();
+            }
+            bytes.as_ptr()
+        }
+        None => {
+            if !length.is_null() {
+                *length = 0;
+            }
+            ptr::null()
+        }
+    }
 });
 runtime!(reovim_lua_error,(_h,state:*mut State,message:*const u8)->(),{
     report(state, message)
@@ -622,40 +625,39 @@ runtime!(reovim_lua_typval_exec,(_h,text:*const u8,length:usize,name:*const u8,a
 });
 runtime!(reovim_lua_typval_eval,(_h,text:ApiString,arg:*mut Value,result:*mut Value)->(),{
     entry_trace::record_slice("nlua_typval_eval", text.data, text.size);
-    let (output, length) = command(
-        text.data,
-        text.size,
-        b"local _A=select(1,...) return (",
-        b")",
-    );
+    let src = if text.size == 0 || text.data.is_null() {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text.data, text.size)
+    };
+    let output = build_command(src, b"local _A=select(1,...) return (", b")");
     exec_values(
-        output,
-        length,
+        output.as_ptr(),
+        output.len(),
         c"luaeval()".as_ptr().cast(),
         arg,
         1,
         true,
         result,
     );
-    if output != crate::startup::globals_retired::IObuff.get().cast::<u8>() {
-        reovim_base::allocation::ops::free(output.cast());
-    }
 });
 runtime!(reovim_lua_typval_call,(_h,text:*const u8,length:usize,args:*mut Value,count:i32,result:*mut Value)->(),{
     entry_trace::record_slice("nlua_typval_call", text, length);
-    let (output, length) = command(text, length, b"return ", b"(...)");
+    let src = if length == 0 || text.is_null() {
+        &[]
+    } else {
+        core::slice::from_raw_parts(text, length)
+    };
+    let output = build_command(src, b"return ", b"(...)");
     exec_values(
-        output,
-        length,
+        output.as_ptr(),
+        output.len(),
         c"v:lua".as_ptr().cast(),
         args,
         count,
         false,
         result,
     );
-    if output != crate::startup::globals_retired::IObuff.get().cast::<u8>() {
-        reovim_base::allocation::ops::free(output.cast());
-    }
 });
 runtime!(reovim_lua_typval_callable,(_h,ref_:i32,count:i32,args:*mut Value,result:*mut Value)->i32,{
     entry_trace::record("nlua_typval_callable", None);
@@ -2194,7 +2196,9 @@ runtime!(reovim_lua_luv_error_event,(_h,args:*mut *mut c_void)->(),{
     if let Some(format) = format {
         crate::message::semsg_multiline_fmt(retired::s(c"lua_error"), format.as_ptr().cast(), &[crate::message::FormatArg::Str(text)]);
     }
-    reovim_base::allocation::ops::free(text.cast());
+    if !text.is_null() {
+        drop(std::ffi::CString::from_raw(text.cast()));
+    }
 });
 runtime!(reovim_lua_run_script,(h,args:*mut *mut u8,count:i32,arg0:i32)->!,{
     *crate::lua::converter::executor::retired::in_script.get().cast::<bool>() = true;
@@ -2638,5 +2642,24 @@ mod tests {
             embedded_stdlib_rel_path("/usr/share/nvim/runtime", "/other/lua/vim/fs.lua"),
             None
         );
+    }
+
+    #[test]
+    fn build_command_and_get_error_bytes_work_safely() {
+        assert_eq!(
+            build_command(b"1 + 2", b"local _A=select(1,...) return (", b")"),
+            b"local _A=select(1,...) return (1 + 2)"
+        );
+        assert_eq!(build_command(b"", b"return ", b"(...)"), b"return (...)");
+
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+        lua.push_bytes(b"boom");
+        assert_eq!(get_error_bytes(&lua), Some(&b"boom"[..]));
+        lua.pop(1);
+
+        lua.create_table(0, 0);
+        assert_eq!(get_error_bytes(&lua), None);
+        lua.pop(1);
     }
 }

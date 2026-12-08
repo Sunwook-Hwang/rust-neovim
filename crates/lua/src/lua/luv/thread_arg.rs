@@ -5,7 +5,6 @@
 //! `uv_sem`, etc.) passed between Lua states across threads.
 
 use core::ffi::c_void;
-use core::ptr;
 
 use super::{LuaRef, LuvStack, REGISTRY};
 
@@ -88,20 +87,16 @@ pub(super) fn capture_args(
             3 => args.push(ThreadArg::Number(s.to_number(idx))),
             4 => args.push(ThreadArg::Bytes(s.bytes_at(idx).to_vec())),
             7 => {
-                let ptr = s.inner().to_userdata(idx);
-                let size = s.obj_len(idx);
-                if size == 0 || ptr.is_null() {
-                    args.push(ThreadArg::LightUserdata(ptr));
-                } else {
-                    // SAFETY: `s.inner().to_userdata(idx)` is a live full userdata of `size` bytes.
-                    let bytes =
-                        unsafe { core::slice::from_raw_parts(ptr.cast::<u8>(), size) }.to_vec();
+                if let Some(bytes) = s.inner().userdata_bytes(idx) {
+                    let bytes = bytes.to_vec();
                     let metaname = get_metatable_name(s, idx);
                     if root_userdata {
                         s.push_value(idx);
                         parent_refs.push(s.ref_registry());
                     }
                     args.push(ThreadArg::Userdata { bytes, metaname });
+                } else {
+                    args.push(ThreadArg::LightUserdata(s.inner().to_userdata(idx)));
                 }
             }
             _ => {
@@ -140,11 +135,7 @@ pub(super) fn push_args(s: LuvStack, args: &[ThreadArg]) -> (i32, Vec<LuaRef>) {
             ThreadArg::Bytes(b) => s.push_bytes(b),
             ThreadArg::LightUserdata(p) => lua.push_lightuserdata(*p),
             ThreadArg::Userdata { bytes, metaname } => {
-                let ud = lua.new_userdata(bytes.len());
-                // SAFETY: `ud` was just allocated by `new_userdata` with `bytes.len()` writable bytes.
-                unsafe {
-                    ptr::copy_nonoverlapping(bytes.as_ptr(), ud.cast::<u8>(), bytes.len());
-                }
+                lua.push_userdata_bytes(bytes);
                 if let Some(name) = metaname
                     && let Ok(cname) = core::ffi::CStr::from_bytes_until_nul(name)
                 {
