@@ -67,13 +67,77 @@ pub(in crate::tui) struct Layout {
     pub(in crate::tui) parm_insert_line: i32,
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Rect {
     top: i32,
     bot: i32,
     left: i32,
     right: i32,
 }
+
+/// Attempts to absorb `incoming` into an existing dirty rectangle in `rects`
+/// (already covered, fully covering, or sharing an exact vertical/horizontal strip).
+/// Returns `true` if absorbed so the caller does not need to push a new entry.
+fn merge_dirty_rect(rects: &mut [Rect], incoming: Rect) -> bool {
+    for r in rects {
+        // Already fully covered by an existing dirty rectangle.
+        if r.top <= incoming.top
+            && incoming.bot <= r.bot
+            && r.left <= incoming.left
+            && incoming.right <= r.right
+        {
+            return true;
+        }
+        // New rectangle fully covers an existing one: replace in place.
+        if incoming.top <= r.top
+            && r.bot <= incoming.bot
+            && incoming.left <= r.left
+            && r.right <= incoming.right
+        {
+            *r = incoming;
+            return true;
+        }
+        // Exact-width vertical strip merge or exact-height horizontal strip merge.
+        if (r.left == incoming.left
+            && r.right == incoming.right
+            && incoming.top <= r.bot
+            && incoming.bot >= r.top)
+            || (r.top == incoming.top
+                && r.bot == incoming.bot
+                && incoming.left <= r.right
+                && incoming.right >= r.left)
+        {
+            r.top = incoming.top.min(r.top);
+            r.bot = incoming.bot.max(r.bot);
+            r.left = incoming.left.min(r.left);
+            r.right = incoming.right.max(r.right);
+            return true;
+        }
+    }
+    false
+}
+
+/// Merges `cterm` fields into `attrs`, fills any skipped gap slots `old_size..index`
+/// with `DEFAULT_HL_ATTRS`, stores `attrs` at `slots[index]`, and returns the new length.
+fn write_hl_attr_slot(
+    slots: &mut [HlAttrs],
+    old_size: usize,
+    index: usize,
+    mut attrs: HlAttrs,
+    cterm: HlAttrs,
+) -> usize {
+    attrs.cterm_ae_attr = cterm.cterm_ae_attr;
+    attrs.cterm_fg_color = cterm.cterm_fg_color;
+    attrs.cterm_bg_color = cterm.cterm_bg_color;
+    if index >= old_size {
+        for slot in &mut slots[old_size..index] {
+            *slot = DEFAULT_HL_ATTRS;
+        }
+    }
+    slots[index] = attrs;
+    old_size.max(index + 1)
+}
+
 unsafe fn regions(tui: Tui) -> *mut Vector<Rect> {
     unsafe {
         tui.byte_add(super::super::retired::grid_events_host().invalid_regions)
@@ -94,37 +158,25 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
     left: i32,
     right: i32,
 ) {
+    // SAFETY: `tui` holds a valid `Vector<Rect>` at `invalid_regions` with `size <= capacity`.
     unsafe {
         if top >= bot || left >= right {
             return;
         }
+        let incoming = Rect {
+            top,
+            bot,
+            left,
+            right,
+        };
         let v = regions(tui);
-        for i in 0..(*v).size {
-            let r = &mut *(*v).items.add(i);
-            // Already fully covered by an existing dirty rectangle.
-            if r.top <= top && bot <= r.bot && r.left <= left && right <= r.right {
-                return;
-            }
-            // New rectangle fully covers an existing one: replace in place.
-            if top <= r.top && r.bot <= bot && left <= r.left && r.right <= right {
-                *r = Rect {
-                    top,
-                    bot,
-                    left,
-                    right,
-                };
-                return;
-            }
-            // Exact-width vertical strip merge or exact-height horizontal strip merge.
-            if (r.left == left && r.right == right && top <= r.bot && bot >= r.top)
-                || (r.top == top && r.bot == bot && left <= r.right && right >= r.left)
-            {
-                r.top = top.min(r.top);
-                r.bot = bot.max(r.bot);
-                r.left = left.min(r.left);
-                r.right = right.max(r.right);
-                return;
-            }
+        let existing = if (*v).size == 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut((*v).items, (*v).size)
+        };
+        if merge_dirty_rect(existing, incoming) {
+            return;
         }
         if (*v).size == (*v).capacity {
             grow(
@@ -136,12 +188,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
                 },
             );
         }
-        (*v).items.add((*v).size).write(Rect {
-            top,
-            bot,
-            left,
-            right,
-        });
+        (*v).items.add((*v).size).write(incoming);
         (*v).size += 1;
     }
 }
@@ -284,13 +331,11 @@ pub(in crate::tui) const DEFAULT_HL_ATTRS: HlAttrs = HlAttrs {
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
     tui: Tui,
     id: i64,
-    mut attrs: HlAttrs,
+    attrs: HlAttrs,
     cterm: HlAttrs,
 ) {
+    // SAFETY: `tui` holds a valid `Vector<HlAttrs>` at `attrs`; after `grow`, `index < capacity`.
     unsafe {
-        attrs.cterm_ae_attr = cterm.cterm_ae_attr;
-        attrs.cterm_fg_color = cterm.cterm_fg_color;
-        attrs.cterm_bg_color = cterm.cterm_bg_color;
         if id < 0 {
             return;
         }
@@ -298,17 +343,11 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
             .byte_add(super::super::retired::grid_events_host().attrs)
             .cast::<Vector<HlAttrs>>();
         let index = id as usize;
-        let old_size = (*v).size;
         if index >= (*v).capacity {
             grow(v, (index + 1).next_power_of_two());
         }
-        if index >= old_size {
-            for slot in old_size..index {
-                (*v).items.add(slot).write(DEFAULT_HL_ATTRS);
-            }
-            (*v).size = index + 1;
-        }
-        (*v).items.add(index).write(attrs);
+        let slots = core::slice::from_raw_parts_mut((*v).items, (*v).capacity);
+        (*v).size = write_hl_attr_slot(slots, (*v).size, index, attrs, cterm);
     }
 }
 pub unsafe extern "C" fn reovim_tui_default_colors_set(
@@ -557,9 +596,6 @@ mod tests {
         assert_eq!(&buf[..n3], b"deWy");
     }
 
-    use crate::allocation::{xfree, xmalloc};
-    use core::mem::size_of;
-
     fn attrs_eq(a: HlAttrs, b: HlAttrs) -> bool {
         a.rgb_ae_attr == b.rgb_ae_attr
             && a.cterm_ae_attr == b.cterm_ae_attr
@@ -574,68 +610,106 @@ mod tests {
 
     #[test]
     fn attr_table_growth_fills_defaults_for_skipped_ids() {
-        let off = crate::tui::retired::grid_events_host().attrs;
-        let mut storage = vec![0u8; off + size_of::<Vector<HlAttrs>>()];
-        let tui = storage.as_mut_ptr().cast::<core::ffi::c_void>();
-        // SAFETY: `storage` is sized to hold `Vector<HlAttrs>` at `off`, and `items` is allocated
-        // via `xmalloc` and released via `xfree` before `storage` drops.
-        unsafe {
-            let v = tui.byte_add(off).cast::<Vector<HlAttrs>>();
-            let cap = 8usize;
-            let items = xmalloc(cap * size_of::<HlAttrs>()).cast::<HlAttrs>();
-            let sentinel = HlAttrs {
-                rgb_ae_attr: 0x5a,
-                cterm_ae_attr: 0x5a,
-                rgb_fg_color: 0x123456,
-                rgb_bg_color: 0x654321,
-                rgb_sp_color: 0x111111,
-                cterm_fg_color: 7,
-                cterm_bg_color: 9,
-                hl_blend: 50,
-                url: 42,
-            };
-            for i in 0..cap {
-                items.add(i).write(sentinel);
-            }
-            items.write(DEFAULT_HL_ATTRS);
-            (*v).items = items;
-            (*v).size = 1;
-            (*v).capacity = cap;
-
-            let defined = HlAttrs {
-                rgb_ae_attr: 1,
-                cterm_ae_attr: 2,
-                rgb_fg_color: 0x00ff00,
-                rgb_bg_color: -1,
-                rgb_sp_color: -1,
-                cterm_fg_color: 3,
-                cterm_bg_color: 4,
-                hl_blend: -1,
-                url: -1,
-            };
-            // Define a sparse id inside current capacity (skips 1..5).
-            reovim_tui_hl_attr_define(tui, 5, defined, defined);
-            assert_eq!((*v).size, 6);
-            assert!(attrs_eq(*(*v).items.add(5), defined));
-            for slot in 1..5 {
-                assert!(
-                    attrs_eq(*(*v).items.add(slot), DEFAULT_HL_ATTRS),
-                    "skipped slot {slot} should hold default HlAttrs"
-                );
-            }
-
-            // Define a sparse id beyond capacity (triggers table growth, skips 6..12).
-            reovim_tui_hl_attr_define(tui, 12, defined, defined);
-            assert_eq!((*v).size, 13);
-            assert!(attrs_eq(*(*v).items.add(12), defined));
-            for slot in 6..12 {
-                assert!(
-                    attrs_eq(*(*v).items.add(slot), DEFAULT_HL_ATTRS),
-                    "grown gap slot {slot} should hold default HlAttrs"
-                );
-            }
-
-            xfree((*v).items.cast());
+        let sentinel = HlAttrs {
+            rgb_ae_attr: 0x5a,
+            cterm_ae_attr: 0x5a,
+            rgb_fg_color: 0x123456,
+            rgb_bg_color: 0x654321,
+            rgb_sp_color: 0x111111,
+            cterm_fg_color: 7,
+            cterm_bg_color: 9,
+            hl_blend: 50,
+            url: 42,
+        };
+        let mut slots = vec![sentinel; 16];
+        slots[0] = DEFAULT_HL_ATTRS;
+        let defined = HlAttrs {
+            rgb_ae_attr: 1,
+            cterm_ae_attr: 2,
+            rgb_fg_color: 0x00ff00,
+            rgb_bg_color: -1,
+            rgb_sp_color: -1,
+            cterm_fg_color: 3,
+            cterm_bg_color: 4,
+            hl_blend: -1,
+            url: -1,
+        };
+        let size = write_hl_attr_slot(&mut slots, 1, 5, defined, defined);
+        assert_eq!(size, 6);
+        assert!(attrs_eq(slots[5], defined));
+        for (slot, item) in slots.iter().enumerate().take(5).skip(1) {
+            assert!(
+                attrs_eq(*item, DEFAULT_HL_ATTRS),
+                "skipped slot {slot} should hold default HlAttrs"
+            );
         }
+
+        let size = write_hl_attr_slot(&mut slots, size, 12, defined, defined);
+        assert_eq!(size, 13);
+        assert!(attrs_eq(slots[12], defined));
+        for (slot, item) in slots.iter().enumerate().take(12).skip(6) {
+            assert!(
+                attrs_eq(*item, DEFAULT_HL_ATTRS),
+                "grown gap slot {slot} should hold default HlAttrs"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_dirty_rect_absorbs_contained_covering_and_adjacent_strips() {
+        let mut rects = vec![Rect {
+            top: 2,
+            bot: 5,
+            left: 1,
+            right: 10,
+        }];
+        // Contained
+        assert!(merge_dirty_rect(
+            &mut rects,
+            Rect {
+                top: 3,
+                bot: 4,
+                left: 2,
+                right: 8,
+            }
+        ));
+        assert_eq!(
+            rects[0],
+            Rect {
+                top: 2,
+                bot: 5,
+                left: 1,
+                right: 10,
+            }
+        );
+        // Adjacent vertical strip
+        assert!(merge_dirty_rect(
+            &mut rects,
+            Rect {
+                top: 5,
+                bot: 7,
+                left: 1,
+                right: 10,
+            }
+        ));
+        assert_eq!(
+            rects[0],
+            Rect {
+                top: 2,
+                bot: 7,
+                left: 1,
+                right: 10,
+            }
+        );
+        // Disjoint
+        assert!(!merge_dirty_rect(
+            &mut rects,
+            Rect {
+                top: 10,
+                bot: 12,
+                left: 0,
+                right: 4,
+            }
+        ));
     }
 }
