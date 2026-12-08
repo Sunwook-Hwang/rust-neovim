@@ -157,12 +157,13 @@ pub(super) fn get_global_lstate() -> *mut c_void {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OptionScalar {
+enum OptionArg<'a> {
     Bool(bool),
     Number(i64),
+    Str(Option<&'a CStr>),
 }
 
-impl OptionScalar {
+impl OptionArg<'_> {
     #[inline]
     fn into_optval(self) -> OptVal {
         match self {
@@ -176,21 +177,53 @@ impl OptionScalar {
                 kind: OPT_VAL_NUMBER,
                 data: OptValData { number: value },
             },
+            Self::Str(value) => {
+                let (data, size) = match value {
+                    Some(cstr) => (cstr.as_ptr().cast_mut().cast(), cstr.to_bytes().len()),
+                    None => (ptr::null_mut(), 0),
+                };
+                OptVal {
+                    kind: OPT_VAL_STRING,
+                    data: OptValData {
+                        string: NvimString { data, size },
+                    },
+                }
+            }
         }
     }
 }
 
-#[inline]
-fn optval_cstr(value: Option<&CStr>) -> OptVal {
-    let (data, size) = match value {
-        Some(cstr) => (cstr.as_ptr().cast_mut().cast(), cstr.to_bytes().len()),
-        None => (ptr::null_mut(), 0),
-    };
-    OptVal {
-        kind: OPT_VAL_STRING,
-        data: OptValData {
-            string: NvimString { data, size },
+fn set_option_give_err(option: c_int, value: OptionArg<'_>) {
+    // SAFETY: `option` is a valid option ID and `value` produces a valid `OptVal` whose borrowed string outlives the call.
+    unsafe {
+        set_option_value_give_err(option, value.into_optval(), 0);
+    }
+}
+
+fn format_cstr_parts(parts: &[&[u8]]) -> Option<std::ffi::CString> {
+    let total_len: usize = parts.iter().map(|part| part.len()).sum();
+    let mut buf = Vec::with_capacity(total_len);
+    for part in parts {
+        buf.extend_from_slice(part);
+    }
+    std::ffi::CString::new(buf).ok()
+}
+
+fn write_stderr_parts(parts: &[&[u8]]) {
+    use std::io::Write;
+    let mut out = std::io::stderr();
+    for part in parts {
+        let _ = out.write_all(part);
+    }
+}
+
+fn api_string_from_cstr(text: Option<&CStr>) -> crate::script::api_object::ApiString {
+    match text {
+        Some(cstr) => crate::script::api_object::ApiString {
+            data: cstr.as_ptr().cast_mut().cast(),
+            size: cstr.to_bytes().len(),
         },
+        None => crate::script::api_object::empty_string(),
     }
 }
 
@@ -277,19 +310,14 @@ pub(super) fn startup_config_dirs() -> Option<Vec<u8>> {
 }
 
 pub(super) fn startup_conflict(lua: &CStr, vim: &CStr) {
-    let mut msg = Vec::with_capacity(
-        b"E5422: Conflicting configs: \"\" \"\"".len()
-            + lua.to_bytes().len()
-            + vim.to_bytes().len()
-            + 1,
-    );
-    msg.extend_from_slice(b"E5422: Conflicting configs: \"");
-    msg.extend_from_slice(lua.to_bytes());
-    msg.extend_from_slice(b"\" \"");
-    msg.extend_from_slice(vim.to_bytes());
-    msg.extend_from_slice(b"\"\0");
-    if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
-        crate::message::emsg_cstr(cstr);
+    if let Some(cstr) = format_cstr_parts(&[
+        b"E5422: Conflicting configs: \"",
+        lua.to_bytes(),
+        b"\" \"",
+        vim.to_bytes(),
+        b"\"",
+    ]) {
+        crate::message::emsg_cstr(&cstr);
     }
 }
 
@@ -321,13 +349,9 @@ pub(super) fn startup_same_vimrc(path: &CStr) -> bool {
 }
 
 pub(super) fn startup_unreadable(vimrc: &CStr) {
-    let mut msg =
-        Vec::with_capacity(b"E282: Cannot read from \"\"".len() + vimrc.to_bytes().len() + 1);
-    msg.extend_from_slice(b"E282: Cannot read from \"");
-    msg.extend_from_slice(vimrc.to_bytes());
-    msg.extend_from_slice(b"\"\0");
-    if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
-        crate::message::emsg_cstr(cstr);
+    if let Some(cstr) = format_cstr_parts(&[b"E282: Cannot read from \"", vimrc.to_bytes(), b"\""])
+    {
+        crate::message::emsg_cstr(&cstr);
     }
 }
 
@@ -346,7 +370,12 @@ pub(super) fn set_startup_cursor_lnum(lnum: c_int) {
 pub(super) fn startup_set_errorfile(name: &CStr) {
     // SAFETY: `name` is a valid NUL-terminated CStr and `K_OPT_ERRORFILE` is a string option.
     unsafe {
-        set_option_direct(K_OPT_ERRORFILE, optval_cstr(Some(name)), 0, SID_CARG);
+        set_option_direct(
+            K_OPT_ERRORFILE,
+            OptionArg::Str(Some(name)).into_optval(),
+            0,
+            SID_CARG,
+        );
     }
 }
 
@@ -372,55 +401,53 @@ pub(super) fn startup_connect(
 }
 
 pub(super) fn startup_set_shortmess(value: &CStr) {
-    // SAFETY: `value` is a valid NUL-terminated CStr and `K_OPT_SHORTMESS` is a string option.
-    unsafe {
-        set_option_value_give_err(K_OPT_SHORTMESS, optval_cstr(Some(value)), 0);
-    }
+    set_option_give_err(K_OPT_SHORTMESS, OptionArg::Str(Some(value)));
 }
 
 fn event_teardown() -> bool {
     reovim_event_teardown()
 }
 
-fn reovim_exit_drain_output() {
-    // SAFETY: Reading TTY flags on main thread and draining standard file descriptors 1 and 2.
+fn stderr_isatty() -> bool {
+    // SAFETY: Reading `stderr_isatty` initialized during startup on the main thread.
     unsafe {
-        if reovim_base::editor_globals::stdout_isatty() {
-            tcdrain(1);
-        }
-        if *globals_retired::stderr_isatty
+        *globals_retired::stderr_isatty
             .get()
             .cast_const()
             .cast::<bool>()
-        {
-            tcdrain(2);
-        }
+    }
+}
+
+#[cfg(unix)]
+fn drain_tty_fd(fd: c_int) {
+    // SAFETY: `fd` is an open standard descriptor (`1` or `2`) verified to be a TTY.
+    unsafe {
+        tcdrain(fd);
+    }
+}
+
+#[cfg(not(unix))]
+fn drain_tty_fd(_fd: c_int) {}
+
+fn reovim_exit_drain_output() {
+    if reovim_base::editor_globals::stdout_isatty() {
+        drain_tty_fd(1);
+    }
+    if stderr_isatty() {
+        drain_tty_fd(2);
     }
 }
 
 pub(super) fn scan_set_bool(option: c_int, value: bool) {
-    // SAFETY: Caller passes a valid boolean option ID.
-    unsafe {
-        set_option_value_give_err(option, OptionScalar::Bool(value).into_optval(), 0);
-    }
+    set_option_give_err(option, OptionArg::Bool(value));
 }
 
 pub(super) fn scan_set_string(option: c_int, value: Option<&CStr>) {
-    // SAFETY: Caller passes a valid string option ID and optional NUL-terminated CStr.
-    unsafe {
-        set_option_value_give_err(option, optval_cstr(value), 0);
-    }
+    set_option_give_err(option, OptionArg::Str(value));
 }
 
 pub(super) fn scan_set_height(height: c_int) {
-    // SAFETY: `K_OPT_WINDOW` is a valid numeric option ID.
-    unsafe {
-        set_option_value_give_err(
-            K_OPT_WINDOW,
-            OptionScalar::Number(i64::from(height)).into_optval(),
-            0,
-        );
-    }
+    set_option_give_err(K_OPT_WINDOW, OptionArg::Number(i64::from(height)));
 }
 
 pub(super) fn scan_binary() {
@@ -459,17 +486,13 @@ pub(super) fn scan_api_info() {
 
 pub(super) fn scan_error(kind: ScanError, opt: Option<&CStr>, arg: Option<&CStr>) -> ! {
     if kind == ScanError::DuplicateScript {
-        use std::io::Write;
-        let mut out = std::io::stderr();
-        let _ = out.write_all(b"Attempt to open script file again: \"");
-        if let Some(opt) = opt {
-            let _ = out.write_all(opt.to_bytes());
-        }
-        let _ = out.write_all(b" ");
-        if let Some(arg) = arg {
-            let _ = out.write_all(arg.to_bytes());
-        }
-        let _ = out.write_all(b"\"\n");
+        write_stderr_parts(&[
+            b"Attempt to open script file again: \"",
+            opt.map_or(b"", CStr::to_bytes),
+            b" ",
+            arg.map_or(b"", CStr::to_bytes),
+            b"\"\n",
+        ]);
         exit_process(2)
     }
     let msg = scan_error_message(kind).unwrap_or(ERR_OPT_UNKNOWN);
@@ -518,21 +541,13 @@ pub(super) fn entry_has_files() -> bool {
 }
 
 pub(super) fn entry_has_terminal() -> bool {
-    if reovim_base::editor_globals::stdin_isatty() || reovim_base::editor_globals::stdout_isatty() {
-        return true;
-    }
-    // SAFETY: Reading `stderr_isatty` initialized during startup on the main thread.
-    unsafe {
-        *globals_retired::stderr_isatty
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
+    reovim_base::editor_globals::stdin_isatty()
+        || reovim_base::editor_globals::stdout_isatty()
+        || stderr_isatty()
 }
 
 pub(super) fn entry_program_path() -> *const c_char {
-    // SAFETY: `VV_PROGPATH` is a valid string vim variable index.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH).cast() }
+    with_vim_var_cstr(VV_PROGPATH, |s| s.map_or(ptr::null(), CStr::as_ptr))
 }
 
 pub(super) fn entry_server_error() {
@@ -580,18 +595,11 @@ pub(super) fn entry_open_script_output(path: &CStr, append: bool) -> bool {
 }
 
 pub(super) fn entry_script_output_error(path: &CStr) {
-    use std::io::Write;
-    let mut out = std::io::stderr();
-    let _ = out.write_all(b"Cannot open for script output: \"");
-    let _ = out.write_all(path.to_bytes());
-    let _ = out.write_all(b"\"\n");
+    write_stderr_parts(&[b"Cannot open for script output: \"", path.to_bytes(), b"\"\n"]);
 }
 
 pub(super) fn entry_mark_init() {
-    // SAFETY: `VV_VIM_DID_INIT` is a valid numeric vim variable index.
-    unsafe {
-        set_vim_var_nr(VV_VIM_DID_INIT, 1);
-    }
+    set_vim_var_number(VV_VIM_DID_INIT, 1);
 }
 
 pub(super) fn entry_list_swap_files() {
@@ -609,7 +617,25 @@ pub(super) fn entry_list_swap_files() {
 
 // Direct Rust owners for helpers retired from the C side.
 use crate::upcalls_l4_display::reovim_upcall_l4d_diff_win_options as diff_win_options;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
+fn set_vim_var_number(idx: c_int, val: i64) {
+    // SAFETY: `idx` is a valid numeric vim variable index on the main thread.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(idx, val) }
+}
+fn with_vim_var_cstr<R>(idx: c_int, f: impl FnOnce(Option<&CStr>) -> R) -> R {
+    // SAFETY: `idx` is a valid string vim variable index; `v_get_str` returns a NUL-terminated pointer or NULL.
+    let cstr = unsafe {
+        let ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(idx);
+        (!ptr.is_null()).then(|| CStr::from_ptr(ptr.cast()))
+    };
+    f(cstr)
+}
+fn apply_curbuf_autocmd(event: c_int) {
+    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
+    // SAFETY: `curbuf` is an initialized `buf_T*` (or NULL) on the main thread.
+    unsafe {
+        crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, curbuf);
+    }
+}
 fn set_vim_var_string(idx: c_int, val: Option<&[u8]>) {
     let (ptr, len) = match val {
         Some(bytes) => (bytes.as_ptr(), bytes.len() as isize),
@@ -667,11 +693,7 @@ pub(super) fn entry_last_line() {
 }
 
 pub(super) fn entry_buf_enter() {
-    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: `curbuf` is an initialized `buf_T*` (or NULL) on the main thread.
-    unsafe {
-        crate::autocmd::apply_autocmds(EVENT_BUFENTER, ptr::null(), ptr::null(), false, curbuf);
-    }
+    apply_curbuf_autocmd(EVENT_BUFENTER);
 }
 
 pub(super) fn entry_first_error() {
@@ -699,12 +721,8 @@ pub(super) fn entry_redraw_all() {
 }
 
 pub(super) fn entry_vim_enter() {
-    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: `curbuf` is initialized and `VV_VIM_DID_ENTER` is a valid numeric vim variable index.
-    unsafe {
-        set_vim_var_nr(VV_VIM_DID_ENTER, 1);
-        crate::autocmd::apply_autocmds(EVENT_VIMENTER, ptr::null(), ptr::null(), false, curbuf);
-    }
+    set_vim_var_number(VV_VIM_DID_ENTER, 1);
+    apply_curbuf_autocmd(EVENT_VIMENTER);
 }
 
 pub(super) fn entry_scrollbound_diff() -> bool {
@@ -744,9 +762,9 @@ pub(super) fn early_init(params: Option<&StartupParams>) {
 #[cfg(all(feature = "nvim-main", not(test)))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
-    // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable.
+    // SAFETY: OS entry point passes valid `argc`/`argv` with `argv[0]` readable when non-null.
     unsafe {
-        if !(*argv).is_null() {
+        if !argv.is_null() && !(*argv).is_null() {
             let _ = ARGV0_STORAGE.set(CStr::from_ptr(*argv).to_owned());
         }
         let mut params = StartupParams::default();
@@ -793,13 +811,12 @@ pub(crate) fn exit_set_status(status: c_int) {
     // SAFETY: `VV_EXITING` is a valid numeric vim variable index.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_type(VV_EXITING, VAR_NUMBER);
-        set_vim_var_nr(VV_EXITING, i64::from(status));
     }
+    set_vim_var_number(VV_EXITING, i64::from(status));
 }
 
 pub(crate) fn exit_reason_empty() -> bool {
-    // SAFETY: `v_get_str(VV_EXITREASON)` returns a non-null NUL-terminated string.
-    unsafe { *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_EXITREASON) == 0 }
+    with_vim_var_cstr(VV_EXITREASON, |s| s.is_none_or(CStr::is_empty))
 }
 
 pub(crate) fn exit_set_quit_reason() {
@@ -830,17 +847,7 @@ pub(crate) fn exit_buffer_event(buf_ref: LiveBuffer<'_>, unload: bool) -> bool {
 }
 
 pub(crate) fn exit_vimleave(pre: bool) {
-    let curbuf = crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
-    // SAFETY: `curbuf` is initialized (or NULL) on the main thread.
-    unsafe {
-        crate::autocmd::apply_autocmds(
-            exit_vimleave_event_id(pre),
-            ptr::null(),
-            ptr::null(),
-            false,
-            curbuf,
-        );
-    }
+    apply_curbuf_autocmd(exit_vimleave_event_id(pre));
 }
 
 pub(crate) fn exit_shada_enabled() -> bool {
@@ -855,15 +862,14 @@ pub(crate) fn exit_shada_enabled() -> bool {
 }
 
 pub(crate) fn exit_restore_title() {
-    // SAFETY: `p_titleold` is a main-thread global string option pointer.
+    // SAFETY: `p_titleold` is a main-thread global string option pointer (NUL-terminated or NULL).
     unsafe {
         let p_titleold = *globals_retired::p_titleold
             .get()
             .cast_const()
             .cast::<*const c_char>();
-        let title =
-            crate::upcalls_l6_api::reovim_upcall_l6a_entry_cstr_as_string(p_titleold.cast());
-        crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(title);
+        let title_cstr = (!p_titleold.is_null()).then(|| CStr::from_ptr(p_titleold));
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(api_string_from_cstr(title_cstr));
     }
 }
 
@@ -894,14 +900,20 @@ mod tests {
 
     #[test]
     fn optval_builders_and_scan_helpers() {
-        let b_true = OptionScalar::Bool(true).into_optval();
+        let b_true = OptionArg::Bool(true).into_optval();
         assert_eq!(b_true.kind, OPT_VAL_BOOLEAN);
 
-        let b_false = OptionScalar::Bool(false).into_optval();
+        let b_false = OptionArg::Bool(false).into_optval();
         assert_eq!(b_false.kind, OPT_VAL_BOOLEAN);
 
-        let num = OptionScalar::Number(42).into_optval();
+        let num = OptionArg::Number(42).into_optval();
         assert_eq!(num.kind, OPT_VAL_NUMBER);
+
+        let text = OptionArg::Str(Some(c"NONE")).into_optval();
+        assert_eq!(text.kind, OPT_VAL_STRING);
+
+        let empty = OptionArg::Str(None).into_optval();
+        assert_eq!(empty.kind, OPT_VAL_STRING);
 
         assert_eq!(
             scan_error_message(ScanError::Missing),
@@ -912,6 +924,23 @@ mod tests {
             Some(ERR_EMBED_CONFLICT)
         );
         assert_eq!(scan_error_message(ScanError::DuplicateScript), None);
+    }
+
+    #[test]
+    fn format_cstr_parts_and_api_string_helpers() {
+        assert_eq!(
+            format_cstr_parts(&[b"E282: Cannot read from \"", b"init.lua", b"\""]).as_deref(),
+            Some(c"E282: Cannot read from \"init.lua\"")
+        );
+        assert_eq!(format_cstr_parts(&[b"bad\0part"]), None);
+
+        let empty = api_string_from_cstr(None);
+        assert!(empty.data.is_null());
+        assert_eq!(empty.size, 0);
+
+        let title = api_string_from_cstr(Some(c"nvim"));
+        assert!(!title.data.is_null());
+        assert_eq!(title.size, 4);
     }
 
     #[test]
