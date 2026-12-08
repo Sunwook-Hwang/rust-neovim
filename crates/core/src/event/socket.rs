@@ -70,6 +70,10 @@ impl<'a> LiveSocketWatcher<'a> {
         unsafe { write(self.ptr.as_ptr(), offset, value) }
     }
 }
+pub(crate) fn is_tcp_address(bytes: &[u8]) -> bool {
+    find_host_port_colon(bytes).is_some()
+}
+
 fn find_host_port_colon(bytes: &[u8]) -> Option<usize> {
     if bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
@@ -159,12 +163,9 @@ fn until(ms: i64, mut done: impl FnMut() -> bool) {
         }
     }
 }
-unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32 {
-    // SAFETY: Caller passes valid `Loop`, writable `SocketWatcher`, and NUL-terminated `endpoint`.
+fn init_live(loop_: *mut c_void, sw: LiveSocketWatcher<'_>, endpoint: *const u8) -> i32 {
+    // SAFETY: Caller passes valid `Loop`, live `SocketWatcher`, and NUL-terminated `endpoint`.
     unsafe {
-        let Some(sw) = LiveSocketWatcher::from_raw(w) else {
-            return socket_host::INVALID;
-        };
         let addr = sw.addr_ptr();
         let n = length(endpoint).min(socket_host::ADDRESS_SIZE - 1);
         ptr::copy(endpoint, addr, n);
@@ -210,7 +211,7 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32 {
         0
     }
 }
-unsafe fn append_port(sw: LiveSocketWatcher<'_>, port: u16) {
+fn append_port(sw: LiveSocketWatcher<'_>, port: u16) {
     // SAFETY: `sw` holds a `socket_host::ADDRESS_SIZE`-byte address buffer at `socket_host::ADDRESS`.
     unsafe {
         let addr = sw.addr_ptr();
@@ -219,13 +220,10 @@ unsafe fn append_port(sw: LiveSocketWatcher<'_>, port: u16) {
         let _ = append_port_into(buf, len, port);
     }
 }
-unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection) -> i32 {
-    // SAFETY: Caller passes an initialized `SocketWatcher` on the event loop thread.
+fn start_live(sw: LiveSocketWatcher<'_>, backlog: i32, cb: Connection) -> i32 {
+    sw.write_field(socket_host::CALLBACK, Some(cb));
+    // SAFETY: `sw` is an initialized `SocketWatcher` on the event loop thread.
     unsafe {
-        let Some(sw) = LiveSocketWatcher::from_raw(w) else {
-            return socket_host::INVALID;
-        };
-        sw.write_field(socket_host::CALLBACK, Some(cb));
         let mut result = socket_host::INVALID;
         let uv = sw.uv_ptr();
         let addr = sw.addr_ptr();
@@ -306,12 +304,9 @@ unsafe fn start(w: *mut c_void, backlog: i32, cb: Connection) -> i32 {
         result
     }
 }
-unsafe fn accept(w: *mut c_void, s: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a listening `SocketWatcher` and uninitialized `Stream` storage.
+fn accept_live(sw: LiveSocketWatcher<'_>, s: *mut c_void) -> i32 {
+    // SAFETY: `sw` is a listening `SocketWatcher` and `s` is writable `Stream` storage.
     unsafe {
-        let Some(sw) = LiveSocketWatcher::from_raw(w) else {
-            return socket_host::INVALID;
-        };
         let parent = sw.read_field::<*mut c_void>(socket_host::STREAM);
         let client = s.byte_add(stream_host::UV);
         let loop_ = legacy::handle_loop(sw.uv_ptr());
@@ -330,13 +325,10 @@ unsafe fn accept(w: *mut c_void, s: *mut c_void) -> i32 {
         0
     }
 }
-unsafe fn close(w: *mut c_void, cb: Option<Close>) {
-    // SAFETY: Caller passes an initialized `SocketWatcher` on the event loop thread.
+fn close_live(sw: LiveSocketWatcher<'_>, cb: Option<Close>) {
+    sw.write_field(socket_host::CLOSE_CALLBACK, cb);
+    // SAFETY: `sw` is an initialized `SocketWatcher` on the event loop thread.
     unsafe {
-        let Some(sw) = LiveSocketWatcher::from_raw(w) else {
-            return;
-        };
-        sw.write_field(socket_host::CLOSE_CALLBACK, cb);
         legacy::close_handle(
             sw.read_field(socket_host::STREAM),
             Some(legacy::socket_closed),
@@ -416,7 +408,6 @@ pub(crate) unsafe fn handle_socket_retry_closed(handle: *mut c_void) {
         *legacy::handle_data(handle).cast::<bool>() = true;
     }
 }
-#[allow(clippy::too_many_arguments)]
 unsafe fn connect(
     loop_: *mut c_void,
     s: *mut c_void,
@@ -559,33 +550,62 @@ macro_rules! export {
         }
     };
     (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        #[allow(clippy::too_many_arguments)]
         pub unsafe fn $helper($($arg: $ty),*) -> $ret {
             // SAFETY: Caller upholds the socket helper contract.
             unsafe { $kernel($($arg),*) }
         }
     };
+    (init $c_name:literal, $entry:ident, $helper:ident, $kernel:ident) => {
+        export!(@emit $c_name, $entry, (loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32, {
+            // SAFETY: Caller passes valid `Loop`, writable `SocketWatcher`, and NUL-terminated `endpoint`.
+            match unsafe { LiveSocketWatcher::from_raw(w) } {
+                Some(sw) => $kernel(loop_, sw, endpoint),
+                None => socket_host::INVALID,
+            }
+        });
+        pub use $entry as $helper;
+    };
+    (op_ret $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $default:expr) => {
+        export!(@emit $c_name, $entry, (w: *mut c_void $(, $arg: $ty)*) -> $ret, {
+            // SAFETY: Caller passes a live initialized `SocketWatcher` on the event loop thread.
+            match unsafe { LiveSocketWatcher::from_raw(w) } {
+                Some(sw) => $kernel(sw $(, $arg)*),
+                None => $default,
+            }
+        });
+        pub use $entry as $helper;
+    };
+    (op_void $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        export!(@emit $c_name, $entry, (w: *mut c_void $(, $arg: $ty)*) -> (), {
+            // SAFETY: Caller passes a live initialized `SocketWatcher` on the event loop thread.
+            if let Some(sw) = unsafe { LiveSocketWatcher::from_raw(w) } {
+                $kernel(sw $(, $arg)*);
+            }
+        });
+        pub use $entry as $helper;
+    };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        export!(@emit $c_name, $entry, ($($arg: $ty),*) -> $ret, {
+            // SAFETY: Caller upholds the `# Safety` contract for this socket entry point.
+            unsafe { $kernel($($arg),*) }
+        });
+        pub use $entry as $helper;
+    };
+    (@emit $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C socket entry point contract.
         #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this socket entry point.
-            unsafe { $kernel($($arg),*) }
-        }
-        pub use $entry as $helper;
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
 }
 export!(entry "socket_address_tcp_host_end", entry_socket_address_tcp_host_end, reovim_event_socket_socket_address_tcp_host_end, host_end, (address: *mut u8) -> *mut u8);
-export!(entry "socket_watcher_init", entry_socket_watcher_init, reovim_event_socket_socket_watcher_init, init, (loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32);
-export!(entry "socket_watcher_start", entry_socket_watcher_start, reovim_event_socket_socket_watcher_start, start, (w: *mut c_void, backlog: i32, cb: Connection) -> i32);
-export!(entry "socket_watcher_accept", entry_socket_watcher_accept, reovim_event_socket_socket_watcher_accept, accept, (w: *mut c_void, s: *mut c_void) -> i32);
-export!(entry "socket_watcher_close", entry_socket_watcher_close, reovim_event_socket_socket_watcher_close, close, (w: *mut c_void, cb: Option<Close>) -> ());
+export!(init "socket_watcher_init", entry_socket_watcher_init, reovim_event_socket_socket_watcher_init, init_live);
+export!(op_ret "socket_watcher_start", entry_socket_watcher_start, reovim_event_socket_socket_watcher_start, start_live, (backlog: i32, cb: Connection) -> i32, socket_host::INVALID);
+export!(op_ret "socket_watcher_accept", entry_socket_watcher_accept, reovim_event_socket_socket_watcher_accept, accept_live, (s: *mut c_void) -> i32, socket_host::INVALID);
+export!(op_void "socket_watcher_close", entry_socket_watcher_close, reovim_event_socket_socket_watcher_close, close_live, (cb: Option<Close>));
 export!(shim reovim_event_socket_alive, alive, (loop_: *mut c_void, addr: *const u8, s: *mut c_void, req: *mut c_void) -> bool);
 export!(shim reovim_event_socket_connection_cb, handle_socket_connection, (handle: *mut c_void, status: i32) -> ());
 export!(helper reovim_event_socket_connect, connect, (loop_: *mut c_void, s: *mut c_void, tcp: bool, address: *const u8, timeout: i32, error: *mut *const u8, req: *mut c_void) -> bool);
-
-pub(crate) use reovim_event_socket_socket_address_tcp_host_end as socket_address_tcp_host_end;
 
 #[cfg(test)]
 mod tests {
@@ -599,6 +619,10 @@ mod tests {
         assert_eq!(find_host_port_colon(b"/tmp/nvim.sock"), None);
         assert_eq!(find_host_port_colon(br"C:\Users\nvim.pipe"), None);
         assert_eq!(find_host_port_colon(b"C:/Users/nvim.pipe"), None);
+        assert!(is_tcp_address(b"127.0.0.1:6666"));
+        assert!(is_tcp_address(b"[::1]:8080"));
+        assert!(!is_tcp_address(b"/tmp/nvim.sock"));
+        assert!(!is_tcp_address(br"C:\Users\nvim.pipe"));
     }
 
     #[test]

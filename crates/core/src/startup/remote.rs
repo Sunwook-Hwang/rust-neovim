@@ -4,7 +4,7 @@
 use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     environment::access::os_getenv_noalloc,
-    event::socket::socket_address_tcp_host_end,
+    event::socket::is_tcp_address,
     script::api_object::{ApiArray, ApiData, ApiError, ApiObject, borrowed},
     upcalls::nlua_exec,
     upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_free_object,
@@ -52,8 +52,7 @@ fn server_connect(address: Option<&CStr>) -> Result<u64, *const c_char> {
     let Some(address) = address else {
         return Err(c"no address specified".as_ptr());
     };
-    // SAFETY: `address` is a valid NUL-terminated CStr.
-    let tcp = unsafe { !socket_address_tcp_host_end(address.as_ptr().cast_mut().cast()).is_null() };
+    let tcp = is_tcp_address(address.to_bytes());
     host::startup_connect(tcp, address, true, 500)
 }
 
