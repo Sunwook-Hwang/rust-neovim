@@ -3,7 +3,10 @@ pub(super) mod commands;
 use super::*;
 use crate::cursor::mouse::control::{Command, empty_operator_arguments};
 use crate::input::{buffer, buffer::OperatorArguments, state::VimState};
+use crate::startup::globals_retired as globals;
+use crate::value::normal_mode::retired::callbacks::{self, read_global, swap_global, write_global};
 use core::mem::{offset_of, size_of};
+use core::ptr::NonNull;
 
 #[repr(C)]
 pub struct NormalState {
@@ -97,23 +100,23 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
 }
 
 fn finish_op_replace(finishing: bool) -> bool {
-    crate::value::normal_mode::retired::callbacks::swap_global(
-        &crate::startup::globals_retired::finish_op,
-        finishing,
-    )
+    swap_global(&globals::finish_op, finishing)
 }
 
 fn finish_op_active() -> bool {
-    crate::value::normal_mode::retired::callbacks::read_global::<bool, _>(
-        &crate::startup::globals_retired::finish_op,
-    )
+    read_global::<bool, _>(&globals::finish_op)
 }
 
 fn replace_mode_state(new_state: i32) -> i32 {
-    crate::value::normal_mode::retired::callbacks::swap_global(
-        &crate::startup::globals_retired::State,
-        new_state,
-    )
+    swap_global(&globals::State, new_state)
+}
+
+fn add_global_i32<const N: usize>(
+    slot: &reovim_base::SyncCell<globals::Align8<N>>,
+    delta: i32,
+) {
+    let prev = read_global::<i32, _>(slot);
+    write_global(slot, prev + delta);
 }
 
 fn ui_cursor_shape() {
@@ -246,9 +249,7 @@ pub(super) fn keys_table() -> &'static [i32; KEYS_LEN] {
 }
 
 fn start_selection_keys_enabled() -> bool {
-    crate::value::normal_mode::retired::callbacks::read_global::<bool, _>(
-        &crate::startup::globals_retired::km_startsel,
-    )
+    read_global::<bool, _>(&globals::km_startsel)
 }
 
 fn needs_additional_char_for(
@@ -332,10 +333,7 @@ fn normal_invert_horizontal(s: &mut NormalState) {
 }
 
 fn clear_did_timestamps() {
-    crate::value::normal_mode::retired::callbacks::write_global(
-        &crate::startup::globals_retired::did_check_timestamps,
-        false,
-    );
+    write_global(&globals::did_check_timestamps, false);
 }
 
 fn check_timestamps_now() {
@@ -346,8 +344,14 @@ fn check_timestamps_now() {
 }
 
 fn wait_return_pending() -> bool {
-    // SAFETY: Single-threaded editor runtime; `wait_return` is a live `*mut bool`.
-    unsafe { *crate::input::state::state_hf::wait_return() }
+    read_global::<bool, _>(&globals::need_wait_return)
+}
+
+fn wait_return(redraw: i32) {
+    // SAFETY: Single-threaded editor runtime; message/prompt state is live.
+    unsafe {
+        crate::message::reovim_wait_return(redraw);
+    }
 }
 
 fn normal_check_stuff_buffer() {
@@ -359,34 +363,23 @@ fn normal_check_stuff_buffer() {
         check_timestamps_now();
     }
     if wait_return_pending() {
-        // SAFETY: Single-threaded editor runtime; message/prompt state is live.
-        unsafe {
-            crate::message::reovim_wait_return(0);
-        }
+        wait_return(0);
     }
 }
 
 fn got_int_active() -> bool {
-    crate::value::normal_mode::retired::callbacks::read_global::<bool, _>(
-        &crate::startup::globals_retired::got_int,
-    )
+    read_global::<bool, _>(&globals::got_int)
 }
 
 fn clear_got_int() {
-    crate::value::normal_mode::retired::callbacks::write_global(
-        &crate::startup::globals_retired::got_int,
-        false,
-    );
+    write_global(&globals::got_int, false);
 }
 
 fn quit_more_get_or_clear(clear: bool) -> bool {
-    // SAFETY: Single-threaded editor runtime; `quit_more` is a live `*mut bool`.
-    unsafe {
-        if clear {
-            crate::message::host::quit_more().replace(false)
-        } else {
-            *crate::message::host::quit_more()
-        }
+    if clear {
+        swap_global(&globals::quit_more, false)
+    } else {
+        read_global::<bool, _>(&globals::quit_more)
     }
 }
 
@@ -427,9 +420,7 @@ fn fold_any_current_win() -> bool {
 }
 
 fn foldopen_flags_bits() -> u32 {
-    crate::value::normal_mode::retired::callbacks::read_global::<u32, _>(
-        &crate::startup::globals_retired::fdo_flags,
-    )
+    read_global::<u32, _>(&globals::fdo_flags)
 }
 
 fn normal_check_folds() {
@@ -447,11 +438,8 @@ struct CtrlWSuppressionGuard {
 }
 
 fn adjust_mapping_suppression(delta: i32) {
-    // SAFETY: Single-threaded editor runtime; `no_mapping` and `allow_keys` are live `*mut i32` slots.
-    unsafe {
-        *crate::input::buffer::buffer_hf::no_mapping() += delta;
-        *crate::input::buffer::buffer_hf::allow_keys() += delta;
-    }
+    add_global_i32(&globals::no_mapping, delta);
+    add_global_i32(&globals::allow_keys, delta);
 }
 
 impl CtrlWSuppressionGuard {
@@ -486,9 +474,7 @@ fn count_key(s: &mut NormalState, between_digits: bool) {
 }
 
 fn visual_select_active() -> bool {
-    crate::value::normal_mode::retired::callbacks::read_global::<bool, _>(
-        &crate::startup::globals_retired::VIsual_select,
-    )
+    read_global::<bool, _>(&globals::VIsual_select)
 }
 
 fn normal_get_command_count(s: &mut NormalState) -> bool {
@@ -527,23 +513,18 @@ fn normal_get_command_count(s: &mut NormalState) -> bool {
 }
 
 pub(super) fn msg_nowait_get_or_set(next: Option<bool>) -> bool {
-    // SAFETY: Single-threaded editor runtime; `nowait` is a live `*mut bool`.
-    unsafe {
-        match next {
-            Some(v) => crate::message::host::nowait().replace(v),
-            None => *crate::message::host::nowait(),
-        }
+    match next {
+        Some(v) => swap_global(&globals::msg_nowait, v),
+        None => read_global::<bool, _>(&globals::msg_nowait),
     }
 }
 
 fn error_silent_count() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `error_silent` is a live `*mut i32`.
-    unsafe { *crate::message::host::error_silent() }
+    read_global::<i32, _>(&globals::emsg_silent)
 }
 
 fn assert_fails_active() -> bool {
-    // SAFETY: Single-threaded editor runtime; `assert_fails` is a live `*mut bool`.
-    unsafe { *crate::message::host::assert_fails() }
+    read_global::<bool, _>(&globals::in_assert_fails)
 }
 
 fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
@@ -577,57 +558,55 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
 }
 
 fn clone_kept_message() -> Option<Vec<u8>> {
-    // SAFETY: Single-threaded editor runtime; `kept()` is either null or a NUL-terminated C string.
-    unsafe {
-        let ptr = *crate::message::host::kept();
-        if ptr.is_null() {
-            return None;
-        }
-        Some(
-            core::ffi::CStr::from_ptr(ptr.cast())
-                .to_bytes_with_nul()
-                .to_vec(),
-        )
+    let ptr = read_global::<*const core::ffi::c_char, _>(&globals::keep_msg);
+    if ptr.is_null() {
+        return None;
     }
+    // SAFETY: Non-null `keep_msg` points to a valid NUL-terminated C string on the editor thread.
+    Some(unsafe { core::ffi::CStr::from_ptr(ptr).to_bytes_with_nul().to_vec() })
 }
 
 fn swap_kept_message(next: *mut u8) -> *mut u8 {
-    // SAFETY: Single-threaded editor runtime; `kept()` is a live `*mut *mut u8` slot.
-    unsafe { crate::message::host::kept().replace(next) }
+    swap_global(&globals::keep_msg, next)
 }
 
 struct KeptMessageGuard {
-    saved: *mut u8,
+    saved: Option<NonNull<u8>>,
 }
 
 impl KeptMessageGuard {
     fn try_take() -> Option<Self> {
-        let saved = swap_kept_message(ptr::null_mut());
-        if saved.is_null() {
-            None
-        } else {
-            Some(Self { saved })
-        }
+        NonNull::new(swap_kept_message(ptr::null_mut())).map(|saved| Self { saved: Some(saved) })
     }
 }
 
 impl Drop for KeptMessageGuard {
     fn drop(&mut self) {
-        if !self.saved.is_null() {
-            let _ = swap_kept_message(self.saved);
-            self.saved = ptr::null_mut();
+        if let Some(saved) = self.saved.take() {
+            let _ = swap_kept_message(saved.as_ptr());
         }
     }
 }
 
-fn display_kept_message() {
+fn display_kept_message(hist_off: bool) {
     // Display can clear keep_msg. Hold an independent NUL-terminated copy through the call.
-    if let Some(text) = clone_kept_message() {
-        let cstr = core::ffi::CStr::from_bytes_with_nul(&text).unwrap_or(c"");
-        let _ = crate::value::normal_mode::retired::callbacks::show_message(
-            cstr,
-            reovim_base::editor_globals::keep_msg_hl_id(),
-        );
+    let Some(text) = clone_kept_message() else {
+        return;
+    };
+    let cstr = core::ffi::CStr::from_bytes_with_nul(&text).unwrap_or(c"");
+    if hist_off {
+        reovim_base::editor_globals::set_msg_hist_off(true);
+    }
+    let _ = callbacks::show_message(cstr, reovim_base::editor_globals::keep_msg_hl_id());
+    if hist_off {
+        reovim_base::editor_globals::set_msg_hist_off(false);
+    }
+}
+
+fn msg_delay(milliseconds: u64, ignore_input: bool) {
+    // SAFETY: Single-threaded editor runtime; message state is live.
+    unsafe {
+        crate::message::reovim_msg_delay(milliseconds, ignore_input);
     }
 }
 
@@ -638,26 +617,20 @@ fn normal_redraw_mode_message() {
         && !reovim_base::editor_globals::emsg_on_display()
         && let Some(guard) = KeptMessageGuard::try_take()
     {
-        crate::value::normal_mode::retired::callbacks::set_cursor();
+        callbacks::set_cursor();
         screen_update();
         drop(guard);
-        display_kept_message();
+        display_kept_message(false);
     }
-    crate::value::normal_mode::retired::callbacks::set_cursor();
+    callbacks::set_cursor();
     ui_cursor_shape();
     ui_flush();
     if reovim_base::editor_globals::msg_scroll() != 0
         || reovim_base::editor_globals::emsg_on_display()
     {
-        // SAFETY: Single-threaded editor runtime; message state is live.
-        unsafe {
-            crate::message::reovim_msg_delay(1003, true);
-        }
+        msg_delay(1003, true);
     }
-    // SAFETY: Single-threaded editor runtime; message state is live.
-    unsafe {
-        crate::message::reovim_msg_delay(3003, false);
-    }
+    msg_delay(3003, false);
     if let Some(prev) = saved_state {
         let _ = replace_mode_state(prev);
     }
@@ -666,25 +639,41 @@ fn normal_redraw_mode_message() {
 }
 
 fn validate_current_cursor() {
-    crate::value::normal_mode::retired::callbacks::with_curwin_mut(|w| {
+    callbacks::with_curwin_mut(|w| {
         crate::cursor::viewport::validate_cursor_win(w.raw());
     });
 }
 
 fn update_normal_cursor() {
-    crate::value::normal_mode::retired::callbacks::topline();
+    callbacks::topline();
     validate_current_cursor();
 }
 
+const SHORTMESS_A_ABBREV: &[u8] = b"rmlw";
+
+fn shortmess_has_bytes(bytes: &[u8], flag: u8) -> bool {
+    bytes.contains(&flag) || (bytes.contains(&b'a') && SHORTMESS_A_ABBREV.contains(&flag))
+}
+
 fn shortmess_has(flag: u8) -> bool {
-    // SAFETY: Single-threaded editor runtime; `'shortmess'` option state is initialized.
-    unsafe { crate::options::reovim_shortmess(i32::from(flag)) }
+    callbacks::with_option_bytes(&globals::p_shm, |bytes| shortmess_has_bytes(bytes, flag))
 }
 
 fn clear_did_error() {
-    // SAFETY: Single-threaded editor runtime; `did_error` is a live `*mut i32`.
+    write_global(&globals::did_emsg, 0i32);
+}
+
+fn show_fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and message state are live.
     unsafe {
-        *crate::message::host::did_error() = 0;
+        crate::value::window::reovim_fileinfo(full, short_help, dont_truncate);
+    }
+}
+
+fn may_clear_sb_text() {
+    // SAFETY: Single-threaded editor runtime; status/message state is live.
+    unsafe {
+        crate::message::reovim_may_clear_sb_text();
     }
 }
 
@@ -699,42 +688,27 @@ fn normal_redraw() {
             || reovim_base::editor_globals::clear_cmdline()
             || reovim_base::editor_globals::redraw_mode()
         {
-            let _ = crate::value::normal_mode::retired::callbacks::show_mode();
+            let _ = callbacks::show_mode();
         }
     }
     let now = crate::value::window::eval_retired::reovim_buffer_current_time();
-    crate::value::normal_mode::retired::callbacks::with_curbuf_mut(|b| {
+    callbacks::with_curbuf_mut(|b| {
         b.write(reovim_state::typed_refs::buf::LAST_USED, now);
     });
-    if let Some(text) = clone_kept_message() {
-        reovim_base::editor_globals::set_msg_hist_off(true);
-        let cstr = core::ffi::CStr::from_bytes_with_nul(&text).unwrap_or(c"");
-        let _ = crate::value::normal_mode::retired::callbacks::show_message(
-            cstr,
-            reovim_base::editor_globals::keep_msg_hl_id(),
-        );
-        reovim_base::editor_globals::set_msg_hist_off(false);
-    }
+    display_kept_message(true);
     if reovim_base::editor_globals::need_fileinfo() && !shortmess_has(b'F') {
-        // SAFETY: Single-threaded editor runtime; `curbuf` and message state are live.
-        unsafe {
-            crate::value::window::reovim_fileinfo(0, 1, false);
-        }
+        show_fileinfo(0, 1, false);
         reovim_base::editor_globals::set_need_fileinfo(false);
     }
     reovim_base::editor_globals::set_emsg_on_display(false);
     clear_did_error();
     reovim_base::editor_globals::set_msg_didany(false);
-    // SAFETY: Single-threaded editor runtime; status/message state is live.
-    unsafe {
-        crate::message::reovim_may_clear_sb_text();
-    }
-    crate::value::normal_mode::retired::callbacks::set_cursor();
+    may_clear_sb_text();
+    callbacks::set_cursor();
 }
 
 fn exception_thrown() -> bool {
-    // SAFETY: Single-threaded editor runtime; exception state global is live.
-    unsafe { *crate::ex_eval::retired::exc::thrown() }
+    read_global::<bool, _>(&globals::did_throw)
 }
 
 fn terminal_check_refresh() {
@@ -823,7 +797,8 @@ pub unsafe fn reovim_normal_check(state: *mut VimState) -> i32 {
 #[cfg(test)]
 mod state_safe_tests {
     use super::{
-        KEYS_LEN, NV_NCH, NV_NCH_ALW, NV_NCH_NOP, invert_horizontal_key, needs_additional_char_for,
+        KEYS_LEN, NV_NCH, NV_NCH_ALW, NV_NCH_NOP, accumulate_count_digit, combine_operator_count,
+        invert_horizontal_key, needs_additional_char_for, shortmess_has_bytes,
     };
 
     #[test]
@@ -911,5 +886,26 @@ mod state_safe_tests {
         assert_eq!(invert_horizontal_key(1002, &keys), 1000);
         assert_eq!(invert_horizontal_key(1020, &keys), 1019);
         assert_eq!(invert_horizontal_key(b'j' as i32, &keys), b'j' as i32);
+    }
+
+    #[test]
+    fn shortmess_has_bytes_matches_direct_and_abbrev_flags() {
+        assert!(!shortmess_has_bytes(b"", b'F'));
+        assert!(shortmess_has_bytes(b"filnxtToOSF", b'F'));
+        assert!(!shortmess_has_bytes(b"a", b'F'));
+        assert!(shortmess_has_bytes(b"a", b'r'));
+        assert!(shortmess_has_bytes(b"a", b'w'));
+        assert!(!shortmess_has_bytes(b"l", b'w'));
+    }
+
+    #[test]
+    fn count_accumulators_saturate_at_nine_digits() {
+        assert_eq!(accumulate_count_digit(0, 4), 4);
+        assert_eq!(accumulate_count_digit(12, 3), 123);
+        assert_eq!(accumulate_count_digit(100_000_000, 9), 999_999_999);
+        assert_eq!(combine_operator_count(5, 0), 5);
+        assert_eq!(combine_operator_count(0, 7), 7);
+        assert_eq!(combine_operator_count(2, 3), 6);
+        assert_eq!(combine_operator_count(100_000, 10_000), 999_999_999);
     }
 }

@@ -482,17 +482,16 @@ impl XmallocLineBuf {
         self.0.extend_from_slice(bytes);
     }
 
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
     pub(crate) fn push_repeat(&mut self, byte: u8, count: usize) {
         self.0.resize(self.0.len() + count, byte);
     }
 
     pub(crate) fn len(&self) -> usize {
         self.0.len()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn as_slice(&self) -> &[u8] {
-        &self.0
     }
 
     /// Allocates a NUL-terminated `xmalloc` buffer containing the assembled bytes for `ml_replace`.
