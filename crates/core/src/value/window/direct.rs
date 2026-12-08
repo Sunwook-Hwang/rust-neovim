@@ -1754,10 +1754,8 @@ pub mod host_fns {
     #[inline]
     pub(crate) fn buffer_number_overflow() {
         crate::message::emsg_cstr(c"W14: Warning: List of file names overflow");
-        // SAFETY: `error_silent` and `assert_fails` are live main-thread message flags.
-        let should_delay = unsafe {
-            *crate::message::host::error_silent() == 0 && !*crate::message::host::assert_fails()
-        };
+        let should_delay = crate::message::host::error_silent_val() == 0
+            && !crate::message::host::assert_fails_val();
         if should_delay {
             crate::message::msg_delay(3001, true);
         }

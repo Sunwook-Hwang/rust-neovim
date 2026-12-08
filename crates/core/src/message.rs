@@ -2854,7 +2854,23 @@ fn delay(milliseconds: u64, ignore: bool) {
 export!(safe reovim_msg_start,()->(), {start()});
 export!(safe reovim_msg_end,()->bool, {end()});
 export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);host::set_command_row(host::message_row_val());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
-export!(reovim_messaging,()->bool, {!(*crate::startup::globals_retired::p_lz.get().cast_const().cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*crate::startup::globals_retired::KeyTyped.get().cast_const().cast::<bool>()) && (host::command_height_val()>0 || host::ui_ext_messages())});
+fn is_messaging() -> bool {
+    // SAFETY: Reads main-thread `p_lz`/`KeyTyped` globals and queries input buffer availability.
+    let lazy_suppressed = unsafe {
+        *crate::startup::globals_retired::p_lz
+            .get()
+            .cast_const()
+            .cast::<i32>()
+            != 0
+            && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail()
+            && !*crate::startup::globals_retired::KeyTyped
+                .get()
+                .cast_const()
+                .cast::<bool>()
+    };
+    !lazy_suppressed && (host::command_height_val() > 0 || host::ui_ext_messages())
+}
+export!(safe reovim_messaging, () -> bool, { is_messaging() });
 export!(safe reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
 export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && host::error_silent_val()==0 && !host::assert_fails_val() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
 
@@ -5134,8 +5150,7 @@ fn format_more_lines_message(
 }
 
 fn more_lines(n: i32) {
-    // SAFETY: Queries main-thread messaging state.
-    let active = unsafe { reovim_messaging() };
+    let active = is_messaging();
     if reovim_base::editor_globals::global_busy() != 0
         || !active
         || (host::has_kept() && !host::kept_more().load(core::sync::atomic::Ordering::Relaxed))
@@ -5462,12 +5477,12 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn error_silent_val() -> i32 {
+    pub(crate) fn error_silent_val() -> i32 {
         read_global(error_silent())
     }
 
     #[inline]
-    pub(super) fn assert_fails_val() -> bool {
+    pub(crate) fn assert_fails_val() -> bool {
         read_global(assert_fails())
     }
 
