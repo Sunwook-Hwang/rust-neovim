@@ -105,11 +105,6 @@ pub(super) static menu_mode_chars: ModeChars = ModeChars([
     c"tl".as_ptr().cast(),
     c"t".as_ptr().cast(),
 ]);
-/// `static vimmenu_T *expand_menu = NULL;`, `static int expand_modes = 0x0;`,
-/// `static int expand_emenu;`
-pub(super) static expand_menu: SyncCell<*mut Menu> = SyncCell::new(ptr::null_mut());
-pub(super) static expand_modes: SyncCell<i32> = SyncCell::new(0);
-pub(super) static expand_emenu: SyncCell<i32> = SyncCell::new(0);
 /// The `static ReovimMenuCompletionCursor cursor;` of `get_menu_name` and `get_menu_names`.
 static name_cursor: SyncCell<CompletionCursor> = SyncCell::new(CompletionCursor {
     menu: ptr::null_mut(),
