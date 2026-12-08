@@ -29,10 +29,10 @@ pub(crate) const GRID: usize = 10304;
 pub(crate) const ALLOCATED_CHARACTERS: usize = 10328;
 #[inline]
 pub(crate) fn grid_start(window: reovim_state::typed_refs::WindowRef, row: i32) {
-    // SAFETY: `window` is a valid `WindowRef` and `GRID` is the `w_grid` field offset.
+    // SAFETY: `window` is a valid `WindowRef` and `win::GRID` is the `w_grid` field.
     unsafe {
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
-            window.as_ptr().cast::<u8>().add(GRID).cast(),
+            window.field(reovim_state::typed_refs::win::GRID).cast(),
             row,
         )
     }
@@ -52,7 +52,11 @@ macro_rules! ui {
     };
 }
 ui!(reovim_edit_putchar, (character: i32, highlight: bool) -> (), _h, {
-    if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()
+    use reovim_state::typed_refs::{FieldOffset, WindowRef, WindowTag, win};
+    const WIN_ALLOC_CHARS: FieldOffset<WindowTag, *mut u32> =
+        FieldOffset::new(ALLOCATED_CHARACTERS);
+    let win_ref = WindowRef::from_raw_unchecked(window().cast());
+    if win_ref.read(WIN_ALLOC_CHARS).is_null()
         && (*crate::startup::globals_retired::default_grid
             .get()
             .cast_const()
@@ -73,20 +77,20 @@ ui!(reovim_edit_putchar, (character: i32, highlight: bool) -> (), _h, {
     } else {
         0
     };
-    let row = *window().add(ROW).cast::<i32>();
+    let row = win_ref.read(win::WROW);
     super::with_edit_state(|s| s.put_char = super::PutCharState::None);
-    grid_start(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()), row);
+    grid_start(win_ref, row);
     let col;
     let mut next_state = super::PutCharState::None;
-    if *window().add(RIGHTLEFT).cast::<i32>() != 0 {
-        col = *window().add(WIDTH).cast::<i32>() - 1 - *window().add(COLUMN).cast::<i32>();
+    if win_ref.read(win::RIGHTLEFT) != 0 {
+        col = win_ref.read(win::VIEW_WIDTH) - 1 - win_ref.read(win::WCOL);
         if grid_character(col, ptr::null_mut()) == 0 {
             grid_put(col - 1, SPACE, attr);
-            *window().add(COLUMN).cast::<i32>() -= 1;
+            win_ref.write(win::WCOL, win_ref.read(win::WCOL) - 1);
             next_state = super::PutCharState::RightLeftDoubleWidth;
         }
     } else {
-        col = *window().add(COLUMN).cast::<i32>();
+        col = win_ref.read(win::WCOL);
         if grid_character(col + 1, ptr::null_mut()) == 0 {
             next_state = super::PutCharState::DoubleWidth;
         }
@@ -108,10 +112,12 @@ ui!(reovim_edit_putchar, (character: i32, highlight: bool) -> (), _h, {
     grid_flush();
 });
 ui!(reovim_edit_unputchar, () -> (), _h, {
+    use reovim_state::typed_refs::{WindowRef, win};
     match super::with_edit_state(|s| s.put_char) {
         super::PutCharState::None => {}
         super::PutCharState::RightLeftDoubleWidth => {
-            *window().add(COLUMN).cast::<i32>() += 1;
+            let win_ref = WindowRef::from_raw_unchecked(window().cast());
+            win_ref.write(win::WCOL, win_ref.read(win::WCOL) + 1);
             crate::input::edit::arrow::redraw_line(window().cast(), (*cursor()).line);
         }
         super::PutCharState::DoubleWidth => {
@@ -123,27 +129,30 @@ ui!(reovim_edit_unputchar, () -> (), _h, {
             schar,
             attr,
         } => {
-            grid_start(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()), row);
+            grid_start(WindowRef::from_raw_unchecked(window().cast()), row);
             grid_put(col, schar, attr);
             grid_flush();
         }
     }
 });
 ui!(reovim_display_dollar,(column:i32)->(),h,{
-let column=column.max(0);
- if !crate::input::edit::text::redrawing(){return;}let saved=(*cursor()).col;(*cursor()).col=column;
- let line=super::arrow::current_line();(*cursor()).col-=crate::value::mbyte::reovim_utf_head_off(line,line.add(column as usize));
- columns(window().cast(),0);if *window().add(COLUMN).cast::<i32>()<*window().add(WIDTH).cast::<i32>(){reovim_edit_putchar(36,false);reovim_base::editor_globals::set_dollar_vcol(*window().add(VIRTUAL_COLUMN).cast::<i32>());}(*cursor()).col=saved;
+ use reovim_state::typed_refs::{WindowRef, win};
+ let column=column.max(0);
+  if !crate::input::edit::text::redrawing(){return;}let saved=(*cursor()).col;(*cursor()).col=column;
+  let line=super::arrow::current_line();(*cursor()).col-=crate::value::mbyte::reovim_utf_head_off(line,line.add(column as usize));
+  columns(window().cast(),0);let win_ref=WindowRef::from_raw_unchecked(window().cast());if win_ref.read(win::WCOL)<win_ref.read(win::VIEW_WIDTH){reovim_edit_putchar(36,false);reovim_base::editor_globals::set_dollar_vcol(win_ref.read(win::VIRTUAL_COLUMN));}(*cursor()).col=saved;
 });
 ui!(reovim_undisplay_dollar,()->(),_h,{
  if reovim_base::editor_globals::dollar_vcol()<0{return;}reovim_base::editor_globals::set_dollar_vcol(-1);crate::input::edit::arrow::redraw_line(window().cast(),(*cursor()).line);
 });
 ui!(reovim_get_nolist_virtcol,()->i32,_h,{
-let buf= *window().add(WINDOW_BUFFER).cast::<*mut u8>();
- if buf.is_null()||(*buf.add(BUFFER_FILE).cast::<*mut c_void>()).is_null()||(*cursor()).line>*buf.add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>(){return 0;}
- if *window().add(LIST).cast::<i32>()!=0{let mut p= *crate::startup::globals_retired::p_cpo.get().cast_const().cast::<*const u8>();let mut found=false;while *p!=0{if *p==b'L'{found=true;break;}p=p.add(1);}
- if !found{return crate::input::edit::movement::start_column(cursor());}}
- validate_virtual(window().cast());*window().add(VIRTUAL_COLUMN).cast::<i32>()
+ use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
+ let win_ref = WindowRef::from_raw_unchecked(window().cast());
+ let Some(buf_ref) = BufferRef::from_raw(win_ref.read(win::BUFFER)) else { return 0; };
+ if buf_ref.read(buf::MEMFILE).is_null() || (*cursor()).line > buf_ref.read(buf::LINES) { return 0; }
+ if win_ref.read(win::LIST) != 0 { let mut p = *crate::startup::globals_retired::p_cpo.get().cast_const().cast::<*const u8>(); let mut found = false; while *p != 0 { if *p == b'L' { found = true; break; } p = p.add(1); }
+ if !found { return crate::input::edit::movement::start_column(cursor()); } }
+ validate_virtual(window().cast()); win_ref.read(win::VIRTUAL_COLUMN)
 });
 
 pub(crate) use crate::cursor::viewport::reovim_validate_cursor as validate_cursor;

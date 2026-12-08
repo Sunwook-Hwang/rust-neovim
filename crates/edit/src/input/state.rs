@@ -282,10 +282,10 @@ fn current_mode_bytes() -> ([u8; 4], usize) {
             restart_visual_select: reovim_base::editor_globals::restart_visual_select(),
             finish_operation: *state_hf::finish_operation(),
             motion_force: reovim_base::editor_globals::motion_force(),
-            is_terminal_buf: !(*(*state_hf::buffer())
-                .cast::<u8>()
-                .add(TERMINAL_OFFSET)
-                .cast::<*mut c_void>())
+            is_terminal_buf: !reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *state_hf::buffer(),
+            )
+            .read(reovim_state::typed_refs::buf::TERMINAL)
             .is_null(),
             restart_edit: reovim_base::editor_globals::restart_edit(),
         }

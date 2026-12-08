@@ -128,7 +128,6 @@ fn visual_ptr() -> *mut Position {
     crate::startup::globals_retired::VIsual.get().cast()
 }
 const MAXCOL: i32 = 0x7fffffff;
-const W_CURSOR: usize = 136;
 pub(crate) unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
     // SAFETY: Caller supplies a valid struct pointer and known field byte offset.
     unsafe { p.cast::<u8>().add(offset).cast_mut().cast() }
@@ -138,8 +137,8 @@ pub(crate) unsafe fn load<T: Copy>(p: *const c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
 fn cursor(w: WindowRef) -> *mut Position {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer; `W_CURSOR` is `offsetof(win_T, w_cursor)`.
-    unsafe { field(w.as_ptr(), W_CURSOR) }
+    // SAFETY: `WindowRef` carries a live `win_T` pointer.
+    unsafe { w.field(reovim_state::typed_refs::win::CURSOR).cast() }
 }
 fn one_more(wcol: i32, flags: u32) -> bool {
     // SAFETY: Single-threaded editor runtime; `State`, `VIsual_active`, and `p_sel` are live globals.

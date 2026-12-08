@@ -754,8 +754,14 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
         return count;
     }
 
-    let current = *crate::input::complete::host::current_buffer();
-    let mapped = *current.cast::<u8>().add(BUFFER_MAPPED_OFFSET).cast::<i32>();
+    const BUF_MAPPED_CTRL_C: reovim_state::typed_refs::FieldOffset<
+        reovim_state::typed_refs::BufferTag,
+        i32,
+    > = reovim_state::typed_refs::FieldOffset::new(BUFFER_MAPPED_OFFSET);
+    let mapped = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+        *crate::input::complete::host::current_buffer(),
+    )
+    .read(BUF_MAPPED_CTRL_C);
     if (reovim_base::editor_globals::mapped_ctrl_c() | mapped) & super::state::reovim_get_real_state() != 0 {
         reovim_base::editor_globals::set_ctrl_c_interrupts(false);
     }

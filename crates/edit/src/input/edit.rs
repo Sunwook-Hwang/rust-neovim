@@ -483,9 +483,9 @@ pub fn reovim_set_can_cindent(value: bool) {
 pub fn reovim_ins_need_undo_get() -> bool {
     with_edit_state(|s| s.ins_need_undo)
 }
-export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=*buf.cast::<u8>().add(PROMPT_TEXT_OFFSET).cast::<*mut u8>();if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
+export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf.cast_mut()).read(reovim_state::typed_refs::buf::PROMPT_TEXT);if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
 export!(safe reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
-export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*buffer().add(PROMPT_START_OFFSET).cast::<Position>();let c=&*cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
+export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast()).field(reovim_state::typed_refs::buf::PROMPT_MARK).cast::<Position>();let c=&*cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
 export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
 export!(safe reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&character){let text=[b'0',b'0'+(character/10) as u8,b'0'+(character%10) as u8,0];super::buffer::reovim_AppendToRedobuff(text.as_ptr());}else{super::buffer::reovim_AppendCharToRedobuff(character);}});
 export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
