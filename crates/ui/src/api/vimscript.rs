@@ -301,10 +301,19 @@ fn format_eval_error(expr: &[u8], out: &mut [u8; EVAL_ERROR_BUF_LEN]) -> usize {
     EVAL_ERROR_PREFIX.len() + length + 1
 }
 
+const fn empty_value() -> Value {
+    Value {
+        kind: 0,
+        lock: 0,
+        data: crate::value::Payload { number: 0 },
+    }
+}
+
 unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
+    // SAFETY: Caller guarantees `expr`, `a`, and `e` satisfy the Neovim API eval contract.
     unsafe {
         let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
-        let mut value: Value = mem::zeroed();
+        let mut value = empty_value();
         let mut s = helpers::TryState::default();
         begin(&mut s);
         let ok = evaluator::reovim_eval0(
@@ -359,7 +368,7 @@ pub unsafe fn call_function_typvals(
 ) {
     unsafe {
         let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
-        *out = mem::zeroed();
+        *out = empty_value();
         let mut execution = evaluator::FuncExec::evaluated();
         let line = cursor_line();
         execution.firstline = line;
@@ -391,11 +400,14 @@ unsafe fn call(
             helpers::set_error(e, 1, b"Function called with too many arguments");
             return NIL;
         }
-        let mut values: [Value; 21] = mem::zeroed();
-        for (i, v) in values.iter_mut().enumerate().take(args.size) {
-            converter::reovim_api_object_to_vim(*args.items.add(i), v, e);
+        let mut values = [empty_value(); 21];
+        if args.size > 0 {
+            let arg_items = core::slice::from_raw_parts(args.items, args.size);
+            for (v, &item) in values.iter_mut().zip(arg_items) {
+                converter::reovim_api_object_to_vim(item, v, e);
+            }
         }
-        let mut value: Value = mem::zeroed();
+        let mut value = empty_value();
         call_function_typvals(
             name,
             values.as_mut_ptr(),
@@ -427,7 +439,7 @@ unsafe fn call_dict(
     e: *mut Error,
 ) -> Object {
     unsafe {
-        let mut value: Value = mem::zeroed();
+        let mut value = empty_value();
         let mustfree = input.kind == 4;
         match input.kind {
             4 => {
@@ -889,5 +901,12 @@ mod tests {
         let len2 = super::trim_leading_newline_cstr(&mut without_nl);
         assert_eq!(len2, 5);
         assert_eq!(&without_nl, b"world");
+    }
+
+    #[test]
+    fn empty_value_starts_as_var_unknown() {
+        let v = super::empty_value();
+        assert_eq!(v.kind, 0);
+        assert_eq!(v.lock, 0);
     }
 }

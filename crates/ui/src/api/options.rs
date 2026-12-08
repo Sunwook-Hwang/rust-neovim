@@ -9,7 +9,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    ptr,
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -20,20 +20,64 @@ pub struct Options {
     pub buf: i32,
     pub filetype: String,
 }
+
+impl Options {
+    fn has_scope(&self) -> bool {
+        self.present & super::keydict_masks::option::BIT_SCOPE != 0
+    }
+
+    fn has_win(&self) -> bool {
+        self.present & super::keydict_masks::option::BIT_WIN != 0
+    }
+
+    fn has_buf(&self) -> bool {
+        self.present & super::keydict_masks::option::BIT_BUF != 0
+    }
+
+    fn has_filetype(&self) -> bool {
+        self.present & super::keydict_masks::option::BIT_FILETYPE != 0
+    }
+}
+
+fn parse_option_scope(scope: &[u8]) -> Option<i32> {
+    match scope {
+        b"local" => Some(2),
+        b"global" => Some(1),
+        _ => None,
+    }
+}
+
+fn format_option_scope_mismatch(
+    requested_scope: i32,
+    is_global: bool,
+    is_buf_local: bool,
+    is_win_local: bool,
+    name: &[u8],
+) -> Vec<u8> {
+    let mut text = Vec::with_capacity(54 + name.len());
+    text.extend_from_slice(if requested_scope == 2 {
+        b"'buf' cannot be passed for "
+    } else {
+        b"'win' cannot be passed for "
+    });
+    if is_global {
+        text.extend_from_slice(b"global ");
+    }
+    if is_buf_local {
+        text.extend_from_slice(b"buffer-local ");
+    } else if is_win_local {
+        text.extend_from_slice(b"window-local ");
+    }
+    text.extend_from_slice(b"option '");
+    text.extend_from_slice(name);
+    text.push(b'\'');
+    text
+}
+
 /// `EVENT_FILETYPE`
 const EVENT_FILETYPE: i32 = 58;
-/// `1 << KEYSET_OPTIDX_option__{scope,win,buf,filetype}`
-const OPTION_BITS: [u64; 4] = [
-    super::keydict_masks::option::BIT_SCOPE,
-    super::keydict_masks::option::BIT_WIN,
-    super::keydict_masks::option::BIT_BUF,
-    super::keydict_masks::option::BIT_FILETYPE,
-];
 use super::helpers::{bytes, set_error as fail};
 use crate::screen::field;
-fn has(o: &Options, k: usize) -> bool {
-    o.present & OPTION_BITS[k] != 0
-}
 #[allow(clippy::too_many_arguments)] // Preserve the Native multi-output validator ABI.
 unsafe fn validate(
     o: *const Options,
@@ -47,34 +91,31 @@ unsafe fn validate(
 ) -> i32 {
     unsafe {
         let o = &*o;
-        if has(o, 0) {
-            *flags = match bytes(o.scope.data) {
-                b"local" => 2,
-                b"global" => 1,
-                _ => {
-                    helpers::expected(
-                        e,
-                        c"scope".as_ptr().cast(),
-                        c"'local' or 'global'".as_ptr().cast(),
-                        ptr::null(),
-                    );
-                    return 0;
-                }
+        if o.has_scope() {
+            let Some(parsed) = parse_option_scope(bytes(o.scope.data)) else {
+                helpers::expected(
+                    e,
+                    c"scope".as_ptr().cast(),
+                    c"'local' or 'global'".as_ptr().cast(),
+                    ptr::null(),
+                );
+                return 0;
             };
+            *flags = parsed;
         }
         *scope = 0;
-        if !ft.is_null() && has(o, 3) {
+        if !ft.is_null() && o.has_filetype() {
             *ft = o.filetype.data;
         }
-        if has(o, 1) {
+        if o.has_win() {
             *scope = 1;
             *from = helpers::reovim_api_find_window_by_handle(o.win, e);
             if (*e).kind != -1 {
                 return 0;
             }
         }
-        if has(o, 2) {
-            if has(o, 0) && *flags == 1 {
+        if o.has_buf() {
+            if o.has_scope() && *flags == 1 {
                 fail(e, 1, b"cannot use both global 'scope' and 'buf'");
                 return 0;
             }
@@ -85,11 +126,11 @@ unsafe fn validate(
                 return 0;
             }
         }
-        if has(o, 3) && (has(o, 2) || has(o, 0) || has(o, 1)) {
+        if o.has_filetype() && (o.has_buf() || o.has_scope() || o.has_win()) {
             fail(e, 1, b"cannot use 'filetype' with 'scope', 'buf' or 'win'");
             return 0;
         }
-        if has(o, 1) && has(o, 2) {
+        if o.has_win() && o.has_buf() {
             fail(e, 1, b"cannot use both 'buf' and 'win'");
             return 0;
         }
@@ -103,23 +144,13 @@ unsafe fn validate(
             fail(e, 1, &text);
         } else if (*scope == 1 || *scope == 2) && !options::reovim_option_has_scope(*index, *scope)
         {
-            let mut text = Vec::with_capacity(54 + name_bytes.len());
-            text.extend_from_slice(if *scope == 2 {
-                b"'buf' cannot be passed for "
-            } else {
-                b"'win' cannot be passed for "
-            });
-            if options::reovim_option_has_scope(*index, 0) {
-                text.extend_from_slice(b"global ");
-            }
-            if options::reovim_option_has_scope(*index, 2) {
-                text.extend_from_slice(b"buffer-local ");
-            } else if options::reovim_option_has_scope(*index, 1) {
-                text.extend_from_slice(b"window-local ");
-            }
-            text.extend_from_slice(b"option '");
-            text.extend_from_slice(name_bytes);
-            text.push(b'\'');
+            let text = format_option_scope_mismatch(
+                *scope,
+                options::reovim_option_has_scope(*index, 0),
+                options::reovim_option_has_scope(*index, 2),
+                options::reovim_option_has_scope(*index, 1),
+                name_bytes,
+            );
             fail(e, 1, &text);
         }
         i32::from((*e).kind == -1)
@@ -150,7 +181,11 @@ unsafe fn ft_buffer(
             fail(e, 0, b"Could not load internal buffer");
             return b;
         }
-        let mut reference = mem::zeroed::<buffer::Reference>();
+        let mut reference = buffer::Reference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        };
         buffer::reovim_buffer_reference(&mut reference, b);
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(aco, b);
         *used = true;
@@ -183,7 +218,7 @@ unsafe fn ft_buffer(
         if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
             return b;
         }
-        let mut saved = mem::zeroed();
+        let mut saved = helpers::TryState::default();
         helpers::reovim_api_try_enter(&mut saved);
         let did = do_filetype_autocmd(b, true);
         helpers::reovim_api_try_leave(&saved, e);
@@ -202,7 +237,11 @@ unsafe fn ft_buffer(
 unsafe fn wipe(b: *mut c_void) {
     unsafe {
         crate::value::window::eval_retired::reovim_window_block(true);
-        let mut reference = mem::zeroed::<buffer::Reference>();
+        let mut reference = buffer::Reference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        };
         buffer::reovim_buffer_reference(&mut reference, b);
         window::reovim_close_windows(b, false);
         if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast())
@@ -317,7 +356,7 @@ unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) ->
             e,
         ) == 0
         {
-            return mem::zeroed();
+            return helpers::empty_dict();
         }
         let b = if scope == 2 {
             from
@@ -354,8 +393,9 @@ pub unsafe extern "C-unwind" fn entry_nvim_get_option_value(
     o: *const Options,
     e: *mut Error,
 ) -> Object {
-    let mut aco = mem::MaybeUninit::<AcoSave>::uninit();
-    unsafe { get(name, o, e, aco.as_mut_ptr().cast()) }
+    let mut aco = AcoSave([0u8; 56]);
+    // SAFETY: `aco` is stack-owned with `aco_save_T` layout; caller upholds C-unwind ABI.
+    unsafe { get(name, o, e, (&raw mut aco).cast()) }
 }
 /// # Safety
 /// Retains Neovim's `nvim_set_option_value` C entry point contract.
@@ -384,5 +424,46 @@ pub unsafe extern "C-unwind" fn entry_nvim_get_option_info2(
     a: *mut Arena,
     e: *mut Error,
 ) -> Dict {
+    // SAFETY: Caller upholds Neovim's `nvim_get_option_info2` C entry point contract.
     unsafe { info(name, o, a, e) }
+}
+
+#[cfg(test)]
+mod options_api_safe_tests {
+    use super::{AcoSave, Options, format_option_scope_mismatch, parse_option_scope};
+
+    #[test]
+    fn parse_option_scope_and_mismatch_formatter() {
+        assert_eq!(parse_option_scope(b"local"), Some(2));
+        assert_eq!(parse_option_scope(b"global"), Some(1));
+        assert_eq!(parse_option_scope(b"invalid"), None);
+
+        assert_eq!(
+            format_option_scope_mismatch(2, true, false, true, b"number"),
+            b"'buf' cannot be passed for global window-local option 'number'"
+        );
+        assert_eq!(
+            format_option_scope_mismatch(1, false, true, false, b"filetype"),
+            b"'win' cannot be passed for buffer-local option 'filetype'"
+        );
+
+        let empty_str = crate::decoration::ApiString {
+            data: core::ptr::null_mut(),
+            size: 0,
+        };
+        let opts = Options {
+            present: super::super::keydict_masks::option::BIT_BUF
+                | super::super::keydict_masks::option::BIT_SCOPE,
+            scope: empty_str,
+            win: 0,
+            buf: 1,
+            filetype: empty_str,
+        };
+        assert!(opts.has_scope());
+        assert!(opts.has_buf());
+        assert!(!opts.has_win());
+        assert!(!opts.has_filetype());
+        assert_eq!(core::mem::size_of::<AcoSave>(), 56);
+        assert_eq!(core::mem::align_of::<AcoSave>(), 8);
+    }
 }

@@ -328,16 +328,18 @@ pub unsafe extern "C" fn show_popupmenu() {
 /// # Safety
 /// Arguments follow the C contract (`eap` may be NULL).
 pub unsafe extern "C" fn execute_menu(eap: *const c_void, menu: *mut Menu, mode_idx: i32) {
-    let mut saved = core::mem::MaybeUninit::<SaveState>::uninit();
-    unsafe { reovim_execute_menu(eap, menu, mode_idx, saved.as_mut_ptr().cast()) }
+    let mut saved = SaveState([0u8; SAVE_STATE_SIZE]);
+    // SAFETY: `saved` is stack-owned with `save_state_T` layout; caller upholds C contract.
+    unsafe { reovim_execute_menu(eap, menu, mode_idx, (&raw mut saved).cast()) }
 }
 /// `void ex_emenu(exarg_T *eap)`
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
 pub unsafe extern "C" fn ex_emenu(eap: *const c_void) {
-    let mut saved = core::mem::MaybeUninit::<SaveState>::uninit();
-    unsafe { reovim_ex_emenu(eap, saved.as_mut_ptr().cast()) }
+    let mut saved = SaveState([0u8; SAVE_STATE_SIZE]);
+    // SAFETY: `saved` is stack-owned with `save_state_T` layout; caller upholds C contract.
+    unsafe { reovim_ex_emenu(eap, (&raw mut saved).cast()) }
 }
 /// `void ex_menutranslate(exarg_T *eap)`
 ///

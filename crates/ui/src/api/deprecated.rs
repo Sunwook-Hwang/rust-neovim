@@ -136,12 +136,16 @@ unsafe fn highlight(
             end = 0;
             end_line += 1;
         }
-        let mut decor: decoration::InlineDecoration = mem::zeroed();
-        decor.data.highlight = decoration::InlineHighlight {
-            flags: 0,
-            priority: 0x1000,
-            highlight: group,
-            conceal_char: 0,
+        let decor = decoration::InlineDecoration {
+            ext: false,
+            data: decoration::InlineData {
+                highlight: decoration::InlineHighlight {
+                    flags: 0,
+                    priority: 0x1000,
+                    highlight: group,
+                    conceal_char: 0,
+                },
+            },
         };
         crate::extmark::extmark_set(
             buf,
