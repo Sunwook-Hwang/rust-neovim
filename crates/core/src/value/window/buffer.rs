@@ -159,10 +159,6 @@ fn buflist_findnr(number: i32) -> *mut c_void {
     let lookup = resolve_buf_lookup_number(number, alt_fnum);
     eval_retired::reovim_buffer_lookup(lookup)
 }
-fn buflist_findnr_live<'a>(number: i32) -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
-    // SAFETY: `buflist_findnr` returns null or a live `buf_T*` from the editor buffer table.
-    unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buflist_findnr(number)) }
-}
 fn buflist_findnr_live_mut<'a>(number: i32) -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
     // SAFETY: `buflist_findnr` returns null or a live writable `buf_T*` from the editor buffer table.
     unsafe { reovim_base::typed_refs::LiveBufferMut::from_raw(buflist_findnr(number)) }
@@ -172,9 +168,10 @@ pub fn reovim_buflist_findnr(number: i32) -> *mut c_void {
 }
 fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
     use reovim_base::typed_refs::buf;
-    let Some(live_buf) = buflist_findnr_live(number) else {
+    let Some(live_buf_mut) = buflist_findnr_live_mut(number) else {
         return ptr::null_mut();
     };
+    let live_buf = live_buf_mut.as_ref();
     let name = if full != 0 {
         live_buf.read(buf::FULL_NAME)
     } else {
@@ -280,7 +277,8 @@ fn buflist_findfmark(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) 
 export!(live_buf reovim_buflist_findfmark,buflist_findfmark,()->*mut c_void);
 fn buflist_name_nr_live(number: i32) -> Option<(*mut u8, i32)> {
     use reovim_base::typed_refs::{buf, fmark};
-    let live_buf = buflist_findnr_live(number)?;
+    let live_buf_mut = buflist_findnr_live_mut(number)?;
+    let live_buf = live_buf_mut.as_ref();
     let fname = live_buf.read(buf::FNAME);
     if fname.is_null() {
         return None;
@@ -1913,13 +1911,14 @@ fn buflist_findpat(
 export!(byte_range_pat reovim_buflist_findpat, buflist_findpat);
 pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) -> i32 {
     use reovim_base::typed_refs::win;
-    let Some(buf_ref) = buflist_findnr_live(number) else {
+    let Some(buf_mut) = buflist_findnr_live_mut(number) else {
         super::host::window_command_error(
             i32::from(options & super::GETFILE_ALT == 0 || number != 0),
             number,
         );
         return 0;
     };
+    let buf_ref = buf_mut.as_ref();
     if Some(buf_ref) == super::host::curbuf_live() {
         return 1;
     }
