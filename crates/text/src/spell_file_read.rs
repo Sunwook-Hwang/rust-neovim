@@ -262,10 +262,6 @@ fn read_region_into(r: &mut Reader, regions: &mut [u8; 17], n: i32) -> i32 {
     0
 }
 
-fn tables_equal(a: &Table, b: &Table) -> bool {
-    a.word == b.word && a.upper == b.upper && a.fold == b.fold && a.capitals == b.capitals
-}
-
 fn build_charflags_table(flags: &[u8], mut fol: &[u8], arabic: bool) -> Table {
     let mut t = Table {
         word: [false; 256],
@@ -291,11 +287,11 @@ fn build_charflags_table(flags: &[u8], mut fol: &[u8], arabic: bool) -> Table {
     t
 }
 
-unsafe fn finish(t: *mut Table) -> i32 {
-    // SAFETY: Caller passes a valid `Table` pointer; `spelltab` and `did_set_spelltab` are main-thread globals.
+fn finish_table(t: &Table) -> i32 {
+    // SAFETY: `spelltab` and `did_set_spelltab` are main-thread globals; `emsg` expects a NUL-terminated C string.
     unsafe {
         if *did_set_spelltab.get() {
-            if !tables_equal(&*spelltab.get(), &*t) {
+            if *spelltab.get() != *t {
                 emsg(
                     c"E763: Word characters differ between spell files"
                         .as_ptr()
@@ -304,7 +300,7 @@ unsafe fn finish(t: *mut Table) -> i32 {
                 return 0;
             }
         } else {
-            ptr::copy_nonoverlapping(t, spelltab.get(), 1);
+            *spelltab.get() = *t;
             *did_set_spelltab.get() = true;
         }
         1
@@ -321,13 +317,10 @@ unsafe fn charflags(f: *const u8, n: i32, fol: *const u8) {
         let fol_bytes = CStr::from_ptr(fol.cast()).to_bytes();
         (flags, fol_bytes, arabic_shaping())
     };
-    let mut t = build_charflags_table(flags, fol_bytes, arabic);
-    // SAFETY: `t` is a valid initialized `Table` on the main thread.
-    unsafe {
-        finish(&mut t);
-    }
+    let t = build_charflags_table(flags, fol_bytes, arabic);
+    finish_table(&t);
 }
-unsafe fn read_charflags(r: &mut Reader) -> i32 {
+fn read_charflags(r: &mut Reader) -> i32 {
     let f = match read_cnt_vec(r, 1) {
         Ok(v) => v,
         Err(e) => return e,
@@ -337,11 +330,10 @@ unsafe fn read_charflags(r: &mut Reader) -> i32 {
         Err(e) => return e,
     };
     if !f.is_empty() && !t.is_empty() {
-        // SAFETY: `arabic_shaping` reads global option slots; `finish` updates main-thread `spelltab`.
-        unsafe {
-            let mut tab = build_charflags_table(&f, &t, arabic_shaping());
-            finish(&mut tab);
-        }
+        // SAFETY: `arabic_shaping` reads global option slots on the main editor thread.
+        let arabic = unsafe { arabic_shaping() };
+        let tab = build_charflags_table(&f, &t, arabic);
+        finish_table(&tab);
     }
     if f.is_empty() != t.is_empty() {
         FORM
@@ -349,32 +341,30 @@ unsafe fn read_charflags(r: &mut Reader) -> i32 {
         0
     }
 }
-unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
-    unsafe {
-        let n = r.get2c();
-        if n <= 0 {
+fn prefcond(r: &mut Reader, slang: &mut Slang) -> i32 {
+    let n = r.get2c();
+    if n <= 0 {
+        return FORM;
+    }
+    slang.sl_prefprog = vec![ptr::null_mut(); n as usize];
+    for slot in &mut slang.sl_prefprog {
+        let z = r.byte();
+        if !(0..254).contains(&z) {
             return FORM;
         }
-        let slang = &mut *p;
-        slang.sl_prefprog = vec![ptr::null_mut(); n as usize];
-        for slot in &mut slang.sl_prefprog {
-            let z = r.byte();
-            if !(0..254).contains(&z) {
-                return FORM;
+        if z > 0 {
+            let mut b = [0u8; 255];
+            b[0] = b'^';
+            let res = bytes_into_slice(r, &mut b[1..1 + z as usize], true);
+            if res != 0 {
+                return res;
             }
-            if z > 0 {
-                let mut b = [0u8; 255];
-                b[0] = b'^';
-                let res = bytes_into_slice(r, &mut b[1..1 + z as usize], true);
-                if res != 0 {
-                    return res;
-                }
-                b[z as usize + 1] = 0;
-                *slot = vim_regcomp(b.as_ptr(), 3).cast();
-            }
+            b[z as usize + 1] = 0;
+            // SAFETY: `b` is a NUL-terminated regex pattern; `vim_regcomp` runs on the main thread.
+            *slot = unsafe { vim_regcomp(b.as_ptr(), 3).cast() };
         }
-        0
     }
+    0
 }
 fn rep(r: &mut Reader, list: &mut Vec<RepEntry>, first: &mut [i16; 256]) -> i32 {
     let n = r.get2c();
@@ -592,71 +582,77 @@ fn read_sofo(r: &mut Reader, slang: &mut Slang) -> i32 {
         Err(err) => err,
     }
 }
-unsafe fn compound(r: &mut Reader, p: *mut Slang, len: i32) -> i32 {
-    unsafe {
-        let mut todo = len;
-        if todo < 2 {
-            return FORM;
-        }
-        todo -= 1;
-        let mut c = r.byte();
-        if c < 2 {
-            c = 254;
-        }
-        (*p).sl_compmax = c;
-        todo -= 1;
-        c = r.byte();
-        if c < 1 {
-            c = 0;
-        }
-        (*p).sl_compminlen = c;
-        todo -= 1;
-        c = r.byte();
-        if c < 1 {
-            c = 254;
-        }
-        (*p).sl_compsylmax = c;
-        // The optional compound-options part starts with a NUL; anything else is the pattern.
-        if r.data.get(r.pos) == Some(&0) {
-            r.pos += 1;
-            todo -= 1;
-            c = r.byte();
-            todo -= 1;
-            (*p).sl_compoptions = c;
-            let g = &mut (*p).sl_comppat;
-            c = r.get2c();
-            if c < 0 {
-                return TRUNC;
-            }
-            todo -= 2;
-            g.clear();
-            g.reserve(c as usize);
-            loop {
-                c -= 1;
-                if c < 0 {
-                    break;
-                }
-                let bytes = match read_cnt_vec(r, 1) {
-                    Ok(b) => b,
-                    Err(err) => return err,
-                };
-                todo -= (bytes.len() as i32) + 1;
-                g.push(bytes);
-            }
-        }
-        if !(0..=100000).contains(&todo) {
-            return FORM;
-        }
-        let Ok(raw_rules) = r.take(todo as usize) else {
-            return TRUNC;
-        };
-        let parsed = parse_compound_spec(raw_rules);
-        (*p).sl_compstartflags = parsed.compstartflags;
-        (*p).sl_compallflags = parsed.compallflags;
-        (*p).sl_comprules = parsed.comprules;
-        (*p).sl_compprog = vim_regcomp(parsed.pat.as_ptr(), 7).cast();
-        if (*p).sl_compprog.is_null() { FORM } else { 0 }
+/// Pure Safe Rust parser for the binary `SN_COMPOUND` section: populates `slang`'s compound
+/// limits, options, patterns, and flags, returning the NUL-terminated Vim regex pattern to compile.
+fn parse_compound_section(r: &mut Reader, slang: &mut Slang, len: i32) -> Result<Vec<u8>, i32> {
+    let mut todo = len;
+    if todo < 2 {
+        return Err(FORM);
     }
+    todo -= 1;
+    let mut c = r.byte();
+    if c < 2 {
+        c = 254;
+    }
+    slang.sl_compmax = c;
+    todo -= 1;
+    c = r.byte();
+    if c < 1 {
+        c = 0;
+    }
+    slang.sl_compminlen = c;
+    todo -= 1;
+    c = r.byte();
+    if c < 1 {
+        c = 254;
+    }
+    slang.sl_compsylmax = c;
+    // The optional compound-options part starts with a NUL; anything else is the pattern.
+    if r.data.get(r.pos) == Some(&0) {
+        r.pos += 1;
+        todo -= 1;
+        c = r.byte();
+        todo -= 1;
+        slang.sl_compoptions = c;
+        let g = &mut slang.sl_comppat;
+        c = r.get2c();
+        if c < 0 {
+            return Err(TRUNC);
+        }
+        todo -= 2;
+        g.clear();
+        g.reserve(c as usize);
+        loop {
+            c -= 1;
+            if c < 0 {
+                break;
+            }
+            let bytes = read_cnt_vec(r, 1)?;
+            todo -= (bytes.len() as i32) + 1;
+            g.push(bytes);
+        }
+    }
+    if !(0..=100000).contains(&todo) {
+        return Err(FORM);
+    }
+    let Ok(raw_rules) = r.take(todo as usize) else {
+        return Err(TRUNC);
+    };
+    let parsed = parse_compound_spec(raw_rules);
+    slang.sl_compstartflags = parsed.compstartflags;
+    slang.sl_compallflags = parsed.compallflags;
+    slang.sl_comprules = parsed.comprules;
+    Ok(parsed.pat)
+}
+
+fn compound(r: &mut Reader, slang: &mut Slang, len: i32) -> i32 {
+    let pat = match parse_compound_section(r, slang, len) {
+        Ok(p) => p,
+        Err(err) => return err,
+    };
+    // SAFETY: `pat` is NUL-terminated by `parse_compound_spec`; `vim_regcomp` runs on the main thread.
+    slang.sl_compprog = unsafe { vim_regcomp(pat.as_ptr(), 7).cast() };
+    if slang.sl_compprog.is_null() { FORM } else { 0 }
 }
 
 struct ParsedCompoundSpec {
@@ -754,17 +750,16 @@ pub(crate) fn parse_map_entries(
     dupes
 }
 
-unsafe fn map(p: *mut Slang, input: *const u8) {
-    // SAFETY: Caller passes a live `Slang` and NUL-terminated `input`.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
-        if bytes.is_empty() {
-            (*p).sl_has_map = false;
-            return;
-        }
-        (*p).sl_has_map = true;
-        let dupes = parse_map_entries(bytes, &mut (*p).sl_map_array, &mut (*p).sl_map_hash);
-        for _ in 0..dupes {
+fn apply_map_bytes(slang: &mut Slang, bytes: &[u8]) {
+    if bytes.is_empty() {
+        slang.sl_has_map = false;
+        return;
+    }
+    slang.sl_has_map = true;
+    let dupes = parse_map_entries(bytes, &mut slang.sl_map_array, &mut slang.sl_map_hash);
+    for _ in 0..dupes {
+        // SAFETY: Static NUL-terminated error message on the main editor thread.
+        unsafe {
             emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
         }
     }
@@ -986,7 +981,7 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
                     (*p).sl_midword = Some(mid);
                     0
                 }
-                3 => prefcond(r, p),
+                3 => prefcond(r, &mut *p),
                 4 => rep(r, &mut (*p).sl_rep, &mut (*p).sl_rep_first),
                 12 => rep(r, &mut (*p).sl_repsal, &mut (*p).sl_repsal_first),
                 5 => sal(r, &mut *p, arabic_shaping()),
@@ -999,16 +994,7 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
                         Some(z) => &bytes[..z],
                         None => bytes,
                     };
-                    if bytes.is_empty() {
-                        (*p).sl_has_map = false;
-                    } else {
-                        (*p).sl_has_map = true;
-                        let dupes =
-                            parse_map_entries(bytes, &mut (*p).sl_map_array, &mut (*p).sl_map_hash);
-                        for _ in 0..dupes {
-                            emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
-                        }
-                    }
+                    apply_map_bytes(&mut *p, bytes);
                     0
                 }
                 13 => words(r, &mut *p, n),
@@ -1024,7 +1010,7 @@ unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
                     (*p).sl_nocompoundsugs = true;
                     0
                 }
-                8 => compound(r, p, n),
+                8 => compound(r, &mut *p, n),
                 10 => {
                     (*p).sl_nobreak = true;
                     0
@@ -1145,8 +1131,21 @@ macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_spell_file_set_charflags,charflags,(f:*const u8,n:i32,t:*const u8)->());
-export!(reovim_spell_file_finish,finish,(t:*mut Table)->i32);
-export!(reovim_spell_file_map,map,(p:*mut Slang,s:*const u8)->());
+
+/// # Safety
+/// Native passes a valid `Table` pointer on the main editor thread.
+pub unsafe extern "C-unwind" fn reovim_spell_file_finish(t: *mut Table) -> i32 {
+    // SAFETY: Caller passes a valid initialized `Table` pointer.
+    finish_table(unsafe { &*t })
+}
+
+/// # Safety
+/// Native passes a live `Slang` pointer and a NUL-terminated MAP string `s`.
+pub unsafe extern "C-unwind" fn reovim_spell_file_map(p: *mut Slang, s: *const u8) {
+    // SAFETY: Caller passes a live `Slang` and NUL-terminated `s`.
+    let (slang, bytes) = unsafe { (&mut *p, CStr::from_ptr(s.cast()).to_bytes()) };
+    apply_map_bytes(slang, bytes);
+}
 /// Pure Safe Rust check for whether a byte terminates a SAL rule's leading characters.
 pub const fn is_sal_lead_terminator(c: i32) -> bool {
     c > 0 && c < 128 && matches!(c as u8, b'0'..=b'9' | b'(' | b'-' | b'<' | b'^' | b'$')
@@ -1293,7 +1292,7 @@ mod spell_file_read_safe_tests {
         assert!(tab.word[128] && tab.upper[128]);
         assert_eq!(tab.fold[128], 129);
         assert_eq!(tab.capitals[129], 128);
-        assert!(super::tables_equal(&tab, &tab));
+        assert_eq!(tab, tab);
 
         let mut slang = crate::spell_models::Slang::new();
         let mut wr = super::Reader::from_bytes(b"the\0hello\0".to_vec());
@@ -1306,5 +1305,43 @@ mod spell_file_read_safe_tests {
         assert!(slang.sl_sal.is_sofo());
         assert_eq!(slang.sl_sal_first[b'a' as usize], i32::from(b'1'));
         assert_eq!(slang.sl_sal_first[b'b' as usize], i32::from(b'2'));
+    }
+
+    #[test]
+    fn parse_compound_section_handles_options_patterns_and_clamping() {
+        // Without optional NUL options prefix: compmax=1 (clamps to 254), compminlen=0 (clamps to 0),
+        // compsylmax=0 (clamps to 254), rules="ab/cd" (len = 8)
+        let mut slang = crate::spell_models::Slang::new();
+        let mut r = super::Reader::from_bytes(vec![1, 0, 0, b'a', b'b', b'/', b'c', b'd']);
+        let pat = super::parse_compound_section(&mut r, &mut slang, 8).expect("valid compound");
+        assert_eq!(slang.sl_compmax, 254);
+        assert_eq!(slang.sl_compminlen, 0);
+        assert_eq!(slang.sl_compsylmax, 254);
+        assert_eq!(slang.sl_compstartflags, b"ac");
+        assert_eq!(slang.sl_compallflags, b"abcd");
+        assert_eq!(slang.sl_comprules.as_deref(), Some(b"ab/cd".as_slice()));
+        assert_eq!(pat, b"^\\(ab\\|cd\\)$\0");
+
+        // With optional NUL options prefix: compmax=4, compminlen=3, compsylmax=6,
+        // NUL, compoptions=5, 1 comppat ("xy"), rules="a+b"
+        let mut data = vec![4, 3, 6, 0, 5, 0, 1, 2, b'x', b'y', b'a', b'+', b'b'];
+        let total_len = data.len() as i32;
+        let mut r2 = super::Reader::from_bytes(core::mem::take(&mut data));
+        let pat2 = super::parse_compound_section(&mut r2, &mut slang, total_len)
+            .expect("valid compound with options");
+        assert_eq!(slang.sl_compmax, 4);
+        assert_eq!(slang.sl_compminlen, 3);
+        assert_eq!(slang.sl_compsylmax, 6);
+        assert_eq!(slang.sl_compoptions, 5);
+        assert_eq!(slang.sl_comppat, vec![b"xy".to_vec()]);
+        assert!(slang.sl_comprules.is_none());
+        assert_eq!(pat2, b"^\\(a\\+b\\)$\0");
+
+        // Too-short section returns FORM
+        let mut short_r = super::Reader::from_bytes(vec![2]);
+        assert_eq!(
+            super::parse_compound_section(&mut short_r, &mut slang, 1),
+            Err(FORM)
+        );
     }
 }

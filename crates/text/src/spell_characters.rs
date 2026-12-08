@@ -40,6 +40,7 @@ pub const OFF_B_CJK: usize = 1124;
 pub const OFF_B_CHARTAB: usize = 5592;
 
 #[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Table {
     pub word: [bool; 256],
     pub upper: [bool; 256],

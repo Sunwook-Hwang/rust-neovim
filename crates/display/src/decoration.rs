@@ -1415,11 +1415,57 @@ pub struct MarkKey {
     pub flags: u16,
     pub decoration: InlineData,
 }
+impl Default for MarkKey {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            position: MarkPos { row: 0, col: 0 },
+            namespace: 0,
+            id: 0,
+            flags: 0,
+            decoration: InlineData {
+                ext: ExtDecoration {
+                    sign_index: 0,
+                    virtual_text: ptr::null_mut(),
+                },
+            },
+        }
+    }
+}
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct MarkPair {
     pub start: MarkKey,
     pub end: MarkPos,
     pub end_right_gravity: bool,
+}
+impl Default for MarkPair {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            start: MarkKey::default(),
+            end: MarkPos { row: 0, col: 0 },
+            end_right_gravity: false,
+        }
+    }
+}
+#[inline]
+const fn empty_mark_iter() -> MarkIter {
+    MarkIter {
+        position: MarkPos { row: 0, col: 0 },
+        level: 0,
+        node: ptr::null_mut(),
+        index: 0,
+        stack: [const {
+            MarkStack {
+                oldcol: 0,
+                index: 0,
+            }
+        }; 20],
+        intersection_index: 0,
+        intersection_position: MarkPos { row: 0, col: 0 },
+        intersection_position_x: MarkPos { row: 0, col: 0 },
+    }
 }
 // Both views are checked against Native MTKey/MTPair/MarkTreeIter in marktree_layout.py.
 const _: () = {
@@ -1657,9 +1703,9 @@ unsafe fn insert_range(_h: &Decorations, state: *mut DecorState, range: *mut Dec
             },
         );
         crate::decoration_retired::reserve_index(state);
-        let item = (*state).indices.items.add(begin);
-        ptr::copy(item, item.add(1), count - begin);
-        *item = index;
+        let indices = core::slice::from_raw_parts_mut((*state).indices.items, count + 1);
+        indices.copy_within(begin..count, begin + 1);
+        indices[begin] = index;
     }
 }
 unsafe fn add_virtual(
@@ -1925,13 +1971,12 @@ unsafe fn redraw_start(
         ) {
             return false;
         }
-        let mut pair = core::mem::MaybeUninit::<MarkPair>::uninit();
+        let mut pair = MarkPair::default();
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
             (marks).cast(),
             mark_iter(iterator),
-            mark_pair(pair.as_mut_ptr()),
+            mark_pair(&mut pair),
         ) {
-            let pair = pair.assume_init_ref();
             let mark = pair.start;
             if mark.flags & MARK_INVALID != 0 || mark.flags & MARK_DECOR == 0 {
                 continue;
@@ -2051,7 +2096,7 @@ pub unsafe extern "C" fn reovim_decor_find_virttext(
     unsafe {
         let h = &Decorations;
         let marks = tree(h, buffer);
-        let mut iterator: MarkIter = core::mem::zeroed();
+        let mut iterator = empty_mark_iter();
         crate::marktree::abi::reovim_mt_marktree_itr_get(
             (marks).cast(),
             row,
@@ -2339,20 +2384,20 @@ unsafe fn conceal_line(h: &Decorations, window: *mut c_void, row: i32, check_cur
             return reovim_decor_providers_invoke_conceal_line(window, row);
         }
         let marks = tree(h, buffer);
-        let mut iterator = core::mem::MaybeUninit::<MarkIter>::uninit();
+        let mut iterator = empty_mark_iter();
         crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
             (marks).cast(),
             row,
             0,
-            mark_iter(iterator.as_mut_ptr()),
+            mark_iter(&mut iterator),
         );
-        let mut pair = core::mem::MaybeUninit::<MarkPair>::uninit();
+        let mut pair = MarkPair::default();
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
             (marks).cast(),
-            mark_iter(iterator.as_mut_ptr()),
-            mark_pair(pair.as_mut_ptr()),
+            mark_iter(&mut iterator),
+            mark_pair(&mut pair),
         ) {
-            let mark = pair.assume_init_ref().start;
+            let mark = pair.start;
             if mark.flags & (1 << 13) != 0
                 && crate::decoration_retired::visible_namespace(mark.namespace, window)
             {
@@ -2361,11 +2406,11 @@ unsafe fn conceal_line(h: &Decorations, window: *mut c_void, row: i32, check_cur
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
             (marks).cast(),
-            mark_iter(iterator.as_mut_ptr()),
+            mark_iter(&mut iterator),
             CONCEAL_FILTER.as_ptr(),
         );
-        while !(*iterator.as_ptr()).node.is_null() {
-            let mark = mark_current(iterator.as_mut_ptr());
+        while !iterator.node.is_null() {
+            let mark = mark_current(&mut iterator);
             if mark.position.row > row {
                 break;
             }
@@ -2376,7 +2421,7 @@ unsafe fn conceal_line(h: &Decorations, window: *mut c_void, row: i32, check_cur
             }
             crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
                 (marks).cast(),
-                mark_iter(iterator.as_mut_ptr()),
+                mark_iter(&mut iterator),
                 row + 1,
                 0,
                 CONCEAL_FILTER.as_ptr(),
@@ -2483,22 +2528,22 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             return;
         }
         let marks = tree(h, buffer);
-        let mut iterator = core::mem::MaybeUninit::<MarkIter>::uninit();
-        let mut pair = core::mem::MaybeUninit::<MarkPair>::uninit();
+        let mut iterator = empty_mark_iter();
+        let mut pair = MarkPair::default();
         let mut signs = Vec::<SignItem>::new();
         let mut num_text = 0;
         crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
             (marks).cast(),
             row,
             0,
-            mark_iter(iterator.as_mut_ptr()),
+            mark_iter(&mut iterator),
         );
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
             (marks).cast(),
-            mark_iter(iterator.as_mut_ptr()),
-            mark_pair(pair.as_mut_ptr()),
+            mark_iter(&mut iterator),
+            mark_pair(&mut pair),
         ) {
-            let mark = pair.assume_init_ref().start;
+            let mark = pair.start;
             if mark.flags & MARK_INVALID == 0
                 && mark.flags & ((1 << 9) | (1 << 10)) != 0
                 && crate::decoration_retired::visible_namespace(mark.namespace, window)
@@ -2513,11 +2558,11 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
             (marks).cast(),
-            mark_iter(iterator.as_mut_ptr()),
+            mark_iter(&mut iterator),
             SIGN_FILTER.as_ptr(),
         );
-        while !(*iterator.as_ptr()).node.is_null() {
-            let mark = mark_current(iterator.as_mut_ptr());
+        while !iterator.node.is_null() {
+            let mark = mark_current(&mut iterator);
             if mark.position.row != row {
                 break;
             }
@@ -2534,7 +2579,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             }
             crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
                 (marks).cast(),
-                mark_iter(iterator.as_mut_ptr()),
+                mark_iter(&mut iterator),
                 row + 1,
                 0,
                 SIGN_FILTER.as_ptr(),
@@ -2621,17 +2666,17 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
         }
         let mut counts = vec![0i32; (row2 + 1 - row1) as usize];
         let marks = tree(h, buffer);
-        let mut iterator = core::mem::MaybeUninit::<MarkIter>::uninit();
-        let mut pair: MarkPair = core::mem::zeroed();
+        let mut iterator = empty_mark_iter();
+        let mut pair = MarkPair::default();
         crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
             (marks).cast(),
             row1,
             0,
-            mark_iter(iterator.as_mut_ptr()),
+            mark_iter(&mut iterator),
         );
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
             (marks).cast(),
-            mark_iter(iterator.as_mut_ptr()),
+            mark_iter(&mut iterator),
             mark_pair(&mut pair),
         ) {
             if pair.start.flags & (1 << 9) != 0 && pair.start.flags & MARK_INVALID == 0 {
@@ -2642,11 +2687,11 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
             (marks).cast(),
-            mark_iter(iterator.as_mut_ptr()),
+            mark_iter(&mut iterator),
             SIGN_TEXT_FILTER.as_ptr(),
         );
-        while !(*iterator.as_ptr()).node.is_null() {
-            let mark = mark_current(iterator.as_mut_ptr());
+        while !iterator.node.is_null() {
+            let mark = mark_current(&mut iterator);
             if mark.position.row > row2 {
                 break;
             }
@@ -2658,7 +2703,7 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
             }
             crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
                 (marks).cast(),
-                mark_iter(iterator.as_mut_ptr()),
+                mark_iter(&mut iterator),
                 row2 + 1,
                 0,
                 SIGN_TEXT_FILTER.as_ptr(),
@@ -2688,7 +2733,7 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
             return 0;
         }
         let marks = tree(h, buffer);
-        let mut iterator: MarkIter = core::mem::zeroed();
+        let mut iterator = empty_mark_iter();
         if !crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
             (marks).cast(),
             (start - 1).max(0),
