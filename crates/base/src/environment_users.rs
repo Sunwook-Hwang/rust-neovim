@@ -153,7 +153,7 @@ fn collect_usernames() -> Vec<CString> {
     collected
 }
 
-fn format_uname(uid: u32, out: &mut [u8]) -> i32 {
+pub fn format_uname(uid: u32, out: &mut [u8]) -> i32 {
     if out.is_empty() {
         return 0;
     }

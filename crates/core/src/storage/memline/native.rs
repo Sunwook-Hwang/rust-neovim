@@ -518,8 +518,7 @@ pub(super) fn report_stat_pair(name: &core::ffi::CStr) -> Option<(i64, u64)> {
     Some((meta.mtime(), u64::from(meta.uid())))
 }
 pub(super) fn report_username(uid: u64, out: &mut [u8]) -> i32 {
-    // SAFETY: `out` provides `out.len()` writable bytes for `os_get_uname`.
-    unsafe { os_get_uname(uid as u32, out.as_mut_ptr(), out.len()) }
+    reovim_base::environment_users::format_uname(uid as u32, out)
 }
 pub(super) fn attention_error() {
     crate::message::emsg_cstr(c"E325: ATTENTION");
@@ -547,21 +546,15 @@ pub(super) fn flush_input() {
     unsafe { flush_buffers(FLUSH_TYPEAHEAD) }
 }
 pub(super) fn make_directory(name: &core::ffi::CStr) {
-    // SAFETY: `name` is a valid NUL-terminated CStr on the editor main thread.
-    unsafe {
-        let mut failed: *mut u8 = ptr::null_mut();
-        let ret = os_mkdir_recurse(name.as_ptr().cast(), 0o755, &mut failed, ptr::null_mut());
-        if ret != 0 {
-            crate::message::semsg_fmt(
-                c"E303: Unable to create directory \"%s\" for swap file, recovery impossible: %s"
-                    .as_ptr()
-                    .cast(),
-                &[
-                    crate::message::FormatArg::Str(failed),
-                    crate::message::FormatArg::Str(UvError(ret).message_ptr().cast()),
-                ],
-            );
-            xfree(failed.cast());
+    if let Err(err) = std::fs::create_dir_all(cstr_to_path(name)) {
+        let mut msg = Vec::with_capacity(name.to_bytes().len() + 96);
+        msg.extend_from_slice(b"E303: Unable to create directory \"");
+        msg.extend_from_slice(name.to_bytes());
+        msg.extend_from_slice(b"\" for swap file, recovery impossible: ");
+        msg.extend_from_slice(err.to_string().as_bytes());
+        msg.push(0);
+        if let Ok(cstr) = core::ffi::CStr::from_bytes_until_nul(&msg) {
+            crate::message::emsg_cstr(cstr);
         }
     }
 }
