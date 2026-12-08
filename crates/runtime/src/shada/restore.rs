@@ -44,26 +44,17 @@ pub(super) struct Layout {
 }
 use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
 use crate::upcalls_l3::{
-    reovim_upcall_l3_get_search_pattern as entry_get_search_pattern,
-    reovim_upcall_l3_get_substitute_pattern as entry_get_substitute_pattern,
     reovim_upcall_l3_set_last_used_pattern as set_last_used_pattern,
     reovim_upcall_l3_set_search_pattern as entry_set_search_pattern,
     reovim_upcall_l3_set_substitute_pattern as entry_set_substitute_pattern,
 };
 use crate::upcalls_l4_eval::reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement;
-use reovim_command::command::ex_cmds_retired::retired_sub_get_replacement;
 use reovim_edit::input::{
     register::{reovim_op_reg_get as op_reg_get_raw, reovim_op_reg_set as op_reg_set},
     reovim_clr_history as clr_history, reovim_hist_get_array as hist_get_array_raw,
 };
 use reovim_edit::value::marks::direct::{free_xfmark, mark_set_global, mark_set_local};
 use reovim_expr::value::expression::evaluator::parser::direct::var_set_global;
-unsafe fn get_search_pattern(p: *mut Pattern) {
-    unsafe { entry_get_search_pattern(p.cast()) }
-}
-unsafe fn get_substitute_pattern(p: *mut Pattern) {
-    unsafe { entry_get_substitute_pattern(p.cast()) }
-}
 unsafe fn set_substitute_pattern(p: Pattern) {
     unsafe {
         entry_set_substitute_pattern(mem::transmute::<
@@ -79,9 +70,6 @@ unsafe fn set_search_pattern(p: Pattern) {
             crate::value::abi_types::SearchPattern,
         >(p))
     }
-}
-unsafe fn sub_get_replacement(p: *mut Replacement) {
-    unsafe { retired_sub_get_replacement(p.cast()) }
 }
 unsafe fn sub_set_replacement(p: Replacement) {
     unsafe {
@@ -110,13 +98,7 @@ unsafe fn search(mut e: Entry, force: bool) {
             return;
         };
         if !force {
-            let mut current = MaybeUninit::uninit();
-            if s.substitute {
-                get_substitute_pattern(current.as_mut_ptr())
-            } else {
-                get_search_pattern(current.as_mut_ptr())
-            };
-            let pat = current.assume_init();
+            let pat = Pattern::current(s.substitute);
             if !pat.text.is_null() && pat.timestamp >= e.timestamp {
                 return;
             }
@@ -154,9 +136,7 @@ unsafe fn replacement(mut e: Entry, force: bool) {
             return;
         };
         if !force {
-            let mut p = MaybeUninit::uninit();
-            sub_get_replacement(p.as_mut_ptr());
-            let p = p.assume_init();
+            let p = Replacement::current();
             if !p.text.is_null() && p.timestamp >= e.timestamp {
                 return;
             }

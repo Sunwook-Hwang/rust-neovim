@@ -36,22 +36,31 @@ pub(super) struct Replacement {
     pub timestamp: u64,
     pub extra: Native,
 }
-use crate::upcalls_l3::{
-    reovim_upcall_l3_get_search_pattern as entry_get_search_pattern,
-    reovim_upcall_l3_get_substitute_pattern as entry_get_substitute_pattern,
-    reovim_upcall_l3_search_was_last_used as search_was_last_used,
-};
+
+impl Default for Replacement {
+    fn default() -> Self {
+        Self {
+            text: ptr::null_mut(),
+            timestamp: 0,
+            extra: ptr::null_mut(),
+        }
+    }
+}
+
+impl Replacement {
+    /// Snapshot the current substitute replacement string.
+    pub(super) unsafe fn current() -> Self {
+        let mut r = Self::default();
+        // SAFETY: Main-thread read of the active substitute replacement into a valid `Replacement` slot.
+        unsafe {
+            retired_sub_get_replacement((&raw mut r).cast());
+        }
+        r
+    }
+}
+use crate::upcalls_l3::reovim_upcall_l3_search_was_last_used as search_was_last_used;
 use crate::value::abi_types::longVersion;
 use reovim_command::command::ex_cmds_retired::retired_sub_get_replacement;
-unsafe extern "C" fn get_search_pattern(p: *mut Pattern) {
-    unsafe { entry_get_search_pattern(p.cast()) }
-}
-unsafe extern "C" fn get_substitute_pattern(p: *mut Pattern) {
-    unsafe { entry_get_substitute_pattern(p.cast()) }
-}
-unsafe fn sub_get_replacement(r: *mut Replacement) {
-    unsafe { retired_sub_get_replacement(r.cast()) }
-}
 struct Options {
     limit: usize,
     files: usize,
@@ -212,22 +221,21 @@ unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -
         let mut iter = ptr::null();
         loop {
             let mut name = ptr::null();
-            let mut v = MaybeUninit::uninit();
-            iter = reovim_shada_var_shada_iter(iter, &raw mut name, v.as_mut_ptr(), 4);
+            let mut v = empty_value();
+            iter = reovim_shada_var_shada_iter(iter, &raw mut name, &raw mut v, 4);
             if name.is_null() {
                 break;
             }
-            let mut v = v.assume_init();
             if variable_allowed(&v) {
-                let mut copy = MaybeUninit::uninit();
-                tv_copy(&v, copy.as_mut_ptr());
+                let mut copy = empty_value();
+                tv_copy(&v, &raw mut copy);
                 let mut e = Entry {
                     owned: false,
                     timestamp: stamp,
                     extra: ptr::null_mut(),
                     data: EntryData::Variable(Variable {
                         name: name.cast_mut(),
-                        value: copy.assume_init(),
+                        value: copy,
                     }),
                 };
                 let status = reovim_shada_pack_entry(out, &mut e, limit);
@@ -259,12 +267,11 @@ unsafe fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part:
         let mut digit = 0;
         loop {
             let mut name = 0;
-            let mut fm = MaybeUninit::uninit();
-            iter = mark_global_iter(iter, (&raw mut name).cast(), fm.as_mut_ptr());
+            let mut fm = empty_extended_mark();
+            iter = mark_global_iter(iter, (&raw mut name).cast(), &raw mut fm);
             if name == 0 {
                 break;
             }
-            let fm = fm.assume_init();
             let fname = if fm.mark.number == 0 {
                 if reovim_shada_removable(fm.name, part) {
                     ptr::null_mut()
@@ -301,13 +308,12 @@ unsafe fn capture_file(w: &mut WriterState, buf: Native) {
         let f = file_marks(&mut w.files, CStr::from_ptr(fname.cast()).to_bytes());
         let mut iter = ptr::null();
         loop {
-            let mut m = MaybeUninit::uninit();
+            let mut m = empty_editor_mark();
             let mut name = 0;
-            iter = mark_buffer_iter(iter, buf, (&raw mut name).cast(), m.as_mut_ptr());
+            iter = mark_buffer_iter(iter, buf, (&raw mut name).cast(), &raw mut m);
             if name == 0 {
                 break;
             }
-            let m = m.assume_init();
             f.marks[local_index(name).unwrap()] = mark_entry(10, name, fname, m);
             f.timestamp = f.timestamp.max(m.timestamp);
             if iter.is_null() {
@@ -377,23 +383,9 @@ unsafe fn write_records(
             let highlight = !reovim_base::editor_globals::no_hlsearch()
                 && reovim_find_shada_parameter(i32::from(b'h')).is_null();
             let used = search_was_last_used();
-            reovim_shada_add_search_pattern(
-                &mut w.search,
-                get_search_pattern,
-                false,
-                used,
-                highlight,
-            );
-            reovim_shada_add_search_pattern(
-                &mut w.substitute,
-                get_substitute_pattern,
-                true,
-                used,
-                highlight,
-            );
-            let mut r = MaybeUninit::uninit();
-            sub_get_replacement(r.as_mut_ptr());
-            let r = r.assume_init();
+            reovim_shada_add_search_pattern(&mut w.search, false, used, highlight);
+            reovim_shada_add_search_pattern(&mut w.substitute, true, used, highlight);
+            let r = Replacement::current();
             if !r.text.is_null() {
                 w.replacement = Entry {
                     timestamp: r.timestamp,

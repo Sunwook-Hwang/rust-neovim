@@ -517,22 +517,21 @@ pub(crate) unsafe fn reovim_shada_encode_gvars() -> ApiString {
         let timestamp = os_time();
         loop {
             let mut name = ptr::null();
-            let mut value = MaybeUninit::uninit();
-            iter = reovim_shada_var_shada_iter(iter, &raw mut name, value.as_mut_ptr(), 7);
+            let mut value = empty_value();
+            iter = reovim_shada_var_shada_iter(iter, &raw mut name, &raw mut value, 7);
             if name.is_null() {
                 break;
             }
-            let mut value = value.assume_init();
             if !matches!(value.kind, 3 | 9) {
-                let mut target = MaybeUninit::uninit();
-                tv_copy(&raw const value, target.as_mut_ptr());
+                let mut target = empty_value();
+                tv_copy(&raw const value, &raw mut target);
                 let mut e = Entry {
                     timestamp,
                     owned: false,
                     extra: ptr::null_mut(),
                     data: EntryData::Variable(Variable {
                         name: name.cast_mut(),
-                        value: target.assume_init(),
+                        value: target,
                     }),
                 };
                 if reovim_shada_pack_entry(&mut out, &mut e, 0) == 2 {

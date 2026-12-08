@@ -11,7 +11,7 @@ use crate::{
 };
 use core::{
     ffi::c_char,
-    mem::{MaybeUninit, offset_of, size_of},
+    mem::{offset_of, size_of},
 };
 use std::sync::OnceLock;
 
@@ -148,23 +148,18 @@ fn op_reg_index(regname: i32) -> i32 {
     }
 }
 
-pub(super) unsafe fn file_info(path: *const u8, out: *mut Info) -> bool {
-    // SAFETY: `path` is a valid NUL-terminated C string and `out` is a valid output pointer.
-    unsafe {
-        let mut stat = MaybeUninit::<Stat>::zeroed();
-        if !reovim_os_fileinfo(path, stat.as_mut_ptr()) {
-            return false;
-        }
-        let stat = stat.assume_init();
-        let uid = *(&raw const stat).cast::<u64>().add(3);
-        *out = Info {
-            mode: stat.mode,
-            uid,
-            gid: stat.gid,
-            directory: (stat.mode & S_IFMT) == S_IFDIR,
-        };
-        true
+pub(super) unsafe fn file_info(path: *const u8) -> Option<Info> {
+    let mut stat = Stat::default();
+    // SAFETY: `path` is a valid NUL-terminated C string and `stat` is a valid `Stat` output slot.
+    if !unsafe { reovim_os_fileinfo(path, &raw mut stat) } {
+        return None;
     }
+    Some(Info {
+        mode: stat.mode,
+        uid: stat.uid,
+        gid: stat.gid,
+        directory: (stat.mode & S_IFMT) == S_IFDIR,
+    })
 }
 
 static IO: OnceLock<Host> = OnceLock::new();

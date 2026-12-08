@@ -30,6 +30,7 @@ pub(super) struct Layout {
     pub(super) reg_index: fn(i32) -> i32,
 }
 #[repr(C)]
+#[derive(Default)]
 pub(super) struct PatternOffset {
     pub(super) direction: u8,
     pub(super) line: bool,
@@ -45,6 +46,36 @@ pub(super) struct Pattern {
     pub(super) timestamp: u64,
     pub(super) offset: PatternOffset,
     pub(super) extra: Native,
+}
+
+impl Default for Pattern {
+    fn default() -> Self {
+        Self {
+            text: ptr::null_mut(),
+            len: 0,
+            magic: false,
+            no_smartcase: false,
+            timestamp: 0,
+            offset: PatternOffset::default(),
+            extra: ptr::null_mut(),
+        }
+    }
+}
+
+impl Pattern {
+    /// Snapshot the current editor search or substitute pattern.
+    pub(super) unsafe fn current(substitute: bool) -> Self {
+        let mut pat = Self::default();
+        // SAFETY: Main-thread read of the active search/substitute pattern into a valid `Pattern` slot.
+        unsafe {
+            if substitute {
+                crate::upcalls_l3::reovim_upcall_l3_get_substitute_pattern((&raw mut pat).cast());
+            } else {
+                crate::upcalls_l3::reovim_upcall_l3_get_search_pattern((&raw mut pat).cast());
+            }
+        }
+        pat
+    }
 }
 use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 use reovim_state::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
@@ -188,16 +219,13 @@ pub(super) unsafe fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec
 }
 pub(super) unsafe fn reovim_shada_add_search_pattern(
     out: &mut Entry,
-    get: unsafe extern "C" fn(*mut Pattern),
     substitute: bool,
     last_search: bool,
     highlighted: bool,
 ) {
-    // SAFETY: Caller supplies a valid pattern getter on the main thread.
+    // SAFETY: Main-thread snapshot of the active search or substitute pattern.
     unsafe {
-        let mut pat = MaybeUninit::uninit();
-        get(pat.as_mut_ptr());
-        let pat = pat.assume_init();
+        let pat = Pattern::current(substitute);
         if !pat.text.is_null() {
             let last = substitute ^ last_search;
             *out = Entry {
@@ -229,19 +257,25 @@ pub(super) unsafe fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], l
     unsafe {
         let mut iter = ptr::null();
         loop {
-            let mut r = MaybeUninit::<crate::value::abi_types::YankRegister>::uninit();
+            let mut reg = crate::value::abi_types::YankRegister {
+                lines: ptr::null_mut(),
+                count: 0,
+                motion: 0,
+                width: 0,
+                timestamp: 0,
+                additional: ptr::null_mut(),
+            };
             let mut name = 0;
             let mut unnamed = false;
             iter = reovim_upcall_l5i_reg_op_global_iter(
                 iter,
                 &raw mut name,
-                r.as_mut_ptr().cast(),
+                (&raw mut reg).cast(),
                 &raw mut unnamed,
             );
             if name == 0 {
                 break;
             }
-            let reg = r.assume_init();
             if limit < 0 || reg.count <= limit as usize {
                 let index = (retired::snapshots().reg_index)(i32::from(name)) as usize;
                 regs[index] = Entry {
@@ -311,15 +345,14 @@ pub(super) unsafe fn reovim_shada_init_jumps(
         let mut count = 0;
         let mut iter = ptr::null();
         loop {
-            let mut mark = MaybeUninit::uninit();
+            let mut fm = empty_extended_mark();
             iter = mark_jumplist_iter(
                 iter,
                 *crate::startup::globals_retired::curwin
                     .get()
                     .cast::<Native>(),
-                mark.as_mut_ptr(),
+                &raw mut fm,
             );
-            let fm = mark.assume_init();
             let pos = fm.mark.position;
             if pos.line == 0 {
                 let h = retired::snapshots();

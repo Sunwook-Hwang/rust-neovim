@@ -31,7 +31,6 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_char, c_void},
-    mem::MaybeUninit,
     ptr,
 };
 
@@ -46,6 +45,109 @@ struct File {
     eof: bool,
     nonblocking: bool,
     bytes_read: u64,
+}
+
+impl Default for File {
+    fn default() -> Self {
+        Self {
+            fd: -1,
+            buffer: ptr::null_mut(),
+            read_pos: ptr::null_mut(),
+            write_pos: ptr::null_mut(),
+            writing: false,
+            eof: false,
+            nonblocking: false,
+            bytes_read: 0,
+        }
+    }
+}
+
+/// Unwind-safe RAII owner for an opened buffered ShaDa `File` (calls `reovim_shada_close_file` on drop).
+struct ShadaFile(File);
+
+impl ShadaFile {
+    unsafe fn open(path: *const u8, flags: i32, mode: i32) -> Result<Self, i32> {
+        let mut file = File::default();
+        // SAFETY: `path` is a valid NUL-terminated C string and `file` is a valid `File` slot.
+        let err = unsafe { file_open((&raw mut file).cast(), path, flags, mode) };
+        if err == 0 { Ok(Self(file)) } else { Err(err) }
+    }
+
+    unsafe fn open_buffer(data: *mut u8, size: usize) -> Self {
+        let mut file = File::default();
+        // SAFETY: `data` is readable for `size` bytes for the lifetime of this `ShadaFile`.
+        unsafe {
+            file_open_buffer((&raw mut file).cast(), data, size);
+        }
+        Self(file)
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut File {
+        &raw mut self.0
+    }
+}
+
+impl Drop for ShadaFile {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was successfully opened via `file_open` or `file_open_buffer`.
+        unsafe {
+            reovim_shada_close_file(&raw mut self.0);
+        }
+    }
+}
+
+/// Unwind-safe RAII owner for an `xmalloc`-allocated NUL-terminated path buffer.
+struct OwnedCPath(*mut u8);
+
+impl OwnedCPath {
+    fn new(ptr: *mut u8) -> Option<Self> {
+        if ptr.is_null() { None } else { Some(Self(ptr)) }
+    }
+
+    fn as_ptr(&self) -> *const u8 {
+        self.0
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.0
+    }
+}
+
+impl Drop for OwnedCPath {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was allocated via Vim's `xmalloc` family and is owned by this guard.
+        unsafe {
+            xfree(self.0.cast());
+        }
+    }
+}
+
+pub(super) const fn empty_value() -> crate::value::Value {
+    crate::value::Value::from_scalar(crate::value::ScalarSnapshot::Unknown, 0)
+}
+
+pub(super) const fn empty_editor_mark() -> crate::value::abi_types::Mark {
+    crate::value::abi_types::Mark {
+        position: crate::value::mbyte::Position {
+            line: 0,
+            col: 0,
+            extra: 0,
+        },
+        number: 0,
+        timestamp: 0,
+        view: reovim_base::MarkView {
+            top_offset: 0,
+            skipcol: 0,
+        },
+        additional: ptr::null_mut(),
+    }
+}
+
+pub(super) const fn empty_extended_mark() -> crate::value::abi_types::ExtendedMark {
+    crate::value::abi_types::ExtendedMark {
+        mark: empty_editor_mark(),
+        name: ptr::null_mut(),
+    }
 }
 #[repr(C)]
 struct Host {
@@ -351,13 +453,11 @@ unsafe fn reovim_shada_close_file(fp: *mut File) {
 unsafe fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 {
     // SAFETY: `name` is null or a NUL-terminated C string on the main thread.
     unsafe {
-        let path = reovim_shada_filename(name);
-        if path.is_null() {
+        let Some(path) = OwnedCPath::new(reovim_shada_filename(name)) else {
             return 0;
-        }
-        let mut file = MaybeUninit::<File>::uninit();
-        let fp = file.as_mut_ptr();
-        let err = file_open(fp.cast(), path, 1, 0);
+        };
+        let opened = ShadaFile::open(path.as_ptr(), 1, 0);
+        let err = opened.as_ref().err().copied().unwrap_or(0);
         if *P_VERBOSE > 1 {
             let suffix = |show, id| {
                 if show {
@@ -371,7 +471,7 @@ unsafe fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 {
                 0,
                 msg(Message::ReadFile).cast(),
                 &[
-                    FormatArg::Str(path),
+                    FormatArg::Str(path.as_ptr()),
                     FormatArg::Str(suffix(flags & 1 != 0, Message::Info)),
                     FormatArg::Str(suffix(flags & 2 != 0, Message::Marks)),
                     FormatArg::Str(suffix(flags & 8 != 0, Message::Oldfiles)),
@@ -384,17 +484,16 @@ unsafe fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 {
             semsg_fmt(
                 msg(Message::OpenError).cast(),
                 &[
-                    FormatArg::Str(path),
+                    FormatArg::Str(path.as_ptr()),
                     FormatArg::Str(UvError(err).message_ptr()),
                 ],
             );
         }
-        xfree(path.cast());
-        if err != 0 {
+        drop(path);
+        let Ok(mut file) = opened else {
             return 0;
-        }
-        restore::reovim_shada_read(fp, flags);
-        reovim_shada_close_file(fp);
+        };
+        restore::reovim_shada_read(file.as_mut_ptr(), flags);
         1
     }
 }
@@ -428,11 +527,8 @@ pub(crate) unsafe fn reovim_shada_read_string(data: ApiString, flags: i32) {
     // SAFETY: `data` is a valid `ApiString` on the main thread.
     unsafe {
         if data.size != 0 {
-            let mut file = MaybeUninit::<File>::uninit();
-            let fp = file.as_mut_ptr();
-            file_open_buffer(fp.cast(), data.data, data.size);
-            restore::reovim_shada_read(fp, flags);
-            reovim_shada_close_file(fp);
+            let mut file = ShadaFile::open_buffer(data.data, data.size);
+            restore::reovim_shada_read(file.as_mut_ptr(), flags);
         }
     }
 }
@@ -572,5 +668,55 @@ mod tests {
             decode_msgpack_be_uint(&[0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
             0x0123_4567_89ab_cdef
         );
+    }
+
+    #[test]
+    fn shada_typed_defaults_and_unix_writability_are_safe() {
+        let f = File::default();
+        assert_eq!(f.fd, -1);
+        assert!(f.buffer.is_null());
+        assert!(!f.writing && !f.eof && !f.nonblocking);
+
+        let val = empty_value();
+        assert_eq!(val.kind, 0);
+        let mark = empty_editor_mark();
+        assert_eq!(mark.position.line, 0);
+        assert!(mark.additional.is_null());
+        let ext = empty_extended_mark();
+        assert!(ext.name.is_null());
+
+        let pat = snapshots::Pattern::default();
+        assert!(pat.text.is_null());
+        let repl = emit::Replacement::default();
+        assert!(repl.text.is_null());
+
+        let dir_info = write_file::Info {
+            mode: 0o777,
+            uid: 1000,
+            gid: 1000,
+            directory: true,
+        };
+        assert!(!dir_info.is_writable_by_unix(1000, 1000));
+        assert!(!dir_info.is_writable_by_unix(0, 0));
+
+        let owner_rw = write_file::Info {
+            mode: 0o640,
+            uid: 1000,
+            gid: 2000,
+            directory: false,
+        };
+        assert!(owner_rw.is_writable_by_unix(1000, 9999));
+        assert!(!owner_rw.is_writable_by_unix(1001, 2000));
+        assert!(!owner_rw.is_writable_by_unix(1001, 9999));
+        assert!(owner_rw.is_writable_by_unix(0, 0));
+
+        let group_rw = write_file::Info {
+            mode: 0o660,
+            uid: 1000,
+            gid: 2000,
+            directory: false,
+        };
+        assert!(group_rw.is_writable_by_unix(1001, 2000));
+        assert!(!group_rw.is_writable_by_unix(1001, 9999));
     }
 }

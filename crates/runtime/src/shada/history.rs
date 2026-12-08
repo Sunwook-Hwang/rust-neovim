@@ -439,13 +439,17 @@ unsafe fn reovim_shada_hist_iter(
 ) -> *const c_void {
     // SAFETY: Caller supplies a valid history iterator handle on the main thread.
     unsafe {
-        let mut hist = MaybeUninit::<HistoryEntry>::uninit();
-        let next = reovim_edit::input::reovim_hist_iter(it, kind, take, hist.as_mut_ptr().cast());
+        let mut h = HistoryEntry {
+            number: 0,
+            string: ptr::null_mut(),
+            length: 0,
+            timestamp: 0,
+            additional: ptr::null_mut(),
+        };
+        let next = reovim_edit::input::reovim_hist_iter(it, kind, take, (&raw mut h).cast());
         // hist_iter only initializes the string pointer at end of iteration.
         *out = Entry::empty();
-        let ptr = hist.as_ptr();
-        if !(*ptr).string.is_null() {
-            let h = hist.assume_init();
+        if !h.string.is_null() {
             *out = Entry {
                 owned: take,
                 timestamp: h.timestamp,

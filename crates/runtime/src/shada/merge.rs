@@ -120,13 +120,13 @@ unsafe fn merge_local(w: &mut WriterState, entry: Entry, part: *mut u8) {
             while !buf.is_null() {
                 let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
-                    let mut fm = MaybeUninit::uninit();
+                    let mut fm = empty_editor_mark();
                     let found = mark_get(
                         buf,
                         *crate::startup::globals_retired::curwin
                             .get()
                             .cast::<Native>(),
-                        fm.as_mut_ptr(),
+                        &raw mut fm,
                         0,
                         i32::from(m.name),
                     );
