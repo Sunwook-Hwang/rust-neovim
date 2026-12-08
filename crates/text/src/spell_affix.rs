@@ -15,6 +15,7 @@ use crate::{
     },
 };
 use core::{
+    cell::Cell,
     ffi::{CStr, c_void},
     mem, ptr,
 };
@@ -25,6 +26,7 @@ use reovim_base::{
     hashtab_retired::HASH_REMOVED as hash_removed,
     utf8,
 };
+use std::collections::HashMap;
 
 const PFX_FLAGS: i32 = -256;
 const WFP_NC: i32 = 2;
@@ -80,7 +82,6 @@ const M_FLAG_NOT_NUMBER: i32 = 30;
 const M_ILLEGAL_FLAG: i32 = 31;
 const M_NAME_TOO_LONG: i32 = 32;
 
-#[repr(C)]
 pub struct AffFile {
     pub enc: *mut u8,
     pub flagtype: i32,
@@ -96,55 +97,73 @@ pub struct AffFile {
     pub nosuggest: u32,
     pub pfxpostpone: i32,
     pub ignoreextra: bool,
-    pub pref: HashTable,
-    pub suff: HashTable,
-    pub comp: HashTable,
+    pub pref: HashMap<Vec<u8>, AffHeader>,
+    pub suff: HashMap<Vec<u8>, AffHeader>,
+    pub comp: HashMap<Vec<u8>, i32>,
 }
-#[repr(C)]
+
+impl Default for AffFile {
+    fn default() -> Self {
+        Self {
+            enc: ptr::null_mut(),
+            flagtype: 0,
+            rare: 0,
+            keepcase: 0,
+            bad: 0,
+            needaffix: 0,
+            circumfix: 0,
+            needcomp: 0,
+            comproot: 0,
+            compforbid: 0,
+            comppermit: 0,
+            nosuggest: 0,
+            pfxpostpone: 0,
+            ignoreextra: false,
+            pref: HashMap::new(),
+            suff: HashMap::new(),
+            comp: HashMap::new(),
+        }
+    }
+}
+
 pub struct AffEntry {
-    pub next: *mut AffEntry,
     pub chop: *mut u8,
     pub add: *mut u8,
     pub flags: *mut u8,
     pub cond: *mut u8,
-    pub prog: *mut c_void,
+    pub prog: Cell<*mut c_void>,
     pub compforbid: u8,
     pub comppermit: u8,
 }
-#[repr(C)]
+
+impl Default for AffEntry {
+    fn default() -> Self {
+        Self {
+            chop: ptr::null_mut(),
+            add: ptr::null_mut(),
+            flags: ptr::null_mut(),
+            cond: ptr::null_mut(),
+            prog: Cell::new(ptr::null_mut()),
+            compforbid: 0,
+            comppermit: 0,
+        }
+    }
+}
+
 pub struct AffHeader {
-    pub key: [u8; AH_KEY_LEN],
     pub flag: u32,
     pub new_id: i32,
     pub combine: i32,
     pub follows: i32,
-    pub first: *mut AffEntry,
+    pub entries: Vec<AffEntry>,
 }
-#[repr(C)]
-pub struct CompItem {
-    pub key: [u8; AH_KEY_LEN],
-    pub flag: u32,
-    pub new_id: i32,
-}
+
 #[repr(C)]
 pub struct FromTo {
     pub from: *mut u8,
     pub to: *mut u8,
 }
-// The same numbers are asserted against the Native records in spellfile.c.
 const _: () = {
-    assert!(mem::offset_of!(AffFile, nosuggest) == 48);
-    assert!(mem::offset_of!(AffFile, ignoreextra) == 56);
-    assert!(mem::offset_of!(AffFile, pref) == 64);
-    assert!(mem::size_of::<AffFile>() == 64 + 3 * mem::size_of::<HashTable>());
-    assert!(mem::offset_of!(AffEntry, prog) == 40);
-    assert!(mem::offset_of!(AffEntry, comppermit) == 49);
-    assert!(mem::size_of::<AffEntry>() == 56);
-    assert!(mem::offset_of!(AffHeader, flag) == 20);
-    assert!(mem::offset_of!(AffHeader, first) == 40);
-    assert!(mem::size_of::<AffHeader>() == 48);
-    assert!(mem::offset_of!(CompItem, new_id) == 24);
-    assert!(mem::size_of::<CompItem>() == 28);
     assert!(mem::size_of::<FromTo>() == 16);
 };
 
@@ -789,28 +808,29 @@ fn process_flags_in_place(
     (write, saw_permit, saw_forbid)
 }
 
-unsafe fn process_flags(affile: *mut AffFile, entry: *mut AffEntry) {
+unsafe fn process_flags(affile: &AffFile, entry: &mut AffEntry) {
+    // SAFETY: When `entry.flags` is non-null, it points to a mutable NUL-terminated flag string.
     unsafe {
-        if !(*entry).flags.is_null() && ((*affile).compforbid != 0 || (*affile).comppermit != 0) {
-            let len = strlen((*entry).flags);
-            let slice = core::slice::from_raw_parts_mut((*entry).flags, len);
-            let flagtype = (*affile).flagtype;
+        if !entry.flags.is_null() && (affile.compforbid != 0 || affile.comppermit != 0) {
+            let len = strlen(entry.flags);
+            let slice = core::slice::from_raw_parts_mut(entry.flags, len);
+            let flagtype = affile.flagtype;
             let (new_len, saw_permit, saw_forbid) = process_flags_in_place(
                 slice,
                 flagtype,
-                (*affile).comppermit,
-                (*affile).compforbid,
+                affile.comppermit,
+                affile.compforbid,
                 |tail| parse_affix_flag_item(flagtype, tail),
             );
-            *(*entry).flags.add(new_len) = 0;
+            *entry.flags.add(new_len) = 0;
             if saw_permit {
-                (*entry).comppermit = 1;
+                entry.comppermit = 1;
             }
             if saw_forbid {
-                (*entry).compforbid = 1;
+                entry.compforbid = 1;
             }
             if new_len == 0 {
-                (*entry).flags = ptr::null_mut();
+                entry.flags = ptr::null_mut();
             }
         }
     }
@@ -889,15 +909,12 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
         let flagtype = (*aff).flagtype;
         let flags_bytes = CStr::from_ptr(flags.cast()).to_bytes();
         let tail_out = core::slice::from_raw_parts_mut(out.add(prefix_len), len - prefix_len);
-        encode_compflags_into(flags_bytes, flagtype, tail_out, |key, flag| {
-            let hi = hash_find(&(*aff).comp, key.as_ptr(), &raw const hash_removed);
-            if !empty(hi) {
-                (*(*hi).key.cast::<CompItem>()).new_id as u8
+        encode_compflags_into(flags_bytes, flagtype, tail_out, |key, _flag| {
+            let key_len = key.iter().position(|&b| b == 0).unwrap_or(key.len());
+            let key_bytes = &key[..key_len];
+            if let Some(&id) = (*aff).comp.get(key_bytes) {
+                id as u8
             } else {
-                let ci: *mut CompItem =
-                    wordtree::room(spin, mem::size_of::<CompItem>(), true).cast();
-                (*ci).key = *key;
-                (*ci).flag = flag;
                 let comp: *mut i32 = at(spin, OFF_SI_NEWCOMPID);
                 let mut next;
                 loop {
@@ -908,8 +925,7 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
                         break;
                     }
                 }
-                (*ci).new_id = next;
-                hashtab::reovim_hash_add(&mut (*aff).comp, (*ci).key.as_mut_ptr());
+                (*aff).comp.insert(key_bytes.to_vec(), next);
                 next as u8
             }
         });
@@ -1001,29 +1017,17 @@ fn map_line_has_duplicate_char(existing_map: &[u8], line: &[u8]) -> bool {
     false
 }
 pub unsafe fn free_aff(aff: *mut AffFile) {
+    // SAFETY: `aff` was allocated by `read` via `Box::into_raw` and is uniquely owned.
     unsafe {
-        allocation::reovim_xfree((*aff).enc.cast());
-        for ht in [
-            ptr::addr_of_mut!((*aff).pref),
-            ptr::addr_of_mut!((*aff).suff),
-        ] {
-            let mut todo = (*ht).used as i32;
-            let mut hi = (*ht).array;
-            while todo > 0 {
-                if !empty(hi) {
-                    todo -= 1;
-                    let mut ae = (*(*hi).key.cast::<AffHeader>()).first;
-                    while !ae.is_null() {
-                        regfree((*ae).prog);
-                        ae = (*ae).next;
-                    }
+        let aff = Box::from_raw(aff);
+        allocation::reovim_xfree(aff.enc.cast());
+        for map in [&aff.pref, &aff.suff] {
+            for ah in map.values() {
+                for ae in &ah.entries {
+                    regfree(ae.prog.get());
                 }
-                hi = hi.add(1);
             }
         }
-        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).pref));
-        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).suff));
-        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).comp));
     }
 }
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
@@ -1033,7 +1037,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         let mut pc: *mut u8 = ptr::null_mut();
         let mut items = [ptr::null_mut::<u8>(); MAXITEMCNT];
         let mut lnum = 0i32;
-        let mut cur: *mut AffHeader = ptr::null_mut();
+        let mut cur_key: Option<(bool, Vec<u8>)> = None;
         let mut did_postpone_prefix = false;
         let mut aff_todo = 0i32;
         let (mut low, mut fol, mut upp) = (false, false, false);
@@ -1068,10 +1072,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         let ascii = *at::<i32>(spin, OFF_SI_ASCII) != 0;
         let newprefid: *mut i32 = at(spin, OFF_SI_NEWPREFID);
 
-        let aff: *mut AffFile = wordtree::room(spin, mem::size_of::<AffFile>(), true).cast();
-        hashtab::reovim_hash_init(ptr::addr_of_mut!((*aff).pref));
-        hashtab::reovim_hash_init(ptr::addr_of_mut!((*aff).suff));
-        hashtab::reovim_hash_init(ptr::addr_of_mut!((*aff).comp));
+        let aff: *mut AffFile = Box::into_raw(Box::new(AffFile::default()));
 
         while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
             && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
@@ -1140,8 +1141,8 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     || (*aff).comproot != 0
                     || (*aff).nosuggest != 0
                     || !flags.is_null()
-                    || (*aff).suff.used > 0
-                    || (*aff).pref.used > 0
+                    || !(*aff).suff.is_empty()
+                    || !(*aff).pref.is_empty()
                 {
                     message(M_FLAG_AFTER, fname, lnum, items[1]);
                 }
@@ -1187,12 +1188,12 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 (*aff).comproot = flag_of(items[1]);
             } else if rule(c"COMPOUNDFORBIDFLAG", 2) && (*aff).compforbid == 0 {
                 (*aff).compforbid = flag_of(items[1]);
-                if (*aff).pref.used > 0 {
+                if !(*aff).pref.is_empty() {
                     message(M_FORBID_AFTER_PFX, fname, lnum, ptr::null());
                 }
             } else if rule(c"COMPOUNDPERMITFLAG", 2) && (*aff).comppermit == 0 {
                 (*aff).comppermit = flag_of(items[1]);
-                if (*aff).pref.used > 0 {
+                if !(*aff).pref.is_empty() {
                     message(M_PERMIT_AFTER_PFX, fname, lnum, ptr::null());
                 }
             } else if rule(c"COMPOUNDFLAG", 2) && flags.is_null() {
@@ -1291,31 +1292,27 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 (*aff).ignoreextra = true;
             } else if is_affix && aff_todo == 0 && itemcnt >= 4 {
                 let mut lasti = 4usize;
-                let tp = if is_prefix {
-                    ptr::addr_of_mut!((*aff).pref)
-                } else {
-                    ptr::addr_of_mut!((*aff).suff)
-                };
-                let mut key = [0u8; AH_KEY_LEN];
-                let name_len = strlen(items[1]);
-                ptr::copy_nonoverlapping(items[1], key.as_mut_ptr(), name_len.min(AH_KEY_LEN - 1));
+                let item1_bytes = CStr::from_ptr(items[1].cast()).to_bytes();
+                let name_len = item1_bytes.len();
+                let key_vec = item1_bytes[..name_len.min(AH_KEY_LEN - 1)].to_vec();
                 let combine = i32::from(*items[2] == b'Y');
-                let hi = hash_find(tp, key.as_ptr(), &raw const hash_removed);
-                if !empty(hi) {
-                    cur = (*hi).key.cast_mut().cast();
-                    if (*cur).combine != combine {
+                let map = if is_prefix {
+                    &mut (*aff).pref
+                } else {
+                    &mut (*aff).suff
+                };
+                if let Some(existing) = map.get_mut(&key_vec) {
+                    if existing.combine != combine {
                         message(M_COMBINING, fname, lnum, items[1]);
                     }
-                    if (*cur).follows == 0 {
+                    if existing.follows == 0 {
                         message(M_DUPLICATE_AFFIX, fname, lnum, items[1]);
                     }
                 } else {
-                    cur = wordtree::room(spin, mem::size_of::<AffHeader>(), true).cast();
-                    (*cur).flag = flag_of(items[1]);
-                    if (*cur).flag == 0 || name_len >= AH_KEY_LEN {
+                    let flag = flag_of(items[1]);
+                    if flag == 0 || name_len >= AH_KEY_LEN {
                         break;
                     }
-                    let flag = (*cur).flag;
                     if flag == (*aff).bad
                         || flag == (*aff).rare
                         || flag == (*aff).keepcase
@@ -1327,17 +1324,34 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     {
                         message(M_AFFIX_ALSO_USED, fname, lnum, items[1]);
                     }
-                    ptr::copy_nonoverlapping(items[1], (*cur).key.as_mut_ptr(), name_len + 1);
-                    hashtab::reovim_hash_add(tp, (*cur).key.as_mut_ptr());
-                    (*cur).combine = combine;
+                    let map = if is_prefix {
+                        &mut (*aff).pref
+                    } else {
+                        &mut (*aff).suff
+                    };
+                    map.insert(
+                        key_vec.clone(),
+                        AffHeader {
+                            flag,
+                            new_id: 0,
+                            combine,
+                            follows: 0,
+                            entries: Vec::new(),
+                        },
+                    );
                 }
-
+                let map = if is_prefix {
+                    &mut (*aff).pref
+                } else {
+                    &mut (*aff).suff
+                };
+                let cur = map.get_mut(&key_vec).expect("affix header just inserted");
                 // An "S" after the count means another block for this affix follows.
                 if itemcnt > lasti && eq(items[lasti], c"S") {
                     lasti += 1;
-                    (*cur).follows = 1;
+                    cur.follows = 1;
                 } else {
-                    (*cur).follows = 0;
+                    cur.follows = 0;
                 }
                 if itemcnt > lasti && !(*aff).ignoreextra && *items[lasti] != b'#' {
                     message(M_TRAILING, fname, lnum, items[lasti]);
@@ -1346,20 +1360,22 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     message(M_Y_OR_N, fname, lnum, items[2]);
                 }
                 if is_prefix && (*aff).pfxpostpone != 0 {
-                    if (*cur).new_id == 0 {
+                    if cur.new_id == 0 {
                         renumber(spin);
                         *newprefid += 1;
-                        (*cur).new_id = *newprefid;
+                        cur.new_id = *newprefid;
                         did_postpone_prefix = false;
                     } else {
                         did_postpone_prefix = true;
                     }
                 }
+                cur_key = Some((is_prefix, key_vec));
                 aff_todo = parse_c_atoi_bytes(CStr::from_ptr(items[3].cast()).to_bytes());
             } else if is_affix
                 && aff_todo > 0
-                && CStr::from_ptr((*cur).key.as_ptr().cast()).to_bytes()
-                    == CStr::from_ptr(items[1].cast()).to_bytes()
+                && cur_key.as_ref().is_some_and(|(_, k)| {
+                    k.as_slice() == CStr::from_ptr(items[1].cast()).to_bytes()
+                })
                 && itemcnt >= 5
             {
                 let lasti = 5usize;
@@ -1371,87 +1387,89 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     message(M_TRAILING, fname, lnum, items[lasti]);
                 }
                 aff_todo -= 1;
-                let e: *mut AffEntry =
-                    wordtree::room(spin, mem::size_of::<AffEntry>(), true).cast();
+                let mut e = AffEntry::default();
                 if !eq(items[2], c"0") {
-                    (*e).chop = save(spin, items[2]);
+                    e.chop = save(spin, items[2]);
                 }
                 if !eq(items[3], c"0") {
-                    (*e).add = save(spin, items[3]);
+                    e.add = save(spin, items[3]);
                     // Flags after a slash belong to the affix itself.
-                    let add_bytes = core::ffi::CStr::from_ptr((*e).add.cast()).to_bytes();
+                    let add_bytes = core::ffi::CStr::from_ptr(e.add.cast()).to_bytes();
                     if let Some(slash) = find_affix_flags_slash(add_bytes) {
-                        let flag_ptr = (*e).add.add(slash);
+                        let flag_ptr = e.add.add(slash);
                         *flag_ptr = 0;
-                        (*e).flags = flag_ptr.add(1);
-                        process_flags(aff, e);
+                        e.flags = flag_ptr.add(1);
+                        process_flags(&*aff, &mut e);
                     } else {
-                        (*e).flags = ptr::null_mut();
+                        e.flags = ptr::null_mut();
                     }
                 }
 
                 // With "ascii" an affix that has non-ASCII text is not used.
-                if !ascii || !(non_ascii((*e).chop) || non_ascii((*e).add)) {
-                    (*e).next = (*cur).first;
-                    (*cur).first = e;
-
+                if !ascii || !(non_ascii(e.chop) || non_ascii(e.add)) {
                     let mut buf = [0u8; MAXLINELEN];
                     if !eq(items[4], c".") {
-                        (*e).cond = save(spin, items[4]);
+                        e.cond = save(spin, items[4]);
                         format_affix_condition(
                             &mut buf,
                             is_prefix,
                             CStr::from_ptr(items[4].cast()).to_bytes(),
                         );
-                        (*e).prog = regcomp(buf.as_ptr(), true);
-                        if (*e).prog.is_null() {
+                        let compiled = regcomp(buf.as_ptr(), true);
+                        e.prog.set(compiled);
+                        if compiled.is_null() {
                             message(M_BROKEN_CONDITION, fname, lnum, items[4]);
                         }
                     }
 
                     // A prefix without chop string, or with a chop string that only changes case,
                     // is stored in the prefix tree and applied when the word is checked.
-                    if is_prefix && (*aff).pfxpostpone != 0 && (*e).flags.is_null() {
+                    let (cur_is_pref, cur_k) = cur_key.as_ref().expect("cur_key set");
+                    let cur = if *cur_is_pref {
+                        (*aff).pref.get_mut(cur_k).expect("cur pref exists")
+                    } else {
+                        (*aff).suff.get_mut(cur_k).expect("cur suff exists")
+                    };
+                    if is_prefix && (*aff).pfxpostpone != 0 && e.flags.is_null() {
                         let mut upper = false;
-                        if !(*e).chop.is_null()
-                            && !(*e).add.is_null()
-                            && *(*e).chop.add(utfc_ptr2len((*e).chop) as usize) == 0
+                        if !e.chop.is_null()
+                            && !e.add.is_null()
+                            && *e.chop.add(utfc_ptr2len(e.chop) as usize) == 0
                         {
-                            let c = utf8::reovim_utf_ptr2char((*e).chop);
+                            let c = utf8::reovim_utf_ptr2char(e.chop);
                             let c_up = characters::capital(c);
                             if c_up != c
-                                && ((*e).cond.is_null()
-                                    || utf8::reovim_utf_ptr2char((*e).cond) == c)
+                                && (e.cond.is_null() || utf8::reovim_utf_ptr2char(e.cond) == c)
                             {
-                                let mut p = (*e).add.add(strlen((*e).add));
-                                p = p.sub(utf_head_off((*e).add, p.sub(1)) as usize + 1);
+                                let mut p = e.add.add(strlen(e.add));
+                                p = p.sub(utf_head_off(e.add, p.sub(1)) as usize + 1);
                                 if utf8::reovim_utf_ptr2char(p) == c_up {
                                     upper = true;
-                                    (*e).chop = ptr::null_mut();
+                                    e.chop = ptr::null_mut();
                                     *p = 0;
-                                    if !(*e).cond.is_null() {
+                                    if !e.cond.is_null() {
                                         characters::reovim_spell_onecap(
                                             items[4],
                                             buf.as_mut_ptr(),
                                             true,
                                         );
-                                        (*e).cond = save(spin, buf.as_ptr());
-                                        if !(*e).cond.is_null() {
-                                            let cond = (*e).cond;
+                                        e.cond = save(spin, buf.as_ptr());
+                                        if !e.cond.is_null() {
+                                            let cond = e.cond;
                                             format_affix_condition(
                                                 &mut buf,
                                                 true,
                                                 CStr::from_ptr(cond.cast()).to_bytes(),
                                             );
-                                            regfree((*e).prog);
-                                            (*e).prog = regcomp(buf.as_ptr(), false);
+                                            regfree(e.prog.get());
+                                            e.prog.set(regcomp(buf.as_ptr(), false));
                                         }
                                     }
                                 }
                             }
                         }
 
-                        if (*e).chop.is_null() {
+                        if e.chop.is_null() {
                             // Find a previously used condition.
                             let gap: *mut GArray = at(spin, OFF_SI_PREFCOND);
                             let mut idx = (*gap).len - 1;
@@ -1459,8 +1477,8 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                                 let p = *(*gap).data.cast::<*mut u8>().add(idx as usize);
                                 let left =
                                     (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes());
-                                let right = (!(*e).cond.is_null())
-                                    .then(|| CStr::from_ptr((*e).cond.cast()).to_bytes());
+                                let right = (!e.cond.is_null())
+                                    .then(|| CStr::from_ptr(e.cond.cast()).to_bytes());
                                 if opt_cstr_bytes_eq(left, right) {
                                     break;
                                 }
@@ -1471,30 +1489,30 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                                 let pp: *mut *mut u8 =
                                     garray::ga_append_via_ptr(gap, mem::size_of::<*mut u8>())
                                         .cast();
-                                *pp = if (*e).cond.is_null() {
+                                *pp = if e.cond.is_null() {
                                     ptr::null_mut()
                                 } else {
-                                    save(spin, (*e).cond)
+                                    save(spin, e.cond)
                                 };
                             }
 
                             // Add the prefix to the prefix tree.
-                            let p = if (*e).add.is_null() {
+                            let p = if e.add.is_null() {
                                 c"".as_ptr().cast()
                             } else {
-                                (*e).add.cast_const()
+                                e.add.cast_const()
                             };
                             let mut n = PFX_FLAGS;
-                            if (*cur).combine == 0 {
+                            if cur.combine == 0 {
                                 n |= WFP_NC;
                             }
                             if upper {
                                 n |= WFP_UP;
                             }
-                            if (*e).comppermit != 0 {
+                            if e.comppermit != 0 {
                                 n |= WFP_COMPPERMIT;
                             }
-                            if (*e).compforbid != 0 {
+                            if e.compforbid != 0 {
                                 n |= WFP_COMPFORBID;
                             }
                             wordtree::add_word(
@@ -1503,7 +1521,7 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                                 *at::<*mut wordtree::Node>(spin, OFF_SI_PREFROOT),
                                 n,
                                 idx,
-                                (*cur).new_id,
+                                cur.new_id,
                             );
                             did_postpone_prefix = true;
                         }
@@ -1511,9 +1529,10 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                         // Did not actually use ah_newID, backup si_newprefID.
                         if aff_todo == 0 && !did_postpone_prefix {
                             *newprefid -= 1;
-                            (*cur).new_id = 0;
+                            cur.new_id = 0;
                         }
                     }
+                    cur.entries.push(e);
                 }
             } else if rule(c"FOL", 2) && !fol {
                 fol = true;

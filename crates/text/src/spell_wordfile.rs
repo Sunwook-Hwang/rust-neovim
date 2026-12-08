@@ -2,8 +2,8 @@
 //! of affixed words. Words go into the Native-visible word tree; nothing is cached across calls.
 use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_affix::{
-    self as affix, AFT_NUM, AH_KEY_LEN, AffEntry, AffFile, AffHeader, CompItem, MAXLINELEN,
-    MAXWLEN, OFF_SI_ASCII, OFF_SI_COMPFLAGS, OFF_SI_PREFROOT, strlen,
+    self as affix, AFT_NUM, AH_KEY_LEN, AffFile, MAXLINELEN, MAXWLEN, OFF_SI_ASCII,
+    OFF_SI_COMPFLAGS, OFF_SI_PREFROOT, strlen,
 };
 use crate::spell_wordtree::{
     self as wordtree, Node, OFF_SI_FOLDWCOUNT, OFF_SI_KEEPWCOUNT, OFF_SI_MSG_COUNT, OFF_SI_VERBOSE,
@@ -289,31 +289,30 @@ unsafe fn affix_flags(affile: *mut AffFile, afflist: *mut u8) -> i32 {
         flags
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AffTable {
+    Pref,
+    Suff,
+}
+
 /// Collect into `out` the IDs of the postponed prefixes or (when `compound`) the compound
 /// flags that appear in `afflist`. Returns the number of IDs stored.
-unsafe fn id_list(affile: *mut AffFile, afflist: *mut u8, out: *mut u8, compound: bool) -> i32 {
+unsafe fn id_list(affile: &AffFile, afflist: *mut u8, out: *mut u8, compound: bool) -> i32 {
+    // SAFETY: `afflist` is NUL-terminated and `out` has room for the collected IDs plus NUL.
     unsafe {
         let mut cnt = 0usize;
         let mut p = afflist;
         while *p != 0 {
             let prevp = p;
-            if affix::get_item((*affile).flagtype, &mut p) != 0 {
-                let key = make_affix_key(core::slice::from_raw_parts(
-                    prevp,
-                    p.offset_from(prevp) as usize,
-                ));
-                let table = if compound {
-                    &(*affile).comp
+            if affix::get_item(affile.flagtype, &mut p) != 0 {
+                let raw = core::slice::from_raw_parts(prevp, p.offset_from(prevp) as usize);
+                let key = &raw[..raw.len().min(AH_KEY_LEN - 1)];
+                let id_opt = if compound {
+                    affile.comp.get(key).copied()
                 } else {
-                    &(*affile).pref
+                    affile.pref.get(key).map(|ah| ah.new_id)
                 };
-                let hi = affix::hash_find(table, key.as_ptr(), &raw const hash_removed);
-                if !affix::empty(hi) {
-                    let id = if compound {
-                        (*(*hi).key.cast::<CompItem>()).new_id
-                    } else {
-                        (*(*hi).key.cast::<AffHeader>()).new_id
-                    };
+                if let Some(id) = id_opt {
                     // A prefix without a postponed ID is applied to the word instead.
                     if compound || id != 0 {
                         *out.add(cnt) = id as u8;
@@ -321,7 +320,7 @@ unsafe fn id_list(affile: *mut AffFile, afflist: *mut u8, out: *mut u8, compound
                     }
                 }
             }
-            if (*affile).flagtype == AFT_NUM && *p == b',' {
+            if affile.flagtype == AFT_NUM && *p == b',' {
                 p = p.add(1);
             }
         }
@@ -334,74 +333,74 @@ unsafe fn aff_word(
     spin: *mut c_void,
     word: *mut u8,
     afflist: *mut u8,
-    affile: *mut AffFile,
-    ht: *mut HashTable,
-    xht: *mut HashTable,
+    affile: &AffFile,
+    table: AffTable,
+    combine_pref: bool,
     condit: i32,
     flags: i32,
     pfxlist: *mut u8,
     pfxlen: i32,
 ) -> i32 {
+    // SAFETY: `spin`, `word`, `afflist`, and `pfxlist` obey the spell wordfile builder contract.
     unsafe {
         let mut newword = [0u8; MAXWLEN];
         let mut retval = OK;
         let mut store_afflist = [0u8; MAXWLEN];
         let mut pfx_pfxlist = [0u8; MAXWLEN];
         let wordlen = strlen(word);
-        let flagtype = (*affile).flagtype;
+        let flagtype = affile.flagtype;
         let has_compflags = !(*at::<*mut u8>(spin, OFF_SI_COMPFLAGS)).is_null();
         let region = *at::<i32>(spin, OFF_SI_REGION);
 
-        let mut todo = (*ht).used as i32;
-        let mut hi = (*ht).array;
-        while todo > 0 && retval == OK {
-            if affix::empty(hi) {
-                hi = hi.add(1);
-                continue;
+        let map = match table {
+            AffTable::Pref => &affile.pref,
+            AffTable::Suff => &affile.suff,
+        };
+        for ah in map.values() {
+            if retval != OK {
+                break;
             }
-            todo -= 1;
-            let ah: *mut AffHeader = (*hi).key.cast_mut().cast();
-            hi = hi.add(1);
-
             // The affix must be allowed to combine and the word must have its flag.
-            if !((condit & CONDIT_COMB == 0 || (*ah).combine != 0)
-                && affix::in_list(flagtype, afflist, (*ah).flag))
+            if !((condit & CONDIT_COMB == 0 || ah.combine != 0)
+                && affix::in_list(flagtype, afflist, ah.flag))
             {
                 continue;
             }
-            let mut ae: *mut AffEntry = (*ah).first;
-            while !ae.is_null() {
-                let e = ae;
-                ae = (*e).next;
+            for e in ah.entries.iter().rev() {
                 // Skip a postponed prefix (no chop string and no flags), a chop string that
                 // is not shorter than the word, a condition that does not match and, for a
                 // circumfix, a second affix that lacks or has the CIRCUMFIX flag as required.
-                if !((!xht.is_null()
-                    || (*affile).pfxpostpone == 0
-                    || !(*e).chop.is_null()
-                    || !(*e).flags.is_null())
-                    && ((*e).chop.is_null() || strlen((*e).chop) < wordlen)
-                    && ((*e).prog.is_null()
-                        || regex_exec_program((&raw mut (*e).prog).cast(), false, word, 0))
+                let mut prog = e.prog.get();
+                let cond_matches = prog.is_null() || {
+                    let matched = regex_exec_program((&raw mut prog).cast(), false, word, 0);
+                    e.prog.set(prog);
+                    matched
+                };
+                if !((combine_pref
+                    || affile.pfxpostpone == 0
+                    || !e.chop.is_null()
+                    || !e.flags.is_null())
+                    && (e.chop.is_null() || strlen(e.chop) < wordlen)
+                    && cond_matches
                     && ((condit & CONDIT_CFIX == 0)
                         == (condit & CONDIT_AFF == 0
-                            || (*e).flags.is_null()
-                            || !affix::in_list(flagtype, (*e).flags, (*affile).circumfix))))
+                            || e.flags.is_null()
+                            || !affix::in_list(flagtype, e.flags, affile.circumfix))))
                 {
                     continue;
                 }
 
                 // Match. Remove the chop and add the affix.
-                if xht.is_null() {
+                if !combine_pref {
                     // prefix: chop/add at the start of the word
-                    if (*e).add.is_null() {
+                    if e.add.is_null() {
                         newword[0] = 0;
                     } else {
-                        lcpy(newword.as_mut_ptr(), (*e).add);
+                        lcpy(newword.as_mut_ptr(), e.add);
                     }
                     let mut p = word.cast_const();
-                    if !(*e).chop.is_null() {
-                        let mut i = mb_charlen((*e).chop);
+                    if !e.chop.is_null() {
+                        let mut i = mb_charlen(e.chop);
                         while i > 0 {
                             p = p.add(utfc_ptr2len(p) as usize);
                             i -= 1;
@@ -411,18 +410,18 @@ unsafe fn aff_word(
                 } else {
                     // suffix: chop/add at the end of the word
                     lcpy(newword.as_mut_ptr(), word);
-                    if !(*e).chop.is_null() {
+                    if !e.chop.is_null() {
                         let base = newword.as_mut_ptr();
                         let mut p = base.add(strlen(base));
-                        let mut i = mb_charlen((*e).chop);
+                        let mut i = mb_charlen(e.chop);
                         while i > 0 {
                             p = p.sub(utf_head_off(base, p.sub(1)) as usize + 1);
                             i -= 1;
                         }
                         *p = 0;
                     }
-                    if !(*e).add.is_null() {
-                        lcat(newword.as_mut_ptr(), (*e).add);
+                    if !e.add.is_null() {
+                        lcat(newword.as_mut_ptr(), e.add);
                     }
                 }
 
@@ -431,17 +430,15 @@ unsafe fn aff_word(
                 let mut use_pfxlen = pfxlen;
                 let mut need_affix = false;
                 let mut use_condit = condit | CONDIT_COMB | CONDIT_AFF;
-                if !(*e).flags.is_null() {
+                if !e.flags.is_null() {
                     // Extra flags from the affix line.
-                    use_flags |= affix_flags(affile, (*e).flags);
-                    if (*affile).needaffix != 0
-                        && affix::in_list(flagtype, (*e).flags, (*affile).needaffix)
+                    use_flags |= affix_flags(ptr::from_ref(affile).cast_mut(), e.flags);
+                    if affile.needaffix != 0 && affix::in_list(flagtype, e.flags, affile.needaffix)
                     {
                         need_affix = true;
                     }
                     // With CIRCUMFIX a second affix is required when this is the first one.
-                    if (*affile).circumfix != 0
-                        && affix::in_list(flagtype, (*e).flags, (*affile).circumfix)
+                    if affile.circumfix != 0 && affix::in_list(flagtype, e.flags, affile.circumfix)
                     {
                         use_condit |= CONDIT_CFIX;
                         if condit & CONDIT_CFIX == 0 {
@@ -449,11 +446,11 @@ unsafe fn aff_word(
                         }
                     }
 
-                    if (*affile).pfxpostpone != 0 || has_compflags {
+                    if affile.pfxpostpone != 0 || has_compflags {
                         // Prefix IDs from the affix line, then the ones of the word.
                         let list = store_afflist.as_mut_ptr();
-                        use_pfxlen = if (*affile).pfxpostpone != 0 {
-                            id_list(affile, (*e).flags, list, false)
+                        use_pfxlen = if affile.pfxpostpone != 0 {
+                            id_list(affile, e.flags, list, false)
                         } else {
                             0
                         };
@@ -472,7 +469,7 @@ unsafe fn aff_word(
                         // Compound flags from the affix line, then the ones of the word.
                         let comp = list.add(use_pfxlen as usize);
                         if has_compflags {
-                            id_list(affile, (*e).flags, comp, true);
+                            id_list(affile, e.flags, comp, true);
                         } else {
                             *comp = 0;
                         }
@@ -493,7 +490,7 @@ unsafe fn aff_word(
                 }
 
                 // With COMPOUNDFORBIDFLAG the word gets no compound IDs.
-                if !use_pfxlist.is_null() && (*e).compforbid != 0 {
+                if !use_pfxlist.is_null() && e.compforbid != 0 {
                     ptr::copy(use_pfxlist, pfx_pfxlist.as_mut_ptr(), use_pfxlen as usize);
                     pfx_pfxlist[use_pfxlen as usize] = 0;
                     use_pfxlist = pfx_pfxlist.as_mut_ptr();
@@ -504,14 +501,14 @@ unsafe fn aff_word(
                 if !prefroot.is_null() && !(*prefroot).sibling.is_null() {
                     use_flags |= WF_HAS_AFF;
                     // A non-combining affix drops the prefix IDs, keeps the compound IDs.
-                    if (*ah).combine == 0 && !use_pfxlist.is_null() {
+                    if ah.combine == 0 && !use_pfxlist.is_null() {
                         use_pfxlist = use_pfxlist.add(use_pfxlen as usize);
                     }
                 }
 
                 // Without COMPOUNDPERMITFLAG compounding is not allowed on the affix side.
-                if has_compflags && (*e).comppermit == 0 {
-                    use_flags |= if xht.is_null() {
+                if has_compflags && e.comppermit == 0 {
+                    use_flags |= if !combine_pref {
                         WF_NOCOMPBEF
                     } else {
                         WF_NOCOMPAFT
@@ -525,15 +522,15 @@ unsafe fn aff_word(
 
                 // A suffix with flags: apply the suffixes those flags name as well.
                 if condit & CONDIT_SUF != 0
-                    && !(*e).flags.is_null()
+                    && !e.flags.is_null()
                     && aff_word(
                         spin,
                         new,
-                        (*e).flags,
+                        e.flags,
                         affile,
-                        ptr::addr_of_mut!((*affile).suff),
-                        xht,
-                        use_condit & if xht.is_null() { !0 } else { !CONDIT_SUF },
+                        AffTable::Suff,
+                        combine_pref,
+                        use_condit & if !combine_pref { !0 } else { !CONDIT_SUF },
                         use_flags,
                         use_pfxlist,
                         pfxlen,
@@ -543,28 +540,28 @@ unsafe fn aff_word(
                 }
 
                 // A combining suffix: also apply the prefixes of the word and of the affix.
-                if !xht.is_null()
-                    && (*ah).combine != 0
+                if combine_pref
+                    && ah.combine != 0
                     && (aff_word(
                         spin,
                         new,
                         afflist,
                         affile,
-                        xht,
-                        ptr::null_mut(),
+                        AffTable::Pref,
+                        false,
                         use_condit,
                         use_flags,
                         use_pfxlist,
                         pfxlen,
                     ) == FAIL
-                        || (!(*e).flags.is_null()
+                        || (!e.flags.is_null()
                             && aff_word(
                                 spin,
                                 new,
-                                (*e).flags,
+                                e.flags,
                                 affile,
-                                xht,
-                                ptr::null_mut(),
+                                AffTable::Pref,
+                                false,
                                 use_condit,
                                 use_flags,
                                 use_pfxlist,
@@ -729,10 +726,10 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
                 }
                 // The affix list holds the postponed prefix IDs, then the compound IDs.
                 if (*affile).pfxpostpone != 0 {
-                    pfxlen = id_list(affile, afflist, list, false);
+                    pfxlen = id_list(&*affile, afflist, list, false);
                 }
                 if !(*at::<*mut u8>(spin, OFF_SI_COMPFLAGS)).is_null() {
-                    id_list(affile, afflist, list.add(pfxlen as usize), true);
+                    id_list(&*affile, afflist, list.add(pfxlen as usize), true);
                 }
             }
 
@@ -743,12 +740,19 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
             }
 
             if !afflist.is_null() {
-                let suff = ptr::addr_of_mut!((*affile).suff);
-                let pref = ptr::addr_of_mut!((*affile).pref);
                 // Find all matching suffixes and add the resulting words, with the matching
                 // prefixes combined.
                 if aff_word(
-                    spin, dw, afflist, affile, suff, pref, CONDIT_SUF, flags, list, pfxlen,
+                    spin,
+                    dw,
+                    afflist,
+                    &*affile,
+                    AffTable::Suff,
+                    true,
+                    CONDIT_SUF,
+                    flags,
+                    list,
+                    pfxlen,
                 ) == FAIL
                 {
                     retval = FAIL;
@@ -758,9 +762,9 @@ pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile
                     spin,
                     dw,
                     afflist,
-                    affile,
-                    pref,
-                    ptr::null_mut(),
+                    &*affile,
+                    AffTable::Pref,
+                    false,
                     CONDIT_SUF,
                     flags,
                     list,
