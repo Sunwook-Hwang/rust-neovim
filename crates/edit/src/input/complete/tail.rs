@@ -24,12 +24,12 @@ export_c!(reovim_ins_compl_cancel,()->bool,h,{reovim_ins_compl_stop(32,compl_sta
 pub fn reovim_ins_compl_enter_selects() -> bool {
     compl_state(|s| s.enter_selects.get())
 }
-export_c!(reovim_ins_compl_has_shown_match,()->bool,h,{(*host::shown()).is_null()||*host::shown()!=(**host::shown()).next});
+export_c!(reovim_ins_compl_has_shown_match,()->bool,h,{compl_shown_match().is_null()||compl_shown_match()!=(*compl_shown_match()).next});
 pub fn reovim_ins_compl_interrupted() -> bool {
     compl_state(|s| s.completion_interrupted.get() || s.time_expired.get())
 }
-export_c!(reovim_ins_compl_is_match_selected,()->bool,h,{!(*host::shown()).is_null()&&*host::shown()!=*host::first()});
-export_c!(reovim_ins_compl_long_shown_match,()->bool,h,{!(*host::shown()).is_null()&&!((**host::shown()).text.data).is_null()&&((**host::shown()).text.size as i32)>(*completion_cursor()).col-compl_state(|s| s.column.get())});
+export_c!(reovim_ins_compl_is_match_selected,()->bool,h,{!compl_shown_match().is_null()&&compl_shown_match()!=compl_first_match()});
+export_c!(reovim_ins_compl_long_shown_match,()->bool,h,{!compl_shown_match().is_null()&&!((*compl_shown_match()).text.data).is_null()&&((*compl_shown_match()).text.size as i32)>(*completion_cursor()).col-compl_state(|s| s.column.get())});
 export_c!(reovim_ins_compl_preinsert_effect,()->bool,h,{preinsert_effect()});
 export_c!(reovim_ins_compl_preinsert_longest,()->bool,h,{preinsert_longest()});
 pub fn reovim_ins_compl_used_match() -> bool {
@@ -117,7 +117,7 @@ export_c!(reovim_cp_set_next,(node:*mut c_void,next:*mut c_void)->(),h,{(*node.c
 export_c!(reovim_cp_get_prev,(node:*mut c_void)->*mut c_void,h,{(*node.cast::<Match>()).previous.cast()});
 export_c!(reovim_cp_set_prev,(node:*mut c_void,prev:*mut c_void)->(),h,{(*node.cast::<Match>()).previous=prev.cast()});
 export_c!(reovim_ins_compl_pum_key,(c:i32)->bool,h,{host::popup_visible()&&host::navigation_keys().contains(&c)});
-export_c!(reovim_is_first_match,(match_ptr:*const Match)->bool,h,{match_ptr==*host::first()});
+export_c!(reovim_is_first_match,(match_ptr:*const Match)->bool,h,{match_ptr==compl_first_match()});
 export_c!(reovim_match_at_original_text,(match_ptr:*const Match)->bool,h,{(*match_ptr).flags&1!=0});
 export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{compl_state(|s| s.started.get() && window == s.curr_win.get() && field::<*mut c_void>(window,host::window_scan_offsets()[1]) == s.curr_buf.get())});
 export_c!(reovim_f_complete_add,(args:*mut Value,result:*mut Value)->(),h,{(*result).data.number=reovim_ins_compl_add_tv(args,0,false) as i64});

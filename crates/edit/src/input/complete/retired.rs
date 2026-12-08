@@ -120,9 +120,6 @@ static ctrl_x_mode_names: [SyncMutPtr; 20] = [
     sm(c"register"),
 ];
 
-static compl_first_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
-static compl_curr_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
-static compl_shown_match: SyncCell<*mut Match> = SyncCell::new(ptr::null_mut());
 static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
@@ -302,10 +299,6 @@ pub mod host_retired {
         cfg!(windows)
     }
     #[inline(always)]
-    pub fn first() -> *mut *mut Match {
-        compl_first_match.get()
-    }
-    #[inline(always)]
     pub fn requested() -> *const i32 {
         crate::startup::globals_retired::pum_want
             .get()
@@ -353,14 +346,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn vertical_keys() -> [i32; 2] {
         [-30059, -25707]
-    }
-    #[inline(always)]
-    pub fn current() -> *mut *mut Match {
-        compl_curr_match.get()
-    }
-    #[inline(always)]
-    pub fn shown() -> *mut *mut Match {
-        compl_shown_match.get()
     }
     #[inline(always)]
     pub fn pattern() -> *mut ApiString {
