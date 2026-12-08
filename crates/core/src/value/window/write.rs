@@ -342,7 +342,7 @@ enum ConvertedSlice {
     Converted(usize),
 }
 
-unsafe fn buf_write_convert_with_iconv(
+fn buf_write_convert_with_iconv(
     state: &mut WriteBuffer,
     src_in_converted: bool,
     src_len: usize,
@@ -423,7 +423,7 @@ fn buf_write_convert_builtin(state: &mut WriteBuffer) -> (usize, ConvertedSlice)
     }
 }
 
-unsafe fn buf_write_bytes(state: &mut WriteBuffer) -> i32 {
+fn buf_write_bytes(state: &mut WriteBuffer) -> i32 {
     let old_len = state.len;
     let (consumed, output) = if state.flags & FIO_NOCONVERT == 0 {
         let (mut consumed, mut out) = buf_write_convert_builtin(state);
@@ -432,9 +432,8 @@ unsafe fn buf_write_bytes(state: &mut WriteBuffer) -> i32 {
                 ConvertedSlice::Buffer(n) => (false, n),
                 ConvertedSlice::Converted(n) => (true, n),
             };
-            // SAFETY: `state.iconv` is an open iconv descriptor when `!= usize::MAX`.
             let Some((iconv_consumed, iconv_written)) =
-                (unsafe { buf_write_convert_with_iconv(state, src_in_conv, src_len) })
+                buf_write_convert_with_iconv(state, src_in_conv, src_len)
             else {
                 return 0;
             };
@@ -451,14 +450,7 @@ unsafe fn buf_write_bytes(state: &mut WriteBuffer) -> i32 {
         ConvertedSlice::Converted(n) => &state.converted[..n],
     };
     if state.fd >= 0 {
-        // SAFETY: `state.fd` is an open writable descriptor and `out_slice` is a valid readable slice.
-        let written = unsafe {
-            super::host::write_bytes_native(
-                state.fd,
-                out_slice.as_ptr().cast_mut(),
-                out_slice.len(),
-            )
-        };
+        let written = super::host::write_bytes_native(state.fd, out_slice);
         if written < out_slice.len() as i32 {
             state.len = remaining;
             return 0;
@@ -521,7 +513,7 @@ impl WriteError {
     }
 }
 
-unsafe fn emit_err(error: &WriteError) {
+fn emit_err(error: &WriteError) {
     // SAFETY: `IO_BUFFER` and `UvError::message_ptr` are valid NUL-terminated C strings on the main thread.
     unsafe {
         let kind = classify_write_error_kind(error.number.is_some(), error.argument);
@@ -544,20 +536,22 @@ unsafe fn emit_err(error: &WriteError) {
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn get_fileinfo_os(filename: *mut u8,
+fn get_fileinfo_os(
+    filename: Option<&CStr>,
     previous_info: &mut crate::filesystem::Stat,
     overwriting: bool,
-    permissions: *mut i32,
-    device: *mut bool,
-    new_file: *mut bool,
+    permissions: &mut i32,
+    device: &mut bool,
+    new_file: &mut bool,
     error: &mut WriteError,
 ) -> i32 {
-    // SAFETY: Caller passes valid `filename` and writable out-pointers on the main thread.
+    let fname_ptr = filename.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast::<u8>());
+    // SAFETY: `fname_ptr` is null or a valid NUL-terminated path and `previous_info` is writable `Stat` storage.
     unsafe {
-        let kind = if filename.is_null() {
+        let kind = if fname_ptr.is_null() {
             super::NODE_OTHER
         } else {
-            super::host::node_type(filename) as u8 as i8 as i32
+            super::host::node_type(fname_ptr) as u8 as i8 as i32
         };
         let mut error_kind = None;
         if kind == super::NODE_OTHER {
@@ -567,14 +561,14 @@ unsafe fn get_fileinfo_os(filename: *mut u8,
             *new_file = true;
             *permissions = -1;
         } else {
-            *permissions = super::host::get_permissions(filename);
+            *permissions = super::host::get_permissions(fname_ptr);
             if *permissions < 0 {
                 *new_file = true;
-            } else if super::host::is_directory(filename) {
+            } else if super::host::is_directory(fname_ptr) {
                 error_kind = Some(1);
             }
             if error_kind.is_none() && overwriting {
-                super::host::file_info(filename, previous_info);
+                super::host::file_info(fname_ptr, previous_info);
             }
         }
         if let Some(kind) = error_kind {
@@ -587,17 +581,17 @@ unsafe fn get_fileinfo_os(filename: *mut u8,
         1
     }
 }
-unsafe fn check_mtime(buffer: *mut c_void, info: *mut c_void) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, buf};
-    // SAFETY: Caller passes a live `buf_T*` and initialized `FileInfo*` on the main thread.
+fn check_mtime(
+    live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    info: &crate::filesystem::Stat,
+) -> i32 {
+    use reovim_base::typed_refs::buf;
+    let seconds = live_buf.read(buf::MTIME_READ);
+    // SAFETY: `info` is an initialized `Stat` and UI warning/confirm callbacks run on the main thread.
     unsafe {
-        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
-            return 1;
-        };
-        let seconds = live_buf.read(buf::MTIME_READ);
         if seconds != 0
             && eval_retired::reovim_buffer_time_differs(
-                info,
+                (info as *const crate::filesystem::Stat).cast_mut().cast(),
                 seconds,
                 live_buf.read(buf::MTIME_READ_NS),
             )
@@ -662,49 +656,54 @@ unsafe fn buf_get_backup_name(filename: *mut u8,
 export!(entry "buf_get_backup_name", buf_get_backup_name_entry, buf_get_backup_name, (filename:*mut u8,directories:*mut *mut u8,no_dot:bool,extension:*mut u8)->*mut u8);
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn get_fileinfo(buffer: *mut c_void,
-    filename: *mut u8,
+fn get_fileinfo(
+    buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+    filename: Option<&CStr>,
     overwriting: bool,
     force: bool,
     previous_info: &mut crate::filesystem::Stat,
-    permissions: *mut i32,
-    device: *mut bool,
-    new_file: *mut bool,
-    readonly: *mut bool,
+    permissions: &mut i32,
+    device: &mut bool,
+    new_file: &mut bool,
+    readonly: &mut bool,
     error: &mut WriteError,
 ) -> i32 {
-    // SAFETY: Caller passes a live `buf_T*` and writable out-pointers on the main thread.
-    unsafe {
-        if get_fileinfo_os(filename,
-            previous_info,
-            overwriting,
-            permissions,
-            device,
-            new_file,
-            error,
-        ) == 0
+    if get_fileinfo_os(
+        filename,
+        previous_info,
+        overwriting,
+        permissions,
+        device,
+        new_file,
+        error,
+    ) == 0
+    {
+        return 0;
+    }
+    *readonly = false;
+    if !*device && !*new_file {
+        *readonly = !filename.is_some_and(super::host::file_is_writable);
+        if !force && *readonly {
+            // SAFETY: `buffer_cpoptions` returns a live NUL-terminated `cpo` option string on the main thread.
+            let cpoption = unsafe {
+                CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
+                    .to_bytes()
+                    .contains(&b'W')
+            };
+            error.set_numbered(
+                if cpoption { "E504" } else { "E505" },
+                super::host::write_readonly_message(cpoption),
+            );
+            return 0;
+        }
+        if overwriting
+            && !force
+            && buffer.is_some_and(|live_buf| check_mtime(live_buf, previous_info) == 0)
         {
             return 0;
         }
-        *readonly = false;
-        if !*device && !*new_file {
-            *readonly = !super::host::file_is_writable(filename);
-            if !force && *readonly {
-                let cpoption = CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                    .to_bytes()
-                    .contains(&b'W');
-                error.set_numbered(
-                    if cpoption { "E504" } else { "E505" },
-                    super::host::write_readonly_message(cpoption),
-                );
-                return 0;
-            }
-            if overwriting && !force && check_mtime(buffer, (previous_info as *mut crate::filesystem::Stat).cast()) == 0 {
-                return 0;
-            }
-        }
-        1
     }
+    1
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -905,7 +904,7 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
                     return 1;
                 };
                 if overwriting {
-                    super::host::memline_timestamp(buffer);
+                    super::host::memline_timestamp(live_buf.as_ref());
                     let flags = live_buf.read(buf::FLAGS);
                     live_buf.write(
                         buf::FLAGS,
@@ -1211,7 +1210,8 @@ unsafe fn restore_write_backup(backup: *mut u8,
         }
     }
 }
-unsafe fn write_message_append(text: &CStr) {
+fn write_message_append(text: &CStr) {
+    // SAFETY: `IO_BUFFER` is a static 1025-byte scratch buffer and `text` is a valid CStr on the main thread.
     unsafe {
         let length = CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes().len();
         let translated = crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast());
@@ -1355,8 +1355,10 @@ unsafe fn buf_write(mut buffer: *mut c_void,
         let mut backup_copy = false;
         let mut destination = ptr::null_mut();
         let success = 'operation: {
-            if get_fileinfo(buffer,
-                filename,
+            let fname_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
+            if get_fileinfo(
+                LiveBuffer::from_raw(buffer),
+                fname_cstr,
                 overwriting,
                 force,
                 &mut old_info,
@@ -1894,7 +1896,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                     end = 0;
                 }
                 if live_buf.read(buf::FIXEOL) == 0 && live_buf.read(buf::EOF) != 0 {
-                    super::host::write_bytes_native(state.fd, c"\x1a".as_ptr().cast_mut().cast(), 1);
+                    super::host::write_bytes_native(state.fd, b"\x1a");
                 }
                 if !checking_conversion || end == 0 {
                     break;
@@ -2136,7 +2138,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
                 super::host::write_undo_save_number(buffer);
             }
             if overwriting {
-                super::host::memline_timestamp(buffer);
+                super::host::memline_timestamp(live_buf.as_ref());
                 let flags = live_buf.read(buf::FLAGS);
                 live_buf.write(
                     buf::FLAGS,

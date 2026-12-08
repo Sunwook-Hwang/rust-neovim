@@ -2027,7 +2027,8 @@ unsafe fn scroll_to_fraction(window: *mut c_void, previous_height: i32) {
                         ptr::null_mut(),
                     );
                     if line == 1 {
-                        line_size = i32::from(!super::host::conceal_line(window, line - 1));
+                        line_size =
+                            i32::from(!super::host::conceal_line(live_win.as_ref(), line - 1));
                         screen_line -= 1;
                         break;
                     }
@@ -2211,11 +2212,11 @@ unsafe fn win_fix_cursor(normal: bool) {
         let mut probe = saved_cursor;
         probe.line = w.read(win::TOPLINE);
         w.write(win::CURSOR, probe);
-        super::host::cursor_down(w.as_ptr(), scrolloff);
+        super::host::cursor_down(w.as_ref(), scrolloff);
         let top = w.read(win::CURSOR).line;
         probe.line = w.read(win::BOTLINE) - 1;
         w.write(win::CURSOR, probe);
-        super::host::cursor_up(w.as_ptr(), scrolloff);
+        super::host::cursor_up(w.as_ref(), scrolloff);
         let bottom = w.read(win::CURSOR).line;
         w.write(win::CURSOR, saved_cursor);
         let target = compute_fix_cursor_target(
@@ -2282,9 +2283,9 @@ unsafe fn win_fix_scroll(resize: bool) {
                     probe.line = w.read(win::BOTLINE) - 1;
                     w.write(win::CURSOR, probe);
                     if difference > 0 {
-                        super::host::cursor_down(w.as_ptr(), difference);
+                        super::host::cursor_down(w.as_ref(), difference);
                     } else {
-                        super::host::cursor_up(w.as_ptr(), -difference);
+                        super::host::cursor_up(w.as_ref(), -difference);
                     }
                     w.write(win::FRACTION, super::FRACTION_MULT);
                     scroll_to_fraction(w.as_ptr(), previous_height);
@@ -2672,7 +2673,7 @@ unsafe fn leaving_window(window: *mut c_void) {
             return;
         };
         let buf_ptr = buffer.as_ptr();
-        if !super::host::prompt(buf_ptr)
+        if !super::host::prompt(buffer)
             || crate::value::window::eval_retired::reovim_window_aucmd(window)
         {
             return;
@@ -2708,8 +2709,7 @@ unsafe fn entering_window(window: *mut c_void) {
         let Some(buffer) = LiveWindow::from_raw(window).and_then(|w| w.buffer()) else {
             return;
         };
-        let buf_ptr = buffer.as_ptr();
-        if !super::host::prompt(buf_ptr)
+        if !super::host::prompt(buffer)
             || crate::value::window::eval_retired::reovim_window_aucmd(window)
         {
             return;
@@ -4938,8 +4938,10 @@ unsafe fn win_enter_ext(wp: *mut c_void, flags: i32) {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*super::host::current_win());
         }
         let buffer = target_win.read(win::BUFFER);
-        if buffer != *super::host::current_buf() {
-            super::host::copy_buffer_options(buffer);
+        if let Some(target_buf) = target_win.buffer()
+            && buffer != *super::host::current_buf()
+        {
+            super::host::copy_buffer_options(target_buf);
         }
         if !invalid {
             *super::host::prev_win() = *super::host::current_win();
@@ -5197,7 +5199,9 @@ unsafe fn close_others(message: i32, force: i32) {
                     && (*super::CONFIRM != 0 || *super::COMMAND_FLAGS & super::CONFIRM_FLAG != 0)
                     && *super::WRITE_ENABLED != 0
                 {
-                    super::host::dialog_changed(live_win.read(win::BUFFER));
+                    if let Some(wb) = live_win.as_ref().buffer() {
+                        super::host::dialog_changed(wb);
+                    }
                     if !tabpage_win_valid(*super::host::current_tab(), window) {
                         next = *super::host::first_win();
                         window = next;

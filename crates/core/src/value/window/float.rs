@@ -157,8 +157,7 @@ fn win_set_minimal_style_live(w: &mut reovim_base::typed_refs::LiveWindowMut<'_>
         append_window_option(w, win::FILLCHARS, b",eob: ");
     }
     append_window_option(w, win::HIGHLIGHTS, b",EndOfBuffer:");
-    // SAFETY: `w` is a live `win_T` on the main thread.
-    unsafe { super::host::parse_highlights(w.as_ptr()) };
+    super::host::parse_highlights(w.as_ref());
     if should_replace_signcolumn(w.read_cstr_bytes(win::SIGN_OPTION)) {
         replace_window_option(w, win::SIGN_OPTION, b"auto");
     }
@@ -642,7 +641,7 @@ fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void {
                 return handle_error_and_cleanup(Some(live_win.raw()), &mut error);
             };
             live_buf.write(buf::LISTED, 0);
-            super::host::preview_buffer_wipe(live_buf.as_ptr());
+            super::host::preview_buffer_wipe(live_buf.as_ref());
             win_set_buf(live_win.as_ptr(), live_buf.as_ptr(), &mut error);
             if error.kind != super::ERROR_NONE {
                 return handle_error_and_cleanup(Some(live_win.raw()), &mut error);
