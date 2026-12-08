@@ -201,6 +201,73 @@ pub(crate) const FUNCTION_FLAGS: usize = 4;
 pub(crate) const FUNCTION_LUA: usize = 96;
 use crate::ffi::libc_ext::{fputc, fputs};
 
+const LUA_REF_NONE: i32 = -2;
+const MAX_MAP_LHS_LEN: usize = 50;
+const MAPHASH_BUCKETS: usize = 256;
+const ABBR_BUCKETS: usize = 1;
+
+const MODE_NORMAL: i32 = 1;
+const MODE_VISUAL: i32 = 2;
+const MODE_OP_PENDING: i32 = 4;
+const MODE_CMDLINE: i32 = 8;
+const MODE_INSERT: i32 = 16;
+const MODE_LANGMAP: i32 = 32;
+const MODE_SELECT: i32 = 64;
+const MODE_TERMINAL: i32 = 128;
+const MODE_VISUAL_SELECT: i32 = MODE_VISUAL | MODE_SELECT;
+const MODE_INSERT_CMDLINE: i32 = MODE_INSERT | MODE_CMDLINE;
+const MODE_MAP_ALL: i32 = MODE_NORMAL | MODE_VISUAL_SELECT | MODE_OP_PENDING;
+
+const MAPTYPE_MAP: i32 = 0;
+const MAPTYPE_UNMAP: i32 = 1;
+const MAPTYPE_NOREMAP: i32 = 2;
+const MAPTYPE_UNMAP_LHS_ONLY: i32 = 3;
+
+const K_SPECIAL: u8 = 128;
+const KS_MODIFIER: u8 = 252;
+const KS_EXTRA: u8 = 253;
+const KE_S_NL: u8 = 88;
+const K_SPECIAL_ENCODED: u8 = 254;
+const K_NUL_ENCODED: u8 = 255;
+const CTRL_C: u8 = 3;
+const KEY_BS: u8 = 8;
+const KEY_NL: u8 = 10;
+const KEY_CR: u8 = 13;
+const CTRL_V: u8 = 22;
+const CTRL_RBRACKET: i32 = 29;
+
+const API_OBJ_INTEGER: i32 = 2;
+const API_OBJ_STRING: i32 = 4;
+const API_OBJ_DICT: i32 = 6;
+const API_OBJ_LUAREF: i32 = 7;
+
+const VAL_UNKNOWN: i32 = 0;
+const VAL_FUNC: i32 = 3;
+const VAL_DICT: i32 = 5;
+
+const fn bucket_count(abbreviation: bool) -> usize {
+    if abbreviation {
+        ABBR_BUCKETS
+    } else {
+        MAPHASH_BUCKETS
+    }
+}
+
+/// Formats byte slices sequentially into a bounded, NUL-terminated output buffer.
+fn format_chunks_into(output: &mut [u8], chunks: &[&[u8]]) {
+    if output.is_empty() {
+        return;
+    }
+    let limit = output.len() - 1;
+    let mut pos = 0;
+    for chunk in chunks {
+        let take = chunk.len().min(limit.saturating_sub(pos));
+        output[pos..pos + take].copy_from_slice(&chunk[..take]);
+        pos += take;
+    }
+    output[pos] = 0;
+}
+
 /// Pure Safe Rust equivalent of C `strstr(haystack, needle) != NULL` on byte slices.
 fn bytes_contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() {
@@ -213,28 +280,103 @@ fn bytes_contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
 fn abbrev_key_matches(entry_mode: i32, state: i32, key: &[u8], word: &[u8]) -> bool {
     entry_mode & state != 0 && key == word
 }
-fn string_value(text: *const u8) -> Value {
-    Value {
-        kind: 2,
-        lock: 0,
-        data: Payload {
-            string: text.cast_mut(),
-        },
+
+/// Parses `:hasmapto()` mode characters into a mapping mode bitmask.
+fn parse_hasmapto_modes(modes: &[u8]) -> i32 {
+    let mut mode = 0;
+    for &byte in modes {
+        mode |= match byte {
+            b'n' => MODE_NORMAL,
+            b'v' => MODE_VISUAL_SELECT,
+            b'x' => MODE_VISUAL,
+            b's' => MODE_SELECT,
+            b'o' => MODE_OP_PENDING,
+            b'i' => MODE_INSERT,
+            b'l' => MODE_LANGMAP,
+            b'c' => MODE_CMDLINE,
+            _ => 0,
+        };
+    }
+    mode
+}
+
+/// Formats mapping mode bitflags into a 7-byte NUL-terminated buffer, returning the byte count.
+fn format_map_mode_chars(mode: i32, out: &mut [u8; 7]) -> usize {
+    let mut length = 0;
+    let mut push = |byte: u8| {
+        out[length] = byte;
+        length += 1;
+    };
+    if mode & MODE_INSERT_CMDLINE == MODE_INSERT_CMDLINE {
+        push(b'!');
+    } else if mode & MODE_INSERT != 0 {
+        push(b'i');
+    } else if mode & MODE_LANGMAP != 0 {
+        push(b'l');
+    } else if mode & MODE_CMDLINE != 0 {
+        push(b'c');
+    } else if mode & MODE_MAP_ALL == MODE_MAP_ALL {
+        push(b' ');
+    } else {
+        if mode & MODE_NORMAL != 0 {
+            push(b'n');
+        }
+        if mode & MODE_OP_PENDING != 0 {
+            push(b'o');
+        }
+        if mode & MODE_TERMINAL != 0 {
+            push(b't');
+        }
+        if mode & MODE_VISUAL_SELECT == MODE_VISUAL_SELECT {
+            push(b'v');
+        } else {
+            if mode & MODE_VISUAL != 0 {
+                push(b'x');
+            }
+            if mode & MODE_SELECT != 0 {
+                push(b's');
+            }
+        }
+    }
+    out[length] = 0;
+    length
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeymapModeSpec {
+    mode_bits: i32,
+    abbreviation: bool,
+    consumed: usize,
+}
+
+/// Pure Safe Rust parser for `nvim_set_keymap`/`nvim_get_keymap` mode shortnames (`""`, `"!"`, `"ia"`, etc.).
+fn parse_keymap_mode_spec(mode: &[u8]) -> KeymapModeSpec {
+    if mode.is_empty() {
+        let (mode_bits, _) = parse_command_mode(b"m", false);
+        return KeymapModeSpec {
+            mode_bits,
+            abbreviation: false,
+            consumed: 0,
+        };
+    }
+    let force = mode[0] == b'!';
+    let (mode_bits, mut consumed) = parse_command_mode(mode, force);
+    if force {
+        consumed += 1;
+    }
+    let abbreviation = (mode_bits & MODE_INSERT_CMDLINE != 0) && mode.get(consumed) == Some(&b'a');
+    if abbreviation {
+        consumed += 1;
+    }
+    KeymapModeSpec {
+        mode_bits,
+        abbreviation,
+        consumed,
     }
 }
-fn number_value(number: i64) -> Value {
-    Value {
-        kind: 1,
-        lock: 0,
-        data: Payload { number },
-    }
-}
-fn end_value() -> Value {
-    Value {
-        kind: 0,
-        lock: 0,
-        data: Payload { number: 0 },
-    }
+
+fn alloc_xmalloc_cstr_prefix(bytes: &[u8]) -> *mut u8 {
+    crate::value::operators::XmallocLineBuf::from_slice(cstr_prefix_bytes(bytes)).into_xmalloc_cstr()
 }
 pub(crate) mod host {
     pub(crate) use super::retired::host_retired::*;
@@ -245,20 +387,24 @@ pub(crate) mod host {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer as find_buffer;
     #[inline]
     pub(crate) fn set_script(channel: u64) -> MappingScriptContext {
-        // SAFETY: Single-threaded editor runtime; `api_set_sctx` returns a layout-compatible `sctx_T`.
-        unsafe {
-            core::mem::transmute(
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx(channel),
-            )
+        // SAFETY: Single-threaded editor runtime; `api_set_sctx` returns a valid `ScriptContext`.
+        let ctx = unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx(channel)
+        };
+        MappingScriptContext {
+            id: ctx.id,
+            sequence: ctx.sequence,
+            line: ctx.line,
+            channel: ctx.channel,
         }
     }
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error as api_error;
     #[inline]
     pub(crate) fn clear_lua(reference: &mut i32) {
-        if *reference != -2 {
+        if *reference != LUA_REF_NONE {
             // SAFETY: Single-threaded editor runtime; `*reference` is a live Lua ref.
             unsafe { free_lua(*reference) };
-            *reference = -2;
+            *reference = LUA_REF_NONE;
         }
     }
 
@@ -274,35 +420,27 @@ pub(crate) mod host {
     }
     #[inline]
     pub(crate) fn last_set(context: MappingScriptContext) {
-        // SAFETY: Single-threaded editor runtime; `MappingScriptContext` matches `ScriptContext` layout.
-        unsafe {
-            crate::value::expression::evaluator::message::reovim_message_last_set(
-                evaluation_messages(),
-                ptr::read(
-                    (&context as *const MappingScriptContext)
-                        .cast::<crate::value::expression::evaluator::parser::ScriptContext>(),
-                ),
-            )
-        }
+        crate::value::expression::evaluator::message::reovim_message_last_set(
+            evaluation_messages(),
+            crate::value::expression::evaluator::parser::ScriptContext {
+                id: context.id,
+                sequence: context.sequence,
+                line: context.line,
+                channel: context.channel,
+            },
+        );
     }
     pub(crate) use crate::ex_session::reovim_put_eol as put_end_of_line;
     #[inline]
     pub(crate) fn missing_mapping(abbreviation: bool) {
-        // SAFETY: Single-threaded editor runtime; static NUL-terminated message strings are live.
-        unsafe {
-            crate::message::reovim_msg(
-                translate(
-                    if abbreviation {
-                        c"No abbreviation found"
-                    } else {
-                        c"No mapping found"
-                    }
-                    .as_ptr()
-                    .cast(),
-                ),
-                0,
-            );
-        }
+        crate::input::message(
+            if abbreviation {
+                c"No abbreviation found"
+            } else {
+                c"No mapping found"
+            },
+            0,
+        );
     }
     #[inline]
     pub(crate) fn exists_error(code: i32, abbreviation: bool, text: &CStr) {
@@ -333,98 +471,72 @@ pub(crate) mod host {
     }
     pub(crate) use crate::input::prompt::prompt_hf::translate;
     pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_char as set_character;
-    pub(crate) fn format(output: &mut [u8], format: &CStr, args: &mut [Value]) {
-        // SAFETY: `output` is a writable buffer bounded by `output.len()`, `format` is NUL-terminated, and `args` is end-terminated.
-        unsafe {
-            crate::format::output::reovim_vsnprintf_typval(
-                output.as_mut_ptr(),
-                output.len(),
-                format.as_ptr().cast(),
-                ptr::null_mut(),
-                args.as_mut_ptr(),
-            );
-        }
-    }
     pub(crate) fn missing_character(output: &mut [u8], character: i32) {
-        // SAFETY: `output` is a writable slice and editor globals are live on the main thread.
-        unsafe {
-            let decoded = if character < 0 {
-                (-character) & 255
-            } else {
-                character
-            };
+        let decoded = if character < 0 {
+            (-character) & 255
+        } else {
+            character
+        };
+        // SAFETY: `reovim_text_translate` writes a NUL-terminated string into `translate_buf()` on the main thread.
+        let translated = unsafe {
             let buffer = *current_buffer();
-            let translated = crate::text::reovim_text_translate(
+            let ptr = crate::text::reovim_text_translate(
                 character,
                 crate::value::expression::text::translate_buf(),
                 crate::value::expression::text::chartab(),
                 *crate::value::expression::text::initialized(),
                 !buffer.is_null()
-                    && decoded == 13
+                    && decoded == i32::from(KEY_CR)
                     && crate::options::reovim_get_fileformat(buffer) == 2,
                 *crate::message::host::display_flags() & crate::message::host::uhex_mask() != 0,
             );
-            let mut args = [string_value(translated), end_value()];
-            let fmt = CStr::from_ptr(
-                translate(
-                    c"E357: 'langmap': Matching character missing for %s"
-                        .as_ptr()
-                        .cast(),
-                )
-                .cast(),
-            );
-            format(output, fmt, &mut args);
-        }
+            CStr::from_ptr(ptr.cast()).to_bytes()
+        };
+        format_chunks_into(
+            output,
+            &[
+                b"E357: 'langmap': Matching character missing for ",
+                translated,
+            ],
+        );
     }
-    pub(crate) fn extra_characters(output: &mut [u8], text: &CStr) {
-        // SAFETY: `output` is a writable slice and `text` is NUL-terminated on the main thread.
-        unsafe {
-            let mut args = [string_value(text.as_ptr().cast()), end_value()];
-            let fmt = CStr::from_ptr(
-                translate(
-                    c"E358: 'langmap': Extra characters after semicolon: %s"
-                        .as_ptr()
-                        .cast(),
-                )
-                .cast(),
-            );
-            format(output, fmt, &mut args);
-        }
+    pub(crate) fn extra_characters(output: &mut [u8], text: &[u8]) {
+        format_chunks_into(
+            output,
+            &[b"E358: 'langmap': Extra characters after semicolon: ", text],
+        );
     }
     pub(crate) fn warn_mapping(from: &[u8], to: &[u8]) {
-        // SAFETY: `from` and `to` slices are bounded by their lengths in `%.*s` format args.
+        // SAFETY: `io_buffer()` has `IO_CAPACITY` bytes and `reovim_swmsg` reads the NUL-terminated buffer on the main thread.
         unsafe {
-            let mut args = [
-                number_value(from.len() as i64),
-                string_value(from.as_ptr()),
-                number_value(to.len() as i64),
-                string_value(to.as_ptr()),
-                end_value(),
-            ];
             let io_buf = core::slice::from_raw_parts_mut(
                 crate::message::host::io_buffer(),
                 crate::input::IO_CAPACITY,
             );
-            format(
+            format_chunks_into(
                 io_buf,
-                c"'langmap': Mapping from %.*s to %.*s will not work properly",
-                &mut args,
+                &[
+                    b"'langmap': Mapping from ",
+                    from,
+                    b" to ",
+                    to,
+                    b" will not work properly",
+                ],
             );
             crate::message::reovim_swmsg(true);
         }
     }
     pub(crate) fn report_lua_error(text: &CStr) {
-        // SAFETY: `text` is NUL-terminated and error message buffers are live on the main thread.
+        if crate::message::reovim_emsg_not_now() != 0 {
+            return;
+        }
+        // SAFETY: `multiline_buffer()` has `multiline_capacity()` bytes and `reovim_semsg_multiline` is live on the main thread.
         unsafe {
-            if crate::message::reovim_emsg_not_now() != 0 {
-                return;
-            }
-            let mut args = [string_value(text.as_ptr().cast()), end_value()];
             let ml_buf = core::slice::from_raw_parts_mut(
                 crate::message::host::multiline_buffer(),
                 crate::message::host::multiline_capacity(),
             );
-            format(ml_buf, c"E5108: %s", &mut args);
+            format_chunks_into(ml_buf, &[b"E5108: ", text.to_bytes()]);
             crate::message::reovim_semsg_multiline(c"emsg".as_ptr().cast());
         }
     }
@@ -520,10 +632,7 @@ macro_rules! export {
 export!(reovim_map_to_exists,(text:*const u8,modes:*const u8,abbreviation:bool)->bool,h,{
     let mut allocation=ptr::null_mut();
     let right=crate::keycodes::reovim_replace_termcodes(text,CStr::from_ptr(text.cast()).count_bytes(),&mut allocation,0,2,ptr::null_mut(),*host::compatibility());
-    let mut mode=0;
-    for byte in CStr::from_ptr(modes.cast()).to_bytes() {
-        mode|=match byte { b'n'=>1,b'v'=>66,b'x'=>2,b's'=>64,b'o'=>4,b'i'=>16,b'l'=>32,b'c'=>8,_=>0 };
-    }
+    let mode=parse_hasmapto_modes(CStr::from_ptr(modes.cast()).to_bytes());
     let result=reovim_map_to_exists_mode(right,mode,abbreviation);
     crate::input::free(allocation.cast());
     result
@@ -546,10 +655,10 @@ fn translate_mapping_bytes(
                 i += 3;
                 character = i32::from(text.get(i).copied().unwrap_or(0));
             }
-            if character == 128 && i + 2 < text.len() {
+            if character == i32::from(K_SPECIAL) && i + 2 < text.len() {
                 character = match text[i + 1] {
-                    254 => 128,
-                    255 => 0,
+                    K_SPECIAL_ENCODED => i32::from(K_SPECIAL),
+                    K_NUL_ENCODED => 0,
                     second => -(i32::from(second) + (i32::from(text[i + 2]) << 8)),
                 };
                 i += 2;
@@ -561,7 +670,7 @@ fn translate_mapping_bytes(
             }
         }
         if matches!(character, 32 | 9 | 10 | 22 | 60) || (character == 92 && !backslash) {
-            out.push(if backslash { 22 } else { 92 });
+            out.push(if backslash { CTRL_V } else { b'\\' });
         }
         if character != 0 {
             out.push(character as u8);
@@ -585,31 +694,31 @@ export!(reovim_translate_mapping,(text:*const u8,compatibility:*const u8)->*mut 
 });
 
 fn hash(mode: i32, first: i32) -> usize {
-    if mode & (1 | 2 | 64 | 4 | 128) != 0 {
+    if mode & (MODE_MAP_ALL | MODE_TERMINAL) != 0 {
         first as usize
     } else {
-        (first ^ 128) as usize
+        (first ^ i32::from(K_SPECIAL)) as usize
     }
 }
 export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
     if host::filter_message((*entry).keys) && host::filter_message((*entry).text)
         && ((*entry).description.is_null() || host::filter_message((*entry).description)) {return;}
     if reovim_base::editor_globals::msg_col()>0 || reovim_base::editor_globals::msg_silent()!=0 {
-        host::put_character(10);if *crate::input::input_hf::interrupted() {return;}
+        host::put_character(i32::from(KEY_NL));if crate::value::normal_mode::got_int_active() {return;}
     }
-    let mut modes=[0u8;7];reovim_map_mode_to_chars((*entry).mode,modes.as_mut_ptr());
+    let mut modes=[0u8;7];
+    let mut length=format_map_mode_chars((*entry).mode,&mut modes);
     host::put_string(modes.as_ptr());
-    let mut length=CStr::from_ptr(modes.as_ptr().cast()).count_bytes();
     loop {length+=1;if length>3 {break;}host::put_character(32);}
     length=host::put_special((*entry).keys,true,0) as usize;
     loop {host::put_character(32);length+=1;if length>=12 {break;}}
     match (*entry).noremap {
         -1=>host::put_highlight(c"*".as_ptr().cast(),SPECIAL_HIGHLIGHT,false),
-        -2=>host::put_highlight(c"&".as_ptr().cast(),SPECIAL_HIGHLIGHT,false),
+        LUA_REF_NONE=>host::put_highlight(c"&".as_ptr().cast(),SPECIAL_HIGHLIGHT,false),
         _=>host::put_character(32),
     }
     host::put_character(if local {64} else {32});
-    if (*entry).lua_reference != -2 {
+    if (*entry).lua_reference != LUA_REF_NONE {
         let description=host::lua_description((*entry).lua_reference,None);
         host::put_highlight(description,SPECIAL_HIGHLIGHT,false);
         crate::input::free(description.cast());
@@ -633,74 +742,79 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
     let buffer_maps=buf_ref.field(BUF_MAPS);
     let mut results=[ptr::null_mut::<MapBlock>();2];
     let mut result=0;
-    let lhs_only=maptype==3;if lhs_only {maptype=1;}
-    let noremap=if (*args).script {-2} else if maptype==2 {-1} else {0};
+    let lhs_only=maptype==MAPTYPE_UNMAP_LHS_ONLY;if lhs_only {maptype=MAPTYPE_UNMAP;}
+    let noremap=if (*args).script {LUA_REF_NONE} else if maptype==MAPTYPE_NOREMAP {-1} else {0};
     let has_lhs=(*args).lhs[0]!=0;
-    let has_rhs=(*args).lua_reference != -2 || *(*args).rhs!=0 || (*args).noop;
-    let print= !has_lhs || (maptype!=1 && !has_rhs);
+    let has_rhs=(*args).lua_reference != LUA_REF_NONE || *(*args).rhs!=0 || (*args).noop;
+    let print= !has_lhs || (maptype!=MAPTYPE_UNMAP && !has_rhs);
     if print {host::message_kind(c"list_cmd".as_ptr().cast());}
     let simplified=(*args).alternate_length!=0;
     'finish: {
-        if maptype==1 && !has_lhs {result=1;break 'finish;}
+        if maptype==MAPTYPE_UNMAP && !has_lhs {result=1;break 'finish;}
         for (key_round,result_slot) in results.iter_mut().enumerate() {
             if key_round==1 && !simplified {break;}
             let round_simplified=key_round==0 && simplified;
-            let (lhs,length)=if key_round==1 || (simplified && print) {
-                (ptr::addr_of!((*args).alternate_lhs).cast::<u8>(),(*args).alternate_length as i32)
-            } else {(ptr::addr_of!((*args).lhs).cast::<u8>(),(*args).lhs_length as i32)};
+            let (lhs_arr,length)=if key_round==1 || (simplified && print) {
+                (&(*args).alternate_lhs,(*args).alternate_length as i32)
+            } else {(&(*args).lhs,(*args).lhs_length as i32)};
             let mut did_it=false;let mut did_local=false;
-            if has_lhs {
-                if length>50 {result=1;break 'finish;}
-                if abbreviation && maptype!=1 {
-                    let first=host::word_character(CStr::from_ptr(lhs.cast()));let mut last=first;let mut same= -1;let mut count=1;
-                    let mut cursor=lhs.add(advance_cluster(CStr::from_ptr(lhs.cast())));
-                    while cursor<lhs.add(length as usize) {
-                        count+=1;last=host::word_character(CStr::from_ptr(cursor.cast()));
-                        if same== -1 && last!=first {same=count-1;}
-                        cursor=cursor.add(advance_cluster(CStr::from_ptr(cursor.cast())));
-                    }
-                    if (last && count>2 && same>=0 && same<count-1)
-                        || core::slice::from_raw_parts(lhs,length as usize).iter().any(|byte|matches!(byte,b' '|b'\t')) {
-                        result=1;break 'finish;
-                    }
+            let lhs_bytes: &[u8] = if !has_lhs {
+                &[]
+            } else {
+                if length > MAX_MAP_LHS_LEN as i32 {result=1;break 'finish;}
+                &lhs_arr[..length.max(0) as usize]
+            };
+            if has_lhs && abbreviation && maptype!=MAPTYPE_UNMAP {
+                let first=host::word_character(CStr::from_ptr(lhs_bytes.as_ptr().cast()));
+                let mut last=first;let mut same= -1;let mut count=1;
+                let mut offset=advance_cluster(CStr::from_ptr(lhs_bytes.as_ptr().cast()));
+                while offset<lhs_bytes.len() {
+                    count+=1;last=host::word_character(CStr::from_ptr(lhs_bytes[offset..].as_ptr().cast()));
+                    if same== -1 && last!=first {same=count-1;}
+                    offset+=advance_cluster(CStr::from_ptr(lhs_bytes[offset..].as_ptr().cast()));
+                }
+                if (last && count>2 && same>=0 && same<count-1)
+                    || lhs_bytes.iter().any(|byte|matches!(byte,b' '|b'\t')) {
+                    result=1;break 'finish;
                 }
             }
             if has_lhs && has_rhs && abbreviation {reovim_base::editor_globals::set_no_abbr(false);}
             if print {host::message_start();}
-            if (*args).unique && maps==buffer_maps && has_lhs && has_rhs && maptype!=1 {
-                for index in 0..if abbreviation {1} else {256} {
-                    if *crate::input::input_hf::interrupted() {break;}
+            if (*args).unique && maps==buffer_maps && has_lhs && has_rhs && maptype!=MAPTYPE_UNMAP {
+                for index in 0..bucket_count(abbreviation) {
+                    if crate::value::normal_mode::got_int_active() {break;}
                     let mut entry=if abbreviation {*host::global_abbreviation()} else {*host::global_maps().add(index)};
-                    while !entry.is_null() && !*crate::input::input_hf::interrupted() {
-                        if (*entry).mode & mode!=0 && (*entry).key_length==length && same_prefix(core::slice::from_raw_parts((*entry).keys,length as usize),core::slice::from_raw_parts(lhs,length as usize)) {
+                    while !entry.is_null() && !crate::value::normal_mode::got_int_active() {
+                        if (*entry).mode & mode!=0 && (*entry).key_length==length
+                            && core::slice::from_raw_parts((*entry).keys,lhs_bytes.len()) == lhs_bytes {
                             result=6;break 'finish;
                         }
                         entry=(*entry).next;
                     }
                 }
             }
-            if maps!=buffer_maps && !has_rhs && maptype!=1 {
-                for index in 0..if abbreviation {1} else {256} {
-                    if *crate::input::input_hf::interrupted() {break;}
+            if maps!=buffer_maps && !has_rhs && maptype!=MAPTYPE_UNMAP {
+                for index in 0..bucket_count(abbreviation) {
+                    if crate::value::normal_mode::got_int_active() {break;}
                     let mut entry= *head(reovim_state::typed_refs::BufferRef::from_raw(buffer),true,abbreviation,index);
-                    while !entry.is_null() && !*crate::input::input_hf::interrupted() {
+                    while !entry.is_null() && !crate::value::normal_mode::got_int_active() {
                         if (*entry).simplified==0 && (*entry).mode & mode!=0
-                            && (!has_lhs || { let n = (*entry).key_length.min(length) as usize; same_prefix(core::slice::from_raw_parts((*entry).keys,n),core::slice::from_raw_parts(lhs,n)) }) {
+                            && (!has_lhs || { let n = (*entry).key_length.min(length) as usize; core::slice::from_raw_parts((*entry).keys,n) == &lhs_bytes[..n] }) {
                             reovim_showmap(entry,true);did_local=true;
                         }
                         entry=(*entry).next;
                     }
                 }
             }
-            for round in 0..if maptype==1 && !lhs_only {2} else {1} {
-                if did_it || *crate::input::input_hf::interrupted() {break;}
+            for round in 0..if maptype==MAPTYPE_UNMAP && !lhs_only {2} else {1} {
+                if did_it || crate::value::normal_mode::got_int_active() {break;}
                 let (start,end)=if (round==0 && has_lhs) || abbreviation {
-                    let start=if abbreviation {0} else {hash(mode,*lhs as i32)};(start,start+1)
-                } else {(0,256)};
+                    let start=if abbreviation {0} else {hash(mode,i32::from(lhs_bytes[0]))};(start,start+1)
+                } else {(0,MAPHASH_BUCKETS)};
                 for index in start..end {
-                    if *crate::input::input_hf::interrupted() {break;}
+                    if crate::value::normal_mode::got_int_active() {break;}
                     let mut link=if abbreviation {abbreviations} else {maps.add(index)};
-                    while !(*link).is_null() && !*crate::input::input_hf::interrupted() {
+                    while !(*link).is_null() && !crate::value::normal_mode::got_int_active() {
                         let entry= *link;
                         if (*entry).mode & mode==0 {link=ptr::addr_of_mut!((*entry).next);continue;}
                         if !has_lhs {
@@ -709,9 +823,9 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                             let (source,n)=if round!=0 {((*entry).text,CStr::from_ptr((*entry).text.cast()).count_bytes() as i32)}
                                 else {((*entry).keys,(*entry).key_length)};
                             let m = n.min(length) as usize;
-                            if same_prefix(core::slice::from_raw_parts(source, m), core::slice::from_raw_parts(lhs, m)) {
-                                if maptype==1 {
-                                    if n!=length && (!abbreviation || round!=0 || n>length || !only_white_bytes(CStr::from_ptr(lhs.add(n as usize).cast()).to_bytes())) {
+                            if core::slice::from_raw_parts(source, m) == &lhs_bytes[..m] {
+                                if maptype==MAPTYPE_UNMAP {
+                                    if n!=length && (!abbreviation || round!=0 || n>length || !only_white_bytes(&lhs_bytes[n as usize..])) {
                                         link=ptr::addr_of_mut!((*entry).next);continue;
                                     }
                                     if round_simplified && (*entry).simplified==0 {break;}
@@ -756,9 +870,9 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                     }
                 }
             }
-            if maptype==1 {
+            if maptype==MAPTYPE_UNMAP {
                 if !did_it {if !round_simplified {result=2;}}
-                else if *lhs==3 {
+                else if lhs_bytes.first() == Some(&CTRL_C) {
                     if maps==buffer_maps {
                         buf_ref.write(BUF_CTRL_C, buf_ref.read(BUF_CTRL_C) & !mode);
                     } else {
@@ -772,7 +886,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                 break 'finish;
             }
             if !did_it {
-                *result_slot=reovim_map_add(buffer,maps,abbreviations,lhs,args,noremap,mode,abbreviation,0,0,round_simplified);
+                *result_slot=reovim_map_add(buffer,maps,abbreviations,lhs_bytes.as_ptr(),args,noremap,mode,abbreviation,0,0,round_simplified);
             }
         }
         if !results[0].is_null() && !results[1].is_null() {
@@ -781,13 +895,10 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
     }
     if results.iter().any(|entry|!entry.is_null()) {
         (*args).rhs=ptr::null_mut();(*args).original_rhs=ptr::null_mut();
-        (*args).lua_reference= -2;(*args).description=ptr::null_mut();
+        (*args).lua_reference= LUA_REF_NONE;(*args).description=ptr::null_mut();
     }
     result
 });
-fn same_prefix(left: &[u8], right: &[u8]) -> bool {
-    left == right
-}
 fn only_white_bytes(bytes: &[u8]) -> bool {
     bytes.iter().all(|&b| matches!(b, b' ' | b'\t'))
 }
@@ -795,12 +906,15 @@ fn map_key_matches(entry_key: &[u8], query_key: &[u8], exact: bool, ignore_modif
     if exact && entry_key.len() != query_key.len() {
         return false;
     }
-    let source =
-        if ignore_modifier && entry_key.len() >= 3 && entry_key[0] == 128 && entry_key[1] == 252 {
-            &entry_key[3..]
-        } else {
-            entry_key
-        };
+    let source = if ignore_modifier
+        && entry_key.len() >= 3
+        && entry_key[0] == K_SPECIAL
+        && entry_key[1] == KS_MODIFIER
+    {
+        &entry_key[3..]
+    } else {
+        entry_key
+    };
     let compared = source.len().min(query_key.len());
     source[..compared] == query_key[..compared]
 }
@@ -811,7 +925,7 @@ fn langmap_lookup(entries: &[LanguageEntry], character: i32) -> i32 {
 }
 export!(reovim_do_map,(maptype:i32,argument:*mut u8,mode:i32,abbreviation:bool)->i32,h,{
     let mut args = MapArguments::default();
-    let parsed=reovim_str_to_mapargs(argument,maptype==1,&raw mut args);
+    let parsed=reovim_str_to_mapargs(argument,maptype==MAPTYPE_UNMAP,&raw mut args);
     let result=match parsed {
         0=>reovim_buf_do_map(maptype,&raw mut args,mode,abbreviation,*host::current_buffer()),
         1=>1,
@@ -826,7 +940,7 @@ export!(reovim_set_context_in_map_cmd,(expansion:*mut c_void,command:*mut u8,arg
         *context=EXPANSION_NOTHING;
     } else {
         let modes=if unmap {parse_command_mode(CStr::from_ptr(command.cast()).to_bytes(),force||abbreviation).0}
-            else if abbreviation {24} else {24|71};
+            else if abbreviation {MODE_INSERT_CMDLINE} else {MODE_INSERT_CMDLINE|MODE_MAP_ALL};
         *context=EXPANSION_MAPPINGS;
         let rest=CStr::from_ptr(argument.cast()).to_bytes();
         let (skip,local)=skip_map_cmd_args(rest);
@@ -847,7 +961,7 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
     const BUF_CTRL_C: FieldOffset<BufferTag, i32> = FieldOffset::new(BUFFER_CONTROL_C);
     let entry=crate::input::allocate(core::mem::size_of::<MapBlock>()).cast::<MapBlock>();
     ptr::write_bytes(entry,0,1);
-    if *keys==3 {
+    if *keys==CTRL_C {
         let buf_ref = BufferRef::from_raw_unchecked(buffer);
         if maps == buf_ref.field(BUF_MAPS) {
             buf_ref.write(BUF_CTRL_C, buf_ref.read(BUF_CTRL_C) | mode);
@@ -877,10 +991,10 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
     entry
 });
 /// Pure Safe Rust encoder for Lua callback reference RHS (`<Cmd>lua ...` internal key protocol:
-/// `[128, 253, 103]` + signed decimal `lua_reference` + `\r`).
+/// `[K_SPECIAL, KS_EXTRA, 103]` + signed decimal `lua_reference` + `\r`).
 fn encode_lua_ref_rhs(lua_reference: i32) -> ([u8; 64], usize) {
     let mut bytes = [0u8; 64];
-    bytes[..3].copy_from_slice(&[128, 253, 103]);
+    bytes[..3].copy_from_slice(&[K_SPECIAL, KS_EXTRA, 103]);
     let mut digits = [0u8; 10];
     let mut count = 0usize;
     let mut number = lua_reference.unsigned_abs();
@@ -901,7 +1015,7 @@ fn encode_lua_ref_rhs(lua_reference: i32) -> ([u8; 64], usize) {
         bytes[end] = digit;
         end += 1;
     }
-    bytes[end] = 13;
+    bytes[end] = KEY_CR;
     end += 1;
     (bytes, end)
 }
@@ -919,7 +1033,7 @@ fn copy_bounded_cstr(dst: &mut [u8], src: &[u8], max_bytes: usize) -> usize {
 
 export!(reovim_set_maparg_rhs,(original:*const u8,length:usize,lua_reference:i32,script:i32,compatibility:*const u8,args:*mut MapArguments)->(),h,{
     (*args).lua_reference=lua_reference;
-    if lua_reference == -2 {
+    if lua_reference == LUA_REF_NONE {
         (*args).original_length=length;
         let orig_slice = if length > 0 {
             core::slice::from_raw_parts(original, length)
@@ -952,13 +1066,13 @@ export!(reovim_set_maparg_lhs_rhs,(lhs:*const u8,lhs_length:usize,rhs:*const u8,
     if replaced.is_null() {return false;}
     let replaced_bytes = CStr::from_ptr(replaced.cast()).to_bytes();
     (*args).lhs_length = replaced_bytes.len();
-    copy_bounded_cstr(&mut (*args).lhs, replaced_bytes, 50);
+    copy_bounded_cstr(&mut (*args).lhs, replaced_bytes, MAX_MAP_LHS_LEN);
     if simplified {
         let replaced=crate::keycodes::reovim_replace_termcodes(lhs,lhs_length,&mut allocation,0,11,ptr::null_mut(),compatibility);
         if replaced.is_null() {return false;}
         let alt_bytes = CStr::from_ptr(replaced.cast()).to_bytes();
         (*args).alternate_length = alt_bytes.len();
-        copy_bounded_cstr(&mut (*args).alternate_lhs, alt_bytes, 50);
+        copy_bounded_cstr(&mut (*args).alternate_lhs, alt_bytes, MAX_MAP_LHS_LEN);
     } else {(*args).alternate_length=0;}
     reovim_set_maparg_rhs(rhs,rhs_length,lua_reference,0,compatibility,args);
     true
@@ -1016,13 +1130,13 @@ fn parse_str_to_mapargs(text: &[u8], unmap: bool, backslash: bool) -> Option<Par
     let lhs_start = i;
     let mut end = lhs_start;
     while end < text.len() && (unmap || !matches!(text[end], b' ' | b'\t')) {
-        if (text[end] == 22 || (backslash && text[end] == b'\\')) && end + 1 < text.len() {
+        if (text[end] == CTRL_V || (backslash && text[end] == b'\\')) && end + 1 < text.len() {
             end += 1;
         }
         end += 1;
     }
     let lhs = &text[lhs_start..end];
-    if lhs.len() >= 256 {
+    if lhs.len() >= MAPHASH_BUCKETS {
         return None;
     }
     while end < text.len() && matches!(text[end], b' ' | b'\t') {
@@ -1045,10 +1159,10 @@ export!(reovim_str_to_mapargs,(text:*const u8,unmap:bool,args:*mut MapArguments)
     (*args).script=parsed.script;
     (*args).silent=parsed.silent;
     (*args).unique=parsed.unique;
-    let mut lhs=[0u8;256];
+    let mut lhs=[0u8;MAPHASH_BUCKETS];
     lhs[..parsed.lhs.len()].copy_from_slice(parsed.lhs);
-    if !reovim_set_maparg_lhs_rhs(lhs.as_ptr(),parsed.lhs.len(),parsed.rhs.as_ptr(),parsed.rhs.len(),-2,*host::compatibility(),args) {return 1;}
-    i32::from((*args).lhs_length>50)
+    if !reovim_set_maparg_lhs_rhs(lhs.as_ptr(),parsed.lhs.len(),parsed.rhs.as_ptr(),parsed.rhs.len(),LUA_REF_NONE,*host::compatibility(),args) {return 1;}
+    i32::from((*args).lhs_length>MAX_MAP_LHS_LEN)
 });
 fn head(
     buffer: Option<reovim_state::typed_refs::BufferRef>,
@@ -1096,35 +1210,20 @@ export!(reovim_mapblock_free,(link:*mut *mut MapBlock)->(),h,{free(&mut *link);}
 export!(safe reovim_get_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*host::global_maps().add(hash(mode,first))});
 export!(safe reovim_get_buf_maphash_list,(mode:i32,first:i32)->*mut MapBlock,h,{*head(reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer()),true,false,hash(mode,first))});
 export!(reovim_map_mode_to_chars,(mode:i32,buffer:*mut u8)->(),_h,{
-    let mut length=0;
-    let mut push=|byte:u8| { *buffer.add(length)=byte;length+=1; };
-    if mode & 24 ==24 { push(b'!'); }
-    else if mode & 16 !=0 { push(b'i'); }
-    else if mode & 32 !=0 { push(b'l'); }
-    else if mode & 8 !=0 { push(b'c'); }
-    else if mode & 71 ==71 { push(b' '); }
-    else {
-        if mode & 1 !=0 { push(b'n'); }
-        if mode & 4 !=0 { push(b'o'); }
-        if mode & 128 !=0 { push(b't'); }
-        if mode & 66 ==66 { push(b'v'); }
-        else { if mode & 2 !=0 { push(b'x'); }
-    if mode & 64 !=0 { push(b's'); } }
-    }
-    *buffer.add(length)=0;
+    format_map_mode_chars(mode, &mut *buffer.cast::<[u8; 7]>());
 });
 fn parse_command_mode(bytes: &[u8], force: bool) -> (i32, usize) {
     let mode = match bytes.first().copied() {
-        Some(b'i') => 16,
-        Some(b'l') => 32,
-        Some(b'c') => 8,
-        Some(b'n') if bytes.get(1) != Some(&b'o') => 1,
-        Some(b'v') => 66,
-        Some(b'x') => 2,
-        Some(b's') => 64,
-        Some(b'o') => 4,
-        Some(b't') => 128,
-        _ => return (if force { 24 } else { 71 }, 0),
+        Some(b'i') => MODE_INSERT,
+        Some(b'l') => MODE_LANGMAP,
+        Some(b'c') => MODE_CMDLINE,
+        Some(b'n') if bytes.get(1) != Some(&b'o') => MODE_NORMAL,
+        Some(b'v') => MODE_VISUAL_SELECT,
+        Some(b'x') => MODE_VISUAL,
+        Some(b's') => MODE_SELECT,
+        Some(b'o') => MODE_OP_PENDING,
+        Some(b't') => MODE_TERMINAL,
+        _ => return (if force { MODE_INSERT_CMDLINE } else { MODE_MAP_ALL }, 0),
     };
     (mode, 1)
 }
@@ -1138,26 +1237,27 @@ fn parse_map_mode_string(bytes: &[u8], abbreviation: bool) -> i32 {
     let mut mode = 0i32;
     for &byte in bytes {
         mode |= match byte {
-            b'i' => 16,
-            b'l' => 32,
-            b'c' => 8,
-            b'n' => 1,
-            b'x' => 2,
-            b's' => 64,
-            b'o' => 4,
-            b't' => 128,
-            b'v' => 66,
-            b'!' => 24,
-            b' ' => 71,
+            b'i' => MODE_INSERT,
+            b'l' => MODE_LANGMAP,
+            b'c' => MODE_CMDLINE,
+            b'n' => MODE_NORMAL,
+            b'x' => MODE_VISUAL,
+            b's' => MODE_SELECT,
+            b'o' => MODE_OP_PENDING,
+            b't' => MODE_TERMINAL,
+            b'v' => MODE_VISUAL_SELECT,
+            b'!' => MODE_INSERT_CMDLINE,
+            b' ' => MODE_MAP_ALL,
             _ => return 0,
         };
     }
-    if abbreviation && mode & !24 != 0 {
+    if abbreviation && mode & !MODE_INSERT_CMDLINE != 0 {
         return 0;
     }
     if !abbreviation
         && mode & (mode - 1) != 0
-        && !((mode & 24 != 0 && mode & !24 == 0) || (mode & 71 != 0 && mode & !71 == 0))
+        && !((mode & MODE_INSERT_CMDLINE != 0 && mode & !MODE_INSERT_CMDLINE == 0)
+            || (mode & MODE_MAP_ALL != 0 && mode & !MODE_MAP_ALL == 0))
     {
         return 0;
     }
@@ -1177,7 +1277,7 @@ export!(reovim_get_map_mode_string,(string:*const u8,abbreviation:bool)->i32,_h,
 });
 export!(reovim_map_clear_mode,(buffer:*mut c_void,mode:i32,local:bool,abbreviation:bool)->(),h,{
     let buf = reovim_state::typed_refs::BufferRef::from_raw(buffer);
-    for index in 0..if abbreviation { 1 } else { 256 } {
+    for index in 0..bucket_count(abbreviation) {
         let mut link=head(buf,local,abbreviation,index);
         while !(*link).is_null() {
             let entry= *link;
@@ -1199,7 +1299,7 @@ export!(reovim_map_to_exists_mode,(right:*const u8,mode:i32,abbreviation:bool)->
     let needle = CStr::from_ptr(right.cast()).to_bytes();
     let cur = reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
     for local in [false,true] {
-        for index in 0..if abbreviation { 1 } else { 256 } {
+        for index in 0..bucket_count(abbreviation) {
             let mut entry= *head(cur,local,abbreviation,index);
             while !entry.is_null() {
                 if (*entry).mode & mode !=0 {
@@ -1213,11 +1313,11 @@ export!(reovim_map_to_exists_mode,(right:*const u8,mode:i32,abbreviation:bool)->
     false
 });
 export!(reovim_check_map,(keys:*const u8,mode:i32,exact:bool,ignore_modifier:bool,abbreviation:bool,entry_out:*mut *mut MapBlock,local_out:*mut i32,lua_out:*mut i32)->*mut u8,h,{
-    *lua_out= -2;
+    *lua_out= LUA_REF_NONE;
     let query_bytes=CStr::from_ptr(keys.cast()).to_bytes();
     let cur = reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
     for local in [true,false] {
-        for index in 0..if abbreviation { 1 } else { 256 } {
+        for index in 0..bucket_count(abbreviation) {
             let mut entry= *head(cur,local,abbreviation,index);
             while !entry.is_null() {
                 if (*entry).mode & mode !=0 {
@@ -1226,7 +1326,7 @@ export!(reovim_check_map,(keys:*const u8,mode:i32,exact:bool,ignore_modifier:boo
                         if !entry_out.is_null() { *entry_out=entry; }
                         if !local_out.is_null() { *local_out=i32::from(local); }
                         *lua_out=(*entry).lua_reference;
-                        return if (*entry).lua_reference == -2 { (*entry).text } else { ptr::null_mut() };
+                        return if (*entry).lua_reference == LUA_REF_NONE { (*entry).text } else { ptr::null_mut() };
                     }
                 }
                 entry=(*entry).next;
@@ -1396,18 +1496,10 @@ export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*cons
             (*arguments).error
         }
         Err(LangmapError::ExtraCharacters(tail)) => {
-            let mut tail_buf = Vec::with_capacity(tail.len() + 1);
-            tail_buf.extend_from_slice(tail);
-            tail_buf.push(0);
-            if let Ok(tail_cstr) = CStr::from_bytes_until_nul(&tail_buf) {
-                host::extra_characters(
-                    core::slice::from_raw_parts_mut(
-                        (*arguments).error,
-                        (*arguments).error_capacity,
-                    ),
-                    tail_cstr,
-                );
-            }
+            host::extra_characters(
+                core::slice::from_raw_parts_mut((*arguments).error, (*arguments).error_capacity),
+                tail,
+            );
             (*arguments).error
         }
     }
@@ -1521,9 +1613,9 @@ export!(reovim_put_escstr,(file:*mut c_void,text:*const u8,what:i32)->i32,h,{
             let decoded = crate::text_unicode::reovim_text_mb_unescape(
                 &mut cursor,
                 buf.as_mut_ptr(),
-                128,
-                254,
-                88,
+                i32::from(K_SPECIAL),
+                i32::from(K_SPECIAL_ENCODED),
+                i32::from(KE_S_NL),
             );
             if decoded.is_null() {
                 None
@@ -1549,12 +1641,12 @@ export!(reovim_put_escstr,(file:*mut c_void,text:*const u8,what:i32)->i32,h,{
 export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
     let mut saved_compatibility=false;
     for abbreviation in [false,true] {
-        for index in 0..if abbreviation {1} else {256} {
+        for index in 0..bucket_count(abbreviation) {
             let mut entry= *head(reovim_state::typed_refs::BufferRef::from_raw(buffer),!buffer.is_null(),abbreviation,index);
             while !entry.is_null() {
                 let current=entry;entry=(*current).next;
-                if (*current).noremap == -2 || (*current).lua_reference != -2 {continue;}
-                if CStr::from_ptr((*current).text.cast()).to_bytes().windows(3).any(|bytes|bytes==[128,253,82]) {continue;}
+                if (*current).noremap == LUA_REF_NONE || (*current).lua_reference != LUA_REF_NONE {continue;}
+                if CStr::from_ptr((*current).text.cast()).to_bytes().windows(3).any(|bytes|bytes==[K_SPECIAL,KS_EXTRA,82]) {continue;}
                 let Some((prefixes, command)) = makemap_mode_spec((*current).mode, abbreviation) else {
                     crate::message::reovim_iemsg(host::translate(c"E228: makemap: Illegal mode".as_ptr().cast()));
                     return 0;
@@ -1563,8 +1655,8 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                 for &prefix in rounds {
                     if !saved_compatibility {
                         saved_compatibility= *(*current).text==0
-                            || CStr::from_ptr((*current).text.cast()).to_bytes().iter().any(|byte|matches!(byte,128|10))
-                            || CStr::from_ptr((*current).keys.cast()).to_bytes().iter().any(|byte|matches!(byte,128|10));
+                            || CStr::from_ptr((*current).text.cast()).to_bytes().iter().any(|byte|matches!(*byte,K_SPECIAL|KEY_NL))
+                            || CStr::from_ptr((*current).keys.cast()).to_bytes().iter().any(|byte|matches!(*byte,K_SPECIAL|KEY_NL));
                         if saved_compatibility && (fputs(c"let s:cpo_save=&cpo".as_ptr().cast(),file)<0
                             || host::put_end_of_line(file)<0 || fputs(c"set cpo&vim".as_ptr().cast(),file)<0
                             || host::put_end_of_line(file)<0) {return 0;}
@@ -1637,7 +1729,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
             candidates.push((value_score, crate::input::save_string(value,text.count_bytes())));
         }
     }
-    for index in 0..if expand_ctx.is_abbrev {1} else {256} {
+    for index in 0..bucket_count(expand_ctx.is_abbrev) {
         // The native abbreviation completion always uses the global list.
         let mut entry=if expand_ctx.is_abbrev {*host::global_abbreviation()}
             else {*head(reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer()),expand_ctx.local,false,index)};
@@ -1677,7 +1769,7 @@ fn api_text(text: Option<&CStr>) -> ApiObject {
         None => (ptr::null_mut(), 0),
     };
     ApiObject {
-        kind: 4,
+        kind: API_OBJ_STRING,
         data: ApiData {
             string: ApiString { data, size },
         },
@@ -1685,7 +1777,7 @@ fn api_text(text: Option<&CStr>) -> ApiObject {
 }
 fn api_number(number: i64) -> ApiObject {
     ApiObject {
-        kind: 2,
+        kind: API_OBJ_INTEGER,
         data: ApiData { integer: number },
     }
 }
@@ -1709,11 +1801,11 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
     let mut dict = crate::options::host::arena_dict(arena.cast(), cap);
     let lhs=host::special_arena(CStr::from_ptr((*entry).keys.cast()),compatible,!compatible,arena.as_mut());
     let mode=crate::options::host::cmdline_arena_alloc(arena,7,false);reovim_map_mode_to_chars((*entry).mode,mode);
-    let noremap=if !compatible && (*entry).noremap== -2 {2} else {i64::from((*entry).noremap!=0)};
+    let noremap=if !compatible && (*entry).noremap== LUA_REF_NONE {2} else {i64::from((*entry).noremap!=0)};
     let reference=(*entry).lua_reference;
     let opt_cstr = |p: *const u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()));
-    if reference!= -2 {
-        put_pair(&mut dict,c"callback",ApiObject{kind:7,data:ApiData{integer:host::retain_lua(reference) as i64}});
+    if reference!= LUA_REF_NONE {
+        put_pair(&mut dict,c"callback",ApiObject{kind:API_OBJ_LUAREF,data:ApiData{integer:host::retain_lua(reference) as i64}});
     } else {
         let rhs_ptr = if compatible {(*entry).original} else {host::special_arena(CStr::from_ptr((*entry).text.cast()),false,true,arena.as_mut())};
         put_pair(&mut dict,c"rhs",api_text(opt_cstr(rhs_ptr)));
@@ -1722,7 +1814,7 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
     put_pair(&mut dict,c"lhs",api_text(opt_cstr(lhs)));put_pair(&mut dict,c"lhsraw",api_text(opt_cstr((*entry).keys)));
     if !alternate.is_null() {put_pair(&mut dict,c"lhsrawalt",api_text(opt_cstr(alternate)));}
     for (key,value) in [
-        (c"noremap",noremap),(c"script",i64::from((*entry).noremap== -2)),
+        (c"noremap",noremap),(c"script",i64::from((*entry).noremap== LUA_REF_NONE)),
         (c"expr",i64::from((*entry).expression!=0)),(c"silent",i64::from((*entry).silent!=0)),
         (c"sid",(*entry).script.id as i64),(c"scriptversion",1),(c"lnum",(*entry).script.line as i64),(c"buffer",buffer as i64),
     ] {put_pair(&mut dict,key,api_number(value));}
@@ -1732,9 +1824,9 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
 });
 export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
     let name=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false);let mut buffer=[0u8;65];let mut abbreviation=false;
-    let mode=if (*arguments.add(1)).kind==0 {c"nvo".as_ptr().cast()} else {
+    let mode=if (*arguments.add(1)).kind==VAL_UNKNOWN {c"nvo".as_ptr().cast()} else {
         let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),false);
-        if (*arguments.add(2)).kind!=0 {abbreviation=crate::input::value_number(arguments.add(2))!=0;}
+        if (*arguments.add(2)).kind!=VAL_UNKNOWN {abbreviation=crate::input::value_number(arguments.add(2))!=0;}
         mode
     };
     (*result).data.number=i64::from(reovim_map_to_exists(name,mode,abbreviation));
@@ -1743,10 +1835,10 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
     (*result).kind=2;(*result).data.string=ptr::null_mut();
     let keys=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false).cast_mut();if *keys==0 {return;}
     let mut buffer=[0u8;65];let mut abbreviation=false;let mut dictionary=false;
-    let mode=if (*arguments.add(1)).kind!=0 {
+    let mode=if (*arguments.add(1)).kind!=VAL_UNKNOWN {
         let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),true);
-        if (*arguments.add(2)).kind!=0 {abbreviation=crate::input::value_number(arguments.add(2))!=0;
-            if (*arguments.add(3)).kind!=0 {dictionary=crate::input::value_number(arguments.add(3))!=0;}
+        if (*arguments.add(2)).kind!=VAL_UNKNOWN {abbreviation=crate::input::value_number(arguments.add(2))!=0;
+            if (*arguments.add(3)).kind!=VAL_UNKNOWN {dictionary=crate::input::value_number(arguments.add(3))!=0;}
         }
         mode
     } else {c"".as_ptr().cast()};
@@ -1754,7 +1846,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
     let mut mode=mode.cast_mut();let mode=reovim_get_map_mode(&mut mode,0);
     let mut allocation=ptr::null_mut();let mut alternate=ptr::null_mut();let mut simplified=false;
     let left=crate::keycodes::reovim_replace_termcodes(keys,CStr::from_ptr(keys.cast()).count_bytes(),&mut allocation,0,3,&mut simplified,*host::compatibility());
-    let mut entry=ptr::null_mut();let mut local=0;let mut lua= -2;
+    let mut entry=ptr::null_mut();let mut local=0;let mut lua= LUA_REF_NONE;
     let mut right=reovim_check_map(left,mode,exact!=0,false,abbreviation,&mut entry,&mut local,&mut lua);
     if simplified {
         crate::keycodes::reovim_replace_termcodes(keys,CStr::from_ptr(keys.cast()).count_bytes(),&mut alternate,0,11,ptr::null_mut(),*host::compatibility());
@@ -1762,8 +1854,8 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
     }
     if !dictionary {
         if !right.is_null() {(*result).data.string=if *right==0 {crate::input::save_string(c"<Nop>".as_ptr().cast(),5)} else {host::special_save(right,false,false)};}
-        else if lua!= -2 {(*result).data.string=host::lua_description((*entry).lua_reference,None);}
-    } else if !entry.is_null() && (!right.is_null() || lua!= -2) {
+        else if lua!= LUA_REF_NONE {(*result).data.string=host::lua_description((*entry).lua_reference,None);}
+    } else if !entry.is_null() && (!right.is_null() || lua!= LUA_REF_NONE) {
         let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
         let dict=reovim_mapblock_fill_dict(entry,if simplified {left} else {ptr::null_mut()},local,abbreviation,true,&mut arena);
         host::dict_to_value(dict,result);let memory=crate::options::host::cmdline_arena_finish(&mut arena);crate::options::host::cmdline_arena_free(memory);
@@ -1773,11 +1865,11 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
 export!(reovim_f_maparg,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,1)});
 export!(reovim_f_mapcheck,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,0)});
 export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let abbreviation=(*arguments).kind!=0 && host::boolean(arguments)!=0;
+    let abbreviation=(*arguments).kind!=VAL_UNKNOWN && host::boolean(arguments)!=0;
     crate::value::reovim_tv_list_alloc_ret(result,-1);
     let cur_buf = reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
     for local in 0..=1 {
-        for hash in 0..if abbreviation {1} else {256} {
+        for hash in 0..bucket_count(abbreviation) {
             let mut entry = *head(cur_buf, local != 0, abbreviation, hash);
             while !entry.is_null() {
                 if (*entry).simplified==0 {
@@ -1786,7 +1878,7 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
                     let left=host::special_arena(CStr::from_ptr((*entry).keys.cast()),true,false,Some(&mut arena));
                     crate::keycodes::reovim_replace_termcodes(left,CStr::from_ptr(left.cast()).count_bytes(),&mut allocation,0,3,&mut simplified,*host::compatibility());
                     let dict=reovim_mapblock_fill_dict(entry,if simplified {allocation} else {ptr::null_mut()},local,abbreviation,true,&mut arena);
-                    let mut value=Value{kind:0,lock:0,data:Payload{pointer:ptr::null_mut()}};host::dict_to_value(dict,&mut value);assert_eq!(value.kind,5);
+                    let mut value=Value{kind:VAL_UNKNOWN,lock:0,data:Payload{pointer:ptr::null_mut()}};host::dict_to_value(dict,&mut value);assert_eq!(value.kind,VAL_DICT);
                     crate::value::reovim_tv_list_append_dict((*result).data.list,value.data.dict);
                     let memory=crate::options::host::cmdline_arena_finish(&mut arena);crate::options::host::cmdline_arena_free(memory);crate::input::free(allocation.cast());
                 }
@@ -1796,13 +1888,15 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
     }
 });
 export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate::script::api_object::UiArena)->ApiArray,h,{
-    let mut command=if mode.size>0 {mode.data} else {c"m".as_ptr().cast_mut().cast()};let force= *command==b'!';
-    let mode_bits=reovim_get_map_mode(&mut command,i32::from(force));
-    if force {assert_eq!(command,mode.data);command=command.add(1);}
-    let abbreviation=mode_bits & 24!=0 && *command==b'a';
+    let mode_bytes = if mode.size > 0 && !mode.data.is_null() {
+        core::slice::from_raw_parts(mode.data, mode.size)
+    } else {
+        &[]
+    };
+    let KeymapModeSpec { mode_bits, abbreviation, .. } = parse_keymap_mode_spec(mode_bytes);
     let buf_ref = reovim_state::typed_refs::BufferRef::from_raw(buffer);
     let buffer_number = buf_ref.map_or(0, |b| b.read(reovim_state::typed_refs::buf::NUMBER));
-    let buckets = if abbreviation { 1 } else { 256 };
+    let buckets = bucket_count(abbreviation);
     let mut count: usize = 0;
     for hash in 0..buckets {
         let mut entry = *head(buf_ref, buf_ref.is_some(), abbreviation, hash);
@@ -1838,7 +1932,7 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
                     arena,
                 );
                 items.add(idx).write(ApiObject {
-                    kind: 6,
+                    kind: API_OBJ_DICT,
                     data: ApiData { dict },
                 });
                 idx += 1;
@@ -1855,9 +1949,9 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
 export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
     let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();
     let force= *command.cast::<u8>().add(crate::options::EX_FORCE).cast::<i32>()!=0;let mode=reovim_get_map_mode(&mut text,i32::from(force || abbreviation!=0));
-    let map_type=match *text {b'n'=>2,b'u'=>1,_=>0};let mut args = MapArguments::default();
+    let map_type=match *text {b'n'=>MAPTYPE_NOREMAP,b'u'=>MAPTYPE_UNMAP,_=>MAPTYPE_MAP};let mut args = MapArguments::default();
     let argument= *command.cast::<u8>().add(crate::input::EX_ARGUMENT).cast::<*mut u8>();
-    let parsed=reovim_str_to_mapargs(argument,map_type==1,&mut args);
+    let parsed=reovim_str_to_mapargs(argument,map_type==MAPTYPE_UNMAP,&mut args);
     if parsed==0 {
         match reovim_buf_do_map(map_type,&mut args,mode,abbreviation!=0,*host::current_buffer()) {
             1=>{(crate::value::typval_retired::reovim_value_message)(host::invalid_argument());},
@@ -1873,7 +1967,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     if crate::input::check_secure() {return;}
     let mut number_buffer=[0u8;65];
     let dictionary;let abbreviation;
-    let mode_text=if (*arguments).kind==5 {
+    let mode_text=if (*arguments).kind==VAL_DICT {
         dictionary=(*arguments).data.dict;
         let mode=host::dictionary_string(&*dictionary,c"mode",false);
         abbreviation=crate::value::reovim_tv_dict_get_bool(dictionary,c"abbr".as_ptr().cast(),-1) as i32;
@@ -1890,9 +1984,9 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     let lhs=host::dictionary_string(&*dictionary,c"lhs",false);
     let raw=host::dictionary_string(&*dictionary,c"lhsraw",false);
     let alternate=host::dictionary_string(&*dictionary,c"lhsrawalt",false);
-    let mut right=host::dictionary_string(&*dictionary,c"rhs",false);let mut lua= -2;
+    let mut right=host::dictionary_string(&*dictionary,c"rhs",false);let mut lua= LUA_REF_NONE;
     let callback=crate::value::reovim_tv_dict_find(dictionary,c"callback".as_ptr().cast(),8);
-    if !callback.is_null() && (*callback).value.kind==3 {
+    if !callback.is_null() && (*callback).value.kind==VAL_FUNC {
         let function=crate::value::expression::evaluator::userfunc::reovim_user_find_func((*callback).value.data.string);
         if !function.is_null() && *function.cast::<u8>().add(FUNCTION_FLAGS).cast::<i32>() & 0x800!=0 {
             lua=host::retain_lua(*function.cast::<u8>().add(FUNCTION_LUA).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
@@ -1900,7 +1994,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     }
     if lhs.is_null() || raw.is_null() || right.is_null() {(crate::value::typval_retired::reovim_value_message)(host::missing_entries());host::free_lua(lua);return;}
     let mut noremap=if crate::value::reovim_tv_dict_get_number_def(dictionary,c"noremap".as_ptr().cast(),0)!=0 {-1} else {0};
-    if crate::value::reovim_tv_dict_get_number_def(dictionary,c"script".as_ptr().cast(),0)!=0 {noremap= -2;}
+    if crate::value::reovim_tv_dict_get_number_def(dictionary,c"script".as_ptr().cast(),0)!=0 {noremap= LUA_REF_NONE;}
     let mut args = MapArguments {
         expression: crate::value::reovim_tv_dict_get_number_def(dictionary, c"expr".as_ptr().cast(), 0) != 0,
         silent: crate::value::reovim_tv_dict_get_number_def(dictionary, c"silent".as_ptr().cast(), 0) != 0,
@@ -1913,11 +2007,12 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     let line=crate::value::reovim_tv_dict_get_number_def(dictionary,c"lnum".as_ptr().cast(),0) as i32;
     let local=crate::value::reovim_tv_dict_get_number_def(dictionary,c"buffer".as_ptr().cast(),0)!=0;
     reovim_set_maparg_rhs(right,CStr::from_ptr(right.cast()).count_bytes(),lua,script,*host::compatibility(),&mut args);
-    let maps=if local {(*host::current_buffer()).cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>()} else {host::global_maps()};
-    let abbreviations=if local {(*host::current_buffer()).cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()} else {host::global_abbreviation()};
-    let mut unmap = MapArguments { lua_reference: -2, ..MapArguments::default() };
-    reovim_set_maparg_lhs_rhs(lhs,CStr::from_ptr(lhs.cast()).count_bytes(),c"".as_ptr().cast(),0,-2,*host::compatibility(),&mut unmap);unmap.buffer=local;
-    reovim_buf_do_map(3,&mut unmap,mode,abbreviation!=0,*host::current_buffer());crate::input::free(unmap.rhs.cast());crate::input::free(unmap.original_rhs.cast());
+    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
+    let maps=head(cur_buf,local,false,0);
+    let abbreviations=head(cur_buf,local,true,0);
+    let mut unmap = MapArguments { lua_reference: LUA_REF_NONE, ..MapArguments::default() };
+    reovim_set_maparg_lhs_rhs(lhs,CStr::from_ptr(lhs.cast()).count_bytes(),c"".as_ptr().cast(),0,LUA_REF_NONE,*host::compatibility(),&mut unmap);unmap.buffer=local;
+    reovim_buf_do_map(MAPTYPE_UNMAP_LHS_ONLY,&mut unmap,mode,abbreviation!=0,*host::current_buffer());crate::input::free(unmap.rhs.cast());crate::input::free(unmap.original_rhs.cast());
     let first=reovim_map_add(*host::current_buffer(),maps,abbreviations,raw,&mut args,noremap,mode,abbreviation!=0,script,line,false);
     let second=if !alternate.is_null() {reovim_map_add(*host::current_buffer(),maps,abbreviations,alternate,&mut args,noremap,mode,abbreviation!=0,script,line,true)} else {ptr::null_mut()};
     if !first.is_null() && !second.is_null() {(*first).alternate=second;(*second).alternate=first;}
@@ -2006,7 +2101,7 @@ fn prepare_abbr_trigger_char(character: i32) -> (bool, i32) {
 }
 
 export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->bool,h,{
-    if (*crate::input::buffer::buffer_hf::type_buffer()).no_abbreviation!=0 || (super::buffer::reovim_noremap_keys() && character!=29) || column<=0 {return false;}
+    if (*crate::input::buffer::buffer_hf::type_buffer()).no_abbreviation!=0 || (super::buffer::reovim_noremap_keys() && character!=CTRL_RBRACKET) || column<=0 {return false;}
     let col_usize = column as usize;
     let min_usize = minimum.max(0) as usize;
     let line_slice = core::slice::from_raw_parts(line, col_usize);
@@ -2036,16 +2131,17 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
         return false;
     };
     let word_slice = &line_slice[start..col_usize];
-    let mut entry= *(*host::current_buffer()).cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>();let mut global= *host::global_abbreviation();
+    let cur_buf = reovim_state::typed_refs::BufferRef::from_raw(*host::current_buffer());
+    let mut entry= *head(cur_buf,true,true,0);let mut global= *host::global_abbreviation();
     if entry.is_null() {entry=global;global=ptr::null_mut();}
     let mut unescaped_buf: Vec<u8> = Vec::new();
     while !entry.is_null() {
         let raw_key = CStr::from_ptr((*entry).keys.cast()).to_bytes();
-        let key_slice = if raw_key.contains(&128) {
+        let key_slice = if raw_key.contains(&K_SPECIAL) {
             unescaped_buf.clear();
             unescaped_buf.extend_from_slice(raw_key);
             unescaped_buf.push(0);
-            crate::text_unicode::reovim_text_unescape_keys(unescaped_buf.as_mut_ptr(),128,254,88);
+            crate::text_unicode::reovim_text_unescape_keys(unescaped_buf.as_mut_ptr(),i32::from(K_SPECIAL),i32::from(K_SPECIAL_ENCODED),i32::from(KE_S_NL));
             let len = CStr::from_ptr(unescaped_buf.as_ptr().cast()).count_bytes();
             &unescaped_buf[..len]
         } else {
@@ -2057,15 +2153,16 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
     }
     if entry.is_null() {return false;}
     let mut character=character;let mut typed=[0u8;32];let mut size=0;
-    if character!=29 {
+    if character!=CTRL_RBRACKET {
         if let Some(special_len) = encode_abbr_trigger_special(character, &mut typed) {
             size = special_len;
         } else {
             let (needs_ctrl_v, normalized) = prepare_abbr_trigger_char(character);
-            if needs_ctrl_v { typed[0] = 22; size = 1; }
+            if needs_ctrl_v { typed[0] = CTRL_V; size = 1; }
             character = normalized;
-            let encoded=crate::unicode::reovim_utf_char2bytes(character,typed.as_mut_ptr().add(size));typed[size+encoded as usize]=0;
-            let escaped=crate::text_unicode::reovim_text_escape_keys(typed.as_ptr().add(size),128,254,88,crate::options::retired::xmalloc);
+            let encoded = crate::unicode::char2bytes_slice(character, &mut typed[size..]);
+            typed[size + encoded] = 0;
+            let escaped=crate::text_unicode::reovim_text_escape_keys(typed.as_ptr().add(size),i32::from(K_SPECIAL),i32::from(K_SPECIAL_ENCODED),i32::from(KE_S_NL),crate::options::retired::xmalloc);
             if !escaped.is_null() {
                 let escaped_bytes = CStr::from_ptr(escaped.cast()).to_bytes();
                 typed[size..size + escaped_bytes.len()].copy_from_slice(escaped_bytes);
@@ -2083,17 +2180,17 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
         (*crate::input::buffer::buffer_hf::type_buffer()).no_abbreviation+=CStr::from_ptr(right.cast()).count_bytes() as i32+size as i32+1;
         if expression {crate::input::free(right.cast());}
     }
-    typed[0]=8;typed[1]=0;
+    typed[0]=KEY_BS;typed[1]=0;
     for _ in 0..characters {super::buffer::reovim_ins_typebuf(typed.as_mut_ptr(),1,0,true,silent);}
     true
 });
 
 export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     let mut expression_buf: Vec<u8> = Vec::new();
-    if (*entry).lua_reference== -2 {
+    if (*entry).lua_reference== LUA_REF_NONE {
         expression_buf.extend_from_slice(CStr::from_ptr((*entry).text.cast()).to_bytes());
         expression_buf.push(0);
-        crate::text_unicode::reovim_text_unescape_keys(expression_buf.as_mut_ptr(),128,254,88);
+        crate::text_unicode::reovim_text_unescape_keys(expression_buf.as_mut_ptr(),i32::from(K_SPECIAL),i32::from(K_SPECIAL_ENCODED),i32::from(KE_S_NL));
     }
     let replace=(*entry).replace_keycodes;
     reovim_base::editor_globals::add_expr_map_lock(1);host::set_character(character);
@@ -2101,17 +2198,16 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     let saved_cursor=cursor.read();let saved_column= reovim_base::editor_globals::msg_col();let saved_row= *host::message_row();
     let mut text=ptr::null_mut();
     let reference=(*entry).lua_reference;
-    if reference!= -2 {
+    if reference!= LUA_REF_NONE {
         let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};let result=host::call_lua(reference,&mut error);
-        if result.kind==4 {
+        if result.kind==API_OBJ_STRING {
             let string=result.data.string;
             let raw = if string.size == 0 || string.data.is_null() {
                 &[][..]
             } else {
                 core::slice::from_raw_parts(string.data, string.size)
             };
-            text = crate::value::operators::XmallocLineBuf::from_slice(cstr_prefix_bytes(raw))
-                .into_xmalloc_cstr();
+            text = alloc_xmalloc_cstr_prefix(raw);
         }
         host::free_object(result);
         if error.kind!= -1 {host::report_lua_error(CStr::from_ptr(error.message.cast()));host::clear_error(&mut error);}
@@ -2122,14 +2218,14 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     if text.is_null() {return ptr::null_mut();}
     let mut result=ptr::null_mut();
     if replace {crate::keycodes::reovim_replace_termcodes(text,CStr::from_ptr(text.cast()).count_bytes(),&mut result,0,2,ptr::null_mut(),*host::compatibility());}
-    else {result=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,crate::options::retired::xmalloc);}
+    else {result=crate::text_unicode::reovim_text_escape_keys(text,i32::from(K_SPECIAL),i32::from(K_SPECIAL_ENCODED),i32::from(KE_S_NL),crate::options::retired::xmalloc);}
     crate::input::free(text.cast());result
 });
 
 export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,lhs:ApiString,rhs:ApiString,options:*mut KeymapOptions,error:*mut crate::decoration::ApiError)->(),h,{
-    let mut lua= -2;
+    let mut lua= LUA_REF_NONE;
     if !options.is_null() && (*options).present & host::callback_present()!=0 {
-        lua=(*options).callback;(*options).callback= -2;
+        lua=(*options).callback;(*options).callback= LUA_REF_NONE;
     }
     let global=buffer== -1;let buffer=if global {0} else {buffer};let target=host::find_buffer(buffer,error);
     if target.is_null() {host::free_lua(lua);return;}
@@ -2144,31 +2240,32 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
             } else {
                 core::slice::from_raw_parts(text.data, text.size)
             };
-            args.description =
-                crate::value::operators::XmallocLineBuf::from_slice(cstr_prefix_bytes(raw))
-                    .into_xmalloc_cstr();
+            args.description = alloc_xmalloc_cstr_prefix(raw);
         }
     }
     args.buffer= !global;
     'mapping: {
         if args.replace_keycodes && !args.expression {host::api_error(error,true,cr#""replace_keycodes" requires "expr""#.as_ptr().cast(),ptr::null());break 'mapping;}
-        if !reovim_set_maparg_lhs_rhs(lhs.data,lhs.size,rhs.data,rhs.size,lua,*host::compatibility(),&mut args) || args.lhs_length>50 || args.alternate_length>50 {
+        if !reovim_set_maparg_lhs_rhs(lhs.data,lhs.size,rhs.data,rhs.size,lua,*host::compatibility(),&mut args) || args.lhs_length>MAX_MAP_LHS_LEN || args.alternate_length>MAX_MAP_LHS_LEN {
             host::api_error(error,true,c"LHS exceeds maximum map length: %s".as_ptr().cast(),lhs.data);break 'mapping;
         }
-        let mut command=if mode.size>0 {mode.data} else {c"m".as_ptr().cast_mut().cast()};let force= *command==b'!';
-        let mode_bits=reovim_get_map_mode(&mut command,i32::from(force));if force {assert_eq!(command,mode.data);command=command.add(1);}
-        let abbreviation=mode_bits & 24!=0 && *command==b'a';if abbreviation {command=command.add(1);}
-        if mode.size>0 && command.offset_from(mode.data) as usize!=mode.size {host::api_error(error,true,cr#"Invalid mode shortname: "%s""#.as_ptr().cast(),mode.data);break 'mapping;}
+        let mode_bytes = if mode.size > 0 && !mode.data.is_null() {
+            core::slice::from_raw_parts(mode.data, mode.size)
+        } else {
+            &[]
+        };
+        let KeymapModeSpec { mode_bits, abbreviation, consumed } = parse_keymap_mode_spec(mode_bytes);
+        if !mode_bytes.is_empty() && consumed != mode_bytes.len() {host::api_error(error,true,cr#"Invalid mode shortname: "%s""#.as_ptr().cast(),mode.data);break 'mapping;}
         if args.lhs_length==0 {host::api_error(error,true,c"Invalid (empty) LHS".as_ptr().cast(),ptr::null());break 'mapping;}
         let noremap=args.noremap;assert!(!(unmap && noremap));
-        if !unmap && lua== -2 && args.rhs_length==0 && !args.noop {
+        if !unmap && lua== LUA_REF_NONE && args.rhs_length==0 && !args.noop {
             if rhs.size==0 {args.noop=true;} else {std::process::abort();}
-        } else if unmap && (args.rhs_length!=0 || args.lua_reference!= -2) {
+        } else if unmap && (args.rhs_length!=0 || args.lua_reference!= LUA_REF_NONE) {
             if args.rhs_length!=0 {host::api_error(error,true,c"Gave nonempty RHS in unmap command: %s".as_ptr().cast(),args.rhs);}
             else {host::api_error(error,true,c"Gave nonempty RHS for unmap".as_ptr().cast(),ptr::null());}
             break 'mapping;
         }
-        let map_type=if unmap {1} else if noremap {2} else {0};
+        let map_type=if unmap {MAPTYPE_UNMAP} else if noremap {MAPTYPE_NOREMAP} else {MAPTYPE_MAP};
         match reovim_buf_do_map(map_type,&mut args,mode_bits,abbreviation,target) {
             0=>{},1=>host::api_error(error,false,host::invalid_argument(),ptr::null()),2=>host::api_error(error,false,host::no_mapping()[0],ptr::null()),
             code @ (5|6)=>{let index=(code-5) as usize*2+usize::from(abbreviation);host::api_error(error,false,host::api_exists_errors()[index],lhs.data);},
@@ -2504,5 +2601,98 @@ mod tests {
         );
         assert_eq!(fuz, vec![(30, "best"), (10, "first"), (10, "second")]);
         assert_eq!(fdups, vec!["best"]);
+    }
+
+    #[test]
+    fn format_chunks_into_truncates_safely_and_nul_terminates() {
+        let mut buf = [0xAAu8; 12];
+        super::format_chunks_into(&mut buf, &[b"hi ", b"there"]);
+        assert_eq!(&buf[..9], b"hi there\0");
+
+        let mut small = [0xAAu8; 6];
+        super::format_chunks_into(&mut small, &[b"abcd", b"efgh"]);
+        assert_eq!(&small, b"abcde\0");
+
+        let mut empty = [];
+        super::format_chunks_into(&mut empty, &[b"ignored"]);
+    }
+
+    #[test]
+    fn format_map_mode_chars_and_parse_hasmapto_modes() {
+        let mut buf = [0u8; 7];
+        let len = super::format_map_mode_chars(super::MODE_INSERT_CMDLINE, &mut buf);
+        assert_eq!(&buf[..=len], b"!\0");
+
+        let len = super::format_map_mode_chars(super::MODE_MAP_ALL, &mut buf);
+        assert_eq!(&buf[..=len], b" \0");
+
+        let len = super::format_map_mode_chars(
+            super::MODE_NORMAL | super::MODE_VISUAL_SELECT | super::MODE_OP_PENDING,
+            &mut buf,
+        );
+        assert_eq!(&buf[..=len], b" \0");
+
+        let len =
+            super::format_map_mode_chars(super::MODE_NORMAL | super::MODE_VISUAL, &mut buf);
+        assert_eq!(&buf[..=len], b"nx\0");
+
+        let len =
+            super::format_map_mode_chars(super::MODE_OP_PENDING | super::MODE_TERMINAL, &mut buf);
+        assert_eq!(&buf[..=len], b"ot\0");
+
+        assert_eq!(
+            super::parse_hasmapto_modes(b"nvo"),
+            super::MODE_NORMAL | super::MODE_VISUAL_SELECT | super::MODE_OP_PENDING
+        );
+        assert_eq!(
+            super::parse_hasmapto_modes(b"xsilc?"),
+            super::MODE_VISUAL
+                | super::MODE_SELECT
+                | super::MODE_INSERT
+                | super::MODE_LANGMAP
+                | super::MODE_CMDLINE
+        );
+        assert_eq!(super::bucket_count(true), 1);
+        assert_eq!(super::bucket_count(false), 256);
+    }
+
+    #[test]
+    fn parse_keymap_mode_spec_handles_empty_force_abbrev_and_invalid_tails() {
+        assert_eq!(
+            super::parse_keymap_mode_spec(b""),
+            super::KeymapModeSpec {
+                mode_bits: super::MODE_MAP_ALL,
+                abbreviation: false,
+                consumed: 0,
+            }
+        );
+        assert_eq!(
+            super::parse_keymap_mode_spec(b"!"),
+            super::KeymapModeSpec {
+                mode_bits: super::MODE_INSERT_CMDLINE,
+                abbreviation: false,
+                consumed: 1,
+            }
+        );
+        assert_eq!(
+            super::parse_keymap_mode_spec(b"!a"),
+            super::KeymapModeSpec {
+                mode_bits: super::MODE_INSERT_CMDLINE,
+                abbreviation: true,
+                consumed: 2,
+            }
+        );
+        assert_eq!(
+            super::parse_keymap_mode_spec(b"ia"),
+            super::KeymapModeSpec {
+                mode_bits: super::MODE_INSERT,
+                abbreviation: true,
+                consumed: 2,
+            }
+        );
+        let bad = super::parse_keymap_mode_spec(b"na");
+        assert_eq!(bad.mode_bits, super::MODE_NORMAL);
+        assert!(!bad.abbreviation);
+        assert_eq!(bad.consumed, 1);
     }
 }
