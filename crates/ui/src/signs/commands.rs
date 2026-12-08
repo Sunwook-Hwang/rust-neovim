@@ -67,8 +67,49 @@ fn classify_sign_completion(cmd: i32, begin_byte: u8, last: &[u8]) -> (usize, Si
     }
 }
 
-unsafe fn starts(text: *const u8, word: &[u8]) -> bool {
-    unsafe { word.iter().enumerate().all(|(i, b)| *text.add(i) == *b) }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignDefineArg {
+    Attr { index: usize, value_offset: usize },
+    Priority(i32),
+}
+
+fn parse_sign_define_arg(arg: &[u8]) -> Option<SignDefineArg> {
+    const KEYS: [&[u8]; 6] = [
+        b"icon=", b"text=", b"linehl=", b"texthl=", b"culhl=", b"numhl=",
+    ];
+    if let Some(index) = KEYS.iter().position(|prefix| arg.starts_with(prefix)) {
+        return Some(SignDefineArg::Attr {
+            index,
+            value_offset: KEYS[index].len(),
+        });
+    }
+    arg.strip_prefix(b"priority=")
+        .map(|rest| SignDefineArg::Priority(parse_c_atoi(rest)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignPlaceKey {
+    Line,
+    Name,
+    Group,
+    Priority,
+    File,
+    Buffer,
+}
+
+fn parse_sign_place_key(arg: &[u8]) -> Option<(SignPlaceKey, usize)> {
+    const PREFIXES: [(&[u8], SignPlaceKey); 6] = [
+        (b"line=", SignPlaceKey::Line),
+        (b"name=", SignPlaceKey::Name),
+        (b"group=", SignPlaceKey::Group),
+        (b"priority=", SignPlaceKey::Priority),
+        (b"file=", SignPlaceKey::File),
+        (b"buffer=", SignPlaceKey::Buffer),
+    ];
+    PREFIXES
+        .iter()
+        .find(|(prefix, _)| arg.starts_with(prefix))
+        .map(|(prefix, key)| (*key, prefix.len()))
 }
 unsafe fn message(code: i32, text: *const u8) {
     unsafe { show_message(code, text, ptr::null(), 0, 0, 0) }
@@ -220,21 +261,20 @@ pub unsafe extern "C" fn sign_define_cmd(name: *const u8, mut line: *mut u8) {
                 break;
             }
             line = crate::text::reovim_text_skip_escaped(arg);
-            let keys = [
-                b"icon=".as_slice(),
-                b"text=",
-                b"linehl=",
-                b"texthl=",
-                b"culhl=",
-                b"numhl=",
-            ];
-            if let Some(i) = keys.iter().position(|s| starts(arg, s)) {
-                attrs[i] = arg.add(keys[i].len());
-            } else if starts(arg, b"priority=") {
-                priority = parse_c_atoi(CStr::from_ptr(arg.add(9).cast()).to_bytes());
-            } else {
-                report_sign_error(9, arg);
-                return;
+            match parse_sign_define_arg(CStr::from_ptr(arg.cast()).to_bytes()) {
+                Some(SignDefineArg::Attr {
+                    index,
+                    value_offset,
+                }) => {
+                    attrs[index] = arg.add(value_offset);
+                }
+                Some(SignDefineArg::Priority(p)) => {
+                    priority = p;
+                }
+                None => {
+                    report_sign_error(9, arg);
+                    return;
+                }
             }
             if *line == 0 {
                 break;
@@ -359,61 +399,66 @@ pub unsafe extern "C" fn parse_sign_cmd_args(
             }
         }
         while *arg != 0 {
-            if starts(arg, b"line=") {
-                arg = arg.add(5);
-                *line = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
-                arg = end_word(arg);
-                has_line = true;
-            } else if *arg == b'*' && cmd == 4 {
+            let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
+            if *arg == b'*' && cmd == 4 {
                 if *id != -1 {
                     report_sign_error(4, ptr::null());
                     return 0;
                 }
                 *id = -2;
                 arg = end_word(arg.add(1));
-            } else if starts(arg, b"name=") {
-                arg = arg.add(5);
-                let mut p = arg;
-                arg = end_word(arg);
-                if *arg != 0 {
-                    *arg = 0;
-                    arg = arg.add(1);
+            } else if let Some((key, prefix_len)) = parse_sign_place_key(arg_bytes) {
+                arg = arg.add(prefix_len);
+                match key {
+                    SignPlaceKey::Line => {
+                        *line = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
+                        arg = end_word(arg);
+                        has_line = true;
+                    }
+                    SignPlaceKey::Name => {
+                        let mut p = arg;
+                        arg = end_word(arg);
+                        if *arg != 0 {
+                            *arg = 0;
+                            arg = arg.add(1);
+                        }
+                        while *p == b'0' && *p.add(1) != 0 {
+                            p = p.add(1);
+                        }
+                        *name = p;
+                    }
+                    SignPlaceKey::Group => {
+                        *group = arg;
+                        arg = end_word(arg);
+                        if *arg != 0 {
+                            *arg = 0;
+                            arg = arg.add(1);
+                        }
+                    }
+                    SignPlaceKey::Priority => {
+                        *priority = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
+                        arg = end_word(arg);
+                    }
+                    SignPlaceKey::File => {
+                        filename = arg;
+                        *buffer = value::window::reovim_buflist_findname_exp(arg);
+                        break;
+                    }
+                    SignPlaceKey::Buffer => {
+                        filename = arg;
+                        let (nr, consumed) = reovim_base::text::getdigits_i32_bytes(
+                            CStr::from_ptr(arg.cast()).to_bytes(),
+                            true,
+                            0,
+                        );
+                        arg = arg.add(consumed);
+                        *buffer = value::window::reovim_buflist_findnr(nr);
+                        if *white(arg) != 0 {
+                            report_sign_error(10, arg);
+                        }
+                        break;
+                    }
                 }
-                while *p == b'0' && *p.add(1) != 0 {
-                    p = p.add(1);
-                }
-                *name = p;
-            } else if starts(arg, b"group=") {
-                arg = arg.add(6);
-                *group = arg;
-                arg = end_word(arg);
-                if *arg != 0 {
-                    *arg = 0;
-                    arg = arg.add(1);
-                }
-            } else if starts(arg, b"priority=") {
-                arg = arg.add(9);
-                *priority = parse_c_atoi(CStr::from_ptr(arg.cast()).to_bytes());
-                arg = end_word(arg);
-            } else if starts(arg, b"file=") {
-                arg = arg.add(5);
-                filename = arg;
-                *buffer = value::window::reovim_buflist_findname_exp(arg);
-                break;
-            } else if starts(arg, b"buffer=") {
-                arg = arg.add(7);
-                filename = arg;
-                let (nr, consumed) = reovim_base::text::getdigits_i32_bytes(
-                    CStr::from_ptr(arg.cast()).to_bytes(),
-                    true,
-                    0,
-                );
-                arg = arg.add(consumed);
-                *buffer = value::window::reovim_buflist_findnr(nr);
-                if *white(arg) != 0 {
-                    report_sign_error(10, arg);
-                }
-                break;
             } else {
                 report_sign_error(4, ptr::null());
                 return 0;

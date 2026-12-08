@@ -33,18 +33,30 @@ pub(crate) unsafe fn composing(character: i32) -> bool {
         crate::grapheme::reovim_utf_iscomposing_first(character, retired::utf8proc_grapheme_break)
     }
 }
-#[inline]
-pub(crate) unsafe fn format_number(out: *mut u8, capacity: usize, number: i32) {
-    unsafe {
-        let value = Value {
-            kind: 1,
-            lock: 0,
-            data: crate::value::Payload {
-                number: number as i64,
-            },
-        };
-        format_value(out, capacity, c" %3d".as_ptr().cast(), value);
+/// Format a digraph codepoint as `" %3d"` (NUL-terminated, truncated to `out.len() - 1`).
+fn format_digraph_number(out: &mut [u8], number: i32) {
+    use core::fmt::Write;
+    struct SliceWriter<'a> {
+        buf: &'a mut [u8],
+        pos: usize,
     }
+    impl Write for SliceWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let limit = self.buf.len().saturating_sub(1);
+            let avail = limit.saturating_sub(self.pos);
+            let n = s.len().min(avail);
+            self.buf[self.pos..self.pos + n].copy_from_slice(&s.as_bytes()[..n]);
+            self.pos += n;
+            Ok(())
+        }
+    }
+    if out.is_empty() {
+        return;
+    }
+    let mut w = SliceWriter { buf: out, pos: 0 };
+    let _ = write!(w, " {number:3}");
+    let pos = w.pos;
+    out[pos] = 0;
 }
 pub(crate) use crate::value::expression::reovim_tv_check_for_opt_bool_arg as optional_bool;
 pub(crate) use crate::value::reovim_tv_get_string_buf_chk as string_buffer_checked;
@@ -447,11 +459,7 @@ unsafe fn print(entry: *const Digraph, previous: *mut i32) {
         if prefix != 0 {
             buffer[0] = b' ';
         }
-        format_number(
-            buffer.as_mut_ptr().add(prefix),
-            buffer.len() - prefix,
-            (*entry).result,
-        );
+        format_digraph_number(&mut buffer[prefix..], (*entry).result);
         crate::input::output_translated(buffer.as_ptr(), 0, false);
     }
 }
@@ -629,20 +637,43 @@ export!(reovim_f_digraph_setlist,(arguments:*mut Value,result:*mut Value,_data:H
 unsafe fn keymap_field<T>(offset: usize) -> *mut T {
     unsafe { (*retired::curbuf_ptr()).cast::<u8>().add(offset).cast() }
 }
-unsafe fn copy_parts(output: *mut u8, capacity: usize, parts: &[&[u8]]) {
-    unsafe {
-        let mut length = 0;
-        for part in parts {
-            let used = part
-                .len()
-                .min(capacity.saturating_sub(1).saturating_sub(length));
-            ptr::copy_nonoverlapping(part.as_ptr(), output.add(length), used);
-            length += used;
-        }
-        if capacity != 0 {
-            *output.add(length) = 0;
-        }
+fn copy_parts_slice(out: &mut [u8], parts: &[&[u8]]) {
+    let Some(limit) = out.len().checked_sub(1) else {
+        return;
+    };
+    let mut length = 0usize;
+    for part in parts {
+        let used = part.len().min(limit.saturating_sub(length));
+        out[length..length + used].copy_from_slice(&part[..used]);
+        length += used;
     }
+    out[length] = 0;
+}
+
+/// Parse a `:loadkeymap` line into `(from, to)` whitespace-delimited tokens.
+/// Returns `None` for blank or `"`-comment lines.
+fn parse_keymap_line(line: &[u8]) -> Option<(&[u8], &[u8])> {
+    let start = line.iter().position(|b| !matches!(b, b' ' | b'\t'))?;
+    let rest = &line[start..];
+    if rest.first() == Some(&b'"') {
+        return None;
+    }
+    let from_end = rest
+        .iter()
+        .position(|b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(rest.len());
+    let from = &rest[..from_end];
+    let after_from = &rest[from_end..];
+    let to_start = after_from
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(after_from.len());
+    let after_ws = &after_from[to_start..];
+    let to_end = after_ws
+        .iter()
+        .position(|b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(after_ws.len());
+    Some((from, &after_ws[..to_end]))
 }
 export!(reovim_keymap_ga_clear,(array:*mut GArray)->(),h,{
     let entries=(*array).data.cast::<KeymapEntry>();
@@ -659,7 +690,7 @@ export!(reovim_keymap_unload,()->(),h,{
     let mut command=[0u8;30];
     let mut index=0usize;
     while index<(*keymap_field::<GArray>(retired::B_KMAP_GA)).len as usize {
-        copy_parts(command.as_mut_ptr(),command.len(),&[b"<buffer> ",CStr::from_ptr((*entries.add(index)).from.cast()).to_bytes()]);
+        copy_parts_slice(&mut command,&[b"<buffer> ",CStr::from_ptr((*entries.add(index)).from.cast()).to_bytes()]);
         super::mapping::reovim_do_map(1,command.as_mut_ptr(),32,false);index+=1;
     }
     reovim_keymap_ga_clear(keymap_field(retired::B_KMAP_GA));
@@ -678,10 +709,11 @@ export!(reovim_keymap_init,()->*mut u8,h,{
         let encoding=CStr::from_ptr((*((&raw mut (*retired::p_enc_ptr())).cast_const())).cast()).to_bytes();
         let capacity=name.len()+encoding.len()+14;
         let file=crate::input::allocate(capacity).cast::<u8>();
-        copy_parts(file,capacity,&[b"keymap/",name,b"_",encoding,b".vim"]);
+        let file_slice = core::slice::from_raw_parts_mut(file, capacity);
+        copy_parts_slice(file_slice,&[b"keymap/",name,b"_",encoding,b".vim"]);
         if retired::source_runtime(file,0)==0 {
             let name= *keymap_field::<*mut u8>(retired::B_P_KEYMAP);
-            copy_parts(file,capacity,&[b"keymap/",CStr::from_ptr(name.cast()).to_bytes(),b".vim"]);
+            copy_parts_slice(file_slice,&[b"keymap/",CStr::from_ptr(name.cast()).to_bytes(),b".vim"]);
             if retired::source_runtime(file,0)==0 {
                 crate::input::free(file.cast());return c"E544: Keymap file not found".as_ptr().cast_mut().cast();
             }
@@ -701,20 +733,15 @@ export!(reovim_ex_loadkeymap,(command:*mut c_void)->(),h,{
     (*retired::p_cpo_ptr())=c"C".as_ptr().cast_mut().cast();
     loop {
         let line=retired::reovim_keymap_line(command);if line.is_null() {break;}
-        let mut cursor=line;
-        while matches!(*cursor,b' '|b'\t') {cursor=cursor.add(1);}
-        if *cursor!=b'"' && *cursor!=0 {
+        let line_bytes = CStr::from_ptr(line.cast()).to_bytes();
+        if let Some((from, to)) = parse_keymap_line(line_bytes) {
             let array=keymap_field::<GArray>(retired::B_KMAP_GA);
             crate::garray::grow(array,1);
             let entry=(*array).data.cast::<KeymapEntry>().add((*array).len as usize);(*array).len+=1;
-            let mut end=cursor;while *end!=0 && !matches!(*end,b' '|b'\t') {end=end.add(1);}
-            (*entry).from=crate::input::save_string(cursor,end.offset_from(cursor) as usize);
-            cursor=end;while matches!(*cursor,b' '|b'\t') {cursor=cursor.add(1);}
-            end=cursor;while *end!=0 && !matches!(*end,b' '|b'\t') {end=end.add(1);}
-            (*entry).to=crate::input::save_string(cursor,end.offset_from(cursor) as usize);
-            if CStr::from_ptr((*entry).from.cast()).count_bytes()+CStr::from_ptr((*entry).to.cast()).count_bytes()>=200
-                || *(*entry).from==0 || *(*entry).to==0 {
-                if *(*entry).to==0 {error(c"E791: Empty keymap entry".as_ptr().cast());}
+            (*entry).from=crate::input::save_string(from.as_ptr(),from.len());
+            (*entry).to=crate::input::save_string(to.as_ptr(),to.len());
+            if from.len()+to.len()>=200 || from.is_empty() || to.is_empty() {
+                if to.is_empty() {error(c"E791: Empty keymap entry".as_ptr().cast());}
                 crate::input::free((*entry).from.cast());crate::input::free((*entry).to.cast());
                 (*keymap_field::<GArray>(retired::B_KMAP_GA)).len-=1;
             }
@@ -724,7 +751,7 @@ export!(reovim_ex_loadkeymap,(command:*mut c_void)->(),h,{
     let mut index=0;let mut buffer=[0u8;211];
     while index<(*keymap_field::<GArray>(retired::B_KMAP_GA)).len {
         let entry=(*keymap_field::<GArray>(retired::B_KMAP_GA)).data.cast::<KeymapEntry>().add(index as usize);
-        copy_parts(buffer.as_mut_ptr(),buffer.len(),&[b"<buffer> ",CStr::from_ptr((*entry).from.cast()).to_bytes(),b" ",CStr::from_ptr((*entry).to.cast()).to_bytes()]);
+        copy_parts_slice(&mut buffer,&[b"<buffer> ",CStr::from_ptr((*entry).from.cast()).to_bytes(),b" ",CStr::from_ptr((*entry).to.cast()).to_bytes()]);
         super::mapping::reovim_do_map(0,buffer.as_mut_ptr(),32,false);index+=1;
     }
     (*retired::p_cpo_ptr())=saved;
@@ -756,7 +783,10 @@ export!(reovim_get_keymap_str,(window:*mut c_void,format:*mut u8,output:*mut u8,
 
 #[cfg(test)]
 mod tests {
-    use super::{Digraph, find_digraph_exact, find_digraph_for_char, lookup_digraph};
+    use super::{
+        Digraph, copy_parts_slice, find_digraph_exact, find_digraph_for_char,
+        format_digraph_number, lookup_digraph, parse_keymap_line,
+    };
 
     #[test]
     fn lookup_digraph_respects_user_override_reverse_and_meta_fallback() {
@@ -886,6 +916,35 @@ mod tests {
         assert_eq!(
             parse_next_digraph_entry(b"ab 999999999999999"),
             Some(DigraphParseStep::ExpectedNumber)
+        );
+    }
+
+    #[test]
+    fn format_digraph_number_copy_parts_and_parse_keymap_line() {
+        let mut buf = [0xAAu8; 8];
+        format_digraph_number(&mut buf, 65);
+        assert_eq!(&buf[..5], b"  65\0");
+        format_digraph_number(&mut buf, 1234);
+        assert_eq!(&buf[..6], b" 1234\0");
+        let mut tiny = [0xAAu8; 3];
+        format_digraph_number(&mut tiny, 999);
+        assert_eq!(&tiny, b" 9\0");
+        format_digraph_number(&mut [], 7);
+
+        let mut parts_buf = [0xFFu8; 10];
+        copy_parts_slice(&mut parts_buf, &[b"keymap/" as &[u8], b"abc", b".vim"]);
+        assert_eq!(&parts_buf, b"keymap/ab\0");
+        copy_parts_slice(&mut [], &[b"abc"]);
+
+        assert_eq!(parse_keymap_line(b"   "), None);
+        assert_eq!(parse_keymap_line(b"  \" comment"), None);
+        assert_eq!(
+            parse_keymap_line(b"  a\tb  extra"),
+            Some((&b"a"[..], &b"b"[..]))
+        );
+        assert_eq!(
+            parse_keymap_line(b"onlyfrom"),
+            Some((&b"onlyfrom"[..], &b""[..]))
         );
     }
 }
