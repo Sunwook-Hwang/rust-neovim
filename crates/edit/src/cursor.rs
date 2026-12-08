@@ -535,13 +535,7 @@ fn has_folding(w: WindowRef, line: i32, first: Option<&mut i32>, last: Option<&m
 
 #[inline]
 fn editor_state() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `State` is a live `i32` global.
-    unsafe {
-        *crate::startup::globals_retired::State
-            .get()
-            .cast_const()
-            .cast()
-    }
+    crate::input::state::reovim_get_real_state()
 }
 #[inline]
 fn visual_active() -> bool {
@@ -812,8 +806,9 @@ pub unsafe fn reovim_check_cursor_col(w: *mut c_void) {
     check_cursor_col(WindowRef::from_raw(w).expect("live window pointer"));
 }
 pub fn reovim_check_visual_pos() {
-    let buf = curbuf();
-    let count = buf_line_count(buf);
+    let cur = crate::value::window::host::curbuf_live().expect("live curbuf");
+    let count = cur.line_count();
+    let buf = cur.raw();
     with_visual_pos_mut(|p| {
         clamp_visual_pos(p, count, |line| buf_line_len(buf, line));
     });
@@ -903,8 +898,9 @@ pub fn reovim_pchar_cursor(character: u8) {
 }
 pub fn reovim_inc_cursor() -> i32 {
     let w = curwin();
-    let b = curbuf();
-    let line_count = buf_line_count(b);
+    let cur = crate::value::window::host::curbuf_live().expect("live curbuf");
+    let line_count = cur.line_count();
+    let b = cur.raw();
     let arabic = crate::value::mbyte::arabic_shaping();
     with_cursor_mut(w, |pos| {
         with_buf_line_cstr(b, pos.line, |line_cstr| {
@@ -1176,5 +1172,15 @@ mod tests {
         };
         assert_eq!(dec_pos_step(&mut bof), None);
         assert_eq!((bof.line, bof.col, bof.extra), (1, 0, 0));
+    }
+
+    #[test]
+    fn cluster_len_in_cstr_measures_ascii_multibyte_and_boundaries() {
+        assert_eq!(cluster_len_in_cstr(b"ab\0", 0, false), 1);
+        assert_eq!(cluster_len_in_cstr(b"a\xe2\x94\x80b\0", 1, false), 3);
+        // Combining acute accent after 'e' forms a single 3-byte grapheme cluster.
+        assert_eq!(cluster_len_in_cstr(b"e\xcc\x81x\0", 0, false), 3);
+        assert_eq!(cluster_len_in_cstr(b"ab\0", 2, false), 0);
+        assert_eq!(cluster_len_in_cstr(b"ab\0", 5, false), 0);
     }
 }
