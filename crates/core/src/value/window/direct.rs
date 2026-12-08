@@ -228,6 +228,27 @@ pub mod host_fns {
         f()
     }
     #[inline]
+    pub(crate) fn replace_string_option<Tag>(
+        target: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
+        field: reovim_base::typed_refs::FieldOffset<Tag, *mut u8>,
+        value: Option<&[u8]>,
+    ) {
+        let old = target.read(field);
+        // SAFETY: `old` is a live Vim string option owned by `target`; `empty_option()` returns
+        // the shared empty sentinel and `reovim_xmemdupz` allocates a NUL-terminated copy.
+        let next = unsafe {
+            free_string_option(old);
+            match value {
+                Some(bytes) => {
+                    crate::allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len())
+                        .cast::<u8>()
+                }
+                None => super::host::empty_option(),
+            }
+        };
+        target.write(field, next);
+    }
+    #[inline]
     pub(crate) fn slash_adjust_buf(buf: reovim_base::typed_refs::LiveBuffer<'_>) {
         #[cfg(windows)]
         {

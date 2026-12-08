@@ -111,13 +111,7 @@ fn replace_window_option(
     opt: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::WindowTag, *mut u8>,
     text: &[u8],
 ) {
-    let old = win.read(opt);
-    // SAFETY: `old` is an option string owned by `win`; `reovim_xmemdupz` allocates a NUL-terminated copy of `text`.
-    let new = unsafe {
-        super::host::free_string_option(old);
-        crate::allocation::reovim_xmemdupz(text.as_ptr().cast(), text.len()).cast::<u8>()
-    };
-    win.write(opt, new);
+    super::host::replace_string_option(win, opt, Some(text));
 }
 
 fn clear_window_option_if_nonempty(
@@ -127,13 +121,7 @@ fn clear_window_option_if_nonempty(
     if win.read_cstr_bytes(opt).is_empty() {
         return false;
     }
-    let old = win.read(opt);
-    // SAFETY: `old` is a live non-empty option string owned by `win`; `empty_option()` returns the shared empty sentinel.
-    let empty = unsafe {
-        super::host::free_string_option(old);
-        super::host::empty_option()
-    };
-    win.write(opt, empty);
+    super::host::replace_string_option(win, opt, None);
     true
 }
 

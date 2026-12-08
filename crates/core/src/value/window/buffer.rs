@@ -1152,12 +1152,7 @@ fn clear_buffer_string(
     live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     offset: reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::BufferTag, *mut u8>,
 ) {
-    let prev = live_buf.read(offset);
-    // SAFETY: `prev` is an owned option string slot on a live `buf_T` on the main thread.
-    unsafe {
-        super::host::free_string_option(prev);
-        live_buf.write(offset, super::host::empty_option());
-    }
+    super::host::replace_string_option(live_buf, offset, None);
 }
 fn free_buf_options_live(
     live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
