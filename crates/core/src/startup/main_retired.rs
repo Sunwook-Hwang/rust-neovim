@@ -432,11 +432,10 @@ pub(super) fn scan_set_bool(option: c_int, value: bool) {
     }
 }
 
-pub(super) unsafe fn scan_set_string(option: c_int, value: *const c_char) {
-    // SAFETY: Caller passes a valid string option ID and NUL-terminated C string.
+pub(super) fn scan_set_string(option: c_int, value: Option<&CStr>) {
+    // SAFETY: Caller passes a valid string option ID and optional NUL-terminated CStr.
     unsafe {
-        let cstr = (!value.is_null()).then(|| CStr::from_ptr(value));
-        set_option_value_give_err(option, optval_cstr(cstr), 0);
+        set_option_value_give_err(option, optval_cstr(value), 0);
     }
 }
 
@@ -546,17 +545,12 @@ pub(super) unsafe fn scan_add_argument(name: *mut c_char, flag: c_int) {
     }
 }
 
-pub(super) unsafe fn scan_swapcommand(command: *const c_char, len: isize) {
-    // SAFETY: Caller passes valid `command` C string and length for `v:swapcommand`.
-    unsafe {
-        set_vim_var_string(VV_SWAPCOMMAND, command, len);
-    }
+pub(super) fn scan_swapcommand(command: &[u8]) {
+    set_vim_var_string(VV_SWAPCOMMAND, Some(command));
 }
 
-pub(super) unsafe fn entry_missing_lua_arg(arg: *mut c_char) {
-    // SAFETY: `arg` is a valid NUL-terminated C string.
-    let arg_cstr = unsafe { (!arg.is_null()).then(|| CStr::from_ptr(arg)) };
-    diagnostics::print_mainerr(ERR_ARG_MISSING, arg_cstr, None);
+pub(super) fn entry_missing_lua_arg(arg: Option<&CStr>) {
+    diagnostics::print_mainerr(ERR_ARG_MISSING, arg, None);
 }
 
 pub(super) fn entry_stderr_text(message: &CStr) {
@@ -634,11 +628,11 @@ pub(super) fn entry_save_window_height() {
     }
 }
 
-pub(super) unsafe fn entry_open_script_output(path: *mut c_char, append: bool) -> bool {
-    // SAFETY: `path` is a valid NUL-terminated path C string; stores resulting `FILE*` in `scriptout`.
+pub(super) fn entry_open_script_output(path: &CStr, append: bool) -> bool {
+    // SAFETY: `path` is a valid NUL-terminated path CStr; stores resulting `FILE*` in `scriptout`.
     unsafe {
         let fp = crate::filesystem::descriptors::reovim_os_fopen(
-            path.cast(),
+            path.as_ptr().cast(),
             script_output_open_mode(append).as_ptr().cast(),
         );
         *globals_retired::scriptout.get().cast::<*mut c_void>() = fp;
@@ -646,14 +640,14 @@ pub(super) unsafe fn entry_open_script_output(path: *mut c_char, append: bool) -
     }
 }
 
-pub(super) unsafe fn entry_script_output_error(path: *mut c_char) {
-    // SAFETY: `path` is a valid NUL-terminated C string matching the `%s` format specifier.
+pub(super) fn entry_script_output_error(path: &CStr) {
+    // SAFETY: `path` is a valid NUL-terminated CStr matching the `%s` format specifier.
     unsafe {
         fprintf(
             c_stderr(),
             c"Cannot open for script output: \"".as_ptr().cast(),
         );
-        fprintf(c_stderr(), c"%s\"\n".as_ptr().cast(), path);
+        fprintf(c_stderr(), c"%s\"\n".as_ptr().cast(), path.as_ptr());
     }
 }
 
@@ -680,15 +674,19 @@ pub(super) fn entry_list_swap_files() {
 // Direct Rust owners for helpers retired from the C side.
 use crate::upcalls_l4_display::reovim_upcall_l4d_diff_win_options as diff_win_options;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr as set_vim_var_nr;
-unsafe fn set_vim_var_string(idx: c_int, val: *const c_char, len: isize) {
-    // SAFETY: Caller passes a valid vim variable index and C string/length pair.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(idx, val.cast(), len) }
+fn set_vim_var_string(idx: c_int, val: Option<&[u8]>) {
+    let (ptr, len) = match val {
+        Some(bytes) => (bytes.as_ptr(), bytes.len() as isize),
+        None => (ptr::null(), -1),
+    };
+    // SAFETY: `idx` is a valid vim variable index and `(ptr, len)` is either `(NULL, -1)` or a valid slice.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(idx, ptr, len) }
 }
-unsafe fn get_vim_var_list(idx: c_int) -> *mut c_void {
-    // SAFETY: Caller passes a valid list vim variable index.
+fn get_vim_var_list(idx: c_int) -> *mut c_void {
+    // SAFETY: `idx` is a valid list vim variable index on the main thread.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(idx).cast() }
 }
-unsafe fn init_oldfiles_list() {
+fn init_oldfiles_list() {
     // SAFETY: Allocates an empty vim list and assigns it to `v:oldfiles`.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
@@ -700,15 +698,11 @@ unsafe fn init_oldfiles_list() {
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 
 pub(super) fn entry_oldfiles_missing() -> bool {
-    // SAFETY: `VV_OLDFILES` is a valid list vim variable index.
-    unsafe { get_vim_var_list(VV_OLDFILES).is_null() }
+    get_vim_var_list(VV_OLDFILES).is_null()
 }
 
 pub(super) fn entry_init_oldfiles() {
-    // SAFETY: Main-thread initialization of `v:oldfiles`.
-    unsafe {
-        init_oldfiles_list();
-    }
+    init_oldfiles_list();
 }
 
 pub(super) fn entry_redraw_window() {
@@ -722,10 +716,7 @@ pub(super) fn entry_redraw_window() {
 }
 
 pub(super) fn entry_clear_swap_command() {
-    // SAFETY: Clearing `v:swapcommand` with NULL and `-1` is supported by `set_vim_var_string`.
-    unsafe {
-        set_vim_var_string(VV_SWAPCOMMAND, ptr::null(), -1);
-    }
+    set_vim_var_string(VV_SWAPCOMMAND, None);
 }
 
 pub(super) fn entry_last_line() {
@@ -888,10 +879,7 @@ pub(crate) fn exit_reason_empty() -> bool {
 }
 
 pub(crate) fn exit_set_quit_reason() {
-    // SAFETY: `c"quit"` has length 4 and `VV_EXITREASON` is a valid string vim variable index.
-    unsafe {
-        set_vim_var_string(VV_EXITREASON, c"quit".as_ptr(), 4);
-    }
+    set_vim_var_string(VV_EXITREASON, Some(b"quit"));
 }
 
 pub(crate) fn exit_buffer_has_swap(buf_ref: LiveBuffer<'_>) -> bool {

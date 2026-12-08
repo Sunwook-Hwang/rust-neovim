@@ -184,7 +184,8 @@ unsafe fn initialize(argc: i32, argv: Argv, params: &mut Params) {
                 .eq_ignore_ascii_case(b"-ll")
         {
             if argc == 2 {
-                host::entry_missing_lua_arg(*argv.add(1));
+                let arg1 = *argv.add(1);
+                host::entry_missing_lua_arg((!arg1.is_null()).then(|| CStr::from_ptr(arg1)));
                 std::process::exit(1);
             }
             nlua_run_script(argv.cast(), argc, 3);
@@ -342,11 +343,12 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         if !params.scriptin.is_null() && !open_scriptin(params.scriptin.cast()) {
             host::os_exit(2);
         }
-        if !params.scriptout.is_null()
-            && !host::entry_open_script_output(params.scriptout, params.scriptout_append)
-        {
-            host::entry_script_output_error(params.scriptout);
-            host::os_exit(2);
+        if !params.scriptout.is_null() {
+            let scriptout = CStr::from_ptr(params.scriptout);
+            if !host::entry_open_script_output(scriptout, params.scriptout_append) {
+                host::entry_script_output_error(scriptout);
+                host::os_exit(2);
+            }
         }
         nlua_init_defaults();
         host::startup_time_msg(c"init default mappings & autocommands");

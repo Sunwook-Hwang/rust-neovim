@@ -528,11 +528,9 @@ impl<'a> InputCursor<'a> {
         let mut ptr = self.bytes.as_ptr();
         let mut len = self.bytes.len();
         let mut parser = Parser::default();
-        // SAFETY: `mpack_parser_init` initializes the parser and its complete node storage.
-        let status = unsafe {
-            mpack_parser_init(&mut parser, 0);
-            mpack_parse(&mut parser, &mut ptr, &mut len, nop, nop)
-        };
+        mpack_parser_init(&mut parser, 0);
+        // SAFETY: `parser` is initialized and `ptr`/`len` point to `self.bytes`.
+        let status = unsafe { mpack_parse(&mut parser, &mut ptr, &mut len, nop, nop) };
         let consumed = self.bytes.len() - len;
         self.advance(consumed);
         status
@@ -978,7 +976,10 @@ fn redraw(u: &mut Unpacker) -> bool {
                 if len > cursor.remaining() {
                     return Err(1);
                 }
-                u.ui = ui_client_get_redraw_handler(cursor.as_ptr(), len, ptr::null_mut());
+                u.ui = ui_client_get_redraw_handler(
+                    core::slice::from_raw_parts(cursor.as_ptr(), len),
+                    None,
+                );
                 cursor.advance(len);
                 u.events = u.events.wrapping_sub(1);
                 u.data = cursor.as_ptr();
@@ -1375,7 +1376,12 @@ pub unsafe extern "C" fn reovim_unpack_keydict(
                     }
                 };
                 if let Some(kind) = invalid {
-                    *error = key_error(kind, key.data, key.size);
+                    let key_bytes = if key.data.is_null() || key.size == 0 {
+                        &b""[..]
+                    } else {
+                        core::slice::from_raw_parts(key.data, key.size)
+                    };
+                    *error = key_error(kind, key_bytes);
                     return false;
                 }
             }

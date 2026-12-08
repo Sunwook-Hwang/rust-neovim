@@ -94,7 +94,7 @@ fn default_shada() {
             .cast_const()
             .cast::<*mut c_char>();
         if p_shadafile.is_null() || *p_shadafile == 0 {
-            host::scan_set_string(host::K_OPT_SHADAFILE, NONE);
+            host::scan_set_string(host::K_OPT_SHADAFILE, Some(c"NONE"));
         }
     }
 }
@@ -226,7 +226,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                                 LongOption::Clean => {
                                     p.use_vimrc = NONE;
                                     p.clean = true;
-                                    host::scan_set_string(host::K_OPT_SHADAFILE, NONE);
+                                    host::scan_set_string(host::K_OPT_SHADAFILE, Some(c"NONE"));
                                 }
                                 LongOption::LuaModDev => {
                                     *globals_retired::nlua_disable_preload.get().cast::<bool>() =
@@ -259,7 +259,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             host::os_exit(0);
                         }
                         b'H' => {
-                            host::scan_set_string(host::K_OPT_KEYMAP, c"hebrew".as_ptr());
+                            host::scan_set_string(host::K_OPT_KEYMAP, Some(c"hebrew"));
                             host::scan_set_bool(host::K_OPT_RIGHTLEFT, true);
                         }
                         b'M' | b'm' => {
@@ -313,7 +313,10 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             *globals_retired::p_verbose.get().cast::<i64>() =
                                 i64::from(parse_number_arg(bytes, &mut cursor, 10));
                             if cursor < bytes.len() {
-                                host::scan_set_string(host::K_OPT_VERBOSEFILE, arg.add(cursor));
+                                host::scan_set_string(
+                                    host::K_OPT_VERBOSEFILE,
+                                    Some(CStr::from_ptr(arg.add(cursor))),
+                                );
                             }
                             break;
                         }
@@ -367,7 +370,10 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             },
                             b'q' => p.use_ef = value,
                             b't' => p.tagname = value,
-                            b'i' => host::scan_set_string(host::K_OPT_SHADAFILE, value),
+                            b'i' => host::scan_set_string(
+                                host::K_OPT_SHADAFILE,
+                                (!value.is_null()).then(|| CStr::from_ptr(value)),
+                            ),
                             b'l' => {
                                 reovim_base::editor_globals::set_headless_mode(true);
                                 reovim_base::editor_globals::set_silent_mode(true);
@@ -424,8 +430,8 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
         if p.n_commands > 0 {
             let mut swap = vec![b':'];
             swap.extend_from_slice(CStr::from_ptr(p.commands[0]).to_bytes());
-            swap.extend_from_slice(b"\r\0");
-            host::scan_swapcommand(swap.as_ptr().cast(), (swap.len() - 1) as isize);
+            swap.push(b'\r');
+            host::scan_swapcommand(&swap);
         }
         host::startup_time_msg(c"parsing arguments");
     }

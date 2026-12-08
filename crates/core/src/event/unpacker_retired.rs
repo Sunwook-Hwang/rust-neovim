@@ -14,7 +14,7 @@ pub(super) fn grid_line_buf_size() -> usize {
 }
 
 #[inline]
-pub(super) unsafe fn grid_line_buf_char() -> *mut u32 {
+pub(super) fn grid_line_buf_char() -> *mut u32 {
     // SAFETY: `grid_line_buf_char` is a process-global `*mut u32` maintained on the main thread.
     unsafe {
         *globals_retired::grid_line_buf_char
@@ -25,7 +25,7 @@ pub(super) unsafe fn grid_line_buf_char() -> *mut u32 {
 }
 
 #[inline]
-pub(super) unsafe fn grid_line_buf_attr() -> *mut i32 {
+pub(super) fn grid_line_buf_attr() -> *mut i32 {
     // SAFETY: `grid_line_buf_attr` is a process-global `*mut i32` maintained on the main thread.
     unsafe {
         *globals_retired::grid_line_buf_attr
@@ -36,21 +36,22 @@ pub(super) unsafe fn grid_line_buf_attr() -> *mut i32 {
 }
 
 #[inline]
-pub(super) unsafe fn ui_client_get_redraw_handler(
-    name: *const u8,
-    size: usize,
-    error: *mut Error,
-) -> UiHandler {
-    // SAFETY: Link-time L6 ui_client downcall returning UiClientHandler with identical layout to UiHandler.
-    let handler =
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cl_get_redraw_handler(name, size, error) };
-    // SAFETY: UiClientHandler and UiHandler are both #[repr(C)] with identical fields.
-    unsafe { transmute::<crate::value::abi_types::UiClientHandler, UiHandler>(handler) }
+pub(super) fn ui_client_get_redraw_handler(name: &[u8], error: Option<&mut Error>) -> UiHandler {
+    let err_ptr = error.map_or(core::ptr::null_mut(), |e| e as *mut Error);
+    // SAFETY: Link-time L6 ui_client downcall returning UiClientHandler with identical #[repr(C)] layout to UiHandler.
+    unsafe {
+        let handler = crate::upcalls_l6_ui::reovim_upcall_l6u_cl_get_redraw_handler(
+            name.as_ptr(),
+            name.len(),
+            err_ptr,
+        );
+        transmute::<crate::value::abi_types::UiClientHandler, UiHandler>(handler)
+    }
 }
 
-pub(super) unsafe fn mpack_tokbuf_init(reader: *mut super::unpacker::Reader) {
+pub(super) fn mpack_tokbuf_init(reader: &mut super::unpacker::Reader) {
     // SAFETY: `Reader` is layout-compatible with `mpack::TokBuf`.
-    unsafe { crate::mpack::tokbuf_init(reader.cast()) }
+    unsafe { crate::mpack::tokbuf_init((reader as *mut super::unpacker::Reader).cast()) }
 }
 
 pub(super) unsafe fn mpack_read(
@@ -72,9 +73,9 @@ pub(super) unsafe fn mpack_rtoken(
     unsafe { crate::mpack::rtoken(data, size, token.cast()) }
 }
 
-pub(super) unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
+pub(super) fn parser_init(parser: &mut Parser, capacity: u32) {
     // SAFETY: `Parser` is layout-compatible with `crate::mpack::Parser`.
-    unsafe { crate::mpack::parser_init(parser.cast(), capacity) }
+    unsafe { crate::mpack::parser_init((parser as *mut Parser).cast(), capacity) }
 }
 
 pub(super) unsafe fn parse(
@@ -138,16 +139,7 @@ pub(super) fn format_key_error(kind: KeyTypeError, key_bytes: &[u8]) -> Vec<u8> 
 }
 
 /// Allocates a caller-owned NUL-terminated keydict validation error string via `arena_push_bytes(NULL, ...)`.
-///
-/// # Safety
-/// `key[..size]` is readable (or `key` is null / `size == 0`).
-pub(super) unsafe fn key_error(kind: KeyTypeError, key: *const u8, size: usize) -> *mut u8 {
-    let key_bytes = if key.is_null() || size == 0 {
-        &b""[..]
-    } else {
-        // SAFETY: Caller guarantees `key[..size]` is readable.
-        unsafe { core::slice::from_raw_parts(key, size) }
-    };
+pub(super) fn key_error(kind: KeyTypeError, key_bytes: &[u8]) -> *mut u8 {
     let out = format_key_error(kind, key_bytes);
     // SAFETY: Passing null arena allocates a NUL-terminated xmalloc buffer owned by caller.
     unsafe { crate::format::output::arena_push_bytes(core::ptr::null_mut(), &out).data }
