@@ -3217,7 +3217,6 @@ thread_local! {
             syn_block: ptr::null_mut(),
         })
     };
-    static PROFILE_MSG_BUF: UnsafeCell<[u8; 32]> = const { UnsafeCell::new([0; 32]) };
 }
 
 static SYNTAX_SUBCOMMAND_NAMES: [&core::ffi::CStr; 19] = [
@@ -4827,6 +4826,32 @@ fn cmp_syntime_desc(a: u64, b: u64) -> core::cmp::Ordering {
         core::cmp::Ordering::Greater
     }
 }
+fn build_syntime_entries(
+    patterns: &[SynPattern],
+    mut divide: impl FnMut(u64, i32) -> u64,
+) -> (Vec<TimeEntry>, u64, i32) {
+    let mut entries = Vec::new();
+    let mut total = 0u64;
+    let mut total_count = 0i32;
+    for pat in patterns {
+        if pat.time.count > 0 {
+            total = total.wrapping_add(pat.time.total);
+            total_count += pat.time.count;
+            entries.push(TimeEntry {
+                total: pat.time.total,
+                count: pat.time.count,
+                matched: pat.time.matched,
+                slowest: pat.time.slowest,
+                average: divide(pat.time.total, pat.time.count),
+                id: i32::from(pat.syn.id),
+                pattern: pat.pattern,
+            });
+        }
+    }
+    entries.sort_by(|a, b| cmp_syntime_desc(a.total, b.total));
+    (entries, total, total_count)
+}
+
 unsafe fn syntime_report() {
     // SAFETY: `syntime_report` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -4836,74 +4861,48 @@ unsafe fn syntime_report() {
             crate::message::reovim_msg(text, 0);
             return;
         }
-        let mut array = mem::MaybeUninit::<GArray>::uninit();
-        let gap = array.as_mut_ptr();
-        garray::reovim_ga_init(gap, mem::size_of::<TimeEntry>() as i32, 50);
-        let mut total = 0u64;
-        let mut total_count = 0;
-        for index in 0..(*window_block()).patterns.len {
-            let pat = ptr::addr_of_mut!(
-                ga_slice_mut::<SynPattern>(&mut (*window_block()).patterns)[index as usize]
-            );
-            if (*pat).time.count > 0 {
-                garray::grow(gap, 1);
-                let entry = (*gap).data.cast::<TimeEntry>().add((*gap).len as usize);
-                (*gap).len += 1;
-                (*entry).total = (*pat).time.total;
-                total = total.wrapping_add((*pat).time.total);
-                (*entry).count = (*pat).time.count;
-                (*entry).matched = (*pat).time.matched;
-                total_count += (*pat).time.count;
-                (*entry).slowest = (*pat).time.slowest;
-                (*entry).average = syn_hf::profile_divide((*pat).time.total, (*pat).time.count);
-                (*entry).id = i32::from((*pat).syn.id);
-                (*entry).pattern = (*pat).pattern;
-            }
-        }
-        if (*gap).len > 1 {
-            let entries = core::slice::from_raw_parts_mut(
-                (*gap).data.cast::<TimeEntry>(),
-                (*gap).len as usize,
-            );
-            entries.sort_by(|a, b| cmp_syntime_desc(a.total, b.total));
-        }
+        let patterns = ga_slice::<SynPattern>(&(*window_block()).patterns);
+        let (entries, total, total_count) =
+            build_syntime_entries(patterns, |t, c| syn_hf::profile_divide(t, c));
+        let mut profile_buf = [0u8; 32];
         syn_hf::title(syn_hf::translate(
             c"  TOTAL      COUNT  MATCH   SLOWEST     AVERAGE   NAME               PATTERN"
                 .as_ptr()
                 .cast(),
         ));
         syn_hf::puts(c"\n".as_ptr().cast());
-        let mut index = 0;
-        while index < (*gap).len && !*syn_hf::got_int() {
-            let entry = (*gap).data.cast::<TimeEntry>().add(index as usize);
+        for entry in &entries {
+            if *syn_hf::got_int() {
+                break;
+            }
             syn_hf::puts(reovim_features::profile::reovim_profile_msg(
-                (*entry).total,
-                PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
-                32,
+                entry.total,
+                profile_buf.as_mut_ptr(),
+                profile_buf.len(),
             ));
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(13);
-            syn_hf::outnum((*entry).count);
+            syn_hf::outnum(entry.count);
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(20);
-            syn_hf::outnum((*entry).matched);
+            syn_hf::outnum(entry.matched);
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(26);
             syn_hf::puts(reovim_features::profile::reovim_profile_msg(
-                (*entry).slowest,
-                PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
-                32,
+                entry.slowest,
+                profile_buf.as_mut_ptr(),
+                profile_buf.len(),
             ));
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(38);
             syn_hf::puts(reovim_features::profile::reovim_profile_msg(
-                (*entry).average,
-                PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
-                32,
+                entry.average,
+                profile_buf.as_mut_ptr(),
+                profile_buf.len(),
             ));
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(50);
-            syn_hf::msg_outtrans(reovim_syntax_group_name((*entry).id - 1), 0, false);
+            syn_hf::msg_outtrans(reovim_syntax_group_name(entry.id - 1), 0, false);
             syn_hf::puts(c" ".as_ptr().cast());
             syn_hf::advance_col(69);
             let length = if *syn_hf::columns() < 80 {
@@ -4912,18 +4911,16 @@ unsafe fn syntime_report() {
                 *syn_hf::columns() - 70
             };
             let length =
-                length.min(std::ffi::CStr::from_ptr((*entry).pattern.cast()).count_bytes() as i32);
-            syn_hf::msg_outtrans_len((*entry).pattern, length, 0, false);
+                length.min(std::ffi::CStr::from_ptr(entry.pattern.cast()).count_bytes() as i32);
+            syn_hf::msg_outtrans_len(entry.pattern, length, 0, false);
             syn_hf::puts(c"\n".as_ptr().cast());
-            index += 1;
         }
-        garray::clear(gap);
         if !*syn_hf::got_int() {
             syn_hf::puts(c"\n".as_ptr().cast());
             syn_hf::puts(reovim_features::profile::reovim_profile_msg(
                 total,
-                PROFILE_MSG_BUF.with(|buf| buf.get().cast::<u8>()),
-                32,
+                profile_buf.as_mut_ptr(),
+                profile_buf.len(),
             ));
             syn_hf::advance_col(13);
             syn_hf::outnum(total_count);
@@ -6384,13 +6381,7 @@ unsafe fn syn_current_attr(
         let keywords = !syncing
             && ((*(*syn_hf::runtime_state()).syn_block).keywords.used > 0
                 || (*(*syn_hf::runtime_state()).syn_block).keywords_ic.used > 0);
-        let mut zero = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: mem::size_of::<i32>() as i32,
-            growsize: 10,
-            data: ptr::null_mut(),
-        };
+        let mut zero: Vec<i32> = Vec::new();
         let chartab_guard = ChartabGuard::install();
         let mut cur;
         let mut zero_next = false;
@@ -6582,7 +6573,7 @@ unsafe fn syn_current_attr(
                                 &rt.current_state,
                                 rt.current_lnum,
                                 rt.current_col,
-                                ga_slice(&zero),
+                                &zero,
                                 idx,
                             ) {
                                 syn_hf::set_try_next_column(true);
@@ -6668,10 +6659,7 @@ unsafe fn syn_current_attr(
                             (*syn_hf::runtime_state()).current_next_flags = (*pat).flags;
                             keep_next = true;
                             zero_next = true;
-                            garray::grow(&mut zero, 1);
-                            *zero.data.cast::<i32>().add(zero.len as usize) =
-                                (*syn_hf::runtime_state()).next_match_idx;
-                            zero.len += 1;
+                            zero.push((*syn_hf::runtime_state()).next_match_idx);
                             (*syn_hf::runtime_state()).next_match_idx = -1;
                         } else {
                             cur = push_next_match();
@@ -6799,9 +6787,6 @@ unsafe fn syn_current_attr(
             {
                 (*syn_hf::runtime_state()).current_next_list = ptr::null_mut();
             }
-        }
-        if zero.len != 0 {
-            garray::clear(&mut zero);
         }
         crate::regex::reovim_unref_extmatch(*crate::regex::ext_out());
         *crate::regex::ext_out() = ptr::null_mut();
@@ -7581,6 +7566,41 @@ mod tests {
         storage.clear();
         assert!(matches!(storage, StateStorage::Inline { len: 0, .. }));
         assert!(storage.as_slice().is_empty());
+    }
+
+    #[test]
+    fn build_syntime_entries_filters_zero_counts_sums_and_sorts_desc() {
+        let mut p0 = blank_syn_pattern(10, 0, 0);
+        p0.time = SynTime {
+            total: 50,
+            slowest: 30,
+            count: 2,
+            matched: 1,
+        };
+        let mut p1 = blank_syn_pattern(20, 0, 0);
+        p1.time = SynTime {
+            total: 0,
+            slowest: 0,
+            count: 0,
+            matched: 0,
+        };
+        let mut p2 = blank_syn_pattern(30, 0, 0);
+        p2.time = SynTime {
+            total: 200,
+            slowest: 120,
+            count: 4,
+            matched: 3,
+        };
+
+        let (entries, total, total_count) =
+            build_syntime_entries(&[p0, p1, p2], |t, c| t / c as u64);
+        assert_eq!(total, 250);
+        assert_eq!(total_count, 6);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, 30);
+        assert_eq!(entries[0].average, 50);
+        assert_eq!(entries[1].id, 10);
+        assert_eq!(entries[1].average, 25);
     }
 
     #[test]
