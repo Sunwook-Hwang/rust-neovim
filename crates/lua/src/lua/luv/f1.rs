@@ -3,18 +3,15 @@
 //! D's `crates/core/src/lua/luv/mod.rs` calls `f1::register(l)` once with the
 //! `luv` module table on top of the Lua stack.
 
-use crate::ffi::luajit;
 use crate::lua::converter::State;
 
 use super::{
-    Method, SafeMethod, async_handle, check, constants, dns, idle, loop_api, misc, poll, prepare,
-    register_functions, register_safe_functions, tcp, thread, timer, udp, work, wtf8,
+    LuvStack, Method, SafeMethod, async_handle, check, constants, dns, idle, loop_api, misc, poll,
+    prepare, register_functions, tcp, thread, timer, udp, work, wtf8,
 };
 
-const STATELESS_FUNCTIONS: &[Method] =
-    &[(c"translate_sys_error", constants::luv_translate_sys_error)];
-
 const STATELESS_SAFE_FUNCTIONS: &[SafeMethod] = &[
+    (c"translate_sys_error", constants::luv_translate_sys_error),
     (c"version", misc::luv_version),
     (c"version_string", misc::luv_version_string),
     (c"hrtime", misc::luv_hrtime),
@@ -115,31 +112,30 @@ const F1_SAFE_HANDLE_MODULES: &[(
 
 pub(super) unsafe fn register(l: *mut State) {
     // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        constants::push_constants_table(l);
-        luajit::lua_setfield(l, -2, c"constants".as_ptr().cast());
-        constants::push_errno_table(l);
-        luajit::lua_setfield(l, -2, c"errno".as_ptr().cast());
+    let s = unsafe { LuvStack::from_raw(l) };
+    constants::push_constants_table(s);
+    s.set_field(-2, c"constants");
+    constants::push_errno_table(s);
+    s.set_field(-2, c"errno");
 
-        register_functions(l, STATELESS_FUNCTIONS);
-        register_safe_functions(l, STATELESS_SAFE_FUNCTIONS);
-        for spec in F1_MODULES {
-            match spec.kind {
-                ModuleKind::Plain => {}
-            }
-            register_functions(l, spec.functions);
+    s.register_safe_functions(STATELESS_SAFE_FUNCTIONS);
+    for spec in F1_MODULES {
+        match spec.kind {
+            ModuleKind::Plain => {}
         }
-        work::register(l);
-        let s = super::LuvStack::from_raw(l);
-        for &(kind, methods, functions) in F1_SAFE_HANDLE_MODULES {
-            super::handle::register_metatable_with_safe(s, kind, &[], methods);
-            register_safe_functions(l, functions);
-        }
-        super::stream::register_metatable_with_safe(s, super::HandleKind::Tcp, &[], tcp::METHODS);
-        register_safe_functions(l, tcp::FUNCTIONS);
-        register_safe_functions(l, dns::FUNCTIONS);
-        thread::register(s);
+        // SAFETY: `l` is live with the module table at stack top.
+        unsafe { register_functions(l, spec.functions) };
     }
+    // SAFETY: `l` is live with the module table at stack top.
+    unsafe { work::register(l) };
+    for &(kind, methods, functions) in F1_SAFE_HANDLE_MODULES {
+        super::handle::register_metatable_with_safe(s, kind, &[], methods);
+        s.register_safe_functions(functions);
+    }
+    super::stream::register_metatable_with_safe(s, super::HandleKind::Tcp, &[], tcp::METHODS);
+    s.register_safe_functions(tcp::FUNCTIONS);
+    s.register_safe_functions(dns::FUNCTIONS);
+    thread::register(s);
 }
 
 #[cfg(test)]

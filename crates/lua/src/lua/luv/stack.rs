@@ -12,170 +12,168 @@ use crate::lua::stack::LuaStack;
 use crate::runtime_rs::uv::error::UvError;
 
 /// Typed boundary wrapper around a live `lua_State*` for `luv` callbacks.
+#[repr(transparent)]
 #[derive(Clone, Copy)]
-pub(super) struct LuvStack {
-    raw: *mut State,
-    inner: LuaStack,
-}
+pub(super) struct LuvStack(LuaStack);
 
 impl LuvStack {
     /// # Safety
     /// `state` must be a valid, live `lua_State*` for the duration of the enclosing Lua C callback.
     #[inline]
     pub(super) unsafe fn from_raw(state: *mut State) -> Self {
-        Self {
-            raw: state,
-            // SAFETY: Caller guarantees `state` is a valid, live `lua_State*`.
-            inner: unsafe { LuaStack::from_raw(state) },
-        }
+        // SAFETY: Caller guarantees `state` is a valid, live `lua_State*`.
+        Self(unsafe { LuaStack::from_raw(state) })
+    }
+
+    #[inline]
+    pub(super) fn from_lua(lua: LuaStack) -> Self {
+        Self(lua)
+    }
+
+    #[inline]
+    pub(super) fn inner(self) -> LuaStack {
+        self.0
     }
 
     #[inline]
     pub(super) fn raw(self) -> *mut State {
-        self.raw
+        self.0.as_ptr()
     }
 
     #[inline]
     pub(super) fn get_top(self) -> i32 {
-        self.inner.get_top()
+        self.0.get_top()
     }
 
     #[inline]
     pub(super) fn type_at(self, idx: i32) -> i32 {
-        self.inner.type_at(idx)
+        self.0.type_at(idx)
     }
 
     #[inline]
     pub(super) fn to_number(self, idx: i32) -> f64 {
-        self.inner.to_number(idx)
+        self.0.to_number(idx)
     }
 
     #[inline]
     pub(super) fn to_integer(self, idx: i32) -> isize {
-        self.inner.to_integer(idx)
+        self.0.to_integer(idx)
     }
 
     #[inline]
     pub(super) fn to_bool(self, idx: i32) -> bool {
-        self.inner.to_bool(idx)
+        self.0.to_bool(idx)
     }
 
     #[inline]
     pub(super) fn bytes_at(&self, idx: i32) -> &[u8] {
-        self.inner.bytes_at(idx)
+        self.0.bytes_at(idx)
     }
 
     #[inline]
     pub(super) fn check_lstring(&self, idx: i32) -> &[u8] {
-        self.inner.check_lstring(idx)
+        self.0.check_lstring(idx)
     }
 
     #[inline]
     pub(super) fn push_nil(self) {
-        self.inner.push_nil();
+        self.0.push_nil();
     }
 
     #[inline]
     pub(super) fn push_bool(self, v: bool) {
-        self.inner.push_bool(v);
+        self.0.push_bool(v);
     }
 
     #[inline]
     pub(super) fn push_number(self, n: f64) {
-        self.inner.push_number(n);
+        self.0.push_number(n);
     }
 
     #[inline]
     pub(super) fn push_integer(self, n: isize) {
-        self.inner.push_integer(n);
+        self.0.push_integer(n);
     }
 
     #[inline]
     pub(super) fn push_bytes(self, bytes: &[u8]) {
-        self.inner.push_bytes(bytes);
+        self.0.push_bytes(bytes);
     }
 
     #[inline]
     pub(super) fn push_value(self, idx: i32) {
-        self.inner.push_value(idx);
+        self.0.push_value(idx);
     }
 
     #[inline]
     pub(super) fn pop(self, n: i32) {
-        self.inner.pop(n);
+        self.0.pop(n);
     }
 
     #[inline]
     pub(super) fn next(self, idx: i32) -> bool {
-        self.inner.next(idx)
+        self.0.next(idx)
     }
 
     #[inline]
     pub(super) fn raw_seti(self, idx: i32, n: i32) {
-        self.inner.raw_seti(idx, n);
+        self.0.raw_seti(idx, n);
     }
 
     #[inline]
     pub(super) fn raw_set(self, idx: i32) {
-        self.inner.raw_set(idx);
+        self.0.raw_set(idx);
     }
 
     #[inline]
     pub(super) fn get_field(self, idx: i32, name: &CStr) {
-        self.inner.get_field(idx, name);
+        self.0.get_field(idx, name);
     }
 
     #[inline]
     pub(super) fn create_table(self, narr: i32, nrec: i32) {
-        self.inner.create_table(narr, nrec);
+        self.0.create_table(narr, nrec);
     }
 
     #[inline]
     pub(super) fn get_metafield(self, idx: i32, name: &CStr) -> bool {
-        self.inner.get_metafield(idx, name)
+        self.0.get_metafield(idx, name)
     }
 
     #[inline]
     pub(super) fn obj_len(self, idx: i32) -> usize {
-        self.inner.obj_len(idx)
+        self.0.obj_len(idx)
     }
 
     #[inline]
     pub(super) fn raise_error(self, msg: &str) -> ! {
-        self.inner.raise_error(msg)
+        self.0.raise_error(msg)
     }
 
     #[inline]
     pub(super) fn check_integer(self, idx: i32) -> isize {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { lua::luaL_checkinteger(self.raw, idx) }
+        self.0.check_integer(idx)
     }
 
     #[inline]
     pub(super) fn set_field(self, idx: i32, key: &CStr) {
-        // SAFETY: `self.raw` is a live `lua_State*` and `key` is NUL-terminated.
-        unsafe { lua::lua_setfield(self.raw, idx, key.as_ptr().cast()) };
+        self.0.set_field(idx, key);
     }
 
     #[inline]
     pub(super) fn raw_get(self, idx: i32) {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { lua::lua_rawget(self.raw, idx) };
+        self.0.raw_get(idx);
     }
 
     #[inline]
     pub(super) fn arg_error(self, narg: i32, msg: &CStr) -> ! {
-        // SAFETY: `self.raw` is a live `lua_State*`; `luaL_argerror` longjmps and never returns.
-        unsafe {
-            lua::luaL_argerror(self.raw, narg, msg.as_ptr().cast());
-            core::hint::unreachable_unchecked()
-        }
+        self.0.arg_error(narg, msg);
+        unreachable!("luaL_argerror never returns")
     }
 
     #[inline]
     pub(super) fn push_uv_error(self, code: i32, source: Option<&[u8]>) -> i32 {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { super::constants::push_uv_error(self.raw, code, source) }
+        super::constants::push_uv_error(self, code, source)
     }
 
     #[inline]
@@ -214,57 +212,52 @@ impl LuvStack {
 
     #[inline]
     pub(super) fn set_top(self, idx: i32) {
-        self.inner.set_top(idx);
+        self.0.set_top(idx);
     }
 
     #[inline]
     pub(super) fn is_number(self, idx: i32) -> bool {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { lua::lua_isnumber(self.raw, idx) != 0 }
+        self.0.is_number(idx)
     }
 
     #[inline]
     pub(super) fn is_string(self, idx: i32) -> bool {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { lua::lua_isstring(self.raw, idx) != 0 }
+        self.0.is_string(idx)
     }
 
     #[inline]
     pub(super) fn check_type(self, idx: i32, ty: i32) {
-        self.inner.check_type(idx, ty);
+        self.0.check_type(idx, ty);
     }
 
     #[inline]
     pub(super) fn check_number(self, idx: i32) -> f64 {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { lua::luaL_checknumber(self.raw, idx) }
+        self.0.check_number(idx)
     }
 
     #[inline]
     pub(super) fn raw_geti(self, idx: i32, n: i32) {
-        self.inner.raw_geti(idx, n);
+        self.0.raw_geti(idx, n);
     }
 
     #[inline]
     pub(super) fn set_metatable(self, idx: i32) {
-        self.inner.set_metatable(idx);
+        self.0.set_metatable(idx);
     }
 
     #[inline]
     pub(super) fn push_result(self, status: i32) -> i32 {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { super::result(self.raw, status) }
+        super::result_stack(self, status)
     }
 
     #[inline]
     pub(super) fn push_error(self, status: i32) -> i32 {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { super::error(self.raw, status) }
+        super::error_stack(self, status)
     }
 
     #[inline]
     pub(super) fn ref_registry(self) -> i32 {
-        self.inner.ref_registry(REGISTRY)
+        self.0.ref_registry(REGISTRY)
     }
 
     #[inline]
@@ -274,33 +267,30 @@ impl LuvStack {
 
     #[inline]
     pub(super) fn new_metatable(self, name: &CStr) {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { super::new_metatable(self.raw, name) };
+        super::new_metatable_stack(self, name);
     }
 
     #[inline]
     pub(super) fn register_functions(self, methods: &[Method]) {
-        // SAFETY: `self.raw` is a live `lua_State*` with a table at stack top.
-        unsafe { super::register_functions(self.raw, methods) };
+        // SAFETY: `self.raw()` is a live `lua_State*` with a table at stack top.
+        unsafe { super::register_functions(self.raw(), methods) };
     }
 
     #[inline]
     pub(super) fn register_safe_functions(self, methods: &[SafeMethod]) {
-        // SAFETY: `self.raw` is a live `lua_State*` with a table at stack top.
-        unsafe { super::register_safe_functions(self.raw, methods) };
+        super::register_safe_functions_stack(self, methods);
     }
 
     #[inline]
     pub(super) fn check_callable(self, idx: i32) {
-        // SAFETY: `self.raw` is a live `lua_State*`.
-        unsafe { super::check_callable(self.raw, idx) };
+        super::check_callable_stack(self, idx);
     }
 
     #[inline]
     pub(super) fn check_option(self, idx: i32, options: &[&CStr]) -> i32 {
         let mut ptrs: Vec<*const u8> = options.iter().map(|s| s.as_ptr().cast()).collect();
         ptrs.push(core::ptr::null());
-        // SAFETY: `self.raw` is a live `lua_State*` and `ptrs` is NULL-terminated.
-        unsafe { lua::luaL_checkoption(self.raw, idx, core::ptr::null(), ptrs.as_ptr()) }
+        // SAFETY: `self.raw()` is a live `lua_State*` and `ptrs` is NULL-terminated.
+        unsafe { lua::luaL_checkoption(self.raw(), idx, core::ptr::null(), ptrs.as_ptr()) }
     }
 }

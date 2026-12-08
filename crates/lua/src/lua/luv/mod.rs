@@ -3,7 +3,7 @@
 //! The Lua interface and registry conventions follow luv 1.52.1-0, licensed
 //! under Apache-2.0 by the Luvit Authors.
 
-use crate::{ffi::luajit as lua, lua::converter::State, runtime_rs::uv::error::UvError};
+use crate::{ffi::luajit as lua, lua::converter::State};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -74,7 +74,6 @@ pub(super) const REGISTRY: i32 = -10000;
 pub(super) const NOREF: LuaRef = -2;
 pub(super) const REFNIL: LuaRef = -1;
 const NIL: i32 = 0;
-const LIGHTUSERDATA: i32 = 2;
 const STRING: i32 = 4;
 const FUNCTION: i32 = 6;
 
@@ -181,29 +180,40 @@ pub(super) unsafe fn set_loop(l: *mut State, loop_: *mut c_void) {
 }
 
 /// Push a metatable with the name supplied by luv's Lua 5.1 compatibility layer.
+fn new_metatable_stack(s: LuvStack, name: &CStr) {
+    if s.inner().new_metatable(name) {
+        s.push_cstr(name);
+        s.set_field(-2, c"__name");
+    }
+}
+
+/// Push a metatable with the name supplied by luv's Lua 5.1 compatibility layer.
 #[inline(never)]
 pub(super) unsafe fn new_metatable(l: *mut State, name: &CStr) {
     // SAFETY: The caller supplies a live Lua state and a NUL-terminated name.
-    unsafe {
-        if lua::luaL_newmetatable(l, name.as_ptr().cast()) != 0 {
-            lua::lua_pushstring(l, name.as_ptr().cast());
-            lua::lua_setfield(l, -2, c"__name".as_ptr().cast());
-        }
-    }
+    let s = unsafe { LuvStack::from_raw(l) };
+    new_metatable_stack(s, name);
 }
 
 const LUA_UPVALUEINDEX_1: i32 = -10003;
 
-unsafe extern "C-unwind" fn safe_lua_trampoline(l: *mut State) -> i32 {
-    // SAFETY: `safe_lua_trampoline` is only registered by `register_safe_functions` with a
+extern "C-unwind" fn safe_lua_trampoline(lua: crate::lua::stack::LuaStack) -> i32 {
+    let ptr = lua.to_userdata(LUA_UPVALUEINDEX_1);
+    // SAFETY: `safe_lua_trampoline` is only registered by `register_safe_functions_stack` with a
     // `SafeLuaFn` function pointer stored in upvalue 1 (`LUA_UPVALUEINDEX_1`).
-    let func: SafeLuaFn = unsafe {
-        let ptr = lua::lua_touserdata(l, LUA_UPVALUEINDEX_1);
-        core::mem::transmute::<*mut c_void, SafeLuaFn>(ptr)
-    };
-    // SAFETY: `l` is a live `lua_State*` for the duration of this Lua C callback.
-    let stack = unsafe { LuvStack::from_raw(l) };
-    func(stack)
+    let func: SafeLuaFn = unsafe { core::mem::transmute::<*mut c_void, SafeLuaFn>(ptr) };
+    func(LuvStack::from_lua(lua))
+}
+
+/// Register Safe Rust closures in the table at the top of the Lua stack.
+#[inline(never)]
+fn register_safe_functions_stack(s: LuvStack, functions: &[SafeMethod]) {
+    let lua = s.inner();
+    for &(name, function) in functions {
+        lua.push_lightuserdata(function as *mut c_void);
+        lua.push_cclosure(safe_lua_trampoline, 1);
+        lua.set_field(-2, name);
+    }
 }
 
 /// Register Safe Rust closures in the table at the top of the Lua stack.
@@ -212,15 +222,8 @@ unsafe extern "C-unwind" fn safe_lua_trampoline(l: *mut State) -> i32 {
 /// `l` is live and has a table on top.
 #[inline(never)]
 unsafe fn register_safe_functions(l: *mut State, functions: &[SafeMethod]) {
-    for &(name, function) in functions {
-        // SAFETY: `function` is stored as lightuserdata upvalue 1 for `safe_lua_trampoline`;
-        // the closure is pushed above the caller's table and popped by `lua_setfield`.
-        unsafe {
-            lua::lua_pushlightuserdata(l, function as *mut c_void);
-            lua::lua_pushcclosure(l, safe_lua_trampoline, 1);
-            lua::lua_setfield(l, -2, name.as_ptr().cast());
-        }
-    }
+    // SAFETY: `l` is a live `lua_State*` with a table on top.
+    register_safe_functions_stack(unsafe { LuvStack::from_raw(l) }, functions);
 }
 
 /// Register new closures in the table at the top of the Lua stack.
@@ -244,44 +247,64 @@ pub(super) unsafe fn check_address_string(l: *mut State, index: i32) -> *const u
     unsafe { lua::luaL_checklstring(l, index, ptr::null_mut()) }
 }
 
+fn lua_type_name(kind: i32) -> &'static str {
+    match kind {
+        -1 => "no value",
+        0 => "nil",
+        1 => "boolean",
+        2 => "light userdata",
+        3 => "number",
+        4 => "string",
+        5 => "table",
+        6 => "function",
+        7 => "userdata",
+        8 => "thread",
+        _ => "cdata",
+    }
+}
+
+/// Raise a Lua argument error unless the value is callable.
+#[inline(never)]
+fn check_callable_stack(s: LuvStack, index: i32) {
+    let callable = if s.get_metafield(index, c"__call") {
+        let is_function = s.type_at(-1) == FUNCTION;
+        s.pop(1);
+        is_function
+    } else {
+        s.type_at(index) == FUNCTION
+    };
+    if callable {
+        return;
+    }
+
+    let got = if s.get_metafield(index, c"__name") && s.type_at(-1) == STRING {
+        let name = String::from_utf8_lossy(s.bytes_at(-1)).into_owned();
+        s.pop(1);
+        name
+    } else {
+        let kind = s.type_at(index);
+        lua_type_name(kind).to_owned()
+    };
+    let msg = std::ffi::CString::new(format!("function or callable table expected, got {got}"))
+        .unwrap_or_else(|_| std::ffi::CString::new("function or callable table expected").unwrap());
+    s.arg_error(index, &msg);
+}
+
 /// Raise a Lua argument error unless the value is callable.
 ///
 /// # Safety
 /// `l` is live. The caller permits the Lua error to unwind without Rust-owned state.
 #[inline(never)]
 pub(super) unsafe fn check_callable(l: *mut State, index: i32) {
-    // SAFETY: The stack index is interpreted by Lua; temporary metafields are popped on success.
-    unsafe {
-        let callable = if lua::luaL_getmetafield(l, index, c"__call".as_ptr().cast()) != 0 {
-            let is_function = lua::lua_type(l, -1) == FUNCTION;
-            lua::lua_settop(l, -2);
-            is_function
-        } else {
-            lua::lua_type(l, index) == FUNCTION
-        };
-        if callable {
-            return;
-        }
+    // SAFETY: Caller supplies a live Lua state.
+    check_callable_stack(unsafe { LuvStack::from_raw(l) }, index);
+}
 
-        let kind = lua::lua_type(l, index);
-        let name = if lua::luaL_getmetafield(l, index, c"__name".as_ptr().cast()) != 0
-            && lua::lua_type(l, -1) == STRING
-        {
-            lua::lua_tolstring(l, -1, ptr::null_mut())
-        } else if kind == LIGHTUSERDATA {
-            c"light userdata".as_ptr().cast()
-        } else {
-            lua::lua_typename(l, kind)
-        };
-        let message = lua::lua_pushfstring(
-            l,
-            c"function or callable table expected, got %s"
-                .as_ptr()
-                .cast(),
-            name,
-        );
-        lua::luaL_argerror(l, index, message);
-    }
+/// Push the nil, message and named code returned for a synchronous libuv error.
+#[cold]
+#[inline(never)]
+fn error_stack(s: LuvStack, status: i32) -> i32 {
+    constants::push_uv_error(s, status, None)
 }
 
 /// Push the nil, message and named code returned for a synchronous libuv error.
@@ -291,15 +314,18 @@ pub(super) unsafe fn check_callable(l: *mut State, index: i32) {
 #[cold]
 #[inline(never)]
 pub(super) unsafe fn error(l: *mut State, status: i32) -> i32 {
-    let error = UvError(status);
-    let name = error.name_ptr();
-    // SAFETY: libuv provides terminated strings and the caller supplies a live Lua stack.
-    unsafe {
-        lua::lua_pushnil(l);
-        lua::lua_pushfstring(l, c"%s: %s".as_ptr().cast(), name, error.message_ptr());
-        lua::lua_pushstring(l, name);
+    // SAFETY: Caller supplies a live Lua state.
+    error_stack(unsafe { LuvStack::from_raw(l) }, status)
+}
+
+/// Push an integer libuv result or the synchronous error triple.
+#[inline(never)]
+fn result_stack(s: LuvStack, status: i32) -> i32 {
+    if status < 0 {
+        return error_stack(s, status);
     }
-    3
+    s.push_integer(status as isize);
+    1
 }
 
 /// Push an integer libuv result or the synchronous error triple.
@@ -308,14 +334,8 @@ pub(super) unsafe fn error(l: *mut State, status: i32) -> i32 {
 /// `l` is a live Lua state.
 #[inline(never)]
 pub(super) unsafe fn result(l: *mut State, status: i32) -> i32 {
-    // SAFETY: The caller supplies the Lua state; a negative status has the libuv error layout.
-    unsafe {
-        if status < 0 {
-            return error(l, status);
-        }
-        lua::lua_pushinteger(l, status as isize);
-    }
-    1
+    // SAFETY: Caller supplies a live Lua state.
+    result_stack(unsafe { LuvStack::from_raw(l) }, status)
 }
 
 /// Push the error-name-or-nil argument used by callbacks.
@@ -323,13 +343,13 @@ pub(super) unsafe fn result(l: *mut State, status: i32) -> i32 {
 /// # Safety
 /// `l` is a live Lua state.
 pub(super) unsafe fn push_status(l: *mut State, status: i32) {
-    // SAFETY: The caller supplies the Lua state and libuv owns the error name.
-    unsafe {
-        if status < 0 {
-            lua::lua_pushstring(l, UvError(status).name_ptr());
-        } else {
-            lua::lua_pushnil(l);
-        }
+    // SAFETY: The caller supplies a live Lua state.
+    let s = unsafe { LuvStack::from_raw(l) };
+    if status < 0 {
+        let (name, _) = constants::uv_error_name_and_desc(status);
+        s.push_bytes(name);
+    } else {
+        s.push_nil();
     }
 }
 
