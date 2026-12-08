@@ -8,7 +8,7 @@ use crate::{
         expression::evaluator::{parser::encoding, userfunc},
     },
 };
-use core::{ffi::c_void, ptr};
+use core::{ffi::CStr, ptr};
 const INLINE_STACK_CAP: usize = 16;
 
 /// Safe Rust small-buffer object stack for iterative `Value -> Object` conversion.
@@ -85,96 +85,99 @@ pub(crate) struct Context {
     reuse: bool,
 }
 
-fn cbuf(ctx: &Context, p: *const u8, n: usize) -> Object {
-    // SAFETY: Caller supplies a readable `p` of `n` bytes and a valid `ctx.arena` when `!ctx.reuse`.
-    unsafe {
-        Object {
-            kind: 4,
-            data: ApiData {
-                string: if ctx.reuse {
-                    String {
-                        data: if n == 0 {
-                            c"".as_ptr().cast_mut().cast()
-                        } else {
-                            p.cast_mut()
-                        },
-                        size: n,
-                    }
-                } else {
-                    helpers::arena_string(
-                        ctx.arena,
-                        String {
-                            data: p.cast_mut(),
-                            size: n,
-                        },
-                    )
-                },
+fn bytes_to_object(arena: *mut Arena, reuse: bool, p: *const u8, n: usize) -> Object {
+    let string = if reuse {
+        String {
+            data: if n == 0 {
+                c"".as_ptr().cast_mut().cast()
+            } else {
+                p.cast_mut()
             },
+            size: n,
+        }
+    } else {
+        // SAFETY: Caller supplies a readable `p` of `n` bytes (when `n > 0`) and a valid or null `arena`.
+        unsafe {
+            helpers::arena_string(
+                arena,
+                String {
+                    data: p.cast_mut(),
+                    size: n,
+                },
+            )
+        }
+    };
+    Object {
+        kind: 4,
+        data: ApiData { string },
+    }
+}
+fn push_array_item(parent: &mut Object, item: Object, expect_full: bool) {
+    debug_assert_eq!(parent.kind, 5);
+    // SAFETY: `parent` is a `kind == 5` Array whose `items` buffer has `capacity` initialized slots.
+    unsafe {
+        let a = &mut parent.data.array;
+        assert!(!a.items.is_null() && a.size < a.capacity);
+        let slots = core::slice::from_raw_parts_mut(a.items, a.capacity);
+        slots[a.size] = item;
+        a.size += 1;
+        if expect_full {
+            debug_assert_eq!(a.size, a.capacity);
         }
     }
 }
-fn list_between(ctx: &mut Context) {
-    // SAFETY: Top of `ctx.stack` is a `kind == 5` Array whose `items` has `capacity` slots.
-    unsafe {
-        let child = ctx.stack.pop();
-        let parent = ctx.stack.last_mut();
-        debug_assert_eq!(parent.kind, 5);
-        let a = &mut parent.data.array;
-        assert!(a.size < a.capacity);
-        a.items.add(a.size).write(child);
-        a.size += 1;
-    }
+fn list_between(ctx: &mut Context, expect_full: bool) {
+    let child = ctx.stack.pop();
+    push_array_item(ctx.stack.last_mut(), child, expect_full);
 }
 fn after_key(ctx: &mut Context) {
-    // SAFETY: Top of `ctx.stack` is a `kind == 6` Dict whose `items` has `capacity` slots.
+    let key = ctx.stack.pop();
+    let parent = ctx.stack.last_mut();
+    debug_assert_eq!(parent.kind, 6);
+    // SAFETY: `parent` is a `kind == 6` Dict with `capacity` initialized slots, and `key.kind == 4` selects `key.data.string`.
     unsafe {
-        let key = ctx.stack.pop();
-        let parent = ctx.stack.last_mut();
-        debug_assert_eq!(parent.kind, 6);
         let d = &mut parent.data.dict;
-        assert!(d.size < d.capacity);
-        (*d.items.add(d.size)).key = if key.kind == 4 {
+        assert!(!d.items.is_null() && d.size < d.capacity);
+        let slots = core::slice::from_raw_parts_mut(d.items, d.capacity);
+        slots[d.size].key = if key.kind == 4 {
             key.data.string
         } else {
-            helpers::borrowed(c"__INVALID_KEY__".as_ptr().cast())
+            const INVALID_KEY: &CStr = c"__INVALID_KEY__";
+            String {
+                data: INVALID_KEY.as_ptr().cast_mut().cast(),
+                size: INVALID_KEY.count_bytes(),
+            }
         };
     }
 }
-fn dict_between(ctx: &mut Context) {
-    // SAFETY: Top of `ctx.stack` is a `kind == 6` Dict whose `items` has `capacity` slots.
+fn dict_between(ctx: &mut Context, expect_full: bool) {
+    let child = ctx.stack.pop();
+    let parent = ctx.stack.last_mut();
+    debug_assert_eq!(parent.kind, 6);
+    // SAFETY: `parent` is a `kind == 6` Dict whose `items` buffer has `capacity` initialized slots.
     unsafe {
-        let child = ctx.stack.pop();
-        let parent = ctx.stack.last_mut();
-        debug_assert_eq!(parent.kind, 6);
         let d = &mut parent.data.dict;
-        assert!(d.size < d.capacity);
-        (*d.items.add(d.size)).value = child;
+        assert!(!d.items.is_null() && d.size < d.capacity);
+        let slots = core::slice::from_raw_parts_mut(d.items, d.capacity);
+        slots[d.size].value = child;
         d.size += 1;
+        if expect_full {
+            debug_assert_eq!(d.size, d.capacity);
+        }
     }
 }
 // Container control events carry no value payload or ownership callback.
 #[inline]
 pub(crate) fn output_control(ctx: &mut Context, kind: i32) -> bool {
-    // SAFETY: `ctx` is a live `Context` created by `container_to_object`.
-    unsafe {
-        match kind {
-            16 => list_between(ctx),
-            17 => {
-                list_between(ctx);
-                let arr = ctx.stack.last_mut().data.array;
-                debug_assert_eq!(arr.size, arr.capacity);
-            }
-            20 => dict_between(ctx),
-            21 => after_key(ctx),
-            22 => {
-                dict_between(ctx);
-                let dict = ctx.stack.last_mut().data.dict;
-                debug_assert_eq!(dict.size, dict.capacity);
-            }
-            _ => std::process::abort(),
-        }
-        true
+    match kind {
+        16 => list_between(ctx, false),
+        17 => list_between(ctx, true),
+        20 => dict_between(ctx, false),
+        21 => after_key(ctx),
+        22 => dict_between(ctx, true),
+        _ => std::process::abort(),
     }
+    true
 }
 #[inline]
 pub(crate) fn output_numeric(ctx: &mut Context, kind: i32, number: i64) -> bool {
@@ -196,140 +199,118 @@ pub(crate) fn output_numeric(ctx: &mut Context, kind: i32, number: i64) -> bool 
 }
 #[inline]
 pub(crate) fn output_text(ctx: &mut Context, bytes: &[u8]) -> bool {
-    let object = cbuf(ctx, bytes.as_ptr(), bytes.len());
+    let object = bytes_to_object(ctx.arena, ctx.reuse, bytes.as_ptr(), bytes.len());
     ctx.stack.push(object);
     true
 }
 pub(crate) fn output(ctx: &mut Context, event: &encoding::Event) -> bool {
-    // SAFETY: `ctx` is a live `Context` and `event` satisfies the encoder ABI.
-    unsafe {
-        match event.kind {
-            0 => {}
-            1 | 8 | 23 => ctx.stack.push(helpers::nil()),
-            2 => ctx.stack.push(Object {
-                kind: 1,
-                data: ApiData {
-                    boolean: event.number != 0,
-                },
-            }),
-            3 | 4 => ctx.stack.push(Object {
-                kind: 2,
-                data: ApiData {
-                    integer: event.number,
-                },
-            }),
-            5 => ctx.stack.push(Object {
-                kind: 3,
-                data: ApiData {
-                    floating: event.floating,
-                },
-            }),
-            6 | 7 => {
-                let o = cbuf(ctx, event.bytes, event.length);
-                ctx.stack.push(o);
-            }
-            9 => {
-                let blob = event.container.cast::<value::Blob>();
-                let p = if event.length == 0 {
-                    c"".as_ptr().cast()
-                } else {
-                    (*blob).array.data
-                };
-                let o = cbuf(ctx, p, event.length);
-                ctx.stack.push(o);
-            }
-            10 => {
-                let function = if event.bytes.is_null() {
-                    ptr::null_mut()
-                } else {
-                    userfunc::reovim_user_find_func(event.bytes)
-                };
-                if !function.is_null() && (*function).flags & 0x800 != 0 {
-                    ctx.stack.push(Object {
-                        kind: 7,
-                        data: ApiData {
-                            lua_ref: crate::upcalls::reovim_lua_copy_ref((*function).lua_ref),
-                        },
-                    });
-                } else if let Some((engine, id)) = function.as_ref().and_then(|f| f.script_ref()) {
-                    ctx.stack.push(crate::script::api_object::script_ref_object(
-                        engine,
-                        crate::script::copy_ref(engine, id),
-                    ));
-                } else {
-                    ctx.stack.push(helpers::nil());
+    match event.kind {
+        0 => return true,
+        1 | 8 | 23 => ctx.stack.push(helpers::nil()),
+        2..=4 => return output_numeric(ctx, event.kind, event.number),
+        5 => ctx.stack.push(Object {
+            kind: 3,
+            data: ApiData {
+                floating: event.floating,
+            },
+        }),
+        6 | 7 => ctx
+            .stack
+            .push(bytes_to_object(ctx.arena, ctx.reuse, event.bytes, event.length)),
+        14 => ctx.stack.push(Object {
+            kind: 5,
+            data: ApiData {
+                array: helpers::empty_array(),
+            },
+        }),
+        16 | 17 | 20..=22 => return output_control(ctx, event.kind),
+        18 => ctx.stack.push(Object {
+            kind: 6,
+            data: ApiData {
+                dict: helpers::empty_dict(),
+            },
+        }),
+        9 | 10 | 15 | 19 => {
+            // SAFETY: `ctx` is a live `Context` and `event` satisfies the encoder ABI.
+            unsafe {
+                match event.kind {
+                    9 => {
+                        let blob = event.container.cast::<value::Blob>();
+                        let p = if event.length == 0 {
+                            c"".as_ptr().cast()
+                        } else {
+                            (*blob).array.data
+                        };
+                        ctx.stack
+                            .push(bytes_to_object(ctx.arena, ctx.reuse, p, event.length));
+                    }
+                    10 => {
+                        let function = if event.bytes.is_null() {
+                            ptr::null_mut()
+                        } else {
+                            userfunc::reovim_user_find_func(event.bytes)
+                        };
+                        if !function.is_null() && (*function).flags & 0x800 != 0 {
+                            ctx.stack.push(Object {
+                                kind: 7,
+                                data: ApiData {
+                                    lua_ref: crate::upcalls::reovim_lua_copy_ref(
+                                        (*function).lua_ref,
+                                    ),
+                                },
+                            });
+                        } else if let Some((engine, id)) =
+                            function.as_ref().and_then(|f| f.script_ref())
+                        {
+                            ctx.stack.push(crate::script::api_object::script_ref_object(
+                                engine,
+                                crate::script::copy_ref(engine, id),
+                            ));
+                        } else {
+                            ctx.stack.push(helpers::nil());
+                        }
+                    }
+                    15 => {
+                        let array = helpers::arena_array(ctx.arena, event.length);
+                        ctx.stack.push(Object {
+                            kind: 5,
+                            data: ApiData { array },
+                        });
+                    }
+                    19 => {
+                        let dict = helpers::arena_dict(ctx.arena, event.length);
+                        ctx.stack.push(Object {
+                            kind: 6,
+                            data: ApiData { dict },
+                        });
+                    }
+                    _ => unreachable!(),
                 }
             }
-            14 => ctx.stack.push(Object {
-                kind: 5,
-                data: ApiData {
-                    array: helpers::empty_array(),
-                },
-            }),
-            15 => {
-                let array = helpers::arena_array(ctx.arena, event.length);
-                ctx.stack.push(Object {
-                    kind: 5,
-                    data: ApiData { array },
-                });
-            }
-            16 => list_between(ctx),
-            17 => {
-                list_between(ctx);
-                let arr = ctx.stack.last_mut().data.array;
-                debug_assert_eq!(arr.size, arr.capacity);
-            }
-            18 => ctx.stack.push(Object {
-                kind: 6,
-                data: ApiData {
-                    dict: helpers::empty_dict(),
-                },
-            }),
-            19 => {
-                let dict = helpers::arena_dict(ctx.arena, event.length);
-                ctx.stack.push(Object {
-                    kind: 6,
-                    data: ApiData { dict },
-                });
-            }
-            20 => dict_between(ctx),
-            21 => after_key(ctx),
-            22 => {
-                dict_between(ctx);
-                let dict = ctx.stack.last_mut().data.dict;
-                debug_assert_eq!(dict.size, dict.capacity);
-            }
-            _ => std::process::abort(),
         }
-        true
+        _ => std::process::abort(),
     }
+    true
 }
 #[inline]
 fn primitive_object(tv: &Value) -> Option<Object> {
-    // SAFETY: Each `tv.kind` tag guarantees the matching `tv.data` union field is initialized.
-    unsafe {
-        match tv.kind {
-            1 => Some(Object {
-                kind: 2,
-                data: ApiData {
-                    integer: tv.data.number,
-                },
-            }),
-            6 => Some(Object {
-                kind: 3,
-                data: ApiData {
-                    floating: tv.data.float,
-                },
-            }),
-            7 if matches!(tv.data.small, 0 | 1) => Some(Object {
-                kind: 1,
-                data: ApiData {
-                    boolean: tv.data.small != 0,
-                },
-            }),
-            8 if tv.data.small == 0 => Some(helpers::nil()),
-            _ => None,
-        }
+    match tv.scalar_snapshot()? {
+        value::ScalarSnapshot::Number(integer) => Some(Object {
+            kind: 2,
+            data: ApiData { integer },
+        }),
+        value::ScalarSnapshot::Float(floating) => Some(Object {
+            kind: 3,
+            data: ApiData { floating },
+        }),
+        value::ScalarSnapshot::Bool(small) if matches!(small, 0 | 1) => Some(Object {
+            kind: 1,
+            data: ApiData {
+                boolean: small != 0,
+            },
+        }),
+        value::ScalarSnapshot::Special(0) => Some(helpers::nil()),
+        _ => None,
     }
 }
 #[inline]
@@ -340,18 +321,16 @@ fn leaf_object(tv: &Value, arena: *mut Arena, reuse: bool) -> Object {
     if let Some(o) = primitive_object(tv) {
         return o;
     }
-    // SAFETY: `tv` is a string (`kind == 2`) or blob (`kind == 10`) leaf with a valid/null `arena`.
-    unsafe {
-        let (p, n) = if tv.kind == 2 {
+    // SAFETY: `tv` is a string (`kind == 2`) or blob (`kind == 10`) leaf with valid payload pointers.
+    let (p, n) = unsafe {
+        if tv.kind == 2 {
             let p = tv.data.string.cast_const();
-            (
-                p,
-                if p.is_null() {
-                    0
-                } else {
-                    crate::garray::string_len(p)
-                },
-            )
+            let n = if p.is_null() {
+                0
+            } else {
+                crate::garray::string_len(p)
+            };
+            (p, n)
         } else {
             let blob = tv.data.blob;
             if blob.is_null() || (*blob).array.len == 0 {
@@ -359,47 +338,17 @@ fn leaf_object(tv: &Value, arena: *mut Arena, reuse: bool) -> Object {
             } else {
                 ((*blob).array.data.cast_const(), (*blob).array.len as usize)
             }
-        };
-        Object {
-            kind: 4,
-            data: ApiData {
-                string: if reuse {
-                    String {
-                        data: if n == 0 {
-                            c"".as_ptr().cast_mut().cast()
-                        } else {
-                            p.cast_mut()
-                        },
-                        size: n,
-                    }
-                } else {
-                    helpers::arena_string(
-                        arena,
-                        String {
-                            data: p.cast_mut(),
-                            size: n,
-                        },
-                    )
-                },
-            },
         }
-    }
+    };
+    bytes_to_object(arena, reuse, p, n)
 }
 pub(crate) fn output_leaf(ctx: &mut Context, tv: &Value) {
     let o = leaf_object(tv, ctx.arena, ctx.reuse);
     ctx.stack.push(o);
 }
 pub(crate) fn output_list_leaf(ctx: &mut Context, tv: &Value) {
-    // SAFETY: `ctx` is a live `Context` whose stack top is a `kind == 5` Array.
-    unsafe {
-        let o = leaf_object(tv, ctx.arena, ctx.reuse);
-        let parent = ctx.stack.last_mut();
-        debug_assert_eq!(parent.kind, 5);
-        let a = &mut parent.data.array;
-        assert!(a.size < a.capacity);
-        a.items.add(a.size).write(o);
-        a.size += 1;
-    }
+    let o = leaf_object(tv, ctx.arena, ctx.reuse);
+    push_array_item(ctx.stack.last_mut(), o, false);
 }
 pub fn vim_to_object(tv: &mut Value, arena: *mut Arena, reuse: bool) -> Object {
     if direct_leaf(tv) {
@@ -424,32 +373,31 @@ fn container_to_object(tv: &mut Value, arena: *mut Arena, reuse: bool) -> Object
     context.stack.pop()
 }
 pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
-    tv.kind = 0;
-    tv.lock = 0;
+    *tv = Value::unknown();
+    if obj.kind == 0 {
+        *tv = Value::from_scalar(value::ScalarSnapshot::Special(0), 0);
+        return;
+    }
+    if !matches!(
+        obj.kind,
+        1..=10 | crate::script::api_object::SCRIPT_REF
+    ) {
+        return;
+    }
     // SAFETY: `obj.kind` selects the active `obj.data` union field and container allocations run on the main thread.
     unsafe {
         match obj.kind {
-            0 => {
-                tv.kind = 8;
-                tv.data = Payload { small: 0 };
-            }
             1 => {
-                tv.kind = 7;
-                tv.data = Payload {
-                    small: i32::from(obj.data.boolean),
-                };
+                *tv = Value::from_scalar(
+                    value::ScalarSnapshot::Bool(i32::from(obj.data.boolean)),
+                    0,
+                );
             }
             2 | 8..=10 => {
-                tv.kind = 1;
-                tv.data = Payload {
-                    number: obj.data.integer,
-                };
+                *tv = Value::from_scalar(value::ScalarSnapshot::Number(obj.data.integer), 0);
             }
             3 => {
-                tv.kind = 6;
-                tv.data = Payload {
-                    float: obj.data.floating,
-                };
+                *tv = Value::from_scalar(value::ScalarSnapshot::Float(obj.data.floating), 0);
             }
             4 => {
                 let s = obj.data.string;
@@ -464,11 +412,7 @@ pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
                     core::slice::from_raw_parts_mut(a.items, a.size)
                 };
                 for elem in items {
-                    let mut item = Value {
-                        kind: 0,
-                        lock: 0,
-                        data: Payload { number: 0 },
-                    };
+                    let mut item = Value::unknown();
                     object_to_vim(elem, &mut item, take);
                     value::reovim_tv_list_append_owned_tv(list, item);
                 }
@@ -486,10 +430,13 @@ pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
                 };
                 for pair in pairs {
                     let key = pair.key;
-                    let item = value::reovim_tv_dict_item_alloc_len(
-                        key.data,
-                        helpers::bytes(key.data).len(),
-                    );
+                    let key_len = if key.data.is_null() || key.size == 0 {
+                        0
+                    } else {
+                        let key_bytes = core::slice::from_raw_parts(key.data, key.size);
+                        helpers::truncate_at_nul(key_bytes).len()
+                    };
+                    let item = value::reovim_tv_dict_item_alloc_len(key.data, key_len);
                     object_to_vim(&mut pair.value, &mut (*item).value, take);
                     value::reovim_tv_dict_add(dict, item);
                 }
@@ -573,20 +520,23 @@ pub(crate) unsafe fn call_script_ref(
     result: *mut Value,
 ) {
     let call = crate::script::catch_panic(|| {
-        // SAFETY: arguments remain live across the synchronous call.
-        unsafe {
-            if crate::command::ex_cmds_retired::retired_check_secure() {
-                return;
-            }
+        if crate::command::ex_cmds_retired::retired_check_secure() {
+            return;
+        }
+        // SAFETY: `args` holds `count` live initialized `Value`s and `result` is writable for this synchronous call.
+        let (arg_slice, result_slot) = unsafe {
             let arg_slice = if count > 0 && !args.is_null() {
                 core::slice::from_raw_parts_mut(args, count as usize)
             } else {
                 &mut []
             };
-            let args: Vec<_> = arg_slice.iter_mut().map(script_arg).collect();
-            if let Some(value) = crate::script::call_reported(engine, id, &args) {
-                script_result(&value, &mut *result);
-            }
+            (arg_slice, result.as_mut())
+        };
+        let args: Vec<_> = arg_slice.iter_mut().map(script_arg).collect();
+        if let Some(value) = crate::script::call_reported(engine, id, &args)
+            && let Some(slot) = result_slot
+        {
+            script_result(&value, slot);
         }
     });
     if let Err(error) = call {
@@ -687,5 +637,43 @@ mod tests {
         };
         assert!(!direct_leaf(&list_val));
         assert!(primitive_object(&list_val).is_none());
+    }
+
+    #[test]
+    fn primitive_object_rejects_invalid_and_object_to_vim_handles_nil_and_unknown_safely() {
+        let invalid_bool = Value::from_scalar(value::ScalarSnapshot::Bool(2), 0);
+        assert!(primitive_object(&invalid_bool).is_none());
+
+        let non_nil_special = Value::from_scalar(value::ScalarSnapshot::Special(1), 0);
+        assert!(primitive_object(&non_nil_special).is_none());
+
+        let mut nil_obj = helpers::nil();
+        let mut out = Value::unknown();
+        object_to_vim(&mut nil_obj, &mut out, false);
+        assert_eq!(out.scalar_snapshot(), Some(value::ScalarSnapshot::Special(0)));
+
+        let mut unknown_obj = Object {
+            kind: 99,
+            data: ApiData { integer: 0 },
+        };
+        object_to_vim(&mut unknown_obj, &mut out, false);
+        assert_eq!(out.scalar_snapshot(), Some(value::ScalarSnapshot::Unknown));
+    }
+
+    #[test]
+    fn output_numeric_and_bytes_to_object_reuse_build_objects_safely() {
+        let mut ctx = Context {
+            stack: SmallObjectStack::new(),
+            arena: ptr::null_mut(),
+            reuse: true,
+        };
+        assert!(output_numeric(&mut ctx, 2, 1));
+        assert_eq!(ctx.stack.pop().kind, 1);
+        assert!(output_numeric(&mut ctx, 3, -7));
+        assert_eq!(ctx.stack.pop().kind, 2);
+        assert!(output_text(&mut ctx, b"abc"));
+        assert_eq!(ctx.stack.pop().kind, 4);
+        assert!(output_text(&mut ctx, b""));
+        assert_eq!(ctx.stack.pop().kind, 4);
     }
 }
