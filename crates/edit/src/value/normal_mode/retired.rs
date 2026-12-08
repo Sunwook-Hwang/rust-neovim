@@ -187,9 +187,7 @@ pub(super) use crate::cursor::retired::entry_get_cursor_pos_ptr as get_cursor_po
 use crate::cursor::retired::entry_getviscol as getviscol;
 pub(super) use crate::cursor::retired::entry_inc_cursor as inc_cursor;
 pub(super) use crate::cursor::retired::entry_set_leftcol as set_leftcol;
-use crate::cursor::viewport::retired::entry_pagescroll as pagescroll;
 pub(super) use crate::cursor::viewport::retired::entry_scroll_redraw as scroll_redraw;
-use crate::cursor::viewport::retired::entry_update_topline as update_topline;
 use crate::cursor::viewport::retired::entry_validate_virtcol as validate_virtcol;
 pub(super) use crate::fold::retired::entry_deleteFold as deleteFold;
 pub(super) use crate::fold::retired::entry_foldAdjustVisual as foldAdjustVisual;
@@ -293,7 +291,6 @@ pub(super) use crate::value::operators::retired::swapchar;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 use crate::value::textobject_retired::bck_word;
 use crate::value::textobject_retired::end_word;
-use crate::value::textobject_retired::findpar;
 use crate::value::textobject_retired::findsent;
 use crate::value::textobject_retired::fwd_word;
 pub(super) use crate::value::window::retired::do_window;

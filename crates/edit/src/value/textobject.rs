@@ -293,6 +293,7 @@ fn findpar(pincl: &mut bool, dir: i32, mut count: i32, what: i32, both: bool) ->
     }
 }
 export!(reovim_findpar,(pincl:*mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool => findpar(&mut *pincl,dir,count,what,both));
+export!(safe find_paragraph,findpar,(pincl:&mut bool,dir:i32,count:i32,what:i32,both:bool) -> bool);
 
 /// Pure Safe Rust nroff macro matcher for `'sections'` / `'paragraphs'` option pairs.
 /// Each 2-byte pair in `opt` matches the first two bytes of `line`; a space in `opt`

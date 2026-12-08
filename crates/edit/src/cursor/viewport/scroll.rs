@@ -1431,6 +1431,13 @@ fn page(
     }
 }
 scroll!(reovim_pagescroll,(dir:i32,count:i32,half:bool,operator:*mut c_void,command:*mut c_void)->i32,s,{page(dir,count,half,operator.cast::<crate::input::buffer::OperatorArguments>().as_mut(),command.cast::<crate::cursor::mouse::control::Command>().as_mut())});
+/// Safe current-window entry point for page scrolling without raw scratch pointers.
+pub(crate) fn pagescroll_curwin(dir: i32, count: i32, half: bool) -> i32 {
+    let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
+    let mut command = crate::cursor::mouse::control::Command::empty();
+    command.operator = &raw mut operator;
+    page(dir, count, half, Some(&mut operator), Some(&mut command))
+}
 fn cursor_bot(win: WindowRef, min_scroll: i32, set_topbot: bool) {
     let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef`; viewport and buffer state are live.
@@ -1869,6 +1876,10 @@ fn update_top(win: WindowRef) {
     }
 }
 scroll!(reovim_update_topline,(w:*mut c_void)->(),s,{update_top(WindowRef::from_raw_unchecked(w))});
+/// Safe `WindowRef` entry point for updating a window's topline.
+pub(crate) fn update_topline_win(win: WindowRef) {
+    update_top(win);
+}
 pub(super) fn columns_win(win: WindowRef, may_scroll: bool) {
     let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef`; cursor and viewport state are live.

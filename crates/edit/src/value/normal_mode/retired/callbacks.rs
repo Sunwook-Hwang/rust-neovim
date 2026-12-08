@@ -397,15 +397,26 @@ pub static reovim_normal_native_constants: [i64; 28] = [
 pub(super) const E_CMDLINE_WINDOW_ALREADY_OPEN: &[u8] =
     b"E1292: Command-line window is already open\0";
 
+/// `HLF_COUNT` from `highlight_defs.h`.
+const HLF_COUNT: usize = 76;
+
+/// Pure Safe Rust bounds-checked highlight attribute lookup.
+fn lookup_hl_attr(table: &[i32], hlf: i32) -> i32 {
+    usize::try_from(hlf)
+        .ok()
+        .and_then(|idx| table.get(idx).copied())
+        .unwrap_or(0)
+}
+
 // `win_hl_attr()` from highlight.h.
 fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
     let ns = win
         .read(reovim_state::typed_refs::win::NS_HL_ATTR)
         .cast::<i32>();
     let use_ns = !ns.is_null() && read_global::<i32, _>(&globals::ns_hl_fast) < 0;
-    // SAFETY: `ns` (when non-null) and `hl_attr_active` point to valid highlight tables indexed by `hlf`.
-    unsafe {
-        let table = if use_ns {
+    // SAFETY: `ns` (when non-null) and `hl_attr_active` point to `HLF_COUNT`-element `i32` highlight tables.
+    let table = unsafe {
+        let ptr = if use_ns {
             ns.cast_const()
         } else {
             *globals::hl_attr_active
@@ -413,8 +424,12 @@ fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
                 .cast_const()
                 .cast::<*const i32>()
         };
-        *table.add(hlf as usize)
-    }
+        if ptr.is_null() {
+            return 0;
+        }
+        core::slice::from_raw_parts(ptr, HLF_COUNT)
+    };
+    lookup_hl_attr(table, hlf)
 }
 
 fn curwin_ve_flags() -> u32 {
@@ -432,10 +447,7 @@ fn curbuf_is_prompt() -> bool {
 }
 
 fn scroll_pages(dir: i32, count: i32, half: bool) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe {
-        pagescroll(dir, count, half);
-    }
+    let _ = crate::cursor::viewport::scroll::pagescroll_curwin(dir, count, half);
 }
 
 fn redraw_curwin(kind: i32) {
@@ -506,8 +518,7 @@ pub(in crate::value::normal_mode) fn set_mark(c: i32) -> bool {
     setmark(c) != 0
 }
 pub(in crate::value::normal_mode) fn find_par(pincl: &mut bool, dir: i32, count: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; `pincl` is a valid `&mut bool`.
-    unsafe { findpar(pincl, dir, count, 0, false) }
+    crate::value::textobject::find_paragraph(pincl, dir, count, 0, false)
 }
 pub(in crate::value::normal_mode) fn fdo_block_typed() -> bool {
     fdo_has(FDO_FLAG_BLOCK as i32) && key_typed()
@@ -885,8 +896,9 @@ pub(in crate::value::normal_mode) fn visual_start_redraw() {
     redraw_curbuf(UPD_VALID);
 }
 pub(in crate::value::normal_mode) fn topline() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { update_topline(curwin()) }
+    if let Some(win) = crate::value::window::host::curwin_live() {
+        crate::cursor::viewport::scroll::update_topline_win(win.raw());
+    }
 }
 pub(in crate::value::normal_mode) fn end_visual_save() {
     use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
@@ -1044,8 +1056,8 @@ mod callbacks_safe_tests {
     use super::{
         Pos, SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, adjust_langmap_ascii,
         changelist_error_message, compute_vcols_bounds, exit_hint_message, grapheme_cluster_len,
-        langmap_should_adjust, normalize_select_register, option_contains_byte, order_pos_pair,
-        resolve_ve_flags, vim_var_str_args,
+        langmap_should_adjust, lookup_hl_attr, normalize_select_register, option_contains_byte,
+        order_pos_pair, resolve_ve_flags, vim_var_str_args,
     };
 
     #[test]
@@ -1196,5 +1208,12 @@ mod callbacks_safe_tests {
         assert_eq!(resolve_ve_flags(0, 48 | 4), 4);
         assert_eq!(resolve_ve_flags(48 | 8, 4), 8);
         assert_eq!(resolve_ve_flags(16, 8), 0);
+
+        let attrs = [10, 20, 30];
+        assert_eq!(lookup_hl_attr(&attrs, 0), 10);
+        assert_eq!(lookup_hl_attr(&attrs, 2), 30);
+        assert_eq!(lookup_hl_attr(&attrs, -1), 0);
+        assert_eq!(lookup_hl_attr(&attrs, 3), 0);
+        assert_eq!(lookup_hl_attr(&[], 0), 0);
     }
 }
