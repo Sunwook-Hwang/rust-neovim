@@ -1,16 +1,17 @@
 //! Buffer notification membership, argument assembly and callback compaction.
 //! Native buffers/arenas own the POD state; no Rust destructors cross Lua calls.
-use super::memline::reovim_ml_flush_deleted;
-use crate::script::{BufUpdateEvent, NativeEvent, NativeRef, ScriptEngine, native};
+use crate::script::{
+    BufUpdateEvent, NativeEvent, NativeRef, ScriptEngine, api_object::ApiArena, native,
+};
 pub use crate::value::abi_types::UpdateCallbacks as Callbacks;
 use crate::{
-    allocation::{self, Arena},
+    allocation,
     decoration::{ApiArray, ApiData, ApiObject},
     upcalls as executor,
 };
 use core::{ffi::c_void, mem, ptr, slice};
 pub use reovim_base::Vector;
-use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
+use reovim_base::typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf, win};
 
 fn next_vector_capacity(current: usize) -> usize {
     if current == 0 { 8 } else { current << 1 }
@@ -52,35 +53,87 @@ pub(crate) fn textlock() -> *mut i32 {
 }
 
 #[inline(always)]
-fn channels_ptr(b: LiveBuffer<'_>) -> *mut Vector<u64> {
-    b.field_ptr(buf::UPDATE_CHANNELS_SIZE).cast()
+fn is_preview() -> bool {
+    // SAFETY: `cmdpreview` is an initialized main-thread global boolean.
+    unsafe { *preview() }
 }
-#[inline(always)]
-fn callbacks_ptr(b: LiveBuffer<'_>) -> *mut Vector<Callbacks> {
-    b.field_ptr(buf::UPDATE_CALLBACKS_SIZE).cast()
+
+/// Typed descriptor for one of `buf_T`'s inline `Vector<T>` fields.
+#[derive(Clone, Copy)]
+struct VecFields<T> {
+    size: FieldOffset<BufferTag, usize>,
+    capacity: FieldOffset<BufferTag, usize>,
+    items: FieldOffset<BufferTag, *mut c_void>,
+    _marker: core::marker::PhantomData<T>,
 }
-fn push<T: Copy>(v: &mut Vector<T>, value: T) {
-    // SAFETY: `v` is an exclusively borrowed `Vector<T>` on the editor main thread.
-    unsafe {
-        if v.size == v.capacity {
-            v.capacity = next_vector_capacity(v.capacity);
-            v.items = allocation::reovim_xrealloc(v.items.cast(), mem::size_of::<T>() * v.capacity)
-                .cast();
+
+const CHANNELS: VecFields<u64> = VecFields {
+    size: buf::UPDATE_CHANNELS_SIZE,
+    capacity: buf::UPDATE_CHANNELS_CAPACITY,
+    items: buf::UPDATE_CHANNELS_ITEMS,
+    _marker: core::marker::PhantomData,
+};
+
+const CALLBACKS: VecFields<Callbacks> = VecFields {
+    size: buf::UPDATE_CALLBACKS_SIZE,
+    capacity: buf::UPDATE_CALLBACKS_CAPACITY,
+    items: buf::UPDATE_CALLBACKS_ITEMS,
+    _marker: core::marker::PhantomData,
+};
+
+impl<T: Copy> VecFields<T> {
+    #[inline(always)]
+    fn len(self, buf: LiveBuffer<'_>) -> usize {
+        buf.read(self.size)
+    }
+
+    #[inline(always)]
+    fn set_len(self, buf: &mut LiveBufferMut<'_>, len: usize) {
+        buf.write(self.size, len);
+    }
+
+    #[inline(always)]
+    fn slice_mut<'a>(self, buf: &'a mut LiveBufferMut<'_>) -> &'a mut [T] {
+        let size = buf.read(self.size);
+        if size == 0 {
+            return &mut [];
         }
-        v.items.add(v.size).write(value);
-        v.size += 1;
+        let items = buf.read(self.items).cast::<T>();
+        // SAFETY: `buf` is exclusively borrowed and `items` holds `size` initialized `T` elements.
+        unsafe { slice::from_raw_parts_mut(items, size) }
     }
-}
-fn destroy<T>(v: &mut Vector<T>) {
-    // SAFETY: `v` is an exclusively borrowed `Vector<T>` whose heap buffer is freed on the main thread.
-    unsafe {
-        allocation::reovim_xfree(v.items.cast());
+
+    fn push(self, buf: &mut LiveBufferMut<'_>, value: T) {
+        let size = buf.read(self.size);
+        let mut capacity = buf.read(self.capacity);
+        let mut items = buf.read(self.items).cast::<T>();
+        let grew = size == capacity;
+        // SAFETY: `buf` owns its heap allocation on the main thread; reallocates on growth and writes at `size < capacity`.
+        unsafe {
+            if grew {
+                capacity = next_vector_capacity(capacity);
+                items = allocation::reovim_xrealloc(items.cast(), mem::size_of::<T>() * capacity)
+                    .cast();
+            }
+            items.add(size).write(value);
+        }
+        if grew {
+            buf.write(self.items, items.cast());
+            buf.write(self.capacity, capacity);
+        }
+        buf.write(self.size, size + 1);
     }
-    *v = Vector {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    };
+
+    fn destroy(self, buf: &mut LiveBufferMut<'_>) {
+        let items = buf.read(self.items);
+        if !items.is_null() {
+            // SAFETY: `buf` owns the heap buffer in `items`, freed on the main thread.
+            unsafe { allocation::reovim_xfree(items) };
+        }
+        buf.write(self.items, ptr::null_mut());
+        buf.write(self.capacity, 0);
+        buf.write(self.size, 0);
+    }
 }
 fn number(kind: i32, n: i64) -> ApiObject {
     ApiObject {
@@ -185,18 +238,25 @@ fn listener_call(
     }
     detach
 }
-fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: &mut Arena) -> ApiArray {
-    // SAFETY: `b` is a live `buf_T` and `arena` is an exclusively borrowed initialized `Arena`.
-    unsafe {
-        let mut data = ApiArray {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        };
-        if n != 0 {
-            data.capacity = n;
+fn send_rpc_event(channel: u64, name: &core::ffi::CStr, items: &mut [ApiObject]) -> bool {
+    // SAFETY: `name` is a static NUL-terminated C string and `items` outlives the synchronous call.
+    unsafe { rpc_send_event(channel, name.as_ptr().cast(), args(items)) }
+}
+
+fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: &mut ApiArena) -> ApiArray {
+    let mut data = ApiArray {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
+    if n != 0 {
+        data.capacity = n;
+        let arena_ptr = arena.as_mut_ptr();
+        // SAFETY: `b` is a live `buf_T` and `arena_ptr` points to an exclusively borrowed `Arena`.
+        unsafe {
             data.items =
-                allocation::reovim_arena_alloc(arena, n * mem::size_of::<ApiObject>(), true).cast();
+                allocation::reovim_arena_alloc(arena_ptr, n * mem::size_of::<ApiObject>(), true)
+                    .cast();
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_buffer_collect_native(
                 b.as_ptr(),
                 n,
@@ -205,32 +265,25 @@ fn collect(b: LiveBuffer<'_>, n: usize, line: i32, arena: &mut Arena) -> ApiArra
                 true,
                 &mut data,
                 ptr::null_mut(),
-                arena,
+                arena_ptr,
             );
         }
-        data
+    }
+    data
+}
+
+fn free_callback(cb: Callbacks) {
+    for reference in [cb.lines, cb.bytes, cb.tick, cb.reload, cb.detach] {
+        if cb.engine == ScriptEngine::Lua || reference != -2 {
+            crate::script::free_ref(cb.engine, reference);
+        }
     }
 }
-fn free_arena(arena: &mut Arena) {
-    // SAFETY: `arena` was initialized for this update call and owns its allocated blocks.
-    unsafe {
-        let memory = allocation::reovim_arena_finish(arena);
-        allocation::reovim_arena_mem_free(memory);
-    }
-}
+
 /// # Safety
 /// Callback references belong to Native's Lua reference table and are released in original field order.
 pub unsafe extern "C-unwind" fn reovim_update_free_callback(cb: Callbacks) {
-    // SAFETY: `cb` owns live Lua/native callback refs released on the main thread.
-    unsafe {
-        for reference in [cb.lines, cb.bytes, cb.tick, cb.reload, cb.detach] {
-            match cb.engine {
-                ScriptEngine::Lua => executor::reovim_lua_free_ref(reference),
-                engine if reference != -2 => crate::script::free_ref(engine, reference),
-                _ => {}
-            }
-        }
-    }
+    free_callback(cb);
 }
 /// Checks whether `b` has any registered update channels or callbacks in pure Safe Rust.
 #[inline]
@@ -240,83 +293,121 @@ pub fn updates_active_live(b: LiveBuffer<'_>) -> bool {
 /// # Safety
 /// Buffer update vectors are initialized and live.
 pub unsafe extern "C" fn reovim_updates_active(b: *mut c_void) -> bool {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
+    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
     unsafe { LiveBuffer::from_raw(b) }.is_some_and(updates_active_live)
 }
+
+fn send_end_live(buf: LiveBuffer<'_>, channel: u64) {
+    let mut items = [api_handle(buf)];
+    send_rpc_event(channel, c"nvim_buf_detach_event", &mut items);
+}
+
 /// # Safety
 /// Buffer handle and RPC channel are live for synchronous argument consumption.
 pub unsafe extern "C-unwind" fn reovim_update_end(b: *mut c_void, channel: u64) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        let mut items = [api_handle(buf)];
-        rpc_send_event(
-            channel,
-            c"nvim_buf_detach_event".as_ptr().cast(),
-            args(&mut items),
-        );
+    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
+    if let Some(buf) = unsafe { LiveBuffer::from_raw(b) } {
+        send_end_live(buf, channel);
     }
 }
+
+fn unregister_live(buf: &mut LiveBufferMut<'_>, channel: u64) {
+    let size = CHANNELS.len(buf.as_ref());
+    if size == 0 {
+        return;
+    }
+    let found = compact_channel_slice(CHANNELS.slice_mut(buf), channel);
+    if found != 0 {
+        CHANNELS.set_len(buf, size - found);
+        send_end_live(buf.as_ref(), channel);
+        if CHANNELS.len(buf.as_ref()) == 0 {
+            CHANNELS.destroy(buf);
+        }
+    }
+}
+
 /// # Safety
 /// Buffer owns update channels; duplicate matches are all removed before detach notification.
 pub unsafe extern "C-unwind" fn reovim_update_unregister(b: *mut c_void, channel: u64) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` owning its channel vector.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        let v = channels_ptr(buf);
-        let size = (*v).size;
-        if size == 0 {
-            return;
-        }
-        let items = slice::from_raw_parts_mut((*v).items, size);
-        let found = compact_channel_slice(items, channel);
-        if found != 0 {
-            (*v).size -= found;
-            reovim_update_end(b, channel);
-            if found == size {
-                destroy(&mut *v);
-            }
-        }
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` owning its channel vector.
+    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+        unregister_live(&mut buf, channel);
     }
 }
+
+fn free_live(buf: &mut LiveBufferMut<'_>) {
+    CHANNELS.destroy(buf);
+    let mut i = 0;
+    while let Some(cb) = CALLBACKS.slice_mut(buf).get(i).copied() {
+        free_callback(cb);
+        i += 1;
+    }
+    CALLBACKS.destroy(buf);
+}
+
 /// # Safety
 /// Native buffer owns its vectors and Lua refs; vector sizes are reacquired after each reference release.
 pub unsafe extern "C-unwind" fn reovim_update_free(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` being torn down on the main thread.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        destroy(&mut *channels_ptr(buf));
-        let v = callbacks_ptr(buf);
-        let mut i = 0;
-        while i < (*v).size {
-            reovim_update_free_callback(*(*v).items.add(i));
-            i += 1;
-        }
-        destroy(&mut *v);
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` being torn down on the main thread.
+    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+        free_live(&mut buf);
     }
 }
+
+fn single_tick_live(buf: LiveBuffer<'_>, channel: u64) {
+    let mut items = [api_handle(buf), api_tick(buf)];
+    send_rpc_event(channel, c"nvim_buf_changedtick_event", &mut items);
+}
+
 /// # Safety
 /// RPC event arguments are consumed before returning; no dead-channel compaction occurs in this event.
 pub unsafe extern "C-unwind" fn reovim_update_single_tick(b: *mut c_void, channel: u64) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        let mut items = [api_handle(buf), api_tick(buf)];
-        rpc_send_event(
-            channel,
-            c"nvim_buf_changedtick_event".as_ptr().cast(),
-            args(&mut items),
-        );
+    // SAFETY: Caller guarantees `b` is null or a live `buf_T`.
+    if let Some(buf) = unsafe { LiveBuffer::from_raw(b) } {
+        single_tick_live(buf, channel);
     }
 }
+
+fn register_live(buf: &mut LiveBufferMut<'_>, channel: u64, cb: Callbacks, send: bool) -> bool {
+    if !buf.as_ref().is_loaded() {
+        return false;
+    }
+    if channel == (1u64 << 63) + 1 {
+        CALLBACKS.push(buf, cb);
+        if cb.utf_sizes {
+            buf.write(buf::UPDATE_NEED_CODEPOINTS, true);
+        }
+        return true;
+    }
+    if CHANNELS.slice_mut(buf).contains(&channel) {
+        return true;
+    }
+    CHANNELS.push(buf, channel);
+    if send {
+        let mut arena = ApiArena::new();
+        let n = buf.as_ref().line_count() as usize;
+        let data = collect(buf.as_ref(), n, 1, &mut arena);
+        let mut items = [
+            api_handle(buf.as_ref()),
+            api_tick(buf.as_ref()),
+            number(2, 0),
+            number(2, -1),
+            ApiObject {
+                kind: 5,
+                data: ApiData { array: data },
+            },
+            ApiObject {
+                kind: 1,
+                data: ApiData { boolean: false },
+            },
+        ];
+        send_rpc_event(channel, c"nvim_buf_lines_event", &mut items);
+    } else {
+        single_tick_live(buf.as_ref(), channel);
+    }
+    true
+}
+
 /// # Safety
 /// Live loaded buffer owns callback/channel membership; event callbacks obey Native buffer lifetime contracts.
 pub unsafe extern "C-unwind" fn reovim_update_register(
@@ -325,201 +416,221 @@ pub unsafe extern "C-unwind" fn reovim_update_register(
     cb: Callbacks,
     send: bool,
 ) -> bool {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` on the main thread.
-    unsafe {
-        let Some(mut buf) = LiveBufferMut::from_raw(b) else {
-            return false;
-        };
-        if !buf.as_ref().is_loaded() {
-            return false;
-        }
-        if channel == (1u64 << 63) + 1 {
-            push(&mut *callbacks_ptr(buf.as_ref()), cb);
-            if cb.utf_sizes {
-                buf.write(buf::UPDATE_NEED_CODEPOINTS, true);
-            }
-            return true;
-        }
-        let v = channels_ptr(buf.as_ref());
-        let size = (*v).size;
-        if size > 0 && slice::from_raw_parts((*v).items, size).contains(&channel) {
-            return true;
-        }
-        push(&mut *v, channel);
-        if send {
-            let mut items = [
-                api_handle(buf.as_ref()),
-                api_tick(buf.as_ref()),
-                number(2, 0),
-                number(2, -1),
-                nil(),
-                ApiObject {
-                    kind: 1,
-                    data: ApiData { boolean: false },
-                },
-            ];
-            let n = buf.as_ref().line_count() as usize;
-            let mut arena = Arena {
-                block: ptr::null_mut(),
-                position: 0,
-                size: 0,
-            };
-            let data = collect(buf.as_ref(), n, 1, &mut arena);
-            items[4] = ApiObject {
-                kind: 5,
-                data: ApiData { array: data },
-            };
-            rpc_send_event(
-                channel,
-                c"nvim_buf_lines_event".as_ptr().cast(),
-                args(&mut items),
-            );
-            free_arena(&mut arena);
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` on the main thread.
+    unsafe { LiveBufferMut::from_raw(b) }
+        .is_some_and(|mut buf| register_live(&mut buf, channel, cb, send))
+}
+
+fn unload_live(buf: &mut LiveBufferMut<'_>, reload: bool) {
+    let mut ch_idx = 0;
+    while let Some(channel) = CHANNELS.slice_mut(buf).get(ch_idx).copied() {
+        send_end_live(buf.as_ref(), channel);
+        ch_idx += 1;
+    }
+    if ch_idx != 0 {
+        CHANNELS.destroy(buf);
+    }
+    let mut j = 0;
+    let mut i = 0;
+    while let Some(cb) = CALLBACKS.slice_mut(buf).get(i).copied() {
+        let (keep, reference) = if reload && cb.reload != -2 {
+            (true, cb.reload)
         } else {
-            reovim_update_single_tick(b, channel);
+            (false, cb.detach)
+        };
+        if reference != -2 {
+            let mut items = [api_handle(buf.as_ref())];
+            let buf_handle = buf.as_ref().number();
+            // Upstream ignores the result of on_reload/on_detach.
+            listener_call(
+                &cb,
+                reference,
+                if keep { c"reload" } else { c"detach" },
+                args(&mut items),
+                0,
+                || {
+                    if keep {
+                        BufUpdateEvent::Reload { buf: buf_handle }
+                    } else {
+                        BufUpdateEvent::Detach { buf: buf_handle }
+                    }
+                },
+            );
         }
-        true
+        if keep {
+            let slice = CALLBACKS.slice_mut(buf);
+            if i != j {
+                slice[j] = slice[i];
+            }
+            j += 1;
+        } else {
+            free_callback(cb);
+        }
+        i += 1;
+    }
+    CALLBACKS.set_len(buf, j);
+    if j == 0 {
+        CALLBACKS.destroy(buf);
     }
 }
+
 /// # Safety
 /// Buffer survives unload callbacks; compacted items are reloaded after Lua, preserving Native reload selection.
 pub unsafe extern "C-unwind" fn reovim_update_unload(b: *mut c_void, reload: bool) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` surviving unload callbacks.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        let v = channels_ptr(buf);
-        let size = (*v).size;
-        if size != 0 {
-            for i in 0..size {
-                reovim_update_end(b, *(*v).items.add(i));
-            }
-            destroy(&mut *v);
-        }
-        let v = callbacks_ptr(buf);
-        let mut j = 0;
-        let mut i = 0;
-        while i < (*v).size {
-            let cb = *(*v).items.add(i);
-            let mut reference = -2;
-            let mut keep = false;
-            if reload && cb.reload != -2 {
-                keep = true;
-                reference = cb.reload;
-            } else if cb.detach != -2 {
-                reference = cb.detach;
-            }
-            if reference != -2 {
-                let mut items = [api_handle(buf)];
-                let buf_handle = buf.number();
-                // Upstream ignores the result of on_reload/on_detach.
-                listener_call(
-                    &cb,
-                    reference,
-                    if keep { c"reload" } else { c"detach" },
-                    args(&mut items),
-                    0,
-                    || {
-                        if keep {
-                            BufUpdateEvent::Reload { buf: buf_handle }
-                        } else {
-                            BufUpdateEvent::Detach { buf: buf_handle }
-                        }
-                    },
-                );
-            }
-            if keep {
-                *(*v).items.add(j) = *(*v).items.add(i);
-                j += 1;
-            } else {
-                reovim_update_free_callback(cb);
-            }
-            i += 1;
-        }
-        (*v).size = j;
-        if j == 0 {
-            destroy(&mut *v);
-        }
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` surviving unload callbacks.
+    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+        unload_live(&mut buf, reload);
     }
 }
+
 // Const modes specialize payload assembly while sharing the reentrant compaction contract.
-fn notify<const MODE: u8>(b: LiveBuffer<'_>, values: &[i64], send_tick: bool) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T` surviving Lua/native callbacks.
-    unsafe {
-        let v = callbacks_ptr(b);
-        let mut j = 0;
-        let mut i = 0;
-        while i < (*v).size {
-            let cb = *(*v).items.add(i);
-            let reference = match MODE {
-                0 => cb.lines,
-                1 => cb.bytes,
-                _ => cb.tick,
+fn notify<const MODE: u8>(buf: &mut LiveBufferMut<'_>, values: &[i64], send_tick: bool) {
+    let mut j = 0;
+    let mut i = 0;
+    while let Some(cb) = CALLBACKS.slice_mut(buf).get(i).copied() {
+        let reference = match MODE {
+            0 => cb.lines,
+            1 => cb.bytes,
+            _ => cb.tick,
+        };
+        let mut keep = true;
+        if should_fire_callback(MODE, reference, cb.preview, is_preview()) {
+            let mut items = [nil(); 11];
+            items[0] = api_handle(buf.as_ref());
+            items[1] = if MODE == 0 && !send_tick {
+                nil()
+            } else {
+                api_tick(buf.as_ref())
             };
-            let mut keep = true;
-            if should_fire_callback(MODE, reference, cb.preview, *preview()) {
-                let mut items = [nil(); 11];
-                items[0] = api_handle(b);
-                items[1] = if MODE == 0 && !send_tick {
-                    nil()
-                } else {
-                    api_tick(b)
-                };
-                let size = if MODE == 0 {
-                    for k in 0..4 {
-                        items[k + 2] = number(2, values[k]);
-                    }
-                    if cb.utf_sizes {
-                        items[6] = number(2, values[4]);
-                        items[7] = number(2, values[5]);
-                        8
-                    } else {
-                        6
-                    }
-                } else if MODE == 1 {
-                    for k in 0..9 {
-                        items[k + 2] = number(2, values[k]);
-                    }
-                    11
-                } else {
-                    2
-                };
-                let mut array = args(&mut items);
-                array.size = size;
-                array.capacity = if MODE == 0 { 8 } else { size };
-                let buf = b.number();
-                let tick_value = b.changedtick();
-                let event =
-                    || build_notify_event::<MODE>(buf, tick_value, values, send_tick, cb.utf_sizes);
-                let detach = listener_call(
-                    &cb,
-                    reference,
-                    match MODE {
-                        0 => c"lines",
-                        1 => c"bytes",
-                        _ => c"changedtick",
-                    },
-                    array,
-                    1,
-                    event,
-                );
-                if detach {
-                    reovim_update_free_callback(cb);
-                    keep = false;
+            let size = if MODE == 0 {
+                for k in 0..4 {
+                    items[k + 2] = number(2, values[k]);
                 }
-            }
-            if keep {
-                if i != j {
-                    *(*v).items.add(j) = *(*v).items.add(i);
+                if cb.utf_sizes {
+                    items[6] = number(2, values[4]);
+                    items[7] = number(2, values[5]);
+                    8
+                } else {
+                    6
                 }
-                j += 1;
+            } else if MODE == 1 {
+                for k in 0..9 {
+                    items[k + 2] = number(2, values[k]);
+                }
+                11
+            } else {
+                2
+            };
+            let mut array = args(&mut items);
+            array.size = size;
+            array.capacity = if MODE == 0 { 8 } else { size };
+            let buf_handle = buf.as_ref().number();
+            let tick_value = buf.as_ref().changedtick();
+            let event = || {
+                build_notify_event::<MODE>(buf_handle, tick_value, values, send_tick, cb.utf_sizes)
+            };
+            let detach = listener_call(
+                &cb,
+                reference,
+                match MODE {
+                    0 => c"lines",
+                    1 => c"bytes",
+                    _ => c"changedtick",
+                },
+                array,
+                1,
+                event,
+            );
+            if detach {
+                free_callback(cb);
+                keep = false;
             }
-            i += 1;
         }
-        (*v).size = j;
+        if keep {
+            if i != j {
+                let slice = CALLBACKS.slice_mut(buf);
+                slice[j] = slice[i];
+            }
+            j += 1;
+        }
+        i += 1;
     }
+    CALLBACKS.set_len(buf, j);
 }
+
+fn flush_deleted(buf: &mut LiveBufferMut<'_>) -> (usize, usize, usize) {
+    let bytes = buf.read(buf::DELETED_BYTES);
+    let points = buf.read(buf::DELETED_CODEPOINTS);
+    let units = buf.read(buf::DELETED_CODEUNITS);
+    buf.write(buf::DELETED_BYTES, 0);
+    buf.write(buf::DELETED_CODEPOINTS, 0);
+    buf.write(buf::DELETED_CODEUNITS, 0);
+    (bytes, points, units)
+}
+
+fn changes_live(buf: &mut LiveBufferMut<'_>, line: i32, added: i64, removed: i64) {
+    let (bytes, points, units) = flush_deleted(buf);
+    if !buf.as_ref().updates_active() {
+        return;
+    }
+    let is_curbuf =
+        crate::value::window::host::curbuf_live().is_some_and(|cur| cur.as_ptr() == buf.as_ptr());
+    let send_tick = !(is_preview() && is_curbuf);
+    let mut bad = 0u64;
+    let mut arena = ApiArena::new();
+    let data = if added > 0 && CHANNELS.len(buf.as_ref()) != 0 {
+        collect(buf.as_ref(), added as usize, line, &mut arena)
+    } else {
+        ApiArray {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        }
+    };
+    let mut i = 0;
+    while let Some(channel) = CHANNELS.slice_mut(buf).get(i).copied() {
+        let mut items = [
+            api_handle(buf.as_ref()),
+            if send_tick {
+                api_tick(buf.as_ref())
+            } else {
+                nil()
+            },
+            number(2, i64::from(line - 1)),
+            number(2, i64::from(line - 1) + removed),
+            ApiObject {
+                kind: 5,
+                data: ApiData { array: data },
+            },
+            ApiObject {
+                kind: 1,
+                data: ApiData { boolean: false },
+            },
+        ];
+        if !send_rpc_event(channel, c"nvim_buf_lines_event", &mut items) {
+            bad = channel;
+        }
+        i += 1;
+    }
+    if bad != 0 {
+        dead_channel(bad);
+        unregister_live(buf, bad);
+    }
+    drop(arena);
+    notify::<0>(
+        buf,
+        &[
+            i64::from(line - 1),
+            i64::from(line - 1) + removed,
+            i64::from(line - 1) + added,
+            bytes as i64,
+            points as i64,
+            units as i64,
+        ],
+        send_tick,
+    );
+}
+
 /// # Safety
 /// Buffer update/deletion counters and channel/arena lifetimes obey Native's ordered event contract.
 pub unsafe extern "C-unwind" fn reovim_update_changes(
@@ -528,77 +639,9 @@ pub unsafe extern "C-unwind" fn reovim_update_changes(
     added: i64,
     removed: i64,
 ) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` on the main thread.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        let mut points = 0usize;
-        let mut units = 0usize;
-        let bytes = reovim_ml_flush_deleted(b, &mut points, &mut units);
-        if !buf.updates_active() {
-            return;
-        }
-        let send_tick = !(*preview() && b == *super::memline::current());
-        let mut bad = 0u64;
-        let mut arena = Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        };
-        let data = if added > 0 && buf.read(buf::UPDATE_CHANNELS_SIZE) != 0 {
-            collect(buf, added as usize, line, &mut arena)
-        } else {
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            }
-        };
-        let v = channels_ptr(buf);
-        let mut i = 0;
-        while i < (*v).size {
-            let channel = *(*v).items.add(i);
-            let mut items = [
-                api_handle(buf),
-                if send_tick { api_tick(buf) } else { nil() },
-                number(2, i64::from(line - 1)),
-                number(2, i64::from(line - 1) + removed),
-                ApiObject {
-                    kind: 5,
-                    data: ApiData { array: data },
-                },
-                ApiObject {
-                    kind: 1,
-                    data: ApiData { boolean: false },
-                },
-            ];
-            if !rpc_send_event(
-                channel,
-                c"nvim_buf_lines_event".as_ptr().cast(),
-                args(&mut items),
-            ) {
-                bad = channel;
-            }
-            i += 1;
-        }
-        if bad != 0 {
-            dead_channel(bad);
-            reovim_update_unregister(b, bad);
-        }
-        free_arena(&mut arena);
-        notify::<0>(
-            buf,
-            &[
-                i64::from(line - 1),
-                i64::from(line - 1) + removed,
-                i64::from(line - 1) + added,
-                bytes as i64,
-                points as i64,
-                units as i64,
-            ],
-            send_tick,
-        );
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` on the main thread.
+    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+        changes_live(&mut buf, line, added, removed);
     }
 }
 /// Counts splices announced to on_bytes callbacks. Those callbacks see the new text before
@@ -618,18 +661,18 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
     new_col: i32,
     new_byte: isize,
 ) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T` surviving callbacks.
-    let Some(buf) = (unsafe { LiveBuffer::from_raw(b) }) else {
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T` surviving callbacks.
+    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
         return;
     };
     // Empty splices do not inspect callbacks or channel state.
-    if (old_byte == 0 && new_byte == 0) || !buf.updates_active() {
+    if (old_byte == 0 && new_byte == 0) || !buf.as_ref().updates_active() {
         return;
     }
     SPLICE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let t0 = crate::key_trace::enter_stage();
     notify::<1>(
-        buf,
+        &mut buf,
         &[
             i64::from(row),
             i64::from(col),
@@ -645,28 +688,29 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
     );
     crate::key_trace::record_on_bytes(t0);
 }
+
+fn tick_live(buf: &mut LiveBufferMut<'_>) {
+    let mut i = 0;
+    while let Some(channel) = CHANNELS.slice_mut(buf).get(i).copied() {
+        single_tick_live(buf.as_ref(), channel);
+        i += 1;
+    }
+    notify::<2>(buf, &[], true);
+}
+
 /// # Safety
 /// Callback/channel vectors and changedtick remain live through each event; sizes are reloaded after calls.
 pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return;
-        };
-        let v = channels_ptr(buf);
-        let mut i = 0;
-        while i < (*v).size {
-            reovim_update_single_tick(b, *(*v).items.add(i));
-            i += 1;
-        }
-        notify::<2>(buf, &[], true);
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T`.
+    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+        tick_live(&mut buf);
     }
 }
 
 use crate::event::rpc_channel::retired::rpc_send_event;
 fn dead_channel(channel: u64) {
-    // SAFETY: Logs static function name and formatted channel ID via main-thread logger.
     // ELOG(...) of the retired reovim_update_dead_channel (LOGLVL_ERR == 4).
+    // SAFETY: Logs static function name and formatted channel ID via main-thread logger.
     unsafe {
         crate::logging::log_fmt(
             4,
@@ -689,7 +733,7 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
     };
     // SAFETY: the lookup returns a live buffer or null with `e` set; registration only
     // stores `cb` in that buffer's callback vector.
-    unsafe {
+    let live = unsafe {
         let b = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_find_buffer_by_handle(
             buf,
             (&raw mut e).cast(),
@@ -697,12 +741,14 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
         if e.kind != -1 {
             crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error((&raw mut e).cast());
         }
-        let attached = !b.is_null() && reovim_update_register(b, (1u64 << 63) + 1, cb, false);
-        if !attached {
-            reovim_update_free_callback(cb);
-        }
-        attached
+        LiveBufferMut::from_raw(b)
+    };
+    let attached =
+        live.is_some_and(|mut live| register_live(&mut live, (1u64 << 63) + 1, cb, false));
+    if !attached {
+        free_callback(cb);
     }
+    attached
 }
 
 pub use reovim_update_end as buf_updates_send_end;
@@ -725,8 +771,10 @@ pub unsafe extern "C-unwind" fn buf_updates_send_changes(
     removed: i64,
 ) {
     let t0 = crate::key_trace::enter_stage();
-    // SAFETY: Caller guarantees `b` is a live `buf_T`.
-    unsafe { reovim_update_changes(b, line, added, removed) };
+    // SAFETY: Caller guarantees `b` is null or a live writable `buf_T`.
+    if let Some(mut buf) = unsafe { LiveBufferMut::from_raw(b) } {
+        changes_live(&mut buf, line, added, removed);
+    }
     crate::key_trace::record_on_bytes(t0);
 }
 

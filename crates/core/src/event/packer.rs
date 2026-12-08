@@ -17,6 +17,23 @@ pub struct Buffer {
     pub flush: unsafe extern "C" fn(*mut Buffer),
 }
 
+impl Buffer {
+    #[inline]
+    fn len(&self) -> usize {
+        self.cursor.addr().saturating_sub(self.start.addr())
+    }
+
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.end.addr().saturating_sub(self.start.addr())
+    }
+
+    #[inline]
+    fn room(&self) -> usize {
+        self.end.addr().saturating_sub(self.cursor.addr())
+    }
+}
+
 pub type Host = u8;
 
 /// Encodes a 32-bit unsigned integer into `buf`, returning bytes written (`1..=5`).
@@ -231,8 +248,7 @@ impl<'a> PackWriter<'a> {
 
     #[inline]
     fn room(&self) -> usize {
-        // SAFETY: `PackWriter` invariant guarantees `cursor <= end` within the same allocation.
-        unsafe { self.buf.end.offset_from(self.buf.cursor) as usize }
+        self.buf.room()
     }
 
     #[inline]
@@ -368,7 +384,7 @@ enum ObjectViewMut<'a> {
 
 #[inline]
 fn view_object(value: &Object) -> ObjectView<'_> {
-    // SAFETY: `value.kind` identifies the active union arm of `value.data`.
+    // SAFETY: `value.kind` identifies the active union arm of `value.data`, and array/dict pointers are valid for `size` elements.
     unsafe {
         match value.kind {
             0 => ObjectView::Nil,
@@ -405,7 +421,7 @@ fn view_object(value: &Object) -> ObjectView<'_> {
 
 #[inline]
 fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
-    // SAFETY: `value.kind` identifies the active union arm of `value.data`.
+    // SAFETY: `value.kind` identifies the active union arm of `value.data`, and array/dict pointers are valid for `size` elements.
     unsafe {
         match value.kind {
             0 => ObjectViewMut::Nil,
@@ -478,14 +494,13 @@ pub unsafe extern "C" fn reovim_rpc_mpack_integer(out: *mut *mut u8, value: i64)
 /// # Safety
 /// `data[..len]` is readable and `buffer` is a live `Buffer`.
 pub unsafe extern "C" fn reovim_rpc_mpack_raw(data: *const u8, len: usize, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `data[..len]` is readable and `buffer` is valid with `cursor <= end`.
     let slice = if len == 0 {
         &[]
     } else {
         // SAFETY: Caller guarantees `data` is valid for `len` bytes for this FFI call.
         unsafe { core::slice::from_raw_parts(data, len) }
     };
-    // SAFETY: Caller guarantees `buffer` points to a valid mutable `PackerBuffer`.
+    // SAFETY: Caller guarantees `buffer` points to a valid mutable `Buffer` with `cursor <= end`.
     let mut writer = unsafe { PackWriter::new(&mut *buffer) };
     writer.write_raw(slice);
 }
@@ -904,14 +919,13 @@ fn pack_object_array(items: &mut [Object], writer: &mut PackWriter<'_>) {
 /// # Safety
 /// `value` holds valid `Object`s and `buffer` is a live `Buffer` with header room.
 pub unsafe extern "C" fn reovim_rpc_mpack_object_array(value: Array, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `value.items[..value.size]` and `buffer` are valid.
     let items = if value.size == 0 {
         &mut []
     } else {
         // SAFETY: Caller guarantees `value.items` is valid for `value.size` mutable `Object`s.
         unsafe { core::slice::from_raw_parts_mut(value.items, value.size) }
     };
-    // SAFETY: Caller guarantees `buffer` points to a valid mutable `PackerBuffer`.
+    // SAFETY: Caller guarantees `buffer` points to a valid mutable `Buffer` with header room.
     let mut writer = unsafe { PackWriter::new(&mut *buffer) };
     pack_object_array(items, &mut writer);
 }
@@ -936,8 +950,8 @@ pub unsafe extern "C" fn reovim_rpc_packer_string_buffer() -> Buffer {
 unsafe extern "C" fn flush(buffer: *mut Buffer) {
     // SAFETY: Installed only by `reovim_rpc_packer_string_buffer` on an `xmalloc`-owned `Buffer`.
     unsafe {
-        let capacity = (*buffer).end.offset_from((*buffer).start) as usize;
-        let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
+        let capacity = (*buffer).capacity();
+        let len = (*buffer).len();
         let start = reovim_xrealloc((*buffer).start.cast(), capacity * 2).cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
@@ -955,8 +969,8 @@ pub unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
         if !ptr::fn_addr_eq((*buffer).flush, flush as unsafe extern "C" fn(*mut Buffer)) {
             return false;
         }
-        let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
-        let capacity = (*buffer).end.offset_from((*buffer).start) as usize;
+        let len = (*buffer).len();
+        let capacity = (*buffer).capacity();
         let new_capacity = next_doubled_capacity(capacity, len + length + 18);
         let start = reovim_xrealloc((*buffer).start.cast(), new_capacity).cast::<u8>();
         (*buffer).start = start;
@@ -973,7 +987,7 @@ pub unsafe extern "C" fn reovim_rpc_packer_take_string(buffer: *mut Buffer) -> S
     unsafe {
         String {
             data: (*buffer).start,
-            size: (*buffer).cursor.offset_from((*buffer).start) as usize,
+            size: (*buffer).len(),
         }
     }
 }
