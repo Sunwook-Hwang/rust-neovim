@@ -1,8 +1,7 @@
 //! Path byte operations. ASCII separators cannot occur inside a Neovim cluster.
 pub mod directory;
 
-use crate::grapheme::{Break, decoded_cluster};
-use crate::render::decode_bounded;
+use crate::grapheme::{Break, cluster_len_slice};
 use crate::text::length;
 use std::ptr;
 pub type Alpha = unsafe extern "C" fn(i32) -> i32;
@@ -48,9 +47,19 @@ pub fn past_head_offset(bytes: &[u8], flags: u32, mut is_alpha: impl FnMut(u8) -
 }
 
 #[inline]
-pub fn tail_bytes(bytes: &[u8], flags: u32, is_alpha: impl FnMut(u8) -> bool) -> &[u8] {
+pub fn past_head_bytes(bytes: &[u8], flags: u32, is_alpha: impl FnMut(u8) -> bool) -> &[u8] {
+    &bytes[past_head_offset(bytes, flags, is_alpha)..]
+}
+
+#[inline]
+pub fn tail_start_offset(bytes: &[u8], flags: u32, is_alpha: impl FnMut(u8) -> bool) -> usize {
     let head_end = past_head_offset(bytes, flags, is_alpha);
-    &bytes[tail_offset(bytes, head_end, flags)..]
+    tail_offset(bytes, head_end, flags)
+}
+
+#[inline]
+pub fn tail_bytes(bytes: &[u8], flags: u32, is_alpha: impl FnMut(u8) -> bool) -> &[u8] {
+    &bytes[tail_start_offset(bytes, flags, is_alpha)..]
 }
 
 #[inline]
@@ -89,6 +98,31 @@ fn invocation_tail_bounds(
 }
 
 #[inline]
+pub fn invocation_tail_range(
+    bytes: &[u8],
+    flags: u32,
+    is_alpha: impl FnMut(u8) -> bool,
+    arabic: bool,
+    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+) -> core::ops::Range<usize> {
+    let (last, tail_len) = invocation_tail_bounds(bytes, flags, is_alpha, |idx| {
+        cluster_len_slice::<false>(&bytes[idx..], arabic, &mut breaks)
+    });
+    last..last + tail_len
+}
+
+#[inline]
+pub fn invocation_tail_bytes(
+    bytes: &[u8],
+    flags: u32,
+    is_alpha: impl FnMut(u8) -> bool,
+    arabic: bool,
+    breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+) -> &[u8] {
+    &bytes[invocation_tail_range(bytes, flags, is_alpha, arabic, breaks)]
+}
+
+#[inline]
 pub fn is_absolute_bytes(bytes: &[u8], flags: u32) -> bool {
     if flags & WINDOWS != 0 {
         let Some(&b0) = bytes.first() else {
@@ -110,10 +144,26 @@ pub fn is_abs_name_bytes(bytes: &[u8], flags: u32) -> bool {
 }
 
 #[inline]
-pub(crate) fn ends_with_separator(prefix: &[u8], flags: u32) -> bool {
+pub fn ends_with_separator(prefix: &[u8], flags: u32) -> bool {
     prefix
         .last()
-        .is_some_and(|&b| separator(i32::from(b as std::ffi::c_char), flags, false))
+        .is_some_and(|&b| separator(i32::from(b), flags, false))
+}
+
+#[inline]
+pub fn shorten_dir_bytes(
+    bytes: &mut [u8],
+    trim: i32,
+    flags: u32,
+    is_alpha: impl FnMut(u8) -> bool,
+    arabic: bool,
+    mut breaks: impl FnMut(i32, i32, &mut i32) -> bool,
+) -> usize {
+    let head_end = past_head_offset(bytes, flags, is_alpha);
+    let last = tail_offset(bytes, head_end, flags);
+    shorten_dir_in_place(bytes, last, trim, flags, |rest| {
+        cluster_len_slice::<false>(rest, arabic, &mut breaks)
+    })
 }
 
 #[inline]
@@ -129,7 +179,7 @@ fn shorten_dir_in_place(
     let mut skip = false;
     let mut kept = 0i32;
     while src < last {
-        if separator(i32::from(bytes[src] as std::ffi::c_char), flags, false) {
+        if separator(i32::from(bytes[src]), flags, false) {
             bytes[dst] = bytes[src];
             dst += 1;
             skip = false;
@@ -171,11 +221,11 @@ pub fn shorten_offset(
     if n == reovim_path_head_length(flags) as usize && has_head(dir, flags, is_alpha) {
         return Some(n);
     }
-    if n >= full.len() || !separator(i32::from(full[n] as std::ffi::c_char), flags, false) {
+    if n >= full.len() || !separator(i32::from(full[n]), flags, false) {
         return None;
     }
     let mut idx = n + 1;
-    while idx < full.len() && separator(i32::from(full[idx] as std::ffi::c_char), flags, true) {
+    while idx < full.len() && separator(i32::from(full[idx]), flags, true) {
         idx += 1;
     }
     Some(idx)
@@ -316,7 +366,10 @@ pub fn append_bytes(
     if extra.is_empty() || extra == b"." {
         return 1;
     }
-    if used > 0 && !separator(i32::from(buf[used - 1] as std::ffi::c_char), flags, true) {
+    if used > buf.len() {
+        return 0;
+    }
+    if used > 0 && !separator(i32::from(buf[used - 1]), flags, true) {
         if used + pathsep.len() + 1 > buf.len() {
             return 0;
         }
@@ -340,20 +393,16 @@ pub unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
     // SAFETY: `p` is non-null and NUL-terminated; `alpha` obeys the host predicate contract.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let head_end = past_head_offset(bytes, flags, |b| alpha(i32::from(b)) != 0);
-        p.add(tail_offset(bytes, head_end, flags))
+        p.add(tail_start_offset(bytes, flags, |b| alpha(i32::from(b)) != 0))
     }
 }
 /// # Safety
 /// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
 pub unsafe fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
-    // SAFETY: the second byte is read only after a non-NUL alphabetic first byte.
+    // SAFETY: `p` is NUL-terminated; `alpha` obeys the host predicate contract.
     unsafe {
-        if flags & WINDOWS != 0 {
-            alpha(i32::from(*p)) != 0 && *p.add(1) == b':'
-        } else {
-            separator(i32::from(*p), flags, false)
-        }
+        let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+        has_head(bytes, flags, |b| alpha(i32::from(b)) != 0)
     }
 }
 /// # Safety
@@ -423,28 +472,20 @@ pub unsafe fn reovim_path_invocation(
     breaks: Break,
     arabic: bool,
 ) -> *const u8 {
-    // SAFETY: `p` is NUL-terminated; `len` is null or writable; `decoded_cluster` runs on in-bounds suffix.
+    // SAFETY: `p` is NUL-terminated; `len` is null or writable; `alpha` and `breaks` obey host contracts.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-        let (last, tail_len) = invocation_tail_bounds(
+        let range = invocation_tail_range(
             bytes,
             flags,
             |b| alpha(i32::from(b)) != 0,
-            |idx| {
-                // The original invocation tail follows the entire separator cluster.
-                decoded_cluster::<false>(
-                    p.add(idx),
-                    usize::MAX,
-                    (1, i32::from(bytes[idx])),
-                    breaks,
-                    arabic,
-                )
-            },
+            arabic,
+            |a, b, state| breaks(a, b, state),
         );
-        if !len.is_null() {
-            *len = tail_len;
+        if let Some(out) = len.as_mut() {
+            *out = range.len();
         }
-        p.add(last)
+        p.add(range.start)
     }
 }
 /// # Safety
@@ -501,22 +542,15 @@ pub fn forward_slash_bytes(path: &mut [u8]) {
         }
     }
 }
+/// # Safety
+/// `p` is a NUL-terminated pathname.
 #[inline]
 pub unsafe fn absolute(p: *const u8, flags: u32) -> bool {
-    let mut prefix = [0u8; 3];
-    let mut len = 0usize;
-    // SAFETY: `p` is readable up to NUL; stops before reading past a NUL byte.
-    unsafe {
-        while len < 3 {
-            let b = *p.add(len);
-            if b == 0 {
-                break;
-            }
-            prefix[len] = b;
-            len += 1;
-        }
-    }
-    is_absolute_bytes(&prefix[..len], flags)
+    // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
+    is_absolute_bytes(
+        unsafe { core::ffi::CStr::from_ptr(p.cast()).to_bytes() },
+        flags,
+    )
 }
 pub use absolute as reovim_path_absolute;
 /// # Safety
@@ -553,10 +587,12 @@ pub unsafe fn reovim_path_special_wild(p: *const u8, special: *const u8, notfoun
 /// # Safety
 /// base..p lies in one pathname allocation, and p is readable.
 pub unsafe fn reovim_path_after_separator(base: *const u8, p: *const u8, flags: u32) -> i32 {
-    // SAFETY: ASCII path separators always have utf_head_off == 0.
-    unsafe {
-        i32::from(p > base && separator(i32::from(*p.sub(1) as std::ffi::c_char), flags, false))
+    if p <= base {
+        return 0;
     }
+    // SAFETY: `p > base` and `base..p` lies within one pathname allocation.
+    let prefix = unsafe { core::slice::from_raw_parts(base, p.offset_from(base) as usize) };
+    i32::from(ends_with_separator(prefix, flags))
 }
 /// # Safety
 /// p is writable and terminated; trim>=1. Unicode callback accepts C's cluster codes.
@@ -568,17 +604,18 @@ pub unsafe fn reovim_path_shorten_dir(
     breaks: Break,
     arabic: bool,
 ) {
-    // SAFETY: `p` is writable and NUL-terminated; compaction stays within `0..=len`.
+    // SAFETY: `p` is writable and NUL-terminated; `alpha` and `breaks` obey host contracts.
     unsafe {
         let len = length(p);
         let buf = core::slice::from_raw_parts_mut(p, len + 1);
-        let head_end = past_head_offset(&buf[..len], flags, |b| alpha(i32::from(b)) != 0);
-        let last = tail_offset(&buf[..len], head_end, flags);
-        let new_len = shorten_dir_in_place(&mut buf[..len], last, trim, flags, |rest| {
-            let ptr = rest.as_ptr();
-            let first = decode_bounded(ptr, rest.len()).unwrap_or((1, i32::from(*ptr)));
-            decoded_cluster::<false>(ptr, rest.len(), first, breaks, arabic)
-        });
+        let new_len = shorten_dir_bytes(
+            &mut buf[..len],
+            trim,
+            flags,
+            |b| alpha(i32::from(b)) != 0,
+            arabic,
+            |a, b, state| breaks(a, b, state),
+        );
         buf[new_len] = 0;
     }
 }
@@ -712,6 +749,56 @@ mod tests {
             &b"/usr/local/bin/nvim --headless"[last..last + len],
             b"nvim"
         );
+        assert_eq!(
+            invocation_tail_bytes(
+                b"/usr/local/bin/nvim --headless",
+                UNIX,
+                |b| b.is_ascii_alphabetic(),
+                false,
+                |_, _, _| true,
+            ),
+            b"nvim"
+        );
+        // Combining acute accent (U+0301) after '/' belongs to the separator cluster.
+        let with_combining = b"/dir/\xcc\x81tool --flag";
+        assert_eq!(
+            invocation_tail_bytes(
+                with_combining,
+                UNIX,
+                |b| b.is_ascii_alphabetic(),
+                false,
+                |_, second, _| second != 0x0301,
+            ),
+            b"tool"
+        );
+    }
+
+    #[test]
+    fn safe_shorten_dir_append_and_separator_helpers() {
+        let mut buf = "a/e\u{0301}xtra/file.rs".as_bytes().to_vec();
+        let new_len = shorten_dir_bytes(
+            &mut buf,
+            1,
+            UNIX,
+            |b| b.is_ascii_alphabetic(),
+            false,
+            |_, second, _| second != 0x0301,
+        );
+        assert_eq!(&buf[..new_len], "a/e\u{0301}/file.rs".as_bytes());
+
+        assert_eq!(past_head_bytes(b"///foo", UNIX, |b| b.is_ascii_alphabetic()), b"foo");
+        assert_eq!(tail_start_offset(b"/a/b/c", UNIX, |b| b.is_ascii_alphabetic()), 5);
+        assert!(ends_with_separator(b"/dir/", UNIX));
+        assert!(!ends_with_separator(b"/dir", UNIX));
+        assert!(!ends_with_separator(b"", UNIX));
+
+        let mut out = [0u8; 16];
+        out[..4].copy_from_slice(b"/tmp");
+        assert_eq!(append_bytes(&mut out, 4, b"file", UNIX, b"/"), 1);
+        assert_eq!(&out[..10], b"/tmp/file\0");
+        assert_eq!(append_bytes(&mut out, 9, b".", UNIX, b"/"), 1);
+        assert_eq!(append_bytes(&mut out, 9, b"too_long_suffix", UNIX, b"/"), 0);
+        assert_eq!(append_bytes(&mut out, 99, b"x", UNIX, b"/"), 0);
     }
 
     #[test]

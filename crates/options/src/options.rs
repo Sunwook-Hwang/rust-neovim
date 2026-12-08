@@ -274,11 +274,18 @@ option_cb!(reovim_did_set_backupext_or_patchmode, (_args:*mut OptionSet) -> *con
         ptr::null()
     }
 });
-option_cb!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, {
-    ptr::write_bytes(crate::options::host::breakat_flags(), 0, 256);
-    if !(*BREAKAT).is_null() {
-        for &character in bytes(*BREAKAT) { *crate::options::host::breakat_flags().add(character as usize) = 1; }
+fn update_breakat_flags(breakat: &[u8], flags: &mut [u8]) {
+    flags.fill(0);
+    for &ch in breakat {
+        if let Some(slot) = flags.get_mut(usize::from(ch)) {
+            *slot = 1;
+        }
     }
+}
+option_cb!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, {
+    let flags = core::slice::from_raw_parts_mut(crate::options::host::breakat_flags(), 256);
+    let breakat = if (*BREAKAT).is_null() { &[][..] } else { bytes(*BREAKAT) };
+    update_breakat_flags(breakat, flags);
     ptr::null()
 });
 option_cb!(reovim_did_set_breakindentopt, (args:*mut OptionSet) -> *const u8, {
@@ -410,28 +417,86 @@ option_cb!(reovim_did_set_keymodel, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_lispoptions, (args:*mut OptionSet) -> *const u8, {
     if !parse::is_valid_lispoptions(bytes(option_text(args))) { crate::options::host::invalid_argument() } else { ptr::null() }
 });
-option_cb!(reovim_did_set_matchpairs, (args:*mut OptionSet) -> *const u8, {
-    let mut value = option_text(args);
-    while *value != 0 {
-        if (*value).is_ascii() && *value.add(1) == b':' && *value.add(2) != 0
-            && (*value.add(2)).is_ascii() && matches!(*value.add(3), 0 | b',') {
-            if *value.add(3) == 0 { break; }
-            value = value.add(4);
+fn validate_matchpairs_with(
+    mut value: &[u8],
+    mut cluster_len: impl FnMut(&[u8]) -> usize,
+    mut first_char: impl FnMut(&[u8]) -> i32,
+) -> bool {
+    while !value.is_empty() {
+        if value.len() >= 3
+            && value[0].is_ascii()
+            && value[1] == b':'
+            && value[2].is_ascii()
+            && matches!(value.get(3), None | Some(&b','))
+        {
+            if value.len() == 3 {
+                break;
+            }
+            value = &value[4..];
             continue;
         }
-        let mut separator = -1;
-        let mut following = -1;
-        value = value.add(crate::options::host::cluster_length(value) as usize);
-        if *value != 0 { separator = *value as i32; value = value.add(1); }
-        if *value != 0 {
-            following = crate::options::host::character(value);
-            value = value.add(crate::options::host::cluster_length(value) as usize);
+        let open_len = cluster_len(value);
+        value = value.get(open_len..).unwrap_or(&[]);
+        let Some((&separator, rest)) = value.split_first() else {
+            return false;
+        };
+        value = rest;
+        let following = if !value.is_empty() {
+            let ch = first_char(value);
+            let close_len = cluster_len(value);
+            value = value.get(close_len..).unwrap_or(&[]);
+            ch
+        } else {
+            -1
+        };
+        if separator != b':' || following == -1 || (!value.is_empty() && value[0] != b',') {
+            return false;
         }
-        if separator != b':' as i32 || following == -1 || (*value != 0 && *value != b',') { return crate::options::host::invalid_argument(); }
-        if *value == 0 { break; }
-        value = value.add(1);
+        if value.is_empty() {
+            break;
+        }
+        value = &value[1..];
     }
-    ptr::null()
+    true
+}
+
+fn every_cluster_single_cell_with(
+    mut text: &[u8],
+    mut cluster_cells_and_len: impl FnMut(&[u8]) -> (i32, usize),
+) -> bool {
+    while !text.is_empty() {
+        let (cells, len) = cluster_cells_and_len(text);
+        if cells != 1 || len == 0 {
+            return false;
+        }
+        text = text.get(len..).unwrap_or(&[]);
+    }
+    true
+}
+
+fn display_width_with(
+    mut text: &[u8],
+    mut cluster_cells_and_len: impl FnMut(&[u8]) -> (i32, usize),
+) -> i32 {
+    let mut width = 0;
+    while !text.is_empty() {
+        let (cells, len) = cluster_cells_and_len(text);
+        width += cells;
+        if len == 0 {
+            break;
+        }
+        text = text.get(len..).unwrap_or(&[]);
+    }
+    width
+}
+
+option_cb!(reovim_did_set_matchpairs, (args:*mut OptionSet) -> *const u8, {
+    let valid = validate_matchpairs_with(
+        bytes(option_text(args)),
+        |slice| crate::options::host::cluster_length(slice.as_ptr()) as usize,
+        |slice| crate::options::host::character(slice.as_ptr()),
+    );
+    if valid { ptr::null() } else { crate::options::host::invalid_argument() }
 });
 option_cb!(reovim_did_set_messagesopt, (_args:*mut OptionSet) -> *const u8, {
     if crate::message::reovim_messagesopt_changed() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
@@ -453,12 +518,13 @@ option_cb!(reovim_did_set_shellpipe_redir, (args:*mut OptionSet) -> *const u8, {
     }
 });
 option_cb!(reovim_did_set_showbreak, (args:*mut OptionSet) -> *const u8, {
-    let mut text = option_text(args);
-    while *text != 0 {
-        if crate::options::retired::ptr2cells(text) != 1 { return SHOWBREAK_ERROR; }
-        text = text.add(crate::options::host::cluster_length(text) as usize);
-    }
-    ptr::null()
+    let ok = every_cluster_single_cell_with(bytes(option_text(args)), |slice| {
+        (
+            crate::options::retired::ptr2cells(slice.as_ptr()),
+            crate::options::host::cluster_length(slice.as_ptr()) as usize,
+        )
+    });
+    if ok { ptr::null() } else { SHOWBREAK_ERROR }
 });
 option_cb!(reovim_did_set_showcmdloc, (args:*mut OptionSet) -> *const u8, {
     let error = reovim_did_set_str_generic(args);
@@ -651,37 +717,74 @@ export!(reovim_did_set_titleiconstring, (args:*mut OptionSet, flag:i32) -> *cons
     lifecycle::reovim_did_set_title();
     ptr::null()
 });
+fn parse_hex_byte(pair: &[u8]) -> Option<u8> {
+    if pair.len() < 2 {
+        return None;
+    }
+    let hi = (pair[0] as char).to_digit(16)?;
+    let lo = (pair[1] as char).to_digit(16)?;
+    Some((hi * 16 + lo) as u8)
+}
+
+fn parse_encoded_hex_escape(input: &[u8]) -> Option<(Result<i32, ()>, usize)> {
+    if input.len() < 2 || input[0] != b'\\' || !matches!(input[1], b'x' | b'u' | b'U') {
+        return None;
+    }
+    let count = match input[1] {
+        b'x' => 1,
+        b'u' => 2,
+        _ => 4,
+    };
+    let mut offset = 0usize;
+    let mut number = 0i64;
+    for _ in 0..count {
+        offset += 2;
+        let Some(byte) = input.get(offset..offset + 2).and_then(parse_hex_byte) else {
+            return Some((Err(()), offset));
+        };
+        number = number * 256 + i64::from(byte);
+    }
+    offset += 2;
+    Some((Ok(number as i32), offset))
+}
+
 export!(reovim_get_encoded_char_adv, (pointer:*mut *const u8) -> u32, {
     let text = *pointer;
-    if *text == b'\\' && matches!(*text.add(1),b'x'|b'u'|b'U') {
-        let count = match *text.add(1) { b'x'=>1,b'u'=>2,_=>4 };
-        let mut number = 0i64;
-        for _ in 0..count {
-            *pointer = (*pointer).add(2);
-            let value = crate::text::reovim_text_hexbyte(*pointer);
-            if value < 0 { return 0; }
-            number = number * 256 + value as i64;
+    if *text == b'\\' && matches!(*text.add(1), b'x' | b'u' | b'U') {
+        let (parsed, consumed) = parse_encoded_hex_escape(bytes(text)).unwrap();
+        *pointer = text.add(consumed);
+        let Ok(number) = parsed else { return 0; };
+        if crate::options::host::char_cells(number) > 1 {
+            0
+        } else {
+            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(number)
         }
-        *pointer = (*pointer).add(2);
-        if crate::options::host::char_cells(number as i32)>1 { 0 } else { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(number as i32) }
     } else {
         let length = crate::options::host::cluster_length(text);
         let mut first = 0;
-        let glyph = crate::value::mbyte::retired::utfc_ptr2schar(text,&mut first);
-        *pointer = (*pointer).add(length as usize);
-        if (length==1 && first>127) || crate::options::host::char_cells(first)>1 { 0 } else { glyph }
+        let glyph = crate::value::mbyte::retired::utfc_ptr2schar(text, &mut first);
+        *pointer = text.add(length as usize);
+        if (length == 1 && first > 127) || crate::options::host::char_cells(first) > 1 {
+            0
+        } else {
+            glyph
+        }
     }
 });
 
 // OptionValue moved to reovim_base::options_consts.
-fn duplicate_option_text(text: &[u8]) -> *mut u8 {
-    // SAFETY: `xmalloc` allocates `text.len() + 1` bytes for a NUL-terminated copy of `text`.
+fn duplicate_option_text_with_capacity(text: &[u8], capacity: usize) -> *mut u8 {
+    let alloc_size = capacity.max(text.len() + 1);
+    // SAFETY: `xmalloc` allocates `alloc_size >= text.len() + 1` bytes for a NUL-terminated copy of `text`.
     unsafe {
-        let value = crate::allocation::xmalloc(text.len() + 1).cast::<u8>();
+        let value = crate::allocation::xmalloc(alloc_size).cast::<u8>();
         ptr::copy_nonoverlapping(text.as_ptr(), value, text.len());
         *value.add(text.len()) = 0;
         value
     }
+}
+fn duplicate_option_text(text: &[u8]) -> *mut u8 {
+    duplicate_option_text_with_capacity(text, text.len() + 1)
 }
 export!(reovim_optval_free, (value:OptionValue) -> (), {
     if value.kind==2 && value.data.string.data!=crate::options::host::empty() {
@@ -1393,28 +1496,34 @@ fn cstr_prefix_equal(left: &[u8], right: &[u8]) -> bool {
         left.starts_with(prefix)
     }
 }
-unsafe fn move_option_string(destination: *mut u8, source: *const u8) {
-    // SAFETY: Caller guarantees `source` is NUL-terminated and `destination` has room for `bytes(source).len() + 1` bytes (possibly overlapping).
-    unsafe {
-        ptr::copy(source, destination, bytes(source).len() + 1);
+fn copy_option_value_with(
+    input: &[u8],
+    mut cluster_len: impl FnMut(&[u8]) -> usize,
+) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(&b) = input.get(pos) {
+        if matches!(b, b' ' | b'\t') {
+            break;
+        }
+        if b == b'\\' && pos + 1 < input.len() {
+            pos += 1;
+        }
+        let len = cluster_len(&input[pos..]).max(1).min(input.len() - pos);
+        out.extend_from_slice(&input[pos..pos + len]);
+        pos += len;
     }
+    (out, pos)
 }
 
 export!(reovim_stropt_copy_value, (original:*const u8, argument:*mut *mut u8, operation:i32, _flags:u32) -> *mut u8, {
-    let mut source = *argument;
-    let capacity = bytes(source).len() + 1 + if operation != 0 { bytes(original).len() + 1 } else { 0 };
-    let result = crate::allocation::xmalloc(capacity).cast::<u8>();
-    let mut destination = result;
-    while !matches!(*source, 0 | b' ' | b'\t') {
-        if *source == b'\\' && *source.add(1) != 0 { source = source.add(1); }
-        let length = crate::options::host::cluster_length(source).max(1) as usize;
-        ptr::copy(source, destination, length);
-        source = source.add(length);
-        destination = destination.add(length);
-    }
-    *destination = 0;
-    *argument = source;
-    result
+    let source = *argument;
+    let (copied, consumed) = copy_option_value_with(bytes(source), |slice| {
+        crate::options::host::cluster_length(slice.as_ptr()).max(1) as usize
+    });
+    *argument = source.add(consumed);
+    let extra = if operation != 0 { bytes(original).len() + 1 } else { 0 };
+    duplicate_option_text_with_capacity(&copied, copied.len() + 1 + extra)
 });
 
 export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, {
@@ -1438,42 +1547,105 @@ export!(reovim_stropt_expand_envvar, (index:i32, original:*const u8, value:*mut 
     let expanded = reovim_option_expand(index, value);
     if expanded.is_null() { return value; }
     crate::allocation::xfree(value.cast());
-    let mut capacity = (bytes(expanded).len() as u32).wrapping_add(1);
+    let expanded_bytes = bytes(expanded);
+    let mut capacity = (expanded_bytes.len() as u32).wrapping_add(1);
     if operation != 0 { capacity = capacity.wrapping_add(bytes(original).len() as u32).wrapping_add(1); }
-    let result = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
-    move_option_string(result, expanded);
-    result
+    duplicate_option_text_with_capacity(expanded_bytes, capacity as usize)
 });
+
+fn stropt_concat_with_comma_bytes(
+    original: &[u8],
+    value: &[u8],
+    operation: i32,
+    flags: u32,
+) -> Vec<u8> {
+    let comma = flags & OPTION_COMMA != 0 && !original.is_empty() && !value.is_empty();
+    let mut out = Vec::with_capacity(original.len() + usize::from(comma) + value.len());
+    if operation == OP_ADD {
+        let mut orig = original;
+        if comma
+            && orig.len() > 1
+            && flags & OPTION_ONE_COMMA == OPTION_ONE_COMMA
+            && orig[orig.len() - 1] == b','
+            && orig[orig.len() - 2] != b'\\'
+        {
+            orig = &orig[..orig.len() - 1];
+        }
+        out.extend_from_slice(orig);
+        if comma {
+            out.push(b',');
+        }
+        out.extend_from_slice(value);
+    } else {
+        out.extend_from_slice(value);
+        if comma {
+            out.push(b',');
+        }
+        out.extend_from_slice(original);
+    }
+    out
+}
 
 export!(reovim_stropt_concat_with_comma, (original:*const u8, value:*mut u8, operation:i32, flags:u32) -> (), {
-    let comma = usize::from(flags & OPTION_COMMA != 0 && *original != 0 && *value != 0);
-    let length;
-    if operation == OP_ADD {
-        let mut original_length = bytes(original).len();
-        if comma != 0 && original_length > 1 && flags & OPTION_ONE_COMMA == OPTION_ONE_COMMA
-            && *original.add(original_length - 1) == b',' && *original.add(original_length - 2) != b'\\' { original_length -= 1; }
-        length = original_length;
-        move_option_string(value.add(length + comma), value);
-        ptr::copy(original, value, length);
-    } else {
-        length = bytes(value).len();
-        move_option_string(value.add(length + comma), original);
-    }
-    if comma != 0 { *value.add(length) = b','; }
+    let out = stropt_concat_with_comma_bytes(bytes(original), bytes(value), operation, flags);
+    let buf = core::slice::from_raw_parts_mut(value, out.len() + 1);
+    buf[..out.len()].copy_from_slice(&out);
+    buf[out.len()] = 0;
 });
 
-export!(reovim_stropt_remove_val, (original:*const u8, value:*mut u8, flags:u32, found:*const u8, length:i32) -> (), {
-    move_option_string(value, original);
-    let mut found = found;
-    let mut length = length as usize;
-    if *found != 0 {
+fn stropt_remove_val_bytes(
+    original: &[u8],
+    flags: u32,
+    found_offset: Option<usize>,
+    match_len: usize,
+) -> Vec<u8> {
+    let mut out = original.to_vec();
+    if let Some(mut start) = found_offset
+        && start < original.len()
+    {
+        let mut len = match_len;
         if flags & OPTION_COMMA != 0 {
-            if found == original { if *found.add(length) == b',' { length += 1; } }
-            else { found = found.sub(1); length += 1; }
+            if start == 0 {
+                if original.get(len) == Some(&b',') {
+                    len += 1;
+                }
+            } else {
+                start -= 1;
+                len += 1;
+            }
         }
-        move_option_string(value.offset(found.offset_from(original)), found.add(length));
+        let end = (start + len).min(out.len());
+        out.drain(start..end);
     }
+    out
+}
+
+export!(reovim_stropt_remove_val, (original:*const u8, value:*mut u8, flags:u32, found:*const u8, length:i32) -> (), {
+    let orig_bytes = bytes(original);
+    let found_off = (*found != 0).then(|| found.offset_from(original) as usize);
+    let out = stropt_remove_val_bytes(orig_bytes, flags, found_off, length as usize);
+    let buf = core::slice::from_raw_parts_mut(value, out.len() + 1);
+    buf[..out.len()].copy_from_slice(&out);
+    buf[out.len()] = 0;
 });
+
+fn find_key_item_range(source: &[u8], key: &[u8]) -> Option<(usize, usize)> {
+    let mut pos = 0usize;
+    while pos < source.len() {
+        let len = source[pos..]
+            .iter()
+            .position(|&b| b == b',')
+            .unwrap_or(source.len() - pos);
+        if cstr_prefix_equal(&source[pos..], key) {
+            return Some((pos, len));
+        }
+        if pos + len >= source.len() {
+            break;
+        }
+        pos += len + 1;
+    }
+    None
+}
 
 export!(reovim_find_key_item, (source:*mut u8, key:*mut u8, key_length:isize, item_length:*mut isize) -> *mut u8, {
     let key_bytes = if key_length <= 0 {
@@ -1481,97 +1653,179 @@ export!(reovim_find_key_item, (source:*mut u8, key:*mut u8, key_length:isize, it
     } else {
         core::slice::from_raw_parts(key, key_length as usize)
     };
-    let mut position = source;
-    while *position != 0 {
-        let end = crate::text::reovim_text_find_nul(position, b',' as _);
-        if cstr_prefix_equal(bytes(position), key_bytes) {
-            *item_length = end.offset_from(position);
-            return position;
+    match find_key_item_range(bytes(source), key_bytes) {
+        Some((start, len)) => {
+            *item_length = len as isize;
+            source.add(start)
         }
-        if *end == 0 { break; }
-        position = end.add(1);
+        None => ptr::null_mut(),
     }
-    ptr::null_mut()
 });
+
+fn remove_comma_item_bytes(buf: &mut Vec<u8>, start: usize, len: usize) {
+    if buf.get(start + len) == Some(&b',') {
+        buf.drain(start..start + len + 1);
+    } else if start > 0 && buf.get(start - 1) == Some(&b',') {
+        buf.drain(start - 1..start + len);
+    } else {
+        buf.truncate(start);
+    }
+}
 
 export!(reovim_remove_comma_item, (source:*const u8, item:*mut u8, length:isize) -> (), {
-    if *item.offset(length) == b',' { move_option_string(item, item.offset(length + 1)); }
-    else if item.cast_const() > source && *item.sub(1) == b',' { move_option_string(item.sub(1), item.offset(length)); }
-    else { *item = 0; }
-});
-
-export!(reovim_remove_key_item, (source:*mut u8, key:*mut u8, key_length:isize, skip:*const u8) -> (), {
-    loop {
-        let mut length = 0;
-        let mut found = reovim_find_key_item(source, key, key_length, &mut length);
-        if found.is_null() { break; }
-        if found.cast_const() == skip {
-            let mut next = found.offset(length);
-            if *next == b',' { next = next.add(1); }
-            found = reovim_find_key_item(next, key, key_length, &mut length);
-            if found.is_null() { break; }
-        }
-        reovim_remove_comma_item(source, found, length);
+    let tail_len = bytes(item).len();
+    let len = length as usize;
+    if *item.add(len) == b',' {
+        let buf = core::slice::from_raw_parts_mut(item, tail_len + 1);
+        buf.copy_within(len + 1.., 0);
+    } else if item.cast_const() > source && *item.sub(1) == b',' {
+        let buf = core::slice::from_raw_parts_mut(item.sub(1), tail_len + 2);
+        buf.copy_within(len + 1.., 0);
+    } else {
+        *item = 0;
     }
 });
 
+fn remove_key_item_bytes(buf: &mut Vec<u8>, key: &[u8], skip: Option<usize>) {
+    while let Some((mut start, mut len)) = find_key_item_range(buf, key) {
+        if skip == Some(start) {
+            let mut next = start + len;
+            if buf.get(next) == Some(&b',') {
+                next += 1;
+            }
+            let Some((rel_start, next_len)) = find_key_item_range(&buf[next..], key) else {
+                break;
+            };
+            start = next + rel_start;
+            len = next_len;
+        }
+        remove_comma_item_bytes(buf, start, len);
+    }
+}
+
+export!(reovim_remove_key_item, (source:*mut u8, key:*mut u8, key_length:isize, skip:*const u8) -> (), {
+    let key_bytes = if key_length <= 0 {
+        &[][..]
+    } else {
+        core::slice::from_raw_parts(key, key_length as usize)
+    };
+    let source_bytes = bytes(source);
+    let skip_off = (!skip.is_null())
+        .then(|| skip.offset_from(source))
+        .and_then(|off| usize::try_from(off).ok())
+        .filter(|&off| off <= source_bytes.len());
+    let mut vec = source_bytes.to_vec();
+    remove_key_item_bytes(&mut vec, key_bytes, skip_off);
+    let buf = core::slice::from_raw_parts_mut(source, vec.len() + 1);
+    buf[..vec.len()].copy_from_slice(&vec);
+    buf[vec.len()] = 0;
+});
+
+fn append_item_bytes(buf: &mut Vec<u8>, item: &[u8]) {
+    if !buf.is_empty() {
+        buf.push(b',');
+    }
+    buf.extend_from_slice(item);
+}
+
+fn prepend_item_bytes(buf: &mut Vec<u8>, item: &[u8]) {
+    if !buf.is_empty() {
+        let mut prefixed = Vec::with_capacity(item.len() + 1 + buf.len());
+        prefixed.extend_from_slice(item);
+        prefixed.push(b',');
+        prefixed.extend_from_slice(buf);
+        *buf = prefixed;
+    } else {
+        buf.extend_from_slice(item);
+    }
+}
+
 export!(reovim_append_item, (source:*mut u8, item:*mut u8, item_length:isize) -> (), {
-    let mut length = bytes(source).len();
-    if length != 0 { *source.add(length) = b','; length += 1; }
-    ptr::copy(item, source.add(length), item_length as usize);
-    *source.add(length + item_length as usize) = 0;
+    let source_len = bytes(source).len();
+    let item_len = item_length.max(0) as usize;
+    let item_slice = core::slice::from_raw_parts(item, item_len);
+    let comma = usize::from(source_len != 0);
+    let buf = core::slice::from_raw_parts_mut(source, source_len + comma + item_len + 1);
+    if comma != 0 {
+        buf[source_len] = b',';
+    }
+    buf[source_len + comma..source_len + comma + item_len].copy_from_slice(item_slice);
+    buf[source_len + comma + item_len] = 0;
 });
 
 export!(reovim_prepend_item, (source:*mut u8, item:*mut u8, item_length:isize) -> (), {
-    let length = bytes(source).len();
-    let comma = usize::from(length != 0);
-    ptr::copy(source, source.add(item_length as usize + comma), length + 1);
-    ptr::copy(item, source, item_length as usize);
-    if comma != 0 { *source.offset(item_length) = b','; }
+    let source_len = bytes(source).len();
+    let item_len = item_length.max(0) as usize;
+    let item_slice = core::slice::from_raw_parts(item, item_len);
+    let comma = usize::from(source_len != 0);
+    let buf = core::slice::from_raw_parts_mut(source, item_len + comma + source_len + 1);
+    buf.copy_within(..source_len + 1, item_len + comma);
+    buf[..item_len].copy_from_slice(item_slice);
+    if comma != 0 {
+        buf[item_len] = b',';
+    }
 });
 
-export!(reovim_stropt_handle_keymatch, (original:*const u8, value:*mut u8, operation:i32, _flags:u32) -> bool, {
-    if !bytes(value).iter().any(|&c| matches!(c, b':' | b',')) { return false; }
-    let input = duplicate_option_text(bytes(value));
-    move_option_string(value, original);
-    let mut item = input;
-    let mut remaining = bytes(input);
-    loop {
-        let separator = remaining.iter().position(|&c| c == b',');
-        let length = separator.unwrap_or(remaining.len());
-        if length != 0 {
-            if let Some(colon) = remaining[..length].iter().position(|&c| c == b':') {
-                let key_length = (colon + 1) as isize;
-                if operation == OP_ADD || operation == OP_PREPEND {
-                    let mut old_length = 0;
-                    let found = reovim_find_key_item(value, item, key_length, &mut old_length);
-                    if !found.is_null() && old_length == length as isize && bytes(found).get(..length) == Some(&remaining[..length]) {
-                        reovim_remove_key_item(value, item, key_length, found);
+fn stropt_handle_keymatch_bytes(
+    original: &[u8],
+    value: &[u8],
+    operation: i32,
+) -> Option<Vec<u8>> {
+    if !value.iter().any(|&c| matches!(c, b':' | b',')) {
+        return None;
+    }
+    let mut out = original.to_vec();
+    for part in value.split(|&c| c == b',') {
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(colon) = part.iter().position(|&c| c == b':') {
+            let key = &part[..colon + 1];
+            if operation == OP_ADD || operation == OP_PREPEND {
+                if let Some((start, old_len)) = find_key_item_range(&out, key)
+                    && old_len == part.len()
+                    && &out[start..start + old_len] == part
+                {
+                    remove_key_item_bytes(&mut out, key, Some(start));
+                } else {
+                    remove_key_item_bytes(&mut out, key, None);
+                    if operation == OP_PREPEND {
+                        prepend_item_bytes(&mut out, part);
                     } else {
-                        reovim_remove_key_item(value, item, key_length, ptr::null());
-                        if operation == OP_PREPEND { reovim_prepend_item(value, item, length as isize); }
-                        else { reovim_append_item(value, item, length as isize); }
+                        append_item_bytes(&mut out, part);
                     }
-                } else if operation == OP_REMOVE { reovim_remove_key_item(value, item, key_length, ptr::null()); }
-            } else if operation == OP_ADD || operation == OP_PREPEND {
-                if reovim_find_dup_item(value, item, length, OPTION_COMMA).is_null() {
-                    if operation == OP_PREPEND { reovim_prepend_item(value, item, length as isize); }
-                    else { reovim_append_item(value, item, length as isize); }
                 }
             } else if operation == OP_REMOVE {
-                let found = reovim_find_dup_item(value, item, length, OPTION_COMMA).cast_mut();
-                if !found.is_null() { reovim_remove_comma_item(value, found, length as isize); }
+                remove_key_item_bytes(&mut out, key, None);
             }
+        } else if operation == OP_ADD || operation == OP_PREPEND {
+            if parse::find_dup_item(&out, part, true).is_none() {
+                if operation == OP_PREPEND {
+                    prepend_item_bytes(&mut out, part);
+                } else {
+                    append_item_bytes(&mut out, part);
+                }
+            }
+        } else if operation == OP_REMOVE
+            && let Some(start) = parse::find_dup_item(&out, part, true)
+        {
+            remove_comma_item_bytes(&mut out, start, part.len());
         }
-        let Some(separator) = separator else { break; };
-        item = item.add(separator + 1);
-        remaining = &remaining[separator + 1..];
     }
-    crate::allocation::xfree(input.cast());
+    Some(out)
+}
+
+export!(reovim_stropt_handle_keymatch, (original:*const u8, value:*mut u8, operation:i32, _flags:u32) -> bool, {
+    let Some(out) = stropt_handle_keymatch_bytes(bytes(original), bytes(value), operation) else {
+        return false;
+    };
+    let buf = core::slice::from_raw_parts_mut(value, out.len() + 1);
+    buf[..out.len()].copy_from_slice(&out);
+    buf[out.len()] = 0;
     true
 });
 
-fn remove_dup_ascii_flags(buf: &mut [u8]) {
+fn remove_dup_ascii_flags_len(buf: &mut [u8]) -> usize {
     let length = buf.len();
     let mut write = length;
     let mut seen = [0u64; 4];
@@ -1587,27 +1841,50 @@ fn remove_dup_ascii_flags(buf: &mut [u8]) {
     }
     if write != 0 {
         buf.copy_within(write.., 0);
-        buf[length - write] = 0;
+    }
+    length - write
+}
+
+fn remove_dup_ascii_flags(buf: &mut [u8]) {
+    let new_len = remove_dup_ascii_flags_len(buf);
+    if new_len < buf.len() {
+        buf[new_len] = 0;
     }
 }
 
-export!(reovim_stropt_remove_dupflags, (value:*mut u8, flags:u32) -> (), {
-    if flags & OPTION_ONE_COMMA == 0 && bytes(value).is_ascii() {
-        let length = bytes(value).len();
-        remove_dup_ascii_flags(core::slice::from_raw_parts_mut(value, length));
-        return;
+fn remove_dup_flags_slice(buf: &mut [u8], flags: u32) -> usize {
+    if flags & OPTION_ONE_COMMA == 0 && buf.is_ascii() {
+        return remove_dup_ascii_flags_len(buf);
     }
-    // vim_strchr() takes a byte above 0x7f as a character, not as a byte.
+    // find_char_offset() takes a byte above 0x7f as a character, not as a byte.
     let skip = if flags & OPTION_ONE_COMMA != 0 { 2 } else { 1 };
-    let mut position = value;
-    while *position != 0 {
-        if (skip == 1 || (*position != b',' && *position.add(1) == b','))
-            && !crate::text_unicode::reovim_text_strchr(position.add(skip), i32::from(*position)).is_null() {
-            move_option_string(position, position.add(skip));
+    let mut len = buf.len();
+    let mut pos = 0usize;
+    while pos < len {
+        let sep_ok = skip == 1 || (buf[pos] != b',' && pos + 1 < len && buf[pos + 1] == b',');
+        if sep_ok
+            && let Some(tail) = buf.get(pos + skip..len)
+            && reovim_base::text_unicode::find_char_offset(tail, i32::from(buf[pos])).is_some()
+        {
+            buf.copy_within(pos + skip..len, pos);
+            len -= skip;
         } else {
-            position = position.add(1);
+            pos += 1;
         }
     }
+    len
+}
+
+fn remove_dup_flags_vec(buf: &mut Vec<u8>, flags: u32) {
+    let new_len = remove_dup_flags_slice(buf, flags);
+    buf.truncate(new_len);
+}
+
+export!(reovim_stropt_remove_dupflags, (value:*mut u8, flags:u32) -> (), {
+    let len = bytes(value).len();
+    let buf = core::slice::from_raw_parts_mut(value, len + 1);
+    let new_len = remove_dup_flags_slice(&mut buf[..len], flags);
+    buf[new_len] = 0;
 });
 
 export!(reovim_stropt_get_newval, (_next:i32, index:i32, argument:*mut *mut u8, variable:*mut c_void, original:*const u8, operation:*mut i32, flags:u32) -> *mut u8, {
@@ -1618,60 +1895,128 @@ export!(reovim_stropt_get_newval, (_next:i32, index:i32, argument:*mut *mut u8, 
         argument_value = c":help".as_ptr().cast_mut().cast();
         save
     } else { ptr::null_mut() };
-    let mut value = reovim_stropt_copy_value(original, &mut argument_value, op, flags);
-    if op == 0 || flags & OPTION_COMMA != 0 { value = reovim_stropt_expand_envvar(index, original, value, op); }
-    if !(flags & OPTION_COMMA != 0 && flags & OPTION_COLON != 0 && op != 0 && reovim_stropt_handle_keymatch(original, value, op, flags)) {
-        let mut length = 0;
-        let mut found = ptr::null();
-        if op == OP_REMOVE || flags & OPTION_NO_DUP != 0 {
-            length = bytes(value).len() as i32;
-            found = reovim_find_dup_item(original, value, length as usize, flags);
-            if (op == OP_ADD || op == OP_PREPEND) && !found.is_null() { op = 0; move_option_string(value, original); }
-            if found.is_null() { found = original.add(bytes(original).len()); }
+    let (mut value_vec, consumed) = copy_option_value_with(bytes(argument_value), |slice| {
+        crate::options::host::cluster_length(slice.as_ptr()).max(1) as usize
+    });
+    argument_value = argument_value.add(consumed);
+    if op == 0 || flags & OPTION_COMMA != 0 {
+        value_vec.push(0);
+        let expanded = reovim_option_expand(index, value_vec.as_ptr());
+        value_vec.pop();
+        if !expanded.is_null() {
+            value_vec = bytes(expanded).to_vec();
         }
-        if op == OP_ADD || op == OP_PREPEND { reovim_stropt_concat_with_comma(original, value, op, flags); }
-        else if op == OP_REMOVE { reovim_stropt_remove_val(original, value, flags, found, length); }
     }
-    if flags & OPTION_FLAG_LIST != 0 { reovim_stropt_remove_dupflags(value, flags); }
+    let orig_bytes = bytes(original);
+    let handled_keymatch = if flags & OPTION_COMMA != 0 && flags & OPTION_COLON != 0 && op != 0 {
+        if let Some(updated) = stropt_handle_keymatch_bytes(orig_bytes, &value_vec, op) {
+            value_vec = updated;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !handled_keymatch {
+        let mut found = None;
+        if op == OP_REMOVE || flags & OPTION_NO_DUP != 0 {
+            found = parse::find_dup_item(orig_bytes, &value_vec, flags & OPTION_COMMA != 0);
+            if (op == OP_ADD || op == OP_PREPEND) && found.is_some() {
+                op = 0;
+                value_vec = orig_bytes.to_vec();
+            }
+        }
+        if op == OP_ADD || op == OP_PREPEND {
+            value_vec = stropt_concat_with_comma_bytes(orig_bytes, &value_vec, op, flags);
+        } else if op == OP_REMOVE {
+            value_vec = stropt_remove_val_bytes(orig_bytes, flags, found, value_vec.len());
+        }
+    }
+    if flags & OPTION_FLAG_LIST != 0 {
+        remove_dup_flags_vec(&mut value_vec, flags);
+    }
+    let value = duplicate_option_text(&value_vec);
     if !save.is_null() { argument_value = save; }
     *argument = argument_value;
     *operation = op;
     value
 });
 
-export!(reovim_get_op, (argument:*const u8) -> i32, {
-    if *argument != 0 && *argument.add(1) == b'=' {
-        match *argument { b'+'=>OP_ADD, b'^'=>OP_PREPEND, b'-'=>OP_REMOVE, _=>0 }
-    } else { 0 }
-});
-export!(reovim_get_option_prefix, (argument:*mut *mut u8) -> i32, {
-    let text = *argument;
-    if *text == b'n' && *text.add(1) == b'o' { *argument = text.add(2); 0 }
-    else if *text == b'i' && *text.add(1) == b'n' && *text.add(2) == b'v' { *argument = text.add(3); 2 }
-    else { 1 }
-});
-export!(reovim_find_tty_option_end, (argument:*const u8) -> *const u8, {
-    let delimit = *argument == b'<';
-    if !delimit && *argument != b't' { return ptr::null(); }
-    if !delimit {
-        let arg_bytes = bytes(argument);
-        if arg_bytes == b"term" { return argument.add(4); }
-        if arg_bytes == b"ttytype" { return argument.add(7); }
-    }
-    let mut position = argument.add(usize::from(delimit));
-    if *position == b't' && *position.add(1) == b'_' && *position.add(2) != 0 && *position.add(3) != 0 {
-        position = position.add(4);
-    } else if delimit {
-        position = crate::text_unicode::reovim_text_strchr(position, i32::from(b'>'));
-        if position.is_null() { return ptr::null(); }
+fn parse_option_op(arg: &[u8]) -> i32 {
+    if arg.len() >= 2 && arg[1] == b'=' {
+        match arg[0] {
+            b'+' => OP_ADD,
+            b'^' => OP_PREPEND,
+            b'-' => OP_REMOVE,
+            _ => 0,
+        }
     } else {
-        return ptr::null();
+        0
+    }
+}
+
+fn parse_option_prefix(arg: &[u8]) -> (i32, usize) {
+    if arg.starts_with(b"no") {
+        (0, 2)
+    } else if arg.starts_with(b"inv") {
+        (2, 3)
+    } else {
+        (1, 0)
+    }
+}
+
+fn find_tty_option_end_offset(arg: &[u8]) -> Option<usize> {
+    let delimit = arg.first() == Some(&b'<');
+    if !delimit && arg.first() != Some(&b't') {
+        return None;
+    }
+    if !delimit {
+        if arg == b"term" {
+            return Some(4);
+        }
+        if arg == b"ttytype" {
+            return Some(7);
+        }
+    }
+    let mut pos = usize::from(delimit);
+    let tail = &arg[pos..];
+    if tail.len() >= 4 && tail[0] == b't' && tail[1] == b'_' {
+        pos += 4;
+    } else if delimit {
+        pos += reovim_base::text_unicode::find_char_offset(tail, i32::from(b'>'))?;
+    } else {
+        return None;
     }
     if delimit {
-        if *position != b'>' { return ptr::null(); }
-        position = position.add(1);
+        if arg.get(pos) != Some(&b'>') {
+            return None;
+        }
+        pos += 1;
     }
-    position
+    Some(pos)
+}
+
+export!(reovim_get_op, (argument:*const u8) -> i32, {
+    if *argument == 0 {
+        0
+    } else {
+        parse_option_op(core::slice::from_raw_parts(argument, 2))
+    }
+});
+export!(reovim_get_option_prefix, (argument:*mut *mut u8) -> i32, {
+    let (prefix, advance) = parse_option_prefix(bytes(*argument));
+    *argument = (*argument).add(advance);
+    prefix
+});
+export!(reovim_find_tty_option_end, (argument:*const u8) -> *const u8, {
+    if !matches!(*argument, b'<' | b't') {
+        return ptr::null();
+    }
+    match find_tty_option_end_offset(bytes(argument)) {
+        Some(offset) => argument.add(offset),
+        None => ptr::null(),
+    }
 });
 export!(reovim_find_option_end, (argument:*const u8, index:*mut i32) -> *const u8, {
     let tty = reovim_find_tty_option_end(argument);
@@ -1900,21 +2245,45 @@ option_cb!(reovim_expand_set_chars_option, (args:*mut c_void, matches_count:*mut
     let list = variable == LISTCHARS || variable == field::<*mut u8>(*crate::value::window::host::current_win(),WINDOW_LISTCHARS);
     reovim_expand_set_opt_generic(args,if list { crate::options::retired::get_listchars_name } else { crate::options::retired::get_fillchars_name },matches_count,matches)
 });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiffoptSuboption {
+    Algorithm,
+    Inline,
+    UnknownColon,
+    Generic,
+}
+
+fn diffopt_suboption_kind(prefix: &[u8]) -> DiffoptSuboption {
+    if !prefix.ends_with(b":") {
+        DiffoptSuboption::Generic
+    } else if prefix.ends_with(b"algorithm:") {
+        DiffoptSuboption::Algorithm
+    } else if prefix.ends_with(b"inline:") {
+        DiffoptSuboption::Inline
+    } else {
+        DiffoptSuboption::UnknownColon
+    }
+}
+
 option_cb!(reovim_expand_set_diffopt, (args:*mut c_void, matches_count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let args = args.cast::<OptionExpand>();
     let pattern = load::<*const u8>((*args).context,crate::options::EXPAND_PATTERN);
-    let start = (*args).set_argument;
-    if pattern > start.cast_const() && *pattern.sub(1) == b':' {
-        let offset = pattern.offset_from(start);
-        if offset >= 10 && core::slice::from_raw_parts(pattern.sub(10),10) == b"algorithm:" {
-            return reovim_expand_set_opt_string(args,DIFF_ALGORITHM_VALUES,DIFF_ALGORITHM_VALUES_COUNT,matches_count,matches);
+    let start = (*args).set_argument.cast_const();
+    let prefix = if pattern > start {
+        core::slice::from_raw_parts(start, pattern.offset_from(start) as usize)
+    } else {
+        &[]
+    };
+    match diffopt_suboption_kind(prefix) {
+        DiffoptSuboption::Algorithm => {
+            reovim_expand_set_opt_string(args, DIFF_ALGORITHM_VALUES, DIFF_ALGORITHM_VALUES_COUNT, matches_count, matches)
         }
-        if offset >= 7 && core::slice::from_raw_parts(pattern.sub(7),7) == b"inline:" {
-            return reovim_expand_set_opt_string(args,DIFF_INLINE_VALUES,DIFF_INLINE_VALUES_COUNT,matches_count,matches);
+        DiffoptSuboption::Inline => {
+            reovim_expand_set_opt_string(args, DIFF_INLINE_VALUES, DIFF_INLINE_VALUES_COUNT, matches_count, matches)
         }
-        return 0;
+        DiffoptSuboption::UnknownColon => 0,
+        DiffoptSuboption::Generic => strings::reovim_expand_set_str_generic(args.cast(), matches_count, matches),
     }
-    strings::reovim_expand_set_str_generic(args.cast(),matches_count,matches)
 });
 option_cb!(reovim_get_eventignore_name, (context:*mut c_void, index:i32) -> *mut u8, {
     let subtract = *load::<*const u8>(context,crate::options::EXPAND_PATTERN) == b'-';
@@ -1924,6 +2293,13 @@ option_cb!(reovim_get_eventignore_name, (context:*mut c_void, index:i32) -> *mut
     parse::format_event_name_into(core::slice::from_raw_parts_mut(crate::options::host::io_buffer(),IO_CAPACITY),subtract,bytes(name));
     crate::options::host::io_buffer()
 });
+fn parse_rulerformat_width(text: &[u8]) -> Option<i32> {
+    let mut rest = text.strip_prefix(b"%")?;
+    rest = rest.strip_prefix(b"-").unwrap_or(rest);
+    let (width, consumed) = reovim_base::text::getdigits_i32_bytes(rest, true, 0);
+    (width != 0 && rest.get(consumed) == Some(&b'(')).then_some(width)
+}
+
 export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bool, column:bool) -> *const u8, {
     let window = (*args).window;
     let variable = (*args).variable.cast::<*mut u8>();
@@ -1942,16 +2318,14 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
         let win = WindowRef::from_raw_unchecked(window);
         crate::value::window::reovim_win_config_float(win.as_ptr(), win.field(win::CONFIG));
     }
-    if ruler && *value == b'%' {
-        value = value.add(1);
-        if *value == b'-' { value = value.add(1); }
-        let width = crate::options::host::digits_int(&mut value,true,0);
-        if width != 0 && *value == b'(' {
+    let val_bytes = bytes(value);
+    if ruler && val_bytes.starts_with(b"%") {
+        if let Some(width) = parse_rulerformat_width(val_bytes) {
             result = reovim_check_stl_option(*RULER_FORMAT);
             if result.is_null() { reovim_base::editor_globals::set_ru_wid(width); }
-            else if *(*variable).add(1) != b'!' { result = reovim_check_stl_option(*RULER_FORMAT); }
-        } else if *(*variable).add(1) != b'!' { result = reovim_check_stl_option(*RULER_FORMAT); }
-    } else if ruler || *value != b'%' || *value.add(1) != b'!' { result = reovim_check_stl_option(value); }
+            else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(*RULER_FORMAT); }
+        } else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(*RULER_FORMAT); }
+    } else if ruler || !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(value); }
     if ruler && result.is_null() { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col(); }
     result
 });
@@ -2286,13 +2660,21 @@ export!(reovim_find_key_len, (argument:*const u8, length:usize, has_left:bool) -
         if modifiers != 0 { 0 } else { key }
     } else { 0 }
 });
-export!(reovim_string_to_key, (argument:*mut u8) -> i32, {
-    if *argument == b'<' && *argument.add(1) != 0 { return reovim_find_key_len(argument.add(1),bytes(argument).len(),true); }
-    if *argument == b'^' && *argument.add(1) != 0 {
-        let key = ((*argument.add(1)).to_ascii_uppercase() ^ 0x40) as i32;
-        return if key == 0 { ZERO_KEY } else { key };
+fn parse_ctrl_or_single_key(arg: &[u8]) -> i32 {
+    if arg.len() >= 2 && arg[0] == b'^' {
+        let key = i32::from(arg[1].to_ascii_uppercase() ^ 0x40);
+        if key == 0 { ZERO_KEY } else { key }
+    } else {
+        i32::from(arg.first().copied().unwrap_or(0))
     }
-    *argument as i32
+}
+
+export!(reovim_string_to_key, (argument:*mut u8) -> i32, {
+    let arg_bytes = bytes(argument);
+    if arg_bytes.len() >= 2 && arg_bytes[0] == b'<' {
+        return reovim_find_key_len(argument.add(1), arg_bytes.len(), true);
+    }
+    parse_ctrl_or_single_key(arg_bytes)
 });
 export!(reovim_get_option_newval, (index:i32, flags:i32, prefix:i32, argument:*mut *mut u8, next:i32, operation:i32, option_flags:u32, variable:*mut c_void, _error:*mut u8, _capacity:usize, error_message:*mut *const u8) -> OptionValue, {
     debug_assert!(!variable.is_null());
@@ -2378,21 +2760,31 @@ export!(reovim_do_syntax_autocmd, (buffer:*mut c_void, changed:bool) -> (), {
     crate::options::host::autocommands(SYNTAX_EVENT,name,filename,changed || *SYNTAX_RECURSION == 1,buffer);
     *SYNTAX_RECURSION -= 1;
 });
+fn format_spelllang_runtime_glob(name: &[u8]) -> Option<[u8; 200]> {
+    let name = name.strip_prefix(b"cjk,").unwrap_or(name);
+    let length = name
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == b'-')
+        .count();
+    if length == 0 {
+        return None;
+    }
+    let mut output = [0u8; 200];
+    let mut position = 0usize;
+    for part in [b"spell/".as_slice(), &name[..length], b".*".as_slice()] {
+        let copied = part.len().min(199 - position);
+        output[position..position + copied].copy_from_slice(&part[..copied]);
+        position += copied;
+    }
+    Some(output)
+}
+
 export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
     let syntax = WindowRef::from_raw_unchecked(window).read(win::SYNTAX);
-    let mut name = reovim_base::typed_refs::LiveSynBlock::from_raw(syntax)
+    let name = reovim_base::typed_refs::LiveSynBlock::from_raw(syntax)
         .expect("live synblock")
         .read(reovim_base::typed_refs::synblock::SPELL_LANGUAGE);
-    if bytes(name).starts_with(b"cjk,") { name = name.add(4); }
-    let length = bytes(name).iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'-').count();
-    if length != 0 {
-        let mut output = [0u8;200];
-        let mut position = 0;
-        for part in [b"spell/".as_slice(),core::slice::from_raw_parts(name,length),b".*".as_slice()] {
-            let copied = part.len().min(199-position);
-            ptr::copy_nonoverlapping(part.as_ptr(),output.as_mut_ptr().add(position),copied);
-            position += copied;
-        }
+    if let Some(mut output) = format_spelllang_runtime_glob(bytes(name)) {
         crate::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua(output.as_mut_ptr(), 1);
     }
 });
@@ -3032,6 +3424,37 @@ export!(reovim_ExpandStringSetting, (context:*mut c_void, regex:*mut c_void, cou
     crate::allocation::xfree(value.cast());
     result
 });
+fn for_each_escaped_comma_item(input: &[u8], mut f: impl FnMut(&[u8])) {
+    let mut start = 0usize;
+    while start < input.len() {
+        let mut search = start;
+        let end = loop {
+            let Some(rel) =
+                reovim_base::text_unicode::find_char_offset(&input[search..], i32::from(b','))
+            else {
+                break input.len();
+            };
+            let comma = search + rel;
+            if comma > start && input[comma - 1] == b'\\' {
+                search = comma + 1;
+            } else {
+                break comma;
+            }
+        };
+        f(&input[start..end]);
+        if end >= input.len() {
+            break;
+        }
+        start = end + 1;
+    }
+}
+
+fn has_shortmess_flag(value: &[u8], abbrevs: &[u8], ch: i32) -> bool {
+    reovim_base::text_unicode::find_char_offset(value, ch).is_some()
+        || (reovim_base::text_unicode::find_char_offset(value, i32::from(b'a')).is_some()
+            && reovim_base::text_unicode::find_char_offset(abbrevs, ch).is_some())
+}
+
 export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, {
     let state = &*crate::options::retired::reovim_option_completion_state();
     if *state.index == -1 { return reovim_ExpandOldSetting(count,matches); }
@@ -3041,38 +3464,41 @@ export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, c
     let flags = load::<u32>(option,OPTION_FLAGS);
     if load::<i32>(option,OPTION_TYPE) == 1 { return reovim_ExpandOldSetting(count,matches); }
     if flags & OPTION_COMMA != 0 {
-        if *value == 0 { return 0; }
-        let copy = duplicate_option_text(bytes(value));
-        let mut next = copy;
+        let value_bytes = bytes(value);
+        if value_bytes.is_empty() { return 0; }
         let mut output = crate::garray::GArray{len:0,maxlen:0,itemsize:size_of::<*mut u8>() as i32,growsize:10,data:ptr::null_mut()};
-        loop {
-            let item = next;
-            let mut comma = crate::text_unicode::entry_vim_strchr(next,b',' as i32);
-            while !comma.is_null() && comma != next && *comma.sub(1) == b'\\' { comma = crate::text_unicode::entry_vim_strchr(comma.add(1),b',' as i32); }
-            if !comma.is_null() { *comma = 0; next = comma.add(1); } else { next = ptr::null_mut(); }
-            if *item != 0 && crate::options::host::regex_execute(regex,item,0) != 0 {
-                let item = reovim_escape_option_str_cmdline(item);
-                crate::garray::reovim_ga_grow(&mut output,1);
-                output.data.cast::<*mut u8>().add(output.len as usize).write(item);
+        let mut scratch = Vec::new();
+        for_each_escaped_comma_item(value_bytes, |item| {
+            if item.is_empty() {
+                return;
+            }
+            scratch.clear();
+            scratch.extend_from_slice(item);
+            scratch.push(0);
+            if crate::options::host::regex_execute(regex, scratch.as_ptr(), 0) != 0 {
+                let escaped = reovim_escape_option_str_cmdline(scratch.as_mut_ptr());
+                crate::garray::reovim_ga_grow(&mut output, 1);
+                output.data.cast::<*mut u8>().add(output.len as usize).write(escaped);
                 output.len += 1;
             }
-            if next.is_null() { break; }
-        }
-        crate::allocation::xfree(copy.cast());
+        });
         *matches = output.data.cast();
         *count = output.len;
         return 1;
     }
     if flags & OPTION_FLAG_LIST != 0 {
         if *load::<*const u8>(context,crate::options::EXPAND_PATTERN) != 0 { return 0; }
-        let length = bytes(value).len();
-        if length == 0 { return 0; }
-        let output = crate::allocation::xmalloc((length+1)*size_of::<*mut u8>()).cast::<*mut u8>();
+        let value_bytes = bytes(value);
+        if value_bytes.is_empty() { return 0; }
+        let output = crate::allocation::xmalloc((value_bytes.len() + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
         *matches = output;
-        *output = duplicate_option_text(core::slice::from_raw_parts(value,length));
-        let mut written = 1;
-        if length > 1 {
-            for index in 0..length { *output.add(written) = duplicate_option_text(core::slice::from_raw_parts(value.add(index),1)); written += 1; }
+        *output = duplicate_option_text(value_bytes);
+        let mut written = 1usize;
+        if value_bytes.len() > 1 {
+            for &ch in value_bytes {
+                *output.add(written) = duplicate_option_text(&[ch]);
+                written += 1;
+            }
         }
         *count = written as i32;
         return 1;
@@ -3081,8 +3507,12 @@ export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, c
 });
 export!(reovim_shortmess, (character:i32) -> bool, {
     let value = *SHORT_MESSAGE;
-    !value.is_null() && (!crate::text_unicode::entry_vim_strchr(value,character).is_null()
-        || (!crate::text_unicode::entry_vim_strchr(value,b'a' as i32).is_null() && !crate::text_unicode::entry_vim_strchr(crate::options::host::short_message_abbreviations(),character).is_null()))
+    !value.is_null()
+        && has_shortmess_flag(
+            bytes(value),
+            bytes(crate::options::host::short_message_abbreviations()),
+            character,
+        )
 });
 
 #[repr(C)]
@@ -3409,9 +3839,12 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
                 else if load::<i32>(option,OPTION_TYPE) == 0 { 1 }
                 else {
                     reovim_option_value2string(option,flags);
-                    let mut text = crate::options::host::name_buffer();
-                    let mut width = 0;
-                    while *text != 0 { width += crate::options::retired::ptr2cells(text); text = text.add(crate::options::host::cluster_length(text) as usize); }
+                    let width = display_width_with(bytes(crate::options::host::name_buffer()), |slice| {
+                        (
+                            crate::options::retired::ptr2cells(slice.as_ptr()),
+                            crate::options::host::cluster_length(slice.as_ptr()) as usize,
+                        )
+                    });
                     bytes(name).len() as i32 + width + 1
                 };
             if (length <= 17 && run == 1) || (length > 17 && run == 2) { items.push(option); }
@@ -3494,6 +3927,22 @@ export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bo
     if value.kind == -1 || !(*error).is_null() { return; }
     *error = reovim_set_option(index,value,flags,0,false,operation == 0,error_buffer,capacity);
 });
+fn format_set_error_into(out: &mut [u8], translated_err: &[u8], arg_span: &[u8]) {
+    if out.is_empty() {
+        return;
+    }
+    let err_len = translated_err.len().min(out.len() - 1);
+    out[..err_len].copy_from_slice(&translated_err[..err_len]);
+    out[err_len] = 0;
+    let offset = err_len + 2;
+    if offset + arg_span.len() < out.len() {
+        out[offset - 2] = b':';
+        out[offset - 1] = b' ';
+        out[offset..offset + arg_span.len()].copy_from_slice(arg_span);
+        out[offset + arg_span.len()] = 0;
+    }
+}
+
 export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
     let mut argument=argument;
     let mut shown = false;
@@ -3520,14 +3969,11 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
                     if *argument != b'=' { break; }
                 }
                 if !error.is_null() {
-                    let offset = snprintf(crate::options::host::io_buffer(), IO_CAPACITY, c"%s".as_ptr().cast(), crate::options::retired::translate(error)) as isize + 2;
-                    let length = argument.offset_from(start);
-                    if offset+length < IO_CAPACITY as isize {
-                        *crate::options::host::io_buffer().offset(offset-2) = b':';
-                        *crate::options::host::io_buffer().offset(offset-1) = b' ';
-                        ptr::copy(start,crate::options::host::io_buffer().offset(offset),length as usize);
-                        *crate::options::host::io_buffer().offset(offset+length) = 0;
-                    }
+                    let translated = bytes(crate::options::retired::translate(error));
+                    let length = argument.offset_from(start) as usize;
+                    let arg_span = core::slice::from_raw_parts(start, length);
+                    let io_buf = core::slice::from_raw_parts_mut(crate::options::host::io_buffer(), IO_CAPACITY);
+                    format_set_error_into(io_buf, translated, arg_span);
                     crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(crate::options::host::io_buffer(),IO_CAPACITY as i32);
                     *crate::value::window::host::no_wait_return() += 1;
                     crate::options::retired::error_message(crate::options::host::io_buffer());
@@ -3832,9 +4278,17 @@ pub mod host {
 #[cfg(test)]
 mod optval_tests {
     use super::{
-        OptionString, OptionValue, ShadaError, api_option_string, api_option_string_object,
-        cstr_prefix_equal, optval_bytes_equal, parse_string_flags, remove_dup_ascii_flags,
-        validate_shada,
+        DiffoptSuboption, OP_ADD, OP_PREPEND, OP_REMOVE, OPTION_COMMA, OPTION_FLAG_LIST,
+        OPTION_ONE_COMMA, OptionString, OptionValue, ShadaError, ZERO_KEY, api_option_string,
+        api_option_string_object, append_item_bytes, copy_option_value_with, cstr_prefix_equal,
+        diffopt_suboption_kind, display_width_with, every_cluster_single_cell_with,
+        find_key_item_range, find_tty_option_end_offset, for_each_escaped_comma_item,
+        format_set_error_into, format_spelllang_runtime_glob, has_shortmess_flag,
+        optval_bytes_equal, parse_ctrl_or_single_key, parse_encoded_hex_escape, parse_option_op,
+        parse_option_prefix, parse_rulerformat_width, parse_string_flags, prepend_item_bytes,
+        remove_comma_item_bytes, remove_dup_ascii_flags, remove_dup_flags_vec,
+        remove_key_item_bytes, stropt_concat_with_comma_bytes, stropt_handle_keymatch_bytes,
+        stropt_remove_val_bytes, update_breakat_flags, validate_matchpairs_with, validate_shada,
     };
 
     fn expected_bytes_equal(a: &[u8], b: &[u8]) -> bool {
@@ -3933,5 +4387,128 @@ mod optval_tests {
         let s = api_option_string(Some(b"nu"));
         assert_eq!(s.size, 2);
         assert!(!s.data.is_null());
+    }
+
+    #[test]
+    fn safe_stropt_and_keymatch_helpers() {
+        let (copied, consumed) = copy_option_value_with(b"foo\\ bar baz", |_| 1);
+        assert_eq!(copied, b"foo bar");
+        assert_eq!(consumed, 8);
+
+        assert_eq!(
+            stropt_concat_with_comma_bytes(b"a,", b"b", OP_ADD, OPTION_ONE_COMMA),
+            b"a,b"
+        );
+        assert_eq!(
+            stropt_concat_with_comma_bytes(b"a\\,", b"b", OP_ADD, OPTION_ONE_COMMA),
+            b"a\\,,b"
+        );
+        assert_eq!(
+            stropt_concat_with_comma_bytes(b"a,b", b"c", OP_PREPEND, OPTION_COMMA),
+            b"c,a,b"
+        );
+
+        assert_eq!(stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(0), 1), b"b,c");
+        assert_eq!(stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(2), 1), b"a,c");
+        assert_eq!(stropt_remove_val_bytes(b"a,b,c", OPTION_COMMA, Some(4), 1), b"a,b");
+
+        assert_eq!(find_key_item_range(b"foo:1,bar:2", b"bar:"), Some((6, 5)));
+        assert_eq!(find_key_item_range(b"foo:1,bar:2", b"baz:"), None);
+
+        let mut list = b"k:1,m:2,k:3".to_vec();
+        remove_key_item_bytes(&mut list, b"k:", Some(0));
+        assert_eq!(list, b"k:1,m:2");
+        append_item_bytes(&mut list, b"n:4");
+        assert_eq!(list, b"k:1,m:2,n:4");
+        prepend_item_bytes(&mut list, b"z:0");
+        assert_eq!(list, b"z:0,k:1,m:2,n:4");
+        remove_comma_item_bytes(&mut list, 4, 3);
+        assert_eq!(list, b"z:0,m:2,n:4");
+
+        assert_eq!(
+            stropt_handle_keymatch_bytes(b"tab:>-,trail:.", b"tab:>>,eol:$", OP_ADD),
+            Some(b"trail:.,tab:>>,eol:$".to_vec())
+        );
+        assert_eq!(
+            stropt_handle_keymatch_bytes(b"tab:>-,trail:.", b"tab:", OP_REMOVE),
+            Some(b"trail:.".to_vec())
+        );
+        assert_eq!(stropt_handle_keymatch_bytes(b"a", b"b", OP_ADD), None);
+
+        let mut flags = b"a,b,a,c".to_vec();
+        remove_dup_flags_vec(&mut flags, OPTION_ONE_COMMA | OPTION_FLAG_LIST);
+        assert_eq!(flags, b"b,a,c");
+    }
+
+    #[test]
+    fn safe_option_parsing_and_formatting_helpers() {
+        let mut breakat = [0u8; 256];
+        update_breakat_flags(b" !@", &mut breakat);
+        assert_eq!(breakat[usize::from(b' ')], 1);
+        assert_eq!(breakat[usize::from(b'!')], 1);
+        assert_eq!(breakat[usize::from(b'@')], 1);
+        assert_eq!(breakat[usize::from(b'a')], 0);
+
+        let utf8_len = |s: &[u8]| core::str::from_utf8(s).ok().and_then(|u| u.chars().next()).map_or(1, char::len_utf8);
+        let utf8_ch = |s: &[u8]| core::str::from_utf8(s).ok().and_then(|u| u.chars().next()).map_or(-1, |c| c as i32);
+        assert!(validate_matchpairs_with(b"(:),{:},[:]", utf8_len, utf8_ch));
+        assert!(validate_matchpairs_with("«:»".as_bytes(), utf8_len, utf8_ch));
+        assert!(!validate_matchpairs_with(b"(:", utf8_len, utf8_ch));
+        assert!(!validate_matchpairs_with(b"a:b:c", utf8_len, utf8_ch));
+
+        assert!(every_cluster_single_cell_with(b">>", |_| (1, 1)));
+        assert!(!every_cluster_single_cell_with(b"\t", |_| (2, 1)));
+        assert_eq!(display_width_with(b"abc", |_| (1, 1)), 3);
+
+        assert_eq!(parse_encoded_hex_escape(b"\\x41z"), Some((Ok(0x41), 4)));
+        assert_eq!(parse_encoded_hex_escape(b"\\u00e9"), Some((Ok(0xe9), 6)));
+        assert_eq!(parse_encoded_hex_escape(b"\\U0001f600"), Some((Ok(0x1f600), 10)));
+        assert_eq!(parse_encoded_hex_escape(b"\\xzz"), Some((Err(()), 2)));
+        assert_eq!(parse_encoded_hex_escape(b"plain"), None);
+
+        assert_eq!(parse_option_op(b"+=foo"), OP_ADD);
+        assert_eq!(parse_option_op(b"^=foo"), OP_PREPEND);
+        assert_eq!(parse_option_op(b"-=foo"), OP_REMOVE);
+        assert_eq!(parse_option_op(b"=foo"), 0);
+        assert_eq!(parse_option_prefix(b"nonumber"), (0, 2));
+        assert_eq!(parse_option_prefix(b"invnumber"), (2, 3));
+        assert_eq!(parse_option_prefix(b"number"), (1, 0));
+
+        assert_eq!(find_tty_option_end_offset(b"term"), Some(4));
+        assert_eq!(find_tty_option_end_offset(b"ttytype"), Some(7));
+        assert_eq!(find_tty_option_end_offset(b"<t_Co>"), Some(6));
+        assert_eq!(find_tty_option_end_offset(b"t_Co"), Some(4));
+        assert_eq!(find_tty_option_end_offset(b"textwidth"), None);
+
+        assert_eq!(diffopt_suboption_kind(b"algorithm:"), DiffoptSuboption::Algorithm);
+        assert_eq!(diffopt_suboption_kind(b"inline:"), DiffoptSuboption::Inline);
+        assert_eq!(diffopt_suboption_kind(b"other:"), DiffoptSuboption::UnknownColon);
+        assert_eq!(diffopt_suboption_kind(b"internal"), DiffoptSuboption::Generic);
+
+        assert_eq!(parse_rulerformat_width(b"%15(%l,%c%)"), Some(15));
+        assert_eq!(parse_rulerformat_width(b"%-20(%f%)"), Some(20));
+        assert_eq!(parse_rulerformat_width(b"%!v:foo"), None);
+
+        assert_eq!(parse_ctrl_or_single_key(b"^I"), 9);
+        assert_eq!(parse_ctrl_or_single_key(b"^@"), ZERO_KEY);
+        assert_eq!(parse_ctrl_or_single_key(b"x"), i32::from(b'x'));
+
+        let glob = format_spelllang_runtime_glob(b"cjk,en_us,de").unwrap();
+        let end = glob.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&glob[..end], b"spell/en.*");
+        assert_eq!(format_spelllang_runtime_glob(b",en"), None);
+
+        let mut items = Vec::new();
+        for_each_escaped_comma_item(b"a\\,b,c,", |item| items.push(item.to_vec()));
+        assert_eq!(items, vec![b"a\\,b".to_vec(), b"c".to_vec()]);
+
+        assert!(has_shortmess_flag(b"filnxtToOF", b"filnxt", i32::from(b'T')));
+        assert!(has_shortmess_flag(b"a", b"filnxt", i32::from(b'f')));
+        assert!(!has_shortmess_flag(b"f", b"filnxt", i32::from(b'T')));
+
+        let mut err_buf = [0u8; 64];
+        format_set_error_into(&mut err_buf, b"E518: Unknown option", b"foo");
+        let end = err_buf.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&err_buf[..end], b"E518: Unknown option: foo");
     }
 }

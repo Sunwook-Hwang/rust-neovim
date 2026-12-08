@@ -36,9 +36,44 @@ const BOOLEAN: i32 = 1;
 const NUMBER: i32 = 3;
 const STRING: i32 = 4;
 const TABLE: i32 = 5;
+const FUNCTION: i32 = 6;
+const USERDATA: i32 = 7;
 const FLOAT_OBJECT: i32 = 3;
 const ARRAY_OBJECT: i32 = 5;
 const DICT_OBJECT: i32 = 6;
+
+/// Typed representation of Neovim API object kind discriminants (`ApiObject::kind` / `KeyField::kind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ApiKind {
+    Nil,
+    Boolean,
+    Integer,
+    Float,
+    String,
+    Array,
+    Dict,
+    LuaRef,
+    Handle,
+    ScriptRef,
+}
+
+impl ApiKind {
+    const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Nil),
+            1 => Some(Self::Boolean),
+            2 => Some(Self::Integer),
+            3 => Some(Self::Float),
+            4 => Some(Self::String),
+            5 => Some(Self::Array),
+            6 => Some(Self::Dict),
+            7 => Some(Self::LuaRef),
+            8..=10 => Some(Self::Handle),
+            crate::script::api_object::SCRIPT_REF => Some(Self::ScriptRef),
+            _ => None,
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -74,6 +109,11 @@ pub(super) enum ConvError {
     ExpectedNumber,
     NotIntegral,
     NotBoolean,
+    StackGrowthFailed,
+    ExpectedTable,
+    InvalidTable,
+    UnsupportedType,
+    UnsupportedUserdata,
     TypeMismatch { expected_kind: i32, is_table: bool },
 }
 
@@ -84,6 +124,11 @@ impl ConvError {
             Self::ExpectedNumber => Some((ERROR_VALIDATION, c"Expected Lua number")),
             Self::NotIntegral => Some((ERROR_EXCEPTION, c"Number is not integral")),
             Self::NotBoolean => Some((ERROR_VALIDATION, c"not a boolean")),
+            Self::StackGrowthFailed => Some((ERROR_EXCEPTION, c"Lua failed to grow stack")),
+            Self::ExpectedTable => Some((ERROR_VALIDATION, c"Expected Lua table")),
+            Self::InvalidTable => Some((ERROR_VALIDATION, c"Cannot convert given Lua table")),
+            Self::UnsupportedType => Some((ERROR_VALIDATION, c"Cannot convert given Lua type")),
+            Self::UnsupportedUserdata => Some((ERROR_VALIDATION, c"Cannot convert userdata")),
             Self::TypeMismatch { .. } => None,
         }
     }
@@ -289,13 +334,11 @@ pub(super) fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind:
 /// # Safety
 /// `text.data` must be readable for `text.size` bytes when `text.size > 0`.
 pub(crate) unsafe fn push_string(lua: LuaStack, text: ApiString, _flags: i32) {
-    // SAFETY: Caller provides a valid `ApiString` (`data` readable for `size` bytes when non-empty).
-    let bytes = unsafe {
-        if text.size == 0 || text.data.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text.data, text.size)
-        }
+    let bytes = if text.size == 0 || text.data.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller provides a valid `ApiString` (`data` readable for `size` bytes when non-empty).
+        unsafe { core::slice::from_raw_parts(text.data, text.size) }
     };
     lua.push_bytes(bytes);
 }
@@ -527,29 +570,29 @@ pub(crate) unsafe fn push_dict(lua: LuaStack, dict: ApiDict, flags: i32) {
 pub(crate) unsafe fn push_object(lua: LuaStack, object: *mut ApiObject, flags: i32) {
     // SAFETY: Caller provides a valid `*mut ApiObject`.
     unsafe {
-        match (*object).kind {
-            0 => {
+        match ApiKind::from_raw((*object).kind) {
+            Some(ApiKind::Nil) => {
                 if flags & 1 != 0 {
                     lua.push_nil();
                 } else {
                     lua.push_nil_ref();
                 }
             }
-            1 => lua.push_bool((*object).data.boolean),
-            2 => lua.push_number((*object).data.integer as f64),
-            3 => push_float(lua, (*object).data.floating, flags),
-            4 => push_string(lua, (*object).data.string, flags),
-            5 => push_array(lua, (*object).data.array, flags),
-            6 => push_dict(lua, (*object).data.dict, flags),
-            7 => {
+            Some(ApiKind::Boolean) => lua.push_bool((*object).data.boolean),
+            Some(ApiKind::Integer) => lua.push_number((*object).data.integer as f64),
+            Some(ApiKind::Float) => push_float(lua, (*object).data.floating, flags),
+            Some(ApiKind::String) => push_string(lua, (*object).data.string, flags),
+            Some(ApiKind::Array) => push_array(lua, (*object).data.array, flags),
+            Some(ApiKind::Dict) => push_dict(lua, (*object).data.dict, flags),
+            Some(ApiKind::LuaRef) => {
                 executor::retired::nlua_pushref(lua.as_ptr(), (*object).data.lua_ref);
                 if flags & 2 != 0 {
                     executor::retired::api_free_luaref((*object).data.lua_ref);
                     (*object).data.lua_ref = -2;
                 }
             }
-            8..=10 => lua.push_number(f64::from((*object).data.integer as i32)),
-            crate::script::api_object::SCRIPT_REF => {
+            Some(ApiKind::Handle) => lua.push_number(f64::from((*object).data.integer as i32)),
+            Some(ApiKind::ScriptRef) => {
                 if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&*object) {
                     let owned_id = if flags & 2 != 0 {
                         (*object).kind = 0;
@@ -562,7 +605,7 @@ pub(crate) unsafe fn push_object(lua: LuaStack, object: *mut ApiObject, flags: i
                     lua.push_nil();
                 }
             }
-            _ => {}
+            None => {}
         }
     }
 }
@@ -633,29 +676,93 @@ fn push_script_ref_closure(lua: LuaStack, engine: crate::script::ScriptEngine, i
 
 pub(crate) use push_array as reovim_lua_push_array;
 pub(crate) use push_object as reovim_lua_push_object;
+fn empty_api_array() -> ApiArray {
+    ApiArray {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    }
+}
+
+fn empty_api_dict() -> ApiDict {
+    ApiDict {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    }
+}
+
 fn nil_object() -> ApiObject {
     ApiObject {
         kind: 0,
         data: ApiData {
-            array: ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
+            array: empty_api_array(),
         },
     }
 }
-unsafe fn arena_alloc_typed<T>(arena: *mut Arena, length: usize) -> *mut T {
-    // SAFETY: Caller provides a valid `Arena*` (or null for heap allocation) for `length` items of `T`.
-    unsafe {
-        allocation::reovim_arena_alloc(arena, length * core::mem::size_of::<T>(), true).cast()
+
+/// Pure Safe Rust checked byte-size calculation for typed arena/heap slice allocations.
+fn checked_alloc_bytes<T>(length: usize) -> usize {
+    length
+        .checked_mul(core::mem::size_of::<T>())
+        .expect("allocation size overflow")
+}
+
+/// Pure Safe Rust Lua table iterator advancing until the next `STRING` key is on top of the stack.
+fn next_string_key(lua: LuaStack) -> bool {
+    while lua.next(-2) {
+        if lua.type_at(-2) == STRING {
+            return true;
+        }
+        lua.pop(1);
+    }
+    false
+}
+
+/// Pure Safe Rust check whether a Lua userdata at stack top equals the `vim.NIL` singleton.
+fn is_lua_nil_userdata(lua: LuaStack) -> bool {
+    lua.push_nil_ref();
+    let nil = lua.raw_equal(-2, -1);
+    lua.pop(1);
+    nil
+}
+
+/// Pure Safe Rust scalar Lua-to-`ApiObject` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
+fn pop_scalar_api_object(lua: LuaStack, lua_type: i32) -> Option<ApiObject> {
+    match lua_type {
+        NIL => Some(nil_object()),
+        BOOLEAN => Some(ApiObject {
+            kind: 1,
+            data: ApiData {
+                boolean: lua.to_bool(-1),
+            },
+        }),
+        NUMBER => {
+            let number = lua.to_number(-1);
+            if let Some(int_val) = lua_number_to_i64(number) {
+                Some(ApiObject {
+                    kind: 2,
+                    data: ApiData { integer: int_val },
+                })
+            } else {
+                Some(ApiObject {
+                    kind: 3,
+                    data: ApiData { floating: number },
+                })
+            }
+        }
+        _ => None,
     }
 }
+
 #[derive(Clone, Copy)]
 struct ObjectItem {
     object: *mut ApiObject,
     container: bool,
 }
+
+/// # Safety
+/// `arena` (when non-null) and `error` must be valid pointers.
 pub(crate) unsafe fn pop_object(
     lua: LuaStack,
     reference: bool,
@@ -675,11 +782,7 @@ pub(crate) unsafe fn pop_object(
             let mut current = stack.pop();
             if current.container {
                 if !lua.check_stack(lua.get_top() + 3) {
-                    crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                        error,
-                        ERROR_EXCEPTION,
-                        c"Lua failed to grow stack".as_ptr().cast(),
-                    );
+                    write_conv_error(error, ConvError::StackGrowthFailed);
                     break;
                 }
                 if (*current.object).kind == DICT_OBJECT {
@@ -688,19 +791,17 @@ pub(crate) unsafe fn pop_object(
                         lua.pop(2);
                         continue;
                     }
-                    let mut found = false;
-                    while lua.next(-2) {
-                        if lua.type_at(-2) == STRING {
-                            found = true;
-                            break;
-                        }
-                        lua.pop(1);
-                    }
-                    if found {
+                    if next_string_key(lua) {
                         let bytes = lua.bytes_at(-2);
                         let index = (*container).size;
                         (*container).size += 1;
-                        let pair = (*container).items.add(index);
+                        let pairs = core::slice::from_raw_parts_mut(
+                            (*container)
+                                .items
+                                .cast::<core::mem::MaybeUninit<ApiPair>>(),
+                            (*container).capacity,
+                        );
+                        let pair = pairs[index].as_mut_ptr();
                         (*pair).key = ApiString {
                             data: allocation::reovim_arena_memdupz(
                                 arena,
@@ -727,120 +828,107 @@ pub(crate) unsafe fn pop_object(
                     let index = (*container).size;
                     (*container).size += 1;
                     lua.raw_geti(-1, (index as i32).wrapping_add(1));
+                    let items = core::slice::from_raw_parts_mut(
+                        (*container)
+                            .items
+                            .cast::<core::mem::MaybeUninit<ApiObject>>(),
+                        (*container).capacity,
+                    );
                     stack.push(current);
                     current = ObjectItem {
-                        object: (*container).items.add(index),
+                        object: items[index].as_mut_ptr(),
                         container: false,
                     };
                 }
             }
             *current.object = nil_object();
-            match lua.type_at(-1) {
-                NIL => {}
-                BOOLEAN => {
-                    (*current.object).kind = 1;
-                    (*current.object).data.boolean = lua.to_bool(-1);
-                }
-                STRING => {
-                    let bytes = lua.bytes_at(-1);
-                    (*current.object).kind = 4;
-                    (*current.object).data.string = ApiString {
-                        data: allocation::reovim_arena_memdupz(arena, bytes.as_ptr(), bytes.len()),
-                        size: bytes.len(),
-                    };
-                }
-                NUMBER => {
-                    let number = lua.to_number(-1);
-                    if let Some(int_val) = lua_number_to_i64(number) {
-                        (*current.object).kind = 2;
-                        (*current.object).data.integer = int_val;
-                    } else {
-                        (*current.object).kind = 3;
-                        (*current.object).data.floating = number;
+            let lua_type = lua.type_at(-1);
+            if let Some(scalar) = pop_scalar_api_object(lua, lua_type) {
+                *current.object = scalar;
+            } else {
+                match lua_type {
+                    STRING => {
+                        let bytes = lua.bytes_at(-1);
+                        (*current.object).kind = 4;
+                        (*current.object).data.string = ApiString {
+                            data: allocation::reovim_arena_memdupz(
+                                arena,
+                                bytes.as_ptr(),
+                                bytes.len(),
+                            ),
+                            size: bytes.len(),
+                        };
                     }
-                }
-                TABLE => {
-                    let props = traverse(lua);
-                    match props.kind {
-                        ARRAY_OBJECT => {
-                            (*current.object).kind = ARRAY_OBJECT;
-                            (*current.object).data.array = ApiArray {
-                                size: 0,
-                                capacity: 0,
-                                items: ptr::null_mut(),
-                            };
-                            if props.max_index != 0 {
-                                (*current.object).data.array = ApiArray {
-                                    size: 0,
-                                    capacity: props.max_index,
-                                    items: arena_alloc_typed::<ApiObject>(arena, props.max_index),
-                                };
-                                current.container = true;
-                                stack.push(current);
+                    TABLE => {
+                        let props = traverse(lua);
+                        match props.kind {
+                            ARRAY_OBJECT => {
+                                (*current.object).kind = ARRAY_OBJECT;
+                                (*current.object).data.array = empty_api_array();
+                                if props.max_index != 0 {
+                                    let items = allocation::reovim_arena_alloc(
+                                        arena,
+                                        checked_alloc_bytes::<ApiObject>(props.max_index),
+                                        true,
+                                    )
+                                    .cast();
+                                    (*current.object).data.array = ApiArray {
+                                        size: 0,
+                                        capacity: props.max_index,
+                                        items,
+                                    };
+                                    current.container = true;
+                                    stack.push(current);
+                                }
                             }
-                        }
-                        DICT_OBJECT => {
-                            (*current.object).kind = DICT_OBJECT;
-                            (*current.object).data.dict = ApiDict {
-                                size: 0,
-                                capacity: 0,
-                                items: ptr::null_mut(),
-                            };
-                            if props.string_keys != 0 {
-                                (*current.object).data.dict = ApiDict {
-                                    size: 0,
-                                    capacity: props.string_keys,
-                                    items: arena_alloc_typed::<ApiPair>(arena, props.string_keys),
-                                };
-                                current.container = true;
-                                stack.push(current);
-                                lua.push_nil();
+                            DICT_OBJECT => {
+                                (*current.object).kind = DICT_OBJECT;
+                                (*current.object).data.dict = empty_api_dict();
+                                if props.string_keys != 0 {
+                                    let items = allocation::reovim_arena_alloc(
+                                        arena,
+                                        checked_alloc_bytes::<ApiPair>(props.string_keys),
+                                        true,
+                                    )
+                                    .cast();
+                                    (*current.object).data.dict = ApiDict {
+                                        size: 0,
+                                        capacity: props.string_keys,
+                                        items,
+                                    };
+                                    current.container = true;
+                                    stack.push(current);
+                                    lua.push_nil();
+                                }
                             }
+                            FLOAT_OBJECT => {
+                                *current.object = ApiObject {
+                                    kind: FLOAT_OBJECT,
+                                    data: ApiData {
+                                        floating: props.value,
+                                    },
+                                };
+                            }
+                            NIL => write_conv_error(error, ConvError::InvalidTable),
+                            _ => std::process::abort(),
                         }
-                        FLOAT_OBJECT => {
-                            (*current.object).kind = FLOAT_OBJECT;
-                            (*current.object).data.floating = props.value;
+                    }
+                    FUNCTION => {
+                        if reference {
+                            (*current.object).kind = 7;
+                            (*current.object).data.lua_ref =
+                                executor::retired::nlua_ref_global(lua.as_ptr(), -1);
+                        } else {
+                            write_conv_error(error, ConvError::UnsupportedType);
                         }
-                        NIL => {
-                            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                                error,
-                                ERROR_VALIDATION,
-                                c"Cannot convert given Lua table".as_ptr().cast(),
-                            )
+                    }
+                    USERDATA => {
+                        if !is_lua_nil_userdata(lua) {
+                            write_conv_error(error, ConvError::UnsupportedUserdata);
                         }
-                        _ => std::process::abort(),
                     }
+                    _ => write_conv_error(error, ConvError::UnsupportedType),
                 }
-                6 => {
-                    if reference {
-                        (*current.object).kind = 7;
-                        (*current.object).data.lua_ref =
-                            executor::retired::nlua_ref_global(lua.as_ptr(), -1);
-                    } else {
-                        crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                            error,
-                            ERROR_VALIDATION,
-                            c"Cannot convert given Lua type".as_ptr().cast(),
-                        );
-                    }
-                }
-                7 => {
-                    lua.push_nil_ref();
-                    let nil = lua.raw_equal(-2, -1);
-                    lua.pop(1);
-                    if !nil {
-                        crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                            error,
-                            ERROR_VALIDATION,
-                            c"Cannot convert userdata".as_ptr().cast(),
-                        );
-                    }
-                }
-                _ => crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                    error,
-                    ERROR_VALIDATION,
-                    c"Cannot convert given Lua type".as_ptr().cast(),
-                ),
             }
             if !current.container {
                 lua.pop(1);
@@ -868,22 +956,27 @@ pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut Api
             Ok(props) => props,
             Err(err) => {
                 write_conv_error(error, err);
-                return ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
+                return empty_api_array();
             }
         };
         let mut result = ApiArray {
             size: 0,
             capacity: props.max_index,
-            items: arena_alloc_typed::<ApiObject>(arena, props.max_index),
+            items: allocation::reovim_arena_alloc(
+                arena,
+                checked_alloc_bytes::<ApiObject>(props.max_index),
+                true,
+            )
+            .cast(),
         };
         if props.max_index == 0 {
             lua.pop(1);
             return result;
         }
+        let items = core::slice::from_raw_parts_mut(
+            result.items.cast::<core::mem::MaybeUninit<ApiObject>>(),
+            props.max_index,
+        );
         for index in 1..=props.max_index {
             lua.raw_geti(-1, index as i32);
             let value = pop_object(lua, false, arena, error);
@@ -892,13 +985,9 @@ pub(crate) unsafe fn pop_array(lua: LuaStack, arena: *mut Arena, error: *mut Api
                 if arena.is_null() {
                     crate::api::incoming::reovim_api_direct_api_free_array(result);
                 }
-                return ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
+                return empty_api_array();
             }
-            ptr::write(result.items.add(result.size), value);
+            items[result.size].write(value);
             result.size += 1;
         }
         lua.pop(1);
@@ -922,22 +1011,27 @@ pub(crate) unsafe fn pop_dict(
             Err(err) => {
                 write_conv_error(error, err);
                 lua.pop(1);
-                return ApiDict {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
+                return empty_api_dict();
             }
         };
         let mut result = ApiDict {
             size: 0,
             capacity: props.string_keys,
-            items: arena_alloc_typed::<ApiPair>(arena, props.string_keys),
+            items: allocation::reovim_arena_alloc(
+                arena,
+                checked_alloc_bytes::<ApiPair>(props.string_keys),
+                true,
+            )
+            .cast(),
         };
         if props.string_keys == 0 {
             lua.pop(1);
             return result;
         }
+        let items = core::slice::from_raw_parts_mut(
+            result.items.cast::<core::mem::MaybeUninit<ApiPair>>(),
+            props.string_keys,
+        );
         lua.push_nil();
         let mut index = 0;
         while lua.next(-2) && index < props.string_keys {
@@ -946,7 +1040,7 @@ pub(crate) unsafe fn pop_dict(
                 let key = pop_string(lua, arena, error);
                 if (*error).kind == ERROR_NONE {
                     let value = pop_object(lua, reference, arena, error);
-                    ptr::write(result.items.add(result.size), ApiPair { key, value });
+                    items[result.size].write(ApiPair { key, value });
                     result.size += 1;
                 } else {
                     lua.pop(1);
@@ -956,11 +1050,7 @@ pub(crate) unsafe fn pop_dict(
                         crate::api::incoming::reovim_api_direct_api_free_dict(result);
                     }
                     lua.pop(2);
-                    return ApiDict {
-                        size: 0,
-                        capacity: 0,
-                        items: ptr::null_mut(),
-                    };
+                    return empty_api_dict();
                 }
                 index += 1;
             } else {
@@ -1015,6 +1105,62 @@ impl ValueItem {
         }
     }
 }
+/// Pure Safe Rust scalar Lua-to-`Value` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
+fn pop_scalar_value(lua: LuaStack, lua_type: i32) -> Option<Value> {
+    match lua_type {
+        NIL => Some(Value {
+            kind: 8,
+            lock: 0,
+            data: Payload {
+                small: SPECIAL_NULL,
+            },
+        }),
+        BOOLEAN => Some(Value {
+            kind: 7,
+            lock: 0,
+            data: Payload {
+                small: i32::from(lua.to_bool(-1)),
+            },
+        }),
+        NUMBER => {
+            let number = lua.to_number(-1);
+            if let Some(int_val) = lua_number_to_i64(number) {
+                Some(Value {
+                    kind: 1,
+                    lock: 0,
+                    data: Payload { number: int_val },
+                })
+            } else {
+                Some(Value {
+                    kind: 6,
+                    lock: 0,
+                    data: Payload { float: number },
+                })
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust parent-table cycle check for `pop_value`.
+fn find_recursive_parent(lua: LuaStack, stack: &Stack<ValueItem>) -> Option<*mut Value> {
+    for index in 0..stack.len() {
+        let parent = stack.item(index);
+        if parent.container && lua.raw_equal(-1, parent.index) {
+            return Some(parent.value);
+        }
+    }
+    None
+}
+
+/// Pure Safe Rust diagnostic message selector for unsupported Lua values in `pop_value`.
+const fn value_error_cstr(lua_type: i32) -> &'static core::ffi::CStr {
+    match lua_type {
+        TABLE => c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys",
+        _ => c"E5101: Cannot convert given Lua type",
+    }
+}
+
 /// # Safety
 /// `output` must point to a writable `Value`.
 pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
@@ -1033,15 +1179,7 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
             let mut current = stack.pop();
             if current.container {
                 if current.special || (*current.value).kind == 5 {
-                    let mut found = false;
-                    while lua.next(-2) {
-                        if lua.type_at(-2) == STRING {
-                            found = true;
-                            break;
-                        }
-                        lua.pop(1);
-                    }
-                    if found {
+                    if next_string_key(lua) {
                         let bytes = lua.bytes_at(-2);
                         let (text, length) = (bytes.as_ptr(), bytes.len());
                         if current.special {
@@ -1095,90 +1233,46 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                 lock: 0,
                 data: Payload { number: 0 },
             };
-            match lua.type_at(-1) {
-                NIL => {
-                    (*current.value).kind = 8;
-                    (*current.value).data.small = SPECIAL_NULL;
-                }
-                BOOLEAN => {
-                    (*current.value).kind = 7;
-                    (*current.value).data.small = i32::from(lua.to_bool(-1));
-                }
-                STRING => {
-                    let bytes = lua.bytes_at(-1);
-                    *current.value =
-                        decode::reovim_decode_string(bytes.as_ptr(), bytes.len(), false, false);
-                }
-                NUMBER => {
-                    let number = lua.to_number(-1);
-                    if let Some(int_val) = lua_number_to_i64(number) {
-                        (*current.value).data.number = int_val;
-                    } else {
-                        (*current.value).kind = 6;
-                        (*current.value).data.float = number;
+            let lua_type = lua.type_at(-1);
+            if let Some(scalar) = pop_scalar_value(lua, lua_type) {
+                *current.value = scalar;
+            } else {
+                match lua_type {
+                    STRING => {
+                        let bytes = lua.bytes_at(-1);
+                        *current.value =
+                            decode::reovim_decode_string(bytes.as_ptr(), bytes.len(), false, false);
                     }
-                }
-                TABLE => {
-                    let mut reference = crate::value::typval_retired::LUA_NOREF;
-                    if lua.get_metatable(-1) {
-                        lua.pop(1);
-                        reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
-                    }
-                    let props = traverse(lua);
-                    let mut recursive = false;
-                    for index in 0..stack.len() {
-                        let parent = stack.item(index);
-                        if parent.container && lua.raw_equal(-1, parent.index) {
-                            value::reovim_tv_copy(parent.value, current.value);
-                            current.container = false;
-                            recursive = true;
-                            break;
+                    TABLE => {
+                        let mut reference = crate::value::typval_retired::LUA_NOREF;
+                        if lua.get_metatable(-1) {
+                            lua.pop(1);
+                            reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
                         }
-                    }
-                    if !recursive {
-                        match props.kind {
-                            ARRAY_OBJECT => {
-                                let list = value::reovim_tv_list_alloc(props.max_index as isize);
-                                (*list).lua_ref = reference;
-                                (*list).refs += 1;
-                                *current.value = Value {
-                                    kind: 4,
-                                    lock: 0,
-                                    data: Payload { list },
-                                };
-                                current.length = props.max_index;
-                                if props.max_index != 0 {
-                                    current.container = true;
-                                    current.index = lua.get_top();
-                                    stack.push(current);
-                                }
-                            }
-                            DICT_OBJECT => {
-                                if props.string_keys == 0 {
-                                    let dict = value::reovim_tv_dict_alloc();
-                                    (*dict).refs += 1;
-                                    (*dict).lua_ref = reference;
+                        let props = traverse(lua);
+                        if let Some(parent_value) = find_recursive_parent(lua, &stack) {
+                            value::reovim_tv_copy(parent_value, current.value);
+                            current.container = false;
+                        } else {
+                            match props.kind {
+                                ARRAY_OBJECT => {
+                                    let list = value::reovim_tv_list_alloc(props.max_index as isize);
+                                    (*list).lua_ref = reference;
+                                    (*list).refs += 1;
                                     *current.value = Value {
-                                        kind: 5,
+                                        kind: 4,
                                         lock: 0,
-                                        data: Payload { dict },
+                                        data: Payload { list },
                                     };
-                                } else {
-                                    current.special = props.string_with_nul;
-                                    if current.special {
-                                        decode::reovim_decode_map(
-                                            current.value,
-                                            props.string_keys as isize,
-                                        );
-                                        let item = value::reovim_tv_dict_find(
-                                            (*current.value).data.dict,
-                                            c"_VAL".as_ptr().cast(),
-                                            4,
-                                        );
-                                        current.value = ptr::addr_of_mut!((*item).value);
-                                        (*(*current.value).data.list).lua_ref = reference;
-                                        current.length = props.string_keys;
-                                    } else {
+                                    current.length = props.max_index;
+                                    if props.max_index != 0 {
+                                        current.container = true;
+                                        current.index = lua.get_top();
+                                        stack.push(current);
+                                    }
+                                }
+                                DICT_OBJECT => {
+                                    if props.string_keys == 0 {
                                         let dict = value::reovim_tv_dict_alloc();
                                         (*dict).refs += 1;
                                         (*dict).lua_ref = reference;
@@ -1187,57 +1281,84 @@ pub(crate) unsafe fn pop_value(lua: LuaStack, output: *mut Value) -> bool {
                                             lock: 0,
                                             data: Payload { dict },
                                         };
+                                    } else {
+                                        current.special = props.string_with_nul;
+                                        if current.special {
+                                            decode::reovim_decode_map(
+                                                current.value,
+                                                props.string_keys as isize,
+                                            );
+                                            let item = value::reovim_tv_dict_find(
+                                                (*current.value).data.dict,
+                                                c"_VAL".as_ptr().cast(),
+                                                4,
+                                            );
+                                            current.value = ptr::addr_of_mut!((*item).value);
+                                            (*(*current.value).data.list).lua_ref = reference;
+                                            current.length = props.string_keys;
+                                        } else {
+                                            let dict = value::reovim_tv_dict_alloc();
+                                            (*dict).refs += 1;
+                                            (*dict).lua_ref = reference;
+                                            *current.value = Value {
+                                                kind: 5,
+                                                lock: 0,
+                                                data: Payload { dict },
+                                            };
+                                        }
+                                        current.container = true;
+                                        current.index = lua.get_top();
+                                        stack.push(current);
+                                        lua.push_nil();
                                     }
-                                    current.container = true;
-                                    current.index = lua.get_top();
-                                    stack.push(current);
-                                    lua.push_nil();
                                 }
+                                FLOAT_OBJECT => {
+                                    (*current.value).kind = 6;
+                                    (*current.value).data.float = props.value;
+                                }
+                                NIL => {
+                                    let msg = value_error_cstr(TABLE);
+                                    (crate::value::typval_retired::reovim_value_message)(
+                                        crate::value::typval_retired::reovim_value_translate(
+                                            msg.as_ptr().cast(),
+                                        ),
+                                    );
+                                    success = false;
+                                }
+                                _ => std::process::abort(),
                             }
-                            FLOAT_OBJECT => {
-                                (*current.value).kind = 6;
-                                (*current.value).data.float = props.value;
-                            }
-                            NIL => {
-                                (crate::value::typval_retired::reovim_value_message)(crate::value::typval_retired::reovim_value_translate(c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys".as_ptr().cast()));
-                                success = false;
-                            }
-                            _ => std::process::abort(),
                         }
                     }
-                }
-                6 => {
-                    let reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
-                    let name = userfunc::reovim_user_register_luafunc(reference);
-                    let size = crate::garray::string_len(name) + 1;
-                    let copy = crate::allocation::xmalloc(size).cast::<u8>();
-                    ptr::copy_nonoverlapping(name, copy, size);
-                    (*current.value).kind = 3;
-                    (*current.value).data.string = copy;
-                }
-                7 => {
-                    lua.push_nil_ref();
-                    let nil = lua.raw_equal(-2, -1);
-                    lua.pop(1);
-                    if nil {
-                        (*current.value).kind = 8;
-                        (*current.value).data.small = SPECIAL_NULL;
-                    } else {
+                    FUNCTION => {
+                        let reference = executor::retired::nlua_ref_global(lua.as_ptr(), -1);
+                        let name = userfunc::reovim_user_register_luafunc(reference);
+                        let copy = crate::allocation::reovim_xstrdup(name);
+                        (*current.value).kind = 3;
+                        (*current.value).data.string = copy;
+                    }
+                    USERDATA => {
+                        if is_lua_nil_userdata(lua) {
+                            (*current.value).kind = 8;
+                            (*current.value).data.small = SPECIAL_NULL;
+                        } else {
+                            let msg = value_error_cstr(USERDATA);
+                            (crate::value::typval_retired::reovim_value_message)(
+                                crate::value::typval_retired::reovim_value_translate(
+                                    msg.as_ptr().cast(),
+                                ),
+                            );
+                            success = false;
+                        }
+                    }
+                    _ => {
+                        let msg = value_error_cstr(lua_type);
                         (crate::value::typval_retired::reovim_value_message)(
                             crate::value::typval_retired::reovim_value_translate(
-                                c"E5101: Cannot convert given Lua type".as_ptr().cast(),
+                                msg.as_ptr().cast(),
                             ),
                         );
                         success = false;
                     }
-                }
-                _ => {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        crate::value::typval_retired::reovim_value_translate(
-                            c"E5101: Cannot convert given Lua type".as_ptr().cast(),
-                        ),
-                    );
-                    success = false;
                 }
             }
             if !current.container {
@@ -1269,6 +1390,69 @@ pub struct KeyField {
     highlight: bool,
 }
 pub type FieldLookup = unsafe extern "C-unwind" fn(*const u8, usize) -> *mut KeyField;
+/// Pure Safe Rust optional field presence bitmask (`0..64` -> `Some(1 << optional)`).
+const fn keyfield_optional_mask(optional: i32) -> Option<u64> {
+    if optional >= 0 && (optional as u32) < 64 {
+        Some(1u64 << (optional as u32))
+    } else {
+        None
+    }
+}
+
+/// Pure Safe Rust integer or highlight-group-name reader for `pop_keydict`.
+fn pop_keydict_integer(lua: LuaStack, highlight: bool) -> Result<i64, ConvError> {
+    let kind = lua.type_at(-1);
+    if highlight && kind == STRING {
+        let bytes = lua.bytes_at(-1);
+        let group = if bytes.is_empty() {
+            0
+        } else {
+            // SAFETY: `bytes` is a valid non-empty slice from `LuaStack::bytes_at`.
+            i64::from(unsafe {
+                converter_retired::syn_check_group(bytes.as_ptr(), bytes.len())
+            })
+        };
+        lua.pop(1);
+        return Ok(group);
+    }
+    pop_integer_with_type_val(lua, kind)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyScalar {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Handle(i32),
+}
+
+impl KeyScalar {
+    const fn fallback_for(kind: ApiKind) -> Option<Self> {
+        match kind {
+            ApiKind::Boolean => Some(Self::Bool(false)),
+            ApiKind::Integer => Some(Self::Int(0)),
+            ApiKind::Float => Some(Self::Float(0.0)),
+            ApiKind::Handle => Some(Self::Handle(-1)),
+            _ => None,
+        }
+    }
+}
+
+/// Pure Safe Rust scalar reader for `KeyDict` fields (`Boolean`, `Integer`, `Float`, `Handle`).
+fn pop_keydict_scalar(
+    lua: LuaStack,
+    kind: ApiKind,
+    highlight: bool,
+) -> Option<Result<KeyScalar, ConvError>> {
+    match kind {
+        ApiKind::Boolean => Some(pop_boolean_strict_val(lua).map(KeyScalar::Bool)),
+        ApiKind::Integer => Some(pop_keydict_integer(lua, highlight).map(KeyScalar::Int)),
+        ApiKind::Float => Some(pop_float_val(lua).map(KeyScalar::Float)),
+        ApiKind::Handle => Some(pop_handle_val(lua).map(KeyScalar::Handle)),
+        _ => None,
+    }
+}
+
 /// # Safety
 /// `output`, `error_option`, optional `arena`, and `error` must be valid pointers matching `lookup`.
 pub(crate) unsafe fn pop_keydict(
@@ -1282,11 +1466,7 @@ pub(crate) unsafe fn pop_keydict(
     // SAFETY: Caller provides valid KeyDict output buffer, lookup fn, optional `Arena*`, and `ApiError*`.
     unsafe {
         if lua.type_at(-1) != TABLE {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                error,
-                ERROR_VALIDATION,
-                c"Expected Lua table".as_ptr().cast(),
-            );
+            write_conv_error(error, ConvError::ExpectedTable);
             lua.pop(-1);
             return;
         }
@@ -1305,73 +1485,50 @@ pub(crate) unsafe fn pop_keydict(
                 lua.pop(3);
                 return;
             }
-            if (*field).optional >= 0 {
-                *output.cast::<u64>() |= 1u64 << (*field).optional;
+            if let Some(mask) = keyfield_optional_mask((*field).optional) {
+                *output.cast::<u64>() |= mask;
             }
             let destination = output.cast::<u8>().add((*field).offset);
-            match (*field).kind {
-                0 => ptr::write(
-                    destination.cast::<ApiObject>(),
-                    pop_object(lua, true, arena, error),
-                ),
-                1 => ptr::write(
-                    destination.cast::<bool>(),
-                    pop_boolean_strict_val(lua).unwrap_or_else(|e| {
+            let Some(field_kind) = ApiKind::from_raw((*field).kind) else {
+                std::process::abort();
+            };
+            if let Some(scalar_res) = pop_keydict_scalar(lua, field_kind, (*field).highlight) {
+                let scalar = match scalar_res {
+                    Ok(v) => v,
+                    Err(e) => {
                         write_conv_error(error, e);
-                        false
-                    }),
-                ),
-                2 => {
-                    let number = if (*field).highlight {
-                        let kind = lua.type_at(-1);
-                        if kind == STRING {
-                            let bytes = lua.bytes_at(-1);
-                            let (name, length) = (bytes.as_ptr(), bytes.len());
-                            lua.pop(1);
-                            if length > 0 {
-                                i64::from(converter_retired::syn_check_group(name, length))
-                            } else {
-                                0
-                            }
-                        } else {
-                            pop_integer_with_type_val(lua, kind).unwrap_or_else(|e| {
-                                write_conv_error(error, e);
-                                0
-                            })
-                        }
-                    } else {
-                        pop_integer_val(lua).unwrap_or_else(|e| {
-                            write_conv_error(error, e);
-                            0
-                        })
-                    };
-                    ptr::write(destination.cast::<i64>(), number);
+                        KeyScalar::fallback_for(field_kind).expect("scalar kind has fallback")
+                    }
+                };
+                match scalar {
+                    KeyScalar::Bool(v) => ptr::write(destination.cast::<bool>(), v),
+                    KeyScalar::Int(v) => ptr::write(destination.cast::<i64>(), v),
+                    KeyScalar::Float(v) => ptr::write(destination.cast::<f64>(), v),
+                    KeyScalar::Handle(v) => ptr::write(destination.cast::<i32>(), v),
                 }
-                3 => ptr::write(
-                    destination.cast::<f64>(),
-                    pop_float_val(lua).unwrap_or_else(|e| {
-                        write_conv_error(error, e);
-                        0.0
-                    }),
-                ),
-                4 => ptr::write(
-                    destination.cast::<ApiString>(),
-                    pop_string(lua, arena, error),
-                ),
-                5 => ptr::write(destination.cast::<ApiArray>(), pop_array(lua, arena, error)),
-                6 => ptr::write(
-                    destination.cast::<ApiDict>(),
-                    pop_dict(lua, false, arena, error),
-                ),
-                7 => ptr::write(destination.cast::<i32>(), pop_ref(lua, arena, error)),
-                8..=10 => ptr::write(
-                    destination.cast::<i32>(),
-                    pop_handle_val(lua).unwrap_or_else(|e| {
-                        write_conv_error(error, e);
-                        -1
-                    }),
-                ),
-                _ => std::process::abort(),
+            } else {
+                match field_kind {
+                    ApiKind::Nil => ptr::write(
+                        destination.cast::<ApiObject>(),
+                        pop_object(lua, true, arena, error),
+                    ),
+                    ApiKind::String => ptr::write(
+                        destination.cast::<ApiString>(),
+                        pop_string(lua, arena, error),
+                    ),
+                    ApiKind::Array => ptr::write(
+                        destination.cast::<ApiArray>(),
+                        pop_array(lua, arena, error),
+                    ),
+                    ApiKind::Dict => ptr::write(
+                        destination.cast::<ApiDict>(),
+                        pop_dict(lua, false, arena, error),
+                    ),
+                    ApiKind::LuaRef => {
+                        ptr::write(destination.cast::<i32>(), pop_ref(lua, arena, error))
+                    }
+                    _ => std::process::abort(),
+                }
             }
             if (*error).kind != ERROR_NONE {
                 *error_option = (*field).name;
@@ -1388,30 +1545,31 @@ pub(crate) unsafe fn push_keydict(lua: LuaStack, output: *mut c_void, fields: *m
     // SAFETY: Caller provides an initialized KeyDict `output` and static `fields` table.
     unsafe {
         lua.create_table(0, 0);
-        let mut index = 0;
-        loop {
-            let field = fields.add(index);
-            if (*field).name.is_null() {
-                break;
-            }
-            index += 1;
-            if (*field).optional >= 0 && *output.cast::<u64>() & (1u64 << (*field).optional) == 0 {
-                continue;
-            }
-            let source = output.cast::<u8>().add((*field).offset);
-            let field_name = core::ffi::CStr::from_ptr((*field).name.cast());
+        let mut count = 0usize;
+        while !(*fields.add(count)).name.is_null() {
+            count += 1;
+        }
+        let field_slice = core::slice::from_raw_parts(fields, count);
+        let mask_word = *output.cast::<u64>();
+        for field in field_slice.iter().filter(|field| {
+            keyfield_optional_mask(field.optional).is_none_or(|mask| mask_word & mask != 0)
+        }) {
+            let source = output.cast::<u8>().add(field.offset);
+            let field_name = core::ffi::CStr::from_ptr(field.name.cast());
             lua.push_cstr(field_name);
-            match (*field).kind {
-                0 => push_object(lua, source.cast(), 0),
-                1 => lua.push_bool(*source.cast::<bool>()),
-                2 => lua.push_integer(*source.cast::<i64>() as isize),
-                3 => lua.push_number(*source.cast::<f64>()),
-                4 => push_string(lua, *source.cast::<ApiString>(), 0),
-                5 => push_array(lua, *source.cast::<ApiArray>(), 0),
-                6 => push_dict(lua, *source.cast::<ApiDict>(), 0),
-                7 => executor::retired::nlua_pushref(lua.as_ptr(), *source.cast::<i32>()),
-                8..=10 => lua.push_integer(*source.cast::<i32>() as isize),
-                _ => std::process::abort(),
+            match ApiKind::from_raw(field.kind) {
+                Some(ApiKind::Nil) => push_object(lua, source.cast(), 0),
+                Some(ApiKind::Boolean) => lua.push_bool(*source.cast::<bool>()),
+                Some(ApiKind::Integer) => lua.push_integer(*source.cast::<i64>() as isize),
+                Some(ApiKind::Float) => lua.push_number(*source.cast::<f64>()),
+                Some(ApiKind::String) => push_string(lua, *source.cast::<ApiString>(), 0),
+                Some(ApiKind::Array) => push_array(lua, *source.cast::<ApiArray>(), 0),
+                Some(ApiKind::Dict) => push_dict(lua, *source.cast::<ApiDict>(), 0),
+                Some(ApiKind::LuaRef) => {
+                    executor::retired::nlua_pushref(lua.as_ptr(), *source.cast::<i32>())
+                }
+                Some(ApiKind::Handle) => lua.push_integer(*source.cast::<i32>() as isize),
+                Some(ApiKind::ScriptRef) | None => std::process::abort(),
             }
             lua.raw_set(-3);
         }
@@ -1552,5 +1710,197 @@ mod tests {
             read_string_at(lua, 1).err(),
             Some(ConvError::ExpectedString)
         );
+    }
+
+    #[test]
+    fn api_kind_from_raw_maps_known_discriminants() {
+        assert_eq!(ApiKind::from_raw(0), Some(ApiKind::Nil));
+        assert_eq!(ApiKind::from_raw(1), Some(ApiKind::Boolean));
+        assert_eq!(ApiKind::from_raw(2), Some(ApiKind::Integer));
+        assert_eq!(ApiKind::from_raw(3), Some(ApiKind::Float));
+        assert_eq!(ApiKind::from_raw(4), Some(ApiKind::String));
+        assert_eq!(ApiKind::from_raw(5), Some(ApiKind::Array));
+        assert_eq!(ApiKind::from_raw(6), Some(ApiKind::Dict));
+        assert_eq!(ApiKind::from_raw(7), Some(ApiKind::LuaRef));
+        assert_eq!(ApiKind::from_raw(8), Some(ApiKind::Handle));
+        assert_eq!(ApiKind::from_raw(9), Some(ApiKind::Handle));
+        assert_eq!(ApiKind::from_raw(10), Some(ApiKind::Handle));
+        assert_eq!(
+            ApiKind::from_raw(crate::script::api_object::SCRIPT_REF),
+            Some(ApiKind::ScriptRef)
+        );
+        assert_eq!(ApiKind::from_raw(-1), None);
+        assert_eq!(ApiKind::from_raw(12), None);
+    }
+
+    #[test]
+    fn conv_error_covers_table_and_stack_variants() {
+        assert_eq!(
+            ConvError::StackGrowthFailed.as_validation_cstr(),
+            Some((ERROR_EXCEPTION, c"Lua failed to grow stack"))
+        );
+        assert_eq!(
+            ConvError::ExpectedTable.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Expected Lua table"))
+        );
+        assert_eq!(
+            ConvError::InvalidTable.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Cannot convert given Lua table"))
+        );
+        assert_eq!(
+            ConvError::UnsupportedType.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Cannot convert given Lua type"))
+        );
+        assert_eq!(
+            ConvError::UnsupportedUserdata.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Cannot convert userdata"))
+        );
+    }
+
+    #[test]
+    fn keyfield_optional_mask_and_checked_alloc_bytes() {
+        assert_eq!(keyfield_optional_mask(-1), None);
+        assert_eq!(keyfield_optional_mask(0), Some(1));
+        assert_eq!(keyfield_optional_mask(5), Some(1u64 << 5));
+        assert_eq!(keyfield_optional_mask(63), Some(1u64 << 63));
+        assert_eq!(keyfield_optional_mask(64), None);
+
+        assert_eq!(checked_alloc_bytes::<u64>(0), 0);
+        assert_eq!(
+            checked_alloc_bytes::<ApiObject>(3),
+            3 * core::mem::size_of::<ApiObject>()
+        );
+    }
+
+    #[test]
+    fn value_error_cstr_distinguishes_table_and_other_types() {
+        assert_eq!(
+            value_error_cstr(TABLE),
+            c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys"
+        );
+        assert_eq!(
+            value_error_cstr(USERDATA),
+            c"E5101: Cannot convert given Lua type"
+        );
+        assert_eq!(
+            value_error_cstr(FUNCTION),
+            c"E5101: Cannot convert given Lua type"
+        );
+    }
+
+    #[test]
+    fn pop_scalar_helpers_classify_lua_scalars() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+
+        lua.push_nil();
+        assert_eq!(pop_scalar_api_object(lua, NIL).map(|o| o.kind), Some(0));
+        assert_eq!(pop_scalar_value(lua, NIL).map(|v| v.kind), Some(8));
+        lua.pop(1);
+
+        lua.push_bool(true);
+        assert_eq!(
+            pop_scalar_api_object(lua, BOOLEAN).map(|o| o.kind),
+            Some(1)
+        );
+        assert_eq!(pop_scalar_value(lua, BOOLEAN).map(|v| v.kind), Some(7));
+        lua.pop(1);
+
+        lua.push_number(12.0);
+        assert_eq!(pop_scalar_api_object(lua, NUMBER).map(|o| o.kind), Some(2));
+        assert_eq!(pop_scalar_value(lua, NUMBER).map(|v| v.kind), Some(1));
+        lua.pop(1);
+
+        lua.push_number(12.5);
+        assert_eq!(pop_scalar_api_object(lua, NUMBER).map(|o| o.kind), Some(3));
+        assert_eq!(pop_scalar_value(lua, NUMBER).map(|v| v.kind), Some(6));
+        lua.pop(1);
+
+        lua.push_bytes(b"str");
+        assert!(pop_scalar_api_object(lua, STRING).is_none());
+        assert!(pop_scalar_value(lua, STRING).is_none());
+        lua.pop(1);
+    }
+
+    #[test]
+    fn next_string_key_skips_non_string_keys() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+        lua.create_table(1, 1);
+        lua.push_integer(1);
+        lua.push_integer(10);
+        lua.raw_set(-3);
+        lua.push_bytes(b"alpha");
+        lua.push_integer(20);
+        lua.raw_set(-3);
+
+        // `next_string_key` expects the table at -2 and the previous key at -1.
+        lua.push_nil();
+        assert!(next_string_key(lua));
+        assert_eq!(lua.bytes_at(-2), b"alpha");
+        lua.pop(1);
+        assert!(!next_string_key(lua));
+        lua.pop(1);
+    }
+
+    #[test]
+    fn pop_keydict_scalar_extracts_values_and_reports_errors() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+
+        lua.push_bool(true);
+        assert_eq!(
+            pop_keydict_scalar(lua, ApiKind::Boolean, false),
+            Some(Ok(KeyScalar::Bool(true)))
+        );
+
+        lua.push_number(42.0);
+        assert_eq!(
+            pop_keydict_scalar(lua, ApiKind::Integer, false),
+            Some(Ok(KeyScalar::Int(42)))
+        );
+
+        lua.push_bytes(b"");
+        assert_eq!(
+            pop_keydict_scalar(lua, ApiKind::Integer, true),
+            Some(Ok(KeyScalar::Int(0)))
+        );
+
+        lua.push_number(3.5);
+        assert_eq!(
+            pop_keydict_scalar(lua, ApiKind::Float, false),
+            Some(Ok(KeyScalar::Float(3.5)))
+        );
+
+        lua.push_number(7.0);
+        assert_eq!(
+            pop_keydict_scalar(lua, ApiKind::Handle, false),
+            Some(Ok(KeyScalar::Handle(7)))
+        );
+
+        lua.push_bytes(b"bad");
+        assert_eq!(
+            pop_keydict_scalar(lua, ApiKind::Boolean, false),
+            Some(Err(ConvError::NotBoolean))
+        );
+
+        assert_eq!(pop_keydict_scalar(lua, ApiKind::String, false), None);
+        assert_eq!(
+            KeyScalar::fallback_for(ApiKind::Boolean),
+            Some(KeyScalar::Bool(false))
+        );
+        assert_eq!(
+            KeyScalar::fallback_for(ApiKind::Integer),
+            Some(KeyScalar::Int(0))
+        );
+        assert_eq!(
+            KeyScalar::fallback_for(ApiKind::Float),
+            Some(KeyScalar::Float(0.0))
+        );
+        assert_eq!(
+            KeyScalar::fallback_for(ApiKind::Handle),
+            Some(KeyScalar::Handle(-1))
+        );
+        assert_eq!(KeyScalar::fallback_for(ApiKind::String), None);
     }
 }

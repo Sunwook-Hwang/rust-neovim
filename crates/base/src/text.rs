@@ -302,6 +302,30 @@ pub unsafe fn reovim_text_halve_save(p: *const u8, remove: RemoveSlash, alloc: A
         out
     }
 }
+/// Checks whether character `c` matches `mask` in a 256-byte `chartab` (returning `multi` for `c >= 256`).
+#[inline]
+pub fn chartab_has_mask(c: i32, table: &[u8; 256], mask: u32, multi: bool) -> bool {
+    if c >= 256 {
+        return multi;
+    }
+    if c <= 0 {
+        return false;
+    }
+    u32::from(table[c as usize]) & mask != 0
+}
+
+/// Checks whether character `c` is valid in a file name according to a 256-byte `chartab`.
+#[inline]
+pub fn is_fname_char(c: i32, table: &[u8; 256]) -> bool {
+    if matches!(c, 44 | 32 | 64 | 58) || c >= 256 {
+        return true;
+    }
+    if c <= 0 {
+        return false;
+    }
+    table[c as usize] & 0x40 != 0
+}
+
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
@@ -313,7 +337,8 @@ pub unsafe fn reovim_text_chartab(c: i32, table: *const u8, mask: u32, multi: bo
         return false;
     }
     // SAFETY: caller guarantees `table` has 256 readable bytes and `0 < c < 256`.
-    u32::from(unsafe { *table.add(c as usize) }) & mask != 0
+    let table = unsafe { &*table.cast::<[u8; 256]>() };
+    chartab_has_mask(c, table, mask, multi)
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
@@ -326,7 +351,8 @@ pub unsafe fn reovim_text_fname(c: i32, table: *const u8) -> bool {
         return false;
     }
     // SAFETY: caller guarantees `table` has 256 readable bytes and `0 < c < 256`.
-    unsafe { *table.add(c as usize) & 0x40 != 0 }
+    let table = unsafe { &*table.cast::<[u8; 256]>() };
+    is_fname_char(c, table)
 }
 #[inline]
 fn hexchar_bytes(out: &mut [u8], c: i32) -> usize {
@@ -361,9 +387,20 @@ pub unsafe fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
     hexchar_bytes(unsafe { core::slice::from_raw_parts_mut(out, cap) }, c)
 }
 #[inline]
-fn upper_copy(dst: &mut [u8], src: &[u8]) {
+fn upper_copy_into(dst: &mut [u8], src: &[u8], terminated: bool) {
     for (d, &s) in dst.iter_mut().zip(src.iter()) {
         *d = s.to_ascii_uppercase();
+    }
+    if terminated {
+        dst[src.len()] = 0;
+    }
+}
+
+#[inline]
+fn upper_in_place(buf: &mut [u8], used: usize, terminated: bool) {
+    buf[..used].make_ascii_uppercase();
+    if terminated {
+        buf[used] = 0;
     }
 }
 
@@ -381,6 +418,9 @@ fn has_nonascii_bytes(bytes: &[u8]) -> bool {
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminated: bool) {
+    if !terminated && n == 0 {
+        return;
+    }
     // SAFETY: caller guarantees `src` is readable and `dst` is writable for `used` (+1 if terminated) bytes.
     unsafe {
         let used = if terminated {
@@ -388,18 +428,24 @@ pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminat
         } else {
             n
         };
-        if used > 0 {
-            if dst.cast_const() == src {
-                core::slice::from_raw_parts_mut(dst, used).make_ascii_uppercase();
+        let dst_len = used + usize::from(terminated);
+        if dst.cast_const() == src {
+            upper_in_place(
+                core::slice::from_raw_parts_mut(dst, dst_len),
+                used,
+                terminated,
+            );
+        } else {
+            let src_slice = if used == 0 {
+                &[]
             } else {
-                upper_copy(
-                    core::slice::from_raw_parts_mut(dst, used),
-                    core::slice::from_raw_parts(src, used),
-                );
-            }
-        }
-        if terminated {
-            *dst.add(used) = 0;
+                core::slice::from_raw_parts(src, used)
+            };
+            upper_copy_into(
+                core::slice::from_raw_parts_mut(dst, dst_len),
+                src_slice,
+                terminated,
+            );
         }
     }
 }
@@ -660,14 +706,39 @@ pub unsafe extern "C" fn entry_xstrlcpy(dst: *mut u8, src: *const u8, n: usize) 
 }
 pub use entry_xstrlcpy as reovim_text_strlcpy;
 
+/// Appends `src` onto the NUL-terminated string in `dst`, returning the untruncated total length.
+#[inline]
+pub fn strlcat_bytes(dst: &mut [u8], src: &[u8]) -> usize {
+    let Some(used) = dst.iter().position(|&b| b == 0) else {
+        return dst.len() + src.len();
+    };
+    used + strlcpy_bytes(&mut dst[used..], src)
+}
+
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 pub unsafe extern "C" fn entry_xstrlcat(dst: *mut u8, src: *const u8, n: usize) -> usize {
     // SAFETY: caller supplies `n` writable bytes at `dst` and NUL-terminated `src`.
     unsafe {
-        let used = length(dst);
+        let used = strnlen(dst.cast(), n);
         let len = length(src);
+        if used == n {
+            return n + len;
+        }
+        let dst_addr = dst.addr();
+        let src_addr = src.addr();
+        let disjoint = src_addr.saturating_add(len + 1) <= dst_addr
+            || dst_addr.saturating_add(n) <= src_addr;
+        if disjoint {
+            let dst_buf = core::slice::from_raw_parts_mut(dst, n);
+            let src_buf = if len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(src, len)
+            };
+            return used + strlcpy_bytes(&mut dst_buf[used..], src_buf);
+        }
         let copied = len.min(n - used - 1);
         // Capture the length before writing; overlapping regions retain memmove semantics.
         ptr::copy(src, dst.add(used), copied);
@@ -757,10 +828,10 @@ pub unsafe fn reovim_text_screen_size(
     breaks: crate::grapheme::Break,
     arabic: bool,
 ) -> i32 {
-    // SAFETY: only complete terminated clusters are traversed, as in vim_strnsize.
     if p.is_null() || limit <= 0 {
         return 0;
     }
+    // SAFETY: only complete terminated clusters are traversed, as in vim_strnsize.
     unsafe {
         let (mut offset, mut width) = (0usize, 0i32);
         let limit_usize = limit as usize;
@@ -769,7 +840,7 @@ pub unsafe fn reovim_text_screen_size(
             let rem = limit_usize - offset;
             let first = crate::render::decode_bounded(q, rem).unwrap_or((1, i32::from(*q)));
             let cells = if *q < 128 {
-                i32::from(*(*o).chartab.add(*q as usize) & 7)
+                reovim_text_byte_cells(i32::from(*q), (*o).chartab)
             } else if first.0 == 1 {
                 4
             } else {
@@ -925,6 +996,25 @@ fn clamp_signed_nr(value: u64, negative: bool) -> (i64, u64, bool) {
     }
 }
 
+#[inline]
+fn str2nr_compute(
+    bytes: &[u8],
+    what: i32,
+    strict: bool,
+    clamp_signed: bool,
+) -> Option<(i32, usize, i64, u64, bool)> {
+    let (pre, offset, mut value, negative, mut overflowed) = str2nr_bytes(bytes, what, strict)?;
+    let signed = if clamp_signed {
+        let (s, clamped, signed_overflow) = clamp_signed_nr(value, negative);
+        value = clamped;
+        overflowed |= signed_overflow;
+        s
+    } else {
+        0
+    };
+    Some((pre, offset, signed, value, overflowed))
+}
+
 /// # Safety
 /// p satisfies vim_str2nr's terminated/prefix lookahead contract. Optional output
 /// pointers are writable; outputs/overflow retain their original write ordering.
@@ -952,9 +1042,13 @@ pub unsafe fn reovim_text_str2nr(
         } else {
             0
         };
-        let bytes = core::slice::from_raw_parts(p, bound);
-        let Some((pre, offset, mut value, negative, overflowed)) =
-            str2nr_bytes(bytes, what, strict)
+        let bytes = if bound == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(p, bound)
+        };
+        let Some((pre, offset, signed, unsigned, overflowed)) =
+            str2nr_compute(bytes, what, strict, !nptr.is_null())
         else {
             return;
         };
@@ -968,17 +1062,21 @@ pub unsafe fn reovim_text_str2nr(
             *len = offset as i32;
         }
         if !nptr.is_null() {
-            let (signed, clamped, signed_overflow) = clamp_signed_nr(value, negative);
             *nptr = signed;
-            value = clamped;
-            if signed_overflow && !overflow.is_null() {
-                *overflow = true;
-            }
         }
         if !unptr.is_null() {
-            *unptr = value;
+            *unptr = unsigned;
         }
     }
+}
+
+/// Returns the display cell width (low 3 bits) for an ASCII byte in `table`, or `0` outside `[0, 128)`.
+#[inline]
+pub fn byte_cells_in_table(byte: i32, table: &[u8]) -> i32 {
+    if !(0..128).contains(&byte) {
+        return 0;
+    }
+    i32::from(table[byte as usize] & 7)
 }
 
 /// # Safety
@@ -988,7 +1086,8 @@ pub unsafe fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
         return 0;
     }
     // SAFETY: caller guarantees `0 <= byte < 128` and `table` has at least 128 readable bytes.
-    i32::from(unsafe { *table.add(byte as usize) } & 7)
+    let tbl = unsafe { core::slice::from_raw_parts(table, 128) };
+    byte_cells_in_table(byte, tbl)
 }
 /// # Safety
 /// Text is readable through its first nonblank byte or NUL.
@@ -1023,14 +1122,22 @@ pub unsafe fn reovim_vim_strnicmp(left: *const u8, right: *const u8, maximum: us
 /// # Safety
 /// The source is terminated and the native allocator satisfies ownership.
 pub unsafe fn reovim_save_upper(text: *const u8, len: usize, bounded: bool) -> *mut u8 {
-    // SAFETY: `text` is NUL-terminated (or has `len` bytes when `bounded`); `result` is freshly allocated with `size + 1` bytes.
+    // SAFETY: `text` is NUL-terminated (or has up to `len` readable bytes before NUL when `bounded`);
+    // `result` is freshly allocated with `used + 1` writable bytes.
     unsafe {
-        let size = if bounded { len } else { length(text) };
-        let result = crate::allocation::reovim_xmalloc(size.wrapping_add(1)).cast();
-        reovim_text_upper(result, text, size, bounded);
-        if !bounded {
-            *result.add(size) = 0;
-        }
+        let used = if bounded {
+            strnlen(text.cast(), len)
+        } else {
+            length(text)
+        };
+        let src = if used == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(text, used)
+        };
+        let result = crate::allocation::reovim_xmalloc(used + 1).cast::<u8>();
+        let dst = core::slice::from_raw_parts_mut(result, used + 1);
+        upper_copy_into(dst, src, true);
         result
     }
 }
@@ -1046,6 +1153,9 @@ pub unsafe extern "C" fn reovim_sort_compare(
 /// # Safety
 /// Array has count initialized, writable string slots and owns their allocation.
 pub unsafe fn reovim_sort_strings(strings: *mut *mut u8, count: i32) {
+    if strings.is_null() || count <= 1 {
+        return;
+    }
     // SAFETY: `strings` holds `count` initialized string pointer slots.
     unsafe {
         qsort(
@@ -1092,7 +1202,13 @@ pub unsafe fn striequal(left: *const u8, right: *const u8) -> bool {
         return false;
     }
     // SAFETY: both pointers are non-NULL NUL-terminated C strings.
-    unsafe { reovim_text_ascii_compare(left, right, usize::MAX) == 0 }
+    let (a, b) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(left.cast()).to_bytes(),
+            core::ffi::CStr::from_ptr(right.cast()).to_bytes(),
+        )
+    };
+    a.eq_ignore_ascii_case(b)
 }
 
 /// Returns `true` if every byte in `value` is ASCII alphanumeric or present in `allowed`.
@@ -1545,5 +1661,45 @@ mod striequal_tests {
         assert!(!is_buflocal_pattern(b"<buf>"));
         assert_eq!(strip_nomodeline_prefix(b"<nomodeline>  BufRead"), Some(14));
         assert_eq!(strip_nomodeline_prefix(b"BufRead"), None);
+
+        let mut table = [0u8; 256];
+        table[b'a' as usize] = 0x45;
+        assert!(chartab_has_mask(b'a' as i32, &table, 0x04, false));
+        assert!(!chartab_has_mask(b'b' as i32, &table, 0x04, false));
+        assert!(chartab_has_mask(256, &table, 0x04, true));
+        assert!(!chartab_has_mask(0, &table, 0x04, true));
+        assert!(is_fname_char(b'a' as i32, &table));
+        assert!(is_fname_char(b':' as i32, &table));
+        assert!(!is_fname_char(b'b' as i32, &table));
+        assert_eq!(byte_cells_in_table(b'a' as i32, &table[..128]), 5);
+        assert_eq!(byte_cells_in_table(-1, &table[..128]), 0);
+        assert_eq!(byte_cells_in_table(128, &table[..128]), 0);
+
+        let mut up_buf = *b"abC!\0";
+        upper_in_place(&mut up_buf, 3, true);
+        assert_eq!(&up_buf[..4], b"ABC\0");
+        let mut up_copy = [0xffu8; 5];
+        upper_copy_into(&mut up_copy, b"abC!", true);
+        assert_eq!(&up_copy, b"ABC!\0");
+
+        let mut cat_buf = *b"hi\0xxxxx";
+        assert_eq!(strlcat_bytes(&mut cat_buf, b" there"), 8);
+        assert_eq!(&cat_buf, b"hi ther\0");
+        let mut no_nul = *b"abcd";
+        assert_eq!(strlcat_bytes(&mut no_nul, b"ef"), 6);
+
+        assert_eq!(
+            str2nr_compute(b"-0x1f!", 4, false, true),
+            Some((b'x' as i32, 5, -31, 31, false))
+        );
+        assert_eq!(
+            str2nr_compute(b"18446744073709551615", 0, false, true),
+            Some((0, 20, i64::MAX, i64::MAX as u64, true))
+        );
+        assert_eq!(
+            str2nr_compute(b"18446744073709551615", 0, false, false),
+            Some((0, 20, 0, u64::MAX, false))
+        );
+        assert_eq!(str2nr_compute(b"12x", 0, true, true), None);
     }
 }
