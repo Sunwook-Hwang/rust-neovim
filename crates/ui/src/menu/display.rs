@@ -118,10 +118,9 @@ pub(crate) unsafe fn reovim_show_menus(path: *mut u8, modes: i32) -> i32 {
                 return 0;
             }
         }
-        *retired::menus_locked.get() += 1;
+        let _lock = super::tree::MenuLockGuard::enter();
         retired::msg_puts_title(retired::s(c"\n--- Menus ---"));
         reovim_show_menus_recursive(menu, modes, 0);
-        *retired::menus_locked.get() -= 1;
         1
     }
 }

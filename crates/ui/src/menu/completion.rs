@@ -20,9 +20,25 @@ impl MenuExpandState {
     }
 }
 
+struct MenuCompletionCursors {
+    name: CompletionCursor,
+    names: CompletionCursor,
+}
+
+impl MenuCompletionCursors {
+    const fn new() -> Self {
+        Self {
+            name: CompletionCursor::new(),
+            names: CompletionCursor::new(),
+        }
+    }
+}
+
 std::thread_local! {
     static MENU_EXPAND_STATE: RefCell<MenuExpandState> =
         const { RefCell::new(MenuExpandState::new()) };
+    static MENU_COMPLETION_CURSORS: RefCell<MenuCompletionCursors> =
+        const { RefCell::new(MenuCompletionCursors::new()) };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +99,16 @@ pub struct CompletionCursor {
     pub menu: *mut Menu,
     pub advance: bool,
     pub buffer: [u8; 257],
+}
+
+impl CompletionCursor {
+    const fn new() -> Self {
+        Self {
+            menu: ptr::null_mut(),
+            advance: false,
+            buffer: [0; 257],
+        }
+    }
 }
 fn white(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
@@ -182,62 +208,65 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
 /// Cursor is the corresponding independent Native static; returned pointers are
 /// borrowed. The extra byte holds the terminator after a truncated name and
 /// its magic separator; the original 256-byte copy limit remains unchanged.
-pub(crate) unsafe fn reovim_get_menu_completion(
-    index: i32,
-    names_only: bool,
-    cursor: *mut CompletionCursor,
-) -> *mut u8 {
-    // SAFETY: Caller passes a live `CompletionCursor` and menu tree owned by the editor thread.
-    unsafe {
+pub(crate) unsafe fn reovim_get_menu_completion(index: i32, names_only: bool) -> *mut u8 {
+    MENU_COMPLETION_CURSORS.with_borrow_mut(|cursors| {
+        let cursor = if names_only {
+            &mut cursors.name
+        } else {
+            &mut cursors.names
+        };
         let (expand_menu, expand_modes, expand_emenu) =
             MENU_EXPAND_STATE.with_borrow(|st| (st.menu, st.modes, st.emenu));
         if index == 0 {
-            (*cursor).menu = expand_menu;
-            (*cursor).advance = false;
+            cursor.menu = expand_menu;
+            cursor.advance = false;
         }
-        let mut menu = (*cursor).menu;
-        while !menu.is_null() {
-            let displayed = (*menu).displayed;
-            let skip = if names_only {
-                super::reovim_menu_is_hidden(displayed)
-                    || super::reovim_menu_is_separator(displayed)
-                    || (*menu).children.is_null()
-            } else {
-                super::reovim_menu_is_hidden(displayed)
-                    || (expand_emenu && super::reovim_menu_is_separator(displayed))
-                    || bytes(displayed).ends_with(b".")
-            };
-            if !skip {
-                break;
-            }
-            menu = (*menu).next;
-        }
-        (*cursor).menu = menu;
-        if menu.is_null() {
-            return ptr::null_mut();
-        }
-        let mut text = c"".as_ptr().cast_mut().cast::<u8>();
-        if (*menu).modes & expand_modes != 0 {
-            text = if (*cursor).advance {
-                (*menu).english_displayed
-            } else {
-                if (*menu).english_displayed.is_null() {
-                    (*cursor).advance = true;
+        let mut menu = cursor.menu;
+        // SAFETY: Caller invokes on the editor thread where the menu tree is live.
+        unsafe {
+            while !menu.is_null() {
+                let displayed = (*menu).displayed;
+                let skip = if names_only {
+                    super::reovim_menu_is_hidden(displayed)
+                        || super::reovim_menu_is_separator(displayed)
+                        || (*menu).children.is_null()
+                } else {
+                    super::reovim_menu_is_hidden(displayed)
+                        || (expand_emenu && super::reovim_menu_is_separator(displayed))
+                        || bytes(displayed).ends_with(b".")
+                };
+                if !skip {
+                    break;
                 }
-                (*menu).displayed
-            };
-            if !names_only && !(*menu).children.is_null() {
-                let src = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                format_submenu_label(&mut (*cursor).buffer, src);
-                text = (*cursor).buffer.as_mut_ptr();
+                menu = (*menu).next;
             }
+            cursor.menu = menu;
+            if menu.is_null() {
+                return ptr::null_mut();
+            }
+            let mut text = c"".as_ptr().cast_mut().cast::<u8>();
+            if (*menu).modes & expand_modes != 0 {
+                text = if cursor.advance {
+                    (*menu).english_displayed
+                } else {
+                    if (*menu).english_displayed.is_null() {
+                        cursor.advance = true;
+                    }
+                    (*menu).displayed
+                };
+                if !names_only && !(*menu).children.is_null() {
+                    let src = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                    format_submenu_label(&mut cursor.buffer, src);
+                    text = cursor.buffer.as_mut_ptr();
+                }
+            }
+            if cursor.advance {
+                cursor.menu = (*menu).next;
+            }
+            cursor.advance = !cursor.advance;
+            text
         }
-        if (*cursor).advance {
-            (*cursor).menu = (*menu).next;
-        }
-        (*cursor).advance = !(*cursor).advance;
-        text
-    }
+    })
 }
 
 #[cfg(test)]

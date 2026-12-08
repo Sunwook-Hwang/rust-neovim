@@ -3,17 +3,41 @@ use super::ownership::{Menu, reovim_free_menu, reovim_free_menu_string, reovim_m
 use super::registry::equal;
 use super::retired;
 use crate::allocation::reovim_xstrdup;
-use core::ptr;
+use core::{cell::Cell, ptr};
+
+std::thread_local! {
+    static MENU_LOCK_DEPTH: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Unwind-safe RAII guard for `menus_locked`.
+pub(crate) struct MenuLockGuard;
+
+impl MenuLockGuard {
+    pub(crate) fn enter() -> Self {
+        MENU_LOCK_DEPTH.with(|d| d.set(d.get() + 1));
+        Self
+    }
+}
+
+impl Drop for MenuLockGuard {
+    fn drop(&mut self) {
+        MENU_LOCK_DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
+pub(crate) fn is_menus_locked() -> bool {
+    MENU_LOCK_DEPTH.with(|d| d.get() > 0)
+}
+
 /// # Safety
-/// Host carries the Native menu lock counter and error service.
+/// Host carries the Native menu error service.
 pub(crate) unsafe fn reovim_is_menus_locked() -> i32 {
-    unsafe {
-        if *retired::menus_locked.get() > 0 {
-            retired::reovim_menu_native_tree_error(7, ptr::null());
-            1
-        } else {
-            0
-        }
+    if is_menus_locked() {
+        // SAFETY: Caller invokes on the editor thread where error reporting is valid.
+        unsafe { retired::reovim_menu_native_tree_error(7, ptr::null()) };
+        1
+    } else {
+        0
     }
 }
 /// # Safety

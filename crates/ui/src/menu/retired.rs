@@ -5,9 +5,7 @@
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/misc_retired_menu_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::completion::{
-    CompletionCursor, reovim_get_menu_completion, reovim_set_context_in_menu_cmd,
-};
+use super::completion::{reovim_get_menu_completion, reovim_set_context_in_menu_cmd};
 use super::execution::{
     reovim_ex_emenu, reovim_execute_menu, reovim_get_menu_mode_flag, reovim_show_popupmenu,
 };
@@ -26,7 +24,6 @@ use crate::popupmenu::retired::pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::startup::globals_retired;
 use crate::value::Value;
 use crate::value::abi_types::EvalFuncData as Data;
-use reovim_base::SyncCell;
 // passb-adapter:pum_show_popupmenu
 #[inline]
 pub(super) unsafe fn pum_show_popupmenu(menu: *mut Menu) {
@@ -88,8 +85,6 @@ pub(super) const fn s(text: &CStr) -> *const u8 {
 
 // File-scope state of the retired file.
 
-/// `static int menus_locked = 0;`
-pub(super) static menus_locked: SyncCell<i32> = SyncCell::new(0);
 /// `static char *menu_mode_chars[] = { "n", "v", "s", "o", "i", "c", "tl", "t" };`
 #[repr(transparent)]
 pub struct ModeChars([*const u8; 8]);
@@ -105,17 +100,6 @@ pub(super) static menu_mode_chars: ModeChars = ModeChars([
     c"tl".as_ptr().cast(),
     c"t".as_ptr().cast(),
 ]);
-/// The `static ReovimMenuCompletionCursor cursor;` of `get_menu_name` and `get_menu_names`.
-static name_cursor: SyncCell<CompletionCursor> = SyncCell::new(CompletionCursor {
-    menu: ptr::null_mut(),
-    advance: false,
-    buffer: [0; 257],
-});
-static names_cursor: SyncCell<CompletionCursor> = SyncCell::new(CompletionCursor {
-    menu: ptr::null_mut(),
-    advance: false,
-    buffer: [0; 257],
-});
 
 // `static` C callbacks of the retired file, ported one to one. `save` and `restore` only
 // cast the argument for `save_current_state` / `restore_current_state`, so the table names
@@ -288,14 +272,16 @@ pub unsafe extern "C" fn set_context_in_menu_cmd(
 /// # Safety
 /// Called from the single editor thread by ExpandGeneric().
 pub unsafe extern "C" fn get_menu_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_menu_completion(idx, true, name_cursor.get()) }
+    // SAFETY: Called from the single editor thread by ExpandGeneric().
+    unsafe { reovim_get_menu_completion(idx, true) }
 }
 /// `char *get_menu_names(expand_T *xp, int idx)`
 ///
 /// # Safety
 /// Called from the single editor thread by ExpandGeneric().
 pub unsafe extern "C" fn get_menu_names(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_menu_completion(idx, false, names_cursor.get()) }
+    // SAFETY: Called from the single editor thread by ExpandGeneric().
+    unsafe { reovim_get_menu_completion(idx, false) }
 }
 /// `int get_menu_mode_flag(void)`
 ///
