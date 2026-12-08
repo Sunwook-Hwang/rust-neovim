@@ -6,6 +6,11 @@ use core::ptr;
 pub mod retired;
 
 macro_rules! export {
+    (safe $symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        pub fn $symbol($($arg:$ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+    };
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Caller satisfies the corresponding `indent_c.c` editor-state contract.
@@ -17,7 +22,8 @@ macro_rules! export {
 }
 use crate::cursor::{field, load};
 
-pub(crate) unsafe fn cursor() -> *mut Position {
+pub(crate) fn cursor() -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe { field(*retired::curwin(), retired::W_CURSOR) }
 }
 const FM_BLOCKSTOP: i32 = 0x04;
@@ -77,7 +83,7 @@ fn cin_isscopedecl_match(bytes: &[u8], decl: &[u8], hash_comment: bool) -> bool 
     let skip = &rest[cin_skipcomment_offset(rest, hash_comment)..];
     skip.first() == Some(&b':') && skip.get(1) != Some(&b':')
 }
-unsafe fn curbuf_hash_comment() -> bool {
+fn curbuf_hash_comment() -> bool {
     // SAFETY: Caller upholds the enclosing unsafe fn and `curbuf` is initialized.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
@@ -97,7 +103,8 @@ unsafe fn strlen(p: *const u8) -> usize {
     // SAFETY: `p` is a valid NUL-terminated string.
     unsafe { cstr_bytes(p).len() }
 }
-unsafe fn ind_find_start_comment() -> *mut Position {
+fn ind_find_start_comment() -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         find_start_comment(
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
@@ -109,7 +116,8 @@ unsafe fn ind_find_start_comment() -> *mut Position {
 /// Find the start of a comment, not knowing if we are in a comment right now.
 /// Search starts at w_cursor.lnum and goes backwards.
 /// Return NULL when not inside a comment.
-unsafe fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
+fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let mut pos: *mut Position;
         let mut cur_maxcomment = i64::from(ind_maxcomment);
@@ -139,7 +147,7 @@ unsafe fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
         pos
     }
 }
-export!(reovim_find_start_comment,find_start_comment,(ind_maxcomment:i32) -> *mut Position);
+export!(safe reovim_find_start_comment,find_start_comment,(ind_maxcomment:i32) -> *mut Position);
 
 /// Find the start of a comment or raw string, not knowing if we are in a
 /// True when `a` precedes `b` in buffer `(line, col)` order.
@@ -194,7 +202,8 @@ unsafe fn ind_find_start_cors(is_raw: *mut i32) -> Option<Position> {
 /// Find the start of a raw string, not knowing if we are in one right now.
 /// Search starts at w_cursor.lnum and goes backwards.
 /// Return NULL when not inside a raw string.
-unsafe fn find_start_rawstring(ind_maxcomment: i32) -> *mut Position {
+fn find_start_rawstring(ind_maxcomment: i32) -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let mut pos: *mut Position;
         let mut cur_maxcomment = ind_maxcomment;
@@ -377,7 +386,8 @@ unsafe fn cin_is_cinword(line: *const u8) -> bool {
 export!(reovim_cin_is_cinword,cin_is_cinword,(line:*const u8) -> bool);
 
 /// Whether C indenting (or an indent expression) is in effect.
-unsafe fn cindent_on() -> bool {
+fn cindent_on() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let b = *retired::curbuf();
         (*retired::p_paste()) == 0
@@ -390,7 +400,7 @@ unsafe fn cindent_on() -> bool {
                     != 0)
     }
 }
-export!(reovim_cindent_on,cindent_on,() -> bool);
+export!(safe reovim_cindent_on,cindent_on,() -> bool);
 
 fn cin_skipcomment_offset(bytes: &[u8], hash_comment: bool) -> usize {
     let mut i = 0usize;
@@ -482,7 +492,8 @@ pub unsafe extern "C-unwind" fn cin_islinecomment(p: *const u8) -> i32 {
 pub use self::cin_islinecomment as reovim_cin_islinecomment;
 
 /// Check previous lines for a "//" line comment, skipping over blank lines.
-unsafe fn find_line_comment() -> Option<Position> {
+fn find_line_comment() -> Option<Position> {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let mut pos = *cursor();
         loop {
@@ -582,7 +593,8 @@ unsafe fn cin_islabel_skip(s: *mut *const u8) -> bool {
 
 /// Recognize a label: "label:".
 /// Note: curwin->w_cursor must be where we are looking for the label.
-unsafe fn cin_islabel() -> bool {
+fn cin_islabel() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let mut s = cin_skipcomment(retired::get_cursor_line_ptr());
 
@@ -754,7 +766,7 @@ fn cin_isinit_bytes(
 
 /// Recognize enumerations: "[typedef] [static|public|protected|private] enum"
 /// and structure or compound literal initialization.
-unsafe fn cin_isinit() -> bool {
+fn cin_isinit() -> bool {
     // SAFETY: `curbuf` and cursor line are initialized.
     unsafe {
         cin_isinit_bytes(
@@ -955,7 +967,8 @@ unsafe fn after_label(l: *const u8) -> *const u8 {
 
 /// Get indent of line "lnum", skipping a label.
 /// Return 0 if there is nothing after the label.
-unsafe fn get_indent_nolabel(lnum: i32) -> i32 {
+fn get_indent_nolabel(lnum: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let l: *const u8 = retired::ml_get(lnum);
         let p = after_label(l);
@@ -1021,7 +1034,7 @@ unsafe fn ends_in_backslash(line: *const u8) -> bool {
     // SAFETY: `line` is a valid NUL-terminated line.
     unsafe { ends_in_backslash_bytes(cstr_bytes(line)) }
 }
-pub(crate) unsafe fn line_count() -> i32 {
+pub(crate) fn line_count() -> i32 {
     // SAFETY: Caller upholds the enclosing unsafe fn and `curbuf` is initialized.
     unsafe {
         reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
@@ -1076,7 +1089,7 @@ fn cin_first_id_col(bytes: &[u8], hash_comment: bool, is_id: impl Fn(u8) -> bool
 ///  static struct foo    b,        indent of "b"
 ///  enum bla    c,     indent of "c"
 /// Returns zero when it doesn't look like a declaration.
-unsafe fn cin_first_id_amount() -> i32 {
+fn cin_first_id_amount() -> i32 {
     // SAFETY: Caller upholds the enclosing unsafe fn and `curwin`/`curbuf` are initialized.
     unsafe {
         let line: *const u8 = retired::get_cursor_line_ptr();
@@ -1139,7 +1152,7 @@ fn cin_get_equal_col(bytes: &[u8], hash_comment: bool) -> Option<usize> {
 ///      foo = "asdf\
 ///      asdf\
 ///      here";
-unsafe fn cin_get_equal_amount(lnum: i32) -> i32 {
+fn cin_get_equal_amount(lnum: i32) -> i32 {
     // SAFETY: Caller upholds the enclosing unsafe fn and `lnum` is valid in `curbuf`.
     unsafe {
         if lnum > 1 && ends_in_backslash(retired::ml_get(lnum - 1)) {
@@ -1560,7 +1573,8 @@ unsafe fn cin_is_if_for_while_before_offset(line: *const u8, poffset: *mut i32) 
 ///    while (foo
 ///        && bar);  <-- here
 /// Adjust the cursor to the line with "while".
-unsafe fn cin_iswhileofdo_end(terminated: i32) -> i32 {
+fn cin_iswhileofdo_end(terminated: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         if terminated != i32::from(b';') {
             // there must be a ';' at the end
@@ -1779,7 +1793,8 @@ unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
     }
 }
 
-unsafe fn get_baseclass_amount(col: i32) -> i32 {
+fn get_baseclass_amount(col: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let mut amount;
         let base: i32 = load(*retired::curbuf(), retired::B_IND_CPP_BASECLASS);
@@ -1934,7 +1949,8 @@ unsafe fn cin_skip2pos(trypos: *mut Position) -> i32 {
 /// Find the '{' at the start of the block we are in.
 /// Return NULL if no match found.
 /// Ignore a '{' that is in a comment, makes indenting the next three lines work.
-unsafe fn find_start_brace() -> Option<Position> {
+fn find_start_brace() -> Option<Position> {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let cursor_save = *cursor();
         let mut trypos: Option<Position>;
@@ -1966,11 +1982,12 @@ unsafe fn find_start_brace() -> Option<Position> {
 
 /// Find the matching '(', ignoring it if it is in a comment.
 /// @returns None or the found match.
-unsafe fn find_match_paren(ind_maxparen: i32) -> Option<Position> {
-    unsafe { find_match_char(b'(' as i8, ind_maxparen) }
+fn find_match_paren(ind_maxparen: i32) -> Option<Position> {
+    find_match_char(b'(' as i8, ind_maxparen)
 }
 
-unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> Option<Position> {
+fn find_match_char(c: i8, ind_maxparen: i32) -> Option<Position> {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let cursor_save = *cursor();
         let mut ind_maxp_wk = ind_maxparen;
@@ -2018,17 +2035,15 @@ unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> Option<Position> {
 /// Find the matching '(', ignoring it if it is in a comment or before an
 /// unmatched {.
 /// @returns None or the found match.
-unsafe fn find_match_paren_after_brace(ind_maxparen: i32) -> Option<Position> {
-    unsafe {
-        let trypos = find_match_paren(ind_maxparen)?;
-        let brace = find_start_brace();
-        // If both an unmatched '(' and '{' is found.  Ignore the '('
-        // position if the '{' is further down.
-        if brace.is_some_and(|b| is_position_before(trypos, b)) {
-            None
-        } else {
-            Some(trypos)
-        }
+fn find_match_paren_after_brace(ind_maxparen: i32) -> Option<Position> {
+    let trypos = find_match_paren(ind_maxparen)?;
+    let brace = find_start_brace();
+    // If both an unmatched '(' and '{' is found.  Ignore the '('
+    // position if the '{' is further down.
+    if brace.is_some_and(|b| is_position_before(trypos, b)) {
+        None
+    } else {
+        Some(trypos)
     }
 }
 
@@ -2368,7 +2383,8 @@ const RBRACE: i8 = b'}' as i8;
     clippy::cognitive_complexity,
     unused_assignments
 )]
-unsafe fn get_c_indent() -> i32 {
+fn get_c_indent() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let b = *retired::curbuf();
         let ind = |offset: usize| -> i32 { load::<i32>(b, offset) };
@@ -4226,11 +4242,12 @@ unsafe fn get_c_indent() -> i32 {
         amount
     }
 }
-export!(reovim_get_c_indent,get_c_indent,() -> i32);
+export!(safe reovim_get_c_indent,get_c_indent,() -> i32);
 
 /// Find the matching "if" for an "else" (or "do" for a "while") within the
 /// scope starting at "ourscope"; leaves the cursor on it and returns OK.
-unsafe fn find_match(lookfor: i32, ourscope: i32) -> i32 {
+fn find_match(lookfor: i32, ourscope: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         let cur = cursor();
         let mut elselevel;
@@ -4584,7 +4601,8 @@ thread_local! {
 
 /// Check if character "keytyped" is in 'cinkeys' (or 'indentkeys' when an
 /// indent expression is set) for the stage "when".
-unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
+fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         if keytyped == 0 {
             // Can happen with CTRL-Y and CTRL-E on a short line.
@@ -4733,7 +4751,7 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
         })
     }
 }
-export!(reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) -> bool);
+export!(safe reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) -> bool);
 
 /// Return `true` if `line` is empty, a `#` preprocessor line, or contains a statement
 /// boundary (`{`, `}`, or `;` followed by no code) outside comments.
@@ -4893,7 +4911,8 @@ mod cinkeys_tests {
 }
 
 /// Do C or expression indenting on the current line.
-unsafe fn do_c_expr_indent() {
+fn do_c_expr_indent() {
+    // SAFETY: Single-threaded editor runtime; `curbuf`/`curwin` and cursor are live.
     unsafe {
         retired::fixthisline(
             if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
@@ -4908,7 +4927,7 @@ unsafe fn do_c_expr_indent() {
         )
     }
 }
-export!(reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
+export!(safe reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
 
 /// "cindent(lnum)" function
 unsafe fn f_cindent(argvars: *mut c_void, rettv: *mut c_void, _fptr: *mut c_void) {

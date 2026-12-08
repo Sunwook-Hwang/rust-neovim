@@ -666,10 +666,8 @@ fn select_visual_mark_position(
     p
 }
 
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_mark_get_global(resolve: bool, name: i32) -> *mut ExtendedMark {
-    // SAFETY: Caller passes an ASCII uppercase or digit mark name and global marks table is initialized.
+pub fn reovim_mark_get_global(resolve: bool, name: i32) -> *mut ExtendedMark {
+    // SAFETY: Single-threaded editor runtime; global marks table is initialized and index is clamped.
     unsafe {
         let index = u8::try_from(name)
             .ok()
@@ -893,12 +891,13 @@ pub unsafe fn reovim_mark_check(m: *mut Mark, error: *mut *const u8) -> bool {
     }
 }
 use reovim_mark_check as mark_check;
-unsafe fn switch_to_mark_buf(m: *mut Mark, pcmark: bool) -> i32 {
+fn switch_to_mark_buf(m: &Mark, pcmark: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and buffer list are live.
     unsafe {
-        if (*m).number != load::<i32>(*host::current_buf(), 0_usize) {
+        if m.number != load::<i32>(*host::current_buf(), 0_usize) {
             if crate::value::window::reovim_buflist_getfile(
-                (*m).number,
-                (*m).position.line,
+                m.number,
+                m.position.line,
                 i32::from(pcmark),
                 0,
             ) == 1
@@ -955,7 +954,7 @@ pub unsafe fn reovim_mark_move_to(mut m: *mut Mark, flags: i32) -> i32 {
         if (*m).number != load::<i32>(*host::current_buf(), 0_usize) {
             moved_copy = *m;
             m = &raw mut moved_copy;
-            result |= switch_to_mark_buf(m, flags & 16 == 0);
+            result |= switch_to_mark_buf(&*m, flags & 16 == 0);
             if result & 2 != 0 {
                 return result;
             }
@@ -1195,7 +1194,9 @@ pub unsafe fn reovim_mark_global_iter(
     }
 }
 use reovim_mark_global_iter as mark_global_iter;
-unsafe fn next_buffer_mark(b: *mut c_void, name: *mut c_char) -> *const Mark {
+fn next_buffer_mark(b: BufferRef, name: &mut c_char) -> *const Mark {
+    let b = b.as_ptr();
+    // SAFETY: `b` is a live `BufferRef`; mark table offsets are pinned `buf_T` fields.
     unsafe {
         let offset = match *name as u8 {
             0 => {
@@ -1255,9 +1256,10 @@ pub unsafe fn reovim_mark_buffer_iter(
                     .cast::<Mark>()
                     .offset_from(field::<Mark>(b, MARKHOST_BUF_NAMED)) as i32) as c_char
         };
-        let mut m = next_buffer_mark(b, &mut current);
+        let buf_ref = BufferRef::from_raw_unchecked(b);
+        let mut m = next_buffer_mark(buf_ref, &mut current);
         while !m.is_null() && (*m).position.line == 0 {
-            m = next_buffer_mark(b, &mut current);
+            m = next_buffer_mark(buf_ref, &mut current);
         }
         if m.is_null() {
             return ptr::null();
@@ -2041,7 +2043,8 @@ impl LineShift {
         }
     }
 }
-unsafe fn all_windows(mut visit: impl FnMut(*mut c_void)) {
+fn all_windows(mut visit: impl FnMut(*mut c_void)) {
+    // SAFETY: Single-threaded editor runtime; tabpage and window lists are live.
     unsafe {
         let mut tab = *host::first_tab();
         while !tab.is_null() {
@@ -2307,9 +2310,7 @@ pub(crate) fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
 }
 /// Every column-sensitive mark position of the current buffer, in `mark_col_adjust` order.
 ///
-/// # Safety
-/// The current buffer and window list are live; `f` gets valid `Position` pointers into them.
-unsafe fn for_each_col_mark(mut f: impl FnMut(*mut Position)) {
+fn for_each_col_mark(mut f: impl FnMut(*mut Position)) {
     // SAFETY: field offsets are the pinned buffer/window layouts used by `mark_col_adjust`.
     unsafe {
         let b = *host::current_buf();
@@ -2384,9 +2385,8 @@ pub fn reovim_mark_view_make(w: WindowRef, p: Position) -> View {
     }
 }
 use reovim_mark_view_make as mark_view_make;
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_setmark(c: i32) -> i32 {
+pub fn reovim_setmark(c: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curwin`, `curbuf`, and cursor are live.
     unsafe {
         let w = *host::current_win();
         let cursor = field::<Position>(w, 136_usize);
@@ -2444,9 +2444,8 @@ pub fn reovim_ex_clearjumps() {
     }
 }
 use reovim_ex_clearjumps as ex_clearjumps;
-/// # Safety
-/// Borrowed editor objects and raw pointers satisfy the pinned C mark contract.
-pub unsafe fn reovim_mark_adjust(first: i32, last: i32, amount: i32, after: i32, op: i32) {
+pub fn reovim_mark_adjust(first: i32, last: i32, amount: i32, after: i32, op: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
     unsafe {
         mark_adjust_buf(
             *host::current_buf(),
@@ -2518,8 +2517,7 @@ pub mod direct {
     pub(crate) use super::reovim_set_last_cursor as set_last_cursor;
     pub(crate) use super::reovim_setpcmark as setpcmark;
 
-    pub unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
-        // SAFETY: Caller obeys the `reovim_mark_set_global` C-ABI contract.
+    pub fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
         reovim_mark_set_global(name as c_char, m, update)
     }
 

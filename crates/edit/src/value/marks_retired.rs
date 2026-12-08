@@ -141,26 +141,26 @@ pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_mark_adjust as reo
 
 macro_rules! c_entry {
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
-        c_entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, $body);
+        c_entry!(@emit [] $c, $name, ($($arg: $ty),*) -> $ret, $body);
     };
     ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
-        c_entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, {
+        c_entry!(@emit [unsafe] $c, $name, ($($arg: $ty),*) -> $ret, {
             // SAFETY: Caller upholds the C entry-point contract of the retired `mark.c`.
             unsafe { $body }
         });
     };
-    (@emit $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+    (@emit [$($uns:tt)*] $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Retains the C entry point of the retired `mark.c`; same contract as the C function.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub $($uns)* extern "C" fn $name($($arg: $ty),*) -> $ret {
             $body
         }
     };
 }
 
-c_entry!("setmark", entry_setmark, (c: i32) -> i32, super::reovim_setmark(c));
+c_entry!("setmark", entry_setmark, (c: i32) -> i32, safe super::reovim_setmark(c));
 c_entry!("free_fmark", entry_free_fmark, (fm: Mark) -> (), safe super::reovim_free_fmark(fm));
 c_entry!("free_xfmark", entry_free_xfmark, (fm: ExtendedMark) -> (), safe super::reovim_free_xfmark(fm));
 c_entry!("clear_fmark", entry_clear_fmark, (fm: *mut Mark, timestamp: u64) -> (), super::reovim_clear_fmark(&mut *fm, timestamp));
@@ -172,7 +172,7 @@ c_entry!("checkpcmark", entry_checkpcmark, () -> (), safe super::reovim_checkpcm
 c_entry!("get_jumplist", entry_get_jumplist, (win: *mut c_void, count: i32) -> *mut Mark, super::reovim_get_jumplist(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), count));
 c_entry!("get_changelist", entry_get_changelist, (buf: *mut c_void, win: *mut c_void, count: i32) -> *mut Mark, super::reovim_get_changelist(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), count));
 c_entry!("mark_get", entry_mark_get, (buf: *mut c_void, win: *mut c_void, fmp: *mut Mark, flag: i32, name: i32) -> *mut Mark, super::reovim_mark_get(buf, win, fmp, flag, name));
-c_entry!("mark_get_global", entry_mark_get_global, (resolve: bool, name: i32) -> *mut ExtendedMark, super::reovim_mark_get_global(resolve, name));
+c_entry!("mark_get_global", entry_mark_get_global, (resolve: bool, name: i32) -> *mut ExtendedMark, safe super::reovim_mark_get_global(resolve, name));
 c_entry!("mark_get_local", entry_mark_get_local, (buf: *mut c_void, win: *mut c_void, name: i32) -> *mut Mark, super::reovim_mark_get_local(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), name));
 c_entry!("mark_get_motion", entry_mark_get_motion, (buf: *mut c_void, win: *mut c_void, name: i32) -> *mut Mark, super::reovim_mark_get_motion(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win), name));
 c_entry!("mark_get_visual", entry_mark_get_visual, (buf: *mut c_void, name: i32) -> *mut Mark, super::reovim_mark_get_visual(reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf), name));
@@ -191,7 +191,7 @@ c_entry!("ex_delmarks", entry_ex_delmarks, (eap: *mut c_void) -> (), super::reov
 c_entry!("ex_jumps", entry_ex_jumps, (_eap: *mut c_void) -> (), safe super::reovim_ex_jumps());
 c_entry!("ex_clearjumps", entry_ex_clearjumps, (_eap: *mut c_void) -> (), safe super::reovim_ex_clearjumps());
 c_entry!("ex_changes", entry_ex_changes, (_eap: *mut c_void) -> (), safe super::reovim_ex_changes());
-c_entry!("mark_adjust", entry_mark_adjust, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> (), super::reovim_mark_adjust(line1, line2, amount, amount_after, op));
+c_entry!("mark_adjust", entry_mark_adjust, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> (), safe super::reovim_mark_adjust(line1, line2, amount, amount_after, op));
 c_entry!("mark_adjust_nofold", entry_mark_adjust_nofold, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> (), safe super::reovim_mark_adjust_nofold(line1, line2, amount, amount_after, op));
 c_entry!("mark_adjust_buf", entry_mark_adjust_buf, (buf: *mut c_void, line1: i32, line2: i32, amount: i32, amount_after: i32, adjust_folds: bool, mode: i32, op: i32) -> (), super::reovim_mark_adjust_buf(buf, line1, line2, amount, amount_after, adjust_folds, mode, op));
 c_entry!("mark_col_adjust", entry_mark_col_adjust, (lnum: i32, mincol: i32, lnum_amount: i32, col_amount: i32, spaces_removed: i32) -> (), safe super::reovim_mark_col_adjust(lnum, mincol, lnum_amount, col_amount, spaces_removed));

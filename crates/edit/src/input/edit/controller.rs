@@ -78,13 +78,8 @@ pub fn reovim_insert_do_complete(state: &InsertState) {
 }
 /// Apply cindent/indentexpr after a key in Insert mode.
 pub fn reovim_insert_do_cindent(state: &InsertState) {
-    // SAFETY: Single-threaded editor runtime; indent services are live.
-    unsafe {
-        if indent_key(state.character, 32, state.line_white)
-            && super::arrow::reovim_stop_arrow() == 1
-        {
-            expression_indent();
-        }
+    if indent_key(state.character, 32, state.line_white) && super::arrow::reovim_stop_arrow() == 1 {
+        expression_indent();
     }
 }
 /// Post-key housekeeping in Insert mode (CursorHold reset, completion cancel, cindent).

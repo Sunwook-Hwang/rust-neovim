@@ -307,8 +307,7 @@ pub(in crate::value::normal_mode) fn beginline_white_fix() {
     unsafe { beginline(BL_WHITE_FIX) }
 }
 pub(in crate::value::normal_mode) fn set_mark(c: i32) -> bool {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { setmark(c) != 0 }
+    setmark(c) != 0
 }
 pub(in crate::value::normal_mode) fn find_par(pincl: &mut bool, dir: i32, count: i32) -> bool {
     // SAFETY: Single-threaded editor runtime; `pincl` is a valid `&mut bool`.
