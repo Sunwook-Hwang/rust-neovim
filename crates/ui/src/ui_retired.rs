@@ -24,7 +24,7 @@ pub use super::{
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
 use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use std::cell::UnsafeCell;
 
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
 const SHAPE_IDX_N: i32 = 0;
@@ -66,9 +66,19 @@ use crate::api::ui::{
     remote_ui_win_viewport, remote_ui_win_viewport_margins,
 };
 
-// File-scope state of retired `ui.c`.
-pub(super) static ui_ext: SyncCell<[bool; EXT_COUNT]> = SyncCell::new([false; EXT_COUNT]);
-pub(super) static ui_count: SyncCell<usize> = SyncCell::new(0);
+// File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
+thread_local! {
+    static UI_EXT: UnsafeCell<[bool; EXT_COUNT]> = const { UnsafeCell::new([false; EXT_COUNT]) };
+    static UI_COUNT: UnsafeCell<usize> = const { UnsafeCell::new(0) };
+}
+
+pub(crate) fn ui_ext_ptr() -> *mut bool {
+    UI_EXT.with(|e| e.get().cast())
+}
+
+pub(crate) fn ui_count_ptr() -> *mut usize {
+    UI_COUNT.with(|c| c.get())
+}
 
 // Static C callbacks of retired `ui.c`.
 pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {

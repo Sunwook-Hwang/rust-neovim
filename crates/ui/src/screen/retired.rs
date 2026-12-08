@@ -18,40 +18,47 @@ use super::{
 use crate::decoration::{NativeVec, VirtChunk, VirtData, VirtText};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
 
 pub(super) use crate::terminal::retired::c_terminal_suspended as terminal_suspended;
 use crate::ui::retired::ui_call_win_extmark;
 pub(super) use crate::ui::retired::{ui_call_grid_clear, ui_call_msg_clear};
 pub(super) use crate::version::retired::{intro_message, may_show_intro};
 
-// File-scope state of the retired file.
-/// `static VirtTextChunk reovim_screen_suspended_chunk = { .text = "[Process suspended]", .hl_id = -1 };`
-static SUSPENDED_CHUNK: SyncCell<VirtChunk> = SyncCell::new(VirtChunk {
-    text: c"[Process suspended]".as_ptr().cast_mut().cast(),
-    highlight: -1,
-});
-/// `static DecorVirtText reovim_screen_suspended_text = { .priority = DECOR_PRIORITY_BASE,
-///   .pos = kVPosWinCol, .data.virt_text = { .items = &reovim_screen_suspended_chunk, .size = 1 } };`
-pub(crate) static SUSPENDED_TEXT: SyncCell<VirtText> = SyncCell::new(VirtText {
-    flags: 0,
-    // kHlModeUnknown
-    hl_mode: 0,
-    // DECOR_PRIORITY_BASE
-    priority: 0x1000,
-    width: 0,
-    col: 0,
-    // kVPosWinCol
-    position: 5,
-    data: VirtData {
-        text: NativeVec {
-            size: 1,
-            capacity: 0,
-            items: SUSPENDED_CHUNK.get(),
+// File-scope state of the retired file (main-thread-owned thread-local storage).
+thread_local! {
+    /// `static VirtTextChunk reovim_screen_suspended_chunk = { .text = "[Process suspended]", .hl_id = -1 };`
+    static SUSPENDED_CHUNK: std::cell::UnsafeCell<VirtChunk> = const {
+        std::cell::UnsafeCell::new(VirtChunk {
+            text: c"[Process suspended]".as_ptr().cast_mut().cast(),
+            highlight: -1,
+        })
+    };
+    /// `static DecorVirtText reovim_screen_suspended_text = { .priority = DECOR_PRIORITY_BASE,
+    ///   .pos = kVPosWinCol, .data.virt_text = { .items = &reovim_screen_suspended_chunk, .size = 1 } };`
+    static SUSPENDED_TEXT: std::cell::UnsafeCell<VirtText> = std::cell::UnsafeCell::new(VirtText {
+        flags: 0,
+        // kHlModeUnknown
+        hl_mode: 0,
+        // DECOR_PRIORITY_BASE
+        priority: 0x1000,
+        width: 0,
+        col: 0,
+        // kVPosWinCol
+        position: 5,
+        data: VirtData {
+            text: NativeVec {
+                size: 1,
+                capacity: 0,
+                items: SUSPENDED_CHUNK.with(|c| c.get()),
+            },
         },
-    },
-    next: ptr::null_mut(),
-});
+        next: ptr::null_mut(),
+    });
+}
+
+pub(crate) fn suspended_text_ptr() -> *mut VirtText {
+    SUSPENDED_TEXT.with(|t| t.get())
+}
 
 // `static` C callbacks of the retired file, ported one to one.
 /// `win_hl_attr(wp, hl)`: `((wp->w_ns_hl_attr && ns_hl_fast < 0) ? wp->w_ns_hl_attr

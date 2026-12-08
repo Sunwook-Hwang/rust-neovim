@@ -2,8 +2,6 @@
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
-use reovim_base::SyncCell;
-
 /// Safe Rust redraw & re-entrancy flag table for `screen.rs`, replacing 7 raw `SyncCell<bool>`
 /// globals in `screen/retired.rs` and 7 raw `*mut bool`/`*const bool` constants in `screen/consts.rs`.
 struct ScreenRedrawFlags {
@@ -3440,7 +3438,7 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
                 0,
                 last,
                 0,
-                SUSPENDED_TEXT,
+                suspended_text(),
                 false,
             );
         }

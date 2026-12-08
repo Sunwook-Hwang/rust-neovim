@@ -21,7 +21,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-use reovim_base::SyncCell;
+use std::cell::UnsafeCell;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -211,7 +211,9 @@ pub(super) fn clear_dirty_terminals() {
     DIRTY_TERMINALS.with(|s| s.borrow_mut().clear());
 }
 
-static REFRESH_TIMER: SyncCell<[u64; 32]> = SyncCell::new([0; 32]);
+thread_local! {
+    static REFRESH_TIMER: UnsafeCell<[u64; 32]> = const { UnsafeCell::new([0; 32]) };
+}
 
 unsafe extern "C" fn run_command_key() {
     unsafe {
@@ -360,7 +362,7 @@ pub(super) fn properties() -> &'static Properties {
 
 pub(super) fn refresh_host() -> &'static Refresh {
     REFRESH.get_or_init(|| unsafe {
-        let timer_ptr: Terminal = REFRESH_TIMER.get().cast();
+        let timer_ptr: Terminal = REFRESH_TIMER.with(|t| t.get().cast());
         Refresh {
             row: offset_of!(TermData, cursor) + offset_of!(TermCursor, row),
             col: offset_of!(TermData, cursor) + offset_of!(TermCursor, col),

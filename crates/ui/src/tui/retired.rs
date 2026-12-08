@@ -26,7 +26,6 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-use reovim_base::SyncCell;
 use std::sync::OnceLock;
 
 const OUTBUF_SIZE: usize = 0xffff;

@@ -490,11 +490,11 @@ pub(crate) mod ui_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn count() -> *mut usize {
-        retired::ui_count.get()
+        retired::ui_count_ptr()
     }
     #[inline(always)]
     pub(crate) fn extensions() -> *mut bool {
-        retired::ui_ext.get().cast()
+        retired::ui_ext_ptr()
     }
 
     pub(crate) use crate::cursor::shape::reovim_cursor_get_mode_idx as mode_idx;
@@ -1852,5 +1852,20 @@ mod tests {
         assert_eq!(state.detach_ui(a), Some(1));
         assert_eq!(state.detach_ui(c), Some(0));
         assert_eq!(state.attached_ui_at(0), None);
+    }
+
+    #[test]
+    fn thread_local_ui_and_screen_ptrs_are_stable_and_non_null() {
+        let ext1 = retired::ui_ext_ptr();
+        let ext2 = retired::ui_ext_ptr();
+        assert!(!ext1.is_null() && ext1 == ext2);
+
+        let cnt1 = retired::ui_count_ptr();
+        let cnt2 = retired::ui_count_ptr();
+        assert!(!cnt1.is_null() && cnt1 == cnt2);
+
+        let susp1 = crate::screen::retired::suspended_text_ptr();
+        let susp2 = crate::screen::retired::suspended_text_ptr();
+        assert!(!susp1.is_null() && susp1 == susp2);
     }
 }

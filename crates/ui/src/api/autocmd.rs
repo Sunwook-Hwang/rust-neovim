@@ -14,7 +14,6 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_base::SyncCell;
 #[repr(C)]
 pub struct ClearOptions {
     pub present: u64,

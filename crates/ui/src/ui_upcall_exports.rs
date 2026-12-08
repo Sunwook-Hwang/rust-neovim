@@ -38,8 +38,8 @@ e!(
 );
 e!(reovim_upcall_l6u_flush, (), u::flush());
 e!(reovim_upcall_l6u_has, (ext: N) -> B, ur::ui_has(ext));
-e!(reovim_upcall_l6u_ext, () -> *mut B, ur::ui_ext.get().cast());
-e!(reovim_upcall_l6u_count, () -> *mut usize, ur::ui_count.get().cast());
+e!(reovim_upcall_l6u_ext, () -> *mut B, ur::ui_ext_ptr());
+e!(reovim_upcall_l6u_count, () -> *mut usize, ur::ui_count_ptr());
 e!(reovim_upcall_l6u_cursor_shape, (), u::ui_cursor_shape());
 e!(
     reovim_upcall_l6u_cursor_shape_no_check_conceal,

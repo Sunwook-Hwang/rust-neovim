@@ -12,8 +12,9 @@ pub(crate) const WINDOW_EXTMARKS: *mut crate::decoration::NativeVec<WindowExtmar
         .get()
         .cast::<NativeVec<WindowExtmark>>();
 /// `&reovim_screen_suspended_text`
-pub(crate) const SUSPENDED_TEXT: *mut crate::decoration::VirtText =
-    crate::screen::retired::SUSPENDED_TEXT.get();
+pub(crate) fn suspended_text() -> *mut crate::decoration::VirtText {
+    crate::screen::retired::suspended_text_ptr()
+}
 /// `HLF_AT`
 pub(crate) const AT_HIGHLIGHT: i32 = 4;
 /// `HLF_EOB`
