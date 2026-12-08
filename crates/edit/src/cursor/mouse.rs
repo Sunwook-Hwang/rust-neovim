@@ -7,7 +7,92 @@ use super::viewport::{buffer, col_off, col_off2, position};
 use super::{field, load, plines};
 pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 use crate::value::mbyte::Position;
-use core::{ffi::c_void, ptr};
+use core::{cell::RefCell, ffi::c_void, ptr};
+
+/// Pure Safe Rust decision for the click/drag/release gate in `reovim_do_mouse`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClickGate {
+    Proceed,
+    Ignore,
+}
+
+/// Safe Rust runtime state for cursor mouse handling, replacing 7 raw `SyncCell` globals
+/// in `cursor/mouse/retired.rs`.
+pub(super) struct MouseRuntimeState {
+    pub(super) orig_topline: i32,
+    pub(super) orig_topfill: i32,
+    pub(super) got_click: bool,
+    pub(super) dragwin: *mut c_void,
+    pub(super) jump: jump::State,
+    pub(super) in_tab_line: bool,
+    pub(super) original_cursor: Position,
+}
+
+impl MouseRuntimeState {
+    const fn new() -> Self {
+        Self {
+            orig_topline: 0,
+            orig_topfill: 0,
+            got_click: false,
+            dragwin: ptr::null_mut(),
+            jump: jump::State::new(),
+            in_tab_line: false,
+            original_cursor: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+        }
+    }
+
+    pub(super) fn set_topline(&mut self, topline: i32, topfill: i32) {
+        self.orig_topline = topline;
+        self.orig_topfill = topfill;
+    }
+
+    pub(super) fn reset_dragwin(&mut self) {
+        self.dragwin = ptr::null_mut();
+    }
+
+    pub(super) fn finish_release_flags(&mut self, mut flags: i32) -> i32 {
+        if flags & 0x20 != 0 {
+            if !self.dragwin.is_null() && self.jump.dragged == 0 {
+                flags &= !(1 | 4);
+            }
+            self.dragwin = ptr::null_mut();
+            self.jump.dragged = 0;
+        }
+        flags
+    }
+
+    pub(super) fn begin_click_or_release(&mut self, is_click: bool, is_drag: bool) -> ClickGate {
+        if is_click {
+            self.got_click = true;
+            ClickGate::Proceed
+        } else {
+            if !self.got_click {
+                return ClickGate::Ignore;
+            }
+            if !is_drag {
+                self.got_click = false;
+                if self.in_tab_line {
+                    self.in_tab_line = false;
+                    return ClickGate::Ignore;
+                }
+            }
+            ClickGate::Proceed
+        }
+    }
+}
+
+std::thread_local! {
+    static MOUSE_STATE: RefCell<MouseRuntimeState> = const { RefCell::new(MouseRuntimeState::new()) };
+}
+
+#[inline]
+pub(super) fn with_mouse_state<R>(f: impl FnOnce(&mut MouseRuntimeState) -> R) -> R {
+    MOUSE_STATE.with(|s| f(&mut s.borrow_mut()))
+}
 #[inline(always)]
 pub(super) fn mouse_model() -> *const *mut u8 {
     crate::startup::globals_retired::p_mousem
@@ -593,10 +678,23 @@ unsafe fn check_grid(col: *mut i32, flags: *mut i32) {
     }
 }
 mouse!(reovim_setmouse,()->(),{crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();});
-mouse!(reovim_is_mouse_key,(key:i32)->bool,{retired::reovim_mouse_keys.contains(&key)});
+/// # Safety
+/// Pure key classification; retains the C ABI entry point.
+pub unsafe extern "C" fn reovim_is_mouse_key(key: i32) -> bool {
+    retired::reovim_mouse_keys.contains(&key)
+}
 mouse!(reovim_mouse_model_popup,()->bool,{**mouse_model()==b'p'});
-mouse!(reovim_set_mouse_topline,(w:*mut c_void)->(),{*retired::orig_topline.get()=reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::TOPLINE);*retired::orig_topfill.get()=reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::TOPFILL);});
-mouse!(reovim_reset_dragwin,()->(),{*retired::dragwin.get()=ptr::null_mut();});
+mouse!(reovim_set_mouse_topline,(w:*mut c_void)->(),{
+    let win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+    let topline = win.read(reovim_state::typed_refs::win::TOPLINE);
+    let topfill = win.read(reovim_state::typed_refs::win::TOPFILL);
+    with_mouse_state(|s| s.set_topline(topline, topfill));
+});
+/// # Safety
+/// Resets the main-thread drag window handle; retains the C ABI entry point.
+pub unsafe extern "C" fn reovim_reset_dragwin() {
+    with_mouse_state(MouseRuntimeState::reset_dragwin);
+}
 mouse!(reovim_do_mousescroll_horiz,(left:i32)->bool,{horizontal(left)});
 mouse!(reovim_get_fpos_of_mouse,(p:*mut Position)->i32,{mouse_position(p)});
 mouse!(reovim_mouse_check_grid,(col:*mut i32,flags:*mut i32)->(),{check_grid(col,flags)});
@@ -617,3 +715,46 @@ mouse!(reovim_f_getmousepos,(_args:*mut crate::value::Value,ret:*mut crate::valu
 
 pub use reovim_mouse_find_win_inner as mouse_find_win_inner;
 pub(crate) use reovim_setmouse as setmouse;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_runtime_state_click_gate_release_and_no_move() {
+        let mut s = MouseRuntimeState::new();
+        // Release or drag without prior click is ignored.
+        assert_eq!(s.begin_click_or_release(false, false), ClickGate::Ignore);
+        assert_eq!(s.begin_click_or_release(false, true), ClickGate::Ignore);
+
+        // Click arms the gate, drag proceeds, release clears it.
+        assert_eq!(s.begin_click_or_release(true, false), ClickGate::Proceed);
+        assert!(s.got_click);
+        assert_eq!(s.begin_click_or_release(false, true), ClickGate::Proceed);
+        assert_eq!(s.begin_click_or_release(false, false), ClickGate::Proceed);
+        assert!(!s.got_click);
+
+        // Tab-line click suppresses release.
+        assert_eq!(s.begin_click_or_release(true, false), ClickGate::Proceed);
+        s.in_tab_line = true;
+        assert_eq!(s.begin_click_or_release(false, false), ClickGate::Ignore);
+        assert!(!s.in_tab_line);
+        assert!(!s.got_click);
+
+        // Release with non-null dragwin and dragged == 0 strips flags 1 | 4.
+        s.dragwin = core::ptr::dangling_mut();
+        s.jump.dragged = 0;
+        assert_eq!(s.finish_release_flags(0x20 | 1 | 4 | 8), 0x20 | 8);
+        assert!(s.dragwin.is_null());
+
+        // `no_move_result` priority order.
+        s.jump.statuscolumn = true;
+        assert_eq!(s.jump.no_move_result(), Some(8 | 0x1000));
+        s.jump.winbar = true;
+        assert_eq!(s.jump.no_move_result(), Some(8 | 0x800));
+        s.jump.separator_offset = 1;
+        assert_eq!(s.jump.no_move_result(), Some(4));
+        s.jump.status_offset = 1;
+        assert_eq!(s.jump.no_move_result(), Some(2));
+    }
+}

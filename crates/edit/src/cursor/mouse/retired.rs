@@ -14,34 +14,11 @@ use crate::{
     value::{Value, mbyte::Position},
 };
 use core::ffi::c_void;
-use reovim_base::SyncCell;
 
 pub(super) use crate::value::normal_mode::retired::{
     entry_clearop as clearop, entry_clearopbeep as clearopbeep, entry_prep_redo as prep_redo,
 };
 
-// File-scope state of the retired file.
-pub(super) static orig_topline: SyncCell<i32> = SyncCell::new(0);
-pub(super) static orig_topfill: SyncCell<i32> = SyncCell::new(0);
-pub(super) static got_click: SyncCell<bool> = SyncCell::new(false);
-pub(super) static dragwin: SyncCell<*mut c_void> = SyncCell::new(core::ptr::null_mut());
-pub(super) static reovim_mouse_jump_state: SyncCell<jump::State> = SyncCell::new(jump::State {
-    status_offset: 0,
-    separator_offset: 0,
-    status: false,
-    separator: false,
-    winbar: false,
-    statuscolumn: false,
-    previous_row: -1,
-    previous_col: -1,
-    dragged: 0,
-});
-pub(super) static reovim_click_in_tab_line: SyncCell<bool> = SyncCell::new(false);
-pub(super) static reovim_click_original_cursor: SyncCell<Position> = SyncCell::new(Position {
-    line: 0,
-    col: 0,
-    extra: 0,
-});
 /// `K_LEFTMOUSE, K_LEFTMOUSE_NM, K_LEFTDRAG, K_LEFTRELEASE, K_LEFTRELEASE_NM, K_MOUSEMOVE,
 /// K_MIDDLEMOUSE, K_MIDDLEDRAG, K_MIDDLERELEASE, K_RIGHTMOUSE, K_RIGHTDRAG, K_RIGHTRELEASE,
 /// K_MOUSEDOWN, K_MOUSEUP, K_MOUSELEFT, K_MOUSERIGHT, K_X1MOUSE, K_X1DRAG, K_X1RELEASE,
