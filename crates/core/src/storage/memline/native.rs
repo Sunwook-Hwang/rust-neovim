@@ -41,6 +41,8 @@ use core::{
     ptr,
 };
 use reovim_base::SyncCell;
+use reovim_base::options_consts::{OptionData, OptionString, OptionValue};
+use reovim_base::typed_refs::{LiveBuffer, buf};
 
 // Constants the retired callbacks used (verified against C by the retirement test).
 /// `EVENT_SWAPEXISTS`
@@ -66,10 +68,6 @@ const OPT_VAL_STRING: i32 = 2;
 const HLF_E: i32 = 6;
 /// `IOSIZE`
 pub const IOSIZE: usize = 1025;
-/// `offsetof(buf_T, b_fnum)` (`b_fnum` is `handle`)
-const BUF_FNUM: usize = 0;
-/// `offsetof(buf_T, b_fname)`
-pub(super) const BUF_FNAME: usize = 176;
 
 /// `uv_stat_t` inside `FileInfo`: 12 `uint64_t` fields and four `uv_timespec_t`.
 #[repr(C)]
@@ -89,18 +87,6 @@ struct StringBuilder {
     size: usize,
     capacity: usize,
     items: *mut u8,
-}
-/// API `String`.
-#[repr(C)]
-struct NvimString {
-    data: *mut u8,
-    size: usize,
-}
-/// `OptVal` holding a string.
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: NvimString,
 }
 
 // The declarations use the exact Host field types; other modules declare some of the same C
@@ -214,15 +200,9 @@ unsafe fn prompt_for_input(
 }
 
 #[inline]
-unsafe fn set_option_value_give_err(index: i32, value: OptVal, flags: i32) {
+unsafe fn set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        dn_set_option_value_give_err(
-            index,
-            core::mem::transmute::<OptVal, crate::options::OptionValue>(value),
-            flags,
-        )
-    }
+    unsafe { dn_set_option_value_give_err(index, value, flags) }
 }
 
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
@@ -299,10 +279,10 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
         }
         match kind {
             1 => {
-                if let Some(buf_ref) = reovim_base::typed_refs::BufferRef::from_raw(buf) {
+                if let Some(buf_ref) = LiveBuffer::from_raw(buf) {
                     get_trans_bufname(buf_ref.as_ptr());
                     shorten_dir(NameBuff.get().cast());
-                    let fnum = *buf_ref.as_ptr().cast::<u8>().add(BUF_FNUM).cast::<i32>();
+                    let fnum = buf_ref.number();
                     let name = crate::logging::cstr_lossy(NameBuff.get().cast_const().cast());
                     let text =
                         format!("E316: ml_get: Cannot find line {number}in buffer {fnum} {name}");
@@ -355,7 +335,10 @@ pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) 
             4 => {
                 let special = buf_spname(buf);
                 let name = if special.is_null() {
-                    *buf.cast::<u8>().add(BUF_FNAME).cast::<*const u8>()
+                    LiveBuffer::from_raw(buf)
+                        .expect("live buffer")
+                        .read(buf::FNAME)
+                        .cast_const()
                 } else {
                     special
                 };
@@ -724,11 +707,13 @@ pub(super) unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
     unsafe {
         // CSTR_AS_OPTVAL(encoding)
         let size = core::ffi::CStr::from_ptr(encoding.cast()).count_bytes();
-        let value = OptVal {
+        let value = OptionValue {
             kind: OPT_VAL_STRING,
-            data: NvimString {
-                data: encoding.cast_mut(),
-                size,
+            data: OptionData {
+                string: OptionString {
+                    data: encoding.cast_mut(),
+                    size,
+                },
             },
         };
         set_option_value_give_err(OPT_FILEENCODING, value, OPT_LOCAL);
@@ -741,7 +726,9 @@ pub(super) unsafe extern "C" fn recovery_redraw() {
 pub(super) unsafe extern "C-unwind" fn recovery_post(kind: i32, buffer: *mut c_void) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let name = *buffer.cast::<u8>().add(BUF_FNAME).cast::<*mut u8>();
+        let name = LiveBuffer::from_raw(buffer)
+            .expect("live buffer")
+            .read(buf::FNAME);
         apply_autocmds(
             if kind == 0 {
                 EVENT_BUFREADPOST

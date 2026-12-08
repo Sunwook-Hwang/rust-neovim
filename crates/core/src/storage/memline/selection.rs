@@ -2,9 +2,8 @@
 use super::{discovery, lifecycle, native, report, *};
 use crate::{allocation, storage::updates::Vector};
 use core::{ffi::CStr, mem::MaybeUninit};
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 
-/// `offsetof(buf_T, b_help)`
-const BUF_HELP: usize = 11170;
 /// `BF_DUMMY`, `BF_RECOVERED`, `B0_SAME_DIR`
 const DUMMY_FLAG: i32 = 128;
 const RECOVERED_FLAG: i32 = 1;
@@ -14,6 +13,11 @@ const ATTENTION_FLAG: u8 = b'A';
 /// `{SEA_NONE, SEA_READONLY, SEA_RECOVER, SEA_QUIT}`
 const ACTIONS: [i32; 4] = [0, 4, 3, 2];
 
+#[inline]
+fn is_swp_extension(name: &[u8]) -> bool {
+    name.ends_with(b"wp")
+}
+
 /// # Safety
 /// Buffer, option cursor and output flag follow findswapname's Native lifetime contracts.
 pub unsafe fn select_swap(
@@ -22,8 +26,10 @@ pub unsafe fn select_swap(
     old: *mut u8,
     found_directory: *mut bool,
 ) -> *mut u8 {
+    // SAFETY: Caller passes a live `buf_T`, valid option cursor, and writable `found_directory`.
     unsafe {
-        let buffer_name = *field::<*mut u8>(buffer, native::BUF_FNAME);
+        let mut buf_mut = LiveBufferMut::from_raw(buffer).expect("live buffer");
+        let buffer_name = buf_mut.read(buf::FNAME);
         let directory_len = string_len(*parts) + 1;
         let directory = allocation::reovim_xmalloc(directory_len).cast::<u8>();
         native::copy_option_part(parts, directory, directory_len, c",".as_ptr().cast());
@@ -44,15 +50,15 @@ pub unsafe fn select_swap(
             if !old.is_null() && super::native::path_fnamecmp(name, old) == 0 {
                 break;
             }
-            if *name.add(length - 2) == b'w'
-                && *name.add(length - 1) == b'p'
+            let name_bytes = core::slice::from_raw_parts(name, length);
+            if is_swp_extension(name_bytes)
                 && !*crate::startup::globals_retired::recoverymode
                     .get()
                     .cast_const()
                     .cast::<bool>()
                 && !buffer_name.is_null()
-                && !*field::<bool>(buffer, BUF_HELP)
-                && *field::<i32>(buffer, lifecycle::B_FLAGS) & DUMMY_FLAG == 0
+                && !buf_mut.read(buf::HELP)
+                && buf_mut.read(buf::FLAGS) & DUMMY_FLAG == 0
             {
                 let fd = native::os_open(name, 0i32, 0);
                 let mut differ = false;
@@ -67,7 +73,7 @@ pub unsafe fn select_swap(
                         let z = block.as_ptr();
                         *native::PROC_RUNNING.get() =
                             lifecycle::reovim_storage_process_running(z, name);
-                        let full = *field::<*mut u8>(buffer, lifecycle::B_FFNAME);
+                        let full = buf_mut.read(buf::FULL_NAME);
                         let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             super::native::path_fnamecmp(
                                 crate::paths::retired::entry_path_tail(full),
@@ -93,8 +99,9 @@ pub unsafe fn select_swap(
                     }
                     native::close(fd);
                 }
+                let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
                 if !differ
-                    && *field::<i32>(*super::current(), lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
+                    && cur_buf.read(buf::FLAGS) & RECOVERED_FLAG == 0
                     && !CStr::from_ptr(
                         (*crate::startup::globals_retired::p_shm
                             .get()
@@ -106,10 +113,9 @@ pub unsafe fn select_swap(
                     .contains(&ATTENTION_FLAG)
                 {
                     let mut choice = 0;
-                    if crate::filesystem::reovim_os_path_exists(*field::<*mut u8>(
-                        buffer,
-                        native::BUF_FNAME,
-                    )) && lifecycle::reovim_storage_swap_unchanged(name)
+                    if crate::filesystem::reovim_os_path_exists(
+                        buf_mut.read(buf::FNAME).cast_const(),
+                    ) && lifecycle::reovim_storage_swap_unchanged(name)
                     {
                         choice = 4;
                         if *crate::startup::globals_retired::p_verbose
@@ -164,7 +170,7 @@ pub unsafe fn select_swap(
                         allocation::reovim_xfree(display.cast());
                     }
                     match choice {
-                        1 => *field::<i32>(buffer, lifecycle::B_P_RO) = 1,
+                        1 => buf_mut.write(buf::READONLY, 1),
                         3 => reovim_base::editor_globals::set_swap_exists_action(ACTIONS[2]),
                         4 => {
                             native::os_remove(name);
@@ -208,5 +214,18 @@ pub unsafe fn select_swap(
         }
         allocation::reovim_xfree(directory.cast());
         name
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swp_extension_check_handles_short_and_normal_names() {
+        assert!(!is_swp_extension(b""));
+        assert!(!is_swp_extension(b"p"));
+        assert!(is_swp_extension(b".foo.swp"));
+        assert!(!is_swp_extension(b".foo.swo"));
     }
 }

@@ -5,6 +5,17 @@ use crate::{
     storage::{buffer, change},
 };
 use core::ffi::CStr;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
+
+#[inline]
+fn extract_encoding_trailer(filename: &[u8; 900]) -> Option<&[u8]> {
+    if filename[898] & 8 == 0 {
+        return None;
+    }
+    let prefix = &filename[..898];
+    let start = prefix.iter().rposition(|&b| b == 0).map_or(0, |i| i + 1);
+    Some(&prefix[start..])
+}
 unsafe fn missing(line: &mut i32, kind: i32) {
     unsafe {
         let n = *line;
@@ -32,7 +43,9 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             .cast::<bool>() = true;
         let called_main = (*lines(*super::current())).file.is_null();
         'recover: {
-            let mut name = *field::<*mut u8>(*super::current(), native::BUF_FNAME);
+            let mut name = LiveBuffer::from_raw(*super::current())
+                .expect("live curbuf")
+                .read(buf::FNAME);
             if name.is_null() {
                 name = c"".as_ptr().cast_mut().cast();
             }
@@ -178,9 +191,10 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                     lifecycle::PATH_CAPACITY,
                 );
             } else {
+                let cur_buf = LiveBuffer::from_raw(*super::current()).expect("live curbuf");
                 crate::environment::home::home_replace_c(
                     ptr::null(),
-                    *field::<*mut u8>(*super::current(), lifecycle::B_FFNAME),
+                    cur_buf.read(buf::FULL_NAME).cast_const(),
                     native::NameBuff.get().cast::<u8>(),
                     lifecycle::PATH_CAPACITY,
                     true,
@@ -190,7 +204,9 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             reovim_base::editor_globals::set_msg_ext_skip_flush(false);
             let mut original = lifecycle::FileStat::default();
             let mut swap = lifecycle::FileStat::default();
-            let full = *field::<*mut u8>(*super::current(), lifecycle::B_FFNAME);
+            let full = LiveBuffer::from_raw(*super::current())
+                .expect("live curbuf")
+                .read(buf::FULL_NAME);
             let mtime = reovim_ml_bytes_to_long((*zero).mtime.as_ptr()) as i32;
             if !full.is_null()
                 && super::native::storage_stat(full, &mut original)
@@ -202,22 +218,18 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             }
             native::ui_flush();
             let format = (*zero).filename[898] & 3;
-            let encoding = if (*zero).filename[898] & 8 != 0 {
-                let start = (*zero).filename.as_ptr();
-                let mut p = start.add(898);
-                while p > start && *p.sub(1) != 0 {
-                    p = p.sub(1);
-                }
-                allocation::reovim_xstrnsave(p, start.add(898).offset_from(p) as usize)
-            } else {
-                ptr::null_mut()
+            let encoding = match extract_encoding_trailer(&(*zero).filename) {
+                Some(enc) => allocation::reovim_xstrnsave(enc.as_ptr(), enc.len()),
+                None => ptr::null_mut(),
             };
             memfile::reovim_mf_put(file, block, false, false);
             block = ptr::null_mut();
             while (*lines(*super::current())).flags & 1 == 0 {
                 reovim_ml_delete_current(1, 0);
             }
-            let full = *field::<*mut u8>(*super::current(), lifecycle::B_FFNAME);
+            let full = LiveBuffer::from_raw(*super::current())
+                .expect("live curbuf")
+                .read(buf::FULL_NAME);
             let original_status = if full.is_null() {
                 2i32
             } else {
@@ -240,8 +252,10 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             (*state).top = 0;
             (*state).stack = ptr::null_mut();
             (*state).capacity = 0;
-            let mut cannot_open =
-                (*field::<*mut u8>(*super::current(), lifecycle::B_FFNAME)).is_null();
+            let mut cannot_open = LiveBuffer::from_raw(*super::current())
+                .expect("live curbuf")
+                .read(buf::FULL_NAME)
+                .is_null();
             serious = false;
             loop {
                 if *crate::startup::globals_retired::got_int
@@ -302,10 +316,10 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                                     if line_count <= 0
                                         || old < 1
                                         || native::recovery_read(
-                                            *field::<*mut u8>(
-                                                *super::current(),
-                                                lifecycle::B_FFNAME,
-                                            ),
+                                            LiveBuffer::from_raw(*super::current())
+                                                .expect("live curbuf")
+                                                .read(buf::FULL_NAME)
+                                                .cast_const(),
                                             line,
                                             old - 1,
                                             line_count,
@@ -441,7 +455,9 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             {
                 reovim_ml_delete_current((*lines(*super::current())).count, 0);
             }
-            *field::<i32>(*super::current(), lifecycle::B_FLAGS) |= 1i32;
+            let mut cur_buf = LiveBufferMut::from_raw(*super::current()).expect("live curbuf");
+            let flags = cur_buf.read(buf::FLAGS);
+            cur_buf.write(buf::FLAGS, flags | 1i32);
             native::check_cursor(*crate::value::window::host::current_win());
             let got_int = *crate::startup::globals_retired::got_int
                 .get()
@@ -462,7 +478,11 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             } else {
                 native::recovery_kind(1);
                 native::recovery_message(
-                    if *field::<i32>(*super::current(), lifecycle::B_CHANGED) != 0 {
+                    if LiveBuffer::from_raw(*super::current())
+                        .expect("live curbuf")
+                        .read(buf::CHANGED)
+                        != 0
+                    {
                         17
                     } else {
                         18
@@ -507,5 +527,24 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             native::recovery_post(0, *super::current());
             native::recovery_post(1, *super::current());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_encoding_trailer_reads_nul_delimited_suffix_when_flag_set() {
+        let mut name = [0u8; 900];
+        name[..8].copy_from_slice(b"/tmp/foo");
+        assert_eq!(extract_encoding_trailer(&name), None);
+
+        name[898 - 5..898].copy_from_slice(b"utf-8");
+        name[898] = 8;
+        assert_eq!(extract_encoding_trailer(&name), Some(&b"utf-8"[..]));
+
+        name[898 - 5..898].fill(0);
+        assert_eq!(extract_encoding_trailer(&name), Some(&b""[..]));
     }
 }

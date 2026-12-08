@@ -93,21 +93,20 @@ pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
 /// # Safety
 /// Buffer stays live and message is a Native StringBuilder; names are terminated.
 pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, msg: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T`, NUL-terminated names, and valid `StringBuilder`.
     unsafe {
-        assert!(!(*field::<*mut u8>(buffer, native::BUF_FNAME)).is_null());
+        let buf_ref = reovim_base::typed_refs::LiveBuffer::from_raw(buffer).expect("live buffer");
+        let fname = buf_ref.read(reovim_base::typed_refs::buf::FNAME);
+        assert!(!fname.is_null());
         native::attention_error();
         append(msg, 22, ptr::null());
         append(msg, 23, display);
         let swap_time = swap_info(name, msg);
         append(msg, 24, ptr::null());
-        append(msg, 23, *field::<*mut u8>(buffer, native::BUF_FNAME));
+        append(msg, 23, fname);
         let mut time = 0i64;
         let mut uid = 0u64;
-        if !native::report_stat(
-            *field::<*mut u8>(buffer, native::BUF_FNAME),
-            &mut time,
-            &mut uid,
-        ) {
+        if !native::report_stat(fname, &mut time, &mut uid) {
             append(msg, 25, ptr::null());
         } else {
             append(msg, 2, ptr::null());
@@ -124,7 +123,7 @@ pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, ms
         for kind in [27, 28, 29] {
             append(msg, kind, ptr::null());
         }
-        append(msg, 3, *field::<*mut u8>(buffer, native::BUF_FNAME));
+        append(msg, 3, fname);
         append(msg, 30, ptr::null());
         append(msg, 31, ptr::null());
         append(msg, 3, name);

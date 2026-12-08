@@ -133,7 +133,12 @@ pub(crate) unsafe fn reovim_storage_swap_exists(buffer: *mut c_void, name: *mut 
         reovim_base::editor_globals::set_allbuf_lock(
             reovim_base::editor_globals::allbuf_lock() + 1,
         );
-        native::swap_event(*field::<*mut u8>(buffer, native::BUF_FNAME));
+        native::swap_event(
+            reovim_base::typed_refs::LiveBuffer::from_raw(buffer)
+                .expect("live buffer")
+                .read(reovim_base::typed_refs::buf::FNAME)
+                .cast_const(),
+        );
         reovim_base::editor_globals::set_allbuf_lock(
             reovim_base::editor_globals::allbuf_lock() - 1,
         );

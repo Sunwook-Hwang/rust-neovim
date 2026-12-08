@@ -11,11 +11,6 @@ pub struct FileStat {
     pub inode: u64,
     pub mode: i32,
 }
-// `buf_T` field offsets still referenced by sibling `recovery`/`selection` modules.
-pub(crate) const B_P_RO: usize = 10616;
-pub(crate) const B_CHANGED: usize = 208;
-pub(crate) const B_FLAGS: usize = 140;
-pub(super) const B_FFNAME: usize = 160;
 /// `O_RDONLY`.
 const READONLY_FLAG: i32 = 0;
 /// `MAXPATHL`.
