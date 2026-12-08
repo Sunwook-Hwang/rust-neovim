@@ -746,14 +746,15 @@ fn buf_write_do_post_autocmds(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn buf_write_do_autocmds(
-    mut buffer: *mut c_void,
-    filename: *mut *mut u8,
-    short_name: *mut *mut u8,
-    full_name: *mut *mut u8,
+fn buf_write_do_autocmds(
+    live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    filename: &mut *mut u8,
+    short_name: &mut *mut u8,
+    full_name: &mut *mut u8,
+    short_name_cstr: Option<&CStr>,
     start: i32,
-    end: *mut i32,
-    args: *mut c_void,
+    end: &mut i32,
+    live_args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
     append: bool,
     filtering: bool,
     reset_changed: bool,
@@ -763,11 +764,9 @@ unsafe fn buf_write_do_autocmds(
     original_end: reovim_base::Position,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
-    // SAFETY: Caller passes a live `buf_T*` and valid out-pointers on the main thread.
+    let mut buffer = live_buf.as_ptr();
+    // SAFETY: `live_buf` is a live `buf_T`, `short_name_cstr` is a valid C string, and editor globals are accessed on the main thread.
     unsafe {
-        let Some(live_buf) = LiveBuffer::from_raw(buffer) else {
-            return 0;
-        };
         let old_count = live_buf.read(buf::LINES);
         let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let empty_memline = live_buf.read(buf::MEMFILE).is_null();
@@ -788,8 +787,7 @@ unsafe fn buf_write_do_autocmds(
         };
         let mut did_command = false;
         let mut nofile_error = false;
-        let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-        let live_args = reovim_base::typed_refs::LiveExarg::from_raw(args);
+        let name_cstr = short_name_cstr;
         if append {
             did_command = super::host::write_event(
                 super::EVENT_FILEAPPENDCMD,
@@ -976,8 +974,8 @@ unsafe fn buf_write_do_autocmds(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn buf_write_make_backup(
-    filename: *mut u8,
+fn buf_write_make_backup(
+    filename_cstr: &CStr,
     append: bool,
     old_info: &crate::filesystem::Stat,
     acl: *mut c_void,
@@ -985,11 +983,12 @@ unsafe fn buf_write_make_backup(
     backup_options: u32,
     readonly: bool,
     force: bool,
-    copy: *mut bool,
-    backup: *mut *mut u8,
+    copy: &mut bool,
+    backup: &mut *mut u8,
     error: &mut WriteError,
 ) -> i32 {
-    // SAFETY: Caller passes valid `filename`, `old_info`, and writable out-pointers on the main thread.
+    let filename = filename_cstr.as_ptr().cast_mut().cast::<u8>();
+    // SAFETY: `filename_cstr` is a valid NUL-terminated path and `old_info`/`copy`/`backup` are valid references on the main thread.
     unsafe {
         let mut info = crate::filesystem::Stat::default();
         if backup_options & super::BACKUPCOPY_YES != 0 || append {
@@ -1345,14 +1344,16 @@ unsafe fn buf_write(
         end_position.line = end;
         end_position.col = 0;
         live_buf.write(buf::OP_END, end_position);
+        let short_name_cstr = (!short_name.is_null()).then(|| CStr::from_ptr(short_name.cast()));
         let event_status = buf_write_do_autocmds(
-            buffer,
+            live_buf.as_ref(),
             &mut filename,
             &mut short_name,
             &mut full_name,
+            short_name_cstr,
             start,
             &mut end,
-            args,
+            LiveExarg::from_raw(args),
             append,
             filtering,
             reset_changed,
@@ -1437,7 +1438,7 @@ unsafe fn buf_write(
                 && permissions >= 0
                 && do_backup
                 && buf_write_make_backup(
-                    filename,
+                    fname_cstr.unwrap_or(c""),
                     append,
                     &old_info,
                     acl,

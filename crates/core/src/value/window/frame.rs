@@ -3432,17 +3432,19 @@ fn win_rotate(upwards: bool, mut count: i32) {
     }
 }
 export!(safe reovim_win_rotate,win_rotate,(upwards:bool,count:i32)->());
-unsafe fn win_move_after(moved: *mut c_void, after: *mut c_void) {
+fn win_move_after(moved_live: Option<LiveWindowMut<'_>>, after_ref: Option<LiveWindow<'_>>) {
     use reovim_base::typed_refs::{LiveFrameMut, frame as fr, win};
-    // SAFETY: Caller passes two live `win_T*` pointers on the editor main thread.
+    let (Some(mut moved_live), Some(after_ref)) = (moved_live, after_ref) else {
+        return;
+    };
+    let moved = moved_live.as_ptr();
+    let after = after_ref.as_ptr();
+    if moved == after {
+        return;
+    }
+    // SAFETY: `moved` and `after` are distinct live `win_T` pointers on the editor main thread.
     unsafe {
-        if moved == after {
-            return;
-        }
-        let (Some(mut moved_live), Some(mut after_live)) = (
-            LiveWindowMut::from_raw(moved),
-            LiveWindowMut::from_raw(after),
-        ) else {
+        let Some(mut after_live) = LiveWindowMut::from_raw(after) else {
             return;
         };
         if after_live.read(win::NEXT) != moved {
@@ -3504,7 +3506,7 @@ unsafe fn win_move_after(moved: *mut c_void, after: *mut c_void) {
         enter_window(Some(moved_live.as_ref()), false);
     }
 }
-export!(reovim_win_move_after,win_move_after,(moved:*mut c_void,after:*mut c_void)->());
+export!(live_win_mut_win reovim_win_move_after,win_move_after,()->());
 pub(super) fn win_splitmove(live_win: Option<LiveWindow<'_>>, size: i32, flags: i32) -> i32 {
     use reovim_base::typed_refs::win;
     let Some(live_win) = live_win else {

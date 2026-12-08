@@ -520,22 +520,28 @@ pub use crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf_len as reovim_bu
 pub use aucmd_prepbuf as reovim_buffer_prep_buffer;
 pub use aucmd_restbuf as reovim_buffer_restore_buffer;
 pub(crate) use check_arg_idx as reovim_buffer_check_arg_index;
-pub(crate) unsafe extern "C" fn reovim_buffer_builder_extend(
-    builder: *mut c_void,
-    count: usize,
-) -> *mut u8 {
-    // SAFETY: Caller passes a valid `StringBuilder` (`kvec_t(char)`) owned by `xmalloc`.
+/// C-compatible layout of Neovim's `StringBuilder` (`kvec_t(char)`).
+#[repr(C)]
+pub(crate) struct StringBuilder {
+    size: usize,
+    capacity: usize,
+    items: *mut u8,
+}
+
+pub(crate) fn reovim_buffer_builder_extend(builder: &mut StringBuilder, count: usize) -> &mut [u8] {
+    let old = builder.size;
+    // SAFETY: `builder.items` is owned by `xmalloc`/`xrealloc` with `builder.capacity` bytes.
     unsafe {
-        let size = at::<usize>(builder, KV_SIZE);
-        let capacity = at::<usize>(builder, KV_CAPACITY);
-        let items = at::<*mut u8>(builder, KV_ITEMS);
-        let old = *size;
-        if let Some(new_cap) = next_builder_capacity(*capacity, old, count) {
-            *capacity = new_cap;
-            *items = xrealloc((*items).cast(), new_cap).cast();
+        if let Some(new_cap) = next_builder_capacity(builder.capacity, old, count) {
+            builder.capacity = new_cap;
+            builder.items = xrealloc(builder.items.cast(), new_cap).cast();
         }
-        *size = old + count;
-        (*items).add(old)
+        builder.size = old + count;
+        if count == 0 {
+            &mut []
+        } else {
+            core::slice::from_raw_parts_mut(builder.items.add(old), count)
+        }
     }
 }
 pub(crate) fn reovim_buffer_read_file(
@@ -588,10 +594,10 @@ pub(crate) extern "C" fn reovim_buffer_unregister(number: i32) {
     }
 }
 pub(crate) use aubuflocal_remove as reovim_buffer_remove_local_autocommands;
-pub(crate) unsafe extern "C" fn reovim_buffer_fix_filename_case(name: *mut u8) {
-    if CASE_INSENSITIVE_FILENAME {
-        // SAFETY: Caller passes a valid mutable NUL-terminated path C string.
-        unsafe { path_fix_case(name) }
+pub(crate) fn reovim_buffer_fix_filename_case(name: &mut [u8]) {
+    if CASE_INSENSITIVE_FILENAME && name.last() == Some(&0) {
+        // SAFETY: `name` is a valid mutable NUL-terminated path slice.
+        unsafe { path_fix_case(name.as_mut_ptr()) }
     }
 }
 pub(crate) extern "C" fn reovim_buffer_may_end_visual() -> bool {

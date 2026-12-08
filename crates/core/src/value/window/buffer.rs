@@ -766,9 +766,11 @@ fn buflist_slash_adjust() {
         ] {
             if !name.is_null() {
                 // SAFETY: `name` is a live NUL-terminated buffer filename owned by `buf`.
-                unsafe {
-                    super::host::slash_adjust(name);
-                }
+                let slice = unsafe {
+                    let len = CStr::from_ptr(name.cast()).to_bytes_with_nul().len();
+                    core::slice::from_raw_parts_mut(name, len)
+                };
+                super::host::slash_adjust(slice);
             }
         }
         cur = buf.next();
@@ -1109,11 +1111,10 @@ unsafe fn read_buffer_into(buffer: *mut c_void, start: i32, end: i32, builder: *
             if len > 0 || append_nl {
                 // Native allocation affects only the builder; the memline stays borrowed.
                 let output = eval_retired::reovim_buffer_builder_extend(
-                    builder,
+                    &mut *builder.cast::<eval_retired::StringBuilder>(),
                     len + usize::from(append_nl),
                 );
                 let input = core::slice::from_raw_parts(text, len);
-                let output = core::slice::from_raw_parts_mut(output, len + usize::from(append_nl));
                 encode_buffer_line_bytes(input, output, append_nl);
             }
             line = line.wrapping_add(1);
@@ -2330,7 +2331,10 @@ unsafe fn setfname(
                 close_buffer(ptr::null_mut(), other, super::WIPE_ACTION, false, false);
             }
             let copied = crate::allocation::reovim_xstrdup(short);
-            eval_retired::reovim_buffer_fix_filename_case(copied);
+            let copied_len = CStr::from_ptr(copied.cast()).to_bytes_with_nul().len();
+            eval_retired::reovim_buffer_fix_filename_case(core::slice::from_raw_parts_mut(
+                copied, copied_len,
+            ));
             let previous_short = live_buf.read(buf::SFNAME);
             let previous_full = live_buf.read(buf::FULL_NAME);
             if previous_short != previous_full {
@@ -3804,7 +3808,10 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                     w_cur = live_win.next();
                 }
                 if !found_win.is_null() {
-                    win_move_after(found_win, *super::host::current_win());
+                    win_move_after(
+                        LiveWindowMut::from_raw(found_win),
+                        super::host::curwin_live(),
+                    );
                 }
                 found_win
             };

@@ -208,11 +208,13 @@ pub mod host_fns {
         unsafe { crate::paths::full_name_save(name.as_ptr().cast_mut().cast(), cfg!(unix)) }
     }
     #[inline]
-    pub(crate) unsafe fn slash_adjust(name: *mut u8) {
+    pub(crate) fn slash_adjust(name: &mut [u8]) {
         #[cfg(windows)]
-        // SAFETY: Caller passes a writable NUL-terminated filename buffer.
-        unsafe {
-            crate::paths::native::slash_adjust(name);
+        if name.last() == Some(&0) {
+            // SAFETY: `name` is a writable NUL-terminated filename buffer.
+            unsafe {
+                crate::paths::native::slash_adjust(name.as_mut_ptr());
+            }
         }
         #[cfg(not(windows))]
         {
