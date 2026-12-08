@@ -4064,9 +4064,9 @@ unsafe fn win_close_buffer(window: *mut c_void, action: i32, abort_if_last: bool
             .buffer()
             .map(reovim_base::typed_refs::LiveBuffer::as_ptr)
         {
-            let mut reference = core::mem::MaybeUninit::<BufferRef>::uninit();
+            let mut reference = BufferRef::default();
             eval_retired::reovim_window_set_buffer_ref(
-                reference.as_mut_ptr().cast(),
+                (&mut reference as *mut BufferRef).cast(),
                 *super::host::current_buf(),
             );
             w.write(win::LOCKED, true);
@@ -4074,7 +4074,7 @@ unsafe fn win_close_buffer(window: *mut c_void, action: i32, abort_if_last: bool
             if win_valid_any_tab(w.as_ptr()) {
                 w.write(win::LOCKED, false);
             }
-            if !bufref_valid(reference.as_mut_ptr().cast::<BufferRef>()) {
+            if !bufref_valid(&mut reference) {
                 *super::host::current_buf() = *super::host::first_buffer();
             }
         }
@@ -4326,10 +4326,10 @@ unsafe fn win_fix_current_dir() {
         if new_dir.is_null() && (*super::GLOBAL_DIR).is_null() {
             return;
         }
-        let mut stack = core::mem::MaybeUninit::<[u8; 4096]>::uninit();
+        let mut stack = [0u8; 4096];
         let mut dynamic = Vec::<u8>::new();
         let cwd = if crate::value::window::PATH_SIZE <= 4096 {
-            stack.as_mut_ptr().cast::<u8>()
+            stack.as_mut_ptr()
         } else {
             dynamic.resize(crate::value::window::PATH_SIZE, 0);
             dynamic.as_mut_ptr()
@@ -4458,15 +4458,13 @@ unsafe fn clear_float_config(config: *mut c_void, free_fields: bool) {
         let style = cfg.style;
         let command_offset = cfg.cmdline_offset;
         if free_fields {
-            let mut default = core::mem::MaybeUninit::<Config>::uninit();
-            crate::value::window::eval_retired::reovim_window_init_config(
-                default.as_mut_ptr().cast(),
-            );
-            merge_win_config((cfg as *mut Config).cast(), default.as_mut_ptr().cast());
-        } else {
-            crate::value::window::eval_retired::reovim_window_init_config(
+            let mut default = Config::default();
+            merge_win_config(
                 (cfg as *mut Config).cast(),
+                (&mut default as *mut Config).cast(),
             );
+        } else {
+            *cfg = Config::default();
         }
         cfg.style = style;
         cfg.cmdline_offset = command_offset;
@@ -4976,13 +4974,12 @@ unsafe fn win_new_tabpage(
             {
                 win_new_screen_rows();
             }
-            let mut switch = core::mem::MaybeUninit::<SwitchWin>::uninit();
-            let result =
-                switch_win_noblock(switch.as_mut_ptr(), live_tab.read(tb::CURRENT), tab, true);
+            let mut switch = SwitchWin::default();
+            let result = switch_win_noblock(&mut switch, live_tab.read(tb::CURRENT), tab, true);
             debug_assert_eq!(result, 1);
             super::host::autocmd(crate::value::window::EVENT_WINNEW);
             super::host::autocmd_named(super::EVENT_TABNEW, filename, *super::host::current_buf());
-            restore_win_noblock(switch.as_mut_ptr(), true);
+            restore_win_noblock(&mut switch, true);
         }
         tab
     }
@@ -5150,22 +5147,17 @@ unsafe fn command_height() {
 export!(reovim_command_height,command_height,()->());
 
 unsafe fn win_alloc_aucmd_win(index: i32) {
-    use reovim_base::typed_refs::{
-        LiveAucmdWinMut, LiveBufferMut, LiveWinConfigMut, aucmd_win, buf, win, win_config,
-    };
+    use reovim_base::typed_refs::{LiveAucmdWinMut, LiveBufferMut, aucmd_win, buf, win};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        // WinConfig is native ABI storage, initialized by its pinned constructor.
-        let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-        debug_assert!(crate::value::window::CONFIG_SIZE <= core::mem::size_of::<[usize; 128]>());
-        let config = storage.as_mut_ptr().cast::<c_void>();
-        crate::value::window::eval_retired::reovim_window_init_config(config);
-        if let Some(mut live_cfg) = LiveWinConfigMut::from_raw(config) {
-            live_cfg.write(win_config::WIDTH, *super::host::columns());
-            live_cfg.write(win_config::HEIGHT, 5);
-            live_cfg.write(win_config::FOCUSABLE, false);
-            live_cfg.write(win_config::MOUSE, false);
-        }
+        let mut cfg = crate::value::abi_types::Config {
+            width: *super::host::columns(),
+            height: 5,
+            focusable: false,
+            mouse: false,
+            ..Default::default()
+        };
+        let config = (&mut cfg as *mut crate::value::abi_types::Config).cast::<c_void>();
         let mut error = ApiError {
             kind: super::ERROR_NONE,
             message: ptr::null_mut(),
@@ -5416,12 +5408,12 @@ unsafe fn may_trigger_win_scrolled_resized() {
         }
         snapshot_windows_scroll_size();
         RECURSIVE.store(true, Ordering::Relaxed);
-        let mut resize_ref = core::mem::MaybeUninit::<BufferRef>::uninit();
-        let mut scroll_ref = core::mem::MaybeUninit::<BufferRef>::uninit();
+        let mut resize_ref = BufferRef::default();
+        let mut scroll_ref = BufferRef::default();
         let resize_name = if resize {
             let live_resize = LiveWindow::from_raw(first_resize);
             eval_retired::reovim_window_set_buffer_ref(
-                resize_ref.as_mut_ptr().cast(),
+                (&mut resize_ref as *mut BufferRef).cast(),
                 live_resize.map_or(ptr::null_mut(), |w| {
                     w.read(reovim_base::typed_refs::win::BUFFER)
                 }),
@@ -5433,7 +5425,7 @@ unsafe fn may_trigger_win_scrolled_resized() {
         let scroll_name = if scroll {
             let live_scroll = LiveWindow::from_raw(first_scroll);
             eval_retired::reovim_window_set_buffer_ref(
-                scroll_ref.as_mut_ptr().cast(),
+                (&mut scroll_ref as *mut BufferRef).cast(),
                 live_scroll.map_or(ptr::null_mut(), |w| {
                     w.read(reovim_base::typed_refs::win::BUFFER)
                 }),
@@ -5443,12 +5435,12 @@ unsafe fn may_trigger_win_scrolled_resized() {
             WindowDecimal::new(0)
         };
         if resize {
-            let mut save = core::mem::MaybeUninit::<[usize; 128]>::uninit();
+            let mut save = [0usize; 128];
             let event = super::host::get_event(save.as_mut_ptr().cast());
             if reovim_tv_dict_add_list(event, c"windows".as_ptr().cast(), 7, windows) != 0 {
                 reovim_tv_dict_set_keys_readonly(event);
-                let buffer = if bufref_valid(resize_ref.as_mut_ptr().cast::<BufferRef>()) {
-                    (*resize_ref.as_ptr()).buffer
+                let buffer = if bufref_valid(&mut resize_ref) {
+                    resize_ref.buffer
                 } else {
                     *super::host::current_buf()
                 };
@@ -5457,13 +5449,13 @@ unsafe fn may_trigger_win_scrolled_resized() {
             super::host::restore_event(event, save.as_mut_ptr().cast());
         }
         if scroll {
-            let mut save = core::mem::MaybeUninit::<[usize; 128]>::uninit();
+            let mut save = [0usize; 128];
             let event = super::host::get_event(save.as_mut_ptr().cast());
             reovim_tv_dict_extend(event, scroll_dict, c"move".as_ptr().cast());
             reovim_tv_dict_set_keys_readonly(event);
             reovim_tv_dict_unref(scroll_dict);
-            let buffer = if bufref_valid(scroll_ref.as_mut_ptr().cast::<BufferRef>()) {
-                (*scroll_ref.as_ptr()).buffer
+            let buffer = if bufref_valid(&mut scroll_ref) {
+                scroll_ref.buffer
             } else {
                 *super::host::current_buf()
             };
@@ -5482,18 +5474,18 @@ unsafe fn win_set_buf(window: *mut c_void, buffer: *mut c_void, error: *mut ApiE
         let handle = LiveWindow::from_raw(window).map_or(0, LiveWindow::handle);
         let tab = win_find_tabpage(window);
         *super::host::redrawing_disabled() += 1;
-        let mut switch = core::mem::MaybeUninit::<SwitchWin>::uninit();
-        let mut state = core::mem::MaybeUninit::<[usize; 16]>::uninit();
+        let mut switch = SwitchWin::default();
+        let mut state = [0usize; 16];
         eval_retired::reovim_api_indirect_reovim_window_try_enter(state.as_mut_ptr().cast());
-        let result = switch_win_noblock(switch.as_mut_ptr(), window, tab, true);
+        let result = switch_win_noblock(&mut switch, window, tab, true);
         if result != 0 {
             let saved_acd = *super::host::acd();
-            if !(*switch.as_ptr()).same {
+            if !switch.same {
                 *super::host::acd().cast_mut() = 0;
             }
             let buf_num = LiveBuffer::from_raw(buffer).map_or(0, |b| b.read(buf::NUMBER));
             super::host::goto_buffer(buf_num);
-            if !(*switch.as_ptr()).same {
+            if !switch.same {
                 *super::host::acd().cast_mut() = saved_acd;
             }
         }
@@ -5505,7 +5497,7 @@ unsafe fn win_set_buf(window: *mut c_void, buffer: *mut c_void, error: *mut ApiE
             eval_retired::reovim_api_indirect_reovim_window_switch_error(error.cast(), handle);
         }
         crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*super::host::current_win());
-        restore_win_noblock(switch.as_mut_ptr(), true);
+        restore_win_noblock(&mut switch, true);
         *super::host::redrawing_disabled() -= 1;
     }
 }
@@ -5852,9 +5844,9 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
         if !win_valid_any_tab(window) {
             return 1;
         }
-        let mut reference = core::mem::MaybeUninit::<BufferRef>::uninit();
+        let mut reference = BufferRef::default();
         eval_retired::reovim_window_set_buffer_ref(
-            reference.as_mut_ptr().cast(),
+            (&mut reference as *mut BufferRef).cast(),
             live_win.read(win::BUFFER),
         );
         let decremented = win_close_buffer(
@@ -5893,7 +5885,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
             {
                 super::host::close_error(3);
             }
-            win_unclose_buffer(window, reference.as_mut_ptr(), decremented);
+            win_unclose_buffer(window, &mut reference, decremented);
             return 0;
         }
         if close_last_window_tabpage(window, free_buffer, previous_tab) {
@@ -5923,7 +5915,7 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
             }
         }
         eval_retired::reovim_window_set_buffer_ref(
-            reference.as_mut_ptr().cast(),
+            (&mut reference as *mut BufferRef).cast(),
             live_win.read(win::BUFFER),
         );
         let had_ruler = *super::host::ruler() != 0
@@ -5991,8 +5983,8 @@ unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 
         {
             reovim_base::editor_globals::set_redraw_cmdline(true);
         }
-        if let Some(ref_buf) = LiveBuffer::from_raw((*reference.as_ptr()).buffer)
-            && bufref_valid(reference.as_mut_ptr().cast::<BufferRef>())
+        if let Some(ref_buf) = LiveBuffer::from_raw(reference.buffer)
+            && bufref_valid(&mut reference)
         {
             let terminal = ref_buf.read(buf::TERMINAL);
             if !terminal.is_null() {
@@ -6077,13 +6069,11 @@ unsafe fn ui_ext_win_position(window: *mut c_void, validate: bool) {
             return;
         }
         // UI allocation can recurse, so preserve the original config snapshot.
-        let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-        let config_ptr = storage.as_mut_ptr().cast::<c_void>();
-        ptr::copy_nonoverlapping(
-            live_win.field_ptr(win::CONFIG).cast::<u8>(),
-            config_ptr.cast(),
-            crate::value::window::CONFIG_SIZE,
-        );
+        let mut config_copy = *live_win
+            .field_ptr(win::CONFIG)
+            .cast::<crate::value::abi_types::Config>();
+        let config_ptr =
+            (&mut config_copy as *mut crate::value::abi_types::Config).cast::<c_void>();
         let config = LiveWinConfig::from_raw(config_ptr).expect("stack config");
         if config.read(win_config::EXTERNAL) {
             eval_retired::reovim_window_send_external_position(
@@ -6886,7 +6876,7 @@ unsafe fn window_goto_file(command: i32, count: i32) {
     }
 }
 unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
-    use reovim_base::typed_refs::{LiveWinConfigMut, win, win_config};
+    use reovim_base::typed_refs::win;
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let count_one = if count == 0 { 1 } else { count };
@@ -7303,14 +7293,14 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
                             crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                             return;
                         }
-                        let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-                        let config = storage.as_mut_ptr().cast::<c_void>();
-                        crate::value::window::eval_retired::reovim_window_init_config(config);
-                        if let Some(mut live_cfg) = LiveWinConfigMut::from_raw(config) {
-                            live_cfg.write(win_config::WIDTH, cur_win.read(win::WIDTH));
-                            live_cfg.write(win_config::HEIGHT, cur_win.read(win::HEIGHT));
-                            live_cfg.write(win_config::EXTERNAL, true);
-                        }
+                        let mut cfg = crate::value::abi_types::Config {
+                            width: cur_win.read(win::WIDTH),
+                            height: cur_win.read(win::HEIGHT),
+                            external: true,
+                            ..Default::default()
+                        };
+                        let config =
+                            (&mut cfg as *mut crate::value::abi_types::Config).cast::<c_void>();
                         let mut error = ApiError {
                             kind: super::ERROR_NONE,
                             message: ptr::null_mut(),
@@ -7389,14 +7379,13 @@ include!("write.rs");
 unsafe fn new_aucmd_float(source: *mut c_void, error: *mut ApiError) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-        let config = storage.as_mut_ptr().cast::<c_void>();
-        ptr::copy_nonoverlapping(
-            source.cast::<u8>(),
-            config.cast(),
-            crate::value::window::CONFIG_SIZE,
-        );
-        win_new_float(ptr::null_mut(), true, config, error)
+        let mut cfg = *source.cast::<crate::value::abi_types::Config>();
+        win_new_float(
+            ptr::null_mut(),
+            true,
+            (&mut cfg as *mut crate::value::abi_types::Config).cast::<c_void>(),
+            error,
+        )
     }
 }
 unsafe fn text_screenpos(

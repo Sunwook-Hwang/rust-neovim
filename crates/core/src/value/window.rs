@@ -8,6 +8,16 @@ pub struct BufferRef {
     pub number: i32,
     pub free_count: i32,
 }
+
+impl Default for BufferRef {
+    fn default() -> Self {
+        Self {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        }
+    }
+}
 #[repr(C)]
 pub struct ApiError {
     kind: i32,
@@ -1070,12 +1080,42 @@ struct ExecuteContext {
     short_name: *mut u8,
     switch: SwitchWin,
 }
+
+impl Default for ExecuteContext {
+    fn default() -> Self {
+        Self {
+            window: ptr::null_mut(),
+            position: reovim_base::Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
+            cwd: [0; 4096],
+            status: 0,
+            acd: false,
+            short_name: ptr::null_mut(),
+            switch: SwitchWin::default(),
+        }
+    }
+}
+
 #[repr(C)]
 pub struct SwitchWin {
     window: *mut c_void,
     tab: *mut c_void,
     same: bool,
     visual: bool,
+}
+
+impl Default for SwitchWin {
+    fn default() -> Self {
+        Self {
+            window: ptr::null_mut(),
+            tab: ptr::null_mut(),
+            same: false,
+            visual: false,
+        }
+    }
 }
 unsafe fn switch_win_noblock(
     s: *mut SwitchWin,
@@ -1252,12 +1292,12 @@ fn f_win_execute(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let Some((wp, tp)) = win_id_to_live(id) else {
         return;
     };
-    let mut local = core::mem::MaybeUninit::<ExecuteContext>::uninit();
+    let mut local = ExecuteContext::default();
     let mut storage = Vec::new();
     let ctx = if crate::value::window::PATH_SIZE == 4096
         && EXEC_SIZE == core::mem::size_of::<ExecuteContext>()
     {
-        local.as_mut_ptr().cast()
+        (&mut local as *mut ExecuteContext).cast()
     } else {
         storage.resize(EXEC_SIZE.div_ceil(core::mem::size_of::<usize>()), 0usize);
         storage.as_mut_ptr().cast()

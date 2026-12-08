@@ -301,14 +301,10 @@ pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
     }
 }
 pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
-    // SAFETY: Caller passes a writable `WinConfig*` of size `CONFIG_SIZE`.
+    // SAFETY: Caller passes a writable `Config*` (`WinConfig*`) of size `CONFIG_SIZE`.
     unsafe {
-        p.cast::<u8>().write_bytes(0, CONFIG_SIZE);
-        *at::<i32>(p, CONFIG_BUFPOS_LNUM) = -1;
-        *at::<bool>(p, CONFIG_FOCUSABLE) = true;
-        *at::<bool>(p, CONFIG_MOUSE) = true;
-        *at::<i32>(p, CONFIG_ZINDEX) = ZINDEX_FLOAT_DEFAULT;
-        *at::<i32>(p, CONFIG_CMDLINE_OFFSET) = i32::MAX;
+        p.cast::<crate::value::abi_types::Config>()
+            .write(crate::value::abi_types::Config::default());
     }
 }
 pub(crate) unsafe extern "C" fn reovim_window_init_namespace_set(p: *mut c_void) {

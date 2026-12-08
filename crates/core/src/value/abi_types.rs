@@ -339,6 +339,52 @@ pub struct Config {
     pub cmdline_offset: i32,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            window: 0,
+            bufpos: LinePosition { line: -1, col: 0 },
+            height: 0,
+            width: 0,
+            row: 0.0,
+            col: 0.0,
+            anchor: 0,
+            relative: 0,
+            external: false,
+            focusable: true,
+            mouse: true,
+            split: 0,
+            zindex: 50,
+            style: 0,
+            border: false,
+            shadow: false,
+            border_chars: [[0; 32]; 8],
+            border_hl_ids: [0; 8],
+            border_attr: [0; 8],
+            title: false,
+            title_pos: 0,
+            title_chunks: NativeVec {
+                size: 0,
+                capacity: 0,
+                items: core::ptr::null_mut(),
+            },
+            title_width: 0,
+            footer: false,
+            footer_pos: 0,
+            footer_chunks: NativeVec {
+                size: 0,
+                capacity: 0,
+                items: core::ptr::null_mut(),
+            },
+            footer_width: 0,
+            noautocmd: false,
+            fixed: false,
+            hide: false,
+            cmdline_offset: i32::MAX,
+        }
+    }
+}
+
 // --- L6 `api::autocmd` (`Pattern`, `Command`, `Commands`) ---
 
 #[repr(C)]

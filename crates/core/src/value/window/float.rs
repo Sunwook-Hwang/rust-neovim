@@ -520,11 +520,10 @@ unsafe fn win_float_create_preview(enter: bool, new_buffer: bool) -> *mut c_void
     use reovim_base::typed_refs::{LiveBufferMut, LiveWindowMut, buf, win};
     let (wcol, wrow) = super::host::curwin_live()
         .map_or((0, 0), |cw| (cw.read(win::WCOL), cw.read(win::WROW)));
-    let mut storage = core::mem::MaybeUninit::<Config>::uninit();
+    let mut cfg = Config::default();
     // SAFETY: Main-thread creation of a floating preview window with initialized `Config` and `ApiError`.
     unsafe {
-        crate::value::window::eval_retired::reovim_window_init_config(storage.as_mut_ptr().cast());
-        let cfg = storage.assume_init_mut();
+        let cfg = &mut cfg;
         cfg.col = f64::from(wcol);
         cfg.row = f64::from(wrow);
         cfg.relative = super::RELATIVE_EDITOR;

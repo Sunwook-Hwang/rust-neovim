@@ -623,7 +623,7 @@ unsafe fn value_change(text: *mut u8, last: *mut *mut u8) -> bool {
 }
 export!(reovim_value_change,value_change,(text:*mut u8,last:*mut *mut u8)->bool);
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct BufferFileId {
     inode: u64,
     device: u64,
@@ -636,11 +636,11 @@ unsafe fn buf_set_file_id(buffer: *mut c_void) {
             return;
         };
         let name = live_buf.read(buf::FNAME);
-        let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
-        let valid = !name.is_null() && super::host::file_id(name, id.as_mut_ptr().cast());
+        let mut id = BufferFileId::default();
+        let valid = !name.is_null() && super::host::file_id(name, (&mut id as *mut BufferFileId).cast());
         live_buf.write(buf::FILE_ID_VALID, valid);
         if valid {
-            *live_buf.field_ptr(buf::FILE_ID).cast::<BufferFileId>() = id.assume_init();
+            *live_buf.field_ptr(buf::FILE_ID).cast::<BufferFileId>() = id;
         }
     }
 }
@@ -666,9 +666,9 @@ unsafe fn otherfile_buf(buffer: *mut c_void,
         if super::host::compare_filename(filename, full) == 0 {
             return false;
         }
-        let mut local = core::mem::MaybeUninit::<BufferFileId>::uninit();
+        let mut local = BufferFileId::default();
         if id.is_null() {
-            id = local.as_mut_ptr().cast();
+            id = (&mut local as *mut BufferFileId).cast();
             valid = super::host::file_id(filename, id.cast());
         }
         if !valid {
@@ -712,9 +712,10 @@ export!(reovim_buflist_findname_file_id,buflist_findname_file_id,(filename:*mut 
 unsafe fn buflist_findname(filename: *mut u8) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
-        let valid = super::host::file_id(filename, id.as_mut_ptr().cast());
-        buflist_findname_file_id(filename, id.as_mut_ptr().cast(), valid)
+        let mut id = BufferFileId::default();
+        let id_ptr: *mut c_void = (&mut id as *mut BufferFileId).cast();
+        let valid = super::host::file_id(filename, id_ptr.cast());
+        buflist_findname_file_id(filename, id_ptr, valid)
     }
 }
 export!(reovim_buflist_findname,buflist_findname,(filename:*mut u8)->*mut c_void);
@@ -903,7 +904,7 @@ unsafe fn buf_ensure_loaded(buffer: *mut c_void) -> bool {
         {
             return true;
         }
-        let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
+        let mut context = [0usize; 16];
         let context = context.as_mut_ptr().cast();
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, buffer);
         let status = open_buffer(false, ptr::null_mut(), 0);
@@ -1803,7 +1804,7 @@ unsafe fn buflist_findpat(pattern: *const u8,
                     } else {
                         converted
                     };
-                    let mut storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
+                    let mut storage = [0usize; 64];
                     let mut rm =
                         LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
                             .expect("stack regmatch");
@@ -2242,7 +2243,7 @@ unsafe fn setfname(buffer: *mut c_void,
         let Some(mut live_buf) = LiveBufferMut::from_raw(buffer) else {
             return 0;
         };
-        let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
+        let mut id = BufferFileId::default();
         let mut valid = false;
         if full.is_null() || *full == 0 {
             let previous_short = live_buf.read(buf::SFNAME);
@@ -2258,9 +2259,10 @@ unsafe fn setfname(buffer: *mut c_void,
             if full.is_null() {
                 return 0;
             }
-            valid = super::host::file_id(full, id.as_mut_ptr().cast());
+            let id_ptr: *mut c_void = (&mut id as *mut BufferFileId).cast();
+            valid = super::host::file_id(full, id_ptr.cast());
             let other = if live_buf.read(buf::FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG == 0 {
-                buflist_findname_file_id(full, id.as_mut_ptr().cast(), valid)
+                buflist_findname_file_id(full, id_ptr, valid)
             } else {
                 ptr::null_mut()
             };
@@ -2305,7 +2307,7 @@ unsafe fn setfname(buffer: *mut c_void,
         live_buf.write(buf::FNAME, sfname);
         live_buf.write(buf::FILE_ID_VALID, valid);
         if valid {
-            *live_buf.field_ptr(buf::FILE_ID).cast::<BufferFileId>() = id.assume_init();
+            *live_buf.field_ptr(buf::FILE_ID).cast::<BufferFileId>() = id;
         }
         buf_name_changed(live_buf.as_ptr());
         1
@@ -2549,7 +2551,7 @@ unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
     // SAFETY: Caller passes nullable `BufferRef*` on the editor main thread.
     unsafe {
         let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
-        let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
+        let mut cleanup = [0usize; 16];
         let cleanup = cleanup.as_mut_ptr().cast();
         if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT {
             super::host::cleanup_enter(cleanup);
@@ -2637,7 +2639,7 @@ unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32)
         if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT
             && *eap.read(exarg::COMMAND_NAME) == b's'
         {
-            let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
+            let mut cleanup = [0usize; 16];
             let cleanup = cleanup.as_mut_ptr().cast();
             super::host::cleanup_enter(cleanup);
             win_close(*super::host::current_win(), true, false);
@@ -2673,10 +2675,10 @@ unsafe fn buf_contents_changed(buffer: *mut c_void) -> bool {
         if new_buffer.is_null() {
             return true;
         }
-        let mut args = core::mem::MaybeUninit::<[usize; 128]>::uninit();
+        let mut args = [0usize; 128];
         let args: *mut c_void = args.as_mut_ptr().cast();
         eval_retired::reovim_buffer_prepare_read_arguments(args.cast(), live_buf.as_ptr());
-        let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
+        let mut context = [0usize; 16];
         let context = context.as_mut_ptr().cast();
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(context, new_buffer);
         crate::value::window::eval_retired::reovim_window_block(true);
@@ -3004,7 +3006,7 @@ unsafe fn open_buffer(stdin: bool, args: *mut c_void, mut flags: i32) -> i32 {
             && LiveBuffer::from_raw(reference.buffer)
                 .is_some_and(|b| !b.read(buf::MEMFILE).is_null())
         {
-            let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
+            let mut context = [0usize; 16];
             crate::value::window::eval_retired::reovim_buffer_prep_buffer(
                 context.as_mut_ptr().cast(),
                 reference.buffer,
@@ -3046,14 +3048,15 @@ unsafe fn buflist_new(mut full: *mut u8,
     // SAFETY: Creates or finds a `buf_T*` on the editor main thread.
     unsafe {
         fname_expand(*super::host::current_buf(), &mut full, &mut short);
-        let mut id = core::mem::MaybeUninit::<BufferFileId>::uninit();
-        let valid = !short.is_null() && super::host::file_id(short, id.as_mut_ptr().cast());
+        let mut id = BufferFileId::default();
+        let id_ptr: *mut c_void = (&mut id as *mut BufferFileId).cast();
+        let valid = !short.is_null() && super::host::file_id(short, id_ptr.cast());
         if !full.is_null()
             && flags & (crate::value::window::DUMMY_BUFFER_CREATION_FLAG | super::NEW_BUFFER_FLAG)
                 == 0
             && let Some(mut existing) = LiveBufferMut::from_raw(buflist_findname_file_id(
                 full,
-                id.as_mut_ptr().cast(),
+                id_ptr,
                 valid,
             ))
         {
@@ -3192,7 +3195,7 @@ unsafe fn buflist_new(mut full: *mut u8,
         live_buf.write(buf::FNAME, sfname);
         live_buf.write(buf::FILE_ID_VALID, valid);
         if valid {
-            *live_buf.field_ptr(buf::FILE_ID).cast::<BufferFileId>() = id.assume_init();
+            *live_buf.field_ptr(buf::FILE_ID).cast::<BufferFileId>() = id;
         }
         live_buf.write(buf::UNDO_SYNCED, true);
         let mut bflags =
@@ -3524,8 +3527,8 @@ unsafe fn maketitle() {
         {
             return;
         }
-        let mut buffer = core::mem::MaybeUninit::<[u8; 1025]>::uninit();
-        let output = buffer.as_mut_ptr().cast::<u8>();
+        let mut buffer = [0u8; 1025];
+        let output = buffer.as_mut_ptr();
         let mut title = ptr::null_mut();
         if *super::TITLE_ENABLED != 0 {
             let width = if *super::TITLE_LENGTH > 0 {
@@ -3755,7 +3758,7 @@ unsafe fn ex_buffer_all(args: *mut c_void) {
                 if reovim_base::editor_globals::swap_exists_action()
                     == crate::value::window::SWAP_QUIT
                 {
-                    let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
+                    let mut cleanup = [0usize; 16];
                     super::host::cleanup_enter(cleanup.as_mut_ptr().cast());
                     win_close(*super::host::current_win(), true, false);
                     open_windows -= 1;
@@ -4663,18 +4666,18 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
             return 0;
         }
         let fuzzy = super::host::completion_fuzzy(pattern);
-        let mut owned_pattern = false;
-        let mut converted = ptr::null_mut();
-        let mut storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
+        let mut _owned_pattern: Option<Vec<u8>> = None;
+        let mut storage = [0usize; 64];
         let mut rm = LiveRegMatchMut::from_raw(storage.as_mut_ptr().cast::<c_void>())
             .expect("stack regmatch");
         if !fuzzy {
-            converted = if *pattern == b'^' && *pattern.add(1) != 0 {
-                let bytes = CStr::from_ptr(pattern.add(1).cast()).to_bytes_with_nul();
-                let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
-                ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
-                owned_pattern = true;
-                copy
+            let converted = if *pattern == b'^' && *pattern.add(1) != 0 {
+                let owned = CStr::from_ptr(pattern.add(1).cast())
+                    .to_bytes_with_nul()
+                    .to_vec();
+                let ptr = owned.as_ptr().cast_mut();
+                _owned_pattern = Some(owned);
+                ptr
             } else if *pattern == b'^' {
                 c"".as_ptr().cast_mut().cast()
             } else {
@@ -4701,9 +4704,6 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
                 let mut score = 0;
                 if !fuzzy {
                     if rm.read(regmatch::PROGRAM).is_null() {
-                        if owned_pattern {
-                            crate::allocation::xfree(converted.cast());
-                        }
                         return 0;
                     }
                     name = buflist_match(
@@ -4738,10 +4738,7 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
                 let copied = if options & super::COMPLETION_HOME_REPLACE != 0 {
                     eval_retired::reovim_buffer_replace_home(live_buf.as_ptr(), name)
                 } else {
-                    let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul();
-                    let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
-                    ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
-                    copy
+                    crate::allocation::reovim_xstrdup(name)
                 };
                 if !fuzzy {
                     if let Some(ref mut list) = completions {
@@ -4782,9 +4779,6 @@ unsafe fn ExpandBufnames(pattern: *mut u8,
         }
         if !fuzzy {
             super::host::free_regex(rm.read(regmatch::PROGRAM));
-            if owned_pattern {
-                crate::allocation::xfree(converted.cast());
-            }
             if let Some(mut list) = completions {
                 if list.len() > 1 {
                     super::host::sort_buffer_completions(&mut list);
@@ -4831,6 +4825,32 @@ mod buffer_layout_tests {
             ],
             [24, 8, 0, 8, 16]
         );
+    }
+
+    #[test]
+    fn window_config_and_ref_defaults_match_abi_invariants() {
+        let cfg = crate::value::abi_types::Config::default();
+        assert_eq!(size_of::<crate::value::abi_types::Config>(), 480);
+        assert_eq!(cfg.bufpos.line, -1);
+        assert_eq!(cfg.bufpos.col, 0);
+        assert!(cfg.focusable);
+        assert!(cfg.mouse);
+        assert_eq!(cfg.zindex, 50);
+        assert_eq!(cfg.cmdline_offset, i32::MAX);
+        assert!(!cfg.external);
+        assert!(!cfg.border);
+
+        let br = super::BufferRef::default();
+        assert!(br.buffer.is_null());
+        assert_eq!((br.number, br.free_count), (0, 0));
+
+        let sw = super::SwitchWin::default();
+        assert!(sw.window.is_null());
+        assert!(sw.tab.is_null());
+        assert!(!sw.same && !sw.visual);
+
+        let fid = super::BufferFileId::default();
+        assert_eq!((fid.inode, fid.device), (0, 0));
     }
 
     #[test]
