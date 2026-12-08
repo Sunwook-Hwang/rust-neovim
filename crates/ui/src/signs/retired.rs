@@ -11,20 +11,12 @@ pub(super) use crate::startup::globals_retired::{
     e_trailing_arg, firstbuf, namespace_ids,
 };
 use crate::{
-    maps::Map,
     value::abi_types::Exarg,
     value::{List, Value},
 };
-use core::{ffi::c_void, mem};
-use reovim_base::SyncCell;
+use core::ffi::c_void;
 
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
-
-// File-scope state of the retired file.
-/// `static PMap(cstr_t) sign_map = MAP_INIT;`
-pub(super) static SIGN_MAP: SyncCell<Map> = SyncCell::new(unsafe { mem::zeroed() });
-/// `static char reovim_sign_number_scratch[NUMBUFLEN];`
-pub(super) static NUMBER_SCRATCH: SyncCell<[u8; 65]> = SyncCell::new([0; 65]);
 
 pub(super) struct Texts<const N: usize>([*const u8; N]);
 // SAFETY: immutable tables of pointers to process-lifetime C strings.

@@ -493,14 +493,8 @@ pub unsafe extern "C" fn ex_sign(ex: *mut Exarg) {
         arg = white(p);
         if index <= 2 {
             if index == 2 && *arg == 0 {
-                let mut i = 0;
-                while i < (*host_names()).set.hash.keys {
-                    let sp = *(*host_names())
-                        .values
-                        .cast::<*mut Definition>()
-                        .add(i as usize);
+                for sp in all_sign_definitions() {
                     sign_list_defined(sp);
-                    i += 1;
                 }
             } else if *arg == 0 {
                 report_sign_error(13, ptr::null());

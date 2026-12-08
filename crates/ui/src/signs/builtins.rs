@@ -4,12 +4,14 @@ use crate::value::Value;
 const UNKNOWN: i32 = 0;
 const LIST: i32 = 4;
 const DICT: i32 = 5;
-unsafe fn get_string(tv: *const Value) -> *const u8 {
-    unsafe { value::reovim_tv_get_string_buf_chk(tv, host_number_scratch()) }
+unsafe fn get_string(tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
+    // SAFETY: Caller passes a valid `Value` and a 65-byte scratch buffer (`NUMBUFLEN`).
+    unsafe { value::reovim_tv_get_string_buf_chk(tv, buf.as_mut_ptr()) }
 }
-unsafe fn unchecked_string(tv: *const Value) -> *const u8 {
+unsafe fn unchecked_string(tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
+    // SAFETY: Caller passes a valid `Value` and a 65-byte scratch buffer (`NUMBUFLEN`).
     unsafe {
-        let text = get_string(tv);
+        let text = get_string(tv, buf);
         if text.is_null() {
             crate::value::host::empty()
         } else {
@@ -50,7 +52,8 @@ pub unsafe extern "C" fn f_sign_define(args: *mut Value, ret: *mut Value) {
             return;
         }
         (*ret).data.number = -1;
-        let name = get_string(args);
+        let mut name_buf = [0u8; 65];
+        let name = get_string(args, &mut name_buf);
         if name.is_null() || !optional_dict(args, 1) {
             return;
         }
@@ -68,17 +71,12 @@ pub unsafe extern "C" fn f_sign_getdefined(args: *mut Value, ret: *mut Value) {
     unsafe {
         let out = return_list(ret, 0);
         if (*args).kind == UNKNOWN {
-            let mut i = 0;
-            while i < (*host_names()).set.hash.keys {
-                let sp = *(*host_names())
-                    .values
-                    .cast::<*mut Definition>()
-                    .add(i as usize);
+            for sp in all_sign_definitions() {
                 value::reovim_tv_list_append_dict(out, sign_get_info_dict(sp));
-                i += 1;
             }
         } else {
-            let sp = lookup(unchecked_string(args));
+            let mut name_buf = [0u8; 65];
+            let sp = lookup(unchecked_string(args, &mut name_buf));
             if !sp.is_null() {
                 value::reovim_tv_list_append_dict(out, sign_get_info_dict(sp));
             }
@@ -93,6 +91,7 @@ pub unsafe extern "C" fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
         let mut buf = ptr::null_mut();
         let mut line = 0;
         let mut id = 0;
+        let mut group_buf = [0u8; 65];
         let mut group = ptr::null();
         let mut error = false;
         if (*args).kind != UNKNOWN {
@@ -121,7 +120,7 @@ pub unsafe extern "C" fn f_sign_getplaced(args: *mut Value, ret: *mut Value) {
                 }
                 let v = find(dict, c"group");
                 if !v.is_null() {
-                    group = get_string(v);
+                    group = get_string(v, &mut group_buf);
                     if group.is_null() {
                         return;
                     }
@@ -148,7 +147,8 @@ pub unsafe extern "C" fn f_sign_jump(args: *mut Value, ret: *mut Value) {
             report_sign_error(4, ptr::null());
             return;
         }
-        let mut group = get_string(args.add(1));
+        let mut group_buf = [0u8; 65];
+        let mut group = get_string(args.add(1), &mut group_buf);
         if group.is_null() {
             return;
         }
@@ -187,12 +187,13 @@ pub unsafe extern "C" fn sign_place_from_dict(
                 return -1;
             }
         }
+        let mut group_buf = [0u8; 65];
         let mut group = ptr::null();
         if group_tv.is_null() {
             group_tv = find(dict, c"group");
         }
         if !group_tv.is_null() {
-            group = get_string(group_tv);
+            group = get_string(group_tv, &mut group_buf);
             if group.is_null() {
                 return -1;
             }
@@ -206,7 +207,8 @@ pub unsafe extern "C" fn sign_place_from_dict(
         if name_tv.is_null() {
             return -1;
         }
-        let name = get_string(name_tv);
+        let mut name_buf = [0u8; 65];
+        let name = get_string(name_tv, &mut name_buf);
         if name.is_null() {
             return -1;
         }
@@ -309,7 +311,8 @@ pub unsafe extern "C" fn f_sign_undefine(args: *mut Value, ret: *mut Value) {
             free_signs();
             (*ret).data.number = 0;
         } else {
-            let name = get_string(args);
+            let mut name_buf = [0u8; 65];
+            let name = get_string(args, &mut name_buf);
             if !name.is_null() && sign_undefine_by_name(name) == 1 {
                 (*ret).data.number = 0;
             }
@@ -320,16 +323,17 @@ pub unsafe extern "C" fn f_sign_undefine(args: *mut Value, ret: *mut Value) {
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn sign_unplace_from_dict(group_tv: *const Value, dict: *const Dict) -> i32 {
     unsafe {
+        let mut group_buf = [0u8; 65];
         let mut group = if group_tv.is_null() {
             value::reovim_tv_dict_get_string(
                 dict,
                 c"group".as_ptr().cast(),
                 false,
-                host_number_scratch(),
+                group_buf.as_mut_ptr(),
             )
             .cast_const()
         } else {
-            unchecked_string(group_tv)
+            unchecked_string(group_tv, &mut group_buf)
         };
         if !group.is_null() && *group == 0 {
             group = ptr::null();

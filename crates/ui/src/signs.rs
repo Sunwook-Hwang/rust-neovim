@@ -15,6 +15,118 @@ use core::{
     mem, ptr,
 };
 
+use core::pin::Pin;
+use std::collections::HashMap;
+
+/// Owned Safe Rust backing for a single `:sign define` entry.
+/// Keeps NUL-terminated `name` and optional `icon` buffers on the heap with pointers mirrored into
+/// `def: Definition` so internal and C-ABI readers stay pointer-stable until undefine.
+struct OwnedSignDef {
+    name: Box<[u8]>,
+    icon: Option<Box<[u8]>>,
+    def: Definition,
+}
+
+impl OwnedSignDef {
+    fn new(name_bytes: &[u8]) -> Pin<Box<Self>> {
+        let mut owned_name = Vec::with_capacity(name_bytes.len() + 1);
+        owned_name.extend_from_slice(name_bytes);
+        owned_name.push(0);
+        let mut name = owned_name.into_boxed_slice();
+        let name_ptr = name.as_mut_ptr();
+        Box::pin(Self {
+            name,
+            icon: None,
+            def: Definition {
+                name: name_ptr,
+                icon: ptr::null_mut(),
+                text: [0, 0],
+                line: 0,
+                highlight: 0,
+                cursorline: 0,
+                number: 0,
+                priority: 0,
+            },
+        })
+    }
+
+    fn name_bytes(&self) -> &[u8] {
+        let len = self.name.len().saturating_sub(1);
+        &self.name[..len]
+    }
+
+    fn set_icon(&mut self, icon_bytes: &[u8]) {
+        let mut owned_icon = Vec::with_capacity(icon_bytes.len() + 1);
+        owned_icon.extend_from_slice(icon_bytes);
+        owned_icon.push(0);
+        let mut icon = owned_icon.into_boxed_slice();
+        self.def.icon = icon.as_mut_ptr();
+        self.icon = Some(icon);
+    }
+}
+
+/// Safe Rust registry of sign definitions, replacing the C `PMap(cstr_t)` `SIGN_MAP` global
+/// and its manual `xstrdup`/`xcalloc`/`free` allocations.
+struct SignDefinitionRegistry {
+    entries: Vec<Pin<Box<OwnedSignDef>>>,
+    index: HashMap<Box<[u8]>, usize>,
+}
+
+impl SignDefinitionRegistry {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+
+    fn get_ptr(&self, name: &[u8]) -> *const Definition {
+        self.index
+            .get(name)
+            .map_or(ptr::null(), |&idx| &raw const self.entries[idx].def)
+    }
+
+    fn get_or_insert(&mut self, name: &[u8]) -> (&mut OwnedSignDef, bool) {
+        if let Some(&idx) = self.index.get(name) {
+            return (&mut self.entries[idx], false);
+        }
+        let idx = self.entries.len();
+        self.entries.push(OwnedSignDef::new(name));
+        self.index.insert(Box::from(name), idx);
+        (&mut self.entries[idx], true)
+    }
+
+    fn remove(&mut self, name: &[u8]) -> bool {
+        let Some(idx) = self.index.remove(name) else {
+            return false;
+        };
+        self.entries.swap_remove(idx);
+        if idx < self.entries.len() {
+            let swapped_name = self.entries[idx].name_bytes();
+            if let Some(slot) = self.index.get_mut(swapped_name) {
+                *slot = idx;
+            }
+        }
+        true
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.index.clear();
+    }
+
+    fn nth_name_ptr(&self, index: i32) -> *mut u8 {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| self.entries.get(i))
+            .map_or(ptr::null_mut(), |e| e.def.name)
+    }
+
+    fn all_def_ptrs(&self) -> Vec<*const Definition> {
+        self.entries.iter().map(|e| &raw const e.def).collect()
+    }
+}
+
 /// Safe Rust registry of sign group namespace IDs, replacing the raw `SIGN_NS` `NativeVec<i64>`
 /// global and its manual `xrealloc` doubling loop.
 struct SignNamespaceRegistry {
@@ -39,9 +151,15 @@ impl SignNamespaceRegistry {
 }
 
 std::thread_local! {
+    static SIGN_DEFINITIONS: RefCell<SignDefinitionRegistry> =
+        RefCell::new(SignDefinitionRegistry::new());
     static SIGN_NAMESPACES: RefCell<SignNamespaceRegistry> =
         const { RefCell::new(SignNamespaceRegistry::new()) };
     static SIGN_EXPAND_STATE: Cell<i32> = const { Cell::new(0) };
+}
+
+pub(super) fn all_sign_definitions() -> Vec<*const Definition> {
+    SIGN_DEFINITIONS.with(|reg| reg.borrow().all_def_ptrs())
 }
 
 pub(super) fn sign_expand_state() -> i32 {
@@ -79,10 +197,6 @@ pub(super) const BUFFER_NAME: usize = 176;
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
 #[inline(always)]
-pub(super) fn host_names() -> *mut Map {
-    retired::SIGN_MAP.get()
-}
-#[inline(always)]
 pub(super) fn host_namespaces() -> *mut Map {
     retired::namespace_ids.get().cast()
 }
@@ -97,10 +211,6 @@ pub(super) fn host_first_break() -> unsafe extern "C" fn(i32, i32) -> bool {
 #[inline(always)]
 pub(super) fn host_error_texts() -> *const *const u8 {
     (&raw const retired::ERROR_TEXTS).cast()
-}
-#[inline(always)]
-pub(super) fn host_number_scratch() -> *mut u8 {
-    retired::NUMBER_SCRATCH.get().cast()
 }
 #[inline(always)]
 pub(super) fn host_create_namespace() -> unsafe extern "C" fn(ApiString) -> i64 {
@@ -141,19 +251,13 @@ pub(super) fn host_message_formats() -> *const *const u8 {
     (&raw const retired::MESSAGE_FORMATS).cast()
 }
 
-unsafe fn lookup(name: *const u8) -> *mut Definition {
-    unsafe {
-        let empty: *mut Definition = ptr::null_mut();
-        *maps::reovim_map_get(
-            host_names(),
-            ptr::addr_of!(name).cast(),
-            mem::size_of::<*const u8>(),
-            2,
-            mem::size_of::<*mut Definition>(),
-            ptr::addr_of!(empty).cast(),
-        )
-        .cast::<*mut Definition>()
+unsafe fn lookup(name: *const u8) -> *const Definition {
+    if name.is_null() {
+        return ptr::null();
     }
+    // SAFETY: Caller passes a valid NUL-terminated sign name C string.
+    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
+    SIGN_DEFINITIONS.with(|reg| reg.borrow().get_ptr(bytes))
 }
 fn is_wildcard_sign_group(group: &[u8]) -> bool {
     group == b"*"
@@ -364,30 +468,21 @@ pub unsafe extern "C" fn sign_define_by_name(
     priority: i32,
 ) -> i32 {
     unsafe {
-        let mut key = ptr::null_mut();
-        let mut new = false;
-        let initial: *mut Definition = ptr::null_mut();
-        let slot = maps::reovim_map_put_ref(
-            host_names(),
-            ptr::addr_of!(name).cast(),
-            mem::size_of::<*const u8>(),
-            2,
-            mem::size_of::<*mut Definition>(),
-            ptr::addr_of!(initial).cast(),
-            &mut key,
-            &mut new,
-        )
-        .cast::<*mut Definition>();
-        if new {
-            let owned = allocation::reovim_xstrdup(name);
-            *key.cast::<*mut u8>() = owned;
-            *slot = allocation::reovim_xcalloc(1, mem::size_of::<Definition>()).cast();
-            (**slot).name = owned;
-        }
-        let sp = *slot;
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let icon_bytes = if icon.is_null() {
+            None
+        } else {
+            Some(CStr::from_ptr(icon.cast()).to_bytes())
+        };
+        let (sp, new) = SIGN_DEFINITIONS.with(|reg| {
+            let mut reg = reg.borrow_mut();
+            let (entry, is_new) = reg.get_or_insert(name_bytes);
+            if let Some(bytes) = icon_bytes {
+                entry.set_icon(bytes);
+            }
+            (&raw mut entry.def, is_new)
+        });
         if !icon.is_null() {
-            reovim_base::allocation::ops::free((*sp).icon.cast());
-            (*sp).icon = allocation::reovim_xstrdup(icon);
             crate::text::halve_with((*sp).icon, |p| {
                 crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
             });
@@ -453,58 +548,25 @@ pub unsafe extern "C" fn sign_define_by_name(
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn sign_undefine_by_name(name: *const u8) -> i32 {
-    unsafe {
-        let mut key = name;
-        let mut sp: *mut Definition = ptr::null_mut();
-        maps::reovim_map_del(
-            host_names(),
-            ptr::addr_of_mut!(key).cast(),
-            mem::size_of::<*const u8>(),
-            2,
-            mem::size_of::<*mut Definition>(),
-            ptr::addr_of_mut!(sp).cast(),
-            ptr::null_mut(),
-        );
-        if sp.is_null() {
-            report_sign_error(1, name);
-            return 0;
-        }
-        reovim_base::allocation::ops::free((*sp).name.cast());
-        reovim_base::allocation::ops::free((*sp).icon.cast());
-        reovim_base::allocation::ops::free(sp.cast());
-        1
+    // SAFETY: Caller passes a valid NUL-terminated sign name C string.
+    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
+    let removed = SIGN_DEFINITIONS.with(|reg| reg.borrow_mut().remove(bytes));
+    if !removed {
+        // SAFETY: `name` is a valid NUL-terminated string for error formatting.
+        unsafe { report_sign_error(1, name) };
+        return 0;
     }
+    1
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn free_signs() {
-    unsafe {
-        let count = (*host_names()).set.hash.keys as usize;
-        let names = if count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*host_names()).set.keys.cast::<*const u8>(), count)
-        };
-        let saved: Vec<*const u8> = names.to_vec();
-        for name in saved {
-            sign_undefine_by_name(name);
-        }
-    }
+    SIGN_DEFINITIONS.with(|reg| reg.borrow_mut().clear());
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn get_nth_sign_name(index: i32) -> *mut u8 {
-    unsafe {
-        if index < 0 || index as u32 >= (*host_names()).set.hash.keys {
-            ptr::null_mut()
-        } else {
-            *(*host_names())
-                .set
-                .keys
-                .cast::<*mut u8>()
-                .add(index as usize)
-        }
-    }
+    SIGN_DEFINITIONS.with(|reg| reg.borrow().nth_name_ptr(index))
 }
 pub(crate) unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8) {
     // SAFETY: Caller supplies a valid `Dict`, NUL-terminated `key`, and NUL-terminated `text`.
@@ -561,28 +623,32 @@ pub unsafe extern "C" fn sign_get_info_dict(sp: *const Definition) -> *mut Dict 
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict) -> i32 {
     unsafe {
-        let get = |key: &CStr| {
-            value::reovim_tv_dict_get_string(
-                dict,
-                key.as_ptr().cast(),
-                false,
-                host_number_scratch(),
-            )
-        };
+        let mut name_buf = [0u8; 65];
         if name.is_null() {
-            name = get(c"name");
+            name = value::reovim_tv_dict_get_string(
+                dict,
+                c"name".as_ptr().cast(),
+                false,
+                name_buf.as_mut_ptr(),
+            );
             if name.is_null() || *name == 0 {
                 return -1;
             }
         }
-        let mut attrs = [ptr::null_mut(); 7];
+        let mut attr_bufs = [[0u8; 65]; 6];
+        let mut attrs = [ptr::null_mut(); 6];
         let mut priority = -1;
         if !dict.is_null() {
             for (i, key) in [c"icon", c"linehl", c"text", c"texthl", c"culhl", c"numhl"]
                 .iter()
                 .enumerate()
             {
-                attrs[i] = get(key);
+                attrs[i] = value::reovim_tv_dict_get_string(
+                    dict,
+                    key.as_ptr().cast(),
+                    false,
+                    attr_bufs[i].as_mut_ptr(),
+                );
             }
             priority =
                 value::reovim_tv_dict_get_number_def(dict, c"priority".as_ptr().cast(), -1) as i32;
@@ -623,10 +689,11 @@ pub unsafe extern "C" fn sign_undefine_multiple(list: *const List, out: *mut Lis
         } else {
             (*list).first
         };
+        let mut num_buf = [0u8; 65];
         while !node.is_null() {
             let name = value::reovim_tv_get_string_buf_chk(
                 ptr::addr_of!((*node).value),
-                host_number_scratch(),
+                num_buf.as_mut_ptr(),
             );
             let result = if !name.is_null() && sign_undefine_by_name(name) == 1 {
                 0
@@ -1423,5 +1490,54 @@ mod signs_safe_tests {
         assert_eq!(reg.get(0), Some(11));
         assert_eq!(reg.get(1), Some(27));
         assert_eq!(reg.get(2), None);
+    }
+
+    #[test]
+    fn sign_definition_registry_insert_update_swap_remove_and_clear() {
+        let mut reg = super::SignDefinitionRegistry::new();
+        assert!(reg.get_ptr(b"err").is_null());
+        assert!(reg.nth_name_ptr(0).is_null());
+        assert!(reg.nth_name_ptr(-1).is_null());
+
+        let (err_ptr, err_new) = {
+            let (entry, is_new) = reg.get_or_insert(b"err");
+            entry.set_icon(b"/tmp/err.png");
+            entry.def.priority = 20;
+            (&raw const entry.def, is_new)
+        };
+        assert!(err_new);
+        assert_eq!(reg.get_ptr(b"err"), err_ptr);
+
+        let (warn_ptr, warn_new) = {
+            let (entry, is_new) = reg.get_or_insert(b"warn");
+            entry.def.priority = 10;
+            (&raw const entry.def, is_new)
+        };
+        assert!(warn_new);
+        assert_eq!(reg.all_def_ptrs(), vec![err_ptr, warn_ptr]);
+        assert!(!reg.nth_name_ptr(0).is_null());
+        assert!(!reg.nth_name_ptr(1).is_null());
+        assert!(reg.nth_name_ptr(2).is_null());
+
+        // Re-inserting existing name updates in place without changing pointer or count.
+        let (err_ptr_again, is_new_again) = {
+            let (entry, is_new) = reg.get_or_insert(b"err");
+            entry.def.priority = 30;
+            (&raw const entry.def, is_new)
+        };
+        assert!(!is_new_again);
+        assert_eq!(err_ptr_again, err_ptr);
+        assert_eq!(reg.all_def_ptrs().len(), 2);
+
+        // Removing first entry swap-removes the tail into slot 0 and keeps lookup valid.
+        assert!(reg.remove(b"err"));
+        assert!(!reg.remove(b"err"));
+        assert!(reg.get_ptr(b"err").is_null());
+        assert_eq!(reg.get_ptr(b"warn"), warn_ptr);
+        assert_eq!(reg.all_def_ptrs(), vec![warn_ptr]);
+
+        reg.clear();
+        assert!(reg.get_ptr(b"warn").is_null());
+        assert!(reg.all_def_ptrs().is_empty());
     }
 }
