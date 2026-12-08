@@ -121,8 +121,6 @@ static ctrl_x_mode_names: [SyncMutPtr; 20] = [
 ];
 
 static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_orig_text: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
 static cfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
@@ -348,10 +346,6 @@ pub mod host_retired {
         [-30059, -25707]
     }
     #[inline(always)]
-    pub fn pattern() -> *mut ApiString {
-        compl_pattern.get()
-    }
-    #[inline(always)]
     pub fn leader() -> *mut ApiString {
         compl_leader.get()
     }
@@ -515,10 +509,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn open_line_flags() -> i32 {
         68
-    }
-    #[inline(always)]
-    pub fn source_pattern() -> *mut ApiString {
-        cpt_compl_pattern.get()
     }
     #[inline(always)]
     pub fn redraw_disabled() -> *mut i32 {

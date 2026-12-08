@@ -145,4 +145,4 @@ export_c!(reovim_restore_orig_extmarks,()->(),h,{
         host::apply_extmark(info);
     }
 });
-export_c!(reovim_get_next_include_file_completion,(kind:i32)->(),h,{let search_kind=if kind==263&&compl_state(|s| s.continuation.get())&16==0{host::find_define()}else{host::find_any()};host::include_search((*host::pattern()).data,compl_state(|s| s.direction.get()),(*host::pattern()).size,search_kind,compl_state(|s| s.autocomplete.get()));});
+export_c!(reovim_get_next_include_file_completion,(kind:i32)->(),h,{let search_kind=if kind==263&&compl_state(|s| s.continuation.get())&16==0{host::find_define()}else{host::find_any()};let pat=compl_pattern();host::include_search(pat.data,compl_state(|s| s.direction.get()),pat.size,search_kind,compl_state(|s| s.autocomplete.get()));});

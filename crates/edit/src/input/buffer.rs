@@ -685,25 +685,32 @@ unsafe fn read_redo(initialize: bool, old: bool) -> i32 {
             unshare_redo_pending();
         }
         if initialize {
-            *buffer_hf::redo_block() = (*if old {
+            let block = (*if old {
                 buffer_hf::old_redo()
             } else {
                 buffer_hf::redo()
             })
             .first
             .next;
-            if (*buffer_hf::redo_block()).is_null() {
-                return 0;
-            }
-            *buffer_hf::redo_pointer() =
-                ptr::addr_of_mut!((**buffer_hf::redo_block()).string).cast::<u8>();
-            return 1;
+            let ptr = if block.is_null() {
+                ptr::null_mut()
+            } else {
+                ptr::addr_of_mut!((*block).string).cast::<u8>()
+            };
+            retired::with_getchar_state(|s| {
+                s.redo_block = block;
+                if !block.is_null() {
+                    s.redo_pointer = ptr;
+                }
+            });
+            return i32::from(!block.is_null());
         }
-        let mut character = **buffer_hf::redo_pointer() as i32;
+        let (mut block, mut cur) = retired::with_getchar_state(|s| (s.redo_block, s.redo_pointer));
+        let mut character = *cur as i32;
         if character == 0 {
             return 0;
         }
-        let length = if character != 128 || *(*buffer_hf::redo_pointer()).add(1) == 254 {
+        let length = if character != 128 || *cur.add(1) == 254 {
             crate::utf8::lead_length(character as u8)
         } else {
             1
@@ -711,20 +718,19 @@ unsafe fn read_redo(initialize: bool, old: bool) -> i32 {
         let mut bytes = [0u8; 7];
         for index in 0..length {
             if character == 128 {
-                let second = *(*buffer_hf::redo_pointer()).add(1);
-                let third = *(*buffer_hf::redo_pointer()).add(2);
+                let second = *cur.add(1);
+                let third = *cur.add(2);
                 character = if second == 254 {
                     128
                 } else {
                     -(second as i32 + ((third as i32) << 8))
                 };
-                *buffer_hf::redo_pointer() = (*buffer_hf::redo_pointer()).add(2);
+                cur = cur.add(2);
             }
-            *buffer_hf::redo_pointer() = (*buffer_hf::redo_pointer()).add(1);
-            if **buffer_hf::redo_pointer() == 0 && !(**buffer_hf::redo_block()).next.is_null() {
-                *buffer_hf::redo_block() = (**buffer_hf::redo_block()).next;
-                *buffer_hf::redo_pointer() =
-                    ptr::addr_of_mut!((**buffer_hf::redo_block()).string).cast::<u8>();
+            cur = cur.add(1);
+            if *cur == 0 && !(*block).next.is_null() {
+                block = (*block).next;
+                cur = ptr::addr_of_mut!((*block).string).cast::<u8>();
             }
             bytes[index] = character as u8;
             if index == length - 1 {
@@ -733,11 +739,15 @@ unsafe fn read_redo(initialize: bool, old: bool) -> i32 {
                 }
                 break;
             }
-            character = **buffer_hf::redo_pointer() as i32;
+            character = *cur as i32;
             if character == 0 {
                 break;
             }
         }
+        retired::with_getchar_state(|s| {
+            s.redo_block = block;
+            s.redo_pointer = cur;
+        });
         character
     }
 }

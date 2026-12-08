@@ -166,6 +166,8 @@ pub(crate) struct GetcharRuntimeState {
     pub(crate) previous_normal_key: i32,
     pub(crate) recording: RecordingState,
     pub(crate) showcmd: RecordingState,
+    pub(crate) redo_block: *mut Block,
+    pub(crate) redo_pointer: *mut u8,
 }
 
 impl GetcharRuntimeState {
@@ -184,6 +186,8 @@ impl GetcharRuntimeState {
             previous_normal_key: 0,
             recording: EMPTY_RECORDING,
             showcmd: EMPTY_RECORDING,
+            redo_block: ptr::null_mut(),
+            redo_pointer: ptr::null_mut(),
         }
     }
 
@@ -313,8 +317,6 @@ static readbuf2: SyncCell<Buffer> = SyncCell::new(EMPTY_BUFFER);
 static typebuf_init: SyncCell<[u8; TYPELEN_INIT]> = SyncCell::new([0; TYPELEN_INIT]);
 static noremapbuf_init: SyncCell<[u8; TYPELEN_INIT]> = SyncCell::new([0; TYPELEN_INIT]);
 static saved_typebuf: SyncCell<[TypeBuffer; NSCRIPT]> = SyncCell::new([EMPTY_TYPE_BUFFER; NSCRIPT]);
-static reovim_redo_block: SyncCell<*mut Block> = SyncCell::new(ptr::null_mut());
-static reovim_redo_pointer: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 
 pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error: i32) {
     unsafe {
@@ -346,14 +348,6 @@ pub mod buffer_hf {
     #[inline(always)]
     pub(crate) fn read_two() -> *mut Buffer {
         readbuf2.get()
-    }
-    #[inline(always)]
-    pub(crate) fn redo_block() -> *mut *mut Block {
-        reovim_redo_block.get()
-    }
-    #[inline(always)]
-    pub(crate) fn redo_pointer() -> *mut *mut u8 {
-        reovim_redo_pointer.get()
     }
     #[inline(always)]
     pub(crate) fn visual() -> *mut Position {
@@ -720,6 +714,8 @@ mod on_key_buffer_tests {
         assert!(!st.bump_script_count(0));
         assert!(!st.bump_script_count(2));
         assert!(st.bump_script_count(2));
+        assert!(st.redo_block.is_null());
+        assert!(st.redo_pointer.is_null());
 
         let _ = std::panic::catch_unwind(|| {
             let _guard = NoReduceGuard::enter(true);
