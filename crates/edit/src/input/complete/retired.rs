@@ -4,8 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
-    Match, NextState, PopupItem, Source, reovim_f_complete, reovim_f_complete_check,
-    reovim_f_complete_info,
+    Match, NextState, Source, reovim_f_complete, reovim_f_complete_check, reovim_f_complete_info,
     tail::{reovim_f_complete_add, reovim_f_preinserted},
 };
 use crate::fileio::retired::c_vim_fgets as vim_fgets;
@@ -14,7 +13,6 @@ use crate::value::typval_retired::reovim_dictionary_number_buffer;
 use crate::{
     decoration::ApiString,
     input::HistoryFunctionData,
-    storage::{undo::codec::Extmark, updates::Vector},
     value::{Callback, CallbackPayload, Value, mbyte::Position},
 };
 use core::{
@@ -130,19 +128,12 @@ static compl_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static cpt_compl_pattern: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static compl_orig_text: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
-static compl_orig_extmarks: SyncCell<Vector<Extmark>> = SyncCell::new(Vector {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
 static compl_xp: SyncCell<Expand> = SyncCell::new(Expand([0; EXPAND_SIZE]));
 static compl_curr_win: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
 static compl_curr_buf: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
-static compl_match_array: SyncCell<*mut PopupItem> = SyncCell::new(ptr::null_mut());
 static cfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static ofu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
 static tsrfu_cb: SyncCell<Callback> = SyncCell::new(EMPTY_CALLBACK);
-static cpt_cb: SyncCell<*mut Callback> = SyncCell::new(ptr::null_mut());
 
 static reovim_adjusted_leader: SyncCell<ApiString> = SyncCell::new(EMPTY_STRING);
 static reovim_scan_window: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
@@ -427,10 +418,6 @@ pub mod host_retired {
             .cast::<*mut u8>()
     }
     #[inline(always)]
-    pub fn cached_callbacks() -> *mut *mut Callback {
-        cpt_cb.get()
-    }
-    #[inline(always)]
     pub fn buffer_callbacks_offset() -> usize {
         10264
     }
@@ -579,10 +566,6 @@ pub mod host_retired {
         crate::startup::globals_retired::RedrawingDisabled
             .get()
             .cast::<i32>()
-    }
-    #[inline(always)]
-    pub fn popup_array() -> *mut *mut PopupItem {
-        compl_match_array.get()
     }
     #[inline(always)]
     pub fn popup_flags() -> [u32; 4] {
@@ -824,11 +807,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn local_flags_offset() -> usize {
         10248
-    }
-    #[inline(always)]
-    pub fn extmarks() -> *mut crate::storage::updates::Vector<crate::storage::undo::codec::Extmark>
-    {
-        compl_orig_extmarks.get()
     }
     #[inline(always)]
     pub fn find_define() -> i32 {

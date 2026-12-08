@@ -123,7 +123,26 @@ export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{compl_state(
 export_c!(reovim_f_complete_add,(args:*mut Value,result:*mut Value)->(),h,{(*result).data.number=reovim_ins_compl_add_tv(args,0,false) as i64});
 export_c!(reovim_f_preinserted,(result:*mut Value)->(),h,{if preinsert_effect(){(*result).data.number=1;}});
 export_c!(reovim_thesaurus_func_complete,(kind:i32)->bool,h,{kind==266&&(*local_function(*host::current_buffer(),2)!=0||**host::global_thesaurus()!=0)});
-export_c!(reovim_free_insexpand_stuff,()->(),h,{crate::input::free((*host::original()).data.cast());*host::original()=ApiString{data:ptr::null_mut(),size:0};clear_extmarks();for callback in host::global_callbacks(){free_callback(callback);}reovim_clear_cpt_callbacks(host::cached_callbacks(),compl_state(|s| s.cached_count.get()));});
-export_c!(reovim_save_orig_extmarks,()->(),h,{let row=(*completion_cursor()).line-1;let col=compl_state(|s| s.column.get());host::splice_extmarks(*host::current_buffer(),row,col,col+compl_state(|s| s.length.get()),host::extmarks().cast());});
-export_c!(reovim_restore_orig_extmarks,()->(),h,{let mut remaining=(*host::extmarks()).size as i32;while remaining>0{remaining-=1;let info=*(*host::extmarks()).items.add(remaining as usize);host::apply_extmark(&info);}});
+export_c!(reovim_free_insexpand_stuff,()->(),h,{crate::input::free((*host::original()).data.cast());*host::original()=ApiString{data:ptr::null_mut(),size:0};clear_extmarks();for callback in host::global_callbacks(){free_callback(callback);}clear_cached_cpt_callbacks();});
+export_c!(reovim_save_orig_extmarks,()->(),h,{
+    let row=(*completion_cursor()).line-1;
+    let col=compl_state(|s| s.column.get());
+    let mut raw = crate::storage::updates::Vector::<crate::storage::undo::codec::Extmark> {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
+    host::splice_extmarks(*host::current_buffer(),row,col,col+compl_state(|s| s.length.get()),(&raw mut raw).cast());
+    if raw.size > 0 && !raw.items.is_null() {
+        let marks = core::slice::from_raw_parts(raw.items, raw.size);
+        compl_state(|s| s.append_orig_extmarks(marks));
+    }
+    crate::allocation::xfree(raw.items.cast());
+});
+export_c!(reovim_restore_orig_extmarks,()->(),h,{
+    let marks = compl_state(CompleteRuntimeState::snapshot_orig_extmarks);
+    for info in marks.iter().rev() {
+        host::apply_extmark(info);
+    }
+});
 export_c!(reovim_get_next_include_file_completion,(kind:i32)->(),h,{let search_kind=if kind==263&&compl_state(|s| s.continuation.get())&16==0{host::find_define()}else{host::find_any()};host::include_search((*host::pattern()).data,compl_state(|s| s.direction.get()),(*host::pattern()).size,search_kind,compl_state(|s| s.autocomplete.get()));});
