@@ -219,7 +219,7 @@ impl Decoder {
         }
     }
 
-    unsafe fn unicode(&self, block: &mut Block, flags: i32) -> bool {
+    fn unicode(&self, block: &mut Block, flags: i32) -> bool {
         // SAFETY: Caller provides a valid `Block` with `cursor..cursor + capacity` writable and `size <= capacity`.
         unsafe {
             let base = block.cursor;
@@ -290,7 +290,7 @@ impl Decoder {
         }
     }
 
-    unsafe fn validate(&self, block: &mut Block, converted: bool, filesize: i64) -> bool {
+    fn validate(&self, block: &mut Block, converted: bool, filesize: i64) -> bool {
         // SAFETY: Caller provides a valid `Block` with `cursor..cursor + size` writable.
         unsafe {
             let base = block.cursor;
@@ -345,7 +345,7 @@ impl Decoder {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn decode(
+pub(crate) fn decode(
     block: &mut Block,
     flags: i32,
     iconv: *mut c_void,

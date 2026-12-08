@@ -430,9 +430,8 @@ pub fn marktree_put(tree: &mut Tree, mut key: Key, end_row: i32, end_col: i32, e
         marktree_intersect_pair_nodes(tree, id, start_node, start_idx, end_node, end_idx);
     }
 }
-/// # Safety
-/// Iterator key and old key describe the same identity before/after metadata change.
-pub unsafe fn marktree_revise_meta(tree: &mut Tree, itr: &Iter, old: Key) {
+/// Updates ancestor metadata counts after modifying the key at `itr`.
+pub fn marktree_revise_meta(tree: &mut Tree, itr: &Iter, old: Key) {
     // SAFETY: Caller guarantees `itr` is live in `tree` and references the same mark identity as `old`.
     unsafe {
         let previous = meta_for_key(&old);
@@ -670,9 +669,8 @@ pub(crate) fn pivot_left(tree: &mut Tree, parent: *mut Node, index: i32) {
     }
 }
 use crate::ffi::libc_ext::abort;
-/// # Safety
-/// Iterator selects a live key in this tree; forward deletion repairs its stack.
-pub unsafe fn marktree_del_itr(tree: &mut Tree, itr: &mut Iter, reverse: bool) -> u64 {
+/// Deletes the key at `itr` from `tree` and returns any paired mark id.
+pub fn marktree_del_itr(tree: &mut Tree, itr: &mut Iter, reverse: bool) -> u64 {
     // SAFETY: Caller guarantees `itr` points at a live key in `tree`.
     unsafe {
         let mut adjustment = 0;
@@ -1177,9 +1175,8 @@ pub fn marktree_restore_pair(tree: &mut Tree, key: Key) {
         marktree_intersect_pair(id, &mut itr, &end, false);
     }
 }
-/// # Safety
-/// Iterator selects a live key; move may invalidate it as in the original contract.
-pub unsafe fn marktree_move(tree: &mut Tree, itr: &mut Iter, row: i32, col: i32) {
+/// Moves the key at `itr` to `(row, col)`, rebalancing or re-inserting as needed.
+pub fn marktree_move(tree: &mut Tree, itr: &mut Iter, row: i32, col: i32) {
     // SAFETY: Caller guarantees `itr` selects a live key in `tree`.
     unsafe {
         let mut key = *raw_key(itr);
@@ -1245,10 +1242,7 @@ pub fn marktree_move_region(
         }
         relative(start, &mut key.pos);
         saved.push(key);
-        // SAFETY: `itr` still points to the live key just read from `tree`.
-        unsafe {
-            marktree_del_itr(tree, &mut itr, false);
-        }
+        marktree_del_itr(tree, &mut itr, false);
     }
     marktree_splice(tree, start.row, start.col, size.row, size.col, 0, 0);
     let new_start = Pos {

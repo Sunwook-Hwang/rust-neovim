@@ -60,7 +60,7 @@ fn is_better_candidate(
     }
 }
 
-unsafe fn unseen(p: *mut Header, mark: i32, no_mark: i32) -> bool {
+fn unseen(p: *mut Header, mark: i32, no_mark: i32) -> bool {
     // SAFETY: Caller guarantees `p` is null or points to a live `Header` in the undo tree.
     unsafe { !p.is_null() && (*p).walk != mark && (*p).walk != no_mark }
 }

@@ -263,12 +263,12 @@ fn adjust_leader_indent_and_trim(
     (lead_len, new_indent, extra_space)
 }
 
-unsafe fn option(offset: FieldOffset<BufferTag, i32>) -> i32 {
+fn option(offset: FieldOffset<BufferTag, i32>) -> i32 {
     // SAFETY: Main-thread current buffer is live and owns the requested option field.
     unsafe { BufferRef::from_raw_unchecked(current()).read(offset) }
 }
 
-unsafe fn indentation(text: *mut u8) -> i32 {
+fn indentation(text: *mut u8) -> i32 {
     // SAFETY: Caller guarantees `text` is NUL-terminated and current buffer is live.
     unsafe {
         let b = BufferRef::from_raw_unchecked(current());
@@ -276,12 +276,12 @@ unsafe fn indentation(text: *mut u8) -> i32 {
     }
 }
 
-unsafe fn current_indent() -> i32 {
+fn current_indent() -> i32 {
     // SAFETY: Current cursor line is valid in the current buffer.
     unsafe { indentation(memline::reovim_ml_get((*cursor()).line)) }
 }
 
-unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
+fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
     // SAFETY: Caller guarantees `w.saved`, current buffer, and cursor remain live across edit helpers.
     unsafe {
         let forward = dir == retired::FORWARD;
@@ -391,7 +391,7 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
 }
 
 #[allow(clippy::too_many_arguments)] // Mirrors the open-line option/state boundary.
-unsafe fn comment(
+fn comment(
     w: &mut Work,
     dir: i32,
     flags: i32,

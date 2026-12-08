@@ -109,7 +109,7 @@ impl Formats {
         Some(format)
     }
 
-    pub unsafe fn detect(&mut self, data: *const u8, size: usize, set: bool) -> i32 {
+    pub(crate) fn detect(&mut self, data: *const u8, size: usize, set: bool) -> i32 {
         // SAFETY: Caller provides `data[..size]` readable and valid editor state for upcalls.
         unsafe {
             let bytes = slice::from_raw_parts(data, size);
@@ -152,7 +152,7 @@ pub enum ScanResult {
     Retry = 2,
 }
 impl LineBlock {
-    unsafe fn append(&mut self, input: &LineInput) -> ScanResult {
+    fn append(&mut self, input: &LineInput) -> ScanResult {
         // SAFETY: Caller ensures `start..=cursor` lies within the live decoded block buffer and `input` callbacks/hash are valid.
         unsafe {
             if self.skip != 0 {
@@ -194,7 +194,7 @@ impl LineBlock {
         }
     }
 
-    pub unsafe fn scan(&mut self, input: &LineInput) -> ScanResult {
+    pub(crate) fn scan(&mut self, input: &LineInput) -> ScanResult {
         // SAFETY: Caller ensures `cursor..cursor + size` is a valid writable byte range inside the block buffer.
         unsafe {
             if self.format == MAC {

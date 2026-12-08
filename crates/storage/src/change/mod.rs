@@ -53,7 +53,7 @@ fn current() -> *mut c_void {
     unsafe { *memline::current() }
 }
 
-unsafe fn cursor() -> *mut Position {
+fn cursor() -> *mut Position {
     // SAFETY: Main-thread current window pointer is live and owns `w_cursor`.
     unsafe { WindowRef::from_raw_unchecked(*window::current_win()).field(win::CURSOR) }
 }
@@ -63,7 +63,7 @@ fn lines(b: LiveBuffer<'_>) -> *mut Lines {
     unsafe { b.raw().raw_field(memline::LINES_OFFSET) }
 }
 
-unsafe fn visual() {
+fn visual() {
     // SAFETY: Main-thread current window and cursor are live across virtual-column expansion.
     unsafe {
         if retired::virtual_active(*window::current_win()) && (*cursor()).extra > 0 {

@@ -108,7 +108,7 @@ fn resolve_header_links(
     Ok((resolved_links, root_indices))
 }
 
-unsafe fn message(kind: i32, name: *const u8, verbose: bool) {
+fn message(kind: i32, name: *const u8, verbose: bool) {
     // SAFETY: Caller passes a valid message kind and NUL-terminated (or null for kind 0) `name`.
     unsafe {
         if verbose {

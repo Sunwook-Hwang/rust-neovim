@@ -214,9 +214,8 @@ pub unsafe fn marktree_itr_next(_tree: *mut Tree, itr: *mut Iter) -> bool {
     // SAFETY: Caller guarantees `itr` is a valid mutable iterator in a live tree.
     unsafe { marktree_itr_next_skip(&mut *itr, false, false, None, None) }
 }
-/// # Safety
-/// Iterator stack describes a valid traversal in this tree.
-pub unsafe fn marktree_itr_prev(itr: &mut Iter) -> bool {
+/// Steps `itr` backward to the preceding key in the tree.
+pub fn marktree_itr_prev(itr: &mut Iter) -> bool {
     if itr.node.is_null() {
         return false;
     }

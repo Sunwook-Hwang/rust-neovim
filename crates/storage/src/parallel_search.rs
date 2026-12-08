@@ -191,10 +191,9 @@ struct MainInterruptGuard {
 }
 
 impl MainInterruptGuard {
-    /// # Safety
-    /// Must be constructed on the main editor thread with live `got_int` and valid `breakcheck`.
+    /// Constructs a main-thread interrupt guard for `got_int` and `breakcheck`.
     #[inline]
-    unsafe fn new(got_int: *const bool, breakcheck: Option<unsafe extern "C-unwind" fn()>) -> Self {
+    fn new(got_int: *const bool, breakcheck: Option<unsafe extern "C-unwind" fn()>) -> Self {
         Self {
             got_int,
             breakcheck,
@@ -334,11 +333,7 @@ fn worker_count(total_lines: i32, total_bytes: usize, num_blocks: usize) -> usiz
 }
 
 /// Collects immutable `BlockView` slices for `[start_lnum..=end_lnum]` on the main thread.
-///
-/// # Safety
-/// Caller must hold exclusive main-thread access to `buf` and its `memline` for the
-/// lifetime `'a` of the returned `BlockView`s (no `memline` mutations until dropped).
-unsafe fn collect_blocks<'a>(
+fn collect_blocks<'a>(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
@@ -710,7 +705,7 @@ fn scan_lf_units_all(
 }
 
 /// Flushes dirty `memline` cache and snapshots large-file units for `[start_lnum..=end_lnum]`.
-unsafe fn take_large_file_snapshot(
+fn take_large_file_snapshot(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
@@ -1011,18 +1006,15 @@ pub unsafe fn scan_matching_lines_with_deadline(
     if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
         return ScanOutcome::Interrupted;
     }
-    // SAFETY: Caller guarantees main-thread ownership of `got_int` and valid `breakcheck`.
-    let main_guard = unsafe { MainInterruptGuard::new(got_int, breakcheck) };
+    let main_guard = MainInterruptGuard::new(got_int, breakcheck);
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
-        // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
-        let Some(snap) = (unsafe { take_large_file_snapshot(buf, start_lnum, end_lnum) }) else {
+        let Some(snap) = take_large_file_snapshot(buf, start_lnum, end_lnum) else {
             return ScanOutcome::Fallback;
         };
         return scan_large_file_all(&snap, pat, &main_guard, deadline);
     }
-    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml` across this call.
-    let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum) }) else {
+    let Some((blocks, total_bytes)) = collect_blocks(buf, start_lnum, end_lnum) else {
         return ScanOutcome::Fallback;
     };
     if blocks.is_empty() {
@@ -1115,18 +1107,15 @@ pub unsafe fn find_first_matching_line(
     if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
         return ScanOutcome::Interrupted;
     }
-    // SAFETY: Caller guarantees main-thread ownership of `got_int` and valid `breakcheck`.
-    let main_guard = unsafe { MainInterruptGuard::new(got_int, breakcheck) };
+    let main_guard = MainInterruptGuard::new(got_int, breakcheck);
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
-        // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
-        let Some(snap) = (unsafe { take_large_file_snapshot(buf, start_lnum, end_lnum) }) else {
+        let Some(snap) = take_large_file_snapshot(buf, start_lnum, end_lnum) else {
             return ScanOutcome::Fallback;
         };
         return find_large_file_first(&snap, dir, pat, &main_guard, deadline);
     }
-    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml` across this call.
-    let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum) }) else {
+    let Some((blocks, total_bytes)) = collect_blocks(buf, start_lnum, end_lnum) else {
         return ScanOutcome::Fallback;
     };
     if blocks.is_empty() {

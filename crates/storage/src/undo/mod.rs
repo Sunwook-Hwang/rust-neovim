@@ -202,7 +202,7 @@ fn current_buf() -> BufferRef {
     // SAFETY: `current()` returns the live current `buf_T*`.
     unsafe { BufferRef::from_raw_unchecked(current()) }
 }
-unsafe fn state(b: *mut c_void) -> *mut Lines {
+fn state(b: *mut c_void) -> *mut Lines {
     // SAFETY: Caller guarantees `b` is a live `buf_T*` with an initialized memline `Lines` field.
     unsafe { BufferRef::from_raw_unchecked(b).field(buf::LINES).cast() }
 }

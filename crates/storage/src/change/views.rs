@@ -188,7 +188,7 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
     }
 }
 
-unsafe fn diff_redraw(line: i32, end: i32) {
+fn diff_redraw(line: i32, end: i32) {
     // SAFETY: Main-thread window chain is live across diff redraw notifications.
     unsafe {
         for win in WindowIter::from_raw(*window::first_win()) {
