@@ -6,13 +6,14 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-pub(crate) unsafe fn reovim_arglist_expand_startup(
+pub(crate) fn reovim_arglist_expand_startup(
     numbers: *const i32,
     number_count: i32,
     suffixes: *mut *mut u8,
     empty: *mut u8,
     h: &Host,
 ) {
+    // SAFETY: Startup arglist and `suffixes` option pointer are live on the editor main thread.
     unsafe {
         let saved = *suffixes;
         let global = h.global;
@@ -41,7 +42,8 @@ pub(crate) unsafe fn reovim_arglist_expand_startup(
     }
 }
 
-unsafe fn adjust_list(list: *mut super::ArgList, adjust: unsafe extern "C" fn(*mut u8)) {
+fn adjust_list(list: *mut super::ArgList, adjust: unsafe extern "C" fn(*mut u8)) {
+    // SAFETY: `list` is a live `ArgList` with initialized entries on the editor main thread.
     unsafe {
         for i in 0..(*list).entries.len {
             let name = (*entry(list, i)).name;

@@ -4,12 +4,13 @@ use crate::allocation::reovim_xfree;
 use crate::options::{field, load};
 use core::{ffi::c_void, ptr};
 
-pub(super) unsafe fn matches_buffer(
+pub(super) fn matches_buffer(
     list: *mut super::ArgList,
     index: i32,
     buf: *mut c_void,
     h: &Host,
 ) -> bool {
+    // SAFETY: `list`, `index`, and `buf` are valid main-thread arglist/buffer references.
     unsafe {
         let item = entry(list, index);
         if reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)

@@ -104,7 +104,7 @@ struct Host {
     full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
 }
 
-unsafe fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
+fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
     // SAFETY: Caller passes a valid `win_T*` on the editor main thread.
     unsafe {
         reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -118,7 +118,7 @@ fn current_list(h: &Host) -> *mut ArgList {
     unsafe { list_of(*crate::value::window::host::current_win(), h) }
 }
 
-unsafe fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
+fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
     // SAFETY: Caller guarantees `index` is within allocated capacity of `(*list).entries`.
     unsafe { (*list).entries.data.cast::<Entry>().add(index as usize) }
 }
@@ -151,7 +151,7 @@ fn reovim_arglist_new(h: &Host) {
 const LISTED: i32 = 2;
 const REUSE_CURRENT: i32 = 1;
 
-unsafe fn set_locked(win: *mut c_void, locked: bool, _h: &Host) {
+fn set_locked(win: *mut c_void, locked: bool, _h: &Host) {
     set_arglist_locked(locked);
     // SAFETY: `win` is a valid main-thread `win_T*`.
     unsafe {
@@ -160,13 +160,8 @@ unsafe fn set_locked(win: *mut c_void, locked: bool, _h: &Host) {
     }
 }
 
-unsafe extern "C" fn reovim_arglist_add_list(
-    count: i32,
-    files: *mut *mut u8,
-    after: i32,
-    will_edit: bool,
-    h: &Host,
-) {
+fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edit: bool, h: &Host) {
+    // SAFETY: `files` points to `count` NUL-terminated filenames and main-thread window/arglist state is live.
     unsafe {
         let old_count = (*current_list(h)).entries.len;
         if reovim_arglist_check_locked(h) == 0 {
@@ -219,6 +214,7 @@ pub mod retired {
     unsafe impl Sync for all::AllCfg {}
     #[inline]
     pub(super) unsafe extern "C" fn list_in_columns(items: *mut *mut u8, size: i32, current: i32) {
+        // SAFETY: Caller passes `size` valid NUL-terminated item pointers on the editor main thread.
         unsafe {
             crate::upcalls_l4_eval::reovim_upcall_l4e_list_in_columns(
                 items.cast_const().cast(),
@@ -230,6 +226,7 @@ pub mod retired {
 
     #[cfg(windows)]
     unsafe extern "C" fn slash_adjust(p: *mut u8) {
+        // SAFETY: `p` is a valid mutable NUL-terminated path string.
         unsafe { crate::paths::native::adjust_slashes(p) }
     }
 
@@ -245,6 +242,7 @@ pub mod retired {
     }
 
     unsafe extern "C" fn no_match(pattern: *const u8) {
+        // SAFETY: `pattern` is null or a valid NUL-terminated string on the editor main thread.
         unsafe {
             if pattern.is_null() {
                 crate::message::emsg(c"E479: No match".as_ptr().cast());
@@ -432,12 +430,10 @@ pub mod retired {
         fnamesp: *mut *mut *mut u8,
         wig: bool,
     ) -> i32 {
-        // SAFETY: Caller passes valid pattern and output pointers.
-        unsafe { edit::reovim_arglist_expand(str_, fcountp, fnamesp, wig, state_host()) }
+        edit::reovim_arglist_expand(str_, fcountp, fnamesp, wig, state_host())
     }
-    pub unsafe extern "C-unwind" fn set_arglist(str_: *mut u8) {
-        // SAFETY: Caller passes a valid NUL-terminated argument list string.
-        unsafe { edit::reovim_arglist_replace(str_, state_host()) }
+    pub extern "C-unwind" fn set_arglist(str_: *mut u8) {
+        edit::reovim_arglist_replace(str_, state_host());
     }
     pub use index::reovim_arglist_check_index_default as check_arg_idx;
     pub use index::reovim_arglist_editing_index_default as editing_arg_idx;
@@ -447,68 +443,65 @@ pub mod retired {
     }
     pub use commands::reovim_arglist_argfile as do_argfile;
     #[unsafe(export_name = "ex_previous")]
-    pub unsafe extern "C-unwind" fn ex_previous(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_previous(eap) }
+    pub extern "C-unwind" fn ex_previous(eap: *mut Exarg) {
+        commands::reovim_arglist_previous(eap);
     }
     #[unsafe(export_name = "ex_rewind")]
-    pub unsafe extern "C-unwind" fn ex_rewind(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_rewind(eap) }
+    pub extern "C-unwind" fn ex_rewind(eap: *mut Exarg) {
+        commands::reovim_arglist_rewind(eap);
     }
     #[unsafe(export_name = "ex_last")]
-    pub unsafe extern "C-unwind" fn ex_last(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_last(eap) }
+    pub extern "C-unwind" fn ex_last(eap: *mut Exarg) {
+        commands::reovim_arglist_last(eap);
     }
     #[unsafe(export_name = "ex_argument")]
-    pub unsafe extern "C-unwind" fn ex_argument(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_argument(eap) }
+    pub extern "C-unwind" fn ex_argument(eap: *mut Exarg) {
+        commands::reovim_arglist_argument(eap);
     }
     #[unsafe(export_name = "ex_next")]
-    pub unsafe extern "C-unwind" fn ex_next(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_next(eap) }
+    pub extern "C-unwind" fn ex_next(eap: *mut Exarg) {
+        commands::reovim_arglist_next(eap);
     }
     #[unsafe(export_name = "ex_args")]
-    pub unsafe extern "C-unwind" fn ex_args(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_args(eap) }
+    pub extern "C-unwind" fn ex_args(eap: *mut Exarg) {
+        commands::reovim_arglist_args(eap);
     }
     #[unsafe(export_name = "ex_argedit")]
-    pub unsafe extern "C-unwind" fn ex_argedit(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_argedit(eap) }
+    pub extern "C-unwind" fn ex_argedit(eap: *mut Exarg) {
+        commands::reovim_arglist_argedit(eap);
     }
     #[unsafe(export_name = "ex_argadd")]
-    pub unsafe extern "C-unwind" fn ex_argadd(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_argadd(eap) }
+    pub extern "C-unwind" fn ex_argadd(eap: *mut Exarg) {
+        commands::reovim_arglist_argadd(eap);
     }
     #[unsafe(export_name = "ex_argdelete")]
-    pub unsafe extern "C-unwind" fn ex_argdelete(eap: *mut Exarg) {
-        unsafe { commands::reovim_arglist_argdelete(eap) }
+    pub extern "C-unwind" fn ex_argdelete(eap: *mut Exarg) {
+        commands::reovim_arglist_argdelete(eap);
     }
     #[unsafe(export_name = "ex_all")]
-    pub unsafe extern "C-unwind" fn ex_all(eap: *mut Exarg) {
-        unsafe { all::reovim_arglist_ex_all(eap, all_host()) }
+    pub extern "C-unwind" fn ex_all(eap: *mut Exarg) {
+        all::reovim_arglist_ex_all(eap, all_host());
     }
     pub use query::reovim_arglist_all_default as arg_all;
     #[unsafe(export_name = "f_argc")]
-    pub unsafe extern "C" fn f_argc(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
-        unsafe { query::reovim_arglist_argc(argvars, rettv, state_host()) }
+    pub extern "C" fn f_argc(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+        query::reovim_arglist_argc(argvars, rettv, state_host());
     }
     #[unsafe(export_name = "f_argidx")]
-    pub unsafe extern "C" fn f_argidx(_argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
-        unsafe { query::reovim_arglist_argidx(rettv, state_host()) }
+    pub extern "C" fn f_argidx(_argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+        query::reovim_arglist_argidx(rettv, state_host());
     }
     #[unsafe(export_name = "f_arglistid")]
-    pub unsafe extern "C" fn f_arglistid(
-        argvars: *mut Value,
-        rettv: *mut Value,
-        _fptr: *mut c_void,
-    ) {
-        unsafe { query::reovim_arglist_id(argvars, rettv, state_host()) }
+    pub extern "C" fn f_arglistid(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+        query::reovim_arglist_id(argvars, rettv, state_host());
     }
     #[unsafe(export_name = "f_argv")]
-    pub unsafe extern "C" fn f_argv(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
-        unsafe { query::reovim_arglist_argv(argvars, rettv, state_host()) }
+    pub extern "C" fn f_argv(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+        query::reovim_arglist_argv(argvars, rettv, state_host());
     }
     #[cfg(windows)]
     pub unsafe extern "C-unwind" fn alist_expand(fnum_list: *const i32, fnum_len: i32) {
+        // SAFETY: Startup option table and `fnum_list` slice are valid on the editor main thread.
         unsafe {
             let p_su =
                 crate::options::option_variable(&(*crate::host_tables::option()), 295, 0x01).cast();

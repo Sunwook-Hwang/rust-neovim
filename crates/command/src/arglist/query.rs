@@ -26,7 +26,7 @@ pub(crate) fn format_arglist_escaped(names: &[&[u8]], escape_backslash: bool) ->
     out
 }
 
-unsafe fn selected_list(window: *mut Value, h: &Host) -> *mut ArgList {
+fn selected_list(window: *mut Value, h: &Host) -> *mut ArgList {
     // SAFETY: Caller passes a valid `Value` pointer and live `Host` on the editor main thread.
     unsafe {
         let tv = TypvalRef::from_ref(&*window);
@@ -45,7 +45,7 @@ unsafe fn selected_list(window: *mut Value, h: &Host) -> *mut ArgList {
     }
 }
 
-pub(super) unsafe fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h: &Host) {
+pub(super) fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h: &Host) {
     // SAFETY: Caller passes valid `args` and `result` typval pointers.
     unsafe {
         let list = selected_list(args, h);
@@ -57,7 +57,7 @@ pub(super) unsafe fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h
     }
 }
 
-pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, _h: &Host) {
+pub(super) fn reovim_arglist_argidx(result: *mut Value, _h: &Host) {
     // SAFETY: Editor main thread has a valid `curwin` and `result` is writable.
     unsafe {
         (*result).data.number = i64::from(
@@ -69,7 +69,7 @@ pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, _h: &Host) {
     }
 }
 
-pub(super) unsafe fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: &Host) {
+pub(super) fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: &Host) {
     // SAFETY: Caller passes valid `args` (2 slots) and `result` typval pointers.
     unsafe {
         (*result).data.number = -1;
@@ -80,7 +80,7 @@ pub(super) unsafe fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: 
     }
 }
 
-unsafe fn append_entries_to_list(entries: &[Entry], result: *mut Value) {
+fn append_entries_to_list(entries: &[Entry], result: *mut Value) {
     // SAFETY: `result` is a valid writable `Value` and every `Entry` in `entries` is initialized.
     unsafe {
         let list = reovim_tv_list_alloc_ret(result, entries.len() as isize);
@@ -90,7 +90,7 @@ unsafe fn append_entries_to_list(entries: &[Entry], result: *mut Value) {
     }
 }
 
-pub(super) unsafe fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h: &Host) {
+pub(super) fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h: &Host) {
     // SAFETY: Caller passes valid `args` and `result` typval pointers.
     unsafe {
         let arg0 = TypvalRef::from_ref(&*args);

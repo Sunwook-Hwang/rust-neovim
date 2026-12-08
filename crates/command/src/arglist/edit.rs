@@ -55,7 +55,7 @@ pub(crate) fn arglist_one_in_place(
     next
 }
 
-unsafe fn parse_arglist_tokens(text: *mut u8, escaped: bool) -> Vec<*mut u8> {
+fn parse_arglist_tokens(text: *mut u8, escaped: bool) -> Vec<*mut u8> {
     // SAFETY: `text` is a valid mutable NUL-terminated C string for the duration of parsing.
     unsafe {
         let total_len = string_len(text);
@@ -84,7 +84,7 @@ unsafe fn parse_arglist_tokens(text: *mut u8, escaped: bool) -> Vec<*mut u8> {
 const FILE: i32 = 2;
 const NOTFOUND: i32 = 4;
 
-pub(super) unsafe fn reovim_arglist_expand(
+pub(super) fn reovim_arglist_expand(
     text: *mut u8,
     count: *mut i32,
     files: *mut *mut *mut u8,
@@ -120,7 +120,7 @@ pub(super) unsafe fn reovim_arglist_expand(
     }
 }
 
-unsafe fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
+fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
     // SAFETY: `names` holds valid NUL-terminated patterns and `h` holds live arglist/window state.
     unsafe {
         let mut m = Match {
@@ -170,7 +170,7 @@ unsafe fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
     }
 }
 
-pub(super) unsafe fn reovim_arglist_edit(
+pub(super) fn reovim_arglist_edit(
     mut text: *mut u8,
     action: ArglistAction,
     after: i32,
@@ -238,11 +238,8 @@ pub(super) unsafe fn reovim_arglist_edit(
     }
 }
 
-pub(super) unsafe fn reovim_arglist_replace(text: *mut u8, h: &Host) {
-    // SAFETY: Caller upholds `text` and `h` contracts for `reovim_arglist_edit`.
-    unsafe {
-        reovim_arglist_edit(text, ArglistAction::Set, 0, true, h);
-    }
+pub(super) fn reovim_arglist_replace(text: *mut u8, h: &Host) {
+    reovim_arglist_edit(text, ArglistAction::Set, 0, true, h);
 }
 
 #[cfg(test)]

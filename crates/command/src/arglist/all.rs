@@ -47,7 +47,8 @@ fn starting_window() -> *mut c_void {
     }
 }
 
-unsafe fn next_window(win: *mut c_void) -> *mut c_void {
+fn next_window(win: *mut c_void) -> *mut c_void {
+    // SAFETY: `win` is a live `win_T*` on the editor main thread.
     unsafe {
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::FLOATING)
@@ -77,7 +78,7 @@ unsafe fn next_window(win: *mut c_void) -> *mut c_void {
     }
 }
 
-unsafe fn mark_window(
+fn mark_window(
     s: &mut State,
     win: *mut c_void,
     b: *mut c_void,
@@ -85,6 +86,7 @@ unsafe fn mark_window(
     h: &Host,
     _a: &AllCfg,
 ) -> i32 {
+    // SAFETY: `win` and `b` are live main-thread `win_T*`/`buf_T*` pointers.
     unsafe {
         let name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
             .read(reovim_state::typed_refs::buf::FULL_NAME);
@@ -440,16 +442,14 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
     }
 }
 
-pub(super) unsafe fn reovim_arglist_ex_all(e: *mut Exarg, a: &AllCfg) {
-    unsafe {
-        if (*e).addr_count == 0 {
-            (*e).line2 = 9999;
+pub(super) fn reovim_arglist_ex_all(e: *mut Exarg, a: &AllCfg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:all`/`:drop`.
+    let (line2, forceit, keep) = unsafe {
+        let e = &mut *e;
+        if e.addr_count == 0 {
+            e.line2 = 9999;
         }
-        reovim_arglist_open_all(
-            (*e).line2,
-            (*e).forceit,
-            i32::from((*e).cmdidx == a.drop_command),
-            a,
-        );
-    }
+        (e.line2, e.forceit, i32::from(e.cmdidx == a.drop_command))
+    };
+    reovim_arglist_open_all(line2, forceit, keep, a);
 }

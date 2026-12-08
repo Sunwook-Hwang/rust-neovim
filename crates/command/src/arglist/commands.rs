@@ -73,6 +73,7 @@ pub(super) fn adjust_index_after_delete(
 }
 
 pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer and window/arglist globals are live.
     unsafe {
         let h = super::retired::state_host();
         let split = *(*e).cmd == b's';
@@ -147,7 +148,8 @@ pub unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) 
     }
 }
 
-pub(super) unsafe fn reovim_arglist_previous(e: *mut Exarg) {
+pub(super) fn reovim_arglist_previous(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:previous`.
     unsafe {
         let h = super::retired::state_host();
         let target = *index(h) - (*e).line2;
@@ -161,17 +163,20 @@ pub(super) unsafe fn reovim_arglist_previous(e: *mut Exarg) {
         );
     }
 }
-pub(super) unsafe fn reovim_arglist_rewind(e: *mut Exarg) {
+pub(super) fn reovim_arglist_rewind(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:rewind`.
     unsafe {
         reovim_arglist_argfile(e, 0);
     }
 }
-pub(super) unsafe fn reovim_arglist_last(e: *mut Exarg) {
+pub(super) fn reovim_arglist_last(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:last`.
     unsafe {
         reovim_arglist_argfile(e, count(super::retired::state_host()) - 1);
     }
 }
-pub(super) unsafe fn reovim_arglist_argument(e: *mut Exarg) {
+pub(super) fn reovim_arglist_argument(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argument`.
     unsafe {
         let target = if (*e).addr_count > 0 {
             (*e).line2 - 1
@@ -181,7 +186,8 @@ pub(super) unsafe fn reovim_arglist_argument(e: *mut Exarg) {
         reovim_arglist_argfile(e, target);
     }
 }
-pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg) {
+pub(super) fn reovim_arglist_next(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:next`.
     unsafe {
         let h = super::retired::state_host();
         let flags = 1 | 16 | if (*e).forceit != 0 { 4 } else { 0 };
@@ -203,7 +209,8 @@ pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg) {
     }
 }
 
-pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg) {
+pub(super) fn reovim_arglist_args(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:args`/`:arglocal`/`:argglobal`.
     unsafe {
         let h = super::retired::state_host();
         if (*e).cmdidx != CMD_ARGS {
@@ -255,19 +262,19 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg) {
     }
 }
 
-unsafe fn after(e: *mut Exarg, h: &Host) -> i32 {
-    unsafe {
-        if (*e).addr_count > 0 {
-            (*e).line2
-        } else {
-            *index(h) + 1
-        }
+fn after(e: &Exarg, h: &Host) -> i32 {
+    if e.addr_count > 0 {
+        e.line2
+    } else {
+        // SAFETY: Editor main thread has a valid `curwin` arg index.
+        unsafe { *index(h) + 1 }
     }
 }
-pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg) {
+pub(super) fn reovim_arglist_argedit(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argedit`.
     unsafe {
         let h = super::retired::state_host();
-        let mut target = after(e, h);
+        let mut target = after(&*e, h);
         let reusable = reovim_curbuf_reusable();
         if reovim_arglist_edit((*e).arg, ArglistAction::Add, target, true, h) == 0 {
             return;
@@ -289,14 +296,16 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg) {
         }
     }
 }
-pub(super) unsafe fn reovim_arglist_argadd(e: *mut Exarg) {
+pub(super) fn reovim_arglist_argadd(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argadd`.
     unsafe {
         let h = super::retired::state_host();
-        reovim_arglist_edit((*e).arg, ArglistAction::Add, after(e, h), false, h);
+        reovim_arglist_edit((*e).arg, ArglistAction::Add, after(&*e, h), false, h);
         reovim_maketitle();
     }
 }
-pub(super) unsafe fn reovim_arglist_argdelete(e: *mut Exarg) {
+pub(super) fn reovim_arglist_argdelete(e: *mut Exarg) {
+    // SAFETY: `e` is a valid main-thread `Exarg` pointer for `:argdelete`.
     unsafe {
         let h = super::retired::state_host();
         if super::reovim_arglist_check_locked(h) == 0 {
