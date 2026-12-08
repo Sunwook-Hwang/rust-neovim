@@ -551,9 +551,9 @@ parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, 
             (*ret).data.string = crate::value::host::empty().cast_mut();
             (*ret).kind = FUNC;
         }
-        if evaluate && crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
+        if evaluate && safe_tv::is_aborting() {
             if result == 1 {
-                TypvalMut::from_mut(&mut *ret).clear();
+                safe_tv::clear_val(&mut *ret);
             }
             result = 0;
         }
@@ -578,7 +578,7 @@ parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
                     safe_tv::emit_string_error(c"E107: Missing parentheses: %s", c"lambda");
                 }
             }
-            TypvalMut::from_mut(&mut *ret).clear();
+            safe_tv::clear_val(&mut *ret);
             result = 0;
         } else {
             result = call_func_rettv(
@@ -593,7 +593,7 @@ parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
             );
         }
         if evaluate {
-            TypvalMut::from_mut(&mut base).clear();
+            safe_tv::clear_val(&mut base);
         }
         result
     }
@@ -609,6 +609,46 @@ parser!(eval_lit_dict, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut Eva
         }
     }
 });
+/// Pure Safe Rust decoder for backslash escapes inside double-quoted Vimscript strings
+/// (`\b`, `\e`, `\f`, `\n`, `\r`, `\t`, `\xHH`, `\XHH`, `\uHHHH`, `\UHHHHHHHH`, and octal `\0`..`\7`).
+/// `rest` starts immediately after `\`. Returns `Some(consumed)` when handled without `\<special>`
+/// or literal cluster fallback (`Some(0)` preserves the original behavior when no hex digits follow).
+fn decode_string_backslash_escape(rest: &[u8], out: &mut Vec<u8>) -> Option<usize> {
+    let Some(&esc) = rest.first() else {
+        return Some(0);
+    };
+    if let Some(decoded) = decode_simple_escape(esc) {
+        out.push(decoded);
+        return Some(1);
+    }
+    if matches!(esc, b'X' | b'x' | b'u' | b'U') {
+        let is_hex = matches!(esc, b'x' | b'X');
+        let max_digits = if is_hex {
+            2
+        } else if esc == b'u' {
+            4
+        } else {
+            8
+        };
+        if let Some((val, used)) = parse_hex_escape(&rest[1..], max_digits) {
+            if is_hex {
+                out.push(val as u8);
+            } else {
+                let mut utf_buf = [0u8; 7];
+                out.extend_from_slice(safe_tv::encode_utf_char(val as i32, &mut utf_buf));
+            }
+            return Some(1 + used);
+        }
+        return Some(0);
+    }
+    if (b'0'..=b'7').contains(&esc) {
+        let (val, used) = parse_octal_escape(rest);
+        out.push(val);
+        return Some(used);
+    }
+    None
+}
+
 parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, interpolate: bool) -> i32, {
     // SAFETY: `*arg` points to a NUL-terminated Vimscript string literal; `ret` is writable.
     unsafe {
@@ -642,9 +682,9 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
                 }
                 idx += 1;
                 if b == b'}' && source_bytes.get(idx) != Some(&b'}') {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        eval_host::stray_curly(),
-                        source,
+                    safe_tv::emit_string_error(
+                        CStr::from_ptr(eval_host::stray_curly().cast()),
+                        source_cstr,
                     );
                     return 0;
                 }
@@ -670,41 +710,10 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
             let b = source_bytes[pos];
             if b == b'\\' {
                 pos += 1;
-                let Some(&esc) = source_bytes.get(pos) else {
-                    break;
-                };
-                if let Some(decoded) = decode_simple_escape(esc) {
-                    out.push(decoded);
-                    pos += 1;
-                } else if matches!(esc, b'X' | b'x' | b'u' | b'U') {
-                    let is_hex = matches!(esc, b'x' | b'X');
-                    let max_digits = if is_hex {
-                        2
-                    } else if esc == b'u' {
-                        4
-                    } else {
-                        8
-                    };
-                    if let Some((val, used)) = parse_hex_escape(&source_bytes[pos + 1..], max_digits)
-                    {
-                        pos += 1 + used;
-                        if is_hex {
-                            out.push(val as u8);
-                        } else {
-                            let mut utf_buf = [0u8; 7];
-                            out.extend_from_slice(safe_tv::encode_utf_char(
-                                val as i32,
-                                &mut utf_buf,
-                            ));
-                        }
-                    } else {
-                        // Preserves original behavior when no hex digits follow `\x`/`\u`/`\U`.
-                    }
-                } else if (b'0'..=b'7').contains(&esc) {
-                    let (val, used) = parse_octal_escape(&source_bytes[pos..]);
-                    out.push(val);
-                    pos += used;
-                } else if esc == b'<' {
+                if let Some(consumed) = decode_string_backslash_escape(&source_bytes[pos..], &mut out)
+                {
+                    pos += consumed;
+                } else if source_bytes[pos] == b'<' {
                     let flags = 5 | if source_bytes.get(pos + 1) != Some(&b'*') { 8 } else { 0 };
                     let mut cursor = source.add(pos).cast_const();
                     let mut special = [0u8; 32];
@@ -941,7 +950,7 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                 } else {
                     ptr::null_mut()
                 };
-                TypvalMut::from_mut(&mut *ret).clear();
+                safe_tv::clear_val(&mut *ret);
                 ValueMut::from_value(&mut *ret).set_owned_string(out);
             }
             BLOB => {
@@ -970,10 +979,10 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
             DICT => {
                 let mut buf = [0u8; 65];
                 if key.is_null() {
-                    key = value_string(first, buf.as_mut_ptr());
-                    if key.is_null() {
+                    let Some(s) = safe_tv::get_string_buf(&*first, &mut buf) else {
                         return 0;
-                    }
+                    };
+                    key = s.as_ptr().cast();
                 }
                 let item = dict_find((*ret).data.dict, key, keylen);
                 if item.is_null() && verbose {
@@ -1004,10 +1013,10 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
                 {
                     return 0;
                 }
-                let mut tmp = OwnedValue::empty();
-                value_copy(ptr::addr_of!((*item).value), tmp.as_mut_ptr());
-                TypvalMut::from_mut(&mut *ret).clear();
-                ptr::write(ret, tmp.take());
+                let mut tmp = empty_value();
+                safe_tv::copy_temporary(&(*item).value, &mut tmp);
+                safe_tv::clear_val(&mut *ret);
+                *ret = tmp;
             }
             _ => {}
         }
@@ -1061,9 +1070,9 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
                     ptr::null_mut(),
                     lua_name,
                 );
-                if crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
+                if safe_tv::is_aborting() {
                     if result == 1 {
-                        TypvalMut::from_mut(&mut *ret).clear();
+                        safe_tv::clear_val(&mut *ret);
                     }
                     result = 0;
                 }
@@ -1117,17 +1126,15 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
         let mut result = 1;
         match (*source).kind {
             NUMBER | FLOAT | FUNC | PARTIAL | BOOL | SPECIAL => {
-                value_copy(source, target)
+                safe_tv::copy_temporary(&*source, &mut *target);
             }
             STRING => {
                 if conversion.is_null()
                     || (*conversion.cast::<crate::value::mbyte::Conversion>()).kind == 0
                     || (*source).data.string.is_null()
                 {
-                    value_copy(source, target);
+                    safe_tv::copy_temporary(&*source, &mut *target);
                 } else {
-                    (*target).kind = STRING;
-                    (*target).lock = 0;
                     let mut s = crate::value::mbyte::reovim_string_convert_ext(
                         conversion.cast(),
                         (*source).data.string,
@@ -1140,7 +1147,7 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
                             garray::string_len((*source).data.string),
                         );
                     }
-                    (*target).data.string = s;
+                    ValueMut::from_value(&mut *target).set_owned_string(s);
                 }
             }
             LIST => {
@@ -1518,46 +1525,135 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
         end.add(1)
     }
 });
+/// Pure Safe Rust classification of the next chunk in an interpolated string.
+#[derive(Debug, PartialEq, Eq)]
+enum InterpScan<'a> {
+    Literal(&'a [u8]),
+    Escaped {
+        prefix: &'a [u8],
+        next_offset: usize,
+    },
+    Expr {
+        prefix: &'a [u8],
+        expr_offset: usize,
+    },
+    StrayCurly,
+}
+
+/// Scans `bytes` for the next `{`, `}`, `{{`, or `}}` interpolation boundary.
+fn scan_interp_chunk(bytes: &[u8]) -> InterpScan<'_> {
+    let Some(pos) = bytes.iter().position(|&b| matches!(b, b'{' | b'}')) else {
+        return InterpScan::Literal(bytes);
+    };
+    let ch = bytes[pos];
+    if bytes.get(pos + 1) == Some(&ch) {
+        InterpScan::Escaped {
+            prefix: &bytes[..pos + 1],
+            next_offset: pos + 2,
+        }
+    } else if ch == b'}' {
+        InterpScan::StrayCurly
+    } else {
+        InterpScan::Expr {
+            prefix: &bytes[..pos],
+            expr_offset: pos,
+        }
+    }
+}
+
 parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
     // SAFETY: `source` is a NUL-terminated mutable string.
     unsafe {
         let mut array = OwnedByteGArray::new(80);
-        let mut p = source;
-        while *p != 0 {
-            let start = p;
-            while !matches!(*p, b'{' | b'}' | 0) {
-                p = p.add(1);
-            }
-            let escaped = *p != 0 && *p == *p.add(1);
-            if escaped {
-                p = p.add(1);
-            } else if *p == b'}' {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    eval_host::stray_curly(),
-                    source,
-                );
+        let total_len = CStr::from_ptr(source.cast()).to_bytes().len();
+        let mut offset = 0usize;
+        while offset < total_len {
+            let chunk = {
+                let rest = core::slice::from_raw_parts(source.add(offset), total_len - offset);
+                match scan_interp_chunk(rest) {
+                    InterpScan::Literal(lit) => {
+                        array.append(lit);
+                        break;
+                    }
+                    InterpScan::Escaped {
+                        prefix,
+                        next_offset,
+                    } => {
+                        array.append(prefix);
+                        offset += next_offset;
+                        continue;
+                    }
+                    InterpScan::StrayCurly => {
+                        safe_tv::emit_string_error(
+                            CStr::from_ptr(eval_host::stray_curly().cast()),
+                            CStr::from_ptr(source.cast()),
+                        );
+                        return ptr::null_mut();
+                    }
+                    InterpScan::Expr {
+                        prefix,
+                        expr_offset,
+                    } => {
+                        array.append(prefix);
+                        offset + expr_offset
+                    }
+                }
+            };
+            let next_ptr = eval_one_expr_in_str(e, source.add(chunk), array.as_mut_ptr(), true);
+            if next_ptr.is_null() {
                 return ptr::null_mut();
             }
-            array.append(core::slice::from_raw_parts(
-                start,
-                p.offset_from(start) as usize,
-            ));
-            if *p == 0 {
-                break;
-            }
-            if escaped {
-                p = p.add(1);
-                continue;
-            }
-            p = eval_one_expr_in_str(e, p, array.as_mut_ptr(), true);
-            if p.is_null() {
-                return ptr::null_mut();
-            }
+            offset = next_ptr.offset_from(source) as usize;
         }
         array.append(b"\0");
         array.into_raw()
     }
 });
+
+/// Pure Safe Rust predicate checking whether `next_byte` is an allowed terminator in `endchars`.
+#[inline]
+fn is_allowed_let_endchar(endchars: Option<&[u8]>, next_byte: u8) -> bool {
+    endchars.is_none_or(|allowed| allowed.contains(&next_byte))
+}
+
+/// Pure Safe Rust check for invalid arithmetic `:let` operators on string targets (`$ENV`, `@reg`).
+fn check_let_string_target_op(operation: Option<&CStr>) -> bool {
+    if let Some(op) = operation
+        && let Some(&first) = op.to_bytes().first()
+        && is_invalid_string_let_op(first)
+    {
+        safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op);
+        return false;
+    }
+    true
+}
+
+/// Pure Safe Rust check for trailing characters against `endchars` in `:let`.
+fn check_let_endchars(endchars: Option<&[u8]>, next_byte: u8) -> bool {
+    if !is_allowed_let_endchar(endchars, next_byte) {
+        safe_tv::emit_error(c"E18: Unexpected characters in :let");
+        return false;
+    }
+    true
+}
+
+/// Pure Safe Rust helper resolving the RHS string for `:let $ENV` / `:let @reg`,
+/// concatenating `prev` when `.=` append mode is active.
+fn resolve_let_string_rhs<'a>(
+    tv: &'a Value,
+    buf: &'a mut [u8; 65],
+    prev: Option<&[u8]>,
+    scratch: &'a mut Vec<u8>,
+) -> Option<&'a CStr> {
+    let cur = safe_tv::get_string_buf(tv, buf)?;
+    if let Some(prev_bytes) = prev {
+        *scratch = concat_cstr_bytes(prev_bytes, cur.to_bytes());
+        CStr::from_bytes_with_nul(scratch).ok()
+    } else {
+        Some(cur)
+    }
+}
+
 parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8, {
     // SAFETY: `source` points to `$VAR`, `tv` is a live `Value`, `endchars`/`operation` are NULL or NUL-terminated.
     unsafe {
@@ -1571,48 +1667,36 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
         if len == 0 {
             safe_tv::emit_string_error(
                 c"E475: Invalid argument: %s",
-                core::ffi::CStr::from_ptr(source.cast()),
+                CStr::from_ptr(source.cast()),
             );
             return ptr::null_mut();
         }
-        if !operation.is_null() && is_invalid_string_let_op(*operation) {
-            safe_tv::emit_string_error(
-                c"E734: Wrong variable type for %s=",
-                core::ffi::CStr::from_ptr(operation.cast()),
-            );
+        let op_cstr = (!operation.is_null()).then(|| CStr::from_ptr(operation.cast()));
+        if !check_let_string_target_op(op_cstr) {
             return ptr::null_mut();
         }
-        if !endchars.is_null()
-            && crate::text::reovim_text_find_nul(
-                endchars,
-                *whitespace(arg.cast_mut()) as std::ffi::c_char,
-            )
-            .is_null()
-        {
-            safe_tv::emit_error(c"E18: Unexpected characters in :let");
+        let end_slice = (!endchars.is_null()).then(|| CStr::from_ptr(endchars.cast()).to_bytes());
+        if !check_let_endchars(end_slice, *whitespace(arg.cast_mut())) {
             return ptr::null_mut();
         }
-        if eval_host::secure() {
+        if safe_tv::is_secure() {
             return ptr::null_mut();
         }
         let end = name.add(len as usize).cast_mut();
         let saved = *end;
         *end = 0;
-        let owned: Vec<u8>;
+        let is_concat = op_cstr.is_some_and(|op| op.to_bytes().first() == Some(&b'.'));
+        let previous = if is_concat {
+            OwnedXString::from_raw(eval_host::getenv(name))
+        } else {
+            OwnedXString::null()
+        };
+        let prev_bytes = (!previous.is_null())
+            .then(|| CStr::from_ptr(previous.as_ptr().cast()).to_bytes());
         let mut buf = [0u8; 65];
-        let mut s_cstr = safe_tv::get_string_buf(&*tv, &mut buf);
-        if let Some(cur) = s_cstr
-            && !operation.is_null()
-            && *operation == b'.'
+        let mut scratch = Vec::new();
+        let out = if let Some(s) = resolve_let_string_rhs(&*tv, &mut buf, prev_bytes, &mut scratch)
         {
-            let previous = OwnedXString::from_raw(eval_host::getenv(name));
-            if !previous.is_null() {
-                let prev_bytes = core::ffi::CStr::from_ptr(previous.as_ptr().cast()).to_bytes();
-                owned = concat_cstr_bytes(prev_bytes, cur.to_bytes());
-                s_cstr = Some(core::ffi::CStr::from_bytes_with_nul_unchecked(&owned));
-            }
-        }
-        let out = if let Some(s) = s_cstr {
             crate::environment::access::reovim_vim_setenv_ext(name, s.as_ptr().cast());
             arg.cast_mut()
         } else {
@@ -1630,41 +1714,28 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
             return ptr::null_mut();
         }
         let arg = source.add(1);
-        if !operation.is_null() && is_invalid_string_let_op(*operation) {
-            safe_tv::emit_string_error(
-                c"E734: Wrong variable type for %s=",
-                core::ffi::CStr::from_ptr(operation.cast()),
-            );
+        let op_cstr = (!operation.is_null()).then(|| CStr::from_ptr(operation.cast()));
+        if !check_let_string_target_op(op_cstr) {
             return ptr::null_mut();
         }
-        if !endchars.is_null()
-            && crate::text::reovim_text_find_nul(
-                endchars,
-                *whitespace(arg.add(1)) as std::ffi::c_char,
-            )
-            .is_null()
-        {
-            safe_tv::emit_error(c"E18: Unexpected characters in :let");
+        let end_slice = (!endchars.is_null()).then(|| CStr::from_ptr(endchars.cast()).to_bytes());
+        if !check_let_endchars(end_slice, *whitespace(arg.add(1))) {
             return ptr::null_mut();
         }
         let register = resolve_register_code(*arg);
-        let owned: Vec<u8>;
-        let mut buf = [0u8; 65];
-        let mut s_cstr = safe_tv::get_string_buf(&*tv, &mut buf);
-        if let Some(cur) = s_cstr
-            && !operation.is_null()
-            && *operation == b'.'
-        {
-            let previous = OwnedXString::from_raw(
+        let is_concat = op_cstr.is_some_and(|op| op.to_bytes().first() == Some(&b'.'));
+        let previous = if is_concat {
+            OwnedXString::from_raw(
                 crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast(),
-            );
-            if !previous.is_null() {
-                let prev_bytes = core::ffi::CStr::from_ptr(previous.as_ptr().cast()).to_bytes();
-                owned = concat_cstr_bytes(prev_bytes, cur.to_bytes());
-                s_cstr = Some(core::ffi::CStr::from_bytes_with_nul_unchecked(&owned));
-            }
-        }
-        if let Some(s) = s_cstr {
+            )
+        } else {
+            OwnedXString::null()
+        };
+        let prev_bytes = (!previous.is_null())
+            .then(|| CStr::from_ptr(previous.as_ptr().cast()).to_bytes());
+        let mut buf = [0u8; 65];
+        let mut scratch = Vec::new();
+        if let Some(s) = resolve_let_string_rhs(&*tv, &mut buf, prev_bytes, &mut scratch) {
             let bytes = s.to_bytes();
             crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
                 register,
@@ -1845,7 +1916,7 @@ fn with_vim_var<R>(slot: VimVarSlot, f: impl FnOnce(i32, &mut Value) -> R) -> R 
     f(index, value)
 }
 
-parser!(set_reg_var, (e, register: i32) -> (), {
+pub(super) fn set_reg_var(e: &EvaluatorFrame, register: i32) {
     with_vim_var(VimVarSlot::Register, |index, value| {
         let matches = TypvalRef::from_ref(value)
             .as_nonnull_str_bytes()
@@ -1856,11 +1927,12 @@ parser!(set_reg_var, (e, register: i32) -> (), {
             unsafe { set_vim_var_string(e, index, name.as_ptr(), 1) };
         }
     });
-});
-parser!(v_exception, (e, old: *mut u8) -> *mut u8, {
-    let _ = e;
-    with_vim_var(VimVarSlot::Exception, |_, value| {
-        // SAFETY: `v:exception` holds a `STRING` `Value` whose `data.string` is owned by the runtime.
+}
+
+#[inline]
+fn swap_vim_var_string(slot: VimVarSlot, old: *mut u8) -> *mut u8 {
+    with_vim_var(slot, |_, value| {
+        // SAFETY: `v:exception`/`v:throwpoint` hold a `STRING` `Value` whose `data.string` is runtime-owned.
         unsafe {
             if old.is_null() {
                 value.data.string
@@ -1870,20 +1942,15 @@ parser!(v_exception, (e, old: *mut u8) -> *mut u8, {
             }
         }
     })
+}
+
+parser!(v_exception, (e, old: *mut u8) -> *mut u8, {
+    let _ = e;
+    swap_vim_var_string(VimVarSlot::Exception, old)
 });
 parser!(v_throwpoint, (e, old: *mut u8) -> *mut u8, {
     let _ = e;
-    with_vim_var(VimVarSlot::Throwpoint, |_, value| {
-        // SAFETY: `v:throwpoint` holds a `STRING` `Value` whose `data.string` is owned by the runtime.
-        unsafe {
-            if old.is_null() {
-                value.data.string
-            } else {
-                value.data.string = old;
-                ptr::null_mut()
-            }
-        }
-    })
+    swap_vim_var_string(VimVarSlot::Throwpoint, old)
 });
 fn set_vcount(count: i64, count1: i64, previous: bool) {
     if previous {
@@ -1965,9 +2032,9 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
         if end.is_null() || (**var_host::redir_value()).name.is_null() || *end != 0 {
             lvalue::clear_lval(&mut **var_host::redir_value());
             if !end.is_null() && *end != 0 {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    eval_host::trailing_arg(),
-                    end,
+                safe_tv::emit_string_error(
+                    CStr::from_ptr(eval_host::trailing_arg().cast()),
+                    CStr::from_ptr(end.cast()),
                 );
             } else {
                 safe_tv::emit_string_error(
@@ -2026,7 +2093,7 @@ parser!(var_redir_str, (e, source: *const u8, length: i32) -> (), {
         );
     }
 });
-parser!(var_redir_stop, (e) -> (), {
+pub(super) fn var_redir_stop(_e: &EvaluatorFrame) {
     // SAFETY: `var_host` redir pointers were initialized by `var_redir_start` or are NULL.
     unsafe {
         if !(*var_host::redir_value()).is_null() {
@@ -2070,7 +2137,7 @@ parser!(var_redir_stop, (e) -> (), {
         crate::allocation::xfree((*var_host::redir_name()).cast());
         *var_host::redir_name() = ptr::null_mut();
     }
-});
+}
 parser!(cat_prefix_varname, (e, prefix: i32, name: *const u8) -> *mut u8, {
     // SAFETY: `name` is a NUL-terminated variable name; `prefix_buffer` is global scratch storage.
     unsafe {
@@ -2284,27 +2351,41 @@ parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *m
         }
     }
 });
+/// Pure Safe Rust helper copying a `LIST` value's elements into `argv` up to `limit` slots.
+/// Returns `(argc, valid)`; sets `valid = false` and emits `E699` if the list exceeds `limit`.
+fn collect_list_call_args(args: &Value, limit: i32, argv: &mut [Value; 21]) -> (i32, bool) {
+    let mut argc = 0i32;
+    let mut valid = true;
+    for item in safe_tv::ListIter::from_val(args) {
+        if argc == limit {
+            safe_tv::emit_error(c"E699: Too many arguments");
+            valid = false;
+            break;
+        }
+        safe_tv::copy_temporary(item, &mut argv[argc as usize]);
+        argc += 1;
+    }
+    (argc, valid)
+}
+
+/// Pure Safe Rust cleanup for `0..argc` initialized slots in a call `argv` buffer.
+#[inline]
+fn clear_call_argv(argv: &mut [Value; 21], mut argc: i32) {
+    while argc > 0 {
+        argc -= 1;
+        safe_tv::clear_val(&mut argv[argc as usize]);
+    }
+}
+
 parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32, {
     // SAFETY: `name` is NUL-terminated, `args` is a `LIST` `Value`, `ret` is writable, and `partial`/`dict` are NULL or live.
     // Only `0..argc` are caller-owned; slots at `argc..` may be used as scratch space by builtins (e.g. `f_termopen`).
     unsafe {
         let _ = e;
         let mut argv = [empty_value(); 21];
-        let mut argc = 0i32;
         let mut result = 0;
         let limit = 20 - if partial.is_null() { 0 } else { (*partial).argc };
-        let mut valid = true;
-        if let Some(list_ref) = as_list_ref(&*args) {
-            for item in list_ref.iter() {
-                if argc == limit {
-                    safe_tv::emit_error(c"E699: Too many arguments");
-                    valid = false;
-                    break;
-                }
-                value_copy(item.as_raw(), &mut argv[argc as usize]);
-                argc += 1;
-            }
-        }
+        let (argc, valid) = collect_list_call_args(&*args, limit, &mut argv);
         if valid {
             let line = eval_host::cursor_line();
             let mut call = FuncExec {
@@ -2316,10 +2397,7 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
             };
             result = eval_host::call_func(name, -1, ret, argc, argv.as_mut_ptr(), &mut call);
         }
-        while argc > 0 {
-            argc -= 1;
-            TypvalMut::from_mut(&mut argv[argc as usize]).clear();
-        }
+        clear_call_argv(&mut argv, argc);
         result
     }
 });
@@ -2399,9 +2477,7 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
             }
             result = eval_host::call_func(name, length, ret, argc, argv.as_mut_ptr(), call);
             (*super::userfunc::retired::function_arguments()).len -= saved;
-        } else if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
-            && evaluate
-        {
+        } else if !safe_tv::is_aborting() && evaluate {
             eval_host::function_error(
                 if argc == 20 {
                     c"E740: Too many arguments for function %s".as_ptr().cast()
@@ -2411,10 +2487,7 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
                 name,
             );
         }
-        while argc > 0 {
-            argc -= 1;
-            TypvalMut::from_mut(&mut argv[argc as usize]).clear();
-        }
+        clear_call_argv(&mut argv, argc);
         *arg = whitespace(p);
         result
     }
@@ -2489,16 +2562,14 @@ parser!(encode_init_lrstate, (e, list:*const List)->ListReader, {
     unsafe {
         let _ = e;
         let item = first(list);
-        let s = (*item).value.data.string;
+        let len = TypvalRef::from_ref(&(*item).value)
+            .as_nonnull_str_bytes()
+            .map_or(0, <[u8]>::len);
         ListReader {
             list,
             item,
             offset: 0,
-            len: if s.is_null() {
-                0
-            } else {
-                garray::string_len(s)
-            },
+            len,
         }
     }
 });
@@ -2520,14 +2591,15 @@ parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capaci
         let out_buf = core::slice::from_raw_parts_mut(output, capacity);
         let mut used = 0usize;
         while used < capacity {
-            debug_assert!((*state).len == 0 || !(*(*state).item).value.data.string.is_null());
             if (*state).offset < (*state).len {
-                let remaining = (*state).len - (*state).offset;
-                let src = core::slice::from_raw_parts(
-                    (*(*state).item).value.data.string.add((*state).offset),
-                    remaining,
+                let line_bytes = TypvalRef::from_ref(&(*(*state).item).value)
+                    .as_nonnull_str_bytes()
+                    .unwrap_or(&[]);
+                let end = (*state).len.min(line_bytes.len());
+                let copied = copy_vim_line_chunk(
+                    &line_bytes[(*state).offset..end],
+                    &mut out_buf[used..],
                 );
-                let copied = copy_vim_line_chunk(src, &mut out_buf[used..]);
                 (*state).offset += copied;
                 used += copied;
             }
@@ -2539,17 +2611,13 @@ parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capaci
                 }
                 out_buf[used] = b'\n';
                 used += 1;
-                if (*(*state).item).value.kind != STRING {
+                let Some(next_bytes) = TypvalRef::from_ref(&(*(*state).item).value).as_str_bytes()
+                else {
                     *read = used;
                     return 0;
-                }
-                (*state).offset = 0;
-                let s = (*(*state).item).value.data.string;
-                (*state).len = if s.is_null() {
-                    0
-                } else {
-                    garray::string_len(s)
                 };
+                (*state).offset = 0;
+                (*state).len = next_bytes.len();
             }
         }
         *read = capacity;
@@ -2728,10 +2796,9 @@ pub(super) fn value_ref_inner<'a>(v: crate::value::ValueRef<'a>) -> &'a Value {
 
 parser!(encode_check_json_key, (e, tv:*const Value)->bool, {
     let _ = e;
-    // SAFETY: `tv` is a live `Value` and `reovim_codec_msgpack_string` returns static type list.
-    unsafe {
-        encode_check_json_key_ref(&*tv, encoding::retired::reovim_codec_msgpack_string())
-    }
+    // SAFETY: `tv` is a live `Value`.
+    let tv_ref = unsafe { &*tv };
+    encode_check_json_key_ref(tv_ref, crate::value::decode::msgpack_type_list(4))
 });
 #[inline]
 fn format_json_unicode_escape(c: i32) -> [u8; 6] {
@@ -2895,10 +2962,10 @@ pub(super) fn conv_error_entries(
 ) -> i32 {
     // SAFETY: `entries` hold valid `ConversionValue` payloads and codec host callbacks are live.
     unsafe {
-        let mut array = OwnedByteGArray::new(80);
+        let mut out = Vec::with_capacity(80);
         for (i, &v) in entries.iter().enumerate() {
             if i != 0 {
-                array.append(b", ");
+                out.extend_from_slice(b", ");
             }
             let path = match v.kind {
                 0 => {
@@ -2941,7 +3008,7 @@ pub(super) fn conv_error_entries(
                     } else {
                         let first = first((*item).value.data.list);
                         debug_assert!(!first.is_null());
-                        let mut tv = ptr::read(ptr::addr_of!((*first).value));
+                        let mut tv = (*first).value;
                         let key =
                             OwnedXString::from_raw(encode_result(&mut tv, None, EncodeKind::Echo));
                         encoding::retired::reovim_codec_path(2, idx, key.as_ptr())
@@ -2964,16 +3031,16 @@ pub(super) fn conv_error_entries(
                 _ => ptr::null(),
             };
             if !path.is_null() {
-                array.append(CStr::from_ptr(path.cast()).to_bytes());
+                out.extend_from_slice(CStr::from_ptr(path.cast()).to_bytes());
             }
         }
-        array.append(b"\0");
+        out.push(0);
         let fmt = crate::value::typval_retired::reovim_value_translate(message.as_ptr().cast());
         let arg1 = crate::value::typval_retired::reovim_value_translate(object.as_ptr().cast());
         let arg2 = if entries.is_empty() {
             crate::value::typval_retired::reovim_value_translate(c"itself".as_ptr().cast())
         } else {
-            array.0.data
+            out.as_ptr()
         };
         crate::message::semsg_fmt(
             fmt,
@@ -3259,7 +3326,11 @@ parser_export!(ex_let_env, reovim_ex_let_env, (source: *mut u8, tv: *const Value
 parser_export!(ex_let_register, reovim_ex_let_register, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
 parser_export!(do_unlet_var, reovim_do_unlet_var, (value: *mut LValue, name_end: *mut u8, command: *mut c_void, _deep: i32) -> i32);
 parser_export!(do_unlet, reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
-parser_export!(set_reg_var, reovim_set_reg_var, (register: i32) -> ());
+/// # Safety
+/// Caller upholds `reovim_set_reg_var` contract.
+pub unsafe extern "C-unwind" fn reovim_set_reg_var(register: i32) {
+    set_reg_var(&fresh_frame(), register);
+}
 parser_export!(v_exception, reovim_v_exception, (old: *mut u8) -> *mut u8);
 parser_export!(v_throwpoint, reovim_v_throwpoint, (old: *mut u8) -> *mut u8);
 /// # Safety
@@ -3270,7 +3341,11 @@ pub unsafe extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previ
 parser_export!(var_exists, reovim_var_exists, (source: *const u8) -> bool);
 parser_export!(var_redir_start, reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
 parser_export!(var_redir_str, reovim_var_redir_str, (source: *const u8, length: i32) -> ());
-parser_export!(var_redir_stop, reovim_var_redir_stop, () -> ());
+/// # Safety
+/// Caller upholds `reovim_var_redir_stop` contract.
+pub unsafe extern "C-unwind" fn reovim_var_redir_stop() {
+    var_redir_stop(&fresh_frame());
+}
 parser_export!(cat_prefix_varname, reovim_cat_prefix_varname, (prefix: i32, name: *const u8) -> *mut u8);
 parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8);
 parser_export!(get_func_arity, reovim_get_func_arity, (name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32);
@@ -3438,7 +3513,7 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
             }
         }
         if evaluate {
-            TypvalMut::from_mut(&mut base).clear();
+            safe_tv::clear_val(&mut base);
         }
         result
     }
@@ -3454,7 +3529,7 @@ pub unsafe extern "C-unwind" fn reovim_f_slice(args: *mut Value, ret: *mut Value
         if check_can_index(&frame, args, true, false) != 1 {
             return;
         }
-        value_copy(args, ret);
+        safe_tv::copy_temporary(&*args, &mut *ret);
         let second = if (*args.add(2)).kind == UNKNOWN {
             ptr::null_mut()
         } else {
@@ -3666,5 +3741,84 @@ mod fold_option_index_tests {
         let mut dst = [0u8; 5];
         super::copy_replacing_nul_with_nl(b"a\0b\0c", &mut dst);
         assert_eq!(&dst, b"a\nb\nc");
+
+        assert!(super::is_allowed_let_endchar(None, b';'));
+        assert!(super::is_allowed_let_endchar(Some(b"= \t"), b'='));
+        assert!(!super::is_allowed_let_endchar(Some(b"= \t"), b';'));
+    }
+
+    #[test]
+    fn decode_string_backslash_escape_handles_simple_hex_octal_and_fallback() {
+        let mut out = Vec::new();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"nrest", &mut out),
+            Some(1)
+        );
+        assert_eq!(out, b"\n");
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"x41z", &mut out),
+            Some(3)
+        );
+        assert_eq!(out, b"A");
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"xz", &mut out),
+            Some(0)
+        );
+        assert!(out.is_empty());
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"101!", &mut out),
+            Some(3)
+        );
+        assert_eq!(out, b"A");
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"<CR>", &mut out),
+            None
+        );
+        assert_eq!(
+            super::decode_string_backslash_escape(b"", &mut out),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn scan_interp_chunk_classifies_literals_escapes_exprs_and_stray_braces() {
+        use super::InterpScan;
+        assert_eq!(
+            super::scan_interp_chunk(b"plain text"),
+            InterpScan::Literal(b"plain text")
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"a{{b"),
+            InterpScan::Escaped {
+                prefix: b"a{",
+                next_offset: 3,
+            }
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"a}}b"),
+            InterpScan::Escaped {
+                prefix: b"a}",
+                next_offset: 3,
+            }
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"hi {name}!"),
+            InterpScan::Expr {
+                prefix: b"hi ",
+                expr_offset: 3,
+            }
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"bad } brace"),
+            InterpScan::StrayCurly
+        );
     }
 }
