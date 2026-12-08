@@ -35,7 +35,296 @@ pub struct VarCompletion {
     done: [usize; 5],
     item: *mut HashItem,
 }
+const VV_LUA_INDEX: i32 = 101;
+
+/// Vimscript variable scope namespaces (`g:`, `b:`, `w:`, `t:`, `s:`, `l:`, `v:`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VarScope {
+    Global,
+    Buffer,
+    Window,
+    Tab,
+    Script,
+    Func,
+    Vim,
+}
+
+impl VarScope {
+    const ALL: [Self; 7] = [
+        Self::Global,
+        Self::Buffer,
+        Self::Window,
+        Self::Tab,
+        Self::Script,
+        Self::Func,
+        Self::Vim,
+    ];
+
+    /// Parses a two-byte scope prefix such as `b"g:"` or `b"v:"`.
+    #[inline]
+    fn from_scope_prefix(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"g:" => Some(Self::Global),
+            b"b:" => Some(Self::Buffer),
+            b"w:" => Some(Self::Window),
+            b"t:" => Some(Self::Tab),
+            b"s:" => Some(Self::Script),
+            b"l:" => Some(Self::Func),
+            b"v:" => Some(Self::Vim),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn completion_prefix(scope_index: usize) -> u8 {
+        match scope_index {
+            0 => b'g',
+            1 => b'b',
+            2 => b'w',
+            _ => b't',
+        }
+    }
+}
+
+/// Parsed `:let` / `:const` assignment operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AssignOp {
+    Assign,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Concat,
+    Heredoc,
+}
+
+impl AssignOp {
+    /// Parses an assignment operator at the start of `bytes`, returning `(op, consumed_bytes)`.
+    #[inline]
+    fn parse_ex_let(bytes: &[u8]) -> Option<(Self, usize)> {
+        if bytes.starts_with(b"=<<") {
+            return Some((Self::Heredoc, 3));
+        }
+        if bytes.starts_with(b"..=") {
+            return Some((Self::Concat, 3));
+        }
+        if bytes.first() == Some(&b'=') {
+            return Some((Self::Assign, 1));
+        }
+        if bytes.get(1) == Some(&b'=') {
+            let op = match bytes[0] {
+                b'+' => Self::Add,
+                b'-' => Self::Sub,
+                b'*' => Self::Mul,
+                b'/' => Self::Div,
+                b'%' => Self::Mod,
+                b'.' => Self::Concat,
+                _ => return None,
+            };
+            return Some((op, 2));
+        }
+        None
+    }
+
+    #[inline]
+    const fn op_cstr(self) -> [u8; 2] {
+        match self {
+            Self::Assign | Self::Heredoc => [b'=', 0],
+            Self::Add => [b'+', 0],
+            Self::Sub => [b'-', 0],
+            Self::Mul => [b'*', 0],
+            Self::Div => [b'/', 0],
+            Self::Mod => [b'%', 0],
+            Self::Concat => [b'.', 0],
+        }
+    }
+}
+
+/// Returns the single-byte type marker printed before a variable value by `:let`.
+#[inline]
+const fn value_list_marker(kind: i32) -> u8 {
+    match kind {
+        NUMBER => b'#',
+        FUNC | PARTIAL => b'*',
+        LIST => b'[',
+        DICT => b'{',
+        _ => b' ',
+    }
+}
+
+/// Maps a raw `VimVar.flags` bitfield to its `DictItem.flags` byte.
+#[inline]
+const fn vimvar_item_flags(raw_flags: i8) -> u8 {
+    if raw_flags & 2 != 0 {
+        1 | 4
+    } else if raw_flags & 4 != 0 {
+        2 | 4
+    } else {
+        4
+    }
+}
+
+/// Returns `true` when `__NVIM_STARTREASON` indicates a restart.
+#[inline]
+fn is_restart_reason(bytes: &[u8]) -> bool {
+    bytes == b"restart" || bytes == b"restart!"
+}
+
+/// Formats `prefix + key` into a NUL-terminated filter buffer, truncating to 1024 bytes.
+#[inline]
+fn format_filter_key(prefix: &[u8], key: &[u8], buf: &mut [u8; 1025]) -> usize {
+    let prefix_len = prefix.len().min(1024);
+    buf[..prefix_len].copy_from_slice(&prefix[..prefix_len]);
+    let key_len = key.len().min(1024 - prefix_len);
+    buf[prefix_len..prefix_len + key_len].copy_from_slice(&key[..key_len]);
+    buf[prefix_len + key_len] = 0;
+    prefix_len + key_len
+}
+
+/// Clamps a numeric result into Vim's tri-state boolean option encoding (`0`, `1`, `-1`).
+#[inline]
+const fn clamp_bool_option(value: i64) -> i32 {
+    if value == 0 {
+        0
+    } else if value >= 1 {
+        1
+    } else {
+        -1
+    }
+}
+
+/// RAII guard that restores `current_sctx` on drop.
+struct ScriptContextGuard {
+    saved: parser::ScriptContext,
+}
+
+impl ScriptContextGuard {
+    #[inline]
+    const fn new(saved: parser::ScriptContext) -> Self {
+        Self { saved }
+    }
+}
+
+impl Drop for ScriptContextGuard {
+    fn drop(&mut self) {
+        // SAFETY: `script_context()` remains valid for the lifetime of this guard.
+        unsafe {
+            ptr::write(retired::var_runtime_host::script_context(), self.saved);
+        }
+    }
+}
+
+/// RAII guard that increments `emsg_skip` when active and decrements it on drop.
+struct EmsgSkipGuard {
+    active: bool,
+}
+
+impl EmsgSkipGuard {
+    fn new(active: bool) -> Self {
+        if active {
+            reovim_base::editor_globals::add_emsg_skip(1);
+        }
+        Self { active }
+    }
+}
+
+impl Drop for EmsgSkipGuard {
+    fn drop(&mut self) {
+        if self.active {
+            reovim_base::editor_globals::add_emsg_skip(-1);
+        }
+    }
+}
+
+/// RAII guard that increments `emsg_off` when active and decrements it on drop.
+struct EmsgOffGuard {
+    active: bool,
+}
+
+impl EmsgOffGuard {
+    fn new(active: bool) -> Self {
+        if active {
+            reovim_base::editor_globals::add_emsg_off(1);
+        }
+        Self { active }
+    }
+}
+
+impl Drop for EmsgOffGuard {
+    fn drop(&mut self) {
+        if self.active {
+            reovim_base::editor_globals::add_emsg_off(-1);
+        }
+    }
+}
+
+/// RAII guard that unlocks a locked `HashTable` on drop.
+struct HashTableLockGuard(*mut HashTable);
+
+impl Drop for HashTableLockGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was locked before creating this guard and remains valid until drop.
+        unsafe {
+            crate::hashtab::reovim_hash_unlock_full(self.0);
+        }
+    }
+}
+
+/// RAII guard that restores a temporarily overwritten byte on drop.
+struct ByteRestoreGuard {
+    ptr: *mut u8,
+    saved: u8,
+}
+
+impl Drop for ByteRestoreGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.ptr` remains valid for writes for the lifetime of this guard.
+        unsafe {
+            *self.ptr = self.saved;
+        }
+    }
+}
+
+/// RAII wrapper around `OptionValue` that frees its owned payload on drop.
+struct OwnedOptionValue(OptionValue);
+
+impl OwnedOptionValue {
+    const fn empty() -> Self {
+        Self(OptionValue {
+            kind: -1,
+            data: OptionData {
+                string: NativeString {
+                    data: ptr::null_mut(),
+                    len: 0,
+                },
+            },
+        })
+    }
+
+    const fn from_raw(val: OptionValue) -> Self {
+        Self(val)
+    }
+
+    fn replace(&mut self, next: OptionValue) {
+        *self = Self::from_raw(next);
+    }
+}
+
+impl Drop for OwnedOptionValue {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is a valid `OptionValue` with identical layout to `crate::options::OptionValue`.
+        unsafe {
+            crate::options::reovim_optval_free(core::mem::transmute::<
+                super::OptionValue,
+                crate::options::OptionValue,
+            >(self.0));
+        }
+    }
+}
+
 unsafe fn slot(index: i32) -> *mut Value {
+    // SAFETY: Caller guarantees `index` is a valid `VimVar` table index (`0..VIMVAR_COUNT`).
     unsafe {
         ptr::addr_of_mut!(
             (*retired::var_runtime_host::vimvars().add(index as usize))
@@ -47,26 +336,18 @@ unsafe fn slot(index: i32) -> *mut Value {
 #[path = "vars_retired.rs"]
 pub mod retired;
 
-macro_rules! variable{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
- #[allow(unused_variables, unused_unsafe)]
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
-macro_rules! variable_abi{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
-unsafe fn set_var_const(
-    name: *const u8,
-    length: usize,
-    input: *mut Value,
-    copy: bool,
-    is_const: bool,
-) {
-    unsafe {
-        let frame = EvaluatorFrame {
+macro_rules! variable {
+    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
+        /// # Safety
+        /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
+        pub unsafe extern "C" fn $name($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller upholds the native variable ABI and evaluator host contract.
+            unsafe { $body }
+        }
+    };
+}
+variable!(reovim_vars_set_const,(name:*const u8,length:usize,input:*mut Value,copy:bool,is_const:bool)->(),{
+    let frame = EvaluatorFrame {
             expression: ExpressionFrame {
                 variables: [
                     std::cell::Cell::new(ptr::null_mut()),
@@ -99,11 +380,7 @@ unsafe fn set_var_const(
         if matches!((*input).kind, FUNC | PARTIAL) && var_wrong_func_name(e, name, item.is_null()) {
             return;
         }
-        let mut old = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
+        let mut old = lvalue::OwnedValue::empty();
         if !item.is_null() {
             if is_const {
                 (crate::value::typval_retired::reovim_value_message)(
@@ -136,7 +413,7 @@ unsafe fn set_var_const(
                 return;
             }
             if watched {
-                reovim_tv_copy(ptr::addr_of!((*item).value), &mut old);
+                reovim_tv_copy(ptr::addr_of!((*item).value), old.as_mut_ptr());
             }
             crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
         } else {
@@ -166,16 +443,15 @@ unsafe fn set_var_const(
         } else {
             (*item).value = *input;
             (*item).value.lock = 0;
-            ptr::write_bytes(input, 0, 1);
+            *input = userfunc::empty_value();
         }
         if watched {
             crate::value::expression::reovim_tv_dict_watcher_notify(
                 dict,
                 ptr::addr_of!((*item).key).cast(),
                 ptr::addr_of_mut!((*item).value),
-                &mut old,
+                old.as_mut_ptr(),
             );
-            crate::value::typval_retired::entry_tv_clear(&mut old);
         }
         if is_const {
             crate::value::typval_retired::entry_tv_item_lock(
@@ -185,13 +461,9 @@ unsafe fn set_var_const(
                 true,
             );
         }
-    }
-}
-variable!(reovim_vars_set_const,(name:*const u8,length:usize,input:*mut Value,copy:bool,is_const:bool)->(),{
-    set_var_const(name, length, input, copy, is_const)
 });
 variable!(reovim_vars_set,(name:*const u8,length:usize,input:*mut Value,copy:bool)->(),{
-    set_var_const(name, length, input, copy, false)
+    reovim_vars_set_const(name, length, input, copy, false)
 });
 variable!(reovim_vars_internal_string,(name:*const u8,text:*mut u8)->(),{
     let mut input = Value {
@@ -199,7 +471,7 @@ variable!(reovim_vars_internal_string,(name:*const u8,text:*mut u8)->(),{
         lock: 0,
         data: Payload { string: text },
     };
-    set_var_const(name, garray::string_len(name), &mut input, true, false)
+    reovim_vars_set_const(name, garray::string_len(name), &mut input, true, false)
 });
 
 /// Returns `true` when `g:` is locked or watched, or when `g:actual_curbuf` / `g:actual_curwin`
@@ -246,15 +518,19 @@ pub unsafe fn global_actual_cur_needs_immediate_unlet() -> bool {
         false
     }
 }
-variable!(reovim_vars_get_global_dict,()->*mut Dict,{
+/// # Safety
+/// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
+pub unsafe extern "C" fn reovim_vars_get_global_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::global_dict()
-});
+}
 variable!(reovim_vars_get_global_table,()->*mut HashTable,{
     ptr::addr_of_mut!((*crate::value::expression::evaluator::eval_host::global_dict()).table)
 });
-variable!(reovim_vars_get_vim_dict,()->*mut Dict,{
+/// # Safety
+/// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
+pub unsafe extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::vim_dict()
-});
+}
 variable!(reovim_vars_get_name,(index:i32)->*mut u8,{
     (*retired::var_runtime_host::vimvars().add(index as usize)).name
 });
@@ -313,16 +589,17 @@ variable!(reovim_vars_reset_options,()->(),{
     }
 });
 
-unsafe fn list_scope_vars(scope: usize, first: *mut i32) {
+unsafe fn list_scope_vars(scope: VarScope, first: *mut i32) {
+    // SAFETY: Caller guarantees `first` is a valid mutable `i32` pointer on the main thread.
     unsafe {
         match scope {
-            0 => reovim_vars_list_global(first),
-            1 => reovim_vars_list_buffer(first),
-            2 => reovim_vars_list_window(first),
-            3 => reovim_vars_list_tab(first),
-            4 => reovim_vars_list_script(first),
-            5 => userfunc::reovim_user_list_func_vars(first),
-            _ => reovim_vars_list_vim(first),
+            VarScope::Global => reovim_vars_list_global(first),
+            VarScope::Buffer => reovim_vars_list_buffer(first),
+            VarScope::Window => reovim_vars_list_window(first),
+            VarScope::Tab => reovim_vars_list_tab(first),
+            VarScope::Script => reovim_vars_list_script(first),
+            VarScope::Func => userfunc::reovim_user_list_func_vars(first),
+            VarScope::Vim => reovim_vars_list_vim(first),
         }
     }
 }
@@ -409,13 +686,7 @@ variable!(reovim_vars_init,()->(),{
         debug_assert!(length <= 16);
         ptr::copy_nonoverlapping((*variable).name, key, length + 1);
         let flags = (*variable).flags;
-        (*variable).item.flags = if flags & 2 != 0 {
-            1 | 4
-        } else if flags & 4 != 0 {
-            2 | 4
-        } else {
-            4
-        };
+        (*variable).item.flags = vimvar_item_flags(flags);
         if (*variable).item.value.kind != UNKNOWN {
             crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*super::eval_host::vim_dict()).table), key);
         }
@@ -485,19 +756,16 @@ variable!(reovim_vars_init,()->(),{
         *indices.add(11),
         i64::from((reovim_base::editor_globals::sc_col()).wrapping_sub(1)),
     );
-    #[allow(clippy::single_element_loop)]
-    for index in [101_i32] {
-        let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
-        (*partial).name = crate::allocation::xcalloc(1, 1).cast();
-        (*partial).refs = 1;
-        (*slot(index)).data.pointer = partial.cast();
-    }
+    let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
+    (*partial).name = crate::allocation::xcalloc(1, 1).cast();
+    (*partial).refs = 1;
+    (*slot(VV_LUA_INDEX)).data.pointer = partial.cast();
     parser::reovim_set_reg_var(0);
     let env = c"__NVIM_STARTREASON".as_ptr().cast();
     let reason = crate::environment::reovim_os_getenv_noalloc(env).cast_const();
     if !reason.is_null() {
         let reason_bytes = core::ffi::CStr::from_ptr(reason.cast()).to_bytes();
-        if reason_bytes == b"restart" || reason_bytes == b"restart!" {
+        if is_restart_reason(reason_bytes) {
             reovim_set_vim_var_string(*indices.add(6), reason, -1);
         }
     }
@@ -516,11 +784,10 @@ variable!(reovim_vars_clear_all,()->(),{
             (*value).data.list = ptr::null_mut();
         }
     }
-    #[allow(clippy::single_element_loop)]
-    for index in [101_i32] {
-        (crate::value::typval_retired::reovim_value_partial_unref)((*slot(index)).data.pointer);
-        (*slot(index)).data.pointer = ptr::null_mut();
-    }
+    (crate::value::typval_retired::reovim_value_partial_unref)(
+        (*slot(VV_LUA_INDEX)).data.pointer,
+    );
+    (*slot(VV_LUA_INDEX)).data.pointer = ptr::null_mut();
     crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*super::eval_host::vim_dict()).table));
     crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*super::eval_host::vim_dict()).table));
     crate::hashtab::reovim_hash_clear(super::eval_host::compat_table());
@@ -607,77 +874,46 @@ variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->
     old
 });
 
-unsafe fn let_one(
-    arg: *mut u8,
-    input: *mut Value,
-    copy: bool,
-    constant: bool,
-    endchars: *const u8,
-    op: *const u8,
-) -> *mut u8 {
-    unsafe {
-        match *arg {
-            b'$' => {
-                return parser::reovim_ex_let_env(arg, input, constant, endchars, op);
-            }
-            b'&' => return let_option(arg, input, constant, endchars, op),
-            b'@' => {
-                return parser::reovim_ex_let_register(arg, input, constant, endchars, op);
-            }
-            _ => {}
-        }
-        if *arg != b'{' && !crate::value::expression::reovim_eval_isnamec1(i32::from(*arg as i8)) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                crate::value::expression::evaluator::eval_host::invarg(),
-                arg,
-            );
-            return ptr::null_mut();
-        }
-        let mut local = core::mem::MaybeUninit::<LValue>::uninit();
-        let lp = local.as_mut_ptr();
-        let end = lvalue::reovim_lvalue_get(
-            retired::var_runtime_host::lvalue(),
-            arg,
-            input,
-            lp,
-            false,
-            false,
-            0,
-            2,
-        );
-        let mut result = ptr::null_mut();
-        if !end.is_null() && !(*lp).name.is_null() {
-            if !endchars.is_null()
-                && !core::ffi::CStr::from_ptr(endchars.cast())
-                    .to_bytes_with_nul()
-                    .contains(&*whitespace(end))
-            {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E18: Unexpected characters in :let".as_ptr().cast(),
-                );
-            } else {
-                lvalue::reovim_lvalue_set(
-                    retired::var_runtime_host::lvalue(),
-                    lp,
-                    end,
-                    input,
-                    copy,
-                    constant,
-                    op,
-                );
-                result = end;
-            }
-        }
-        lvalue::reovim_lvalue_clear(retired::var_runtime_host::lvalue(), lp);
-        result
-    }
-}
 variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,copy:bool,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
-    let_one(arg, input, copy, constant, endchars, op)
+    match *arg {
+        b'$' => {
+            return parser::reovim_ex_let_env(arg, input, constant, endchars, op);
+        }
+        b'&' => return reovim_vars_let_option(arg, input, constant, endchars, op),
+        b'@' => {
+            return parser::reovim_ex_let_register(arg, input, constant, endchars, op);
+        }
+        _ => {}
+    }
+    if *arg != b'{' && !crate::value::expression::reovim_eval_isnamec1(i32::from(*arg as i8)) {
+        (crate::value::typval_retired::reovim_value_string_error)(
+            crate::value::expression::evaluator::eval_host::invarg(),
+            arg,
+        );
+        return ptr::null_mut();
+    }
+    let mut local = lvalue::OwnedLValue::new();
+    let end = lvalue::get_lval(arg, input, local.as_mut_ptr(), false, false, 0, 2);
+    let mut result = ptr::null_mut();
+    if !end.is_null() && !local.as_ref().name.is_null() {
+        if !endchars.is_null()
+            && !core::ffi::CStr::from_ptr(endchars.cast())
+                .to_bytes_with_nul()
+                .contains(&*whitespace(end))
+        {
+            (crate::value::typval_retired::reovim_value_message)(
+                c"E18: Unexpected characters in :let".as_ptr().cast(),
+            );
+        } else {
+            lvalue::set_var_lval(local.as_mut_ptr(), end, input, copy, constant, op);
+            result = end;
+        }
+    }
+    result
 });
 variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8)->i32,{
     if *start != b'[' {
-        return i32::from(!let_one(start, input, copy != 0, constant != 0, op, op).is_null());
+        return i32::from(!reovim_vars_let_one(start, input, copy != 0, constant != 0, op, op).is_null());
     }
     if (*input).kind != LIST {
         (crate::value::typval_retired::reovim_value_message)(c"E714: List required".as_ptr().cast());
@@ -699,7 +935,7 @@ variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolo
     let mut remaining = length as usize;
     let mut arg = start;
     while *arg != b']' {
-        arg = let_one(
+        arg = reovim_vars_let_one(
             whitespace(arg.add(1)),
             ptr::addr_of_mut!((*item).value),
             true,
@@ -725,7 +961,7 @@ variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolo
                 lock: 0,
                 data: Payload { list: rest },
             };
-            arg = let_one(
+            arg = reovim_vars_let_one(
                 whitespace(arg.add(1)),
                 &mut tail,
                 false,
@@ -762,6 +998,7 @@ unsafe fn apply_action(
     command: *mut userfunc::ExCommand,
     deep: i32,
 ) -> i32 {
+    // SAFETY: Caller guarantees `value`, `end`, and `command` satisfy the unlet/lock callback ABI.
     unsafe {
         match action {
             VarAction::Native(callback) => callback(value, end, command, deep),
@@ -777,11 +1014,12 @@ unsafe fn unletlock(
     flags: i32,
     action: VarAction,
 ) {
+    // SAFETY: Caller guarantees `command` and `start` satisfy the `:unlet`/`:lockvar` ABI.
     unsafe {
         let mut arg = start;
         let mut error = false;
-        let mut local = core::mem::MaybeUninit::<LValue>::uninit();
-        let lp = local.as_mut_ptr();
+        let mut local = LValue::default();
+        let lp: *mut LValue = &mut local;
         loop {
             let end;
             if *arg == b'$' {
@@ -805,8 +1043,7 @@ unsafe fn unletlock(
                 }
                 end = arg;
             } else {
-                end = lvalue::reovim_lvalue_get(
-                    retired::var_runtime_host::lvalue(),
+                end = lvalue::get_lval(
                     arg,
                     ptr::null_mut(),
                     lp,
@@ -830,7 +1067,7 @@ unsafe fn unletlock(
                         );
                     }
                     if (*command).skip == 0 && !error {
-                        lvalue::reovim_lvalue_clear(retired::var_runtime_host::lvalue(), lp);
+                        lvalue::clear_lval(lp);
                     }
                     break;
                 }
@@ -841,7 +1078,7 @@ unsafe fn unletlock(
                     error = true;
                 }
                 if (*command).skip == 0 {
-                    lvalue::reovim_lvalue_clear(retired::var_runtime_host::lvalue(), lp);
+                    lvalue::clear_lval(lp);
                 }
             }
             arg = whitespace(end);
@@ -865,26 +1102,24 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     if end.is_null() {
         return;
     }
-    let mut expr = whitespace(end.cast_mut());
-    let concat = *expr == b'.' && *expr.add(1) == b'.' && *expr.add(2) == b'=';
-    let assignment = *expr == b'='
-        || (matches!(*expr, b'+' | b'-' | b'*' | b'/' | b'%' | b'.') && *expr.add(1) == b'=');
-    if !assignment && !concat {
+    let expr = whitespace(end.cast_mut());
+    let expr_bytes = core::ffi::CStr::from_ptr(expr.cast()).to_bytes();
+    let Some((assign_op, consumed)) = AssignOp::parse_ex_let(expr_bytes) else {
         let mut first = 1;
         if *arg == b'[' {
             (crate::value::typval_retired::reovim_value_message)(retired::var_runtime_host::invalid_argument());
         } else if !super::eval_host::ends_command(i32::from(*arg)) {
-            arg = list_arguments(command, arg, &mut first).cast_mut();
+            arg = reovim_vars_list_arguments(command, arg, &mut first).cast_mut();
         } else if (*command).skip == 0 {
-            for scope in 0..7 {
+            for scope in VarScope::ALL {
                 list_scope_vars(scope, &mut first);
             }
         }
         (*command).next = super::eval_host::next_command(arg);
         return;
-    }
-    if *expr == b'=' && *expr.add(1) == b'<' && *expr.add(2) == b'<' {
-        let list = heredoc(command, expr.add(3), false);
+    };
+    if assign_op == AssignOp::Heredoc {
+        let list = reovim_vars_heredoc(command, expr.add(consumed), false);
         if !list.is_null() {
             (*list).refs += 1;
             let mut value = Value {
@@ -907,37 +1142,19 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
         }
         return;
     }
-    let mut value = Value {
-        kind: UNKNOWN,
-        lock: 0,
-        data: Payload { number: 0 },
-    };
-    let mut op = [b'=', 0];
-    if *expr != b'=' {
-        if matches!(*expr, b'+' | b'-' | b'*' | b'/' | b'%' | b'.') {
-            op[0] = *expr;
-            if *expr == b'.' && *expr.add(1) == b'.' {
-                expr = expr.add(1);
-            }
-        }
-        expr = expr.add(2);
-    } else {
-        expr = expr.add(1);
-    }
-    expr = whitespace(expr);
-    if (*command).skip != 0 {
-        reovim_base::editor_globals::add_emsg_skip(1);
-    }
+    let mut value = userfunc::empty_value();
+    let op = assign_op.op_cstr();
+    let expr = whitespace(expr.add(consumed));
     let mut context = EvalArg::parsing();
     reovim_fill_evalarg_from_eap(
         &mut context,
         command.cast(),
         (*command).skip != 0,
     );
-    let result = reovim_eval0(expr, &mut value, command.cast(), &mut context);
-    if (*command).skip != 0 {
-        reovim_base::editor_globals::add_emsg_skip(-1);
-    }
+    let result = {
+        let _skip_guard = EmsgSkipGuard::new((*command).skip != 0);
+        reovim_eval0(expr, &mut value, command.cast(), &mut context)
+    };
     reovim_clear_evalarg(&mut context, command.cast());
     if (*command).skip == 0 && result != 0 {
         reovim_vars_let_vars(
@@ -955,79 +1172,58 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     }
 });
 
-unsafe fn list_value(
-    prefix: *const u8,
-    name: *const u8,
-    length: isize,
-    kind: i32,
-    mut text: *const u8,
-    first: *mut i32,
-) {
-    unsafe {
-        if *first != 0 {
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-            crate::message::reovim_msg_start();
-        } else {
-            crate::message::reovim_msg_putchar(10);
-        }
-        if *prefix != 0 {
-            crate::message::reovim_msg_puts(prefix);
-        }
-        if !name.is_null() {
-            crate::message::reovim_msg_puts_len(name, length, 0, false);
-        }
-        crate::message::reovim_msg_putchar(32);
-        crate::message::reovim_msg_advance(22);
-        let marker = match kind {
-            NUMBER => b'#',
-            FUNC | PARTIAL => b'*',
-            LIST => b'[',
-            DICT => b'{',
-            _ => b' ',
-        };
-        crate::message::reovim_msg_putchar(i32::from(marker));
-        if matches!(kind, LIST | DICT) && *text == marker {
-            text = text.add(1);
-        }
-        crate::message::reovim_msg_outtrans(text, 0, false);
-        if matches!(kind, FUNC | PARTIAL) {
-            crate::message::reovim_msg_puts(c"()".as_ptr().cast());
-        }
-        if *first != 0 {
-            crate::message::reovim_msg_clr_eos();
-            *first = 0;
-        }
-    }
-}
 variable!(reovim_vars_list_value,(prefix:*const u8,name:*const u8,length:isize,kind:i32,text:*const u8,first:*mut i32)->(),{
-    list_value(prefix, name, length, kind, text, first)
-});
-unsafe fn list_item(item: *mut DictItem, prefix: *const u8, first: *mut i32) {
-    unsafe {
-        let value = ptr::addr_of_mut!((*item).value);
-        let text = parser::reovim_encode_tv2echo(value, ptr::null_mut());
-        let key = ptr::addr_of!((*item).key).cast::<u8>();
-        list_value(
-            prefix,
-            key,
-            garray::string_len(key) as isize,
-            (*value).kind,
-            if text.is_null() {
-                c"".as_ptr().cast()
-            } else {
-                text
-            },
-            first,
-        );
-        crate::allocation::xfree(text.cast());
+    let mut text = text;
+    if *first != 0 {
+        crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
+        crate::message::reovim_msg_start();
+    } else {
+        crate::message::reovim_msg_putchar(10);
     }
-}
+    if *prefix != 0 {
+        crate::message::reovim_msg_puts(prefix);
+    }
+    if !name.is_null() {
+        crate::message::reovim_msg_puts_len(name, length, 0, false);
+    }
+    crate::message::reovim_msg_putchar(32);
+    crate::message::reovim_msg_advance(22);
+    let marker = value_list_marker(kind);
+    crate::message::reovim_msg_putchar(i32::from(marker));
+    if matches!(kind, LIST | DICT) && *text == marker {
+        text = text.add(1);
+    }
+    crate::message::reovim_msg_outtrans(text, 0, false);
+    if matches!(kind, FUNC | PARTIAL) {
+        crate::message::reovim_msg_puts(c"()".as_ptr().cast());
+    }
+    if *first != 0 {
+        crate::message::reovim_msg_clr_eos();
+        *first = 0;
+    }
+});
 variable!(reovim_vars_list_item,(item:*mut DictItem,prefix:*const u8,first:*mut i32)->(),{
-    list_item(item, prefix, first)
+    let value = ptr::addr_of_mut!((*item).value);
+    let text =
+        userfunc::OwnedXString::from_raw(parser::reovim_encode_tv2echo(value, ptr::null_mut()));
+    let key = ptr::addr_of!((*item).key).cast::<u8>();
+    reovim_vars_list_value(
+        prefix,
+        key,
+        garray::string_len(key) as isize,
+        (*value).kind,
+        if text.is_null() {
+            c"".as_ptr().cast()
+        } else {
+            text.as_ptr()
+        },
+        first,
+    );
 });
 variable!(reovim_vars_list_table,(table:*mut HashTable,prefix:*const u8,empty:i32,first:*mut i32)->(),{
     let mut remaining = (*table).used as i32;
     let mut slot = (*table).array;
+    let prefix_bytes = core::ffi::CStr::from_ptr(prefix.cast()).to_bytes();
     while remaining > 0 && !*crate::value::host::got_int() {
         let key = (*slot).key;
         slot = slot.add(1);
@@ -1040,15 +1236,13 @@ variable!(reovim_vars_list_table,(table:*mut HashTable,prefix:*const u8,empty:i3
             .cast_mut()
             .cast::<DictItem>();
         let mut filter = [0u8; 1025];
-        let prefix_len = garray::string_len(prefix).min(1024);
-        ptr::copy_nonoverlapping(prefix, filter.as_mut_ptr(), prefix_len);
-        let key_len = garray::string_len(key).min(1024 - prefix_len);
-        ptr::copy_nonoverlapping(key, filter.as_mut_ptr().add(prefix_len), key_len);
+        let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+        let _ = format_filter_key(prefix_bytes, key_bytes, &mut filter);
         if crate::message::reovim_message_filtered(filter.as_ptr()) {
             continue;
         }
         if empty != 0 || (*item).value.kind != STRING || !(*item).value.data.string.is_null() {
-            list_item(item, prefix, first);
+            reovim_vars_list_item(item, prefix, first);
         }
     }
 });
@@ -1142,10 +1336,8 @@ fn parse_heredoc_header_bytes(
     })
 }
 
-unsafe fn heredoc(command: *mut userfunc::ExCommand, cmd: *mut u8, script: bool) -> *mut List {
-    // SAFETY: `command` and `cmd` obey the Native Ex heredoc ABI contract.
-    unsafe {
-        let mut line_arg = ptr::null_mut();
+variable!(reovim_vars_heredoc,(command:*mut userfunc::ExCommand,cmd:*mut u8,script:bool)->*mut List,{
+    let mut line_arg = ptr::null_mut();
         let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
         let inline = if let Some(nl_off) = cmd_bytes.iter().position(|&b| b == b'\n') {
             line_arg = cmd.add(nl_off + 1);
@@ -1278,18 +1470,10 @@ unsafe fn heredoc(command: *mut userfunc::ExCommand, cmd: *mut u8, script: bool)
         } else {
             list
         }
-    }
-}
-variable!(reovim_vars_heredoc,(command:*mut userfunc::ExCommand,cmd:*mut u8,script:bool)->*mut List,{
-    heredoc(command, cmd, script)
 });
 
-unsafe fn list_arguments(
-    command: *mut userfunc::ExCommand,
-    mut arg: *const u8,
-    first: *mut i32,
-) -> *const u8 {
-    unsafe {
+variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*const u8,first:*mut i32)->*const u8,{
+    let mut arg = arg;
         let mut error = false;
         while !super::eval_host::ends_command(i32::from(*arg)) && !*crate::value::host::got_int() {
             if error || (*command).skip != 0 {
@@ -1306,8 +1490,8 @@ unsafe fn list_arguments(
             } else {
                 let start = arg;
                 let mut name = arg;
-                let mut owned = ptr::null_mut();
-                let length = reovim_get_name_len(&mut arg, &mut owned, true, true);
+                let mut owned = userfunc::OwnedXString::null();
+                let length = reovim_get_name_len(&mut arg, owned.slot_mut(), true, true);
                 if length <= 0 {
                     if length < 0 && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
                         reovim_base::editor_globals::set_emsg_severe(1);
@@ -1317,118 +1501,107 @@ unsafe fn list_arguments(
                     error = true;
                 } else {
                     if !owned.is_null() {
-                        name = owned;
+                        name = owned.as_ptr();
                     }
-                    let mut value = core::mem::MaybeUninit::<Value>::uninit();
-                    let vp = value.as_mut_ptr();
-                    if reovim_eval_variable(name, length, vp, ptr::null_mut(), true, false) == 0 {
+                    let mut value = lvalue::OwnedValue::empty();
+                    if reovim_eval_variable(
+                        name,
+                        length,
+                        value.as_mut_ptr(),
+                        ptr::null_mut(),
+                        true,
+                        false,
+                    ) == 0
+                    {
                         error = true;
                     } else {
                         let subscript = arg;
                         if parser::reovim_handle_subscript(
                             &mut arg,
-                            vp,
+                            value.as_mut_ptr(),
                             super::eval_host::evaluate_context(),
                             true,
                         ) == 0
                         {
                             error = true;
-                        } else {
-                            if arg == subscript && length == 2 && *name.add(1) == b':' {
-                                let scope = match *name {
-                                    b'g' => Some(0),
-                                    b'b' => Some(1),
-                                    b'w' => Some(2),
-                                    b't' => Some(3),
-                                    b's' => Some(4),
-                                    b'l' => Some(5),
-                                    b'v' => Some(6),
-                                    _ => None,
-                                };
-                                if let Some(scope) = scope {
-                                    list_scope_vars(scope, first);
-                                } else {
-                                    (crate::value::typval_retired::reovim_value_string_error)(
-                                        c"E738: Can't list variables for %s".as_ptr().cast(),
-                                        name,
-                                    );
-                                }
+                        } else if arg == subscript && length == 2 && *name.add(1) == b':' {
+                            let scope_bytes = core::slice::from_raw_parts(name, 2);
+                            if let Some(scope) = VarScope::from_scope_prefix(scope_bytes) {
+                                list_scope_vars(scope, first);
                             } else {
-                                let text = parser::reovim_encode_tv2echo(vp, ptr::null_mut());
-                                let used = if arg == subscript { name } else { start };
-                                let name_length = if used == owned {
-                                    garray::string_len(used) as isize
-                                } else {
-                                    arg.offset_from(used)
-                                };
-                                list_value(
-                                    c"".as_ptr().cast(),
-                                    used,
-                                    name_length,
-                                    (*vp).kind,
-                                    if text.is_null() {
-                                        c"".as_ptr().cast()
-                                    } else {
-                                        text
-                                    },
-                                    first,
+                                (crate::value::typval_retired::reovim_value_string_error)(
+                                    c"E738: Can't list variables for %s".as_ptr().cast(),
+                                    name,
                                 );
-                                crate::allocation::xfree(text.cast());
                             }
-                            crate::value::typval_retired::entry_tv_clear(vp);
+                        } else {
+                            let text = userfunc::OwnedXString::from_raw(
+                                parser::reovim_encode_tv2echo(value.as_mut_ptr(), ptr::null_mut()),
+                            );
+                            let used = if arg == subscript { name } else { start };
+                            let name_length = if used == owned.as_ptr() {
+                                garray::string_len(used) as isize
+                            } else {
+                                arg.offset_from(used)
+                            };
+                            reovim_vars_list_value(
+                                c"".as_ptr().cast(),
+                                used,
+                                name_length,
+                                (*value.as_ptr()).kind,
+                                if text.is_null() {
+                                    c"".as_ptr().cast()
+                                } else {
+                                    text.as_ptr()
+                                },
+                                first,
+                            );
                         }
                     }
                 }
-                crate::allocation::xfree(owned.cast());
             }
             arg = whitespace(arg.cast_mut());
         }
         arg
-    }
-}
-variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*const u8,first:*mut i32)->*const u8,{
-    list_arguments(command, arg, first)
 });
 
-unsafe fn let_option(
-    mut arg: *mut u8,
-    input: *mut Value,
-    constant: bool,
-    endchars: *const u8,
-    op: *const u8,
-) -> *mut u8 {
-    unsafe {
-        if constant {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E996: Cannot lock an option".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
-        let mut index = 0;
-        let mut flags = 0;
-        let end = parser::reovim_find_option_var_end(
-            (&mut arg as *mut *mut u8).cast(),
-            &mut index,
-            &mut flags,
-        )
-        .cast_mut();
-        if end.is_null()
-            || (!endchars.is_null()
-                && !core::ffi::CStr::from_ptr(endchars.cast())
-                    .to_bytes_with_nul()
-                    .contains(&*whitespace(end)))
-        {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E18: Unexpected characters in :let".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
-        let saved = *end;
-        *end = 0;
+variable!(reovim_vars_let_option,(arg:*mut u8,input:*mut Value,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
+    let mut arg = arg;
+    if constant {
+        (crate::value::typval_retired::reovim_value_message)(
+            c"E996: Cannot lock an option".as_ptr().cast(),
+        );
+        return ptr::null_mut();
+    }
+    let mut index = 0;
+    let mut flags = 0;
+    let end = parser::reovim_find_option_var_end(
+        (&mut arg as *mut *mut u8).cast(),
+        &mut index,
+        &mut flags,
+    )
+    .cast_mut();
+    if end.is_null()
+        || (!endchars.is_null()
+            && !core::ffi::CStr::from_ptr(endchars.cast())
+                .to_bytes_with_nul()
+                .contains(&*whitespace(end)))
+    {
+        (crate::value::typval_retired::reovim_value_message)(
+            c"E18: Unexpected characters in :let".as_ptr().cast(),
+        );
+        return ptr::null_mut();
+    }
+    let saved_end = *end;
+    *end = 0;
+    let _end_guard = ByteRestoreGuard {
+        ptr: end,
+        saved: saved_end,
+    };
         let tty =
             crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(arg);
         let hidden = retired::is_option_hidden(index);
-        let current: OptionValue = if tty {
+        let current = OwnedOptionValue::from_raw(if tty {
             core::mem::transmute::<crate::options::OptionValue, OptionValue>(
                 crate::options::reovim_get_tty_option(arg),
             )
@@ -1436,121 +1609,88 @@ unsafe fn let_option(
             core::mem::transmute::<crate::options::OptionValue, OptionValue>(
                 crate::options::reovim_get_option_value(index, flags),
             )
-        };
-        let mut new = OptionValue {
-            kind: -1,
-            data: OptionData {
-                string: NativeString {
-                    data: ptr::null_mut(),
-                    len: 0,
-                },
-            },
-        };
-        let mut result = ptr::null_mut();
-        'assign: {
-            if current.kind == -1 {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    super::eval_host::unknown_option(),
-                    arg,
-                );
-                break 'assign;
-            }
-            if !op.is_null()
-                && *op != b'='
-                && ((current.kind != 2 && *op == b'.') || (current.kind == 2 && *op != b'.'))
-            {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                    op,
-                );
-                break 'assign;
-            }
-            let mut error = false;
-            new = reovim_tv_to_optval(input, index, arg, &mut error);
-            if error {
-                break 'assign;
-            }
-            assert_eq!(current.kind, new.kind);
-            if !op.is_null() && *op != b'=' {
-                if !hidden && matches!(current.kind, 0 | 1) {
-                    let old = if current.kind == 1 {
-                        current.data.number
-                    } else {
-                        i64::from(current.data.boolean)
+        });
+        let mut new = OwnedOptionValue::empty();
+        if current.0.kind == -1 {
+            (crate::value::typval_retired::reovim_value_string_error)(
+                super::eval_host::unknown_option(),
+                arg,
+            );
+            return ptr::null_mut();
+        }
+        if !op.is_null()
+            && *op != b'='
+            && ((current.0.kind != 2 && *op == b'.') || (current.0.kind == 2 && *op != b'.'))
+        {
+            (crate::value::typval_retired::reovim_value_string_error)(
+                c"E734: Wrong variable type for %s=".as_ptr().cast(),
+                op,
+            );
+            return ptr::null_mut();
+        }
+        let mut error = false;
+        new.replace(reovim_tv_to_optval(input, index, arg, &mut error));
+        if error {
+            return ptr::null_mut();
+        }
+        assert_eq!(current.0.kind, new.0.kind);
+        if !op.is_null() && *op != b'=' {
+            if !hidden && matches!(current.0.kind, 0 | 1) {
+                let old = if current.0.kind == 1 {
+                    current.0.data.number
+                } else {
+                    i64::from(current.0.data.boolean)
+                };
+                let number = if new.0.kind == 1 {
+                    new.0.data.number
+                } else {
+                    i64::from(new.0.data.boolean)
+                };
+                let changed = match *op {
+                    b'+' => old.wrapping_add(number),
+                    b'-' => old.wrapping_sub(number),
+                    b'*' => old.wrapping_mul(number),
+                    b'/' => crate::value::expression::reovim_num_divide(old, number),
+                    b'%' => crate::value::expression::reovim_num_modulus(old, number),
+                    _ => number,
+                };
+                if current.0.kind == 1 {
+                    new.0.data.number = changed;
+                } else {
+                    new.0.data.boolean = clamp_bool_option(changed);
+                }
+            } else if !hidden && current.0.kind == 2 {
+                let a = current.0.data.string.data;
+                let b = new.0.data.string.data;
+                if !a.is_null() && !b.is_null() {
+                    let alen = garray::string_len(a);
+                    let blen = garray::string_len(b);
+                    let combined = crate::allocation::xmalloc(alen + blen + 1).cast::<u8>();
+                    ptr::copy_nonoverlapping(a, combined, alen);
+                    ptr::copy_nonoverlapping(b, combined.add(alen), blen + 1);
+                    let mut replacement = new.0;
+                    replacement.data.string = NativeString {
+                        data: combined,
+                        len: alen + blen,
                     };
-                    let number = if new.kind == 1 {
-                        new.data.number
-                    } else {
-                        i64::from(new.data.boolean)
-                    };
-                    let changed = match *op {
-                        b'+' => old.wrapping_add(number),
-                        b'-' => old.wrapping_sub(number),
-                        b'*' => old.wrapping_mul(number),
-                        b'/' => crate::value::expression::reovim_num_divide(old, number),
-                        b'%' => crate::value::expression::reovim_num_modulus(old, number),
-                        _ => number,
-                    };
-                    if current.kind == 1 {
-                        new.data.number = changed;
-                    } else {
-                        new.data.boolean = if changed == 0 {
-                            0
-                        } else if changed >= 1 {
-                            1
-                        } else {
-                            -1
-                        };
-                    }
-                } else if !hidden && current.kind == 2 {
-                    let a = current.data.string.data;
-                    let b = new.data.string.data;
-                    if !a.is_null() && !b.is_null() {
-                        let alen = garray::string_len(a);
-                        let blen = garray::string_len(b);
-                        let combined = crate::allocation::xmalloc(alen + blen + 1).cast::<u8>();
-                        ptr::copy_nonoverlapping(a, combined, alen);
-                        ptr::copy_nonoverlapping(b, combined.add(alen), blen + 1);
-                        let old = new;
-                        new.data.string = NativeString {
-                            data: combined,
-                            len: alen + blen,
-                        };
-                        crate::options::reovim_optval_free(core::mem::transmute::<
-                            super::OptionValue,
-                            crate::options::OptionValue,
-                        >(old));
-                    }
+                    new.replace(replacement);
                 }
             }
-            let error = crate::options::reovim_set_option_value_handle_tty(
-                arg,
-                index,
-                core::mem::transmute::<OptionValue, crate::options::OptionValue>(new),
-                flags,
-            );
-            result = end;
-            if !error.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(error);
-            }
         }
-        *end = saved;
-        crate::options::reovim_optval_free(core::mem::transmute::<
-            super::OptionValue,
-            crate::options::OptionValue,
-        >(current));
-        crate::options::reovim_optval_free(core::mem::transmute::<
-            super::OptionValue,
-            crate::options::OptionValue,
-        >(new));
-        result
-    }
-}
-variable!(reovim_vars_let_option,(arg:*mut u8,input:*mut Value,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
-    let_option(arg, input, constant, endchars, op)
+        let error = crate::options::reovim_set_option_value_handle_tty(
+            arg,
+            index,
+            core::mem::transmute::<OptionValue, crate::options::OptionValue>(new.0),
+            flags,
+        );
+        if !error.is_null() {
+            (crate::value::typval_retired::reovim_value_message)(error);
+        }
+        end
 });
 
 unsafe fn adopt_option_context(which: usize) {
+    // SAFETY: Caller guarantees `which` is a valid index into `expr_options()` on the main thread.
     unsafe {
         let context =
             retired::get_option_sctx(*retired::var_runtime_host::expr_options().add(which));
@@ -1564,7 +1704,7 @@ unsafe fn adopt_option_context(which: usize) {
     }
 }
 variable!(reovim_vars_charconvert,(from:*const u8,to:*const u8,input:*const u8,output:*const u8)->i32,{
-    let saved = ptr::read(retired::var_runtime_host::script_context());
+    let _sctx_guard = ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
     for (index, text) in [from, to, input, output].into_iter().enumerate() {
         reovim_set_vim_var_string(*retired::var_runtime_host::expr_indices().add(index), text, -1);
     }
@@ -1582,12 +1722,13 @@ variable!(reovim_vars_charconvert,(from:*const u8,to:*const u8,input:*const u8,o
     for index in 0..4 {
         reovim_set_vim_var_string(*retired::var_runtime_host::expr_indices().add(index), ptr::null(), -1);
     }
-    ptr::write(retired::var_runtime_host::script_context(), saved);
     i32::from(!error)
 });
 unsafe fn file_expression(input: *const u8, other: *const u8, output: *const u8, patch: bool) {
+    // SAFETY: Caller guarantees `input`, `other`, and `output` are valid NUL-terminated path strings.
     unsafe {
-        let saved = ptr::read(retired::var_runtime_host::script_context());
+        let _sctx_guard =
+            ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
         let indices = [2, if patch { 5 } else { 4 }, 3];
         for (index, text) in indices.into_iter().zip([input, other, output]) {
             reovim_set_vim_var_string(
@@ -1617,7 +1758,6 @@ unsafe fn file_expression(input: *const u8, other: *const u8, output: *const u8,
                 -1,
             );
         }
-        ptr::write(retired::var_runtime_host::script_context(), saved);
     }
 }
 variable!(reovim_vars_diff,(input:*const u8,other:*const u8,output:*const u8)->(),{
@@ -1628,38 +1768,36 @@ variable!(reovim_vars_patch,(input:*const u8,other:*const u8,output:*const u8)->
 });
 variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,{
     let mut cursor = whitespace(expression);
-    let saved = ptr::read(retired::var_runtime_host::script_context());
+    let _sctx_guard = ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
     let index = *retired::var_runtime_host::expr_indices().add(6);
-    let mut old = core::mem::MaybeUninit::<Value>::uninit();
-    reovim_prepare_vimvar(index, old.as_mut_ptr());
+    let mut old = userfunc::empty_value();
+    reovim_prepare_vimvar(index, &mut old);
     reovim_set_vim_var_string(index, word, -1);
-    if *retired::var_runtime_host::verbose() == 0 {
-        reovim_base::editor_globals::add_emsg_off(1);
-    }
-    adopt_option_context(3);
-    let mut result = core::mem::MaybeUninit::<Value>::uninit();
-    let mut status = reovim_may_call_simple_func(cursor, result.as_mut_ptr());
-    if status == 2 {
-        status = reovim_eval1(
-            &mut cursor,
-            result.as_mut_ptr(),
-            super::eval_host::evaluate_context(),
-        );
-    }
-    let mut list = ptr::null_mut();
-    if status == 1 {
-        if (*result.as_ptr()).kind != LIST {
-            crate::value::typval_retired::entry_tv_clear(result.as_mut_ptr());
-        } else {
-            list = (*result.as_ptr()).data.list;
+    let list = {
+        let _emsg_guard = EmsgOffGuard::new(*retired::var_runtime_host::verbose() == 0);
+        adopt_option_context(3);
+        let mut result = userfunc::empty_value();
+        let mut status = reovim_may_call_simple_func(cursor, &mut result);
+        if status == 2 {
+            status = reovim_eval1(
+                &mut cursor,
+                &mut result,
+                super::eval_host::evaluate_context(),
+            );
         }
-    }
-    if *retired::var_runtime_host::verbose() == 0 {
-        reovim_base::editor_globals::add_emsg_off(-1);
-    }
+        if status == 1 {
+            if result.kind != LIST {
+                crate::value::typval_retired::entry_tv_clear(&mut result);
+                ptr::null_mut()
+            } else {
+                result.data.list
+            }
+        } else {
+            ptr::null_mut()
+        }
+    };
     crate::value::typval_retired::entry_tv_clear(slot(index));
-    reovim_restore_vimvar(index, old.as_ptr());
-    ptr::write(retired::var_runtime_host::script_context(), saved);
+    reovim_restore_vimvar(index, &old);
     list
 });
 
@@ -1687,12 +1825,7 @@ variable!(reovim_vars_complete,(expand:*const c_void,index:i32)->*mut u8,{
                 (*state).item = (*state).item.add(1);
             }
             let key = (*(*state).item).key;
-            let prefix = match scope {
-                0 => b'g',
-                1 => b'b',
-                2 => b'w',
-                _ => b't',
-            };
+            let prefix = VarScope::completion_prefix(scope);
             if scope == 0
                 && !core::ffi::CStr::from_ptr(
                     retired::reovim_vars_completion_pattern(expand).cast(),
@@ -1721,6 +1854,7 @@ variable!(reovim_vars_complete,(expand:*const c_void,index:i32)->*mut u8,{
 variable!(reovim_vars_delete_menutrans,()->(),{
     let table = ptr::addr_of_mut!((*crate::value::expression::evaluator::eval_host::global_dict()).table);
     crate::hashtab::reovim_hash_lock(table);
+    let _lock = HashTableLockGuard(table);
     let mut remaining = (*table).used;
     let mut item = (*table).array;
     while remaining > 0 {
@@ -1736,10 +1870,9 @@ variable!(reovim_vars_delete_menutrans,()->(),{
         }
         item = item.add(1);
     }
-    crate::hashtab::reovim_hash_unlock_full(table);
 });
 
-variable_abi!(reovim_vars_new_script,(index:i32)->(),{
+variable!(reovim_vars_new_script,(index:i32)->(),{
     let script = crate::allocation::xcalloc(1, core::mem::size_of::<ScriptVars>()).cast::<ScriptVars>();
     reovim_init_var_dict(
         ptr::addr_of_mut!((*script).dict),
@@ -1867,6 +2000,7 @@ variable!(reovim_vars_getbufvar,(args:*mut Value,result:*mut Value)->(),{
 
 #[inline]
 pub(crate) unsafe fn completion_table(a0: i32) -> *mut HashTable {
+    // SAFETY: Caller guarantees the current window, buffer, and tabpage globals are initialized.
     unsafe {
         let dict = if a0 == 1 || a0 == 2 {
             let window = crate::value::window::control::reovim_prevwin_curwin();
@@ -1903,9 +2037,74 @@ pub use self::{
 #[cfg(test)]
 mod vars_safe_tests {
     use super::{
-        CmdArgOpts, HeredocHeader, HeredocHeaderError, common_prefix_len, format_cmdarg_bytes,
-        leading_ws_len, parse_heredoc_header_bytes,
+        AssignOp, CmdArgOpts, DICT, FUNC, HeredocHeader, HeredocHeaderError, LIST, NUMBER, PARTIAL,
+        STRING, VarScope, clamp_bool_option, common_prefix_len, format_cmdarg_bytes,
+        format_filter_key, is_restart_reason, leading_ws_len, parse_heredoc_header_bytes,
+        value_list_marker, vimvar_item_flags,
     };
+
+    #[test]
+    fn assign_op_and_scope_helpers_match_vimscript_rules() {
+        assert_eq!(AssignOp::parse_ex_let(b"= 1"), Some((AssignOp::Assign, 1)));
+        assert_eq!(
+            AssignOp::parse_ex_let(b"=<< END"),
+            Some((AssignOp::Heredoc, 3))
+        );
+        assert_eq!(
+            AssignOp::parse_ex_let(b"..= 'a'"),
+            Some((AssignOp::Concat, 3))
+        );
+        assert_eq!(
+            AssignOp::parse_ex_let(b".= 'a'"),
+            Some((AssignOp::Concat, 2))
+        );
+        assert_eq!(AssignOp::parse_ex_let(b"+= 2"), Some((AssignOp::Add, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"-= 2"), Some((AssignOp::Sub, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"*= 2"), Some((AssignOp::Mul, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"/= 2"), Some((AssignOp::Div, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"%= 2"), Some((AssignOp::Mod, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"foo"), None);
+        assert_eq!(AssignOp::Concat.op_cstr(), [b'.', 0]);
+        assert_eq!(AssignOp::Heredoc.op_cstr(), [b'=', 0]);
+
+        assert_eq!(VarScope::from_scope_prefix(b"g:"), Some(VarScope::Global));
+        assert_eq!(VarScope::from_scope_prefix(b"b:"), Some(VarScope::Buffer));
+        assert_eq!(VarScope::from_scope_prefix(b"w:"), Some(VarScope::Window));
+        assert_eq!(VarScope::from_scope_prefix(b"t:"), Some(VarScope::Tab));
+        assert_eq!(VarScope::from_scope_prefix(b"s:"), Some(VarScope::Script));
+        assert_eq!(VarScope::from_scope_prefix(b"l:"), Some(VarScope::Func));
+        assert_eq!(VarScope::from_scope_prefix(b"v:"), Some(VarScope::Vim));
+        assert_eq!(VarScope::from_scope_prefix(b"a:"), None);
+        assert_eq!(VarScope::completion_prefix(0), b'g');
+        assert_eq!(VarScope::completion_prefix(3), b't');
+    }
+
+    #[test]
+    fn vimvar_flags_markers_and_filter_key_helpers() {
+        assert_eq!(value_list_marker(NUMBER), b'#');
+        assert_eq!(value_list_marker(FUNC), b'*');
+        assert_eq!(value_list_marker(PARTIAL), b'*');
+        assert_eq!(value_list_marker(LIST), b'[');
+        assert_eq!(value_list_marker(DICT), b'{');
+        assert_eq!(value_list_marker(STRING), b' ');
+
+        assert_eq!(vimvar_item_flags(2), 1 | 4);
+        assert_eq!(vimvar_item_flags(4), 2 | 4);
+        assert_eq!(vimvar_item_flags(0), 4);
+
+        assert!(is_restart_reason(b"restart"));
+        assert!(is_restart_reason(b"restart!"));
+        assert!(!is_restart_reason(b"normal"));
+
+        assert_eq!(clamp_bool_option(0), 0);
+        assert_eq!(clamp_bool_option(5), 1);
+        assert_eq!(clamp_bool_option(-3), -1);
+
+        let mut buf = [0xAAu8; 1025];
+        let len = format_filter_key(b"v:", b"progname", &mut buf);
+        assert_eq!(len, 10);
+        assert_eq!(&buf[..11], b"v:progname\0");
+    }
 
     #[test]
     fn format_cmdarg_bytes_encodes_all_flags_in_vim_order() {
