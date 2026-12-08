@@ -994,7 +994,48 @@ parser!(call_func_retlist, (e, name: *const u8, argc: i32, args: *mut Value) -> 
         (*ret.as_ptr()).data.list.cast()
     }
 });
+/// Pure Safe Rust byte-index to character-index conversion on a line slice (`buf_byteidx_to_charidx`).
+pub fn byteidx_to_charidx_bytes(
+    line: &[u8],
+    byte: i32,
+    cluster_len: impl Fn(&[u8]) -> usize,
+) -> i32 {
+    if line.is_empty() {
+        return 0;
+    }
+    let mut offset = 0usize;
+    let mut count = 0i32;
+    while offset < line.len() && (offset as isize) <= (byte as isize) {
+        let step = cluster_len(&line[offset..]).max(1).min(line.len() - offset);
+        offset += step;
+        count += 1;
+    }
+    if offset == line.len() && byte != 0 && (offset as isize) == (byte as isize) {
+        count += 1;
+    }
+    count - 1
+}
+
+/// Pure Safe Rust character-index to byte-index conversion on a line slice (`buf_charidx_to_byteidx`).
+pub fn charidx_to_byteidx_bytes(
+    line: &[u8],
+    mut character: i32,
+    cluster_len: impl Fn(&[u8]) -> usize,
+) -> i32 {
+    let mut offset = 0usize;
+    while offset < line.len() {
+        character = character.wrapping_sub(1);
+        if character <= 0 {
+            break;
+        }
+        let step = cluster_len(&line[offset..]).max(1).min(line.len() - offset);
+        offset += step;
+    }
+    offset as i32
+}
+
 parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -> i32, {
+    // SAFETY: `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
     unsafe {
         if buffer.is_null()
             || (*buffer
@@ -1006,24 +1047,13 @@ parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -
         }
         let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
-        if *s == 0 {
-            return 0;
-        }
-        let mut p = s;
-        let mut count = 0i32;
-        while *p != 0 && p.offset_from(s) <= byte as isize {
-            p = p.add(cluster(&e.expression, p));
-            count += 1;
-        }
-        if *p == 0 && byte != 0 && p.offset_from(s) == byte as isize {
-            count += 1;
-        }
-        count - 1
+        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        byteidx_to_charidx_bytes(bytes, byte, |rest| cluster(&e.expression, rest.as_ptr()))
     }
 });
 parser!(buf_charidx_to_byteidx, (e, buffer: *mut c_void, line: i32, character: i32) -> i32, {
+    // SAFETY: `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
     unsafe {
-        let mut character = character;
         if buffer.is_null()
             || (*buffer
                 .byte_add(crate::value::window::BUFFER_MEMFILE)
@@ -1034,15 +1064,10 @@ parser!(buf_charidx_to_byteidx, (e, buffer: *mut c_void, line: i32, character: i
         }
         let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
         let s = crate::storage::memline::reovim_ml_get_buf(buffer, line);
-        let mut p = s;
-        while *p != 0 {
-            character = character.wrapping_sub(1);
-            if character <= 0 {
-                break;
-            }
-            p = p.add(cluster(&e.expression, p));
-        }
-        p.offset_from(s) as i32
+        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+        charidx_to_byteidx_bytes(bytes, character, |rest| {
+            cluster(&e.expression, rest.as_ptr())
+        })
     }
 });
 parser!(typval_tostring, (e, tv: *mut Value, quotes: bool) -> *mut u8, {
@@ -1094,14 +1119,11 @@ unsafe fn append(_e: &EvaluatorFrame, array: *mut GArray, source: *const u8, len
     }
 }
 #[inline]
-unsafe fn watched(dict: *const Dict) -> bool {
-    unsafe {
-        if dict.is_null() {
-            return false;
-        }
-        let head = ptr::addr_of!((*dict).watchers);
-        (*head).next.cast_const() != head
-    }
+fn watched(dict: Option<&Dict>) -> bool {
+    let Some(dict) = dict else {
+        return false;
+    };
+    !ptr::eq(dict.watchers.next.cast_const(), &dict.watchers)
 }
 parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate: bool) -> *mut u8, {
     unsafe {
@@ -1331,7 +1353,7 @@ parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c
             let dict = (*value).dict;
             debug_assert!(!dict.is_null());
             let item = (*value).dict_item;
-            let watched = watched(dict);
+            let watched = watched(dict.as_ref());
             let mut old = core::mem::MaybeUninit::uninit();
             let mut key = ptr::null_mut();
             if watched {
@@ -1390,7 +1412,7 @@ parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
                 if value_check_lock(&e.expression, (*d).lock, name, usize::MAX) {
                     return 0;
                 }
-                let watched = watched(dict);
+                let watched = watched(dict.as_ref());
                 let mut old = core::mem::MaybeUninit::uninit();
                 if watched {
                     value_copy(ptr::addr_of!((*item).value), old.as_mut_ptr());
@@ -2260,111 +2282,140 @@ fn format_json_unicode_escape(c: i32) -> [u8; 6] {
     ]
 }
 
-#[inline]
-unsafe fn json_hex(e: &EvaluatorFrame, array: *mut GArray, c: i32) {
-    let bytes = format_json_unicode_escape(c);
-    // SAFETY: `bytes` is a 6-byte stack array live for the duration of `append`.
-    unsafe { append(e, array, bytes.as_ptr(), bytes.len()) };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct JsonStringError {
+    kind: i32,
+    offset: usize,
 }
+
+/// Pure Safe Rust JSON string encoder (`convert_to_json_string`), validating UTF-8
+/// and surrogate bounds and escaping control/unprintable characters into a quoted `Vec<u8>`.
+fn encode_json_string_bytes(
+    source: &[u8],
+    decode_bounded: impl Fn(&[u8]) -> Option<(usize, i32)>,
+    is_printable: impl Fn(i32) -> bool,
+    charlen: impl Fn(i32) -> usize,
+) -> Result<Vec<u8>, JsonStringError> {
+    let len = source.len();
+    let decode_at = |i: usize| {
+        let byte = source[i];
+        if byte < 0x80 {
+            (1, i32::from(byte))
+        } else {
+            decode_bounded(&source[i..]).unwrap_or((1, i32::from(byte)))
+        }
+    };
+    let mut size = 0usize;
+    let mut i = 0usize;
+    while i < len {
+        let (width, c) = decode_at(i);
+        // An overlong NUL advances one byte, as in C.
+        let shift = if c == 0 { 1 } else { width };
+        let start = i;
+        i += shift;
+        match c {
+            8 | 9 | 10 | 12 | 13 | 34 | 92 => size += 2,
+            _ => {
+                if c > 127 && shift == 1 {
+                    return Err(JsonStringError {
+                        kind: 0,
+                        offset: start,
+                    });
+                }
+                if (0xd800..=0xdfff).contains(&c) {
+                    return Err(JsonStringError {
+                        kind: 1,
+                        offset: start,
+                    });
+                }
+                size += if c >= 32 && is_printable(c) {
+                    shift
+                } else {
+                    6 * (1 + usize::from(c >= 0x10000))
+                };
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(size + 2);
+    out.push(b'"');
+    i = 0;
+    let mut span_start = 0usize;
+    while i < len {
+        let (_, c) = decode_at(i);
+        // Output copies source spans. As in C, it advances by the length of
+        // the decoded character, which is shorter than an overlong sequence.
+        let shift = if c < 0x80 { 1 } else { charlen(c) };
+        match c {
+            8 | 9 | 10 | 12 | 13 | 34 | 92 => {
+                out.extend_from_slice(&source[span_start..i]);
+                span_start = i + shift;
+                out.push(b'\\');
+                out.push(match c {
+                    8 => b'b',
+                    9 => b't',
+                    10 => b'n',
+                    12 => b'f',
+                    13 => b'r',
+                    34 => b'"',
+                    _ => b'\\',
+                });
+            }
+            _ => {
+                if c < 32 || !is_printable(c) {
+                    out.extend_from_slice(&source[span_start..i]);
+                    span_start = i + shift;
+                    if c < 0x10000 {
+                        out.extend_from_slice(&format_json_unicode_escape(c));
+                    } else {
+                        let tmp = c - 0x10000;
+                        out.extend_from_slice(&format_json_unicode_escape(
+                            0xd800 + ((tmp >> 10) & 1023),
+                        ));
+                        out.extend_from_slice(&format_json_unicode_escape(0xdfff + (tmp & 1023)));
+                    }
+                }
+            }
+        }
+        i += shift;
+    }
+    if span_start < len {
+        out.extend_from_slice(&source[span_start..len]);
+    }
+    if i > len && span_start <= len {
+        // C copies the terminating NUL with a trail byte left over at the end.
+        out.push(0);
+    }
+    out.push(b'"');
+    Ok(out)
+}
+
 parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usize)->i32, {
+    // SAFETY: `array` is a live `GArray`; `source` is NULL or valid for `len` bytes.
     unsafe {
         if source.is_null() {
             append(e, array, c"\"\"".as_ptr().cast(), 2);
             return 1;
         }
-        // A length-delimited input can end before a complete character or a NUL.
-        let decode_at = |i: usize| {
-            let byte = *source.add(i);
-            if byte < 0x80 {
-                (1, i32::from(byte))
-            } else {
-                crate::render::decode_bounded(source.add(i), len - i)
-                    .unwrap_or((1, i32::from(byte)))
-            }
-        };
-        let mut size = 0usize;
-        let mut i = 0;
-        while i < len {
-            let (width, c) = decode_at(i);
-            // An overlong NUL advances one byte, as in C.
-            let shift = if c == 0 { 1 } else { width };
-            let start = i;
-            i += shift;
-            match c {
-                8 | 9 | 10 | 12 | 13 | 34 | 92 => size += 2,
-                _ => {
-                    if c > 127 && shift == 1 {
-                        encoding::retired::reovim_codec_json_error(0, (len - start) as i32, source.add(start));
-                        return 0;
-                    }
-                    if (0xd800..=0xdfff).contains(&c) {
-                        encoding::retired::reovim_codec_json_error(1, (len - start) as i32, source.add(start));
-                        return 0;
-                    }
-                    size += if c >= 32 && crate::unicode::reovim_utf_printable(c) {
-                        shift
-                    } else {
-                        6 * (1 + usize::from(c >= 0x10000))
-                    };
-                }
-            }
-        }
-        append(e, array, c"\"".as_ptr().cast(), 1);
-        garray::grow(array, size as i32);
-        i = 0;
-        let mut span_start = 0;
-        while i < len {
-            let (_, c) = decode_at(i);
-            // Output copies source spans. As in C, it advances by the length of
-            // the decoded character, which is shorter than an overlong sequence.
-            let shift = if c < 0x80 {
+        let slice = core::slice::from_raw_parts(source, len);
+        match encode_json_string_bytes(
+            slice,
+            |rest| crate::render::decode_bounded(rest.as_ptr(), rest.len()),
+            crate::unicode::reovim_utf_printable,
+            |c| crate::text_unicode::reovim_text_charlen(c) as usize,
+        ) {
+            Ok(encoded) => {
+                append(e, array, encoded.as_ptr(), encoded.len());
                 1
-            } else {
-                crate::text_unicode::reovim_text_charlen(c) as usize
-            };
-            match c {
-                8 | 9 | 10 | 12 | 13 | 34 | 92 => {
-                    append(e, array, source.add(span_start), i - span_start);
-                    span_start = i + shift;
-                    let escaped = [
-                        b'\\',
-                        match c {
-                            8 => b'b',
-                            9 => b't',
-                            10 => b'n',
-                            12 => b'f',
-                            13 => b'r',
-                            34 => b'"',
-                            _ => b'\\',
-                        },
-                    ];
-                    append(e, array, escaped.as_ptr(), 2);
-                }
-                _ => {
-                    if c < 32 || !crate::unicode::reovim_utf_printable(c) {
-                        append(e, array, source.add(span_start), i - span_start);
-                        span_start = i + shift;
-                        if c < 0x10000 {
-                            json_hex(e, array, c);
-                        } else {
-                            let tmp = c - 0x10000;
-                            json_hex(e, array, 0xd800 + ((tmp >> 10) & 1023));
-                            json_hex(e, array, 0xdfff + (tmp & 1023));
-                        }
-                    }
-                }
             }
-            i += shift;
+            Err(err) => {
+                encoding::retired::reovim_codec_json_error(
+                    err.kind,
+                    (len - err.offset) as i32,
+                    source.add(err.offset),
+                );
+                0
+            }
         }
-        if span_start < len {
-            append(e, array, source.add(span_start), len - span_start);
-        }
-        if i > len && span_start <= len {
-            // C copies the terminating NUL with a trail byte left over at the end.
-            append(e, array, c"".as_ptr().cast(), 1);
-        }
-        append(e, array, c"\"".as_ptr().cast(), 1);
-        1
     }
 });
 parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8)->i32, {
@@ -2912,5 +2963,47 @@ mod fold_option_index_tests {
         let mut larger = [0xffu8; 6];
         assert_eq!(super::copy_vim_line_chunk(b"xy", &mut larger), 2);
         assert_eq!(&larger[..2], b"xy");
+    }
+
+    #[test]
+    fn byteidx_and_charidx_bytes_roundtrip_utf8_lines() {
+        let utf8_step = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let line = "aé😀z".as_bytes();
+        assert_eq!(super::byteidx_to_charidx_bytes(b"", 0, utf8_step), 0);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 0, utf8_step), 0);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 1, utf8_step), 1);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 3, utf8_step), 2);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 7, utf8_step), 3);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 8, utf8_step), 4);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 1, utf8_step), 0);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 2, utf8_step), 1);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 3, utf8_step), 3);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 4, utf8_step), 7);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 5, utf8_step), 8);
+    }
+
+    #[test]
+    fn encode_json_string_bytes_escapes_controls_and_rejects_invalid_utf8() {
+        let decode = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map(|c| (c.len_utf8(), c as i32))
+        };
+        let printable = |c: i32| c >= 32;
+        let charlen = |c: i32| char::from_u32(c as u32).map_or(1, char::len_utf8);
+        assert_eq!(
+            super::encode_json_string_bytes(b"a\"b\\c\n\t\x01", decode, printable, charlen),
+            Ok(b"\"a\\\"b\\\\c\\n\\t\\u0001\"".to_vec())
+        );
+        assert_eq!(
+            super::encode_json_string_bytes(&[b'a', 0xff], decode, printable, charlen),
+            Err(super::JsonStringError { kind: 0, offset: 1 })
+        );
     }
 }

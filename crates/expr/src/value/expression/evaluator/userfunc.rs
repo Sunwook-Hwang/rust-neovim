@@ -157,16 +157,11 @@ unsafe fn name(fp: *const Function) -> *mut u8 {
     unsafe { ptr::addr_of!((*fp).name).cast::<u8>().cast_mut() }
 }
 #[inline]
-unsafe fn referenced(fc: *const Call) -> bool {
-    unsafe {
-        (*fc).varargs.refs
-            != crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
-            || (*fc).locals.refs
-                != crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
-            || (*fc).args.refs
-                != crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
-            || (*fc).refs > 0
-    }
+fn referenced(fc: &Call) -> bool {
+    fc.varargs.refs != crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
+        || fc.locals.refs != crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
+        || fc.args.refs != crate::value::expression::evaluator::userfunc::retired::DO_NOT_FREE_CNT
+        || fc.refs > 0
 }
 function!(func_init,reovim_user_func_init,()->(),{
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -337,7 +332,7 @@ function!(funccal_unref,reovim_user_funccal_unref,(fc:*mut Call,fp:*mut Function
     unsafe {
         if fc.is_null() {return;}
         (*fc).refs-=1;
-        if if force {(*fc).refs<=0} else {!referenced(fc)} {
+        if if force {(*fc).refs<=0} else {!referenced(&*fc)} {
             let mut link=fn_host::previous();
             while !(*link).is_null() {
                 if *link==fc {*link=(*fc).caller;free_funccal_contents(fc);return;}
@@ -385,7 +380,10 @@ function!(get_current_funccal,reovim_user_get_current_funccal,()->*mut Call,{uns
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 function!(set_current_funccal,reovim_user_set_current_funccal,(fc:*mut Call)->(),{unsafe {*fn_host::current()=fc;}});
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-function!(fc_referenced,reovim_user_fc_referenced,(fc:*const Call)->bool,{unsafe {referenced(fc)}});
+function!(fc_referenced,reovim_user_fc_referenced,(fc:*const Call)->bool,{
+    // SAFETY: `fc` is a valid non-null `Call` pointer per the FFI contract.
+    unsafe { referenced(&*fc) }
+});
 function!(can_free_funccal,reovim_user_can_free_funccal,(fc:*mut Call,id:i32)->bool,{
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {(*fc).varargs.copy_id!=id && (*fc).locals.copy_id!=id && (*fc).args.copy_id!=id && (*fc).copy_id!=id}
@@ -1396,15 +1394,6 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
     }
 });
 
-#[inline]
-unsafe fn prefix(key: *const u8, word: &[u8]) -> bool {
-    // SAFETY: `key` is a valid NUL-terminated C string.
-    unsafe {
-        core::ffi::CStr::from_ptr(key.cast())
-            .to_bytes()
-            .starts_with(word)
-    }
-}
 use crate::text::reovim_text_skipwhite as body_white;
 #[inline]
 unsafe fn body_command(p: *mut *mut u8, key: &core::ffi::CStr, min: i32) -> bool {
@@ -1622,15 +1611,38 @@ if index<99{crate::message::reovim_msg_putchar(i32::from(b' '));}
         fp
     }
 });
+/// Pure Safe Rust formatter turning `s:name` or `<SID>name` into `<SNR>{id}_name`.
+fn format_scriptlocal_funcname_bytes(key: &[u8], script_id: u32) -> Option<Vec<u8>> {
+    let suffix = key
+        .strip_prefix(b"s:")
+        .or_else(|| key.strip_prefix(b"<SID>"))?;
+    let prefix = format!("<SNR>{script_id}_");
+    let mut out = Vec::with_capacity(prefix.len() + suffix.len());
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(suffix);
+    Some(out)
+}
+
 function!(get_scriptlocal_funcname,reovim_user_get_scriptlocal_funcname,(key:*mut u8)->*mut u8,{
+    // SAFETY: `key` is NULL or a valid NUL-terminated C string; returned buffer is `xmalloc`-allocated.
     unsafe {
-        if key.is_null() || (!prefix(key,b"s:") && !prefix(key,b"<SID>")){return ptr::null_mut();}
-        let id=*fn_host::script_id();if id<=0 || id>*fn_host::script_count(){argument_error(8,key);return ptr::null_mut();}
-        let suffix=key.add(if *key==b's'{2}else{5});let len=garray::string_len(suffix);
-        let mut number=id as u32;let mut digits=[0u8;10];let mut count=0;
-        loop{digits[count]=b'0'+(number%10) as u8;count+=1;number/=10;if number==0{break;}}
-        let result=crate::allocation::xmalloc(len+count+7).cast::<u8>();ptr::copy_nonoverlapping(b"<SNR>".as_ptr(),result,5);let mut pos=5;
-        while count>0{count-=1;*result.add(pos)=digits[count];pos+=1;}*result.add(pos)=b'_';pos+=1;ptr::copy_nonoverlapping(suffix,result.add(pos),len+1);result
+        if key.is_null() {
+            return ptr::null_mut();
+        }
+        let key_bytes = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
+        if !key_bytes.starts_with(b"s:") && !key_bytes.starts_with(b"<SID>") {
+            return ptr::null_mut();
+        }
+        let id = *fn_host::script_id();
+        if id <= 0 || id > *fn_host::script_count() {
+            argument_error(8, key);
+            return ptr::null_mut();
+        }
+        let formatted = format_scriptlocal_funcname_bytes(key_bytes, id as u32).unwrap();
+        let result = crate::allocation::xmalloc(formatted.len() + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(formatted.as_ptr(), result, formatted.len());
+        *result.add(formatted.len()) = 0;
+        result
     }
 });
 
@@ -1680,7 +1692,7 @@ function!(get_lambda_tv,reovim_user_get_lambda_tv,(cursor:*mut *mut u8,result:*m
 function!(save_function_name,reovim_user_save_function_name,(cursor:*mut *mut u8,skip:bool,flags:i32,dict:*mut FunctionDict)->*mut u8,{
     unsafe{
         let mut p=*cursor;let saved;
-        if prefix(p,b"<lambda>"){
+        if core::ffi::CStr::from_ptr(p.cast()).to_bytes().starts_with(b"<lambda>"){
             p=p.add(8);crate::value::expression::text::reovim_getdigits(&mut p,false,0);
             saved=duplicate(*cursor,p.offset_from(*cursor) as usize);if !dict.is_null(){ptr::write_bytes(dict,0,1);}
         }else{saved=trans_function_name(&mut p,skip,flags,dict,ptr::null_mut());}
@@ -1789,7 +1801,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);
         (*fc).level= reovim_base::editor_globals::ex_nesting_level();(*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),0);(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
         garray::reovim_ga_init(ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
-        let lambda=prefix(name(fp),b"<lambda>");let mut fixed=0;
+        let lambda=core::ffi::CStr::from_ptr(name(fp).cast()).to_bytes().starts_with(b"<lambda>");let mut fixed=0;
         reovim_init_var_dict(ptr::addr_of_mut!((*fc).locals),ptr::addr_of_mut!((*fc).local_scope).cast(),2);
         if !selfdict.is_null(){
             let item=argument_slot(fc,&mut fixed,c"self".as_ptr().cast(),4);
@@ -1935,16 +1947,25 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             let mut varargs=0;
             if get_function_args(&mut cursor,b')',&mut args,&mut varargs,&mut defaults,(*command).skip!=0)==0{cleanup=2;break 'define;}
             if *fn_host::key_typed() && retired::reovim_userfunc_command_ui(){show=true;retired::ui_ext_cmdline_block_append(0,(*command).command);}
-            let mut flags=0;
-            loop{
-                cursor=body_white(cursor);
-                if prefix(cursor,b"range"){flags|=2;cursor=cursor.add(5);}
-                else if prefix(cursor,b"dict"){flags|=4;cursor=cursor.add(4);}
-                else if prefix(cursor,b"abort"){flags|=1;cursor=cursor.add(5);}
-                else if prefix(cursor,b"closure"){
-                    flags|=8;cursor=cursor.add(7);
-                    if (*fn_host::current()).is_null(){emsg_funcname(c"E932: Closure function should not be at top level: %s".as_ptr().cast(),if key.is_null(){c"".as_ptr().cast()}else{key});cleanup=1;break 'define;}
-                }else{break;}
+            let cursor_bytes = core::ffi::CStr::from_ptr(cursor.cast()).to_bytes();
+            let (mut flags, consumed, closure_err) = parse_func_flags_bytes(
+                cursor_bytes,
+                !(*fn_host::current()).is_null(),
+            );
+            cursor = cursor.add(consumed);
+            if closure_err {
+                emsg_funcname(
+                    c"E932: Closure function should not be at top level: %s"
+                        .as_ptr()
+                        .cast(),
+                    if key.is_null() {
+                        c"".as_ptr().cast()
+                    } else {
+                        key
+                    },
+                );
+                cleanup = 1;
+                break 'define;
             }
             let input=if *cursor==b'\n'{cursor.add(1)}else{ptr::null_mut()};
             if input.is_null() && !matches!(*cursor,0|b'"') && (*command).skip==0 && *fn_host::did_emsg()==0{(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);}
@@ -2039,7 +2060,7 @@ function!(get_user_func_name,reovim_user_get_user_func_name,(context:*mut core::
         if (*cursor).done>0{(*cursor).item=(*cursor).item.add(1);}(*cursor).done+=1;
         while (*(*cursor).item).key.is_null() || (*(*cursor).item).key==crate::hashtab::removed(){(*cursor).item=(*cursor).item.add(1);}
         let fp=(*(*cursor).item).key.byte_sub(offset_of!(Function,name)).cast_mut().cast::<Function>();
-        if (*fp).flags&4!=0 || prefix(name(fp),b"<lambda>"){return c"".as_ptr().cast_mut().cast();}
+        if (*fp).flags&4!=0 || core::ffi::CStr::from_ptr(name(fp).cast()).to_bytes().starts_with(b"<lambda>"){return c"".as_ptr().cast_mut().cast();}
         if (*fp).name_len+4>=crate::value::expression::evaluator::userfunc::retired::IOSIZE{return name(fp);}
         let mut len=cat_func_name(fn_host::io_buffer(),crate::value::expression::evaluator::userfunc::retired::IOSIZE,fp) as usize;
         if retired::reovim_userfunc_completion_context(context)!=crate::value::expression::evaluator::userfunc::retired::EXPAND_USER_FUNC {
@@ -2063,6 +2084,38 @@ pub mod direct {
         reovim_user_func_tbl_get as func_tbl_get, reovim_user_restore_funccal as restore_funccal,
         reovim_user_save_funccal as save_funccal,
     };
+}
+
+/// Pure Safe Rust parser for `:function` trailing flags (`range`, `dict`, `abort`, `closure`).
+/// Returns `(flags_bitmask, consumed_bytes, closure_at_toplevel_error)`.
+fn parse_func_flags_bytes(input: &[u8], in_function: bool) -> (i32, usize, bool) {
+    let mut pos = 0usize;
+    let mut flags = 0i32;
+    loop {
+        while pos < input.len() && matches!(input[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        let rest = &input[pos..];
+        if rest.starts_with(b"range") {
+            flags |= 2;
+            pos += 5;
+        } else if rest.starts_with(b"dict") {
+            flags |= 4;
+            pos += 4;
+        } else if rest.starts_with(b"abort") {
+            flags |= 1;
+            pos += 5;
+        } else if rest.starts_with(b"closure") {
+            flags |= 8;
+            pos += 7;
+            if !in_function {
+                return (flags, pos, true);
+            }
+        } else {
+            break;
+        }
+    }
+    (flags, pos, false)
 }
 
 #[cfg(test)]
@@ -2105,5 +2158,31 @@ mod heredoc_tests {
         assert!(!super::is_script_sid_bytes(b"<SNR>1_foo"));
         assert_eq!(super::find_byte_offset(b"foo(a, b)", b'('), Some(3));
         assert_eq!(super::find_byte_offset(b"foo", b'('), None);
+    }
+
+    #[test]
+    fn format_scriptlocal_funcname_and_parse_func_flags_work_safely() {
+        assert_eq!(
+            super::format_scriptlocal_funcname_bytes(b"s:MyFunc", 17),
+            Some(b"<SNR>17_MyFunc".to_vec())
+        );
+        assert_eq!(
+            super::format_scriptlocal_funcname_bytes(b"<SID>Foo", 3),
+            Some(b"<SNR>3_Foo".to_vec())
+        );
+        assert_eq!(super::format_scriptlocal_funcname_bytes(b"g:Foo", 1), None);
+
+        assert_eq!(
+            super::parse_func_flags_bytes(b" range dict abort closure\nbody", true),
+            (1 | 2 | 4 | 8, 25, false)
+        );
+        assert_eq!(
+            super::parse_func_flags_bytes(b" abort closure", false),
+            (1 | 8, 14, true)
+        );
+        assert_eq!(
+            super::parse_func_flags_bytes(b"  \" comment", true),
+            (0, 2, false)
+        );
     }
 }
