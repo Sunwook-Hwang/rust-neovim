@@ -570,12 +570,28 @@ pub(crate) const LAST_WINDOW: *const *mut c_void = crate::startup::globals_retir
 /// `&window_handles`
 pub(crate) const HANDLES: *mut Map = crate::startup::globals_retired::window_handles.get().cast();
 /// `{offsetof(buf_T, b_prompt_insert), offsetof(buf_T, b_s), offsetof(buf_T, b_ml.ml_mfp), offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)}`
-pub(crate) const BUFFER: [usize; 5] = [11220, 11264, 16, 8, 0];
+pub(crate) const BUFFER: [usize; 5] = [
+    reovim_base::typed_refs::buf::PROMPT_INSERT.offset(),
+    11264,
+    reovim_base::typed_refs::buf::MEMFILE.offset(),
+    reovim_base::typed_refs::buf::LINES.offset(),
+    reovim_base::typed_refs::buf::NUMBER.offset(),
+];
 /// `{offsetof(win_T, handle), offsetof(win_T, w_s), offsetof(win_T, w_localdir), offsetof(win_T, w_grid_alloc), offsetof(ScreenGrid, chars), offsetof(ScreenGrid, handle), offsetof(win_T, w_vars), offsetof(win_T, w_topline), offsetof(win_T, w_topfill)}`
-pub(crate) const WINDOW: [usize; 9] = [0, 16, 792, 10320, 8, 0, 4152, 364, 372];
+pub(crate) const WINDOW: [usize; 9] = [
+    reovim_base::typed_refs::win::HANDLE.offset(),
+    16,
+    reovim_base::typed_refs::win::LOCALDIR.offset(),
+    10320,
+    reovim_base::typed_refs::screen_grid::CHARS.offset(),
+    reovim_base::typed_refs::screen_grid::HANDLE.offset(),
+    reovim_base::typed_refs::win::VARS.offset(),
+    reovim_base::typed_refs::win::TOPLINE.offset(),
+    reovim_base::typed_refs::win::TOPFILL.offset(),
+];
 /// `offsetof(tabpage_T, tp_localdir)`
-pub(crate) const TAB_DIR: usize = 224;
+pub(crate) const TAB_DIR: usize = reovim_base::typed_refs::tab::LOCALDIR.offset();
 /// `offsetof(exarg_T, arg)`
-pub(crate) const ARGUMENT: usize = 0;
+pub(crate) const ARGUMENT: usize = reovim_base::typed_refs::exarg::ARGUMENT.offset();
 /// `OPT_NOWIN`
 pub(crate) const MODELINE_NO_WINDOW: i32 = 16;

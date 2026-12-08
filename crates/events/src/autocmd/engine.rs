@@ -424,9 +424,13 @@ pub(crate) const FILENAME: *mut *mut u8 =
 /// `&ENGINE_FLAGS`
 pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
 /// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw), offsetof(win_T, w_next)}`
-pub(crate) const WINDOW: [usize; 3] = [8, 840, 112];
+pub(crate) const WINDOW: [usize; 3] = [
+    reovim_base::typed_refs::win::BUFFER.offset(),
+    840,
+    reovim_base::typed_refs::win::NEXT.offset(),
+];
 /// `offsetof(tabpage_T, tp_firstwin)`
-pub(crate) const TAB_FIRST: usize = 40;
+pub(crate) const TAB_FIRST: usize = reovim_base::typed_refs::tab::FIRST.offset();
 /// `&firstwin`
 pub(crate) const FIRST_WINDOW: *const *mut c_void = crate::startup::globals_retired::firstwin
     .get()
@@ -457,7 +461,7 @@ pub(crate) const STACK_TYPE: i32 = 3;
 /// `DOCMD_NOWAIT | DOCMD_VERBOSE | DOCMD_REPEAT`
 pub(crate) const CMD_FLAGS: i32 = 7;
 /// `offsetof(exarg_T, forceit)`
-pub(crate) const FORCE_OFFSET: usize = 76;
+pub(crate) const FORCE_OFFSET: usize = reovim_base::typed_refs::exarg::COMMAND_FORCE.offset();
 
 /// Owned copies of file names made per autocmd fire (RS-127 test hook).
 pub(crate) static FIRE_COPIES: core::sync::atomic::AtomicU64 =

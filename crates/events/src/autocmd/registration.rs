@@ -621,7 +621,7 @@ pub(crate) const LAST_CURSOR: *mut Position = crate::startup::globals_retired::l
     .get()
     .cast();
 /// `offsetof(win_T, w_cursor)`
-pub(crate) const CURSOR: usize = 136;
+pub(crate) const CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 /// `&curtab`
 pub(crate) const TAB: *const *mut c_void = crate::startup::globals_retired::curtab
     .get()
@@ -633,7 +633,7 @@ pub(crate) const FIRST_TAB: *const *mut c_void = crate::startup::globals_retired
     .cast_const()
     .cast();
 /// `offsetof(tabpage_T, tp_next)`
-pub(crate) const NEXT_TAB: usize = 8;
+pub(crate) const NEXT_TAB: usize = reovim_base::typed_refs::tab::NEXT.offset();
 /// `&current_sctx`
 pub(crate) const SCRIPT: *const ScriptContext = crate::startup::globals_retired::current_sctx
     .get()

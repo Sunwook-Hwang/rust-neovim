@@ -127,7 +127,7 @@ pub(crate) const NUM_EVENTS: usize = 145;
 // offsetof(Loop, events), offsetof(typebuf_T, tb_len), offsetof(win_T, w_config)
 pub(crate) const LOOP_EVENTS: usize = 1072;
 pub(crate) const TYPEBUF_LEN: usize = 24;
-pub(super) const WINDOW_CONFIG: usize = 10424;
+pub(super) const WINDOW_CONFIG: usize = reovim_base::typed_refs::win::CONFIG.offset();
 // VV_CMDBANG, VV_TERMRESPONSE, kOptEventignore, kOptValTypeString, SID_NONE
 pub(super) const VV_CMDBANG: i32 = 33;
 pub(super) const VV_TERMRESPONSE: i32 = 11;
