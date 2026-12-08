@@ -538,9 +538,8 @@ unsafe fn handle(ch: Channel, p: *mut unpacker::Unpacker, args: Array) {
             handler: (*p).handler,
             args,
             request: (*p).request,
-            arena: ptr::read(ptr::addr_of!((*p).arena)),
+            arena: mem::replace(&mut (*p).arena, arena()),
         }));
-        (*p).arena = arena();
         channel::incref(ch);
         if (*p).handler.fast {
             if same(
@@ -785,65 +784,65 @@ unsafe fn close_error(ch: Channel, message: *const u8, level: i32) {
 }
 const RPC_WRITE_BUF_SIZE: usize = 65_536;
 
-unsafe fn buffer_init(chans: *mut Channel, count: usize, buffer: *mut packer::Buffer) {
-    // SAFETY: `chans` points to `count` live RPC `Channel`s and `buffer` is writable.
+unsafe fn buffer_init(chans: *mut Channel, count: usize) -> packer::Buffer {
+    // SAFETY: `chans` points to `count` live RPC `Channel`s on the main editor thread.
     unsafe {
-        for i in 0..count {
-            let rpc = state(*chans.add(i));
+        for &ch in core::slice::from_raw_parts(chans, count) {
+            let rpc = state(ch);
             let ui = (*rpc).ui;
             if !ui.is_null() && read::<bool>(ui, retired::REMOTE_UI_INCOMPLETE) {
                 reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(ui);
             }
         }
         let block = reovim_xmalloc(RPC_WRITE_BUF_SIZE).cast::<u8>();
-        buffer.write(packer::Buffer {
+        packer::Buffer {
             start: block,
             cursor: block,
             end: block.add(RPC_WRITE_BUF_SIZE),
             data: chans.cast(),
             integer: count as i64,
             flush,
-        });
+        }
     }
 }
 unsafe extern "C" fn free_block(data: *mut c_void) {
     // SAFETY: Wstream buffer callback frees block allocated by `reovim_xmalloc`.
     unsafe { reovim_xfree(data) }
 }
-unsafe fn buffer_finish(buffer: *mut packer::Buffer) {
+unsafe fn buffer_finish(buffer: &mut packer::Buffer) {
     // SAFETY: `buffer` was initialized by `buffer_init` with `cursor >= start`.
     unsafe {
-        let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
+        let len = buffer.cursor.offset_from(buffer.start) as usize;
         if len > 0 {
             let b = wstream::reovim_event_wstream_wstream_new_buffer(
-                (*buffer).start.cast(),
+                buffer.start.cast(),
                 len,
-                (*buffer).integer as usize,
+                buffer.integer as usize,
                 Some(free_block),
             );
-            let chans = (*buffer).data.cast::<Channel>();
-            let mut i = 0;
-            while i < (*buffer).integer {
-                channel_write(*chans.add(i as usize), b);
-                i += 1;
+            let chans =
+                core::slice::from_raw_parts(buffer.data.cast::<Channel>(), buffer.integer as usize);
+            for &ch in chans {
+                channel_write(ch, b);
             }
         } else {
-            reovim_xfree((*buffer).start.cast());
+            reovim_xfree(buffer.start.cast());
         }
     }
 }
 unsafe extern "C" fn flush(buffer: *mut packer::Buffer) {
     // SAFETY: Packer flush callback receives the `Buffer` initialized by `buffer_init`.
     unsafe {
-        buffer_finish(buffer);
-        buffer_init((*buffer).data.cast(), (*buffer).integer as usize, buffer);
+        let buf = &mut *buffer;
+        buffer_finish(buf);
+        *buf = buffer_init(buf.data.cast(), buf.integer as usize);
     }
 }
-unsafe fn header(buffer: *mut packer::Buffer, value: u8) {
+unsafe fn header(buffer: &mut packer::Buffer, value: u8) {
     // SAFETY: Caller guarantees `buffer.cursor < buffer.end`.
     unsafe {
-        *(*buffer).cursor = value;
-        (*buffer).cursor = (*buffer).cursor.add(1);
+        *buffer.cursor = value;
+        buffer.cursor = buffer.cursor.add(1);
     }
 }
 unsafe fn serialize_request(
@@ -855,9 +854,7 @@ unsafe fn serialize_request(
 ) {
     // SAFETY: `chans` points to `count` live RPC channels; `method` is NUL-terminated.
     unsafe {
-        let mut buffer = mem::MaybeUninit::uninit();
-        buffer_init(chans, count, buffer.as_mut_ptr());
-        let mut buffer = buffer.assume_init();
+        let mut buffer = buffer_init(chans, count);
         let [h0, h1] = request_header_bytes(request);
         header(&mut buffer, h0);
         header(&mut buffer, h1);
@@ -918,9 +915,7 @@ unsafe fn serialize_response(
             return;
         }
         let mut channel = ch;
-        let mut buffer = mem::MaybeUninit::uninit();
-        buffer_init(&mut channel, 1, buffer.as_mut_ptr());
-        let mut buffer = buffer.assume_init();
+        let mut buffer = buffer_init(&mut channel, 1);
         header(&mut buffer, 0x94);
         header(&mut buffer, 1);
         packer::uint(&mut buffer.cursor, response);

@@ -286,7 +286,12 @@ pub(super) unsafe fn apply(
                 tail: super::retired::path_tail(fname),
                 group,
                 event,
-                script: core::mem::zeroed(),
+                script: crate::value::abi_types::ScriptContext {
+                    id: 0,
+                    sequence: 0,
+                    line: 0,
+                    channel: 0,
+                },
                 buffer: reovim_base::editor_globals::autocmd_bufnr(),
                 data: ptr::null_mut(),
                 next: ptr::null_mut(),

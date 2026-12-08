@@ -59,25 +59,50 @@ unsafe fn destroy(commands: *mut Commands) {
         (*commands).capacity = 0;
     }
 }
+/// Pure Safe Rust stable in-place compaction: moves every element satisfying `is_live`
+/// into the prefix `0..kept` preserving relative order, returning `kept`.
+pub(crate) fn compact_live_slots<T>(items: &mut [T], is_live: impl Fn(&T) -> bool) -> usize {
+    let mut kept = 0;
+    for i in 0..items.len() {
+        if is_live(&items[i]) {
+            if kept != i {
+                items.swap(kept, i);
+            }
+            kept += 1;
+        }
+    }
+    kept
+}
+
+/// Pure Safe Rust stable compaction for `nvim_del_autocmd`: preserves live slots in order,
+/// and when all slots are dead in a non-empty slice keeps one dead slot at index 0 so
+/// upstream's `size == 0` checks still see the event until `au_cleanup()`.
+pub(crate) fn compact_keeping_one_dead<T>(items: &mut [T], is_live: impl Fn(&T) -> bool) -> usize {
+    let kept = compact_live_slots(items, is_live);
+    if kept == 0 && !items.is_empty() {
+        1
+    } else {
+        kept
+    }
+}
+
 pub(super) unsafe fn cleanup() {
+    // SAFETY: Main-thread editor cleanup; each `Commands` slot buffer owns `size` initialized `Command`s.
     unsafe {
         if reovim_base::editor_globals::autocmd_busy() != 0 || !super::retired::need_clean() {
             return;
         }
         for event in 0..COUNT {
             let commands = COMMANDS.add(event as usize);
-            let mut size = 0;
-            for i in 0..(*commands).size {
-                let ac = (*commands).items.add(i);
+            let len = (*commands).size;
+            let size = if len == 0 {
+                0
+            } else {
+                let slice = core::slice::from_raw_parts_mut((*commands).items, len);
                 // Dead slots own no remaining values. Only surviving slots enter
                 // the stable live prefix; this loop invokes no editor callbacks.
-                if !(*ac).pattern.is_null() {
-                    if size != i {
-                        ptr::copy(ac, (*commands).items.add(size), 1);
-                    }
-                    size += 1;
-                }
-            }
+                compact_live_slots(slice, |ac| !ac.pattern.is_null())
+            };
             if size == 0 {
                 destroy(commands);
             } else {
@@ -102,33 +127,22 @@ export!(reovim_autocmd_cleanup, () -> (), cleanup);
 export!(reovim_autocmd_commands, (event:i32) -> *mut Commands,|| COMMANDS.add(event as usize));
 export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
     let mut released = false;
-    if event < 0 {
-        for ev in 0..COUNT {
-            let commands = COMMANDS.add(ev as usize);
-            let size = (*commands).size;
-            if size == 0 {
-                continue;
-            }
-            let mut i = 0;
-            while i < size {
-                let ac = (*commands).items.add(i);
-                if !(*ac).pattern.is_null() && (*(*ac).pattern).group == group {
-                    release(ac);
-                    released = true;
-                }
-                i += 1;
-            }
-        }
+    let range = if event < 0 {
+        0..COUNT
     } else {
-        let commands = COMMANDS.add(event as usize);
-        let mut i = 0;
-        while i < (*commands).size {
-            let ac = (*commands).items.add(i);
-            if !(*ac).pattern.is_null() && (*(*ac).pattern).group == group {
+        event..(event + 1)
+    };
+    for ev in range {
+        let commands = COMMANDS.add(ev as usize);
+        let len = (*commands).size;
+        if len == 0 {
+            continue;
+        }
+        for ac in core::slice::from_raw_parts_mut((*commands).items, len) {
+            if !ac.pattern.is_null() && (*ac.pattern).group == group {
                 release(ac);
                 released = true;
             }
-            i += 1;
         }
     }
     if released {
@@ -144,29 +158,23 @@ export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
     // An event whose slots are all dead keeps one: upstream's list stays non-empty until
     // `au_cleanup()`, and `size == 0` decides whether dispatch (which runs that cleanup) and
     // `has_event` see the event.
-    let mut success=DEAD_IDS.with_borrow(|ids| ids.contains(&id));
-    let compact=reovim_base::editor_globals::autocmd_busy()==0;
+    let mut success = DEAD_IDS.with_borrow(|ids| ids.contains(&id));
+    let compact = reovim_base::editor_globals::autocmd_busy() == 0;
     for event in 0..COUNT {
-        let commands=COMMANDS.add(event as usize);
-        let mut kept=0;
-        let mut first_dead=None;
-        for i in 0..(*commands).size {
-            let ac=(*commands).items.add(i);
-            if (*ac).id==id { release(ac);success=true; }
-            if !compact { continue; }
-            if (*ac).pattern.is_null() {
-                first_dead.get_or_insert(i);
-            } else {
-                if kept!=i { ptr::copy(ac,(*commands).items.add(kept),1); }
-                kept+=1;
+        let commands = COMMANDS.add(event as usize);
+        let len = (*commands).size;
+        if len == 0 {
+            continue;
+        }
+        let slice = core::slice::from_raw_parts_mut((*commands).items, len);
+        for ac in slice.iter_mut() {
+            if ac.id == id {
+                release(ac);
+                success = true;
             }
         }
         if compact {
-            if let (0,Some(dead))=(kept,first_dead) {
-                if dead!=0 { ptr::copy((*commands).items.add(dead),(*commands).items,1); }
-                kept=1;
-            }
-            (*commands).size=kept;
+            (*commands).size = compact_keeping_one_dead(slice, |ac| !ac.pattern.is_null());
         }
     }
     success
@@ -183,9 +191,13 @@ export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
 });
 export!(reovim_autocmd_free_all, () -> (),|| {
     for event in 0..COUNT {
-        let commands=COMMANDS.add(event as usize);
-        let mut i=0;
-        while i<(*commands).size { release((*commands).items.add(i));i+=1; }
+        let commands = COMMANDS.add(event as usize);
+        let len = (*commands).size;
+        if len > 0 {
+            for ac in core::slice::from_raw_parts_mut((*commands).items, len) {
+                release(ac);
+            }
+        }
         destroy(commands);
         super::retired::set_need_clean(false);
     }
@@ -200,3 +212,33 @@ export!(reovim_autocmd_free_all, () -> (),|| {
 pub(crate) const COMMANDS: *mut Commands = crate::autocmd::retired::autocmds.get().cast();
 /// `NUM_EVENTS`
 pub(crate) const COUNT: i32 = crate::autocmd::retired::NUM_EVENTS as i32;
+
+#[cfg(test)]
+mod tests {
+    use super::{compact_keeping_one_dead, compact_live_slots};
+
+    #[test]
+    fn compact_live_slots_preserves_order() {
+        let mut items = vec![0, 10, 0, 20, 30, 0];
+        let kept = compact_live_slots(&mut items, |&x| x != 0);
+        assert_eq!(kept, 3);
+        assert_eq!(&items[..kept], &[10, 20, 30]);
+
+        let mut empty: Vec<i32> = Vec::new();
+        assert_eq!(compact_live_slots(&mut empty, |&x| x != 0), 0);
+    }
+
+    #[test]
+    fn compact_keeping_one_dead_retains_single_sentinel_when_all_dead() {
+        let mut all_dead = vec![0, 0, 0];
+        assert_eq!(compact_keeping_one_dead(&mut all_dead, |&x| x != 0), 1);
+
+        let mut mixed = vec![0, 7, 0, 9];
+        let kept = compact_keeping_one_dead(&mut mixed, |&x| x != 0);
+        assert_eq!(kept, 2);
+        assert_eq!(&mixed[..kept], &[7, 9]);
+
+        let mut empty: Vec<i32> = Vec::new();
+        assert_eq!(compact_keeping_one_dead(&mut empty, |&x| x != 0), 0);
+    }
+}
