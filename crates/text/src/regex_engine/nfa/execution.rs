@@ -217,12 +217,13 @@ std::thread_local! {
     static NFA_EXEC_SCRATCH: RefCell<NfaExecScratch> = const { RefCell::new(NfaExecScratch::new()) };
 }
 
-pub(super) unsafe fn nfa_regmatch(
+pub(super) fn nfa_regmatch(
     prog: *mut NfaProg,
     start: *mut State,
     submatch: *mut Subs,
     m: *mut Subs,
 ) -> i32 {
+    // SAFETY: `prog`, `start`, `submatch`, and `m` belong to the active main-thread NFA execution frame.
     unsafe {
         reg_breakcheck();
         if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()

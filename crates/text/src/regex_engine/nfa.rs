@@ -131,7 +131,8 @@ impl Drop for Depth {
 
 #[cold]
 #[inline(never)]
-unsafe fn grow_state_threads(l: *mut StateList, mut subs: *mut Subs) -> *mut Subs {
+fn grow_state_threads(l: *mut StateList, mut subs: *mut Subs) -> *mut Subs {
+    // SAFETY: `l` is a live `StateList` on the main thread; `subs` may alias inside `l.t` and is rebased on realloc.
     unsafe {
         let len = (*l).len * 3 / 2 + 50;
         let bytes = len as usize * size_of::<Thread>();
@@ -157,7 +158,7 @@ unsafe fn grow_state_threads(l: *mut StateList, mut subs: *mut Subs) -> *mut Sub
 }
 
 #[inline(always)]
-unsafe fn register_state_thread(
+fn register_state_thread(
     l: *mut StateList,
     state: *mut State,
     mut subs: *mut Subs,
@@ -165,6 +166,7 @@ unsafe fn register_state_thread(
     off_arg: i32,
     c: i32,
 ) -> (*mut Subs, bool) {
+    // SAFETY: `l`, `state`, `subs`, and optional `pim` belong to the active NFA execution frame.
     unsafe {
         let here = off_arg <= -10;
         let index = -(off_arg + 10);
@@ -224,13 +226,14 @@ impl Drop for EpsilonDepth {
 }
 #[cold]
 #[inline(never)]
-unsafe fn addstate_epsilon(
+fn addstate_epsilon(
     l: *mut StateList,
     mut state: *mut State,
     mut subs: *mut Subs,
     pim: *mut Pim,
     off_arg: i32,
 ) -> *mut Subs {
+    // SAFETY: `l`, `state`, `subs`, and optional `pim` belong to the active NFA execution frame.
     unsafe {
         let mut depth = EpsilonDepth(0);
         loop {
@@ -255,13 +258,14 @@ unsafe fn addstate_epsilon(
     }
 }
 
-unsafe fn addstate(
+fn addstate(
     l: *mut StateList,
     state: *mut State,
     mut subs: *mut Subs,
     pim: *mut Pim,
     off_arg: i32,
 ) -> *mut Subs {
+    // SAFETY: `l`, `state`, `subs`, and optional `pim` belong to the active NFA execution frame.
     unsafe {
         let current_depth = add_depth_inc();
         let _depth = Depth;
@@ -469,13 +473,14 @@ unsafe fn addstate(
         subs
     }
 }
-unsafe fn addstate_here(
+fn addstate_here(
     l: *mut StateList,
     state: *mut State,
     subs: *mut Subs,
     pim: *mut Pim,
     ip: *mut i32,
 ) -> *mut Subs {
+    // SAFETY: `l`, `state`, `subs`, optional `pim`, and `ip` belong to the active NFA execution frame.
     unsafe {
         let initial = (*l).n;
         let idx = *ip;
@@ -604,12 +609,8 @@ fn match_zref(idx: i32, length: &mut i32) -> i32 {
     }
 }
 
-pub(super) unsafe fn nfa_regtry(
-    prog: *mut NfaProg,
-    col: i32,
-    time: *mut u64,
-    timed_out: *mut i32,
-) -> i32 {
+pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out: *mut i32) -> i32 {
+    // SAFETY: `prog` is a live `NfaProg` and `rex()` holds active match state for `col`.
     unsafe {
         (*rex()).input = (*rex()).line.offset(col as isize);
         time_limit_set(time);
@@ -703,7 +704,7 @@ pub(super) unsafe fn nfa_regtry(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn recursive_regmatch(
+fn recursive_regmatch(
     state: *mut State,
     pim: *mut Pim,
     prog: *mut NfaProg,
@@ -712,6 +713,7 @@ unsafe fn recursive_regmatch(
     ids: *mut *mut i32,
     ids_len: *mut i32,
 ) -> i32 {
+    // SAFETY: `state`, `pim`, `prog`, `submatch`, `m`, `ids`, and `ids_len` belong to the active NFA match frame.
     unsafe {
         let col = (*rex()).input.offset_from((*rex()).line) as i32;
         let line = (*rex()).line_number;
@@ -1117,7 +1119,8 @@ fn nfa_reg(paren: i32) -> i32 {
     }
     1
 }
-unsafe fn nfa_postprocess(prog: *mut NfaProg) {
+fn nfa_postprocess(prog: *mut NfaProg) {
+    // SAFETY: `prog` owns `prog.states` initialized trailing `State` nodes.
     unsafe {
         let states = (&raw mut (*prog).state).cast::<State>();
         for i in 0..(*prog).states as usize {
@@ -1417,7 +1420,8 @@ pub(super) fn re2post() -> bool {
     emit(NFA_MOPEN);
     true
 }
-pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
+pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
+    // SAFETY: Caller passes a valid NUL-terminated pattern `expr` on the main editor thread.
     unsafe {
         if expr.is_null() {
             return ptr::null_mut();
@@ -1824,7 +1828,8 @@ fn atom_diagnostic(kind: i32, c: i32, set_error: bool) -> i32 {
         0
     }
 }
-unsafe fn literal_atom(mut c: i32, start: *mut u8) -> i32 {
+fn literal_atom(mut c: i32, start: *mut u8) -> i32 {
+    // SAFETY: `start` points into the active NUL-terminated NFA parse buffer.
     unsafe {
         let len = cluster(start);
         if char_bytes(c) != len || legacy_composing(c) {
@@ -2149,7 +2154,8 @@ fn percent_atom(saved_start: i32) -> i32 {
         1
     }
 }
-unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
+fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
+    // SAFETY: `old` and `regparse_get()` point into the active NUL-terminated NFA parse buffer.
     unsafe {
         let end = skip_anyof(regparse_get());
         if *end != 93 {
