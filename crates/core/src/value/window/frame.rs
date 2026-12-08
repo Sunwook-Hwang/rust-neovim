@@ -474,97 +474,103 @@ pub(super) fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: 
     let Some(mut fr) = drag.frame() else {
         return;
     };
-    // SAFETY: `drag` is a live `win_T` with initialized frame hierarchy on the main thread.
-    unsafe {
-        let topframe = super::host::topframe_live();
-        let mut current = fr;
-        if Some(fr) != topframe {
-            fr = fr.parent().expect("parent frame");
-            if fr.read(frame::LAYOUT) != 2 {
-                current = fr;
-                if Some(fr) != topframe {
-                    fr = fr.parent().expect("parent frame");
-                }
-            }
-        }
-        while Some(current) != topframe && current.next().is_none() {
-            if Some(fr) != topframe {
-                fr = fr.parent().expect("parent frame");
-            }
+    let topframe = super::host::topframe_live();
+    let mut current = fr;
+    if Some(fr) != topframe {
+        fr = fr.parent().expect("parent frame");
+        if fr.read(frame::LAYOUT) != 2 {
             current = fr;
             if Some(fr) != topframe {
                 fr = fr.parent().expect("parent frame");
             }
         }
-        let up = offset < 0;
-        let mut room;
-        let grow_target = if up {
-            offset = -offset;
-            if fr == current {
-                room = fr.read(frame::HEIGHT) - frame_minimum_live::<true>(fr, None);
-            } else {
-                room = 0;
-                let mut cur = fr.child();
-                while let Some(c) = cur {
-                    room += c.read(frame::HEIGHT) - frame_minimum_live::<true>(c, None);
-                    if c == current {
-                        break;
-                    }
-                    cur = c.next();
-                }
-            }
-            current.next()
+    }
+    while Some(current) != topframe && current.next().is_none() {
+        if Some(fr) != topframe {
+            fr = fr.parent().expect("parent frame");
+        }
+        current = fr;
+        if Some(fr) != topframe {
+            fr = fr.parent().expect("parent frame");
+        }
+    }
+    let up = offset < 0;
+    let mut room;
+    let grow_target = if up {
+        offset = -offset;
+        if fr == current {
+            room = fr.read(frame::HEIGHT) - frame_minimum_live::<true>(fr, None);
         } else {
-            room = compute_status_drag_down_base_room(
-                super::host::rows_val(),
-                *super::host::cmdline_row(),
-                current.next().is_some(),
-                super::host::command_height_val() as i32,
-                global_stl_height(),
-                retired::reovim_window_min_ch().load(core::sync::atomic::Ordering::Relaxed),
-            );
-            let mut cur = current.next();
+            room = 0;
+            let mut cur = fr.child();
             while let Some(c) = cur {
                 room += c.read(frame::HEIGHT) - frame_minimum_live::<true>(c, None);
-                cur = c.next();
-            }
-            Some(current)
-        };
-        offset = offset.min(room);
-        if offset <= 0 {
-            return;
-        }
-        if let Some(target) = grow_target
-            && let Some(mut target_mut) = LiveFrameMut::from_raw(target.as_ptr())
-        {
-            super::frame_new_height_live(
-                &mut target_mut,
-                target.read(frame::HEIGHT) + offset,
-                up,
-                false,
-                true,
-            );
-        }
-        let mut shrink_cur = if up { Some(current) } else { current.next() };
-        while let Some(c) = shrink_cur
-            && offset > 0
-        {
-            let min = frame_minimum_live::<true>(c, None);
-            let actual = c.read(frame::HEIGHT);
-            if let Some(mut c_mut) = LiveFrameMut::from_raw(c.as_ptr()) {
-                if actual - offset <= min {
-                    offset -= actual - min;
-                    super::frame_new_height_live(&mut c_mut, min, !up, false, true);
-                } else {
-                    super::frame_new_height_live(&mut c_mut, actual - offset, !up, false, true);
+                if c == current {
                     break;
                 }
+                cur = c.next();
             }
-            shrink_cur = if up { c.prev() } else { c.next() };
         }
-        win_comp_pos();
-        win_fix_scroll(true);
-        redraw_level_live(None, super::UPDATE_SOME);
+        current.next()
+    } else {
+        room = compute_status_drag_down_base_room(
+            super::host::rows_val(),
+            super::host::cmdline_row_val(),
+            current.next().is_some(),
+            super::host::command_height_val() as i32,
+            global_stl_height(),
+            retired::reovim_window_min_ch().load(Ordering::Relaxed),
+        );
+        let mut cur = current.next();
+        while let Some(c) = cur {
+            room += c.read(frame::HEIGHT) - frame_minimum_live::<true>(c, None);
+            cur = c.next();
+        }
+        Some(current)
+    };
+    offset = offset.min(room);
+    if offset <= 0 {
+        return;
+    }
+    let target_spec = grow_target.map(|t| (t.raw(), t.read(frame::HEIGHT) + offset));
+    let mut shrink_ref = if up {
+        Some(current.raw())
+    } else {
+        current.next().map(LiveFrame::raw)
+    };
+    if let Some((target_ref, new_height)) = target_spec {
+        with_frame_mut_in_tab(None, target_ref, |target_mut| {
+            super::frame_new_height_live(target_mut, new_height, up, false, true);
+        });
+    }
+    while let Some(c_ref) = shrink_ref
+        && offset > 0
+    {
+        let Some(c) = find_frame_in_tab(None, c_ref) else {
+            break;
+        };
+        let min = frame_minimum_live::<true>(c, None);
+        let actual = c.read(frame::HEIGHT);
+        let next_shrink = if up { c.prev() } else { c.next() }.map(LiveFrame::raw);
+        let (new_height, should_break) = if actual - offset <= min {
+            offset -= actual - min;
+            (min, false)
+        } else {
+            (actual - offset, true)
+        };
+        with_frame_mut_in_tab(None, c_ref, |c_mut| {
+            super::frame_new_height_live(c_mut, new_height, !up, false, true);
+        });
+        if should_break {
+            break;
+        }
+        shrink_ref = next_shrink;
+    }
+    win_comp_pos();
+    win_fix_scroll(true);
+    redraw_level_live(None, super::UPDATE_SOME);
+    // SAFETY: Main-thread status mode redraw after statusline drag.
+    unsafe {
         super::host::showmode();
     }
 }
@@ -2740,14 +2746,14 @@ fn tabpage_check_windows(old_tab: Option<LiveTabpage<'_>>) {
             live_w.write(win::POS_CHANGED, true);
             window = next;
         }
-        let mut cur = super::host::firstwin_live_mut();
-        while let Some(mut live_w) = cur {
-            if live_w.as_ref().is_floating() && !live_w.read(win::EXTERNAL) {
-                reconfig_float_list(&[live_w.raw()]);
-            }
-            live_w.write(win::POS_CHANGED, true);
-            cur = live_w.into_next();
+    }
+    let mut cur = super::host::firstwin_live_mut();
+    while let Some(mut live_w) = cur {
+        if live_w.as_ref().is_floating() && !live_w.read(win::EXTERNAL) {
+            reconfig_float_list(&[live_w.raw()]);
         }
+        live_w.write(win::POS_CHANGED, true);
+        cur = live_w.into_next();
     }
 }
 export!(live_tab reovim_tabpage_check_windows,tabpage_check_windows,()->());
@@ -4336,7 +4342,7 @@ pub unsafe extern "C" fn reovim_can_close_in_cmdwin(
     can_close_in_cmdwin_live(window, err)
 }
 fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_last: bool) -> bool {
-    use reovim_base::typed_refs::{buf, win};
+    use reovim_base::typed_refs::{BufferTag, LiveBuffer, buf, win};
     let Some(mut w) = window else {
         return false;
     };
@@ -4345,18 +4351,14 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
         if w.as_ref().buffer().is_some() {
             super::host::reset_syntax(w.as_ptr());
         }
-        if let Some(mut b) = w.as_ref().buffer().map(|b| b.raw().as_live_mut())
+        if let Some(mut b) = w.linked_mut::<BufferTag>(win::BUFFER)
             && super::host::buffer_type_live(b.as_ref(), false)
             && b.read(buf::WINDOWS) == 1
         {
             b.write(buf::LISTED, 0);
         }
         let mut result = false;
-        if let Some(buf_ptr) = w
-            .as_ref()
-            .buffer()
-            .map(reovim_base::typed_refs::LiveBuffer::as_ptr)
-        {
+        if let Some(buf_ptr) = w.as_ref().buffer().map(LiveBuffer::as_ptr) {
             let mut reference = BufferRef::default();
             eval_retired::reovim_window_set_buffer_ref(
                 (&mut reference as *mut BufferRef).cast(),
@@ -4374,7 +4376,8 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
                 w.write(win::LOCKED, false);
             }
             if !bufref_valid(&reference) {
-                *super::host::current_buf() = *super::host::first_buffer();
+                *super::host::current_buf() =
+                    super::host::firstbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
             }
         }
         result
@@ -4386,35 +4389,34 @@ fn win_unclose_buffer(
     reference: Option<&BufferRef>,
     decremented: bool,
 ) {
-    use reovim_base::typed_refs::{buf, win};
+    use reovim_base::typed_refs::{BufferTag, LiveBuffer, buf, win};
     let Some(mut w) = live_win else {
         return;
     };
-    // SAFETY: `w` is a live writable `win_T` and `reference` is a valid `BufferRef` on the main thread.
-    unsafe {
-        match w.as_ref().buffer() {
-            None => {
-                let first_buf = *super::host::first_buffer();
-                w.write(win::BUFFER, first_buf);
-                if let Some(mut fb) = reovim_base::typed_refs::LiveBufferMut::from_raw(first_buf) {
-                    let count = fb.read(buf::WINDOWS);
-                    fb.write(buf::WINDOWS, count + 1);
-                }
-                if Some(w.raw()) == super::host::curwin_live().map(LiveWindow::raw) {
-                    *super::host::current_buf() = w.read(win::BUFFER);
-                }
-                win_init_empty_live(&mut w);
+    match w.as_ref().buffer() {
+        None => {
+            let first_buf_ptr =
+                super::host::firstbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+            w.write(win::BUFFER, first_buf_ptr);
+            if let Some(mut fb) = w.linked_mut::<BufferTag>(win::BUFFER) {
+                let count = fb.read(buf::WINDOWS);
+                fb.write(buf::WINDOWS, count + 1);
             }
-            Some(b)
-                if decremented
-                    && reference.is_some_and(|r| b.as_ptr() == r.buffer && bufref_valid(r)) =>
-            {
-                let mut bm = b.raw().as_live_mut();
+            if Some(w.raw()) == super::host::curwin_live().map(LiveWindow::raw) {
+                super::host::set_current_win_and_buf(w.as_ref());
+            }
+            win_init_empty_live(&mut w);
+        }
+        Some(b)
+            if decremented
+                && reference.is_some_and(|r| b.as_ptr() == r.buffer && bufref_valid(r)) =>
+        {
+            if let Some(mut bm) = w.linked_mut::<BufferTag>(win::BUFFER) {
                 let count = bm.read(buf::WINDOWS);
                 bm.write(buf::WINDOWS, count + 1);
             }
-            Some(_) => {}
         }
+        Some(_) => {}
     }
 }
 export!(live_win_mut_bufref reovim_win_unclose_buffer, win_unclose_buffer, (decremented: bool) -> ());
