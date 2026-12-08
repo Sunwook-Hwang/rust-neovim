@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    mem, ptr, slice,
 };
 use std::{cell::RefCell, collections::HashMap};
 #[repr(C)]
@@ -560,13 +560,49 @@ unsafe fn colors(
         }
     }
 }
+const fn empty_pair() -> Pair {
+    Pair {
+        key: String {
+            data: ptr::null_mut(),
+            size: 0,
+        },
+        value: Object {
+            kind: 0,
+            data: ApiData { integer: 0 },
+        },
+    }
+}
+
+const fn empty_arena() -> Arena {
+    Arena {
+        block: ptr::null_mut(),
+        position: 0,
+        size: 0,
+    }
+}
+
+fn normalize_ui_extensions(extensions: &mut [bool; 10]) {
+    if extensions[7] || extensions[6] {
+        extensions[5] = true;
+    }
+    if extensions[4] {
+        extensions[5] = true;
+        extensions[0] = true;
+    }
+}
+
+const fn should_activate_wildmenu(grid_id: i64, ext_popupmenu: bool) -> bool {
+    grid_id == -1 || !ext_popupmenu
+}
+
 unsafe fn attr_define(ui: *mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAttrs, info: Array) {
+    // SAFETY: Caller supplies a valid `RemoteUi` pointer and live `Array`.
     unsafe {
         if !(*ui).extensions[5] {
             return;
         }
-        let mut rgb_items: [Pair; 24] = mem::zeroed();
-        let mut cterm_items: [Pair; 24] = mem::zeroed();
+        let mut rgb_items = [empty_pair(); 24];
+        let mut cterm_items = [empty_pair(); 24];
         let mut rd = Dict {
             size: 0,
             capacity: 24,
@@ -604,12 +640,13 @@ unsafe fn attr_define(ui: *mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAttrs,
     }
 }
 unsafe fn highlight_set(ui: *mut RemoteUi, id: i32) {
+    // SAFETY: Caller supplies a valid `RemoteUi` pointer.
     unsafe {
         if (*ui).highlight == id {
             return;
         }
         (*ui).highlight = id;
-        let mut items: [Pair; 24] = mem::zeroed();
+        let mut items = [empty_pair(); 24];
         let mut d = Dict {
             size: 0,
             capacity: 24,
@@ -960,11 +997,23 @@ unsafe fn pending(ui: *mut RemoteUi) {
     unsafe { flush_buffer(ui, false) }
 }
 unsafe fn contents(ui: *mut RemoteUi, input: Array, a: *mut Arena) -> Array {
+    // SAFETY: Caller supplies a valid `RemoteUi`, initialized `Array` of 2-element arrays, and valid `Arena`.
     unsafe {
         let mut out = helpers::arena_array(a, input.size);
-        for i in 0..input.size {
-            let item = (*input.items.add(i)).data.array;
-            let attr = (*item.items).data.integer as i32;
+        let in_items = if input.size > 0 && !input.items.is_null() {
+            slice::from_raw_parts(input.items, input.size)
+        } else {
+            &[]
+        };
+        let out_items = if input.size > 0 && !out.items.is_null() {
+            slice::from_raw_parts_mut(out.items, input.size)
+        } else {
+            &mut []
+        };
+        for (dst, src) in out_items.iter_mut().zip(in_items) {
+            let item = src.data.array;
+            let item_slice = slice::from_raw_parts(item.items, item.size);
+            let attr = item_slice[0].data.integer as i32;
             let mut d = helpers::empty_dict();
             if attr != 0 {
                 d = helpers::arena_dict(a, 24);
@@ -976,34 +1025,39 @@ unsafe fn contents(ui: *mut RemoteUi, input: Array, a: *mut Arena) -> Array {
                     false,
                 );
             }
-            let pair = [object_dict(d), *item.items.add(1)];
-            let mut entry = helpers::arena_array(a, 2);
-            ptr::copy_nonoverlapping(pair.as_ptr(), entry.items, 2);
-            entry.size = 2;
-            out.items.add(out.size).write(object_array(entry));
-            out.size += 1;
+            let entry = helpers::arena_array_from_slice(a, &[object_dict(d), item_slice[1]]);
+            *dst = object_array(entry);
         }
+        out.size = in_items.len();
         out
     }
 }
 unsafe fn firstarg(ui: *mut RemoteUi, args: Array, a: *mut Arena) -> Array {
+    // SAFETY: Caller supplies a valid `RemoteUi`, non-empty `Array`, and valid `Arena`.
     unsafe {
         let mut out = helpers::arena_array(a, args.size);
-        out.items
-            .write(object_array(contents(ui, (*args.items).data.array, a)));
-        for i in 1..args.size {
-            out.items.add(i).write(*args.items.add(i));
+        if args.size > 0 && !args.items.is_null() && !out.items.is_null() {
+            let src = slice::from_raw_parts(args.items, args.size);
+            let dst = slice::from_raw_parts_mut(out.items, args.size);
+            dst[0] = object_array(contents(ui, src[0].data.array, a));
+            dst[1..].copy_from_slice(&src[1..]);
+            out.size = args.size;
         }
-        out.size = args.size;
         out
     }
 }
 unsafe fn event(ui: *mut RemoteUi, name: *mut u8, args: Array) {
+    // SAFETY: Caller supplies a valid `RemoteUi`, NUL-terminated `name`, and initialized `args`.
     unsafe {
-        let mut arena: Arena = mem::zeroed();
+        let mut arena = empty_arena();
         let a = &mut arena;
         let mut translated = false;
         let mut actual_name = name.cast_const();
+        let arg_slice = if args.size > 0 && !args.items.is_null() {
+            slice::from_raw_parts(args.items, args.size)
+        } else {
+            &[]
+        };
         'translate: {
             let key = CStr::from_ptr(name.cast()).to_bytes();
             if !(*ui).extensions[5] {
@@ -1014,16 +1068,16 @@ unsafe fn event(ui: *mut RemoteUi, name: *mut u8, args: Array) {
                     break 'translate;
                 }
                 if key == b"cmdline_block_show" {
-                    let block = (*args.items).data.array;
+                    let block = arg_slice[0].data.array;
                     let mut new = helpers::arena_array(a, block.size);
-                    for i in 0..block.size {
-                        new.items.add(i).write(object_array(contents(
-                            ui,
-                            (*block.items.add(i)).data.array,
-                            a,
-                        )));
+                    if block.size > 0 && !block.items.is_null() && !new.items.is_null() {
+                        let block_items = slice::from_raw_parts(block.items, block.size);
+                        let new_items = slice::from_raw_parts_mut(new.items, block.size);
+                        for (dst, src) in new_items.iter_mut().zip(block_items) {
+                            *dst = object_array(contents(ui, src.data.array, a));
+                        }
+                        new.size = block.size;
                     }
-                    new.size = block.size;
                     let mut out = [object_array(new)];
                     push(ui, name, borrowed_array(&mut out));
                     translated = true;
@@ -1033,24 +1087,26 @@ unsafe fn event(ui: *mut RemoteUi, name: *mut u8, args: Array) {
             if (*ui).extensions[3] {
                 if key == b"popupmenu_show" {
                     (*ui).wildmenu_active =
-                        (*args.items.add(4)).data.integer == -1 || !(*ui).extensions[1];
+                        should_activate_wildmenu(arg_slice[4].data.integer, (*ui).extensions[1]);
                     if (*ui).wildmenu_active {
-                        let items = (*args.items).data.array;
+                        let items = arg_slice[0].data.array;
                         let mut new = helpers::arena_array(a, items.size);
-                        for i in 0..items.size {
-                            new.items
-                                .add(i)
-                                .write(*(*items.items.add(i)).data.array.items);
+                        if items.size > 0 && !items.items.is_null() && !new.items.is_null() {
+                            let in_items = slice::from_raw_parts(items.items, items.size);
+                            let out_items = slice::from_raw_parts_mut(new.items, items.size);
+                            for (dst, src) in out_items.iter_mut().zip(in_items) {
+                                *dst = *src.data.array.items;
+                            }
+                            new.size = items.size;
                         }
-                        new.size = items.size;
                         let mut out = [object_array(new)];
                         push(
                             ui,
                             c"wildmenu_show".as_ptr().cast(),
                             borrowed_array(&mut out),
                         );
-                        if (*args.items.add(1)).data.integer != -1 {
-                            out[0] = *args.items.add(1);
+                        if arg_slice[1].data.integer != -1 {
+                            out[0] = arg_slice[1];
                             push(
                                 ui,
                                 c"wildmenu_select".as_ptr().cast(),
@@ -1334,21 +1390,19 @@ unsafe fn attach(
         (*ui).popup_row = -1.0;
         (*ui).popup_col = -1.0;
         (*ui).rgb = true;
-        for i in 0..options.size {
-            let item = *options.items.add(i);
+        let opt_items = if options.size > 0 && !options.items.is_null() {
+            slice::from_raw_parts(options.items, options.size)
+        } else {
+            &[]
+        };
+        for &item in opt_items {
             set_option(ui, true, item.key, item.value, e);
             if (*e).kind != -1 {
                 allocation::reovim_xfree(ui.cast());
                 return;
             }
         }
-        if (*ui).extensions[7] || (*ui).extensions[6] {
-            (*ui).extensions[5] = true;
-        }
-        if (*ui).extensions[4] {
-            (*ui).extensions[5] = true;
-            (*ui).extensions[0] = true;
-        }
+        normalize_ui_extensions(&mut (*ui).extensions);
         (*ui).client_col = -1;
         (*ui).packer = packer::Buffer {
             start: ptr::null_mut(),
@@ -1744,5 +1798,29 @@ mod tests {
         assert_eq!(drained, vec![200, 300]);
         assert_eq!(reg.get(2), None);
         assert_eq!(reg.get(3), None);
+    }
+
+    #[test]
+    fn ui_extensions_normalization_and_empty_constructors() {
+        let mut exts = [false; 10];
+        exts[7] = true;
+        normalize_ui_extensions(&mut exts);
+        assert!(exts[5]);
+        assert!(!exts[0]);
+
+        let mut exts = [false; 10];
+        exts[4] = true;
+        normalize_ui_extensions(&mut exts);
+        assert!(exts[5] && exts[0]);
+
+        assert!(should_activate_wildmenu(-1, true));
+        assert!(should_activate_wildmenu(1, false));
+        assert!(!should_activate_wildmenu(1, true));
+
+        let pair = empty_pair();
+        assert!(pair.key.data.is_null() && pair.key.size == 0);
+        assert_eq!(pair.value.kind, 0);
+        let arena = empty_arena();
+        assert!(arena.block.is_null() && arena.position == 0 && arena.size == 0);
     }
 }
