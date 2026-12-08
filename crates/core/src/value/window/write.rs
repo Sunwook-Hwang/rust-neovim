@@ -710,9 +710,9 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
         let saved_scroll = reovim_base::editor_globals::msg_scroll();
         let empty_memline = live_buf.read(buf::MEMFILE).is_null();
         let name = *short_name;
-        let full_alias = *full_name == live_buf.read(buf::FNAME);
+        let full_alias = *full_name == live_buf.read(buf::FULL_NAME);
         let short_alias = name == live_buf.read(buf::SFNAME);
-        let filename_full_alias = *filename == live_buf.read(buf::FNAME);
+        let filename_full_alias = *filename == live_buf.read(buf::FULL_NAME);
         let filename_short_alias = *filename == live_buf.read(buf::SFNAME);
         let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         crate::value::window::eval_retired::reovim_buffer_prep_buffer(
@@ -884,13 +884,13 @@ unsafe fn buf_write_do_autocmds(mut buffer: *mut c_void,
             }
         }
         if full_alias {
-            *full_name = live_buf.read(buf::FNAME);
+            *full_name = live_buf.read(buf::FULL_NAME);
         }
         if short_alias {
             *short_name = live_buf.read(buf::SFNAME);
         }
         if filename_full_alias {
-            *filename = live_buf.read(buf::FNAME);
+            *filename = live_buf.read(buf::FULL_NAME);
         }
         if filename_short_alias {
             *filename = live_buf.read(buf::SFNAME);
@@ -1237,7 +1237,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
             iconv: usize::MAX as *mut c_void,
         };
         reovim_base::editor_globals::set_ex_no_reprint(true);
-        if live_buf_init.read(buf::FNAME).is_null()
+        if live_buf_init.read(buf::FULL_NAME).is_null()
             && reset_changed
             && whole
             && buffer == *super::host::current_buf()
@@ -1267,7 +1267,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
         {
             filename = short_name;
         }
-        let original_name = live_buf.read(buf::FNAME);
+        let original_name = live_buf.read(buf::FULL_NAME);
         let overwriting =
             !original_name.is_null() && super::host::compare_filename(full_name, original_name) == 0;
         *super::host::no_wait_return() += 1;
