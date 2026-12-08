@@ -1452,23 +1452,22 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn live_curbuf<'a>() -> LiveBuffer<'a> {
-        live_ref(curbuf())
+        crate::value::window::host::curbuf_live().expect("curbuf is live")
     }
 
     #[inline]
     pub(super) fn live_curbuf_mut<'a>() -> LiveBufferMut<'a> {
-        live_ref_mut(curbuf())
+        crate::value::window::host::curbuf_live_mut().expect("curbuf is live")
     }
 
     #[inline]
     pub(super) fn live_curwin<'a>() -> LiveWindow<'a> {
-        live_ref(curwin())
+        crate::value::window::host::curwin_live().expect("curwin is live")
     }
 
     #[inline]
-    pub(super) fn all_buffers() -> BufferIter {
-        // SAFETY: `firstbuf` heads a live non-cyclic `b_next` list on the main editor thread.
-        unsafe { BufferIter::from_raw(ComplGlobals::read().first_buffer) }
+    pub(super) fn all_buffers() -> impl Iterator<Item = BufferRef> {
+        crate::value::window::host::buffers_live_iter().map(|b| b.raw())
     }
 
     #[inline]
