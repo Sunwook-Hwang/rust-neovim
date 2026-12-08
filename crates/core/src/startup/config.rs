@@ -13,16 +13,6 @@ use core::{ptr, slice};
 
 struct OwnedPath(*mut c_char);
 
-impl OwnedPath {
-    fn as_cstr(&self) -> Option<&CStr> {
-        if self.0.is_null() {
-            return None;
-        }
-        // SAFETY: `OwnedPath` owns a heap-allocated NUL-terminated C string until `Drop`.
-        Some(unsafe { CStr::from_ptr(self.0) })
-    }
-}
-
 impl Drop for OwnedPath {
     fn drop(&mut self) {
         // SAFETY: `self.0` was allocated by `xmalloc` (or is NULL, which `xfree` ignores).
@@ -36,19 +26,19 @@ enum ConfigPath {
 }
 
 impl ConfigPath {
-    fn as_cstr(&self) -> Option<&CStr> {
+    fn as_ptr(&self) -> *const c_char {
         match self {
-            Self::CAlloc(owned) => owned.as_cstr(),
-            Self::Bytes(buf) => CStr::from_bytes_until_nul(buf).ok(),
+            Self::CAlloc(owned) => owned.0.cast_const(),
+            Self::Bytes(buf) => buf.as_ptr().cast(),
         }
     }
 }
 
-fn source(path: &CStr, vimrc: bool) -> bool {
-    // SAFETY: `path` is a valid NUL-terminated C string on the main thread.
+unsafe fn source(path: *const c_char, vimrc: bool) -> bool {
+    // SAFETY: Caller passes a valid NUL-terminated path C string on the main thread.
     unsafe {
         do_source(
-            path.as_ptr().cast_mut().cast(),
+            path.cast_mut().cast(),
             vimrc,
             i32::from(vimrc),
             ptr::null_mut(),
@@ -74,36 +64,42 @@ fn config_name(dir: &[u8], app: &[u8], separator: u8, file: &CStr, system: bool)
 // vim_env_iter(':', ...) and the startup callers stop at the first empty entry.
 // get_appname returns shared NameBuff. Preserve the native cached length and
 // obtain a fresh view of its contents after each invocation of editor code.
-fn visit_config_dirs<T>(
+unsafe fn visit_config_dirs<T>(
     dirs: OwnedPath,
-    mut visit: impl FnMut(&[u8], &[u8]) -> Option<T>,
+    mut visit: impl FnMut(&[u8], *const u8, usize) -> Option<T>,
 ) -> Option<T> {
-    let dirs_cstr = dirs.as_cstr()?;
-    // SAFETY: Main-thread startup `get_appname(false)` returns valid NUL-terminated `NameBuff`.
-    let (app, app_len) = unsafe {
+    if dirs.0.is_null() {
+        return None;
+    }
+    // SAFETY: `dirs.0` is non-null NUL-terminated; `get_appname` returns valid NUL-terminated `NameBuff`.
+    unsafe {
         let app = get_appname(false);
-        (app, CStr::from_ptr(app.cast()).to_bytes().len())
-    };
-    dirs_cstr
-        .to_bytes()
-        .split(|&byte| byte == b':')
-        .take_while(|dir| !dir.is_empty())
-        .find_map(|dir| {
-            // SAFETY: `app` points to static `NameBuff` which stays valid for at least `app_len` bytes.
-            let app_slice = unsafe { slice::from_raw_parts(app, app_len) };
-            visit(dir, app_slice)
-        })
+        let app_len = CStr::from_ptr(app.cast()).to_bytes().len();
+        CStr::from_ptr(dirs.0)
+            .to_bytes()
+            .split(|&byte| byte == b':')
+            .take_while(|dir| !dir.is_empty())
+            .find_map(|dir| visit(dir, app, app_len))
+    }
 }
 
 fn do_system_initialization() {
-    let dirs = OwnedPath(host::startup_config_dirs());
-    let loaded = visit_config_dirs(dirs, |dir, app| {
-        let path = config_name(dir, app, host::PATHSEP, c"sysinit.vim", true);
-        let path_cstr = CStr::from_bytes_until_nul(&path).ok()?;
-        source(path_cstr, false).then_some(())
-    });
-    if loaded.is_none() {
-        source(c"$VIM/sysinit.vim", false);
+    // SAFETY: Main-thread startup system config discovery with valid `OwnedPath` and `appname`.
+    unsafe {
+        let dirs = host::startup_config_dirs();
+        let loaded = visit_config_dirs(OwnedPath(dirs), |dir, app, len| {
+            let path = config_name(
+                dir,
+                slice::from_raw_parts(app, len),
+                host::PATHSEP,
+                c"sysinit.vim",
+                true,
+            );
+            source(path.as_ptr().cast(), false).then_some(())
+        });
+        if loaded.is_none() {
+            source(c"$VIM/sysinit.vim".as_ptr(), false);
+        }
     }
 }
 
@@ -130,136 +126,135 @@ struct InitCandidate {
     path: ConfigPath,
 }
 
-fn exrc_enabled() -> bool {
-    // SAFETY: Main-thread read of global `p_exrc` option.
-    unsafe { *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0 }
-}
-
 fn load_user_config(candidates: [InitCandidate; 2]) -> Option<bool> {
-    for idx in 0..candidates.len() {
-        let kind = candidates[idx].kind;
-        let Some(path_cstr) = candidates[idx].path.as_cstr() else {
-            continue;
-        };
-        // SAFETY: `path_cstr` is a valid NUL-terminated path string.
-        let exists = unsafe { os_path_exists(path_cstr.as_ptr().cast()) };
-        let should_source = match kind {
-            InitKind::Vim => true,
-            InitKind::Lua => exists,
-        };
-        if !should_source {
-            continue;
-        }
-        if source(path_cstr, true) {
-            for other in &candidates[idx + 1..] {
-                if let Some(other_cstr) = other.path.as_cstr() {
-                    // SAFETY: `other_cstr` is a valid NUL-terminated path string.
-                    if unsafe { os_path_exists(other_cstr.as_ptr().cast()) } {
-                        host::startup_conflict(path_cstr, other_cstr);
+    // SAFETY: Each candidate path is an owned NUL-terminated C string; reads `p_exrc` on main thread.
+    unsafe {
+        for idx in 0..candidates.len() {
+            let kind = candidates[idx].kind;
+            let path_ptr = candidates[idx].path.as_ptr();
+            let exists = os_path_exists(path_ptr.cast());
+            let should_source = match kind {
+                InitKind::Vim => true,
+                InitKind::Lua => exists,
+            };
+            if !should_source {
+                continue;
+            }
+            if source(path_ptr, true) {
+                let path_cstr = CStr::from_ptr(path_ptr);
+                for other in &candidates[idx + 1..] {
+                    if os_path_exists(other.path.as_ptr().cast()) {
+                        host::startup_conflict(path_cstr, CStr::from_ptr(other.path.as_ptr()));
                     }
                 }
+                let exrc = *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0;
+                return Some(match kind {
+                    InitKind::Vim => exrc && !host::startup_same_vimrc(path_cstr),
+                    InitKind::Lua => exrc,
+                });
             }
-            let exrc = exrc_enabled();
-            return Some(match kind {
-                InitKind::Vim => exrc && !host::startup_same_vimrc(path_cstr),
-                InitKind::Lua => exrc,
-            });
         }
+        None
     }
-    None
 }
 
 /// Emit a one-line migration hint when `NVIM_APPNAME` is unset, `~/.config/rvim` is absent,
 /// and `~/.config/nvim/init.{lua,vim}` exists.
 fn maybe_emit_rvim_migration_hint() {
-    // SAFETY: `NVIM_APPNAME` is a static NUL-terminated C string literal.
-    if !unsafe {
-        crate::environment::access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast())
+    // SAFETY: Called only from `do_user_initialization` on the main thread after startup
+    // initialization. All C string literals are NUL-terminated; `OwnedPath` frees returned
+    // heap pointers via `xfree` on drop; `xdg.0` is null-checked before `CStr::from_ptr`;
+    // `os_path_exists` and `smsg_bytes` accept valid NUL-terminated / byte-slice inputs.
+    unsafe {
+        if !crate::environment::access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast())
+            .is_null()
+        {
+            return;
+        }
+        let rvim_dir = OwnedPath(stdpaths_user_conf_subpath(c"".as_ptr().cast()).cast());
+        if rvim_dir.0.is_null() || os_path_exists(rvim_dir.0.cast()) {
+            return;
+        }
+        let xdg = OwnedPath(crate::environment::stdpaths::reovim_stdpaths_get_xdg_var(0).cast());
+        if xdg.0.is_null() {
+            return;
+        }
+        let xdg_bytes = CStr::from_ptr(xdg.0).to_bytes();
+        if xdg_bytes.is_empty() {
+            return;
+        }
+        let has_nvim_init = InitKind::ORDER.iter().any(|kind| {
+            let path = config_name(xdg_bytes, b"nvim", host::PATHSEP, kind.filename(), false);
+            os_path_exists(path.as_ptr())
+        });
+        if !has_nvim_init {
+            return;
+        }
+        let msg = b"rvim: ~/.config/rvim not found; ~/.config/nvim exists. Use NVIM_APPNAME=nvim, or: ln -s ~/.config/nvim ~/.config/rvim";
+        let _ = crate::message::smsg_bytes(0, msg);
     }
-    .is_null()
-    {
-        return;
-    }
-    // SAFETY: Static NUL-terminated empty subpath on the main thread.
-    let rvim_dir = OwnedPath(unsafe { stdpaths_user_conf_subpath(c"".as_ptr().cast()).cast() });
-    let Some(rvim_cstr) = rvim_dir.as_cstr() else {
-        return;
-    };
-    // SAFETY: `rvim_cstr` is a valid NUL-terminated path string.
-    if unsafe { os_path_exists(rvim_cstr.as_ptr().cast()) } {
-        return;
-    }
-    // SAFETY: Main-thread startup query for XDG config directory.
-    let xdg =
-        OwnedPath(unsafe { crate::environment::stdpaths::reovim_stdpaths_get_xdg_var(0).cast() });
-    let Some(xdg_bytes) = xdg.as_cstr().map(CStr::to_bytes) else {
-        return;
-    };
-    if xdg_bytes.is_empty() {
-        return;
-    }
-    let has_nvim_init = InitKind::ORDER.iter().any(|kind| {
-        let path = config_name(xdg_bytes, b"nvim", host::PATHSEP, kind.filename(), false);
-        // SAFETY: `config_name` always appends a trailing NUL byte.
-        unsafe { os_path_exists(path.as_ptr()) }
-    });
-    if !has_nvim_init {
-        return;
-    }
-    let msg = b"rvim: ~/.config/rvim not found; ~/.config/nvim exists. Use NVIM_APPNAME=nvim, or: ln -s ~/.config/nvim ~/.config/rvim";
-    // SAFETY: `msg` is a valid UTF-8 byte slice on the main thread.
-    let _ = unsafe { crate::message::smsg_bytes(0, msg) };
 }
 
 fn do_user_initialization() -> bool {
-    let initial = exrc_enabled();
-    if commands::execute_env(c"VIMINIT") == 1 {
-        return exrc_enabled();
-    }
-    let user_candidates = InitKind::ORDER.map(|kind| InitCandidate {
-        kind,
-        // SAFETY: `kind.filename()` is a static NUL-terminated C string literal.
-        path: ConfigPath::CAlloc(OwnedPath(unsafe {
-            stdpaths_user_conf_subpath(kind.filename().as_ptr().cast()).cast()
-        })),
-    });
-    if let Some(exrc) = load_user_config(user_candidates) {
-        return exrc;
-    }
-    let dirs = OwnedPath(host::startup_config_dirs());
-    if let Some(exrc) = visit_config_dirs(dirs, |dir, app| {
-        let dir_candidates = InitKind::ORDER.map(|kind| InitCandidate {
+    // SAFETY: Runs on the main thread during startup; `p_exrc`, stdpaths, and `OwnedPath` are valid.
+    unsafe {
+        let initial = *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0;
+        if commands::execute_env(c"VIMINIT") == 1 {
+            return *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0;
+        }
+        let user_candidates = InitKind::ORDER.map(|kind| InitCandidate {
             kind,
-            path: ConfigPath::Bytes(config_name(dir, app, host::PATHSEP, kind.filename(), false)),
+            path: ConfigPath::CAlloc(OwnedPath(
+                stdpaths_user_conf_subpath(kind.filename().as_ptr().cast()).cast(),
+            )),
         });
-        load_user_config(dir_candidates)
-    }) {
-        return exrc;
-    }
-    if commands::execute_env(c"EXINIT") == 1 {
-        exrc_enabled()
-    } else {
-        maybe_emit_rvim_migration_hint();
-        initial
+        if let Some(exrc) = load_user_config(user_candidates) {
+            return exrc;
+        }
+        let dirs = OwnedPath(host::startup_config_dirs());
+        if let Some(exrc) = visit_config_dirs(dirs, |dir, app, len| {
+            let app = slice::from_raw_parts(app, len);
+            let dir_candidates = InitKind::ORDER.map(|kind| InitCandidate {
+                kind,
+                path: ConfigPath::Bytes(config_name(
+                    dir,
+                    app,
+                    host::PATHSEP,
+                    kind.filename(),
+                    false,
+                )),
+            });
+            load_user_config(dir_candidates)
+        }) {
+            return exrc;
+        }
+        if commands::execute_env(c"EXINIT") == 1 {
+            *globals_retired::p_exrc.get().cast_const().cast::<i32>() != 0
+        } else {
+            maybe_emit_rvim_migration_hint();
+            initial
+        }
     }
 }
 
-pub(super) fn source_startup_scripts(params: &StartupParams) {
-    let vimrc = params.use_vimrc;
-    if !vimrc.is_null() {
-        // SAFETY: Non-null `params.use_vimrc` is a valid NUL-terminated C string from CLI scanning.
-        let vimrc_cstr = unsafe { CStr::from_ptr(vimrc) };
-        let vimrc_bytes = vimrc_cstr.to_bytes();
-        if !matches!(vimrc_bytes, b"NONE" | b"NORC") && !source(vimrc_cstr, false) {
-            host::startup_unreadable(vimrc_cstr);
+pub(super) unsafe fn source_startup_scripts(params: &StartupParams) {
+    // SAFETY: Caller passes a valid `StartupParams` whose `use_vimrc` is NULL or a valid C string.
+    unsafe {
+        let vimrc = params.use_vimrc;
+        if !vimrc.is_null() {
+            let vimrc_cstr = CStr::from_ptr(vimrc);
+            let vimrc_bytes = vimrc_cstr.to_bytes();
+            if !matches!(vimrc_bytes, b"NONE" | b"NORC") && !source(vimrc, false) {
+                host::startup_unreadable(vimrc_cstr);
+            }
+        } else if !reovim_base::editor_globals::silent_mode() {
+            do_system_initialization();
+            if do_user_initialization() {
+                diagnostics::do_exrc_initialization();
+            }
         }
-    } else if !reovim_base::editor_globals::silent_mode() {
-        do_system_initialization();
-        if do_user_initialization() {
-            diagnostics::do_exrc_initialization();
-        }
+        host::startup_time_msg(c"sourcing vimrc file(s)");
     }
-    host::startup_time_msg(c"sourcing vimrc file(s)");
 }
 
 #[cfg(test)]

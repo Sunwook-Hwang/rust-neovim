@@ -15,6 +15,7 @@ use core::ffi::{CStr, c_char, c_int};
 use core::{ptr, slice};
 
 type Arg = *mut c_char;
+type Str = *const c_char;
 const NONE: Arg = c"NONE".as_ptr().cast_mut();
 const EDIT_FILE: i32 = 1;
 const EDIT_STDIN: i32 = 2;
@@ -80,10 +81,9 @@ impl LongOption {
     }
 }
 
-fn fail(kind: ScanError, opt: Option<&CStr>) -> ! {
-    let opt_ptr = opt.map_or(ptr::null(), CStr::as_ptr);
-    // SAFETY: `opt_ptr` is null or a valid NUL-terminated CLI option string.
-    unsafe { host::scan_error(kind, opt_ptr, ptr::null()) }
+unsafe fn fail(kind: ScanError, opt: Str) -> ! {
+    // SAFETY: Caller passes null or a valid NUL-terminated CLI option string.
+    unsafe { host::scan_error(kind, opt, ptr::null()) }
 }
 
 fn default_shada() {
@@ -113,37 +113,35 @@ fn owned(first: &[u8], second: &[u8]) -> Arg {
     }
 }
 
-fn file(params: &mut StartupParams, arg: &CStr) {
-    if params.edit_type > EDIT_STDIN {
-        fail(ScanError::TooManyFiles, Some(arg));
-    }
-    params.edit_type = EDIT_FILE;
-    host::scan_reserve_argument();
-    let mut name = owned(arg.to_bytes(), &[]);
-    // SAFETY: `name` is a freshly allocated NUL-terminated path string.
-    if params.diff_mode != 0 && unsafe { os_isdir(name.cast()) } {
-        let first = host::scan_first_argument();
-        // SAFETY: Non-null `first` is a valid NUL-terminated path from the argument list.
-        if !first.is_null() && !unsafe { os_isdir(first.cast()) } {
-            // SAFETY: `name` and `first` are valid NUL-terminated paths; frees old `name`.
-            unsafe {
+unsafe fn file(params: &mut StartupParams, arg: Arg) {
+    // SAFETY: Caller passes a live `StartupParams` and NUL-terminated CLI filename `arg`.
+    unsafe {
+        if params.edit_type > EDIT_STDIN {
+            fail(ScanError::TooManyFiles, arg);
+        }
+        params.edit_type = EDIT_FILE;
+        host::scan_reserve_argument();
+        let bytes = CStr::from_ptr(arg).to_bytes();
+        let mut name = owned(bytes, &[]);
+        if params.diff_mode != 0 && os_isdir(name.cast()) {
+            let first = host::scan_first_argument();
+            if !first.is_null() && !os_isdir(first.cast()) {
                 let joined = host::concat_fnames(name, host::path_tail(first), true);
                 xfree(name.cast());
                 name = joined;
             }
         }
+        host::path_fix_case(name);
+        let flag = if edit_stdin_params(params) { 1 } else { 2 };
+        host::scan_add_argument(name, flag);
     }
-    // SAFETY: `name` is an owned NUL-terminated path string.
-    unsafe { host::path_fix_case(name) };
-    let flag = if edit_stdin_params(params) { 1 } else { 2 };
-    // SAFETY: Transfers ownership of `name` into the global argument list.
-    unsafe { host::scan_add_argument(name, flag) };
 }
 
 fn command(p: &mut StartupParams, value: Arg, is_owned: bool) {
     let slot = p.n_commands as usize;
     if slot >= p.commands.len() {
-        fail(ScanError::ExtraCommand, None);
+        // SAFETY: `fail` reports static error message and exits.
+        unsafe { fail(ScanError::ExtraCommand, ptr::null()) }
     }
     p.commands[slot] = value;
     if is_owned {
@@ -160,10 +158,9 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
         let mut index = 1;
         'arguments: while index < args.len() {
             let arg = args[index];
-            let arg_cstr = CStr::from_ptr(arg);
-            let bytes = arg_cstr.to_bytes();
+            let bytes = CStr::from_ptr(arg).to_bytes();
             if literal || !matches!(bytes.first(), Some(b'+' | b'-')) {
-                file(p, arg_cstr);
+                file(p, arg);
             } else if bytes[0] == b'+' {
                 command(
                     p,
@@ -187,7 +184,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                                 p.no_swap_file = 1;
                             } else {
                                 if p.edit_type > EDIT_STDIN {
-                                    fail(ScanError::TooManyFiles, Some(arg_cstr));
+                                    fail(ScanError::TooManyFiles, arg);
                                 }
                                 p.had_stdin_file = true;
                                 p.edit_type = EDIT_STDIN;
@@ -240,7 +237,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                                     literal = true;
                                 }
                                 LongOption::Unknown => {
-                                    fail(ScanError::Unknown, Some(arg_cstr));
+                                    fail(ScanError::Unknown, arg);
                                 }
                             }
                             if !operand {
@@ -283,7 +280,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                         }
                         b'q' | b't' => {
                             if p.edit_type != 0 {
-                                fail(ScanError::TooManyFiles, Some(arg_cstr));
+                                fail(ScanError::TooManyFiles, arg);
                             }
                             p.edit_type = if letter == b'q' { EDIT_QF } else { EDIT_TAG };
                             if cursor < bytes.len() {
@@ -331,16 +328,16 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                         b'c' | b'S' | b'i' | b'l' | b's' | b'u' | b'U' | b'w' | b'W' => {
                             operand = true
                         }
-                        _ => fail(ScanError::Unknown, Some(arg_cstr)),
+                        _ => fail(ScanError::Unknown, arg),
                     }
                     if operand {
                         if cursor != bytes.len() {
-                            fail(ScanError::Garbage, Some(arg_cstr));
+                            fail(ScanError::Garbage, arg);
                         }
                         let next = args.get(index + 1).copied();
                         if letter == b'S' {
                             if p.n_commands as usize >= p.commands.len() {
-                                fail(ScanError::ExtraCommand, None);
+                                fail(ScanError::ExtraCommand, ptr::null());
                             }
                             let file = if let Some(value) = next.filter(|v| **v as u8 != b'-') {
                                 index += 1;
@@ -352,15 +349,14 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             command(p, cmd, true);
                             break;
                         }
-                        let value =
-                            next.unwrap_or_else(|| fail(ScanError::Missing, Some(arg_cstr)));
+                        let value = next.unwrap_or_else(|| fail(ScanError::Missing, arg));
                         index += 1;
                         match letter {
                             b'c' => command(p, value, false),
                             b'-' => match bytes {
                                 b"--cmd" => {
                                     if p.n_pre_commands as usize >= p.pre_commands.len() {
-                                        fail(ScanError::ExtraCommand, None);
+                                        fail(ScanError::ExtraCommand, ptr::null());
                                     }
                                     p.pre_commands[p.n_pre_commands as usize] = value;
                                     p.n_pre_commands += 1;
@@ -423,7 +419,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
         if reovim_base::editor_globals::embedded_mode()
             && (reovim_base::editor_globals::silent_mode() || !p.luaf.is_null())
         {
-            fail(ScanError::EmbedConflict, None);
+            fail(ScanError::EmbedConflict, ptr::null());
         }
         if p.n_commands > 0 {
             let mut swap = vec![b':'];

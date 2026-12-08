@@ -196,32 +196,30 @@ fn format_log_header(
     out
 }
 
-fn instance_name(ui: bool, scratch: &mut [u8], identity: Identity) -> [u8; 32] {
+unsafe fn instance_name(
+    ui: bool,
+    scratch: *mut u8,
+    capacity: usize,
+    identity: Identity,
+) -> [u8; 32] {
     let cached = *INSTANCE.lock().unwrap_or_else(|e| e.into_inner());
     if !ui && !matches!(cached[0], 0 | b'?') {
         return cached;
     }
     let mut parent = ptr::null();
     let mut server = ptr::null();
-    // SAFETY: `identity` populates `parent` and `server` with valid NUL-terminated C strings using `scratch`.
-    let (parent_bytes, server_bytes) = unsafe {
-        identity(
-            scratch.as_mut_ptr(),
-            scratch.len(),
-            &mut parent,
-            &mut server,
-        );
-        (
-            CStr::from_ptr(parent.cast()).to_bytes(),
-            CStr::from_ptr(server.cast()).to_bytes(),
-        )
+    // SAFETY: `identity` populates `parent` and `server` with valid NUL-terminated C strings using `scratch[..capacity]`.
+    let name = unsafe {
+        identity(scratch, capacity, &mut parent, &mut server);
+        let parent_bytes = CStr::from_ptr(parent.cast()).to_bytes();
+        let server_bytes = CStr::from_ptr(server.cast()).to_bytes();
+        let pid = if parent_bytes.is_empty() && server_bytes.is_empty() {
+            crate::environment_identity::reovim_os_get_pid()
+        } else {
+            0
+        };
+        format_instance_name(ui, parent_bytes, server_bytes, pid)
     };
-    let pid = if parent_bytes.is_empty() && server_bytes.is_empty() {
-        crate::environment_identity::reovim_os_get_pid()
-    } else {
-        0
-    };
-    let name = format_instance_name(ui, parent_bytes, server_bytes, pid);
     *INSTANCE.lock().unwrap_or_else(|e| e.into_inner()) = name;
     name
 }
@@ -297,12 +295,7 @@ unsafe fn write_record(
         if !(output.time)(timestamp.as_mut_ptr(), timestamp.len(), &mut millis) {
             return false;
         }
-        let scratch = if output.scratch.is_null() || output.capacity == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(output.scratch, output.capacity)
-        };
-        let name = instance_name(output.ui, scratch, output.identity);
+        let name = instance_name(output.ui, output.scratch, output.capacity, output.identity);
         let ts_len = timestamp
             .iter()
             .position(|&b| b == 0)

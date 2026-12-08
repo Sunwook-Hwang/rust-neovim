@@ -332,8 +332,14 @@ mod host {
 }
 
 /// `hash_add()` duplicate-key internal error (`_()` is the identity in this build).
-fn duplicate(key: Option<&[u8]>) {
-    let msg = format_duplicate_key_msg(key);
+unsafe fn duplicate(key: *const u8) {
+    let key_bytes = if key.is_null() {
+        None
+    } else {
+        // SAFETY: `key` is non-null and NUL-terminated per `hash_add` contract.
+        Some(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() })
+    };
+    let msg = format_duplicate_key_msg(key_bytes);
     // SAFETY: `msg` is a valid byte slice for `reovim_upcall_l0_siemsg_bytes`.
     unsafe {
         crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
@@ -462,7 +468,7 @@ pub unsafe fn reovim_hash_add(table: *mut HashTable, key: *mut u8) -> i32 {
             host::removed(),
         );
         if (*item).is_live(host::removed()) {
-            duplicate(Some(bytes));
+            duplicate(key);
             return 0;
         }
         reovim_hash_add_item_full(table, item, key, hash);

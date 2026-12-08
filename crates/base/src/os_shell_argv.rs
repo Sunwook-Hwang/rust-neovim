@@ -103,56 +103,45 @@ fn format_argv_preview<'a>(args: impl IntoIterator<Item = &'a [u8]>) -> [u8; 256
     out
 }
 
-fn shell_xescape_xquote(cmd: &CStr) -> *mut u8 {
-    let cmd_ptr = cmd.as_ptr().cast::<u8>();
-    // SAFETY: `p_sxq` and `p_sxe` are live editor option C strings on the main thread.
-    let (quote, p_sxe, sxe_non_empty) = unsafe {
+unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
+    // SAFETY: `p_sxq`/`p_sxe` are live editor option C strings; `cmd` is NUL-terminated.
+    unsafe {
         let p_sxq = *crate::startup::globals_retired::p_sxq
             .get()
             .cast::<*mut u8>();
         let p_sxe = *crate::startup::globals_retired::p_sxe
             .get()
             .cast::<*mut u8>();
-        (CStr::from_ptr(p_sxq.cast()).to_bytes(), p_sxe, *p_sxe != 0)
-    };
-    if quote.is_empty() {
-        // SAFETY: `cmd_ptr` is a valid NUL-terminated C string.
-        return unsafe { xstrdup(cmd_ptr) };
-    }
-    let escaped: Option<*mut u8> = if quote == b"(" && sxe_non_empty {
-        // SAFETY: `cmd_ptr` and `p_sxe` are valid NUL-terminated C strings.
-        Some(unsafe { escape_text(cmd_ptr, p_sxe, b'^' as c_char, false) })
-    } else {
-        None
-    };
-    let text_bytes: &[u8] = match escaped {
-        Some(ptr) => {
-            // SAFETY: `escape_text` returns a valid NUL-terminated C string.
-            let len = unsafe { length(ptr) };
-            // SAFETY: `ptr` is readable for `len` bytes.
-            unsafe { core::slice::from_raw_parts(ptr, len) }
+        let quote = CStr::from_ptr(p_sxq.cast()).to_bytes();
+        if quote.is_empty() {
+            return xstrdup(cmd);
         }
-        None => cmd.to_bytes(),
-    };
-    let suffix = xquote_suffix(quote);
-    let total = quote.len() + text_bytes.len() + suffix.len() + 1;
-    // SAFETY: Allocates `total` writable bytes via the editor allocator.
-    let out = unsafe { alloc(total) };
-    // SAFETY: `out` is a fresh writable allocation of `total` bytes.
-    let out_slice = unsafe { core::slice::from_raw_parts_mut(out, total) };
-    wrap_with_xquote(out_slice, quote, text_bytes);
-    if let Some(ptr) = escaped {
-        // SAFETY: `ptr` was allocated by `escape_text` via the editor allocator.
-        unsafe { xfree(ptr.cast()) };
+        let text = if quote == b"(" && *p_sxe != 0 {
+            escape_text(cmd, p_sxe, b'^' as c_char, false)
+        } else {
+            cmd.cast_mut()
+        };
+        let suffix = xquote_suffix(quote);
+        let len = length(text);
+        let total = quote.len() + len + suffix.len() + 1;
+        let out = alloc(total);
+        wrap_with_xquote(
+            core::slice::from_raw_parts_mut(out, total),
+            quote,
+            core::slice::from_raw_parts(text, len),
+        );
+        if text.cast_const() != cmd {
+            xfree(text.cast());
+        }
+        out
     }
-    out
 }
 
 /// # Safety
 /// `cmd` and `extra` must be null or valid NUL-terminated strings.
 pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
-    // SAFETY: `p_sh`/`p_shcf` are live editor option C strings on the main thread.
-    let (sh_bytes, shcf_bytes) = unsafe {
+    // SAFETY: `p_sh`/`p_shcf` are live editor option C strings; `cmd`/`extra` are null or NUL-terminated.
+    unsafe {
         let p_sh = *crate::startup::globals_retired::p_sh
             .get()
             .cast_const()
@@ -160,44 +149,35 @@ pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut 
         let p_shcf = *crate::startup::globals_retired::p_shcf
             .get()
             .cast::<*mut u8>();
-        (
-            CStr::from_ptr(p_sh.cast()).to_bytes(),
-            CStr::from_ptr(p_shcf.cast()).to_bytes(),
-        )
-    };
-    let sh_words = tokenize_words(sh_bytes);
-    let shcf_words = if !cmd.is_null() {
-        tokenize_words(shcf_bytes)
-    } else {
-        Vec::new()
-    };
-    let slot_count = sh_words.len() + shcf_words.len() + 4;
-    let mut entries = Vec::with_capacity(sh_words.len() + shcf_words.len() + 3);
-    for word in sh_words {
-        // SAFETY: `word` is a valid byte slice and `alloc` is the editor allocator.
-        entries.push(unsafe { reovim_text_unquote(word.as_ptr(), word.len(), alloc) });
-    }
-    if !extra.is_null() {
-        // SAFETY: Caller guarantees `extra` is a valid NUL-terminated string.
-        entries.push(unsafe { xstrdup(extra) });
-    }
-    if !cmd.is_null() {
-        for word in shcf_words {
-            // SAFETY: `word` is a valid byte slice and `alloc` is the editor allocator.
-            entries.push(unsafe { reovim_text_unquote(word.as_ptr(), word.len(), alloc) });
+        let sh_words = tokenize_words(CStr::from_ptr(p_sh.cast()).to_bytes());
+        let shcf_words = if !cmd.is_null() {
+            tokenize_words(CStr::from_ptr(p_shcf.cast()).to_bytes())
+        } else {
+            Vec::new()
+        };
+        let argc = sh_words.len() + shcf_words.len();
+        let out = alloc((argc + 4) * size_of::<*mut u8>()).cast::<*mut u8>();
+        let mut i = 0;
+        for word in sh_words {
+            *out.add(i) = reovim_text_unquote(word.as_ptr(), word.len(), alloc);
+            i += 1;
         }
-        // SAFETY: Caller guarantees `cmd` is a valid NUL-terminated string.
-        let cmd_cstr = unsafe { CStr::from_ptr(cmd.cast()) };
-        entries.push(shell_xescape_xquote(cmd_cstr));
+        if !extra.is_null() {
+            *out.add(i) = xstrdup(extra);
+            i += 1;
+        }
+        if !cmd.is_null() {
+            for word in shcf_words {
+                *out.add(i) = reovim_text_unquote(word.as_ptr(), word.len(), alloc);
+                i += 1;
+            }
+            *out.add(i) = shell_xescape_xquote(cmd);
+            i += 1;
+        }
+        *out.add(i) = ptr::null_mut();
+        debug_assert!(!(*out).is_null());
+        out
     }
-    entries.push(ptr::null_mut());
-    debug_assert!(!entries[0].is_null());
-    // SAFETY: Allocates `slot_count` pointer slots via the editor allocator.
-    let out = unsafe { alloc(slot_count * size_of::<*mut u8>()).cast::<*mut u8>() };
-    // SAFETY: `out` has `slot_count >= entries.len()` writable pointer slots.
-    let out_slice = unsafe { core::slice::from_raw_parts_mut(out, entries.len()) };
-    out_slice.copy_from_slice(&entries);
-    out
 }
 
 /// # Safety
