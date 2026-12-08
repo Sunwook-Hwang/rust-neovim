@@ -6,18 +6,6 @@ use reovim_base::typed_refs::{
 pub mod retired;
 pub const BUF_VARS: usize = reovim_base::typed_refs::buf::VARS.offset();
 #[inline(always)]
-fn current_buf() -> *mut *mut c_void {
-    crate::startup::globals_retired::curbuf.get().cast()
-}
-#[inline(always)]
-fn current_win() -> *mut *mut c_void {
-    crate::startup::globals_retired::curwin.get().cast()
-}
-#[inline(always)]
-fn visual_active() -> *mut bool {
-    crate::startup::globals_retired::VIsual_active.get().cast()
-}
-#[inline(always)]
 fn did_emsg() -> *mut i32 {
     crate::startup::globals_retired::did_emsg.get().cast()
 }
@@ -29,7 +17,7 @@ pub(super) struct CobAco([u64; 7]);
 /// Typed layout matching C `cob_T` (`sizeof(cob_T) == 72`).
 #[repr(C)]
 struct CobState {
-    window: *mut c_void,
+    window: Option<LiveWindow<'static>>,
     aco: CobAco,
     using: i32,
     visual: i32,
@@ -65,26 +53,23 @@ fn find_buffer_live<'a>(arg: Option<ValueRef<'_>>) -> Option<LiveBuffer<'a>> {
     })
 }
 
-fn find_win_for_curbuf() {
-    let Some(cur_buf) = crate::value::window::host::curbuf_live() else {
-        return;
-    };
-    let n = cur_buf.read(buf::INFOS_SIZE);
-    let items = cur_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
+fn find_win_for_buf<'a>(target: LiveBuffer<'a>) -> Option<LiveWindow<'a>> {
+    let n = target.read(buf::INFOS_SIZE);
+    let items = target.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
     if n == 0 || items.is_null() {
-        return;
+        return None;
     }
     // SAFETY: `b_wininfo` holds `n` initialized `wininfo_T*` entries on the editor main thread.
     unsafe {
         for &raw_info in core::slice::from_raw_parts(items, n) {
             if let Some(win) = LiveWinInfo::from_raw(raw_info).and_then(LiveWinInfo::window)
-                && win.buffer() == Some(cur_buf)
+                && win.buffer() == Some(target)
             {
-                *current_win() = win.as_ptr();
-                break;
+                return Some(win);
             }
         }
     }
+    None
 }
 /// RAII guard that temporarily switches `curbuf`/`curwin` to another loaded buffer
 /// and restores the original buffer/window/visual state on drop.
@@ -97,48 +82,43 @@ impl OtherBufferGuard {
         if crate::value::window::host::curbuf_live() == Some(target) {
             return None;
         }
-        // SAFETY: Runs on the editor main thread with valid `curwin`/`curbuf`/`VIsual_active`.
-        let cob = unsafe {
-            let mut cob = CobState {
-                window: *current_win(),
-                aco: CobAco([0; 7]),
-                using: 0,
-                visual: i32::from(*visual_active()),
-            };
-            *visual_active() = false;
-            *current_buf() = target.as_ptr();
-            find_win_for_curbuf();
-            if let Some(cw) = crate::value::window::host::curwin_live()
-                && cw.buffer() != Some(target)
-            {
-                if let Some(wb) = cw.buffer() {
-                    *current_buf() = wb.as_ptr();
-                }
+        let prev_win = crate::value::window::host::curwin_live();
+        let mut cob = CobState {
+            window: prev_win,
+            aco: CobAco([0; 7]),
+            using: 0,
+            visual: i32::from(crate::value::window::host::visual_active_val()),
+        };
+        crate::value::window::host::set_visual_active(false);
+        if let Some(win) = find_win_for_buf(target) {
+            crate::value::window::host::set_current_win_and_buf(win);
+        } else if let Some(cw) = prev_win {
+            if cw.buffer().is_some() {
+                crate::value::window::host::set_current_win_and_buf(cw);
+            }
+            if cw.buffer() != Some(target) {
                 retired::native_prep(&mut cob.aco, target);
                 cob.using = 1;
             }
-            cob
-        };
+        }
         Some(Self { cob })
     }
 }
 
 impl Drop for OtherBufferGuard {
     fn drop(&mut self) {
-        // SAFETY: Restores state previously saved by `OtherBufferGuard::enter`.
-        unsafe {
-            if self.cob.using != 0 {
-                retired::native_restore(&mut self.cob.aco);
+        if self.cob.using != 0 {
+            retired::native_restore(&mut self.cob.aco);
+        } else if let Some(prev_win) = self.cob.window {
+            if prev_win.buffer().is_some() {
+                crate::value::window::host::set_current_win_and_buf(prev_win);
             } else {
-                *current_win() = self.cob.window;
-                if let Some(wb) =
-                    crate::value::window::host::curwin_live().and_then(LiveWindow::buffer)
-                {
-                    *current_buf() = wb.as_ptr();
-                }
+                crate::value::window::host::set_current_win(prev_win.as_ptr());
             }
-            *visual_active() = self.cob.visual != 0;
+        } else {
+            crate::value::window::host::set_current_win(ptr::null_mut());
         }
+        crate::value::window::host::set_visual_active(self.cob.visual != 0);
     }
 }
 

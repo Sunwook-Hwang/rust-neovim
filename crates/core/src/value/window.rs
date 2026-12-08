@@ -3401,12 +3401,12 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn visual_active_val() -> bool {
+    pub fn visual_active_val() -> bool {
         read_global(visual_active())
     }
 
     #[inline]
-    pub(crate) fn set_visual_active(active: bool) {
+    pub fn set_visual_active(active: bool) {
         write_global(visual_active(), active);
     }
 
@@ -3416,7 +3416,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn set_current_win_and_buf(win: LiveWindow<'_>) {
+    pub fn set_current_win_and_buf(win: LiveWindow<'_>) {
         write_global(current_win(), win.as_ptr());
         write_global(current_buf(), win.read(win::BUFFER));
     }
@@ -3447,7 +3447,7 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn set_current_win(ptr: *mut c_void) {
+    pub fn set_current_win(ptr: *mut c_void) {
         write_global(current_win(), ptr);
     }
 

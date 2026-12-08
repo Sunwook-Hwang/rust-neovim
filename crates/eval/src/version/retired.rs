@@ -7,7 +7,7 @@
 
 use super::display::{self, IntroInfo, VersionInfo};
 use core::{
-    ffi::{c_char, c_int, c_void},
+    ffi::{CStr, c_char, c_int, c_void},
     ptr,
 };
 use reovim_base::SyncCell;
@@ -25,7 +25,6 @@ const LOWEST_WIN_ID: i32 = 1000;
 const SHM_INTRO: u8 = b'I';
 
 use crate::startup::globals_retired;
-use crate::text::strings_retired::reovim_text_gettext;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start as grid_line_start;
 
 pub use crate::value::abi_types::{Versions, longVersion};
@@ -33,57 +32,35 @@ pub use crate::value::abi_types::{Versions, longVersion};
 pub static version_buildtype: SyncCell<*mut u8> =
     SyncCell::new(c"Build type: Release".as_ptr().cast_mut().cast());
 
-#[repr(transparent)]
-struct IntroLines([*const u8; 18]);
-// SAFETY: points only to immutable static C string literals.
-unsafe impl Sync for IntroLines {}
-
 /// `rvim <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
 /// version stay Neovim's for plugin compatibility.
-static RVI_INTRO_VERSION: &[u8] = crate::RVI_VERSION_CSTR;
+const RVI_INTRO_VERSION: &CStr = match CStr::from_bytes_until_nul(crate::RVI_VERSION_CSTR) {
+    Ok(s) => s,
+    Err(_) => c"rvim",
+};
 
 // rvim intro (`:intro`, empty start): rvim name/version and help entry points; the first
 // three entries are the logo rows (left empty: no Neovim logo).
-static INTRO_LINES: IntroLines = IntroLines([
-    c"".as_ptr().cast(),
-    c"".as_ptr().cast(),
-    c"".as_ptr().cast(),
-    c"".as_ptr().cast(),
-    RVI_INTRO_VERSION.as_ptr(),
-    c"────────────────────────────────────────────"
-        .as_ptr()
-        .cast(),
-    c"Neovim 0.12 compatible, with a Rust core".as_ptr().cast(),
-    c"Config: init.lua, as in Neovim".as_ptr().cast(),
-    c"────────────────────────────────────────────"
-        .as_ptr()
-        .cast(),
-    c"type  :help rvim<Enter>     for rvim notes  "
-        .as_ptr()
-        .cast(),
-    c"type  :help nvim<Enter>     if you are new! "
-        .as_ptr()
-        .cast(),
-    c"type  :q<Enter>             to exit         "
-        .as_ptr()
-        .cast(),
-    c"type  :help<Enter>          for help        "
-        .as_ptr()
-        .cast(),
-    c"────────────────────────────────────────────"
-        .as_ptr()
-        .cast(),
-    c"type  :help news<Enter>     for v%s.%s notes "
-        .as_ptr()
-        .cast(),
-    c"────────────────────────────────────────────"
-        .as_ptr()
-        .cast(),
-    c"Help poor children in Uganda!".as_ptr().cast(),
-    c"type  :help Kuwasha<Enter>  for information "
-        .as_ptr()
-        .cast(),
-]);
+static INTRO_LINES: [&CStr; 18] = [
+    c"",
+    c"",
+    c"",
+    c"",
+    RVI_INTRO_VERSION,
+    c"────────────────────────────────────────────",
+    c"Neovim 0.12 compatible, with a Rust core",
+    c"Config: init.lua, as in Neovim",
+    c"────────────────────────────────────────────",
+    c"type  :help rvim<Enter>     for rvim notes  ",
+    c"type  :help nvim<Enter>     if you are new! ",
+    c"type  :q<Enter>             to exit         ",
+    c"type  :help<Enter>          for help        ",
+    c"────────────────────────────────────────────",
+    c"type  :help news<Enter>     for v%s.%s notes ",
+    c"────────────────────────────────────────────",
+    c"Help poor children in Uganda!",
+    c"type  :help Kuwasha<Enter>  for information ",
+];
 
 /// `LUA_GLOBALSINDEX` and `LUA_TTABLE`/`LUA_TSTRING` (lua.h).
 const LUA_GLOBALSINDEX: i32 = -10002;
@@ -134,17 +111,14 @@ unsafe fn lua_version() -> CString {
 }
 
 unsafe extern "C" fn reovim_intro_grid_start(window_grid: bool, row: i32) {
-    // SAFETY: `firstwin` or `default_gridview` is a live main-thread grid for `grid_line_start`.
+    let grid = if window_grid {
+        crate::value::window::host::firstwin_live()
+            .map_or(ptr::null_mut(), |w| w.field_ptr(win::GRIDVIEW))
+    } else {
+        globals_retired::default_gridview.get().cast()
+    };
+    // SAFETY: `grid` is either the live `firstwin` gridview or `default_gridview` on the main thread.
     unsafe {
-        let grid = if window_grid {
-            let firstwin = *globals_retired::firstwin
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>();
-            LiveWindow::from_raw(firstwin).map_or(ptr::null_mut(), |w| w.field_ptr(win::GRIDVIEW))
-        } else {
-            globals_retired::default_gridview.get().cast()
-        };
         grid_line_start(grid.cast(), row);
     }
 }
@@ -160,19 +134,16 @@ unsafe extern "C" fn reovim_intro_special_key() -> i32 {
     }
 }
 
-unsafe extern "C" fn do_intro_line(row: i32, mesg: *const u8, colon: bool, is_logo: bool) {
-    // SAFETY: Caller supplies a live screen grid and NUL-terminated `mesg`.
-    unsafe {
-        display::reovim_do_intro_line(
-            row,
-            mesg,
-            colon,
-            is_logo,
-            K_UI_MULTIGRID,
-            reovim_intro_grid_start,
-            reovim_intro_special_key,
-        );
-    }
+fn do_intro_line(row: i32, mesg: &CStr, colon: bool, is_logo: bool) {
+    display::reovim_do_intro_line(
+        row,
+        mesg,
+        colon,
+        is_logo,
+        K_UI_MULTIGRID,
+        reovim_intro_grid_start,
+        reovim_intro_special_key,
+    );
 }
 
 pub unsafe extern "C" fn has_nvim_version(version_str: *const c_char) -> bool {
@@ -202,11 +173,9 @@ pub extern "C" fn has_vim_patch(n: c_int, major_minor_version: c_int) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_version(eap: *mut c_void) {
     // SAFETY: Caller guarantees `eap` points to a valid `exarg_T` on the main thread.
-    unsafe {
-        let arg = LiveExarg::from_raw(eap)
-            .map_or(ptr::null(), |ex| ex.read(exarg::ARGUMENT).cast_const());
-        display::reovim_ex_version(arg, K_UI_MESSAGES);
-    }
+    let live_ex = unsafe { LiveExarg::from_raw(eap) };
+    let empty_args = live_ex.is_some_and(|ex| ex.read_cstr_bytes(exarg::ARGUMENT).is_empty());
+    display::reovim_ex_version(empty_args, K_UI_MESSAGES);
 }
 
 pub use display::reovim_list_in_columns as list_in_columns;
@@ -221,95 +190,103 @@ pub unsafe extern "C-unwind" fn list_lua_version() {
 
 pub unsafe extern "C-unwind" fn list_version() {
     // SAFETY: Version strings and default path globals remain live static C strings on the main thread.
-    unsafe {
-        let info = VersionInfo {
-            long: (*longVersion.get()).cast_const(),
-            build_type: (*version_buildtype.get()).cast_const(),
-            versions: Versions.get().cast_const().cast(),
-            count: 5,
-            cflags: ptr::null(),
-            sys_vimrc: c"$VIM/sysinit.vim".as_ptr().cast(),
-            vim_dir: *globals_retired::default_vim_dir
-                .get()
-                .cast_const()
-                .cast::<*const u8>(),
-            runtime_dir: *globals_retired::default_vimruntime_dir
-                .get()
-                .cast_const()
-                .cast::<*const u8>(),
-            translate: reovim_text_gettext,
+    let (long, build_type, versions, vim_dir, runtime_dir) = unsafe {
+        let ver_ptrs = *Versions.get();
+        let versions = [
+            CStr::from_ptr(ver_ptrs[0].cast()),
+            CStr::from_ptr(ver_ptrs[1].cast()),
+            CStr::from_ptr(ver_ptrs[2].cast()),
+            CStr::from_ptr(ver_ptrs[3].cast()),
+            CStr::from_ptr(ver_ptrs[4].cast()),
+        ];
+        let vim_ptr = *globals_retired::default_vim_dir
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let runtime_ptr = *globals_retired::default_vimruntime_dir
+            .get()
+            .cast_const()
+            .cast::<*const u8>();
+        let vim_dir = if vim_ptr.is_null() {
+            None
+        } else {
+            Some(CStr::from_ptr(vim_ptr.cast()))
         };
-        display::reovim_list_version(&info);
-    }
+        let runtime_dir = if runtime_ptr.is_null() {
+            None
+        } else {
+            Some(CStr::from_ptr(runtime_ptr.cast()))
+        };
+        (
+            CStr::from_ptr((*longVersion.get()).cast()),
+            CStr::from_ptr((*version_buildtype.get()).cast()),
+            versions,
+            vim_dir,
+            runtime_dir,
+        )
+    };
+    let info = VersionInfo {
+        long,
+        build_type,
+        versions,
+        cflags: None,
+        sys_vimrc: Some(c"$VIM/sysinit.vim"),
+        vim_dir,
+        runtime_dir,
+    };
+    display::reovim_list_version(&info);
 }
 
 pub unsafe extern "C" fn may_show_intro() -> bool {
-    // SAFETY: `curbuf`, `curwin`, and `p_shm` are live editor globals on the main thread.
-    let (live_buf, live_win, buf_empty, one_win, shortmess) = unsafe {
-        let buf = *globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
-        let win = *globals_retired::curwin
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>();
+    let live_buf = crate::value::window::host::curbuf_live();
+    let live_win = crate::value::window::host::curwin_live();
+    let buf_empty = live_buf.is_some_and(crate::value::window::host::is_buffer_empty);
+    let single_window = live_win.is_some_and(|w| {
+        crate::value::window::host::firstwin_live() == Some(w)
+            && w.next().is_none_or(LiveWindow::is_floating)
+    });
+    let named = live_buf.is_some_and(|b| !b.read(buf::FNAME).is_null());
+    let buf_handle = live_buf.map_or(0, LiveBuffer::number);
+    let win_handle = live_win.map_or(0, LiveWindow::handle);
+    // SAFETY: `p_shm` is a live NUL-terminated option string (or null) on the main thread.
+    let shortmess = unsafe {
         let p_shm = *globals_retired::p_shm
             .get()
             .cast_const()
             .cast::<*const c_char>();
-        let shortmess = if p_shm.is_null() {
+        if p_shm.is_null() {
             &[]
         } else {
-            core::ffi::CStr::from_ptr(p_shm).to_bytes()
-        };
-        (
-            LiveBuffer::from_raw(buf),
-            LiveWindow::from_raw(win),
-            crate::storage::buffer::is_empty(buf),
-            crate::value::window::one_window_native(win, ptr::null_mut()),
-            shortmess,
-        )
+            CStr::from_ptr(p_shm).to_bytes()
+        }
     };
-    let named = live_buf.is_some_and(|b| !b.read(buf::FNAME).is_null());
-    let buf_handle = live_buf.map_or(0, LiveBuffer::number);
-    let win_handle = live_win.map_or(0, LiveWindow::handle);
     display::should_show_intro(
         buf_empty,
         named,
         buf_handle,
         win_handle == LOWEST_WIN_ID,
-        one_win,
+        single_window,
         shortmess,
         SHM_INTRO,
     )
 }
 
 pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
-    // SAFETY: `p_ls` and `topframe` are live main-thread globals; `info` pointers are static.
-    unsafe {
-        let p_ls = *globals_retired::p_ls.get().cast_const().cast::<i64>();
-        let frame_height = if p_ls > 1 {
-            let topframe = *globals_retired::topframe
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>();
-            LiveFrame::from_raw(topframe).map_or(0, LiveFrame::height)
-        } else {
-            0
-        };
-        let info = IntroInfo {
-            lines: INTRO_LINES.0.as_ptr(),
-            count: INTRO_LINES.0.len(),
-            laststatus: p_ls,
-            frame_height,
-            major: c"0".as_ptr().cast(),
-            minor: c"12".as_ptr().cast(),
-            translate: reovim_text_gettext,
-            line: do_intro_line,
-        };
-        display::reovim_intro_message(colon, &info);
-    }
+    let laststatus = crate::value::window::host::last_status_val();
+    let frame_height = if laststatus > 1 {
+        crate::value::window::host::topframe_live().map_or(0, LiveFrame::height)
+    } else {
+        0
+    };
+    let info = IntroInfo {
+        lines: &INTRO_LINES,
+        laststatus,
+        frame_height,
+        major: b"0",
+        minor: b"12",
+        line: do_intro_line,
+    };
+    display::reovim_intro_message(colon, &info);
 }
 
 #[unsafe(no_mangle)]
