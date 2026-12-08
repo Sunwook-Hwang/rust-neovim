@@ -175,9 +175,10 @@ unsafe fn close_streams(p: *mut c_void) {
         let Some(lp) = LiveProc::from_raw(p) else {
             return;
         };
-        let sh = &*rstream_host::rstream_hf::stream();
         for offset in [proc_host::INPUT, proc_host::OUT, proc_host::ERR] {
-            stream::may_close(lp.field_ptr(offset), sh);
+            if let Some(st) = stream::LiveStream::from_raw(lp.field_ptr(offset)) {
+                stream::may_close_live(st);
+            }
         }
     }
 }
@@ -351,7 +352,6 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool) -> i32 {
             return -1;
         };
         assert!(!(err && lp.read_field::<bool>(proc_host::FWD_ERR)));
-        let sh = &*rstream_host::rstream_hf::stream();
         let Some(ev_loop) = lp.loop_handle() else {
             return -1;
         };
@@ -404,7 +404,7 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool) -> i32 {
         ] {
             if enabled {
                 let s = lp.field_ptr(offset);
-                stream::init(ptr::null_mut(), s, -1, s.byte_add(stream_host::UV), sh);
+                stream::init(ptr::null_mut(), s, -1, s.byte_add(stream_host::UV));
                 write(s, stream_host::INTERNAL_DATA, lp.as_ptr());
                 write(
                     s,

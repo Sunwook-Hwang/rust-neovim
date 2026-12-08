@@ -77,10 +77,10 @@ unsafe fn text<'a>(p: *const u8) -> &'a [u8] {
 fn address_ptr(w: *mut c_void) -> *const u8 {
     w.cast::<u8>().wrapping_add(socket_host::ADDRESS)
 }
-unsafe fn set_primary() {
+fn set_primary() {
+    let first = SERVERS.with(|s| s.borrow().first());
     // SAFETY: Called on the main thread; first registered watcher (if any) owns a live NUL-terminated address.
     unsafe {
-        let first = SERVERS.with(|s| s.borrow().first());
         super::libuv_proc::retired::reovim_server_primary_set(
             first.map_or(ptr::null(), address_ptr),
         );
@@ -92,13 +92,11 @@ unsafe extern "C" fn free_native(w: *mut c_void, _data: *mut c_void) {
         reovim_xfree(w);
     }
 }
-unsafe fn teardown() {
-    // SAFETY: Called once during main-thread shutdown with exclusive access to registered server watchers.
-    unsafe {
-        let watchers = SERVERS.with(|s| s.borrow_mut().take_all());
-        for w in watchers {
-            socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
-        }
+fn teardown() {
+    let watchers = SERVERS.with(|s| s.borrow_mut().take_all());
+    for w in watchers {
+        // SAFETY: Called once during main-thread shutdown with exclusive ownership of registered server watchers.
+        unsafe { socket::reovim_event_socket_socket_watcher_close(w, Some(free_native)) };
     }
 }
 // snprintf-style truncation counts all bytes while storing at most capacity-1.
@@ -150,30 +148,51 @@ fn format_server_address(
     decimal(&mut out, &mut used, u64::from(count));
     (out, used)
 }
-unsafe fn generate_address(name: Option<&[u8]>) -> [u8; 256] {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ServerInitSource {
+    CliArg,
+    EnvVar,
+    Generated,
+}
+
+impl ServerInitSource {
+    const fn is_start_ok(self, status: i32) -> bool {
+        status == 0 || matches!(self, Self::Generated)
+    }
+
+    const fn is_cli_arg(self) -> bool {
+        matches!(self, Self::CliArg)
+    }
+}
+
+fn generate_address(name: Option<&[u8]>) -> [u8; 256] {
+    let count = SERVERS.with(|s| s.borrow_mut().next_count());
     // SAFETY: Called on the main thread; runtime dir and appname are valid NUL-terminated C strings.
-    unsafe {
+    let (out, used) = unsafe {
         let dir = if WINDOWS {
             ptr::null_mut()
         } else {
             super::libuv_proc::retired::reovim_server_runtime_dir()
         };
         get_appname(true);
-        let count = SERVERS.with(|s| s.borrow_mut().next_count());
         let dir_slice = if WINDOWS { None } else { Some(text(dir)) };
         let name_slice = name.unwrap_or_else(|| text(server_hf::name()));
-        let (out, used) =
+        let formatted =
             format_server_address(dir_slice, name_slice, os_get_pid() as u64, count, WINDOWS);
         if !WINDOWS {
             reovim_xfree(dir.cast());
         }
-        if used >= out.len() {
-            super::libuv_proc::retired::log_server_event(
-                super::libuv_proc::retired::ServerLogEvent::TruncatedAddress(text(out.as_ptr())),
-            );
-        }
-        out
+        formatted
+    };
+    if used >= out.len() {
+        let truncated = CStr::from_bytes_until_nul(&out)
+            .map(CStr::to_bytes)
+            .unwrap_or(&out);
+        super::libuv_proc::retired::log_server_event(
+            super::libuv_proc::retired::ServerLogEvent::TruncatedAddress(truncated),
+        );
     }
+    out
 }
 unsafe fn new_address(name: *const u8) -> *mut u8 {
     // SAFETY: Called on the main thread with null or a valid NUL-terminated `name`.
@@ -283,15 +302,15 @@ unsafe fn init(mut endpoint: *const u8) -> bool {
     unsafe {
         let mut owned_env = false;
         let generated_buf: [u8; 256];
-        let mut supplied = 1;
+        let mut source = ServerInitSource::CliArg;
         let env = c"NVIM_LISTEN_ADDRESS".as_ptr().cast();
         if endpoint.is_null() || *endpoint == 0 {
             if reovim_os_env_exists(env, true) {
-                supplied = 0;
+                source = ServerInitSource::EnvVar;
                 endpoint = os_getenv(env);
                 owned_env = true;
             } else {
-                supplied = -1;
+                source = ServerInitSource::Generated;
                 generated_buf = generate_address(None);
                 endpoint = generated_buf.as_ptr();
             }
@@ -302,9 +321,13 @@ unsafe fn init(mut endpoint: *const u8) -> bool {
                 super::libuv_proc::retired::ServerLogEvent::TestLog,
             );
         }
-        let ok = result == 0 || supplied == -1;
+        let ok = source.is_start_ok(result);
         if !ok {
-            super::libuv_proc::retired::reovim_server_init_error(supplied == 1, result, endpoint);
+            super::libuv_proc::retired::reovim_server_init_error(
+                source.is_cli_arg(),
+                result,
+                endpoint,
+            );
         }
         if reovim_os_env_exists(env, false) {
             os_unsetenv(env);
@@ -370,9 +393,18 @@ macro_rules! export {
         }
         pub use $entry as $helper;
     };
+    (safe_entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C RPC server entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            $kernel($($arg),*)
+        }
+        pub use $entry as $helper;
+    };
 }
 export!(entry "server_init", entry_server_init, reovim_server_init, init, (endpoint: *const u8) -> bool);
-export!(entry "server_teardown", entry_server_teardown, reovim_server_teardown, teardown, () -> ());
+export!(safe_entry "server_teardown", entry_server_teardown, reovim_server_teardown, teardown, () -> ());
 
 pub(crate) use reovim_server_teardown as teardown_native;
 export!(entry "server_address_new", entry_server_address_new, reovim_server_address_new, new_address, (name: *const u8) -> *mut u8);
@@ -435,5 +467,20 @@ mod tests {
         assert_eq!(reg.take_all(), vec![c, b]);
         assert_eq!(reg.first(), None);
         assert!(reg.snapshot().is_empty());
+    }
+
+    #[test]
+    fn server_init_source_policy_matches_cli_env_and_generated_modes() {
+        assert!(ServerInitSource::CliArg.is_start_ok(0));
+        assert!(!ServerInitSource::CliArg.is_start_ok(-1));
+        assert!(ServerInitSource::CliArg.is_cli_arg());
+
+        assert!(ServerInitSource::EnvVar.is_start_ok(0));
+        assert!(!ServerInitSource::EnvVar.is_start_ok(2));
+        assert!(!ServerInitSource::EnvVar.is_cli_arg());
+
+        assert!(ServerInitSource::Generated.is_start_ok(0));
+        assert!(ServerInitSource::Generated.is_start_ok(-13));
+        assert!(!ServerInitSource::Generated.is_cli_arg());
     }
 }

@@ -129,27 +129,32 @@ unsafe fn host_end(address: *mut u8) -> *mut u8 {
         }
     }
 }
-unsafe fn until(ms: i64, mut done: impl FnMut() -> bool) {
-    // SAFETY: Runs on the main event loop thread while `done` polls stack-local state.
-    unsafe {
-        let _r = stream_host::stream_hf::runtime();
-        let mut remaining = ms;
-        let mut before = if ms > 0 { reovim_os_hrtime() } else { 0 };
-        while !done() {
+fn until(ms: i64, mut done: impl FnMut() -> bool) {
+    let mut remaining = ms;
+    // SAFETY: Monotonic clock read has no preconditions.
+    let mut before = if ms > 0 {
+        unsafe { reovim_os_hrtime() }
+    } else {
+        0
+    };
+    while !done() {
+        // SAFETY: Runs on the main event loop thread while `done` polls stack-local state.
+        unsafe {
             loop_state::reovim_event_loop_loop_poll_events(
                 socket_host::socket_hf::main_loop(),
                 remaining,
             );
-            if remaining == 0 {
+        }
+        if remaining == 0 {
+            break;
+        }
+        if remaining > 0 {
+            // SAFETY: Monotonic clock read has no preconditions.
+            let now = unsafe { reovim_os_hrtime() };
+            remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
+            before = now;
+            if remaining <= 0 {
                 break;
-            }
-            if remaining > 0 {
-                let now = reovim_os_hrtime();
-                remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
-                before = now;
-                if remaining <= 0 {
-                    break;
-                }
             }
         }
     }
@@ -307,7 +312,6 @@ unsafe fn accept(w: *mut c_void, s: *mut c_void) -> i32 {
         let Some(sw) = LiveSocketWatcher::from_raw(w) else {
             return socket_host::INVALID;
         };
-        let sh = &*socket_host::socket_hf::base();
         let parent = sw.read_field::<*mut c_void>(socket_host::STREAM);
         let client = s.byte_add(stream_host::UV);
         let loop_ = legacy::handle_loop(sw.uv_ptr());
@@ -322,7 +326,7 @@ unsafe fn accept(w: *mut c_void, s: *mut c_void) -> i32 {
             legacy::close_handle(client, None);
             return status;
         }
-        stream::init(ptr::null_mut(), s, -1, client, sh);
+        stream::init(ptr::null_mut(), s, -1, client);
         0
     }
 }
@@ -394,10 +398,9 @@ pub(crate) unsafe fn handle_socket_connect_complete(req: *mut c_void, status: i3
         *ret = status;
         if status != 0 {
             let handle = legacy::connect_stream(req);
-            stream::may_close(
-                legacy::handle_data(handle),
-                &*socket_host::socket_hf::base(),
-            );
+            if let Some(st) = stream::LiveStream::from_raw(legacy::handle_data(handle)) {
+                stream::may_close_live(st);
+            }
         }
     }
 }
@@ -425,7 +428,6 @@ unsafe fn connect(
 ) -> bool {
     // SAFETY: Caller passes valid `Loop`, `Stream`, NUL-terminated `address`, `error`, and `req`.
     unsafe {
-        let sh = &*socket_host::socket_hf::base();
         let mut status = 1i32;
         let status_ptr = ptr::addr_of_mut!(status);
         legacy::set_request_data(req, status_ptr.cast());
@@ -470,7 +472,7 @@ unsafe fn connect(
                     legacy::init_pipe(legacy::raw_loop(loop_), uv, 0);
                     legacy::connect_pipe(req, uv, address, legacy::socket_connect_complete);
                 }
-                stream::init(ptr::null_mut(), s, -1, uv, sh);
+                stream::init(ptr::null_mut(), s, -1, uv);
                 let mut is_closed = false;
                 let closed_ptr = ptr::addr_of_mut!(is_closed);
                 write(
@@ -485,7 +487,9 @@ unsafe fn connect(
                     success = true;
                     break;
                 }
-                stream::may_close(s, sh);
+                if let Some(st) = stream::LiveStream::from_raw(s) {
+                    stream::may_close_live(st);
+                }
                 until(-1, || closed_ptr.read());
                 if tcp {
                     ai = legacy::next_socket_address(ai);
@@ -512,7 +516,6 @@ unsafe fn alive(loop_: *mut c_void, addr: *const u8, s: *mut c_void, req: *mut c
         if !connect(loop_, s, false, addr, 500, &mut error, req) {
             return false;
         }
-        let sh = &*socket_host::socket_hf::base();
         let mut is_closed = false;
         let closed_ptr = ptr::addr_of_mut!(is_closed);
         write(
@@ -521,7 +524,9 @@ unsafe fn alive(loop_: *mut c_void, addr: *const u8, s: *mut c_void, req: *mut c
             Some(closed_native as Close),
         );
         write(s, stream_host::INTERNAL_DATA, closed_ptr);
-        stream::may_close(s, sh);
+        if let Some(st) = stream::LiveStream::from_raw(s) {
+            stream::may_close_live(st);
+        }
         until(-1, || closed_ptr.read());
         true
     }

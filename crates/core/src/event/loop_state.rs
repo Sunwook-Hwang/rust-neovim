@@ -216,7 +216,7 @@ pub fn can_skip_nowait_poll(now_ns: u64) -> bool {
     )
 }
 
-unsafe fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
+fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     let recursive = lp.recursive();
     lp.set_recursive(recursive.wrapping_add(1));
     if recursive != 0 {
@@ -244,22 +244,18 @@ unsafe fn poll_uv(lp: LiveEventLoop<'_>, ms: i64) -> bool {
 }
 unsafe fn poll(loop_: *mut c_void, ms: i64) -> bool {
     // SAFETY: Caller passes a live initialized `Loop` on the event loop thread.
-    unsafe {
-        let Some(lp) = LiveEventLoop::from_raw(loop_) else {
-            return false;
-        };
-        let expired = poll_uv(lp, ms);
-        q::reovim_multiqueue_process_events(lp.queue(runtime::LOOP_FAST_EVENTS));
-        expired
-    }
+    let Some(lp) = (unsafe { LiveEventLoop::from_raw(loop_) }) else {
+        return false;
+    };
+    let expired = poll_uv(lp, ms);
+    // SAFETY: `lp` owns its `LOOP_FAST_EVENTS` queue on the event loop thread.
+    unsafe { q::reovim_multiqueue_process_events(lp.queue(runtime::LOOP_FAST_EVENTS)) };
+    expired
 }
-unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event) {
-    // SAFETY: Caller passes a live initialized `Loop`; mutex guards `thread_events`.
+fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
+    let mutex = lp.field_ptr(runtime::MUTEX);
+    // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.
     unsafe {
-        let Some(lp) = LiveEventLoop::from_raw(loop_) else {
-            return;
-        };
-        let mutex = lp.field_ptr(runtime::MUTEX);
         os::mutex_lock(mutex);
         q::reovim_multiqueue_put_event(lp.queue(runtime::LOOP_THREAD_EVENTS), event);
         legacy::wake_loop(lp.field_ptr(runtime::ASYNC_HANDLE));
@@ -267,21 +263,28 @@ unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event) {
         os::mutex_unlock(mutex);
     }
 }
+unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event) {
+    // SAFETY: Caller passes a live initialized `Loop`; mutex guards `thread_events`.
+    if let Some(lp) = unsafe { LiveEventLoop::from_raw(loop_) } {
+        schedule_fast_live(lp, event);
+    }
+}
 unsafe fn schedule_deferred(loop_: *mut c_void, event: q::Event) {
     // SAFETY: Caller passes a live initialized `Loop`; `Box<q::Event>` ownership transfers to `deferred_native`.
-    unsafe {
-        let eventp = Box::into_raw(Box::new(event));
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = loop_;
-        argv[1] = eventp.cast();
-        schedule_fast(
-            loop_,
-            q::Event {
-                handler: Some(deferred_native),
-                argv,
-            },
-        );
-    }
+    let Some(lp) = (unsafe { LiveEventLoop::from_raw(loop_) }) else {
+        return;
+    };
+    let eventp = Box::into_raw(Box::new(event));
+    let mut argv = [ptr::null_mut(); 10];
+    argv[0] = lp.as_ptr();
+    argv[1] = eventp.cast();
+    schedule_fast_live(
+        lp,
+        q::Event {
+            handler: Some(deferred_native),
+            argv,
+        },
+    );
 }
 unsafe fn on_put(_queue: *mut q::Queue, data: *mut c_void) {
     // SAFETY: `data` is the live `Loop` registered as the multiqueue's `on_put` owner.
@@ -372,13 +375,7 @@ unsafe fn size(loop_: *mut c_void) -> usize {
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C event loop entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this event loop entry point.
-            unsafe { $kernel($($arg),*) }
-        }
+        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> $ret);
         pub use $entry as $helper;
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

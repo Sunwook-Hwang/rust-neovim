@@ -308,6 +308,10 @@ pub(crate) unsafe fn handle_signal_watcher_closed(handle: *mut c_void) {
     }
 }
 macro_rules! export {
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> $ret);
+        pub use $entry as $helper;
+    };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Retains Neovim's C watcher entry point contract.
@@ -316,16 +320,6 @@ macro_rules! export {
             // SAFETY: Caller upholds the `# Safety` contract for this watcher entry point.
             unsafe { $kernel($($arg),*) }
         }
-    };
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C watcher entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this watcher entry point.
-            unsafe { $kernel($($arg),*) }
-        }
-        pub use $entry as $helper;
     };
 }
 export!(entry "time_watcher_init", entry_time_watcher_init, time_init, (loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void) -> ());

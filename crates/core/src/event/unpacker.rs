@@ -21,11 +21,7 @@ use crate::{
     },
     upcalls_l6_ui::reovim_upcall_l6u_cl_ascii_runs_negotiated,
 };
-use core::{
-    ffi::c_void,
-    mem::{self, MaybeUninit},
-    ptr,
-};
+use core::{ffi::c_void, mem, ptr};
 const NIL: i32 = 1;
 const BOOL: i32 = 2;
 const UINT: i32 = 3;
@@ -71,6 +67,7 @@ impl Default for Token {
     }
 }
 #[repr(C)]
+#[derive(Default)]
 pub struct Reader {
     pub pending: [u8; 9],
     pub token: Token,
@@ -86,7 +83,14 @@ pub union Data {
     pub signed: i64,
     pub floating: f64,
 }
+impl Default for Data {
+    #[inline]
+    fn default() -> Self {
+        Self { unsigned: 0 }
+    }
+}
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Node {
     pub token: Token,
     pub position: usize,
@@ -103,6 +107,20 @@ pub struct Parser {
     pub reader: Reader,
     pub nodes: [Node; 33],
 }
+impl Default for Parser {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            data: Data::default(),
+            size: 0,
+            capacity: 0,
+            status: 0,
+            exiting: 0,
+            reader: Reader::default(),
+            nodes: [Node::default(); 33],
+        }
+    }
+}
 pub type Walk = unsafe extern "C" fn(*mut Parser, *mut Node);
 pub type Dispatch = unsafe extern "C" fn(u64, Array, *mut Arena, *mut Error) -> Object;
 pub type UiDispatch = unsafe extern "C" fn(Array);
@@ -114,13 +132,34 @@ pub struct Handler {
     pub fast: bool,
     pub allocated: bool,
 }
+impl Default for Handler {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            name: ptr::null(),
+            function: None,
+            fast: false,
+            allocated: false,
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct UiHandler {
     pub name: *const u8,
     pub function: Option<UiDispatch>,
 }
+impl Default for UiHandler {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            name: ptr::null(),
+            function: None,
+        }
+    }
+}
 #[repr(C)]
+#[derive(Default)]
 pub struct GridEvent {
     pub args: [i32; 3],
     pub cell: i32,
@@ -151,6 +190,39 @@ pub struct Unpacker {
     pub ui: UiHandler,
     pub line: GridEvent,
     pub has_line: bool,
+}
+impl Default for Unpacker {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            parser: Parser::default(),
+            reader: Reader::default(),
+            data: ptr::null(),
+            size: 0,
+            extension: [0; 9],
+            state: 0,
+            kind: 0,
+            request: 0,
+            method_len: 0,
+            handler: Handler::default(),
+            error: nil(),
+            result: nil(),
+            unpack_error: Error {
+                kind: K_ERROR_TYPE_NONE,
+                message: ptr::null_mut(),
+            },
+            arena: Arena {
+                block: ptr::null_mut(),
+                position: 0,
+                size: 0,
+            },
+            events: 0,
+            calls: 0,
+            ui: UiHandler::default(),
+            line: GridEvent::default(),
+            has_line: false,
+        }
+    }
 }
 #[repr(C)]
 pub struct Bytes {
@@ -455,12 +527,11 @@ impl<'a> InputCursor<'a> {
     fn skip_value(&mut self) -> i32 {
         let mut ptr = self.bytes.as_ptr();
         let mut len = self.bytes.len();
+        let mut parser = Parser::default();
         // SAFETY: `mpack_parser_init` initializes the parser and its complete node storage.
         let status = unsafe {
-            let mut storage = MaybeUninit::<Parser>::uninit();
-            let parser = storage.as_mut_ptr();
-            mpack_parser_init(parser, 0);
-            mpack_parse(parser, &mut ptr, &mut len, nop, nop)
+            mpack_parser_init(&mut parser, 0);
+            mpack_parse(&mut parser, &mut ptr, &mut len, nop, nop)
         };
         let consumed = self.bytes.len() - len;
         self.advance(consumed);
@@ -786,21 +857,13 @@ unsafe fn unpack(
         if let Some(value) = compact_object(data, size, arena) {
             return value;
         }
-        // The mpack initializer clears its own nodes; only fields read by Object callbacks need initialization.
-        let mut storage = MaybeUninit::<Unpacker>::uninit();
-        let p = storage.as_mut_ptr();
-        mpack_parser_init(ptr::addr_of_mut!((*p).parser), 0);
-        (*p).parser.data.pointer = p.cast();
-        ptr::copy_nonoverlapping(arena, ptr::addr_of_mut!((*p).arena), 1);
-        (*p).result = nil();
-        let status = mpack_parse(
-            ptr::addr_of_mut!((*p).parser),
-            &mut data,
-            &mut size,
-            enter,
-            nop,
-        );
-        ptr::copy_nonoverlapping(ptr::addr_of!((*p).arena), arena, 1);
+        let mut unpacker = Unpacker::default();
+        let p = ptr::from_mut(&mut unpacker);
+        mpack_parser_init(&mut unpacker.parser, 0);
+        unpacker.parser.data.pointer = p.cast();
+        ptr::copy_nonoverlapping(arena, &mut unpacker.arena, 1);
+        let status = mpack_parse(&mut unpacker.parser, &mut data, &mut size, enter, nop);
+        ptr::copy_nonoverlapping(&unpacker.arena, arena, 1);
         if let Some(m) = unpack_status_message(status, size) {
             reovim_api_indirect_reovim_unpacker_error(
                 error,
@@ -808,7 +871,7 @@ unsafe fn unpack(
                 m.as_ptr().cast(),
             );
         }
-        (*p).result
+        unpacker.result
     }
 }
 unsafe fn header(p: *mut Unpacker) -> bool {
@@ -1620,5 +1683,14 @@ mod tests {
         assert_eq!(KeyFieldKind::from_raw(-1), Some(KeyFieldKind::StringArray));
         assert_eq!(KeyFieldKind::from_raw(0), None);
         assert_eq!(KeyFieldKind::from_raw(99), None);
+
+        let parser = Parser::default();
+        assert_eq!(parser.size, 0);
+        assert_eq!(parser.nodes.len(), 33);
+        let unpacker = Unpacker::default();
+        assert_eq!(unpacker.state, 0);
+        assert_eq!(unpacker.result.kind, 0);
+        assert_eq!(unpacker.unpack_error.kind, K_ERROR_TYPE_NONE);
+        assert!(!unpacker.has_line);
     }
 }

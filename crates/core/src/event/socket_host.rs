@@ -1,5 +1,4 @@
 //! Socket layout and Native platform primitives/scratch owners.
-use super::stream_host;
 pub(super) const ADDRESS: usize = 0;
 pub(super) const ADDRESS_SIZE: usize = 256;
 pub const UV: usize = 256;
@@ -18,12 +17,7 @@ pub(super) const NO_ENTRY: i32 = -2;
 pub(super) const NO_TRUNCATE: i32 = 1;
 pub type Host = u8;
 pub(crate) mod socket_hf {
-    use super::stream_host;
     use core::ffi::c_void;
-    #[inline(always)]
-    pub(crate) fn base() -> *const stream_host::Host {
-        &0u8 as *const u8
-    }
     #[inline(always)]
     pub(crate) fn main_loop() -> *mut c_void {
         crate::startup::globals_retired::main_loop.get().cast()

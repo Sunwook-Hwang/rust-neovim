@@ -1,9 +1,9 @@
 //! Read buffer production, consumption and close lifetime stay in Rust.
 use super::{
     loop_state::{read, write},
-    multiqueue as q,
-    rstream_host::{self, rstream_hf},
-    stream, stream_host,
+    multiqueue as q, rstream_host,
+    stream::{self, LiveStream},
+    stream_host,
 };
 use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xrealloc};
 use crate::runtime_rs::uv::legacy;
@@ -35,6 +35,12 @@ impl<'a> LiveRStream<'a> {
     #[inline(always)]
     fn as_ptr(self) -> *mut c_void {
         self.ptr.as_ptr()
+    }
+
+    #[inline(always)]
+    fn as_live_stream(self) -> LiveStream<'a> {
+        // SAFETY: `LiveRStream<'a>` is a live `Stream` for `'a` and `self.ptr` is non-null.
+        unsafe { LiveStream::from_raw(self.ptr.as_ptr()).unwrap_unchecked() }
     }
 
     #[inline(always)]
@@ -106,51 +112,49 @@ unsafe fn available(s: *mut c_void) -> usize {
     // SAFETY: Caller passes a valid initialized read `Stream`.
     unsafe { LiveRStream::from_raw(s) }.map_or(0, LiveRStream::available)
 }
+fn init_live(rs: LiveRStream<'_>) {
+    rs.write_field(rstream_host::READ_CB, None::<ReadCallback>);
+    rs.write_field(rstream_host::NUM_BYTES, 0usize);
+    rs.write_field(rstream_host::GROWN, false);
+    // SAFETY: Allocates the initial read buffer owned by `rs` until `close_native`.
+    let p = unsafe { reovim_xmalloc(rstream_host::INITIAL_SIZE) }.cast::<u8>();
+    for offset in [
+        rstream_host::BUFFER,
+        rstream_host::READ_POS,
+        rstream_host::WRITE_POS,
+    ] {
+        rs.write_field(offset, p);
+    }
+    rs.write_field(
+        stream_host::CLOSE_CB,
+        Some(close_native as unsafe extern "C" fn(*mut c_void, *mut c_void)),
+    );
+    rs.write_field(stream_host::CLOSE_CB_DATA, rs.as_ptr());
+}
 unsafe fn init(s: *mut c_void) {
     // SAFETY: Caller passes writable `Stream` storage on the main thread.
-    unsafe {
-        let Some(rs) = LiveRStream::from_raw(s) else {
-            return;
-        };
-        rs.write_field(rstream_host::READ_CB, None::<ReadCallback>);
-        rs.write_field(rstream_host::NUM_BYTES, 0usize);
-        rs.write_field(rstream_host::GROWN, false);
-        let p = reovim_xmalloc(rstream_host::INITIAL_SIZE).cast::<u8>();
-        for offset in [
-            rstream_host::BUFFER,
-            rstream_host::READ_POS,
-            rstream_host::WRITE_POS,
-        ] {
-            rs.write_field(offset, p);
-        }
-        rs.write_field(
-            stream_host::CLOSE_CB,
-            Some(close_native as unsafe extern "C" fn(*mut c_void, *mut c_void)),
-        );
-        rs.write_field(stream_host::CLOSE_CB_DATA, rs.as_ptr());
+    if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+        init_live(rs);
     }
 }
 unsafe fn init_fd(loop_: *mut c_void, s: *mut c_void, fd: i32) {
     // SAFETY: Caller passes valid `Loop` and `Stream` pointers on the main thread.
     unsafe {
-        stream::init(loop_, s, fd, ptr::null_mut(), &*rstream_hf::stream());
+        stream::init(loop_, s, fd, ptr::null_mut());
         init(s);
     }
 }
 unsafe fn init_stream(s: *mut c_void, uv: *mut c_void) {
     // SAFETY: Caller passes valid `Stream` and `uv_stream_t` pointers on the main thread.
     unsafe {
-        stream::init(ptr::null_mut(), s, -1, uv, &*rstream_hf::stream());
+        stream::init(ptr::null_mut(), s, -1, uv);
         init(s);
     }
 }
-unsafe fn start_inner(s: *mut c_void) {
-    // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
+fn start_inner_live(rs: LiveRStream<'_>) {
+    let uv = rs.read_field::<*mut c_void>(stream_host::UVSTREAM);
+    // SAFETY: `rs` is an initialized read `Stream` on the event loop thread.
     unsafe {
-        let Some(rs) = LiveRStream::from_raw(s) else {
-            return;
-        };
-        let uv = rs.read_field::<*mut c_void>(stream_host::UVSTREAM);
         if uv.is_null() {
             legacy::start_idle(rs.field_ptr(stream_host::UV), legacy::read_file_idle);
         } else {
@@ -158,13 +162,16 @@ unsafe fn start_inner(s: *mut c_void) {
         }
     }
 }
-unsafe fn stop_inner(s: *mut c_void) {
+unsafe fn start_inner(s: *mut c_void) {
     // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
+    if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+        start_inner_live(rs);
+    }
+}
+fn stop_inner_live(rs: LiveRStream<'_>) {
+    let uv = rs.read_field::<*mut c_void>(stream_host::UVSTREAM);
+    // SAFETY: `rs` is an initialized read `Stream` on the event loop thread.
     unsafe {
-        let Some(rs) = LiveRStream::from_raw(s) else {
-            return;
-        };
-        let uv = rs.read_field::<*mut c_void>(stream_host::UVSTREAM);
         if uv.is_null() {
             legacy::stop_idle(rs.field_ptr(stream_host::UV));
         } else {
@@ -172,28 +179,34 @@ unsafe fn stop_inner(s: *mut c_void) {
         }
     }
 }
+unsafe fn stop_inner(s: *mut c_void) {
+    // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
+    if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+        stop_inner_live(rs);
+    }
+}
+fn start_live(rs: LiveRStream<'_>, cb: Option<ReadCallback>, data: *mut c_void) {
+    rs.write_field(rstream_host::READ_CB, cb);
+    rs.write_field(stream_host::CB_DATA, data);
+    rs.write_field(rstream_host::WANT_READ, true);
+    if !rs.read_field::<bool>(rstream_host::PAUSED_FULL) {
+        start_inner_live(rs);
+    }
+}
 unsafe fn start(s: *mut c_void, cb: Option<ReadCallback>, data: *mut c_void) {
     // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
-    unsafe {
-        let Some(rs) = LiveRStream::from_raw(s) else {
-            return;
-        };
-        rs.write_field(rstream_host::READ_CB, cb);
-        rs.write_field(stream_host::CB_DATA, data);
-        rs.write_field(rstream_host::WANT_READ, true);
-        if !rs.read_field::<bool>(rstream_host::PAUSED_FULL) {
-            start_inner(rs.as_ptr());
-        }
+    if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+        start_live(rs, cb, data);
     }
+}
+fn stop_live(rs: LiveRStream<'_>) {
+    stop_inner_live(rs);
+    rs.write_field(rstream_host::WANT_READ, false);
 }
 unsafe fn stop(s: *mut c_void) {
     // SAFETY: Caller passes an initialized read `Stream` on the event loop thread.
-    unsafe {
-        let Some(rs) = LiveRStream::from_raw(s) else {
-            return;
-        };
-        stop_inner(rs.as_ptr());
-        rs.write_field(rstream_host::WANT_READ, false);
+    if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+        stop_live(rs);
     }
 }
 pub(crate) unsafe fn handle_read_buffer(handle: *mut c_void, _suggested: usize, buf: *mut c_void) {
@@ -205,29 +218,29 @@ pub(crate) unsafe fn handle_read_buffer(handle: *mut c_void, _suggested: usize, 
         legacy::fill_buffer(buf, rs.read_field(rstream_host::WRITE_POS), rs.space());
     }
 }
-unsafe fn invoke(rs: LiveRStream<'_>, eof: bool) {
-    // SAFETY: `rs` is an initialized read `Stream` on the event loop thread.
+fn invoke(rs: LiveRStream<'_>, eof: bool) {
+    rs.write_field(
+        rstream_host::DID_EOF,
+        rs.read_field::<bool>(rstream_host::DID_EOF) | eof,
+    );
+    if rs.space() == 0 {
+        stop_inner_live(rs);
+        rs.write_field(rstream_host::PAUSED_FULL, true);
+    }
+    if rs.read_field::<bool>(rstream_host::PENDING_READ) {
+        return;
+    }
+    rs.write_field(
+        stream_host::PENDING_REQS,
+        rs.read_field::<usize>(stream_host::PENDING_REQS)
+            .wrapping_add(1),
+    );
+    rs.write_field(rstream_host::PENDING_READ, true);
+    let queue = rs.read_field::<*mut q::Queue>(stream_host::EVENTS);
+    let mut argv = [ptr::null_mut(); 10];
+    argv[0] = rs.as_ptr();
+    // SAFETY: `rs` is an initialized read `Stream` on the event loop thread; `queue` is null or valid.
     unsafe {
-        rs.write_field(
-            rstream_host::DID_EOF,
-            rs.read_field::<bool>(rstream_host::DID_EOF) | eof,
-        );
-        if rs.space() == 0 {
-            stop_inner(rs.as_ptr());
-            rs.write_field(rstream_host::PAUSED_FULL, true);
-        }
-        if rs.read_field::<bool>(rstream_host::PENDING_READ) {
-            return;
-        }
-        rs.write_field(
-            stream_host::PENDING_REQS,
-            rs.read_field::<usize>(stream_host::PENDING_REQS)
-                .wrapping_add(1),
-        );
-        rs.write_field(rstream_host::PENDING_READ, true);
-        let queue = rs.read_field::<*mut q::Queue>(stream_host::EVENTS);
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = rs.as_ptr();
         if queue.is_null() {
             event_native(argv.as_mut_ptr());
         } else {
@@ -305,15 +318,16 @@ pub(crate) unsafe fn handle_read_file_idle(handle: *mut c_void) {
 }
 /// A buffer that filled up grows once to `BLOCK_SIZE` (RS-114 bulk RPC reads), after the
 /// read callback returned, so no caller still holds a pointer into the old block.
-unsafe fn grow_if_full(rs: LiveRStream<'_>) {
-    // SAFETY: Runs after the read callback returns so no external borrow into `BUFFER` remains.
+fn grow_if_full(rs: LiveRStream<'_>) {
+    if rs.read_field::<bool>(rstream_host::GROWN)
+        || !rs.read_field::<bool>(rstream_host::PAUSED_FULL)
+    {
+        return;
+    }
+    let old = rs.read_field::<*mut u8>(rstream_host::BUFFER);
+    // SAFETY: Runs after the read callback returns so no external borrow into `BUFFER` remains;
+    // `READ_POS` and `WRITE_POS` lie within the `old` allocation.
     unsafe {
-        if rs.read_field::<bool>(rstream_host::GROWN)
-            || !rs.read_field::<bool>(rstream_host::PAUSED_FULL)
-        {
-            return;
-        }
-        let old = rs.read_field::<*mut u8>(rstream_host::BUFFER);
         let rd = rs
             .read_field::<*mut u8>(rstream_host::READ_POS)
             .offset_from(old) as usize;
@@ -324,16 +338,13 @@ unsafe fn grow_if_full(rs: LiveRStream<'_>) {
         rs.write_field(rstream_host::BUFFER, p);
         rs.write_field(rstream_host::READ_POS, p.add(rd));
         rs.write_field(rstream_host::WRITE_POS, p.add(wr));
-        rs.write_field(rstream_host::GROWN, true);
     }
+    rs.write_field(rstream_host::GROWN, true);
 }
-unsafe fn consume(s: *mut c_void, consumed: usize) {
-    // SAFETY: Caller verified `consumed <= available(s)` on the event loop thread.
+fn consume_live(rs: LiveRStream<'_>, consumed: usize) {
+    grow_if_full(rs);
+    // SAFETY: `consumed <= rs.available()` so `READ_POS + consumed <= WRITE_POS` within `BUFFER`.
     unsafe {
-        let Some(rs) = LiveRStream::from_raw(s) else {
-            return;
-        };
-        grow_if_full(rs);
         let mut p = rs
             .read_field::<*mut u8>(rstream_host::READ_POS)
             .add(consumed);
@@ -350,68 +361,73 @@ unsafe fn consume(s: *mut c_void, consumed: usize) {
             rs.write_field(rstream_host::READ_POS, buffer);
             rs.write_field(rstream_host::WRITE_POS, buffer);
         }
-        if should_resume_after_consume(
-            rs.read_field::<bool>(rstream_host::WANT_READ),
-            rs.read_field::<bool>(rstream_host::PAUSED_FULL),
-            rs.space(),
-        ) {
-            assert!(
-                rs.read_field::<Option<ReadCallback>>(rstream_host::READ_CB)
-                    .is_some()
-            );
-            rs.write_field(rstream_host::PAUSED_FULL, false);
-            start_inner(rs.as_ptr());
-        }
+    }
+    if should_resume_after_consume(
+        rs.read_field::<bool>(rstream_host::WANT_READ),
+        rs.read_field::<bool>(rstream_host::PAUSED_FULL),
+        rs.space(),
+    ) {
+        assert!(
+            rs.read_field::<Option<ReadCallback>>(rstream_host::READ_CB)
+                .is_some()
+        );
+        rs.write_field(rstream_host::PAUSED_FULL, false);
+        start_inner_live(rs);
+    }
+}
+unsafe fn consume(s: *mut c_void, consumed: usize) {
+    // SAFETY: Caller verified `consumed <= available(s)` on the event loop thread.
+    if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+        consume_live(rs, consumed);
     }
 }
 unsafe extern "C" fn event_native(argv: *mut *mut c_void) {
     // SAFETY: `argv[0]` holds the live `Stream` pointer queued by `invoke`.
-    unsafe {
-        let Some(rs) = LiveRStream::from_raw(*argv) else {
-            return;
-        };
-        let sh = &*rstream_hf::stream();
-        rs.write_field(rstream_host::PENDING_READ, false);
-        if let Some(cb) = rs.read_field::<Option<ReadCallback>>(rstream_host::READ_CB) {
-            let n = rs.available();
-            let consumed = cb(
+    let Some(rs) = (unsafe { LiveRStream::from_raw(*argv) }) else {
+        return;
+    };
+    rs.write_field(rstream_host::PENDING_READ, false);
+    if let Some(cb) = rs.read_field::<Option<ReadCallback>>(rstream_host::READ_CB) {
+        let n = rs.available();
+        // SAFETY: `cb` and `CB_DATA` were registered by `start` for this live `Stream`.
+        let consumed = unsafe {
+            cb(
                 rs.as_ptr(),
                 rs.read_field(rstream_host::READ_POS),
                 n,
                 rs.read_field(stream_host::CB_DATA),
                 rs.read_field(rstream_host::DID_EOF),
-            );
-            assert!(consumed <= n);
-            consume(rs.as_ptr(), consumed);
-        }
-        rs.write_field(
-            stream_host::PENDING_REQS,
-            rs.read_field::<usize>(stream_host::PENDING_REQS)
-                .wrapping_sub(1),
-        );
-        if rs.read_field::<bool>(stream_host::CLOSED)
-            && rs.read_field::<usize>(stream_host::PENDING_REQS) == 0
-        {
-            stream::close_handle(rs.as_ptr(), sh);
-        }
+            )
+        };
+        assert!(consumed <= n);
+        consume_live(rs, consumed);
+    }
+    rs.write_field(
+        stream_host::PENDING_REQS,
+        rs.read_field::<usize>(stream_host::PENDING_REQS)
+            .wrapping_sub(1),
+    );
+    if rs.read_field::<bool>(stream_host::CLOSED)
+        && rs.read_field::<usize>(stream_host::PENDING_REQS) == 0
+    {
+        stream::close_live(rs.as_live_stream());
     }
 }
 unsafe extern "C" fn close_native(s: *mut c_void, data: *mut c_void) {
+    assert!(!data.is_null() && s == data);
     // SAFETY: Invoked once on stream teardown with `data == s`.
-    unsafe {
-        assert!(!data.is_null() && s == data);
-        if let Some(rs) = LiveRStream::from_raw(data) {
-            let buffer = rs.read_field::<*mut c_void>(rstream_host::BUFFER);
-            if !buffer.is_null() {
-                reovim_xfree(buffer);
-            }
+    if let Some(rs) = unsafe { LiveRStream::from_raw(data) } {
+        let buffer = rs.read_field::<*mut c_void>(rstream_host::BUFFER);
+        if !buffer.is_null() {
+            // SAFETY: `buffer` was allocated by `init_live` / `grow_if_full` and is freed once.
+            unsafe { reovim_xfree(buffer) };
         }
     }
 }
 unsafe fn may_close(s: *mut c_void) {
     // SAFETY: Caller passes an initialized read `Stream` pointer.
-    unsafe {
-        stream::may_close(s, &*rstream_hf::stream());
+    if let Some(rs) = unsafe { LiveRStream::from_raw(s) } {
+        stream::may_close_live(rs.as_live_stream());
     }
 }
 macro_rules! export {
@@ -425,13 +441,7 @@ macro_rules! export {
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C read stream entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this read stream entry point.
-            unsafe { $kernel($($arg),*) }
-        }
+        export!(entry $c_name, $entry, $kernel, ($($arg: $ty),*) -> $ret);
         pub use $entry as $helper;
     };
     (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
