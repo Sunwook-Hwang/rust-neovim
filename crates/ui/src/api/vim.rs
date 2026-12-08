@@ -1543,16 +1543,8 @@ export!(reovim_api_vim_set_current_dir,current_dir,(dir:String,scratch:*mut u8,e
 unsafe fn list_uis(arena: *mut Arena) -> Array {
     unsafe { crate::ui::reovim_ui_array(arena.cast()) }
 }
-unsafe fn select_popup(
-    item: i64,
-    insert: bool,
-    finish: bool,
-    _opts: *mut c_void,
-    _err: *mut Error,
-) {
-    unsafe {
-        crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
-    }
+fn select_popup(item: i64, insert: bool, finish: bool, _opts: *mut c_void, _err: *mut Error) {
+    crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
 }
 unsafe fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: *mut Error) -> Array {
     unsafe {
@@ -1810,7 +1802,15 @@ unsafe fn put_text(
     }
 }
 export!(reovim_api_vim_list_uis,list_uis,(arena:*mut Arena)->Array);
-export!(reovim_api_vim_select_popupmenu_item,select_popup,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->());
+pub fn reovim_api_vim_select_popupmenu_item(
+    item: i64,
+    insert: bool,
+    finish: bool,
+    opts: *mut c_void,
+    err: *mut Error,
+) {
+    select_popup(item, insert, finish, opts, err);
+}
 export!(reovim_api_vim_inspect_cell,inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array);
 export!(reovim_api_vim_screenshot,screenshot,(path:String)->());
 export!(reovim_api_vim_invalidate_glyph_cache,invalidate_glyphs,()->());
@@ -2260,7 +2260,7 @@ unsafe fn complete_set(
     opts: *const CompleteOptions,
     arena: *mut Arena,
     err: *mut Error,
-    scratch: *mut c_void,
+    _scratch: *mut c_void,
 ) -> Dict {
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(arena, 2);
@@ -2269,8 +2269,7 @@ unsafe fn complete_set(
             return out;
         }
         if (*opts).present & vim_hf::complete_info_bit() != 0 {
-            let win =
-                crate::popupmenu::reovim_pum_set_info(index as i32, (*opts).info.data, scratch);
+            let win = crate::popupmenu::reovim_pum_set_info(index as i32, (*opts).info.data);
             if !win.is_null() {
                 put(
                     &mut out,
@@ -3004,7 +3003,15 @@ api_entry!("nvim__stats",nvim__stats,stats,(arena:*mut Arena)->Dict);
 api_entry_export!("nvim_list_uis",nvim_list_uis,list_uis,(arena:*mut Arena)->Array);
 api_entry!("nvim_get_proc_children",nvim_get_proc_children,proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array);
 api_entry!("nvim_get_proc",nvim_get_proc,proc_info,(pid:i64,arena:*mut Arena,err:*mut Error)->Object);
-api_entry!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,select_popup,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->());
+pub fn nvim_select_popupmenu_item(
+    item: i64,
+    insert: bool,
+    finish: bool,
+    opts: *mut c_void,
+    err: *mut Error,
+) {
+    select_popup(item, insert, finish, opts, err);
+}
 api_entry!("nvim__inspect_cell",nvim__inspect_cell,inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array);
 api_entry!("nvim__screenshot",nvim__screenshot,screenshot,(path:String)->());
 api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,invalidate_glyphs,()->());

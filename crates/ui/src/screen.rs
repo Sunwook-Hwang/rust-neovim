@@ -1623,7 +1623,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
         while !win.is_null() { reovim_draw_sep_connectors_win(win); win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NEXT).cast(); }
     }
     end_search();
-    if crate::popupmenu::reovim_pum_drawn() && *MUST_REDRAW_POPUP { crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(*crate::value::window::host::current_win()); crate::popupmenu::redraw_with_scratch(); }
+    if crate::popupmenu::reovim_pum_drawn() && *MUST_REDRAW_POPUP { crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(*crate::value::window::host::current_win()); crate::popupmenu::reovim_pum_redraw(); }
     else if (*h.state() & 8) != 0 { crate::popupmenu::reovim_pum_check_clear(); }
     crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut());
     win = first(h);
