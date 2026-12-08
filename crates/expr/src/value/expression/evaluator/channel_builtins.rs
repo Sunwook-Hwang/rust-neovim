@@ -2,6 +2,7 @@
 use self::channel_builtins_funcs_retired::on_print;
 use super::*;
 use reovim_features::safe_facade::{DictRef, ListRef, TypvalRef};
+use reovim_state::typed_refs::{FieldOffset, LiveRef};
 
 const UNIX: bool = cfg!(unix);
 const PARTS: [i32; 5] = [4, 0, 1, 2, 3];
@@ -28,6 +29,20 @@ const CHAN_TERM_OFFSET: usize = 1848;
 const PROC_TYPE_OFFSET: usize = 0;
 /// `offsetof(Proc, pid)`.
 const PROC_PID_OFFSET: usize = 24;
+
+struct ChannelTag;
+struct ProcTag;
+type ChannelHandle = LiveRef<'static, ChannelTag>;
+
+const CH_ID: FieldOffset<ChannelTag, u64> = FieldOffset::new(CHAN_ID_OFFSET);
+const CH_EVENTS: FieldOffset<ChannelTag, *mut c_void> = FieldOffset::new(CHAN_EVENTS_OFFSET);
+const CH_STREAMTYPE: FieldOffset<ChannelTag, i32> = FieldOffset::new(CHAN_STREAMTYPE_OFFSET);
+const CH_PROC: FieldOffset<ChannelTag, c_void> = FieldOffset::new(CHAN_PROC_OFFSET);
+const CH_PROC_STATUS: FieldOffset<ChannelTag, i32> = FieldOffset::new(CHAN_PROC_STATUS_OFFSET);
+const CH_IS_RPC: FieldOffset<ChannelTag, bool> = FieldOffset::new(CHAN_IS_RPC_OFFSET);
+const CH_TERM: FieldOffset<ChannelTag, *mut c_void> = FieldOffset::new(CHAN_TERM_OFFSET);
+const PROC_TYPE: FieldOffset<ProcTag, i32> = FieldOffset::new(PROC_TYPE_OFFSET);
+const PROC_PID: FieldOffset<ProcTag, i32> = FieldOffset::new(PROC_PID_OFFSET);
 
 /// Typed channel stream selector for `chanclose()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,23 +95,57 @@ impl SocketMode {
 }
 
 #[inline]
-fn chan_field<T>(channel: *mut u8, offset: usize) -> *mut T {
-    channel.wrapping_add(offset).cast()
+fn find_channel(id: u64) -> Option<ChannelHandle> {
+    // SAFETY: Main-thread channel lookup via `ChannelTable` returns null or a live `Channel`.
+    unsafe { LiveRef::from_raw(funcs_retired::native::reovim_channel_find_native(id)) }
 }
 
-fn find(id: u64) -> *mut u8 {
-    // SAFETY: Main-thread channel lookup via `ChannelTable`.
-    unsafe { funcs_retired::native::reovim_channel_find_native(id).cast::<u8>() }
+#[inline]
+fn find_job(id: u64, show: bool) -> Option<ChannelHandle> {
+    // SAFETY: Non-null pointer from `reovim_system_find_job` is a live `Channel` on the main thread.
+    unsafe { LiveRef::from_raw(system::reovim_system_find_job(id, show).cast()) }
 }
+
 #[inline]
 fn init_num_ret(ret: &mut Value, is_secure: bool) -> bool {
-    ret.kind = NUMBER;
-    ret.data.number = 0;
+    ValueMut::from_value(ret).set_number(0);
     !is_secure
 }
 
 fn invalid() {
     safe_tv::emit_error(c"E474: Invalid argument");
+}
+
+#[inline]
+fn list_len(v: &Value) -> usize {
+    safe_tv::list_ref(v).map_or(0, |l| ListRef::from_ref(l).len().max(0) as usize)
+}
+
+/// Resolves the initial `jobwait()` timeout in milliseconds (`-1` means wait indefinitely).
+#[inline]
+pub(crate) fn initial_jobwait_timeout(arg1: Option<&Value>) -> i32 {
+    match arg1.and_then(|v| TypvalRef::from_ref(v).as_number()) {
+        Some(ms) if ms >= 0 => ms as i32,
+        _ => -1,
+    }
+}
+
+/// Decrements a positive `jobwait()` timeout budget by elapsed nanoseconds.
+#[inline]
+pub(crate) fn next_jobwait_timeout(remaining: i32, before_ns: u64, now_ns: u64) -> i32 {
+    0.min(remaining.wrapping_sub((now_ns.wrapping_sub(before_ns) / 1_000_000) as i32))
+}
+
+fn close_channel(id: u64, part: i32, emit_on_false_only: bool) -> bool {
+    let mut error = ptr::null();
+    // SAFETY: `id` and `part` are validated; `error` is a valid out-pointer on the main thread.
+    unsafe {
+        let res = funcs_retired::native::reovim_channel_close_native(id, part, &mut error);
+        if (!emit_on_false_only && !error.is_null()) || (emit_on_false_only && !res) {
+            (crate::value::typval_retired::reovim_value_message)(error);
+        }
+        res
+    }
 }
 
 pub(crate) fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
@@ -119,16 +168,7 @@ pub(crate) fn reovim_f_chanclose(args: &mut [Value], ret: &mut Value) {
         };
         part = parsed.part_id();
     }
-    let mut error = ptr::null();
-    // SAFETY: `chan_id` and `part` are validated; `error` is a valid out-pointer on the main thread.
-    let res = unsafe {
-        let res =
-            funcs_retired::native::reovim_channel_close_native(chan_id as u64, part, &mut error);
-        if !res {
-            (crate::value::typval_retired::reovim_value_message)(error);
-        }
-        res
-    };
+    let res = close_channel(chan_id as u64, part, true);
     ValueMut::from_value(ret).set_number(i64::from(res));
 }
 
@@ -145,47 +185,41 @@ pub(crate) fn reovim_f_chansend(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let id = id_num as u64;
-    // SAFETY: `id`, `arg1`, and `ret` are valid references on the editor main thread.
-    unsafe {
-        let crlf = if UNIX {
-            false
-        } else {
-            let channel = find(id);
-            !channel.is_null() && !(*chan_field::<*mut c_void>(channel, CHAN_TERM_OFFSET)).is_null()
-        };
-        let mut len = 0isize;
-        let input = if arg1.kind == BLOB {
-            let blob = arg1.data.blob;
-            len = if blob.is_null() {
-                0
-            } else {
-                (*blob).array.len as isize
-            };
-            if len > 0 {
-                let p = crate::allocation::xmalloc(len as usize).cast::<u8>();
-                ptr::copy_nonoverlapping((*blob).array.data, p, len as usize);
-                p
-            } else {
-                ptr::null_mut()
-            }
-        } else {
-            system::reovim_system_save_string(arg1, &mut len, false, crlf)
-        };
-        if input.is_null() {
+    let crlf = if UNIX {
+        false
+    } else {
+        find_channel(id).is_some_and(|ch| !ch.read(CH_TERM).is_null())
+    };
+    let (input, len) = if arg1.kind == BLOB {
+        let bytes = safe_tv::blob_bytes(arg1);
+        if bytes.is_empty() {
             return;
         }
-        let mut error = ptr::null();
-        ret.data.number = funcs_retired::native::reovim_channel_send_native(
+        (crate::value::duplicate_bytes(bytes), bytes.len())
+    } else {
+        let mut len = 0isize;
+        let ptr = system::reovim_system_save_string(arg1, &mut len, false, crlf);
+        if ptr.is_null() {
+            return;
+        }
+        (ptr, len as usize)
+    };
+    let mut error = ptr::null();
+    // SAFETY: `input` is an owned heap buffer of `len` bytes; `error` is a valid out-pointer on the main thread.
+    let sent = unsafe {
+        let sent = funcs_retired::native::reovim_channel_send_native(
             id,
             input,
-            len as usize,
+            len,
             true,
             &mut error,
-        ) as i64;
+        );
         if !error.is_null() {
             (crate::value::typval_retired::reovim_value_message)(error);
         }
-    }
+        sent
+    };
+    ValueMut::from_value(ret).set_number(sent as i64);
 }
 
 pub(crate) fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
@@ -196,17 +230,11 @@ pub(crate) fn reovim_f_jobpid(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    // SAFETY: `id` and `ret` are valid on the editor main thread.
-    unsafe {
-        let channel = system::reovim_system_find_job(id as u64, true);
-        if channel.is_null() {
-            return;
-        }
-        ret.data.number = i64::from(*chan_field::<i32>(
-            channel,
-            CHAN_PROC_OFFSET + PROC_PID_OFFSET,
-        ));
-    }
+    let Some(ch) = find_job(id as u64, true) else {
+        return;
+    };
+    let pid = ch.sub_ref::<ProcTag, _>(CH_PROC).read(PROC_PID);
+    ValueMut::from_value(ret).set_number(i64::from(pid));
 }
 
 pub(crate) fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
@@ -225,23 +253,19 @@ pub(crate) fn reovim_f_jobresize(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    // SAFETY: `id`, `cols`, `rows`, and `ret` are valid on the editor main thread.
-    unsafe {
-        let channel = system::reovim_system_find_job(id as u64, true);
-        if channel.is_null() {
-            return;
-        }
-        if *chan_field::<i32>(channel, CHAN_PROC_OFFSET + PROC_TYPE_OFFSET) != PTY_TYPE {
-            safe_tv::emit_error(c"E904: channel is not a pty");
-            return;
-        }
-        funcs_retired::native::pty_proc_resize(
-            chan_field::<c_void>(channel, CHAN_PROC_OFFSET).cast(),
-            cols as u16,
-            rows as u16,
-        );
-        ret.data.number = 1;
+    let Some(ch) = find_job(id as u64, true) else {
+        return;
+    };
+    let proc = ch.sub_ref::<ProcTag, _>(CH_PROC);
+    if proc.read(PROC_TYPE) != PTY_TYPE {
+        safe_tv::emit_error(c"E904: channel is not a pty");
+        return;
     }
+    // SAFETY: `proc` is a live PTY `Proc` on the editor main thread.
+    unsafe {
+        funcs_retired::native::pty_proc_resize(proc.as_ptr().cast(), cols as u16, rows as u16);
+    }
+    ValueMut::from_value(ret).set_number(1);
 }
 
 pub(crate) fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
@@ -252,26 +276,17 @@ pub(crate) fn reovim_f_jobstop(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     };
-    // SAFETY: `id` and `ret` are valid on the editor main thread.
-    unsafe {
-        let channel = system::reovim_system_find_job(id as u64, false);
-        if channel.is_null() {
-            return;
-        }
-        let mut error = ptr::null();
-        if *chan_field::<bool>(channel, CHAN_IS_RPC_OFFSET) {
-            funcs_retired::native::reovim_channel_close_native(
-                *chan_field::<u64>(channel, CHAN_ID_OFFSET),
-                PARTS[4],
-                &mut error,
-            );
-        }
-        funcs_retired::native::proc_stop(chan_field::<c_void>(channel, CHAN_PROC_OFFSET).cast());
-        ret.data.number = 1;
-        if !error.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(error);
-        }
+    let Some(ch) = find_job(id as u64, false) else {
+        return;
+    };
+    if ch.read(CH_IS_RPC) {
+        close_channel(ch.read(CH_ID), PARTS[4], false);
     }
+    // SAFETY: `ch` is a live job `Channel` on the editor main thread.
+    unsafe {
+        funcs_retired::native::proc_stop(ch.field_ptr(CH_PROC).cast());
+    }
+    ValueMut::from_value(ret).set_number(1);
 }
 
 pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
@@ -296,15 +311,18 @@ pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
     };
     let mut addressbuf = [0u8; 65];
     let address = safe_tv::get_string_buf(arg1, &mut addressbuf).unwrap_or(c"");
-    // SAFETY: `args`, `address`, and `ret` are valid references on the editor main thread.
+    let mut rpc = false;
+    let mut reader = empty_callback_reader();
+    let opts_ptr = args.get(2).and_then(|v| TypvalRef::from_ref(v).as_dict_ptr());
+    if let Some(arg2) = args.get(2)
+        && let Some(dref) = safe_tv::dict_ref(arg2).map(DictRef::from_ref)
+    {
+        rpc = dref.get_number_def(c"rpc", 0) != 0;
+        reader.buffered = dref.get_number_def(c"data_buffered", 0) != 0;
+    }
+    // SAFETY: `opts_ptr` (when `Some`) is a live `Dict` and `address` is a NUL-terminated `CStr` on the main thread.
     let id = unsafe {
-        let mut rpc = false;
-        let mut reader = empty_callback_reader();
-        if let Some(arg2) = args.get(2)
-            && let Some(opts) = TypvalRef::from_ref(arg2).as_dict_ptr()
-        {
-            let dref = DictRef::from_ref(&*opts);
-            rpc = dref.get_number_def(c"rpc", 0) != 0;
+        if let Some(opts) = opts_ptr {
             if !crate::value::reovim_tv_dict_get_callback(
                 opts,
                 c"on_data".as_ptr().cast(),
@@ -313,7 +331,6 @@ pub(crate) fn reovim_f_sockconnect(args: &mut [Value], ret: &mut Value) {
             ) {
                 return;
             }
-            reader.buffered = dref.get_number_def(c"data_buffered", 0) != 0;
             if reader.buffered && reader.callback.kind == 0 {
                 reader.dict = opts;
             }
@@ -343,12 +360,15 @@ pub(crate) fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
         invalid();
         return;
     }
-    // SAFETY: `args` and `ret` are valid references on the editor main thread.
+    let mut reader = empty_callback_reader();
+    let opts = TypvalRef::from_ref(&args[0])
+        .as_dict_ptr()
+        .unwrap_or(ptr::null_mut());
+    let dref = safe_tv::dict_ref(&args[0]).map(DictRef::from_ref);
+    let rpc = dref.is_some_and(|d| d.get_number_def(c"rpc", 0) != 0);
+    reader.buffered = dref.is_some_and(|d| d.get_number_def(c"stdin_buffered", 0) != 0);
+    // SAFETY: `opts` is null or a live `Dict` on the main thread; `PRINT_CALLBACK` is static storage.
     let id = unsafe {
-        let mut reader = empty_callback_reader();
-        let opts = args[0].data.dict;
-        let dref = DictRef::from_ptr(opts);
-        let rpc = dref.is_some_and(|d| d.get_number_def(c"rpc", 0) != 0);
         if !crate::value::reovim_tv_dict_get_callback(
             opts,
             c"on_stdin".as_ptr().cast(),
@@ -365,7 +385,6 @@ pub(crate) fn reovim_f_stdioopen(args: &mut [Value], ret: &mut Value) {
         ) {
             return;
         }
-        reader.buffered = dref.is_some_and(|d| d.get_number_def(c"stdin_buffered", 0) != 0);
         if reader.buffered && reader.callback.kind == 0 {
             reader.dict = opts;
         }
@@ -390,74 +409,61 @@ pub(crate) fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
         channel_builtins_funcs_retired::jobwait_invalid();
         return;
     }
-    // SAFETY: `args` and `result` are valid references on the editor main thread.
+    let mut jobs: Vec<Option<ChannelHandle>> = Vec::with_capacity(list_len(&args[0]));
+    let queue = channel_builtins_funcs_retired::jobwait_queue();
+    let mut remaining = initial_jobwait_timeout(args.get(1));
+    let busy = remaining != 0;
+
+    // SAFETY: `args[0]` is a valid `LIST`, `queue` is an owned multiqueue, and all channel/proc FFI calls run on the editor main thread.
     unsafe {
-        let list = args[0].data.list;
-        let initial_len = ListRef::from_ptr(list).map_or(0, |l| l.len().max(0) as usize);
-        let mut jobs: Vec<*mut u8> = Vec::with_capacity(initial_len);
-        let queue = channel_builtins_funcs_retired::jobwait_queue();
-        let mut item = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
-        while !item.is_null() {
-            let value = TypvalRef::from_ref(&(*item).value);
-            let channel = value.as_number().map_or(ptr::null_mut(), |n| {
-                funcs_retired::native::reovim_channel_find_native(n as u64).cast::<u8>()
-            });
-            if channel.is_null()
-                || *chan_field::<i32>(channel, CHAN_STREAMTYPE_OFFSET) != STREAM_PROC
-            {
-                jobs.push(ptr::null_mut());
-            } else if channel_builtins_funcs_retired::jobwait_stopped(chan_field::<c_void>(
-                channel,
-                CHAN_PROC_OFFSET,
-            )) {
-                funcs_retired::native::proc_wait(
-                    chan_field::<c_void>(channel, CHAN_PROC_OFFSET),
-                    -1,
-                    ptr::null_mut(),
-                );
-                jobs.push(ptr::null_mut());
-            } else {
-                jobs.push(channel);
-                funcs_retired::native::reovim_channel_incref_native(channel.cast());
-                if *chan_field::<i32>(channel, CHAN_PROC_STATUS_OFFSET) < 0 {
-                    funcs_retired::native::multiqueue_process_events(
-                        (*chan_field::<*mut c_void>(channel, CHAN_EVENTS_OFFSET)).cast(),
+        for item in safe_tv::ListIter::from_val(&args[0]) {
+            let ch = TypvalRef::from_ref(item)
+                .as_number()
+                .and_then(|n| find_channel(n as u64))
+                .filter(|ch| ch.read(CH_STREAMTYPE) == STREAM_PROC);
+            match ch {
+                None => jobs.push(None),
+                Some(ch)
+                    if channel_builtins_funcs_retired::jobwait_stopped(ch.field_ptr(CH_PROC)) =>
+                {
+                    funcs_retired::native::proc_wait(
+                        ch.field_ptr(CH_PROC),
+                        -1,
+                        ptr::null_mut(),
                     );
-                    funcs_retired::native::multiqueue_replace_parent(
-                        (*chan_field::<*mut c_void>(channel, CHAN_EVENTS_OFFSET)).cast(),
-                        queue.cast(),
-                    );
+                    jobs.push(None);
+                }
+                Some(ch) => {
+                    jobs.push(Some(ch));
+                    funcs_retired::native::reovim_channel_incref_native(ch.as_ptr());
+                    if ch.read(CH_PROC_STATUS) < 0 {
+                        let events = ch.read(CH_EVENTS);
+                        funcs_retired::native::multiqueue_process_events(events.cast());
+                        funcs_retired::native::multiqueue_replace_parent(
+                            events.cast(),
+                            queue.cast(),
+                        );
+                    }
                 }
             }
-            item = (*item).next;
         }
-        let mut remaining = -1i32;
-        let mut before = 0;
-        if let Some(arg1) = args.get(1)
-            && let Some(ms) = TypvalRef::from_ref(arg1).as_number()
-            && ms >= 0
-        {
-            remaining = ms as i32;
-            before = funcs_retired::native::os_hrtime();
-        }
-        let busy = remaining != 0;
+        let mut before = if remaining > 0 {
+            funcs_retired::native::os_hrtime()
+        } else {
+            0
+        };
         if busy {
             funcs_retired::native::ui_busy_start();
             funcs_retired::native::ui_flush();
         }
         let mut i = 0usize;
-        while i < ListRef::from_ptr(list).map_or(0, |l| l.len().max(0) as usize) {
+        while i < list_len(&args[0]) {
             if remaining == 0 {
                 break;
             }
-            let channel = jobs.get(i).copied().unwrap_or(ptr::null_mut());
-            if !channel.is_null() {
+            if let Some(ch) = jobs.get(i).copied().flatten() {
                 if funcs_retired::native::proc_wait(
-                    chan_field::<c_void>(channel, CHAN_PROC_OFFSET),
+                    ch.field_ptr(CH_PROC),
                     remaining,
                     queue.cast(),
                 ) < 0
@@ -466,41 +472,33 @@ pub(crate) fn reovim_jobwait(args: &mut [Value], result: &mut Value) {
                 }
                 if remaining > 0 {
                     let now = funcs_retired::native::os_hrtime();
-                    remaining = 0
-                        .min(remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i32));
+                    remaining = next_jobwait_timeout(remaining, before, now);
                     before = now;
                 }
             }
             i += 1;
         }
-        let final_len = ListRef::from_ptr(list).map_or(0, |l| l.len().max(0) as usize);
-        let returned = crate::value::reovim_tv_list_alloc(final_len as isize);
+        let final_len = list_len(&args[0]);
+        let mut out = safe_tv::ListOut::alloc_ret(result, final_len as isize);
         for i in 0..final_len {
-            let channel = jobs.get(i).copied().unwrap_or(ptr::null_mut());
-            if channel.is_null() {
-                crate::value::reovim_tv_list_append_number(returned, -3);
-            } else {
-                funcs_retired::native::multiqueue_process_events(
-                    (*chan_field::<*mut c_void>(channel, CHAN_EVENTS_OFFSET)).cast(),
-                );
-                funcs_retired::native::multiqueue_replace_parent(
-                    (*chan_field::<*mut c_void>(channel, CHAN_EVENTS_OFFSET)).cast(),
-                    (*channel_builtins_funcs_retired::main_events()).cast(),
-                );
-                crate::value::reovim_tv_list_append_number(
-                    returned,
-                    i64::from(*chan_field::<i32>(channel, CHAN_PROC_STATUS_OFFSET)),
-                );
-                funcs_retired::native::reovim_channel_decref_native(channel.cast());
+            match jobs.get(i).copied().flatten() {
+                None => out.push_number(-3),
+                Some(ch) => {
+                    let events = ch.read(CH_EVENTS);
+                    funcs_retired::native::multiqueue_process_events(events.cast());
+                    funcs_retired::native::multiqueue_replace_parent(
+                        events.cast(),
+                        (*channel_builtins_funcs_retired::main_events()).cast(),
+                    );
+                    out.push_number(i64::from(ch.read(CH_PROC_STATUS)));
+                    funcs_retired::native::reovim_channel_decref_native(ch.as_ptr());
+                }
             }
         }
         funcs_retired::native::multiqueue_free(queue.cast());
         if busy {
             funcs_retired::native::ui_busy_stop();
         }
-        (*returned).refs += 1;
-        result.kind = LIST;
-        result.data.list = returned;
     }
 }
 
@@ -509,7 +507,10 @@ pub mod channel_builtins_funcs_retired;
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelStream, SocketMode};
+    use super::{
+        ChannelStream, NUMBER, STRING, SocketMode, Value, initial_jobwait_timeout,
+        next_jobwait_timeout,
+    };
 
     #[test]
     fn channel_stream_and_socket_mode_parsers_match_vim_names() {
@@ -525,5 +526,27 @@ mod tests {
         assert_eq!(SocketMode::parse(b"udp"), None);
         assert!(SocketMode::Tcp.is_tcp());
         assert!(!SocketMode::Pipe.is_tcp());
+    }
+
+    #[test]
+    fn jobwait_timeout_helpers_cover_absent_negative_and_positive_budgets() {
+        let non_neg = Value::from_scalar(crate::value::ScalarSnapshot::Number(250), 0);
+        let zero = Value::from_scalar(crate::value::ScalarSnapshot::Number(0), 0);
+        let neg = Value::from_scalar(crate::value::ScalarSnapshot::Number(-5), 0);
+        let str_val = Value {
+            kind: STRING,
+            lock: 0,
+            data: crate::value::Payload {
+                string: core::ptr::null_mut(),
+            },
+        };
+        assert_eq!(non_neg.kind, NUMBER);
+        assert_eq!(initial_jobwait_timeout(None), -1);
+        assert_eq!(initial_jobwait_timeout(Some(&neg)), -1);
+        assert_eq!(initial_jobwait_timeout(Some(&str_val)), -1);
+        assert_eq!(initial_jobwait_timeout(Some(&zero)), 0);
+        assert_eq!(initial_jobwait_timeout(Some(&non_neg)), 250);
+        assert_eq!(next_jobwait_timeout(100, 1_000_000, 26_500_000), 0);
+        assert_eq!(next_jobwait_timeout(10, 1_000_000, 26_500_000), -15);
     }
 }
