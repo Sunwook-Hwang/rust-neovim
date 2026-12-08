@@ -87,6 +87,10 @@ impl SignDefinitionRegistry {
             .map_or(ptr::null(), |&idx| &raw const self.entries[idx].def)
     }
 
+    fn get_copy(&self, name: &[u8]) -> Option<Definition> {
+        self.index.get(name).map(|&idx| self.entries[idx].def)
+    }
+
     fn get_or_insert(&mut self, name: &[u8]) -> (&mut OwnedSignDef, bool) {
         if let Some(&idx) = self.index.get(name) {
             return (&mut self.entries[idx], false);
@@ -175,6 +179,7 @@ pub mod builtins;
 pub mod commands;
 pub mod retired;
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Definition {
     pub name: *mut u8,
     pub icon: *mut u8,
@@ -185,15 +190,10 @@ pub struct Definition {
     pub number: i32,
     pub priority: i32,
 }
-/// `offsetof(buf_T, b_marktree)`
-const BUFFER_TREE: usize = 12504;
 /// `UPD_NOT_VALID`
 const REDRAW_INVALID: i32 = 40;
-/// `offsetof(buf_T, b_next)`, `offsetof(buf_T, b_ml.ml_line_count)`, `offsetof(buf_T, b_fnum)`
+/// `offsetof(buf_T, b_next)`, `offsetof(buf_T, b_fname)`
 pub(super) const BUFFER_NEXT: usize = reovim_base::typed_refs::buf::NEXT.offset();
-const BUFFER_LINES: usize = reovim_base::typed_refs::buf::LINES.offset();
-const BUFFER_NUMBER: usize = reovim_base::typed_refs::buf::NUMBER.offset();
-/// `offsetof(buf_T, b_fname)`
 pub(super) const BUFFER_NAME: usize = reovim_base::typed_refs::buf::FNAME.offset();
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
@@ -208,14 +208,6 @@ pub(super) fn host_first_break() -> unsafe extern "C" fn(i32, i32) -> bool {
 #[inline(always)]
 pub(super) fn host_error_texts() -> *const *const u8 {
     (&raw const retired::ERROR_TEXTS).cast()
-}
-#[inline(always)]
-pub(super) fn host_create_namespace() -> unsafe extern "C" fn(ApiString) -> i64 {
-    unsafe extern "C" fn create(name: ApiString) -> i64 {
-        // SAFETY: Same contract as the `extern "C"` API entry this pointer used to name.
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native(name) }
-    }
-    create
 }
 #[inline(always)]
 pub(super) fn host_first_buffer() -> *const *mut c_void {
@@ -290,6 +282,10 @@ pub(crate) fn lookup_bytes(name: &[u8]) -> *const Definition {
     SIGN_DEFINITIONS.with(|reg| reg.borrow().get_ptr(name))
 }
 
+fn lookup_def(name: &[u8]) -> Option<Definition> {
+    SIGN_DEFINITIONS.with(|reg| reg.borrow().get_copy(name))
+}
+
 fn is_wildcard_sign_group(group: &[u8]) -> bool {
     group == b"*"
 }
@@ -357,42 +353,38 @@ pub(crate) unsafe fn sign_cmd_idx(begin: *const u8, end: *mut u8) -> i32 {
     sign_cmd_idx_bytes(word)
 }
 
-pub(crate) fn describe_sign_text_into(buffer: &mut [u8; 64], text: &[u32; 2]) -> usize {
+pub(crate) fn describe_sign_text_into(buffer: &mut [u8], text: &[u32; 2]) -> usize {
     let mut position = 0;
     for &sc in text {
-        // SAFETY: `buffer` has 64 bytes of capacity (exceeding `2 * MAX_SCHAR_SIZE + 1`).
-        let len = unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(
-                buffer.as_mut_ptr().add(position),
-                sc,
-            )
-        };
+        if sc == 0 {
+            break;
+        }
+        let len = crate::grid::controller::schar_write_into(sc, &mut buffer[position..]);
         if len == 0 {
             break;
         }
         position += len;
     }
+    buffer[position] = 0;
     position
 }
 
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn describe_sign_text(buffer: *mut u8, text: *const u32) -> usize {
-    // SAFETY: Caller passes a writable destination buffer and a 2-element `schar_T` array.
-    unsafe {
-        let mut position = 0;
-        for i in 0..2 {
-            let len = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(
-                buffer.add(position),
-                *text.add(i),
-            );
-            if len == 0 {
-                break;
+    // SAFETY: Caller passes a writable destination buffer (>= 2 * MAX_SCHAR_SIZE + 1) and a 2-element `schar_T` array.
+    let (arr, out) = unsafe {
+        let arr = *text.cast::<[u32; 2]>();
+        let need = crate::grid::controller::schar_len(arr[0])
+            + if arr[0] == 0 {
+                0
+            } else {
+                crate::grid::controller::schar_len(arr[1])
             }
-            position += len;
-        }
-        position
-    }
+            + 1;
+        (arr, core::slice::from_raw_parts_mut(buffer, need))
+    };
+    describe_sign_text_into(out, &arr)
 }
 fn unescape_sign_text_in_place(bytes: &mut [u8]) -> usize {
     let mut read = 0;
@@ -445,6 +437,7 @@ pub unsafe extern "C" fn init_sign_text(
                 .cast_const()
                 .cast::<i32>()
                 == 0;
+        let out = &mut *output.cast::<[u32; 2]>();
         let mut cells = 0i32;
         let mut s = text;
         while s < end {
@@ -464,7 +457,7 @@ pub unsafe extern "C" fn init_sign_text(
                         arabic,
                     )
                 },
-                |p, len| crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(p, len),
+                |p, len| crate::grid::controller::schar_from_buf(p, len),
             );
             let width_options = crate::value::mbyte::retired::reovim_width_options();
             if !crate::unicode::reovim_isprint(code, width_options.chartab) {
@@ -479,9 +472,9 @@ pub unsafe extern "C" fn init_sign_text(
                 cells += width;
                 break;
             }
-            *output.offset(cells as isize) = sc;
+            out[cells as usize] = sc;
             if width == 2 {
-                *output.offset(cells as isize + 1) = 0;
+                out[cells as usize + 1] = 0;
             }
             cells += width;
             s = s.add(length as usize);
@@ -492,7 +485,7 @@ pub unsafe extern "C" fn init_sign_text(
             }
             return 0;
         }
-        finalize_sign_cells(&mut *output.cast::<[u32; 2]>(), cells);
+        finalize_sign_cells(out, cells);
         1
     }
 }
@@ -556,24 +549,15 @@ pub(crate) unsafe fn sign_define_by_name(
                     (*sh).number_highlight = (*sp).number;
                     (*sh).cursorline_highlight = (*sp).cursorline;
                     if !redrawn {
-                        let mut w = *crate::value::window::host::first_win();
-                        while !w.is_null() {
-                            let buffer = *w
-                                .cast::<u8>()
-                                .add(crate::value::window::WIN_BUFFER)
-                                .cast::<*mut c_void>();
-                            if let Some(buf_ref) = BufferRef::from_raw(buffer)
-                                && buf_has_signs(buf_ref)
+                        for win in crate::value::window::host::windows_live_iter() {
+                            if let Some(buf) = win.buffer()
+                                && buf_has_signs(buf.raw())
                             {
                                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(
-                                    buffer,
+                                    buf.as_ptr(),
                                     REDRAW_INVALID,
                                 );
                             }
-                            w = *w
-                                .cast::<u8>()
-                                .add(crate::value::window::WIN_NEXT)
-                                .cast::<*mut c_void>();
                         }
                         redrawn = true;
                     }
@@ -741,8 +725,8 @@ pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut List) {
     }
 }
 pub(crate) fn tree(buffer: BufferRef) -> *mut crate::marktree::Tree {
-    // SAFETY: `buffer` is a live `BufferRef` and `BUFFER_TREE` is `offsetof(buf_T, b_marktree)`.
-    unsafe { buffer.as_ptr().cast::<u8>().add(BUFFER_TREE).cast() }
+    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree.
+    unsafe { buffer.field(reovim_state::typed_refs::buf::MARKTREE).cast() }
 }
 
 pub(crate) fn mark_decor(mark: crate::marktree::Key) -> crate::decoration::InlineDecoration {
@@ -771,7 +755,7 @@ pub(crate) fn buf_set_sign(
     // SAFETY: `buffer` is a live `BufferRef`, `sp` is a live `Definition`, and editor state is live on the main thread.
     unsafe {
         let create = |g: &CStr| {
-            (host_create_namespace())(ApiString {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native(ApiString {
                 data: g.as_ptr().cast_mut().cast(),
                 size: g.to_bytes().len(),
             })
@@ -814,7 +798,7 @@ pub(crate) fn buf_set_sign(
             } else {
                 0
             };
-        let count = *buffer.as_ptr().cast::<u8>().add(BUFFER_LINES).cast::<i32>();
+        let count = buffer.line_count();
         crate::extmark::extmark_set(
             buffer.as_ptr(),
             ns,
@@ -982,20 +966,17 @@ pub(crate) fn sign_place(
     {
         return 0;
     }
-    let sp_ptr = lookup_bytes(name.to_bytes());
-    if sp_ptr.is_null() {
+    let Some(sp) = lookup_def(name.to_bytes()) else {
         report_sign_error(SignError::UnknownSign, name);
         return 0;
-    }
-    // SAFETY: `sp_ptr` points to a pinned `OwnedSignDef::def` alive in `SIGN_DEFINITIONS`.
-    let sp = unsafe { &*sp_ptr };
+    };
     if priority == -1 {
         priority = if sp.priority != -1 { sp.priority } else { 10 };
     }
     if line > 0 {
-        buf_set_sign(buffer, id, group, priority, line, sp);
+        buf_set_sign(buffer, id, group, priority, line, &sp);
     } else {
-        line = buf_mod_sign(buffer, id, group, priority, sp);
+        line = buf_mod_sign(buffer, id, group, priority, &sp);
     }
     if line <= 0 {
         report_sign_error(SignError::CannotChangeSign, name);
@@ -1044,14 +1025,10 @@ pub(crate) fn sign_unplace(
         return sign_unplace_inner(buf, id, group, atline);
     }
     let mut result = 1;
-    // SAFETY: `firstbuf` heads the live main-thread buffer list.
-    let mut current = unsafe { *host_first_buffer() };
-    while let Some(buf_ref) = BufferRef::from_raw(current) {
+    for buf_ref in crate::value::window::host::buffers_iter() {
         if sign_unplace_inner(buf_ref, id, group, atline) == 0 {
             result = 0;
         }
-        // SAFETY: `buf_ref` is a live `BufferRef` and `BUFFER_NEXT` is `offsetof(buf_T, b_next)`.
-        current = unsafe { *current.cast::<u8>().add(BUFFER_NEXT).cast::<*mut c_void>() };
     }
     result
 }
@@ -1131,11 +1108,7 @@ pub(crate) fn sign_get_placed_in_buf(
     unsafe {
         let dict = value::reovim_tv_dict_alloc();
         value::reovim_tv_list_append_dict(out, dict);
-        let nr = *buffer
-            .as_ptr()
-            .cast::<u8>()
-            .add(BUFFER_NUMBER)
-            .cast::<i32>();
+        let nr = buffer.number();
         value::reovim_tv_dict_add_nr(dict, c"bufnr".as_ptr().cast(), 5, nr as i64);
         let list = value::reovim_tv_list_alloc(-3);
         value::reovim_tv_dict_add_list(dict, c"signs".as_ptr().cast(), 5, list);
@@ -1207,17 +1180,12 @@ pub(crate) fn sign_get_placed(
     group: Option<&CStr>,
     out: &mut List,
 ) {
-    // SAFETY: `out` is a valid writable `List` and `firstbuf` heads the live main-thread buffer list.
-    unsafe {
-        if let Some(buf) = buffer {
-            sign_get_placed_in_buf(buf, line, id, group, out);
-        } else {
-            let mut b = *host_first_buffer();
-            while let Some(buf_ref) = BufferRef::from_raw(b) {
-                if buf_has_signs(buf_ref) {
-                    sign_get_placed_in_buf(buf_ref, 0, id, group, out);
-                }
-                b = *b.cast::<u8>().add(BUFFER_NEXT).cast::<*mut c_void>();
+    if let Some(buf) = buffer {
+        sign_get_placed_in_buf(buf, line, id, group, out);
+    } else {
+        for buf_ref in crate::value::window::host::buffers_iter() {
+            if buf_has_signs(buf_ref) {
+                sign_get_placed_in_buf(buf_ref, 0, id, group, out);
             }
         }
     }
@@ -1259,27 +1227,24 @@ pub(crate) fn sign_jump(id: i32, group: Option<&CStr>, buffer: BufferRef) -> i32
     // SAFETY: `buffer` is a live `BufferRef` and window/cmdline upcalls run on the main editor thread.
     unsafe {
         if !value::window::reovim_buf_jump_open_win(buffer.as_ptr()).is_null() {
-            let window = *crate::value::window::host::current_win();
-            (*window
-                .cast::<u8>()
-                .add(crate::value::window::host::win_cursor())
-                .cast::<value::mbyte::Position>())
-            .line = line;
-            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(window);
+            let mut win = crate::value::window::host::curwin_live_mut()
+                .expect("current window is non-null after jump");
+            let mut pos = win.read(reovim_state::typed_refs::win::CURSOR);
+            pos.line = line;
+            win.write(reovim_state::typed_refs::win::CURSOR, pos);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(win.as_ptr());
             crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1);
         } else {
-            let name = *buffer
-                .as_ptr()
-                .cast::<u8>()
-                .add(BUFFER_NAME)
-                .cast::<*const u8>();
-            if name.is_null() {
+            let live_buf = buffer.as_live();
+            if live_buf
+                .read(reovim_state::typed_refs::buf::FNAME)
+                .is_null()
+            {
                 report_plain_error(SignError::NoBufferName);
                 return -1;
             }
-            let name_len = garray::string_len(name);
-            let mut cmd = vec![0u8; name_len + 24];
-            let name_bytes = core::slice::from_raw_parts(name, name_len);
+            let name_bytes = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::FNAME);
+            let mut cmd = vec![0u8; name_bytes.len() + 24];
             let _ = format_sign_jump_edit_cmd_into(&mut cmd, i64::from(line), name_bytes);
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd.as_mut_ptr());
         }
@@ -1618,5 +1583,17 @@ mod signs_safe_tests {
         }
         assert_eq!(group_get_ns_bytes(None), 0);
         assert_eq!(group_get_ns_bytes(Some(b"*")), u32::MAX as i64);
+    }
+
+    #[test]
+    fn describe_sign_text_into_formats_and_nul_terminates() {
+        let mut buf = [0xAAu8; 64];
+        let n = super::describe_sign_text_into(&mut buf, &[b'>' as u32, b'!' as u32]);
+        assert_eq!(&buf[..n], b">!");
+        assert_eq!(buf[n], 0);
+
+        let n_empty = super::describe_sign_text_into(&mut buf, &[0, 0]);
+        assert_eq!(n_empty, 0);
+        assert_eq!(buf[0], 0);
     }
 }

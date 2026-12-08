@@ -581,13 +581,10 @@ fn bottom_border_char_index(col_idx: i32, left_adj: i32, bottom_left_char: u32) 
         5
     }
 }
-/// # Safety
-/// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
-    assert!(len < 32);
-    // SAFETY: Caller passes a valid slice of `len < 32` bytes starting at `buf`.
-    let bytes = unsafe { core::slice::from_raw_parts(buf, len) };
-    if len <= 4 {
+/// Pure Safe Rust screen character encoding from a bounded UTF-8 cluster slice (`len < 32`).
+pub(crate) fn schar_from_slice(bytes: &[u8]) -> u32 {
+    assert!(bytes.len() < 32);
+    if bytes.len() <= 4 {
         schar_pack_inline(bytes)
     } else {
         let idx = super::retired::glyph_insert(bytes);
@@ -597,22 +594,43 @@ pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
+pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
+    assert!(len < 32);
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        // SAFETY: Caller passes a valid slice of `len < 32` bytes starting at `buf`.
+        unsafe { core::slice::from_raw_parts(buf, len) }
+    };
+    schar_from_slice(bytes)
+}
+/// Writes the UTF-8 bytes of screen character `sc` into `out` and returns the byte count.
+pub(crate) fn schar_write_into(sc: u32, out: &mut [u8]) -> usize {
+    if schar_high(sc) {
+        super::retired::glyph_with_bytes(index(sc), |src| {
+            out[..src.len()].copy_from_slice(src);
+            src.len()
+        })
+    } else {
+        let bytes = sc.to_ne_bytes();
+        let len = schar_inline_len(sc);
+        out[..len].copy_from_slice(&bytes[..len]);
+        len
+    }
+}
+/// # Safety
+/// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn schar_get_adv(out: *mut *mut u8, sc: u32) -> usize {
-    // SAFETY: Caller provides a writable `*out` buffer large enough for the glyph bytes.
+    let len = schar_len(sc);
+    if len == 0 {
+        return 0;
+    }
+    // SAFETY: Caller provides a writable `*out` buffer of at least `len` bytes.
     unsafe {
-        if schar_high(sc) {
-            super::retired::glyph_with_bytes(index(sc), |src| {
-                ptr::copy_nonoverlapping(src.as_ptr(), *out, src.len());
-                *out = (*out).add(src.len());
-                src.len()
-            })
-        } else {
-            let bytes = sc.to_ne_bytes();
-            let len = schar_inline_len(sc);
-            ptr::copy_nonoverlapping(bytes.as_ptr(), *out, len);
-            *out = (*out).add(len);
-            len
-        }
+        let dst = core::slice::from_raw_parts_mut(*out, len);
+        let written = schar_write_into(sc, dst);
+        *out = (*out).add(written);
+        written
     }
 }
 /// Returns the UTF-8 byte length of screen character `sc`.
@@ -631,6 +649,15 @@ pub fn schar_get_ascii(sc: u32) -> i8 {
         0
     }
 }
+fn glyph_with_slice<T>(sc: u32, f: impl FnOnce(&[u8]) -> T) -> T {
+    if schar_high(sc) {
+        super::retired::glyph_with_bytes(index(sc), f)
+    } else {
+        let bytes = sc.to_ne_bytes();
+        let len = schar_inline_len(sc);
+        f(&bytes[..len])
+    }
+}
 fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
     if schar_high(sc) {
         super::retired::glyph_with_cstr(index(sc), |cstr| f(cstr.as_ptr()))
@@ -642,35 +669,25 @@ fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
 }
 /// Returns the first Unicode codepoint encoded in `sc`.
 pub fn schar_get_first_codepoint(sc: u32) -> i32 {
-    glyph_with(sc, &GridCtl, |p| {
-        // SAFETY: `glyph_with` supplies a valid NUL-terminated UTF-8 pointer.
-        unsafe { crate::utf8::reovim_utf_ptr2char(p) }
-    })
+    glyph_with_slice(sc, |bytes| crate::utf8::decode_with_length_slice(bytes).1)
 }
-fn schar_get_first_two_codepoints(sc: u32, _h: &GridCtl) -> (i32, i32) {
-    glyph_with(sc, &GridCtl, |p| {
-        // SAFETY: `glyph_with` supplies a valid NUL-terminated UTF-8 pointer.
-        unsafe {
-            let c0 = crate::utf8::reovim_utf_ptr2char(p);
-            let n = crate::utf8::reovim_utf_ptr2len(p);
-            let c1 = if c0 == 0 {
-                0
-            } else {
-                crate::utf8::reovim_utf_ptr2char(p.add(n as usize))
-            };
-            (c0, c1)
-        }
+fn schar_get_first_two_codepoints(sc: u32) -> (i32, i32) {
+    glyph_with_slice(sc, |bytes| {
+        let (n, c0) = crate::utf8::decode_with_length_slice(bytes);
+        let c1 = if c0 == 0 {
+            0
+        } else {
+            crate::utf8::decode_with_length_slice(&bytes[n..]).1
+        };
+        (c0, c1)
     })
 }
 /// Encodes a single Unicode codepoint `c` as a screen character.
 pub fn schar_from_char(c: i32) -> u32 {
-    // SAFETY: `b` has 32 bytes for UTF-8 encoding and `len` is returned by `reovim_utf_char2bytes`.
-    unsafe {
-        let c = sanitize_codepoint(c);
-        let mut b = [0; 32];
-        let len = crate::unicode::reovim_utf_char2bytes(c, b.as_mut_ptr());
-        schar_from_buf(b.as_ptr(), len as usize)
-    }
+    let c = sanitize_codepoint(c);
+    let mut b = [0u8; 32];
+    let len = crate::unicode::char2bytes_slice(c, &mut b);
+    schar_from_slice(&b[..len])
 }
 /// Clears the glyph cache if it has exceeded the 2 MiB threshold.
 pub fn schar_cache_clear_if_full() -> bool {
@@ -691,6 +708,7 @@ pub fn schar_cache_clear_if_full() -> bool {
 /// # Safety
 /// Arguments retain the corresponding Native grid controller contract.
 pub unsafe extern "C" fn grid_adjust(v: *mut View, row: *mut i32, col: *mut i32) -> *mut Grid {
+    // SAFETY: Caller passes valid `View`, `row`, and `col` pointers.
     unsafe {
         *row += (*v).row;
         *col += (*v).col;
@@ -861,6 +879,7 @@ pub fn grid_line_mirror(width: i32) {
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_free(g: *mut Grid) {
+    // SAFETY: Caller passes a valid mutable `Grid` whose planes were allocated by `grid_alloc`.
     unsafe {
         free(&GridCtl, (*g).chars.cast());
         free(&GridCtl, (*g).attrs.cast());
@@ -875,6 +894,7 @@ pub unsafe extern "C" fn grid_free(g: *mut Grid) {
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bool, valid: bool) {
+    // SAFETY: Caller passes a valid mutable `Grid` and non-negative dimensions on the main thread.
     unsafe {
         assert!(rows >= 0 && cols >= 0);
         let mut n = ptr::read(g);
@@ -922,8 +942,10 @@ pub unsafe extern "C" fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bo
     }
 }
 #[allow(clippy::too_many_arguments)]
+/// # Safety
+/// `g` must have valid `chars`, `attrs`, `vcols`, and `line_offset` allocations matching `rows * cols`.
 unsafe fn scroll_lines(
-    g: *mut Grid,
+    g: &mut Grid,
     row: i32,
     count: i32,
     end: i32,
@@ -932,15 +954,15 @@ unsafe fn scroll_lines(
     insert: bool,
     _h: &GridCtl,
 ) {
+    if count <= 0 {
+        return;
+    }
+    // SAFETY: Caller guarantees `g` has valid cell planes and `line_offset` allocations for `g.rows`.
     unsafe {
-        if count <= 0 {
-            return;
-        }
         for i in 0..count {
-            if width != (*g).cols {
-                let line_offsets =
-                    core::slice::from_raw_parts((*g).line_offset, (*g).rows as usize);
-                if let Some(mut planes) = borrow_grid_planes_mut(&mut *g) {
+            if width != g.cols {
+                let line_offsets = core::slice::from_raw_parts(g.line_offset, g.rows as usize);
+                if let Some(mut planes) = borrow_grid_planes_mut(g) {
                     planes.scroll_subwidth_step(
                         line_offsets,
                         SubwidthScrollSpec {
@@ -955,24 +977,25 @@ unsafe fn scroll_lines(
                     );
                 }
             } else {
-                let offsets = core::slice::from_raw_parts_mut((*g).line_offset, (*g).rows as usize);
+                let cols = g.cols as usize;
+                let offsets = core::slice::from_raw_parts_mut(g.line_offset, g.rows as usize);
                 let temp = rotate_line_offsets_step(offsets, row, end, count, i, insert);
-                if let Some(mut planes) = borrow_grid_planes_mut(&mut *g) {
-                    planes.clear_span(temp, (*g).cols as usize, false);
+                if let Some(mut planes) = borrow_grid_planes_mut(g) {
+                    planes.clear_span(temp, cols, false);
                 }
             }
         }
-        if !(*g).throttled {
-            crate::ui::retired::ui_call_grid_scroll(
-                (*g).handle as i64,
-                row as i64,
-                end as i64,
-                col as i64,
-                (col + width) as i64,
-                if insert { -count as i64 } else { count as i64 },
-                0,
-            );
-        }
+    }
+    if !g.throttled {
+        crate::ui::retired::ui_call_grid_scroll(
+            g.handle as i64,
+            row as i64,
+            end as i64,
+            col as i64,
+            (col + width) as i64,
+            if insert { -count as i64 } else { count as i64 },
+            0,
+        );
     }
 }
 /// # Safety
@@ -985,8 +1008,9 @@ pub unsafe extern "C" fn grid_ins_lines(
     col: i32,
     width: i32,
 ) {
+    // SAFETY: Caller passes a valid mutable `Grid` with allocated planes.
     unsafe {
-        scroll_lines(g, row, count, end, col, width, true, &GridCtl);
+        scroll_lines(&mut *g, row, count, end, col, width, true, &GridCtl);
     }
 }
 /// # Safety
@@ -999,8 +1023,9 @@ pub unsafe extern "C" fn grid_del_lines(
     col: i32,
     width: i32,
 ) {
+    // SAFETY: Caller passes a valid mutable `Grid` with allocated planes.
     unsafe {
-        scroll_lines(g, row, count, end, col, width, false, &GridCtl);
+        scroll_lines(&mut *g, row, count, end, col, width, false, &GridCtl);
     }
 }
 #[inline(always)]
@@ -1029,6 +1054,7 @@ pub unsafe extern "C" fn grid_put_linebuf(
     mut last_vcol: i32,
     flags: i32,
 ) {
+    // SAFETY: Caller guarantees `g` is a live `Grid` with valid cell planes and linebuf storage.
     unsafe {
         debug_assert!(row >= 0 && row < (*g).rows);
         end = end.min((*g).cols);
@@ -1301,6 +1327,7 @@ pub unsafe extern "C" fn grid_assign_handle(g: *mut Grid) {
     }
 }
 unsafe fn cluster(p: *const u8, len: i32, bounded: bool, h: &GridCtl) -> i32 {
+    // SAFETY: Caller guarantees `p` is readable for `len` bytes (when bounded) or NUL-terminated.
     unsafe {
         crate::grapheme::reovim_cluster_len(
             p,
@@ -1410,83 +1437,68 @@ pub unsafe extern "C" fn grid_line_puts(mut col: i32, text: *const u8, len: i32,
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn line_do_arabic_shape(buf: *mut u32, cols: i32) {
-    unsafe {
-        // SAFETY: the caller passes `cols` linebuf cells starting at `buf`.
-        let cells = core::slice::from_raw_parts(buf, cols.max(0) as usize);
-        // Branch-free (vectorizable) prescan: an all-ASCII row has nothing to shape.
-        if is_all_ascii_cells(cells) {
-            return;
-        }
-        let mut i = 0;
-        while i < cols {
-            let c = *buf.offset(i as isize);
-            // Single-byte ASCII cells (`< 0x80`) are never in the Arabic block.
-            if c >= 0x80
-                && is_arabic_first_byte(if schar_high(c) {
-                    super::retired::glyph_first_byte(index(c))
-                } else {
-                    c.to_ne_bytes()[0]
-                })
-            {
-                break;
-            }
-            i += 1;
-        }
-        if i == cols {
-            return;
-        }
-        let mut previous = 0;
-        let (mut c0, mut c1) = schar_get_first_two_codepoints(*buf.offset(i as isize), &GridCtl);
-        while i < cols {
-            let (next, next1) = schar_get_first_two_codepoints(
-                if i + 1 < cols {
-                    *buf.offset((i + 1) as isize)
-                } else {
-                    0
-                },
-                &GridCtl,
-            );
-            if c0 & 0xff00 == 0x0600 {
-                let mut new1 = c1;
-                let new0 = crate::regex::reovim_arabic_shape(c0, &mut new1, next, next1, previous);
-                if new0 != c0 || new1 != c1 {
-                    let mut old = [0; 32];
-                    {
-                        let mut __p = old.as_mut_ptr();
-                        let _ = schar_get_adv(&mut __p, *buf.offset(i as isize));
-                        *__p = 0;
-                    }
-                    let mut out = [0; 32];
-                    let mut n =
-                        crate::unicode::reovim_utf_char2bytes(new0, out.as_mut_ptr()) as usize;
-                    if new1 != 0 {
-                        n += crate::unicode::reovim_utf_char2bytes(new1, out.as_mut_ptr().add(n))
-                            as usize;
-                    }
-                    let off = (crate::text_unicode::reovim_text_charlen(c0)
-                        + if c1 != 0 {
-                            crate::text_unicode::reovim_text_charlen(c1)
-                        } else {
-                            0
-                        }) as usize;
-                    let mut rest = crate::garray::string_len(old.as_ptr().add(off));
-                    if rest + n + 1 > 32 {
-                        let bounds = crate::text_unicode::reovim_text_cp_bounds(
+    if cols <= 0 {
+        return;
+    }
+    // SAFETY: Caller passes `cols` mutable linebuf cells starting at `buf`.
+    let cells = unsafe { core::slice::from_raw_parts_mut(buf, cols as usize) };
+    // Branch-free (vectorizable) prescan: an all-ASCII row has nothing to shape.
+    if is_all_ascii_cells(cells) {
+        return;
+    }
+    let Some(mut i) = cells.iter().position(|&c| {
+        c >= 0x80
+            && is_arabic_first_byte(if schar_high(c) {
+                super::retired::glyph_first_byte(index(c))
+            } else {
+                c.to_ne_bytes()[0]
+            })
+    }) else {
+        return;
+    };
+    let mut previous = 0;
+    let (mut c0, mut c1) = schar_get_first_two_codepoints(cells[i]);
+    while i < cells.len() {
+        let (next, next1) = schar_get_first_two_codepoints(cells.get(i + 1).copied().unwrap_or(0));
+        if c0 & 0xff00 == 0x0600 {
+            let mut new1 = c1;
+            // SAFETY: Arabic shaping tables are initialized on the main editor thread.
+            let new0 =
+                unsafe { crate::regex::reovim_arabic_shape(c0, &mut new1, next, next1, previous) };
+            if new0 != c0 || new1 != c1 {
+                let mut old = [0u8; 32];
+                let old_len = schar_write_into(cells[i], &mut old);
+                let mut out = [0u8; 32];
+                let mut n = crate::unicode::char2bytes_slice(new0, &mut out);
+                if new1 != 0 {
+                    n += crate::unicode::char2bytes_slice(new1, &mut out[n..]);
+                }
+                let off = (crate::text_unicode::reovim_text_charlen(c0)
+                    + if c1 != 0 {
+                        crate::text_unicode::reovim_text_charlen(c1)
+                    } else {
+                        0
+                    }) as usize;
+                let mut rest = old_len.saturating_sub(off);
+                if rest + n + 1 > 32 {
+                    // SAFETY: `old` is NUL-terminated at `old_len` and `off + rest == old_len`.
+                    let bounds = unsafe {
+                        crate::text_unicode::reovim_text_cp_bounds(
                             old.as_ptr().add(off),
                             old.as_ptr().add(off + rest - 1),
                             1,
-                        );
-                        rest -= bounds.begin_off as usize + 1;
-                    }
-                    out[n..n + rest].copy_from_slice(&old[off..off + rest]);
-                    *buf.offset(i as isize) = schar_from_buf(out.as_ptr(), n + rest);
+                        )
+                    };
+                    rest -= bounds.begin_off as usize + 1;
                 }
+                out[n..n + rest].copy_from_slice(&old[off..off + rest]);
+                cells[i] = schar_from_slice(&out[..n + rest]);
             }
-            previous = c0;
-            c0 = next;
-            c1 = next1;
-            i += 1;
         }
+        previous = c0;
+        c0 = next;
+        c1 = next1;
+        i += 1;
     }
 }
 use crate::screen::field;
@@ -1496,15 +1508,16 @@ pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
     // SAFETY: `w` is a valid non-null `win_T` pointer with live grid/view fields.
     unsafe {
         let win_ref = WindowRef::from_raw_unchecked(w);
+        let live_win = win_ref.as_live();
         let o = &WIN_OFFSETS;
         let v = field::<View>(w, o[0]);
         let g = field::<Grid>(w, o[1]);
         let rows = *field::<i32>(w, o[2]);
         let cols = *field::<i32>(w, o[3]);
-        let floating = win_ref.read(win_fields::FLOATING);
+        let floating = live_win.is_floating();
         let want = crate::ui::reovim_ui_has(6) || floating;
         let has = !(*g).chars.is_null();
-        let height = win_ref.read(win_fields::VIEW_HEIGHT);
+        let height = live_win.view_height();
         if height > *field::<i32>(w, o[4]) {
             *field::<i32>(w, o[5]) = 0;
             let lines = field::<*mut c_void>(w, o[6]);
@@ -1534,8 +1547,8 @@ pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
             (*v).col = *field::<i32>(w, o[10]);
         } else {
             (*v).target = GridCtl.default();
-            (*v).row = win_ref.read(win_fields::ROW) + *field::<i32>(w, o[9]);
-            (*v).col = win_ref.read(win_fields::COL) + *field::<i32>(w, o[10]);
+            (*v).row = live_win.row() + *field::<i32>(w, o[9]);
+            (*v).col = live_win.col() + *field::<i32>(w, o[10]);
         }
         if (reovim_base::editor_globals::resizing_screen() || resized) && want {
             crate::ui::retired::ui_call_grid_resize(
@@ -1549,17 +1562,9 @@ pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
 }
 /// Looks up the window pointer owning grid handle `handle`, or null if none.
 pub fn get_win_by_grid_handle(handle: i32) -> *mut c_void {
-    // SAFETY: Window list pointers are valid `win_T` pointers on the main thread.
-    unsafe {
-        let mut w = *crate::value::window::host::first_win();
-        while !w.is_null() {
-            if (*field::<Grid>(w, WIN_OFFSETS[1])).handle == handle {
-                return w;
-            }
-            w = WindowRef::from_raw_unchecked(w).read(win_fields::NEXT);
-        }
-        ptr::null_mut()
-    }
+    crate::value::window::host::windows_live_iter()
+        .find(|w| w.read(win_fields::GRID_HANDLE) == handle)
+        .map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr)
 }
 /// Frees all grid buffers and glyph caches during shutdown.
 pub fn grid_free_all_mem() {
@@ -1573,8 +1578,8 @@ pub fn grid_free_all_mem() {
         free(&GridCtl, (*GridCtl.attrs()).cast());
         free(&GridCtl, (*GridCtl.vcols()).cast());
         free(&GridCtl, *GridCtl.scratch());
-        super::retired::glyph_destroy();
     }
+    super::retired::glyph_destroy();
 }
 fn get_bordertext_col(total: i32, width: i32, align: i32) -> i32 {
     match align {
@@ -1585,6 +1590,7 @@ fn get_bordertext_col(total: i32, width: i32, align: i32) -> i32 {
     }
 }
 unsafe fn string_cells(p: *const u8, h: &GridCtl) -> i32 {
+    // SAFETY: Caller passes a valid NUL-terminated string `p` on the main editor thread.
     unsafe {
         let w = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
@@ -1607,6 +1613,7 @@ unsafe fn grid_draw_bordertext(
     mut overflow: i32,
     h: &GridCtl,
 ) {
+    // SAFETY: `v` contains valid `VirtChunk` items and `hl` points to the active highlight table.
     unsafe {
         let default = *hl.offset(BORDER_HL[if bt == 0 { 0 } else { 1 }] as isize);
         if overflow > 0 {
@@ -1655,6 +1662,7 @@ pub unsafe extern "C" fn grid_draw_border(
     winbl: i32,
     mut hl: *mut i32,
 ) {
+    // SAFETY: Caller passes valid `Grid`, `WinConfig`, optional `adj` (4 ints), and optional `hl` table.
     unsafe {
         let o = &CONFIG_OFFSETS;
         let attrs = field::<i32>(config, o[0]);
@@ -1752,6 +1760,7 @@ fn malloc(_h: &GridCtl, n: usize) -> *mut c_void {
     unsafe { crate::allocation::reovim_xmalloc(n) }
 }
 unsafe fn free(_h: &GridCtl, p: *mut c_void) {
+    // SAFETY: `p` is null or was allocated by `reovim_xmalloc`/`reovim_xcalloc`.
     unsafe { crate::allocation::reovim_xfree(p) }
 }
 
@@ -1999,5 +2008,27 @@ mod tests {
             (lb.chars[0], lb.attrs[0], lb.vcols[0]),
             (ascii(b'z'), 7, -1)
         );
+    }
+
+    #[test]
+    fn schar_safe_slice_roundtrip_and_codepoint_decoding() {
+        let ascii_sc = schar_from_char(b'A' as i32);
+        assert_eq!(schar_len(ascii_sc), 1);
+        assert_eq!(schar_get_first_codepoint(ascii_sc), b'A' as i32);
+        assert_eq!(schar_get_first_two_codepoints(ascii_sc), (b'A' as i32, 0));
+
+        let mut out = [0u8; 32];
+        let written = schar_write_into(ascii_sc, &mut out);
+        assert_eq!(&out[..written], b"A");
+
+        // Multi-codepoint cluster (>4 bytes) uses glyph cache cleanly in Safe Rust.
+        let cluster = "e\u{0301}\u{0302}".as_bytes();
+        let hi_sc = schar_from_slice(cluster);
+        assert!(schar_high(hi_sc));
+        assert_eq!(schar_len(hi_sc), cluster.len());
+        assert_eq!(schar_get_first_codepoint(hi_sc), b'e' as i32);
+        assert_eq!(schar_get_first_two_codepoints(hi_sc), (b'e' as i32, 0x0301));
+        let written_hi = schar_write_into(hi_sc, &mut out);
+        assert_eq!(&out[..written_hi], cluster);
     }
 }
