@@ -513,7 +513,7 @@ unsafe fn get_winopts(buffer: *mut c_void) {
                 live_win.as_ptr(),
                 false,
             );
-            win_set_minimal_style(live_win.as_ptr());
+            win_set_minimal_style_live(&mut live_win);
         }
         if *super::FOLDLEVEL_START >= 0 {
             live_win.write(win::FOLDLEVEL, *super::FOLDLEVEL_START);
