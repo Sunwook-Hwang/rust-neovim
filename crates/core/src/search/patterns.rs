@@ -74,17 +74,6 @@ macro_rules! export {
         }
     };
 }
-macro_rules! export_abi {
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
-            // SAFETY: Caller upholds the `# Safety` contract for this exported search kernel.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-}
 macro_rules! export_safe_abi {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -436,12 +425,11 @@ fn line_has_rawstring_close(
     false
 }
 
-unsafe fn pat_has_uppercase(pat: *mut u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated regex pattern string.
+fn pat_has_uppercase(pat: &core::ffi::CStr) -> bool {
+    let m = magic(pat);
+    let bytes = pat.to_bytes();
+    // SAFETY: `bytes` is a subslice of valid NUL-terminated `pat`.
     unsafe {
-        let cstr = core::ffi::CStr::from_ptr(pat.cast());
-        let m = magic(cstr);
-        let bytes = cstr.to_bytes();
         pat_has_uppercase_bytes(
             bytes,
             m,
@@ -456,23 +444,30 @@ unsafe fn pat_has_uppercase(pat: *mut u8) -> bool {
         )
     }
 }
-export!(reovim_pat_has_uppercase,pat_has_uppercase,(pat:*mut u8) -> bool);
-unsafe fn ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated regex pattern string.
-    unsafe {
-        let mut ic = ic_in;
-        if ic != 0
-            && !reovim_base::editor_globals::no_smartcase()
-            && scs != 0
-            && !self::retired::reovim_search_infercase()
-        {
-            ic = i32::from(!pat_has_uppercase(pat));
-        }
-        reovim_base::editor_globals::set_no_smartcase(false);
-        ic
-    }
+/// # Safety
+/// `pat` must be a valid NUL-terminated regex pattern string.
+pub unsafe fn reovim_pat_has_uppercase(pat: *mut u8) -> bool {
+    // SAFETY: Caller guarantees `pat` is a valid NUL-terminated C string.
+    pat_has_uppercase(unsafe { core::ffi::CStr::from_ptr(pat.cast()) })
 }
-export_abi!(reovim_ignorecase_opt,ignorecase_opt,(pat:*mut u8,ic_in:i32,scs:i32) -> i32);
+fn ignorecase_opt(pat: &core::ffi::CStr, ic_in: i32, scs: i32) -> i32 {
+    let mut ic = ic_in;
+    if ic != 0
+        && !reovim_base::editor_globals::no_smartcase()
+        && scs != 0
+        && !self::retired::reovim_search_infercase()
+    {
+        ic = i32::from(!pat_has_uppercase(pat));
+    }
+    reovim_base::editor_globals::set_no_smartcase(false);
+    ic
+}
+/// # Safety
+/// `pat` must be a valid NUL-terminated regex pattern string.
+pub unsafe fn reovim_ignorecase_opt(pat: *mut u8, ic_in: i32, scs: i32) -> i32 {
+    // SAFETY: Caller guarantees `pat` is a valid NUL-terminated C string.
+    ignorecase_opt(unsafe { core::ffi::CStr::from_ptr(pat.cast()) }, ic_in, scs)
+}
 unsafe fn check_prevcol(line: *mut u8, col: i32, ch: i32, prev: *mut i32) -> bool {
     // SAFETY: `line` is NUL-terminated, `col` is within `line`, and `prev` is null or writable.
     unsafe {
@@ -659,7 +654,11 @@ unsafe fn search_regcomp(
                 save_re_pat(1, pat, len, magic);
             }
         }
-        (*matched).ic = ignorecase_opt(pat, *retired::ignorecase(), *retired::smartcase());
+        (*matched).ic = ignorecase_opt(
+            core::ffi::CStr::from_ptr(pat.cast()),
+            *retired::ignorecase(),
+            *retired::smartcase(),
+        );
         (*matched).maxcol = 0;
         (*matched).prog = crate::regex::reovim_vim_regcomp(pat, i32::from(magic != 0));
         i32::from(!(*matched).prog.is_null())
@@ -988,7 +987,7 @@ unsafe fn is_zero_width(
     }
 }
 export!(reovim_is_zero_width,is_zero_width,(pattern:*mut u8,len:usize,move_to:bool,cur:*mut crate::value::mbyte::Position,direction:i32) -> i32);
-unsafe fn showmatch(c: i32) {
+fn showmatch(c: i32) {
     // SAFETY: Called on the editor main thread with valid current buffer and window state.
     unsafe {
         let w = (*retired::current_win()).cast::<u8>();
@@ -1116,8 +1115,8 @@ unsafe fn showmatch(c: i32) {
         cursor_shape();
     }
 }
-export_abi!(reovim_showmatch,showmatch,(c:i32) -> ());
-unsafe fn current_search(count: i32, forward: bool) -> i32 {
+export_safe_abi!(reovim_showmatch,showmatch,(c:i32) -> ());
+fn current_search(count: i32, forward: bool) -> i32 {
     // SAFETY: Called on the editor main thread with valid current buffer and window state.
     unsafe {
         use crate::value::mbyte::Position;
@@ -1252,7 +1251,7 @@ unsafe fn current_search(count: i32, forward: bool) -> i32 {
         1
     }
 }
-export!(reovim_current_search,current_search,(count:i32,forward:bool) -> i32);
+export_safe_abi!(reovim_current_search,current_search,(count:i32,forward:bool) -> i32);
 fn format_search_stat_label(
     stat: &SearchStat,
     maxcount: i32,
@@ -1292,10 +1291,10 @@ fn write_search_stat_right_aligned(message: &mut [u8], label: &[u8]) {
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn cmdline_search_stat(
+fn cmdline_search_stat(
     dir: i32,
-    pos: *mut crate::value::mbyte::Position,
-    cursor: *mut crate::value::mbyte::Position,
+    pos: &mut crate::value::mbyte::Position,
+    cursor: &mut crate::value::mbyte::Position,
     wrapped: bool,
     message: &mut [u8],
     recompute: bool,
@@ -1493,7 +1492,9 @@ fn last_pattern_ic(slot: &Pattern) -> i32 {
             && *retired::smartcase() != 0
             && !retired::reovim_search_infercase()
         {
-            i32::from(!pat_has_uppercase(slot.pattern))
+            i32::from(!pat_has_uppercase(core::ffi::CStr::from_ptr(
+                slot.pattern.cast(),
+            )))
         } else {
             ic
         }
@@ -2680,8 +2681,8 @@ unsafe fn searchit_compiled(
         )
     }
 }
-export_abi!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
-export_abi!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
+export!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
+export!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
 
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
@@ -2869,7 +2870,12 @@ unsafe fn do_search(
             }
             if !pat.is_null() && *pat != 0 {
                 let previous = copied;
-                let mut p = skip_expression(pat, delimiter, magic_set(), &mut copied);
+                let mut p = skip_expression(
+                    core::ffi::CStr::from_ptr(pat.cast()),
+                    delimiter,
+                    magic_set(),
+                    &mut copied,
+                );
                 if copied != previous {
                     let len = crate::garray::string_len(copied);
                     reovim_base::editor_globals::set_searchcmdlen(
@@ -3071,7 +3077,7 @@ unsafe fn do_search(
                 cmdline_search_stat(
                     dir,
                     &mut pos,
-                    cursor,
+                    &mut *cursor,
                     wrapped,
                     &mut message,
                     recompute,
@@ -3642,7 +3648,7 @@ unsafe fn f_setcharsearch(args: *mut crate::value::Value) {
         }
     }
 }
-export_abi!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->());
+export!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->());
 
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse as setmouse;
 
@@ -4049,11 +4055,11 @@ fn truncate_message(text: &core::ffi::CStr) -> *mut u8 {
     unsafe { crate::message::reovim_msg_strtrunc(text.as_ptr().cast_mut().cast(), 1) }
 }
 #[inline]
-unsafe fn skip_expression(pat: *mut u8, delim: i32, magic: bool, copy: *mut *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `pat` and optional writable `copy` out-pointer.
+fn skip_expression(pat: &core::ffi::CStr, delim: i32, magic: bool, copy: &mut *mut u8) -> *mut u8 {
+    // SAFETY: `pat` is a valid NUL-terminated CStr and `copy` is a valid writable out-reference.
     unsafe {
         crate::regex::reovim_skip_regexp_ex(
-            pat,
+            pat.as_ptr().cast_mut().cast(),
             delim,
             i32::from(magic),
             copy,

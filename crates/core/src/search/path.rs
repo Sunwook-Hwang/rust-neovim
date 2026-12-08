@@ -120,7 +120,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 };
                 let mut pat = build_path_pattern(pat_slice, whole);
                 matched.ic = ignorecase_opt(
-                    pat.as_mut_ptr(),
+                    core::ffi::CStr::from_bytes_until_nul(&pat).unwrap_or(c""),
                     *retired::ignorecase(),
                     *retired::smartcase(),
                 ) != 0;
