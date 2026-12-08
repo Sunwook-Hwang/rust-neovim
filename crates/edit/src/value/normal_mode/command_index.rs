@@ -9,8 +9,12 @@ pub struct NormalCommand {
     pub(super) argument: i16,
 }
 
-/// Initialize the sorted lookup index for `commands` and return `max_linear`.
-pub fn init_normal_cmds(commands: &[NormalCommand], index: &mut [i16]) -> i32 {
+/// Initialize the sorted lookup index for `commands` using `key_of` and return `max_linear`.
+pub fn init_normal_cmds_keys<T>(
+    commands: &[T],
+    key_of: impl Fn(&T) -> i32,
+    index: &mut [i16],
+) -> i32 {
     debug_assert_eq!(commands.len(), index.len());
     for (row, entry) in index.iter_mut().enumerate() {
         *entry = row as i16;
@@ -19,9 +23,9 @@ pub fn init_normal_cmds(commands: &[NormalCommand], index: &mut [i16]) -> i32 {
     // avoids monomorphizing `core::slice::sort` (~8 KiB) for this cold init path.
     for i in 1..index.len() {
         let row = index[i];
-        let key = commands[row as usize].key.unsigned_abs();
+        let key = key_of(&commands[row as usize]).unsigned_abs();
         let mut j = i;
-        while j > 0 && commands[index[j - 1] as usize].key.unsigned_abs() > key {
+        while j > 0 && key_of(&commands[index[j - 1] as usize]).unsigned_abs() > key {
             index[j] = index[j - 1];
             j -= 1;
         }
@@ -30,13 +34,24 @@ pub fn init_normal_cmds(commands: &[NormalCommand], index: &mut [i16]) -> i32 {
     let linear = index
         .iter()
         .enumerate()
-        .take_while(|&(key, &row)| commands[row as usize].key == key as i32)
+        .take_while(|&(key, &row)| key_of(&commands[row as usize]) == key as i32)
         .count();
     linear as i32 - 1
 }
 
-/// Look up `key` in the sorted `index` over `commands`, returning its row or `-1`.
-pub fn find_command(key: i32, commands: &[NormalCommand], index: &[i16], max_linear: i32) -> i32 {
+/// Initialize the sorted lookup index for `commands` and return `max_linear`.
+pub fn init_normal_cmds(commands: &[NormalCommand], index: &mut [i16]) -> i32 {
+    init_normal_cmds_keys(commands, |c| c.key, index)
+}
+
+/// Look up `key` in the sorted `index` over `commands` using `key_of`, returning its row or `-1`.
+pub fn find_command_keys<T>(
+    key: i32,
+    commands: &[T],
+    key_of: impl Fn(&T) -> i32,
+    index: &[i16],
+    max_linear: i32,
+) -> i32 {
     if key >= 0x100 {
         return -1;
     }
@@ -47,8 +62,13 @@ pub fn find_command(key: i32, commands: &[NormalCommand], index: &[i16], max_lin
     }
     let sparse = &index[linear..];
     sparse
-        .binary_search_by_key(&key, |&row| commands[row as usize].key.unsigned_abs())
+        .binary_search_by_key(&key, |&row| key_of(&commands[row as usize]).unsigned_abs())
         .map_or(-1, |at| i32::from(sparse[at]))
+}
+
+/// Look up `key` in the sorted `index` over `commands`, returning its row or `-1`.
+pub fn find_command(key: i32, commands: &[NormalCommand], index: &[i16], max_linear: i32) -> i32 {
+    find_command_keys(key, commands, |c| c.key, index, max_linear)
 }
 
 #[cfg(test)]

@@ -5,7 +5,6 @@
 //! original C initializer on the build target, and every pointer names the same
 //! object (checked by `tests/normal_retired_normal_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use reovim_base::SyncCell;
 pub(crate) mod callbacks;
 use super::Pos;
 use crate::input::state::VimState;
@@ -19,11 +18,12 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
  /// Retains the C entry point of the retired `normal.c`; same contract as the C function.
  #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
-entry!("init_normal_cmds",entry_init_normal_cmds,()->(),
-*NV_MAX_LINEAR.get() = super::command_index::init_normal_cmds(
-    core::slice::from_raw_parts(NV_CMDS.as_ptr().cast(), NV_CMDS_SIZE),
-    &mut *NV_CMD_IDX.get(),
-));
+entry!(
+    "init_normal_cmds",
+    entry_init_normal_cmds,
+    () -> (),
+    init_normal_cmds_index()
+);
 entry!("check_text_or_curbuf_locked",entry_check_text_or_curbuf_locked,(oap:*mut c_void)->bool,super::state::reovim_check_text_or_curbuf_locked(oap.cast()));
 entry!("op_pending",entry_op_pending,()->bool,super::reovim_op_pending());
 entry!("normal_enter",entry_normal_enter,(cmdwin:bool,noexmode:bool)->(),super::state::reovim_normal_enter(cmdwin, noexmode));
@@ -1478,10 +1478,23 @@ static NV_CMDS: [NvCmd; NV_CMDS_SIZE] = [
         cmd_arg: 0,
     }, // K_LUA
 ];
-/// Sorted index of commands in `nv_cmds[]`.
-static NV_CMD_IDX: SyncCell<[i16; NV_CMDS_SIZE]> = SyncCell::new([0; NV_CMDS_SIZE]);
-/// The highest index for which `nv_cmds[idx].cmd_char == nv_cmd_idx[nv_cmds[idx].cmd_char]`.
-static NV_MAX_LINEAR: SyncCell<i32> = SyncCell::new(0);
+/// Sorted lookup index of commands in `NV_CMDS` and the highest linear-probe index.
+static NV_CMD_INDEX: std::sync::LazyLock<([i16; NV_CMDS_SIZE], i32)> =
+    std::sync::LazyLock::new(|| {
+        let mut index = [0i16; NV_CMDS_SIZE];
+        let max_linear =
+            super::command_index::init_normal_cmds_keys(&NV_CMDS, |c| c.cmd_char, &mut index);
+        (index, max_linear)
+    });
+
+unsafe fn init_normal_cmds_index() {
+    let _ = std::sync::LazyLock::force(&NV_CMD_INDEX);
+}
+
+pub(crate) fn find_normal_command(key: i32) -> i32 {
+    let (index, max_linear) = &*NV_CMD_INDEX;
+    super::command_index::find_command_keys(key, &NV_CMDS, |c| c.cmd_char, index, *max_linear)
+}
 /// `reovim_normal_mode_fdo[]`: kOptFdoFlagHor, kOptFdoFlagSearch, kOptFdoFlagPercent, kOptFdoFlagMark, kOptFdoFlagJump.
 static FDO_IDS: [i32; 5] = [4, 64, 16, 8, 1024];
 /// `reovim_normal_mode_keys[]`: K_S_RIGHT, K_RIGHT, K_S_LEFT, K_LEFT, K_S_UP, K_UP, K_S_DOWN, K_DOWN, K_S_HOME, K_HOME, K_S_END, K_END, K_DEL, K_KDEL, K_BS, K_CMDWIN, K_IGNORE, K_INS, K_KINS, K_C_RIGHT, K_C_LEFT.
@@ -1764,14 +1777,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {
         (&raw const NV_CMDS).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_index() -> *const i16 {
-        NV_CMD_IDX.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn max_linear() -> *const i32 {
-        NV_MAX_LINEAR.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn start_selection_keys() -> *const bool {

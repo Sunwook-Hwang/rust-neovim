@@ -230,19 +230,50 @@ unsafe fn safe_now() -> bool {
             && !reovim_base::editor_globals::debug_mode()
     }
 }
+thread_local! {
+    static WAS_SAFE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+pub(crate) fn is_was_safe() -> bool {
+    WAS_SAFE.with(core::cell::Cell::get)
+}
+
+fn set_was_safe(value: bool) {
+    WAS_SAFE.with(|cell| cell.set(value));
+}
+
 export!(reovim_is_safe_now,()->bool,h,{safe_now()});
 export!(reovim_may_trigger_safestate,(safe:bool)->(),h,{
     let is_safe = safe && safe_now();
-    if *state_hf::was_safe() != is_safe { crate::foundations::state_retired::reovim_state_native_log_safe_transition(is_safe); }
+    if is_was_safe() != is_safe { crate::foundations::state_retired::reovim_state_native_log_safe_transition(is_safe); }
     if is_safe { apply_event(SAFE_STATE_EVENT,ptr::null_mut(),ptr::null_mut(),false,*state_hf::buffer()); }
-    *state_hf::was_safe() = is_safe;
+    set_was_safe(is_safe);
 });
 export!(reovim_state_no_longer_safe,(reason:*const u8)->(),h,{
-    if *state_hf::was_safe() && !reason.is_null() { crate::foundations::state_retired::reovim_state_native_log_safe_reset(reason); }
-    *state_hf::was_safe() = false;
+    if is_was_safe() && !reason.is_null() { crate::foundations::state_retired::reovim_state_native_log_safe_reset(reason); }
+    set_was_safe(false);
 });
-export!(reovim_get_was_safe_state,()->bool,h,{*state_hf::was_safe()});
+/// # Safety
+/// Native state host and arguments obey the original input state contract.
+pub unsafe fn reovim_get_was_safe_state() -> bool {
+    is_was_safe()
+}
 
 pub use reovim_may_trigger_modechanged as may_trigger_modechanged;
 pub use reovim_state_enter as state_enter;
 pub use reovim_state_handle_k_event as state_handle_k_event;
+
+#[cfg(test)]
+mod tests {
+    use super::{is_was_safe, set_was_safe};
+
+    #[test]
+    fn was_safe_thread_local_roundtrips() {
+        let saved = is_was_safe();
+        set_was_safe(false);
+        assert!(!is_was_safe());
+        set_was_safe(true);
+        assert!(is_was_safe());
+        set_was_safe(saved);
+    }
+}

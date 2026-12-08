@@ -156,16 +156,9 @@ unsafe fn normal_need_additional_char(s: *mut NormalState) -> bool {
 }
 
 unsafe fn refresh_index(s: *mut NormalState) {
+    // SAFETY: Caller passes a valid `NormalState` pointer.
     unsafe {
-        (*s).idx = command_index::find_command(
-            (*s).ca.character,
-            core::slice::from_raw_parts(crate::value::normal_mode::host::commands(), 188_usize),
-            core::slice::from_raw_parts(
-                crate::value::normal_mode::host::command_index(),
-                188_usize,
-            ),
-            *crate::value::normal_mode::host::max_linear(),
-        );
+        (*s).idx = crate::value::normal_mode::retired::find_normal_command((*s).ca.character);
     }
 }
 
