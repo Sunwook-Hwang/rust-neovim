@@ -7,7 +7,7 @@ mod index;
 mod platform;
 mod query;
 
-use crate::allocation::{reovim_xfree, reovim_xmalloc};
+use crate::allocation::reovim_xfree;
 use crate::garray::{GArray, clear, grow, reovim_ga_init};
 use crate::options::{field, load};
 use crate::paths::retired::entry_path_full_compare as path_full_compare;
@@ -221,6 +221,22 @@ impl<'a> ArgEntriesMut<'a> {
 }
 
 impl ArgList {
+    /// Constructs a new empty `ArgList` with `refs = 1`, `id`, and default growsize `5`.
+    #[inline]
+    pub(super) const fn new_empty(id: i32) -> Self {
+        Self {
+            entries: GArray {
+                len: 0,
+                maxlen: 0,
+                itemsize: size_of::<Entry>() as i32,
+                growsize: 5,
+                data: ptr::null_mut(),
+            },
+            refs: 1,
+            id,
+        }
+    }
+
     /// Returns the initialized entries as a safe Rust slice.
     #[inline]
     pub(super) fn entries(&self) -> &[Entry] {
@@ -333,13 +349,11 @@ pub(super) fn with_current_list<R>(f: impl FnOnce(&ArgList) -> R) -> Option<R> {
 
 /// Resolves the display filename pointer for an `Entry`, preferring its buffer's `FNAME`.
 pub(super) fn entry_name(entry: &Entry) -> *mut u8 {
-    let buf = reovim_buflist_findnr(entry.buf_number());
-    if !buf.is_null() {
-        // SAFETY: `reovim_buflist_findnr` returns null or a live `buf_T*` on the editor main thread.
-        let name = unsafe {
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                .read(reovim_state::typed_refs::buf::FNAME)
-        };
+    // SAFETY: `reovim_buflist_findnr` returns null or a live `buf_T*` on the editor main thread.
+    if let Some(buf) = unsafe {
+        reovim_state::typed_refs::LiveBuffer::from_raw(reovim_buflist_findnr(entry.buf_number()))
+    } {
+        let name = buf.read(reovim_state::typed_refs::buf::FNAME);
         if !name.is_null() {
             return name;
         }
@@ -358,14 +372,9 @@ fn reovim_arglist_check_locked(h: &Host) -> i32 {
 fn reovim_arglist_new(_h: &Host) {
     let next_id = reovim_base::editor_globals::max_alist_id() + 1;
     reovim_base::editor_globals::set_max_alist_id(next_id);
-    // SAFETY: Main-thread allocator is initialized and `list` is uniquely owned until attached.
-    unsafe {
-        let list = reovim_xmalloc(size_of::<ArgList>()).cast::<ArgList>();
-        if let Some(mut win) = crate::value::window::host::curwin_live_mut() {
-            win.write(reovim_state::typed_refs::win::ALIST, list.cast());
-        }
-        (*list).init_header(next_id);
-        retired::alist_init(list);
+    let list = Box::into_raw(Box::new(ArgList::new_empty(next_id)));
+    if let Some(mut win) = crate::value::window::host::curwin_live_mut() {
+        win.write(reovim_state::typed_refs::win::ALIST, list.cast());
     }
 }
 
@@ -393,7 +402,7 @@ fn set_locked(win: &mut reovim_state::typed_refs::LiveWindowMut<'_>, locked: boo
 
 fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edit: bool, h: &Host) {
     let old_count = with_current_list(ArgList::len).unwrap_or(0);
-    if reovim_arglist_check_locked(h) == 0 {
+    if reovim_arglist_check_locked(h) == 0 || count <= 0 || files.is_null() {
         return;
     }
     let Some(mut win) = crate::value::window::host::curwin_live_mut() else {
@@ -409,11 +418,7 @@ fn reovim_arglist_add_list(count: i32, files: *mut *mut u8, after: i32, will_edi
         let after = after.clamp(0, len);
         current.view_mut().shift_tail_right(after, count);
         set_locked(&mut win, true);
-        let file_slice = if count > 0 && !files.is_null() {
-            core::slice::from_raw_parts(files, count as usize)
-        } else {
-            &[]
-        };
+        let file_slice = core::slice::from_raw_parts(files, count as usize);
         for (i, &name) in file_slice.iter().enumerate() {
             let slot_idx = after + i as i32;
             (&mut *current_list(h))
@@ -449,9 +454,13 @@ pub mod retired {
 
     const CMD_DROP: i32 = 130;
 
+    // SAFETY: `Host` is initialized once on the editor main thread and read-only thereafter.
     unsafe impl Send for Host {}
+    // SAFETY: `Host` is initialized once on the editor main thread and read-only thereafter.
     unsafe impl Sync for Host {}
+    // SAFETY: `AllCfg` holds immutable configuration and function pointers initialized once.
     unsafe impl Send for all::AllCfg {}
+    // SAFETY: `AllCfg` holds immutable configuration and function pointers initialized once.
     unsafe impl Sync for all::AllCfg {}
     #[inline]
     pub(super) fn list_in_columns(items: &[*mut u8], current: i32) {
@@ -479,16 +488,33 @@ pub mod retired {
         emit_emsg(c"E1156: Cannot change the argument list recursively");
     }
 
+    /// Formats `"E480: No match: <pattern>\0"` into `dst`, truncating cleanly and NUL-terminating.
+    pub(super) fn format_no_match_message(dst: &mut [u8], pattern: &[u8]) -> usize {
+        if dst.is_empty() {
+            return 0;
+        }
+        const PREFIX: &[u8] = b"E480: No match: ";
+        let cap = dst.len() - 1;
+        let prefix_len = PREFIX.len().min(cap);
+        dst[..prefix_len].copy_from_slice(&PREFIX[..prefix_len]);
+        let pat_nul = pattern.iter().position(|&b| b == 0).unwrap_or(pattern.len());
+        let pat_len = pat_nul.min(cap - prefix_len);
+        dst[prefix_len..prefix_len + pat_len].copy_from_slice(&pattern[..pat_len]);
+        let total = prefix_len + pat_len;
+        dst[total] = 0;
+        total
+    }
+
     fn no_match(pattern: *const u8) {
         if pattern.is_null() {
             emit_emsg(c"E479: No match");
         } else {
             // SAFETY: `pattern` is a valid NUL-terminated string on the editor main thread.
-            unsafe {
-                crate::message::semsg_fmt(
-                    c"E480: No match: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(pattern)],
-                );
+            let bytes = unsafe { core::ffi::CStr::from_ptr(pattern.cast()) }.to_bytes();
+            let mut buf = [0u8; 1025];
+            format_no_match_message(&mut buf, bytes);
+            if let Ok(msg) = core::ffi::CStr::from_bytes_until_nul(&buf) {
+                crate::message::emsg_cstr(msg);
             }
         }
     }
@@ -566,14 +592,14 @@ pub mod retired {
     }
     pub(crate) fn alist_unlink(al: *mut ArgList) {
         let h = state_host();
-        if al == h.global {
+        if al.is_null() || al == h.global {
             return;
         }
-        // SAFETY: `al` is a live heap-allocated `ArgList` pointer on the editor thread.
+        // SAFETY: `al` is a live `Box::into_raw`-allocated `ArgList` pointer on the editor thread.
         unsafe {
             if (*al).release_ref() {
                 alist_clear(al);
-                reovim_xfree(al.cast());
+                drop(Box::from_raw(al));
             }
         }
     }
@@ -856,5 +882,26 @@ mod tests {
         assert_eq!(adjusted_index_after_insert(0, 0, 0, 3), 0);
         assert_eq!(adjusted_index_after_insert(1, 2, 2, 3), 1);
         assert_eq!(adjusted_index_after_insert(2, 2, 2, 3), 5);
+
+        let empty_owned = ArgList::new_empty(7);
+        assert_eq!(empty_owned.id, 7);
+        assert_eq!(empty_owned.refs, 1);
+        assert_eq!(empty_owned.entries.growsize, 5);
+        assert!(empty_owned.is_empty());
+    }
+
+    #[test]
+    fn format_no_match_message_formats_and_truncates() {
+        let mut buf = [0xAAu8; 64];
+        let len = retired::format_no_match_message(&mut buf, b"*.rs");
+        assert_eq!(&buf[..=len], b"E480: No match: *.rs\0");
+
+        let mut small = [0xAAu8; 20];
+        let small_len = retired::format_no_match_message(&mut small, b"abcdef");
+        assert_eq!(&small[..=small_len], b"E480: No match: abc\0");
+
+        let mut nul_in = [0xAAu8; 32];
+        let nul_len = retired::format_no_match_message(&mut nul_in, b"foo\0bar");
+        assert_eq!(&nul_in[..=nul_len], b"E480: No match: foo\0");
     }
 }
