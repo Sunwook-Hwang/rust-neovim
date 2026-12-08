@@ -77,7 +77,7 @@ control!(reovim_only_one_window,()->bool,{
   if let Some(b) = w.buffer() {
    let is_aux = (eval_retired::reovim_window_help_buffer(b.as_ptr()) && !curbuf_is_help)
     || w.is_floating()
-    || load::<i32>(w.as_ptr(), crate::value::window::WIN_PREVIEW) != 0;
+    || w.read(reovim_base::typed_refs::win::PREVIEW) != 0;
    if (!is_aux || Some(w) == curwin) && !crate::value::window::eval_retired::reovim_window_aucmd(w.as_ptr()) {
     count += 1;
    }

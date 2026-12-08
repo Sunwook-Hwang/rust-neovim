@@ -104,24 +104,14 @@ unsafe extern "C" fn fs_fileid(path: *const u8, id: *mut FileId) -> bool {
 }
 
 unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
-    // SAFETY: Called on the main thread with a valid current buffer pointer.
-    unsafe {
-        *(*crate::value::window::host::current_buf())
-            .cast::<u8>()
-            .add(crate::value::window::BUFFER_FULL_NAME)
-            .cast::<*mut u8>()
-    }
+    crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| {
+        b.read(reovim_base::typed_refs::buf::FULL_NAME)
+    })
 }
 
 unsafe extern "C" fn fs_column() -> i32 {
-    // SAFETY: Called on the main thread with a valid current window pointer.
-    unsafe {
-        (*(*crate::value::window::host::current_win())
-            .cast::<u8>()
-            .add(crate::value::window::host::win_cursor())
-            .cast::<crate::value::mbyte::Position>())
-        .col
-    }
+    crate::value::window::host::curwin_live()
+        .map_or(0, |w| w.read(reovim_base::typed_refs::win::CURSOR).col)
 }
 
 unsafe extern "C" fn fs_expr() -> *mut u8 {
@@ -130,9 +120,10 @@ unsafe extern "C" fn fs_expr() -> *mut u8 {
 }
 
 unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext {
-    // SAFETY: Called on the main thread with a valid current buffer and in-bounds option slot.
+    let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+    // SAFETY: Called on the main thread with a live current buffer and in-bounds option slot.
     unsafe {
-        *(*crate::value::window::host::current_buf())
+        *buf.as_ptr()
             .cast::<u8>()
             .add(crate::options::BUFFER_SCRIPT_CONTEXTS)
             .cast::<crate::value::abi_types::ScriptContext>()
@@ -141,14 +132,9 @@ unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext 
 }
 
 unsafe extern "C" fn fs_insecure() -> bool {
-    // SAFETY: Called on the main thread with a valid current window pointer.
-    unsafe {
-        was_set_insecurely(
-            *crate::value::window::host::current_win(),
-            K_OPT_INCLUDEEXPR,
-            OPT_LOCAL,
-        ) != 0
-    }
+    let win = crate::value::window::host::curwin_live().expect("live curwin");
+    // SAFETY: Called on the main thread with a live current window pointer.
+    unsafe { was_set_insecurely(win.as_ptr(), K_OPT_INCLUDEEXPR, OPT_LOCAL) != 0 }
 }
 
 unsafe extern "C-unwind" fn fs_set_fname(name: *const u8, len: isize) {
@@ -175,15 +161,11 @@ unsafe extern "C-unwind" fn fs_name_error(name: *const u8) {
 }
 
 unsafe extern "C-unwind" fn fs_apply_cd(event: i32, pattern: *mut u8, directory: *mut u8) {
+    let cur_buf =
+        crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| b.as_ptr());
     // SAFETY: Called on the main thread with valid NUL-terminated `pattern` and `directory`.
     unsafe {
-        apply_autocmds(
-            event,
-            pattern.cast(),
-            directory.cast(),
-            false,
-            *crate::value::window::host::current_buf(),
-        );
+        apply_autocmds(event, pattern.cast(), directory.cast(), false, cur_buf);
     }
 }
 
