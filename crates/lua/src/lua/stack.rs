@@ -79,16 +79,17 @@ use super::converter::executor::retired::{
     nlua_get_empty_dict_ref, nlua_get_nil_ref, nlua_pushref,
 };
 use crate::ffi::luajit::{
-    lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_error, lua_getfield,
-    lua_getmetatable, lua_gettable, lua_gettop, lua_insert, lua_isnumber, lua_isstring,
-    lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean, lua_pushcclosure,
-    lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil, lua_pushnumber,
-    lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti,
-    lua_remove, lua_replace, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
-    lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_touserdata, lua_type,
-    luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
-    luaL_checkudata, luaL_getmetafield, luaL_loadbuffer, luaL_newmetatable, luaL_newstate,
-    luaL_openlibs, luaL_ref, luaL_register, luaL_unref, luaL_where,
+    lua_call, lua_checkstack, lua_close, lua_concat, lua_createtable, lua_error, lua_getfenv,
+    lua_getfield, lua_getmetatable, lua_gettable, lua_gettop, lua_insert, lua_isnumber,
+    lua_isstring, lua_newuserdata, lua_next, lua_objlen, lua_pcall, lua_pushboolean,
+    lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil,
+    lua_pushnumber, lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti,
+    lua_rawset, lua_rawseti, lua_remove, lua_replace, lua_setfenv, lua_setfield, lua_setmetatable,
+    lua_settable, lua_settop, lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber,
+    lua_touserdata, lua_type, luaL_argerror, luaL_checkinteger, luaL_checklstring,
+    luaL_checknumber, luaL_checktype, luaL_checkudata, luaL_getmetafield, luaL_loadbuffer,
+    luaL_newmetatable, luaL_newstate, luaL_openlibs, luaL_ref, luaL_register, luaL_unref,
+    luaL_where,
 };
 
 /// Typed boundary wrapper around a live `lua_State*` for the duration of a Lua C callback.
@@ -516,6 +517,16 @@ impl LuaStack {
         // SAFETY: `slot` was just allocated by `lua_newuserdata` with `size_of::<T>()` writable bytes.
         unsafe { slot.write_unaligned(val) };
         slot
+    }
+
+    /// Copies the Lua function/userdata environment (`fenv`) from `from_idx` onto `to_idx`.
+    #[inline]
+    pub(crate) fn copy_fenv(self, from_idx: i32, to_idx: i32) {
+        // SAFETY: `self.0` is a live `lua_State*`; `lua_getfenv` pushes 1 value consumed by `lua_setfenv`.
+        unsafe {
+            lua_getfenv(self.0, from_idx);
+            lua_setfenv(self.0, to_idx);
+        }
     }
 
     /// Reads a `Copy` value from a full Lua userdata at `idx` when non-null and exact `size_of::<T>()`.

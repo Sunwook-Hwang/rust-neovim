@@ -200,17 +200,18 @@ fn check(s: LuvStack, index: i32) -> RawReq {
     req
 }
 
+fn kind_of(s: LuvStack, index: i32) -> (RawReq, i32) {
+    let req = check(s, index);
+    // SAFETY: `check` validated `req` as a live `uv_req_t`.
+    let kind = unsafe { native::kind(req) };
+    (req, kind)
+}
+
 fn tostring(s: LuvStack) -> i32 {
-    let req = check(s, 1);
-    // SAFETY: `check` validated `req` as a live `uv_req_t`; `kind_name` returns a static C string or null.
-    let text = unsafe {
-        let name = native::kind_name(native::kind(req));
-        if name.is_null() {
-            format!("uv_req_t: {req:p}")
-        } else {
-            let kind_name = CStr::from_ptr(name.cast()).to_string_lossy();
-            format!("uv_{kind_name}_t: {req:p}")
-        }
+    let (req, kind) = kind_of(s, 1);
+    let text = match ReqKind::name_from_raw(kind) {
+        Some(name) => format!("uv_{}_t: {req:p}", name.to_string_lossy()),
+        None => format!("uv_req_t: {req:p}"),
     };
     s.push_bytes(text.as_bytes());
     1
@@ -224,18 +225,8 @@ pub(super) fn cancel(s: LuvStack) -> i32 {
 }
 
 pub(super) fn get_type(s: LuvStack) -> i32 {
-    let req = check(s, 1);
-    // SAFETY: `check` validated `req` as a live `uv_req_t`; `kind_name` returns a static C string or null.
-    let (kind, name) = unsafe {
-        let kind = native::kind(req);
-        let name_ptr = native::kind_name(kind);
-        let name = if name_ptr.is_null() {
-            b"" as &[u8]
-        } else {
-            CStr::from_ptr(name_ptr.cast()).to_bytes()
-        };
-        (kind, name)
-    };
+    let (_req, kind) = kind_of(s, 1);
+    let name = ReqKind::name_from_raw(kind).map_or(&[][..], CStr::to_bytes);
     s.push_bytes(name);
     s.push_integer(kind as isize);
     2

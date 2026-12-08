@@ -102,6 +102,32 @@ pub(super) enum HandleKind {
     Signal = 16,
 }
 
+impl HandleKind {
+    /// Pure Safe Rust mapping from libuv `uv_handle_type` integer to static type name.
+    pub(super) const fn name_from_raw(kind: i32) -> Option<&'static CStr> {
+        match kind {
+            1 => Some(c"async"),
+            2 => Some(c"check"),
+            3 => Some(c"fs_event"),
+            4 => Some(c"fs_poll"),
+            5 => Some(c"handle"),
+            6 => Some(c"idle"),
+            7 => Some(c"pipe"),
+            8 => Some(c"poll"),
+            9 => Some(c"prepare"),
+            10 => Some(c"process"),
+            11 => Some(c"stream"),
+            12 => Some(c"tcp"),
+            13 => Some(c"timer"),
+            14 => Some(c"tty"),
+            15 => Some(c"udp"),
+            16 => Some(c"signal"),
+            17 => Some(c"file"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub(super) enum ReqKind {
@@ -115,6 +141,25 @@ pub(super) enum ReqKind {
     GetAddrInfo = 8,
     GetNameInfo = 9,
     Random = 10,
+}
+
+impl ReqKind {
+    /// Pure Safe Rust mapping from libuv `uv_req_type` integer to static type name.
+    pub(super) const fn name_from_raw(kind: i32) -> Option<&'static CStr> {
+        match kind {
+            1 => Some(c"req"),
+            2 => Some(c"connect"),
+            3 => Some(c"write"),
+            4 => Some(c"shutdown"),
+            5 => Some(c"udp_send"),
+            6 => Some(c"fs"),
+            7 => Some(c"work"),
+            8 => Some(c"getaddrinfo"),
+            9 => Some(c"getnameinfo"),
+            10 => Some(c"random"),
+            _ => None,
+        }
+    }
 }
 
 /// Public C layout of `luv_ctx_t`. Coroutines look it up in their shared registry.

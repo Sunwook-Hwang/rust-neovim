@@ -293,10 +293,18 @@ fn gc(s: LuvStack) -> i32 {
     0
 }
 
+fn kind_of(s: LuvStack, index: i32) -> (RawHandle, i32) {
+    let h = check(s, index);
+    // SAFETY: `check` validates `h` as a live initialized libuv handle.
+    let kind = unsafe { uv::kind(h) };
+    (h, kind)
+}
+
 fn tostring(s: LuvStack) -> i32 {
-    let h = check(s, 1);
-    // SAFETY: checked handle type has a static NUL-terminated libuv name.
-    let name = unsafe { CStr::from_ptr(uv::kind_name(uv::kind(h)).cast()).to_string_lossy() };
+    let (h, kind) = kind_of(s, 1);
+    let name = HandleKind::name_from_raw(kind)
+        .map(|c| c.to_string_lossy())
+        .unwrap_or_else(|| std::borrow::Cow::Borrowed("handle"));
     let formatted = format!("uv_{name}_t: {h:p}");
     s.push_bytes(formatted.as_bytes());
     1
@@ -391,12 +399,8 @@ fn fileno(s: LuvStack) -> i32 {
 }
 
 fn get_type(s: LuvStack) -> i32 {
-    // SAFETY: the type query returns the tag and its static libuv name for a checked handle.
-    let (kind, name) = unsafe {
-        let kind = uv::kind(check(s, 1));
-        let name = CStr::from_ptr(uv::kind_name(kind).cast());
-        (kind, name)
-    };
+    let (_h, kind) = kind_of(s, 1);
+    let name = HandleKind::name_from_raw(kind).unwrap_or(c"");
     s.push_cstr(name);
     s.push_integer(kind as isize);
     2
@@ -598,16 +602,58 @@ pub(super) fn run_handle_op_i32(
     s.push_result(status)
 }
 
-/// Query a `usize` metric from a validated libuv handle and push it as a Lua integer.
-pub(super) fn run_handle_usize_query(
+/// Query a scalar value from a validated libuv handle (`*const c_void` ABI).
+pub(super) fn query_const<T>(
     s: LuvStack,
     kind: HandleKind,
-    op: unsafe extern "C" fn(*const c_void) -> usize,
+    op: unsafe extern "C" fn(*const c_void) -> T,
+) -> T {
+    // SAFETY: `check_kind` validates the live handle before invoking `op`.
+    unsafe { op(check_kind(s, 1, kind)) }
+}
+
+/// Query a scalar value from a validated libuv handle (`*mut c_void` ABI).
+pub(super) fn query_mut<T>(
+    s: LuvStack,
+    kind: HandleKind,
+    op: unsafe extern "C" fn(*mut c_void) -> T,
+) -> T {
+    // SAFETY: `check_kind` validates the live handle before invoking `op`.
+    unsafe { op(check_kind(s, 1, kind)) }
+}
+
+/// Query an integer metric from a validated libuv handle (`*const c_void`) and push it to Lua.
+pub(super) fn run_handle_int_query<T>(
+    s: LuvStack,
+    kind: HandleKind,
+    op: unsafe extern "C" fn(*const c_void) -> T,
+    to_isize: fn(T) -> isize,
+) -> i32 {
+    s.push_integer(to_isize(query_const(s, kind, op)));
+    1
+}
+
+/// Query an integer metric from a validated libuv handle (`*mut c_void`) and push it to Lua.
+pub(super) fn run_handle_mut_int_query<T>(
+    s: LuvStack,
+    kind: HandleKind,
+    op: unsafe extern "C" fn(*mut c_void) -> T,
+    to_isize: fn(T) -> isize,
+) -> i32 {
+    s.push_integer(to_isize(query_mut(s, kind, op)));
+    1
+}
+
+/// Invoke a void libuv handle mutator taking one scalar argument (`pipe_pending_instances`, `timer_set_repeat`).
+pub(super) fn run_handle_void_op_arg<T>(
+    s: LuvStack,
+    kind: HandleKind,
+    arg: T,
+    op: unsafe extern "C" fn(*mut c_void, T),
 ) -> i32 {
     // SAFETY: `check_kind` validates the live handle before invoking `op`.
-    let value = unsafe { op(check_kind(s, 1, kind)) };
-    s.push_integer(value as isize);
-    1
+    unsafe { op(check_kind(s, 1, kind), arg) };
+    0
 }
 
 /// Query a path string from a validated handle into a stack buffer (`fs_event_getpath`, `fs_poll_getpath`).
@@ -637,6 +683,23 @@ mod handle_safe_tests {
         assert_eq!(resolve_stack_index(5, 5), 5);
         assert_eq!(resolve_stack_index(5, -1), 5);
         assert_eq!(resolve_stack_index(5, -5), 1);
+    }
+
+    #[test]
+    fn handle_kind_name_from_raw_covers_all_libuv_types() {
+        assert_eq!(HandleKind::name_from_raw(1), Some(c"async"));
+        assert_eq!(HandleKind::name_from_raw(7), Some(c"pipe"));
+        assert_eq!(HandleKind::name_from_raw(12), Some(c"tcp"));
+        assert_eq!(HandleKind::name_from_raw(13), Some(c"timer"));
+        assert_eq!(HandleKind::name_from_raw(16), Some(c"signal"));
+        assert_eq!(HandleKind::name_from_raw(17), Some(c"file"));
+        assert_eq!(HandleKind::name_from_raw(0), None);
+        assert_eq!(HandleKind::name_from_raw(18), None);
+        assert_eq!(super::super::ReqKind::name_from_raw(1), Some(c"req"));
+        assert_eq!(super::super::ReqKind::name_from_raw(6), Some(c"fs"));
+        assert_eq!(super::super::ReqKind::name_from_raw(10), Some(c"random"));
+        assert_eq!(super::super::ReqKind::name_from_raw(0), None);
+        assert_eq!(super::super::ReqKind::name_from_raw(11), None);
     }
 
     #[test]

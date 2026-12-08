@@ -16,21 +16,20 @@ use crate::ffi::{
         ts_node_child, ts_node_child_count, ts_node_child_with_descendant,
         ts_node_descendant_for_point_range, ts_node_end_byte, ts_node_end_point, ts_node_eq,
         ts_node_field_name_for_child, ts_node_has_changes, ts_node_has_error, ts_node_is_extra,
-        ts_node_is_missing, ts_node_is_named, ts_node_is_null, ts_node_named_child,
-        ts_node_named_child_count, ts_node_named_descendant_for_point_range,
-        ts_node_next_named_sibling, ts_node_next_sibling, ts_node_parent,
-        ts_node_prev_named_sibling, ts_node_prev_sibling, ts_node_start_byte, ts_node_start_point,
-        ts_node_string, ts_node_symbol, ts_node_type, ts_parser_delete, ts_parser_included_ranges,
-        ts_parser_language, ts_parser_logger, ts_parser_parse, ts_parser_parse_string,
-        ts_parser_parse_with_options, ts_parser_reset, ts_parser_set_included_ranges,
-        ts_parser_set_logger, ts_query_capture_count, ts_query_capture_name_for_id,
-        ts_query_cursor_delete, ts_query_cursor_exec, ts_query_cursor_new,
-        ts_query_cursor_next_capture, ts_query_cursor_next_match, ts_query_cursor_remove_match,
-        ts_query_cursor_set_match_limit, ts_query_cursor_set_max_start_depth,
-        ts_query_cursor_set_point_range, ts_query_delete, ts_query_disable_capture,
-        ts_query_disable_pattern, ts_query_pattern_count, ts_query_predicates_for_pattern,
-        ts_query_string_value_for_id, ts_tree_copy, ts_tree_edit, ts_tree_get_changed_ranges,
-        ts_tree_included_ranges, ts_tree_root_node,
+        ts_node_is_missing, ts_node_is_named, ts_node_named_child, ts_node_named_child_count,
+        ts_node_named_descendant_for_point_range, ts_node_next_named_sibling, ts_node_next_sibling,
+        ts_node_parent, ts_node_prev_named_sibling, ts_node_prev_sibling, ts_node_start_byte,
+        ts_node_start_point, ts_node_string, ts_node_symbol, ts_node_type, ts_parser_delete,
+        ts_parser_included_ranges, ts_parser_language, ts_parser_logger, ts_parser_parse,
+        ts_parser_parse_string, ts_parser_parse_with_options, ts_parser_reset,
+        ts_parser_set_included_ranges, ts_parser_set_logger, ts_query_capture_count,
+        ts_query_capture_name_for_id, ts_query_cursor_delete, ts_query_cursor_exec,
+        ts_query_cursor_new, ts_query_cursor_next_capture, ts_query_cursor_next_match,
+        ts_query_cursor_remove_match, ts_query_cursor_set_match_limit,
+        ts_query_cursor_set_max_start_depth, ts_query_cursor_set_point_range, ts_query_delete,
+        ts_query_disable_capture, ts_query_disable_pattern, ts_query_pattern_count,
+        ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_copy, ts_tree_edit,
+        ts_tree_get_changed_ranges, ts_tree_included_ranges, ts_tree_root_node,
     },
 };
 use crate::lua::stack::LuaStack;
@@ -133,23 +132,17 @@ fn node_check_opt(lua: LuaStack, index: i32) -> Option<Node> {
 fn node_check(lua: LuaStack, index: i32) -> Node {
     node_check_opt(lua, index).expect("check_udata raises on invalid treesitter_node")
 }
-/// # Safety
-/// The source userdata environment holds a tree reference for the borrowed node.
-pub unsafe extern "C-unwind" fn reovim_ts_push_node(state: *mut State, node: Node, index: i32) {
-    // SAFETY: `state` is a live `lua_State*` and `index` holds the parent tree/node userdata.
-    unsafe {
-        debug_assert!(!(-20..=0).contains(&index));
-        if ts_node_is_null(node) {
-            lua_pushnil(state);
-            return;
-        }
-        let output = lua_newuserdata(state, size_of::<Node>()).cast::<Node>();
-        *output = node;
-        push_meta(LuaStack::from_raw(state), TsMeta::Node);
-        lua_setmetatable(state, -2);
-        lua_getfenv(state, index);
-        lua_setfenv(state, -2);
+/// Pushes a Tree-sitter node userdata borrowing its parent tree via `index`'s Lua fenv.
+fn push_node(lua: LuaStack, node: Node, index: i32) {
+    debug_assert!(!(-20..=0).contains(&index));
+    if node.id.is_null() {
+        lua.push_nil();
+        return;
     }
+    let _ = lua.push_copy_userdata(node);
+    push_meta(lua, TsMeta::Node);
+    lua.set_metatable(-2);
+    lua.copy_fenv(index, -2);
 }
 macro_rules! binding {
     ($name:ident,($state:ident),$body:block) => {
@@ -233,7 +226,7 @@ binding!(reovim_ts_node_field, (s), {
         let field = ts_node_field_name_for_child(n, i);
         if !field.is_null() && CStr::from_ptr(name.cast()) == CStr::from_ptr(field.cast()) {
             let child = ts_node_child(n, i);
-            reovim_ts_push_node(s, child, 1);
+            push_node(LuaStack::from_raw(s), child, 1);
             output += 1;
             lua_rawseti(s, -2, output);
         }
@@ -251,7 +244,7 @@ binding!(reovim_ts_node_child_with_descendant, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let descendant = node_check(LuaStack::from_raw(s), 2);
     let child = ts_node_child_with_descendant(n, descendant);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 binding!(reovim_ts_node_named_children, (s), {
@@ -262,7 +255,7 @@ binding!(reovim_ts_node_named_children, (s), {
     for i in 0..count {
         let child = ts_node_child(n, i);
         if ts_node_is_named(child) {
-            reovim_ts_push_node(s, child, 1);
+            push_node(LuaStack::from_raw(s), child, 1);
             output += 1;
             lua_rawseti(s, -2, output);
         }
@@ -272,7 +265,7 @@ binding!(reovim_ts_node_named_children, (s), {
 binding!(reovim_ts_node_root, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let root = ts_tree_root_node(n.tree);
-    reovim_ts_push_node(s, root, 1);
+    push_node(LuaStack::from_raw(s), root, 1);
     1
 });
 binding!(reovim_ts_node_tree, (s), {
@@ -295,7 +288,7 @@ binding!(reovim_ts_node_next_child, (s), {
         return 0;
     }
     let child = ts_node_child(n, *index);
-    reovim_ts_push_node(s, child, -10004);
+    push_node(LuaStack::from_raw(s), child, -10004);
     let field = ts_node_field_name_for_child(n, *index);
     if field.is_null() {
         lua_pushnil(s);
@@ -321,7 +314,7 @@ binding!(reovim_ts_has_ancestor, (s), {
     }
     let length = lua_objlen(s, 2) as i32;
     let mut n = ts_tree_root_node(descendant.tree);
-    while n.id != descendant.id && !ts_node_is_null(n) {
+    while n.id != descendant.id && !n.id.is_null() {
         let name = ts_node_type(n);
         let bytes = CStr::from_ptr(name.cast()).to_bytes();
         for i in 3..=length {
@@ -400,7 +393,7 @@ binding!(reovim_ts_node_child, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let i = lua_tointeger(s, 2) as u32;
     let child = ts_node_child(n, i);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
@@ -408,42 +401,42 @@ binding!(reovim_ts_node_named_child, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let i = lua_tointeger(s, 2) as u32;
     let child = ts_node_named_child(n, i);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
 binding!(reovim_ts_node_parent, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let child = ts_node_parent(n);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
 binding!(reovim_ts_node_next_sibling, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let child = ts_node_next_sibling(n);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
 binding!(reovim_ts_node_prev_sibling, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let child = ts_node_prev_sibling(n);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
 binding!(reovim_ts_node_next_named_sibling, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let child = ts_node_next_named_sibling(n);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
 binding!(reovim_ts_node_prev_named_sibling, (s), {
     let n = node_check(LuaStack::from_raw(s), 1);
     let child = ts_node_prev_named_sibling(n);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
@@ -458,7 +451,7 @@ binding!(reovim_ts_node_descendant_for_range, (s), {
         column: lua_tointeger(s, 5) as u32,
     };
     let child = ts_node_descendant_for_point_range(n, start, end);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
@@ -473,7 +466,7 @@ binding!(reovim_ts_node_named_descendant_for_range, (s), {
         column: lua_tointeger(s, 5) as u32,
     };
     let child = ts_node_named_descendant_for_point_range(n, start, end);
-    reovim_ts_push_node(s, child, 1);
+    push_node(LuaStack::from_raw(s), child, 1);
     1
 });
 
@@ -901,7 +894,7 @@ binding!(reovim_ts_querymatch_captures, (s), {
         // Each node still owns a userdata and the original tree environment.
         loop {
             let capture = *m.captures.add(i);
-            reovim_ts_push_node(s, capture.node, 1);
+            push_node(LuaStack::from_raw(s), capture.node, 1);
             lua_rawseti(s, -2, next);
             next = next.wrapping_add(1);
             i += 1;
@@ -917,24 +910,17 @@ binding!(reovim_ts_querymatch_captures, (s), {
     1
 });
 /// # Safety
-/// Match captures borrow Native query-cursor storage and the source fenv holds its tree.
-pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
-    state: *mut State,
-    matched: *const QueryMatch,
-    index: i32,
-) {
-    unsafe {
-        let output = lua_newuserdata(state, size_of::<QueryMatch>()).cast::<QueryMatch>();
-        *output = *matched;
-        push_meta(LuaStack::from_raw(state), TsMeta::QueryMatch);
-        lua_setmetatable(state, -2);
-        lua_getfenv(state, index);
-        lua_setfenv(state, -2);
-    }
+/// Pushes a Tree-sitter `QueryMatch` userdata borrowing its parent tree via `index`'s Lua fenv.
+fn push_querymatch(lua: LuaStack, matched: QueryMatch, index: i32) {
+    let _ = lua.push_copy_userdata(matched);
+    push_meta(lua, TsMeta::QueryMatch);
+    lua.set_metatable(-2);
+    lua.copy_fenv(index, -2);
 }
 
 binding!(reovim_ts_querycursor_next_capture, (s), {
-    let c = reovim_ts_querycursor_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let c = reovim_ts_querycursor_check(lua, 1);
     let mut matched = core::mem::MaybeUninit::<QueryMatch>::uninit();
     let mut index = 0;
     if !ts_query_cursor_next_capture(c, matched.as_mut_ptr(), &mut index) {
@@ -942,18 +928,19 @@ binding!(reovim_ts_querycursor_next_capture, (s), {
     }
     let matched = matched.assume_init();
     let capture = *matched.captures.add(index as usize);
-    lua_pushinteger(s, capture.index.wrapping_add(1) as isize);
-    reovim_ts_push_node(s, capture.node, 1);
-    reovim_ts_push_querymatch(s, &matched, 1);
+    lua.push_integer(capture.index.wrapping_add(1) as isize);
+    push_node(lua, capture.node, 1);
+    push_querymatch(lua, matched, 1);
     3
 });
 binding!(reovim_ts_querycursor_next_match, (s), {
-    let c = reovim_ts_querycursor_check(LuaStack::from_raw(s), 1);
+    let lua = LuaStack::from_raw(s);
+    let c = reovim_ts_querycursor_check(lua, 1);
     let mut matched = core::mem::MaybeUninit::<QueryMatch>::uninit();
     if !ts_query_cursor_next_match(c, matched.as_mut_ptr()) {
         return 0;
     }
-    reovim_ts_push_querymatch(s, matched.as_ptr(), 1);
+    push_querymatch(lua, matched.assume_init(), 1);
     1
 });
 binding!(reovim_ts_query_inspect, (s), {

@@ -297,10 +297,9 @@ fn kill(s: LuvStack) -> i32 {
 }
 
 fn get_pid(s: LuvStack) -> i32 {
-    // SAFETY: `check_kind` validates that the userdata contains a process handle.
-    let pid = unsafe { uv::pid(handle::check_kind(s, 1, KIND)) };
-    s.push_integer(pid as isize);
-    1
+    handle::run_handle_int_query(s, KIND, crate::ffi::libuv::uv_process_get_pid, |p| {
+        p as isize
+    })
 }
 
 fn disable_inheritance(_: LuvStack) -> i32 {

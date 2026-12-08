@@ -1,8 +1,8 @@
 //! Lua pipe handles, named connections, and descriptor pairs.
 
 use super::{HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
-use crate::runtime_rs::uv::{luv_handle, luv_pipe_tty as uv};
-use core::ffi::CStr;
+use crate::ffi::libuv;
+use crate::runtime_rs::uv::luv_pipe_tty as uv;
 
 const KIND: HandleKind = HandleKind::Pipe;
 const LUA_TBOOLEAN: i32 = 1;
@@ -105,27 +105,17 @@ fn getpeername(s: LuvStack) -> i32 {
 
 fn pending_instances(s: LuvStack) -> i32 {
     let count = s.check_integer(2) as i32;
-    // SAFETY: Lua validates the pipe and integer count before the native call.
-    unsafe { uv::pipe_pending_instances(handle::check_kind(s, 1, KIND), count) };
-    0
+    handle::run_handle_void_op_arg(s, KIND, count, libuv::uv_pipe_pending_instances)
 }
 
 fn pending_count(s: LuvStack) -> i32 {
-    // SAFETY: Lua validates the concrete pipe; libuv returns a scalar count.
-    let count = unsafe { uv::pipe_pending_count(handle::check_kind(s, 1, KIND)) };
-    s.push_integer(count as isize);
-    1
+    handle::run_handle_mut_int_query(s, KIND, libuv::uv_pipe_pending_count, |n| n as isize)
 }
 
 fn pending_type(s: LuvStack) -> i32 {
-    let h = handle::check_kind(s, 1, KIND);
-    // SAFETY: Valid native handle types map to static NUL-terminated names.
-    let name = unsafe {
-        let ptr = luv_handle::kind_name(uv::pipe_pending_type(h));
-        if ptr.is_null() {
-            return 0;
-        }
-        CStr::from_ptr(ptr.cast())
+    let kind = handle::query_mut(s, KIND, libuv::uv_pipe_pending_type);
+    let Some(name) = HandleKind::name_from_raw(kind) else {
+        return 0;
     };
     s.push_cstr(name);
     1

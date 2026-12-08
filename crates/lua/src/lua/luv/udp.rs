@@ -559,11 +559,18 @@ fn luv_udp_recv_stop(s: LuvStack) -> i32 {
 }
 
 fn luv_udp_get_send_queue_size(s: LuvStack) -> i32 {
-    handle::run_handle_usize_query(s, HandleKind::Udp, libuv::uv_udp_get_send_queue_size)
+    handle::run_handle_int_query(s, HandleKind::Udp, libuv::uv_udp_get_send_queue_size, |n| {
+        n as isize
+    })
 }
 
 fn luv_udp_get_send_queue_count(s: LuvStack) -> i32 {
-    handle::run_handle_usize_query(s, HandleKind::Udp, libuv::uv_udp_get_send_queue_count)
+    handle::run_handle_int_query(
+        s,
+        HandleKind::Udp,
+        libuv::uv_udp_get_send_queue_count,
+        |n| n as isize,
+    )
 }
 
 #[cfg(test)]
