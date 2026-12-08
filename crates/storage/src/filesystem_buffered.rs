@@ -1,6 +1,6 @@
 //! Buffered reads and writes over Neovim-owned descriptors and borrowed byte buffers.
 #[cfg(unix)]
-use crate::filesystem_descriptors::{Iovec, reovim_os_readv};
+use crate::filesystem_descriptors::reovim_os_readv;
 use crate::filesystem_descriptors::{
     reovim_fs_io, reovim_os_close, reovim_os_open, reovim_os_open_stdin_fd, reovim_os_read,
     reovim_os_write,
@@ -198,17 +198,8 @@ impl BufferedIo for OsIo {
         nonblocking: bool,
         errno: &mut i32,
     ) -> isize {
-        let mut iov = [
-            Iovec {
-                base: out.as_mut_ptr(),
-                len: out.len(),
-            },
-            Iovec {
-                base: tail.as_mut_ptr(),
-                len: tail.len(),
-            },
-        ];
-        reovim_os_readv(fd, eof, &mut iov, nonblocking, errno)
+        let mut bufs = [out, tail];
+        reovim_os_readv(fd, eof, &mut bufs, nonblocking, errno)
     }
 }
 

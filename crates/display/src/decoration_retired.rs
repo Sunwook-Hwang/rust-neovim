@@ -17,6 +17,7 @@ use core::{
     mem, ptr,
     sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering},
 };
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
 // Globals of the retired file.
 const INVALID_DECOR: u32 = u32::MAX;
@@ -76,11 +77,9 @@ pub(crate) fn next_sign_add_id() -> i32 {
 
 // Values of the C enums the ported callbacks used.
 const K_MT_META_SIGN_TEXT: usize = 3;
-/// `offsetof(win_T, w_ns_set)`.
-const WIN_NS_SET: usize = 48;
 
-/// `kv_pushp(v)`: grow to `capacity ? capacity << 1 : 8` when full, return the new slot.
-fn push_slot<T>(v: &mut NativeVec<T>) -> *mut T {
+/// `kv_push(v, value)`: grow to `capacity ? capacity << 1 : 8` when full and append `value`.
+fn push_value<T>(v: &mut NativeVec<T>, value: T) {
     // SAFETY: `v` is an editor-owned `NativeVec` whose `items` buffer is allocated via `xrealloc`.
     unsafe {
         if v.size == v.capacity {
@@ -89,52 +88,45 @@ fn push_slot<T>(v: &mut NativeVec<T>) -> *mut T {
         }
         let slot = v.items.add(v.size);
         v.size += 1;
-        slot
+        slot.write(value);
     }
 }
 /// `buf_meta_total(buf, index)`: `b_marktree` is an inline `MarkTree[1]`.
-fn meta(buffer: reovim_base::typed_refs::LiveBuffer<'_>, index: usize) -> u32 {
-    // SAFETY: `buffer` is a live `buf_T` with an inline `MarkTree` at `buf::MARKTREE`.
-    unsafe {
-        let tree = buffer
-            .raw()
-            .field(reovim_state::typed_refs::buf::MARKTREE)
-            .cast::<crate::marktree::Tree>();
-        (*tree).meta[index]
-    }
+fn meta(buffer: LiveBuffer<'_>, index: usize) -> u32 {
+    buffer.read(crate::decoration::BUF_MARKTREE_META)[index]
 }
 
 // `static` callbacks of the retired file, ported one to one.
-pub(crate) fn reserve_sign() -> *mut SignHighlight {
+pub(crate) fn push_sign(item: SignHighlight) {
     // SAFETY: `decor_items` is the main-thread `NativeVec<SignHighlight>` global.
     let items = unsafe {
         &mut *globals_retired::decor_items
             .get()
             .cast::<NativeVec<SignHighlight>>()
     };
-    push_slot(items)
+    push_value(items, item);
 }
-pub(crate) fn sign_meta(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> u32 {
+pub(crate) fn sign_meta(buffer: LiveBuffer<'_>) -> u32 {
     meta(buffer, K_MT_META_SIGN_TEXT)
 }
-pub(crate) fn reserve_slot(state: &mut DecorState) -> *mut RangeSlot {
-    push_slot(&mut state.slots)
+pub(crate) fn push_range_slot(state: &mut DecorState, range: DecorRange) {
+    push_value(&mut state.slots, RangeSlot { range });
 }
-pub(crate) fn reserve_index(state: &mut DecorState) {
-    push_slot(&mut state.indices);
+pub(crate) fn push_range_index(state: &mut DecorState) {
+    push_value(&mut state.indices, 0);
 }
 pub unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
     // SAFETY: Caller passes a live `buf_T` pointer.
-    let Some(buf) = (unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }) else {
+    let Some(buf) = (unsafe { LiveBuffer::from_raw(buffer) }) else {
         return 0;
     };
     meta(buf, index as usize)
 }
-/// `ns_in_win` (static inline in `api/extmark.h`).
-pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
-    // SAFETY: Caller passes a live `win_T` pointer with `w_ns_set` at `WIN_NS_SET`.
+/// Safe Rust check for whether `namespace` is visible in `window` (`ns_in_win`).
+pub(crate) fn is_namespace_visible(namespace: u32, window: LiveWindow<'_>) -> bool {
+    // SAFETY: `namespace_localscope` and `window.NS_SET` are live `Set(uint32_t)` headers.
     unsafe {
-        let has = |set: *mut u8| {
+        let has = |set: *mut c_void| {
             crate::maps::reovim_set_has(
                 set.cast(),
                 (&raw const namespace).cast(),
@@ -143,12 +135,20 @@ pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) 
             )
         };
         !has(globals_retired::namespace_localscope.get().cast())
-            || has(window.cast::<u8>().add(WIN_NS_SET))
+            || has(window.field_ptr(reovim_state::typed_refs::win::NS_SET))
     }
 }
-pub(crate) fn has_folding(window: *mut c_void, line: i32) -> bool {
-    // SAFETY: Caller passes a live `win_T` pointer on the main thread.
-    unsafe { hasFolding(window, line, ptr::null_mut(), ptr::null_mut()) }
+/// `ns_in_win` (static inline in `api/extmark.h`).
+pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
+    // SAFETY: Caller passes a live `win_T` pointer.
+    let Some(win) = (unsafe { LiveWindow::from_raw(window) }) else {
+        return false;
+    };
+    is_namespace_visible(namespace, win)
+}
+pub(crate) fn has_folding(window: LiveWindow<'_>, line: i32) -> bool {
+    // SAFETY: `window` is a live `win_T` on the main thread.
+    unsafe { hasFolding(window.as_ptr(), line, ptr::null_mut(), ptr::null_mut()) }
 }
 /// `kv_splice(*destination, lines)`.
 pub(crate) fn splice_lines(destination: &mut NativeVec<VirtLine>, lines: NativeVec<VirtLine>) {

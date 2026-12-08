@@ -90,7 +90,7 @@ const STDIN_FILENO: i32 = 0;
 
 use reovim_base::libc_ext::{dup, fdopen};
 #[cfg(unix)]
-use reovim_base::libc_ext::{fcntl, read, readv, write};
+use reovim_base::libc_ext::{Iovec, fcntl, read, readv, write};
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -182,15 +182,21 @@ fn write_all_eintr(fd: i32, slice: &[u8], mut is_interrupted: impl FnMut() -> bo
     count as isize
 }
 
-/// Reads up to `buf.len()` bytes from `fd`, retrying on `EINTR`.
-#[cfg(unix)]
-pub(crate) fn read_eintr_slice(fd: i32, buf: &mut [u8]) -> isize {
+fn read_eintr_with(fd: i32, buf: &mut [u8], mut is_interrupted: impl FnMut() -> bool) -> isize {
     loop {
         let n = read_once(fd, buf);
-        if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+        if n >= 0 || !is_interrupted() {
             return n;
         }
     }
+}
+
+/// Reads up to `buf.len()` bytes from `fd`, retrying on `EINTR`.
+#[cfg(unix)]
+pub(crate) fn read_eintr_slice(fd: i32, buf: &mut [u8]) -> isize {
+    read_eintr_with(fd, buf, || {
+        std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+    })
 }
 
 /// # Safety
@@ -209,12 +215,7 @@ pub unsafe extern "C" fn reovim_fileio_read_eintr(
         } else {
             core::slice::from_raw_parts_mut(buf, len)
         };
-        loop {
-            let n = read_once(fd, slice);
-            if n >= 0 || *errno != eintr {
-                return n;
-            }
-        }
+        read_eintr_with(fd, slice, || *errno == eintr)
     }
 }
 
@@ -437,6 +438,8 @@ pub fn reovim_os_write(fd: i32, buf: &[u8], nonblocking: bool, errno: &mut i32) 
     count as isize
 }
 
+/// # Safety
+/// Caller provides an open `fd` and readable `buf[..len]` when `buf` is non-null.
 pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocking: bool) -> isize {
     // SAFETY: Caller provides open `fd` and readable `buf[..len]` when non-null.
     unsafe {
@@ -449,24 +452,52 @@ pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocki
     }
 }
 
-#[cfg(unix)]
-pub use reovim_base::libc_ext::Iovec;
+/// Advances `bufs` past `consumed` bytes using safe slice splitting.
+#[cfg(any(unix, test))]
+fn advance_iov_slices(bufs: &mut &mut [&mut [u8]], mut consumed: usize) {
+    while consumed > 0 {
+        if let Some((first, _)) = bufs.split_first_mut() {
+            if consumed < first.len() {
+                let taken = core::mem::take(first);
+                *first = &mut taken[consumed..];
+                break;
+            }
+            consumed -= first.len();
+        } else {
+            break;
+        }
+        let slice = core::mem::take(bufs);
+        *bufs = &mut slice[1..];
+    }
+}
 
-/// Vectored read from `fd` into `iov`, handling nonblocking/EINTR retries.
+/// Vectored read from `fd` into `bufs`, handling nonblocking/EINTR retries.
 #[cfg(unix)]
 pub(crate) fn reovim_os_readv(
     fd: i32,
     eof: &mut bool,
-    mut iov: &mut [Iovec],
+    mut bufs: &mut [&mut [u8]],
     nonblocking: bool,
     errno: &mut i32,
 ) -> isize {
     *eof = false;
-    let size: usize = iov.iter().map(|v| v.len).sum();
+    let size: usize = bufs.iter().map(|v| v.len()).sum();
     let mut read = 0;
-    while read < size && !iov.is_empty() {
-        // SAFETY: `fd` is an open file descriptor and `iov` entries point to writable caller buffers.
-        let n = unsafe { readv(fd, iov.as_mut_ptr(), iov.len() as i32) };
+    let mut iov_stack: [Iovec; 8] = core::array::from_fn(|_| Iovec {
+        base: ptr::null_mut(),
+        len: 0,
+    });
+    assert!(bufs.len() <= iov_stack.len());
+    while read < size && !bufs.is_empty() {
+        let iov_count = bufs.len();
+        for (dst, src) in iov_stack[..iov_count].iter_mut().zip(bufs.iter_mut()) {
+            *dst = Iovec {
+                base: src.as_mut_ptr(),
+                len: src.len(),
+            };
+        }
+        // SAFETY: `fd` is an open file descriptor and `iov_stack[..iov_count]` points to valid writable buffers in `bufs`.
+        let n = unsafe { readv(fd, iov_stack.as_mut_ptr(), iov_count as i32) };
         if n == 0 {
             *eof = true;
             break;
@@ -478,17 +509,9 @@ pub(crate) fn reovim_os_readv(
                 Err(code) => return code as isize,
             }
         }
-        let mut remaining = n as usize;
-        read += remaining;
-        while !iov.is_empty() && remaining > 0 {
-            if remaining < iov[0].len {
-                iov[0].len -= remaining;
-                iov[0].base = iov[0].base.wrapping_add(remaining);
-                break;
-            }
-            remaining -= iov[0].len;
-            iov = &mut iov[1..];
-        }
+        let consumed = n as usize;
+        read += consumed;
+        advance_iov_slices(&mut bufs, consumed);
     }
     read as isize
 }
@@ -542,5 +565,29 @@ mod tests {
         assert_eq!(classify_io_retry(reovim_fs_io.again, true), Ok(false));
         assert_eq!(classify_io_retry(reovim_fs_io.interrupted, true), Ok(true));
         assert_eq!(classify_io_retry(UV_EINVAL, false), Err(UV_EINVAL));
+    }
+
+    #[test]
+    fn advance_iov_slices_splits_and_drains_cleanly() {
+        let mut a = [1u8, 2, 3, 4];
+        let mut b = [5u8, 6, 7, 8, 9, 10];
+        let mut storage: [&mut [u8]; 2] = [&mut a, &mut b];
+        let mut view = storage.as_mut_slice();
+
+        advance_iov_slices(&mut view, 2);
+        assert_eq!(view.len(), 2);
+        assert_eq!(view[0], &[3, 4]);
+        assert_eq!(view[1], &[5, 6, 7, 8, 9, 10]);
+
+        advance_iov_slices(&mut view, 2);
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0], &[5, 6, 7, 8, 9, 10]);
+
+        advance_iov_slices(&mut view, 4);
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0], &[9, 10]);
+
+        advance_iov_slices(&mut view, 2);
+        assert!(view.is_empty());
     }
 }

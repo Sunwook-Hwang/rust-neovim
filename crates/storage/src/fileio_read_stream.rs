@@ -24,7 +24,7 @@ use crate::upcalls::{
 use reovim_base::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree, reovim_xmemdupz},
     sha256::{Context, reovim_sha256_start},
-    typed_refs::{BufferRef, BufferTag, FieldOffset, buf},
+    typed_refs::{BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, buf},
 };
 
 const EINTR: i32 = 4;
@@ -61,6 +61,35 @@ fn block_size_overflows(size: isize, linerest: isize) -> bool {
             .and_then(|n| n.checked_add(1))
             .is_none()
         || linerest >= i32::MAX as isize - size
+}
+
+/// Disposition for trailing incomplete multibyte bytes encountered at EOF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EofCarryAction {
+    Drop,
+    ReplaceAndClear,
+    KeepRaw,
+}
+
+/// Applies the `bad` byte policy to trailing carry bytes at EOF.
+fn resolve_eof_carry(carry: &mut [u8], bad: i32, converting: bool) -> EofCarryAction {
+    if bad == -2 {
+        if let Some(first) = carry.first_mut() {
+            *first = 0;
+        }
+        EofCarryAction::Drop
+    } else if bad != -1 && converting {
+        carry.fill(bad as u8);
+        EofCarryAction::ReplaceAndClear
+    } else {
+        EofCarryAction::KeepRaw
+    }
+}
+
+/// Shifts a decoded block buffer left past a stripped `bom_len`-byte BOM prefix.
+#[inline]
+fn shift_bom_prefix(buf: &mut [u8], bom_len: usize) {
+    buf.copy_within(bom_len.., 0);
 }
 
 /// Scales the raw read budget so in-place decoding into `capacity` bytes cannot overflow.
@@ -198,14 +227,25 @@ struct FastPathEncoding {
 }
 
 #[cfg(unix)]
+struct LargeFilePlan {
+    enc: FastPathEncoding,
+    formats: Formats,
+    format: i32,
+    update_fileformat: bool,
+    lines_added: i32,
+    tail: Vec<u8>,
+}
+
+#[cfg(unix)]
 impl FastPathEncoding {
-    fn commit(self, stream: &mut Stream<'_>, current: BufferRef) {
-        // SAFETY: Caller holds valid `Stream` and live `current` buffer on the main thread.
+    fn commit(self, stream: &mut Stream<'_>, current: &mut LiveBufferMut<'_>) {
+        if self.bom_len > 0 && stream.input.set_options {
+            current.write(buf::BOM, 1);
+            current.write(buf::START_BOM, 1);
+        }
+        // SAFETY: `reovim_xmemdupz` / `reovim_xfree` transfer ownership of NUL-terminated
+        // `stream.state.encoding` buffers on the editor main thread.
         unsafe {
-            if self.bom_len > 0 && stream.input.set_options {
-                current.write(buf::BOM, 1);
-                current.write(buf::START_BOM, 1);
-            }
             let updated = match self.enc {
                 FastPathEnc::Unchanged => None,
                 FastPathEnc::Static(cstr) => Some((cstr.as_ptr().cast_mut().cast(), false)),
@@ -240,9 +280,10 @@ impl<'a> Stream<'a> {
     pub unsafe fn new(input: &'a mut Input) -> Self {
         // SAFETY: Upheld by caller; current buffer and global pointers are live on the main thread.
         unsafe {
-            let current = BufferRef::from_raw_unchecked(
+            let mut current = LiveBufferMut::from_raw(
                 *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            );
+            )
+            .expect("curbuf must be non-null");
             let mut state = Output {
                 fd: input.fd,
                 line: input.from,
@@ -305,9 +346,10 @@ impl<'a> Stream<'a> {
     fn prepare(&mut self) -> Action {
         // SAFETY: `Stream` was constructed on the main thread with a live current buffer and valid `Input`.
         unsafe {
-            let curbuf = BufferRef::from_raw_unchecked(
+            let mut curbuf = LiveBufferMut::from_raw(
                 *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            );
+            )
+            .expect("curbuf must be non-null");
             let mut _bad_char = 0i32;
             let mut force_ff = 0i32;
             let mut _force_enc_ptr = ptr::null_mut();
@@ -423,39 +465,41 @@ impl<'a> Stream<'a> {
         }
     }
     fn fill_from_buffer(&mut self) -> isize {
+        if self.buffer_line > self.input.from {
+            return 0;
+        }
+
         // SAFETY: Current buffer memline is live and `self.block.cursor` has `self.block.size` writable bytes.
         unsafe {
-            if self.buffer_line > self.input.from {
-                return 0;
-            }
-
             let b = &mut self.block;
+            let out = if b.size <= 0 {
+                &mut []
+            } else {
+                core::slice::from_raw_parts_mut(b.cursor, b.size as usize)
+            };
             let mut total = 0;
             loop {
-                let src = reovim_ml_get(self.buffer_line).add(self.buffer_col as usize);
-                let n = (reovim_ml_length(self.buffer_line) - self.buffer_col) as usize;
-                let room = b.size as usize - total;
-                let take = n.min(room);
-                copy_memline_chunk_to_raw(
-                    core::slice::from_raw_parts(src, take),
-                    core::slice::from_raw_parts_mut(b.cursor.add(total), take),
-                );
+                let line_len = reovim_ml_length(self.buffer_line) as usize;
+                let line_bytes = core::slice::from_raw_parts(reovim_ml_get(self.buffer_line), line_len);
+                let src = &line_bytes[self.buffer_col as usize..];
+                let dst = &mut out[total..];
+                let take = src.len().min(dst.len());
+                copy_memline_chunk_to_raw(&src[..take], &mut dst[..take]);
                 total += take;
-                if n >= room {
+                if src.len() >= dst.len() {
                     self.buffer_col += take as i32;
                     break;
                 }
-                *b.cursor.add(total) = b'\n';
+                out[total] = b'\n';
                 total += 1;
                 self.buffer_col = 0;
                 self.buffer_line += 1;
                 if self.buffer_line > self.input.from {
-                    if BufferRef::from_raw_unchecked(
+                    let curbuf = LiveBuffer::from_raw(
                         *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
                     )
-                    .read(buf::EOL)
-                        == 0
-                    {
+                    .expect("curbuf must be non-null");
+                    if curbuf.read(buf::EOL) == 0 {
                         total -= 1;
                     }
                     break;
@@ -467,9 +511,10 @@ impl<'a> Stream<'a> {
     fn refill(&mut self, can_retry: bool) -> Action {
         // SAFETY: Current buffer, file descriptor, and block pointers satisfy the Stream invariants.
         unsafe {
-            let curbuf = BufferRef::from_raw_unchecked(
+            let mut curbuf = LiveBufferMut::from_raw(
                 *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            );
+            )
+            .expect("curbuf must be non-null");
             let b = &mut self.block;
             if !self.reuse {
                 b.size = (0x10000 + b.linerest).min(0x100000);
@@ -479,8 +524,9 @@ impl<'a> Stream<'a> {
                 *b.cursor = b'\n';
                 b.size = 1;
             } else if !self.reuse {
+                let min_size = 10.max(b.carry_len as isize + 1);
                 let mut allocation = ptr::null_mut::<u8>();
-                while b.size >= 10 {
+                while b.size >= min_size {
                     allocation =
                         reovim_verbose_try_malloc((b.size + b.linerest + 1) as usize).cast();
                     if !allocation.is_null() {
@@ -492,24 +538,26 @@ impl<'a> Stream<'a> {
                     self.state.error = true;
                     return Action::Stop;
                 }
-                if b.linerest != 0 {
-                    ptr::copy_nonoverlapping(
-                        b.cursor.offset(-b.linerest),
-                        allocation,
-                        b.linerest as usize,
-                    );
+                let linerest = b.linerest as usize;
+                let alloc_len = (b.size + b.linerest + 1) as usize;
+                let alloc_buf = core::slice::from_raw_parts_mut(allocation, alloc_len);
+                if linerest != 0 {
+                    let prev_tail =
+                        core::slice::from_raw_parts(b.cursor.offset(-b.linerest), linerest);
+                    alloc_buf[..linerest].copy_from_slice(prev_tail);
                 }
                 reovim_xfree(b.buffer.cast());
                 b.buffer = allocation;
-                b.cursor = allocation.offset(b.linerest);
                 b.start = allocation;
                 b.capacity = b.size as i32;
-                b.size = scaled_read_budget(b.size, self.state.iconv != NO_ICONV, self.fio);
-                if b.carry_len > 0 {
-                    ptr::copy_nonoverlapping(b.carry.as_ptr(), b.cursor, b.carry_len as usize);
-                    b.cursor = b.cursor.add(b.carry_len as usize);
-                    b.size -= b.carry_len as isize;
+                let read_budget = scaled_read_budget(b.size, self.state.iconv != NO_ICONV, self.fio);
+                let carry_len = b.carry_len as usize;
+                if carry_len > 0 {
+                    alloc_buf[linerest..linerest + carry_len]
+                        .copy_from_slice(&b.carry[..carry_len]);
                 }
+                b.cursor = alloc_buf[linerest + carry_len..].as_mut_ptr();
+                b.size = (read_budget - carry_len as isize).max(0);
                 let size = if self.input.buffer() {
                     self.fill_from_buffer()
                 } else {
@@ -538,16 +586,16 @@ impl<'a> Stream<'a> {
                     } else if b.illegal == 0 {
                         b.illegal = line;
                     }
-                    if self.state.bad == -2 {
-                        *b.cursor.sub(b.carry_len as usize) = 0;
+                    let carry_len = b.carry_len as usize;
+                    let carry_slice =
+                        core::slice::from_raw_parts_mut(b.cursor.sub(carry_len), carry_len);
+                    let action = resolve_eof_carry(carry_slice, self.state.bad, converting);
+                    if action == EofCarryAction::Drop {
                         b.carry_len = 0;
                     } else {
-                        if self.state.bad != -1 && converting {
-                            while b.carry_len > 0 {
-                                b.cursor = b.cursor.sub(1);
-                                *b.cursor = self.state.bad as u8;
-                                b.carry_len -= 1;
-                            }
+                        if action == EofCarryAction::ReplaceAndClear {
+                            b.cursor = b.cursor.sub(carry_len);
+                            b.carry_len = 0;
                         }
                         self.fio = 0;
                         if self.state.iconv != NO_ICONV {
@@ -580,9 +628,11 @@ impl<'a> Stream<'a> {
                     )
                 };
                 if name.is_some() {
+                    let bom_len = len as usize;
+                    let buf_slice = core::slice::from_raw_parts_mut(b.cursor, b.size as usize);
+                    shift_bom_prefix(buf_slice, bom_len);
                     s.bytes += i64::from(len);
                     b.size -= len as isize;
-                    ptr::copy(b.cursor.add(len as usize), b.cursor, b.size as usize);
                     if self.input.set_options {
                         curbuf.write(buf::BOM, 1);
                         curbuf.write(buf::START_BOM, 1);
@@ -630,18 +680,19 @@ impl<'a> Stream<'a> {
     #[cfg(unix)]
     fn probe_fast_path_encoding(
         &self,
-        current: BufferRef,
+        current: LiveBuffer<'_>,
         head: &[u8],
     ) -> Option<FastPathEncoding> {
-        // SAFETY: `current` is the live current buffer and `self.state.encoding` is a valid C string.
+        let mut enc = FastPathEncoding {
+            bom_len: 0,
+            enc: FastPathEnc::Unchanged,
+            next_cursor: self.next,
+        };
+        let has_bom = current.read(buf::BOM) == 0;
+        // SAFETY: `self.state.encoding` is a valid NUL-terminated C string on the main thread.
         unsafe {
-            let mut enc = FastPathEncoding {
-                bom_len: 0,
-                enc: FastPathEnc::Unchanged,
-                next_cursor: self.next,
-            };
-            let check_bom = self.fio == UCS_BOM
-                || (current.read(buf::BOM) == 0 && matches!(*self.state.encoding, b'u' | 0));
+            let check_bom =
+                self.fio == UCS_BOM || (has_bom && matches!(*self.state.encoding, b'u' | 0));
             if check_bom {
                 let (bom_name, blen) = detect_bom(
                     &head[..head.len().min(4)],
@@ -704,12 +755,29 @@ impl<'a> Stream<'a> {
                 self.state.error = true;
                 return;
             }
-            ptr::copy_nonoverlapping(tail.as_ptr(), tail_buf, tail.len());
+            core::slice::from_raw_parts_mut(tail_buf, tail.len()).copy_from_slice(tail);
             self.block.buffer = tail_buf;
             self.block.start = tail_buf;
             self.block.cursor = tail_buf.add(tail.len());
             self.block.linerest = tail.len() as isize;
         }
+    }
+
+    #[cfg(unix)]
+    fn apply_fast_path_state(
+        &mut self,
+        formats: Formats,
+        format: i32,
+        bytes: i64,
+        lines_added: i32,
+        tail: &[u8],
+    ) {
+        self.input.formats = formats;
+        self.state.format = format;
+        self.state.bytes = bytes;
+        self.state.line = lines_added;
+        self.state.remaining = self.input.count - lines_added;
+        self.install_tail_buffer(tail);
     }
 
     #[cfg(unix)]
@@ -732,29 +800,30 @@ impl<'a> Stream<'a> {
         const MAP_PRIVATE: core::ffi::c_int = 2;
         const SEEK_END: i32 = 2;
 
+        if !self.input.newfile()
+            || self.input.stdin()
+            || self.input.buffer()
+            || self.input.fifo()
+            || self.input.filter()
+            || self.input.from != 0
+            || self.input.skip != 0
+            || self.input.count != i32::MAX
+            || self.state.fd < 0
+            || self.state.iconv != NO_ICONV
+            || !self.state.temp.is_null()
+            || (self.fio != 0 && self.fio != UCS_BOM)
+            || (self.fio == 0 && self.state.converted)
+        {
+            return false;
+        }
+
         // SAFETY: `self.state.fd` is an open file descriptor owned by `Reader`, the current buffer
         // and read host are live on the main thread, and `MmapGuard` unmaps before returning.
         unsafe {
-            if !self.input.newfile()
-                || self.input.stdin()
-                || self.input.buffer()
-                || self.input.fifo()
-                || self.input.filter()
-                || self.input.from != 0
-                || self.input.skip != 0
-                || self.input.count != i32::MAX
-                || self.state.fd < 0
-                || self.state.iconv != NO_ICONV
-                || !self.state.temp.is_null()
-                || (self.fio != 0 && self.fio != UCS_BOM)
-                || (self.fio == 0 && self.state.converted)
-            {
-                return false;
-            }
-
-            let current = BufferRef::from_raw_unchecked(
+            let mut current = LiveBufferMut::from_raw(
                 *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-            );
+            )
+            .expect("curbuf must be non-null");
             if current.read(buf::BINARY) != 0 {
                 return false;
             }
@@ -774,7 +843,18 @@ impl<'a> Stream<'a> {
             // `pread` into a sparse 64-line index + CoW piece-table instead of `mmap` + copying
             // the entire file into 4 KiB `memline` DataBlocks. Eliminates SIGBUS and cuts RSS.
             if !self.state.read_undo && (file_size as u64) >= crate::large_file::threshold_bytes() {
-                if self.try_large_file_fast_path(current, file_size as u64) {
+                if let Some(plan) = self.try_large_file_fast_path(current.as_ref(), file_size as u64) {
+                    plan.enc.commit(self, &mut current);
+                    if plan.update_fileformat {
+                        reovim_set_fileformat(plan.format, 2);
+                    }
+                    self.apply_fast_path_state(
+                        plan.formats,
+                        plan.format,
+                        file_size,
+                        plan.lines_added,
+                        &plan.tail,
+                    );
                     return true;
                 }
                 // Reset fd offset if large-file path declined (e.g. non-UTF-8 / NUL / MAC).
@@ -800,7 +880,7 @@ impl<'a> Stream<'a> {
                 len: map_len,
             };
             let raw = core::slice::from_raw_parts(mapped.cast::<u8>(), map_len);
-            let Some(enc) = self.probe_fast_path_encoding(current, raw) else {
+            let Some(enc) = self.probe_fast_path_encoding(current.as_ref(), raw) else {
                 return false;
             };
 
@@ -840,85 +920,77 @@ impl<'a> Stream<'a> {
                 return false;
             };
 
-            enc.commit(self, current);
-            self.input.formats = formats_copy;
-            self.state.format = fmt;
+            enc.commit(self, &mut current);
             if self.input.set_options && (was_unknown || switched_to_unix) {
                 reovim_set_fileformat(fmt, 2);
             }
-            self.state.bytes = raw.len() as i64;
-            self.state.line = lines_added;
-            self.state.remaining = self.input.count - lines_added;
-            self.install_tail_buffer(&body[consumed..]);
+            self.apply_fast_path_state(
+                formats_copy,
+                fmt,
+                raw.len() as i64,
+                lines_added,
+                &body[consumed..],
+            );
             true
         }
     }
 
     #[cfg(unix)]
-    fn try_large_file_fast_path(&mut self, current: BufferRef, file_size: u64) -> bool {
-        // SAFETY: `self.state.fd` is an open seekable fd at offset 0 on the main thread and `current` is live.
-        unsafe {
-            let mut probe = [0u8; 65536];
-            let probe_len = (file_size as usize).min(probe.len());
-            let mut got = 0usize;
-            while got < probe_len {
-                let n = read_eintr_slice(self.state.fd, &mut probe[got..probe_len]);
-                if n <= 0 {
-                    break;
-                }
-                got += n as usize;
+    fn try_large_file_fast_path(
+        &mut self,
+        current: LiveBuffer<'_>,
+        file_size: u64,
+    ) -> Option<LargeFilePlan> {
+        let mut probe = [0u8; 65536];
+        let probe_len = (file_size as usize).min(probe.len());
+        let mut got = 0usize;
+        while got < probe_len {
+            let n = read_eintr_slice(self.state.fd, &mut probe[got..probe_len]);
+            if n <= 0 {
+                break;
             }
-            if got == 0 {
-                return false;
-            }
-            let head = &probe[..got];
-            let Some(enc) = self.probe_fast_path_encoding(current, head) else {
-                return false;
-            };
-
-            let head_body = &head[enc.bom_len.min(head.len())..];
-            let mut formats_copy = self.input.formats;
-            let was_unknown = self.state.format == read_lines::UNKNOWN;
-            let mut fmt = if was_unknown {
-                formats_copy.detect(head_body, false)
-            } else {
-                self.state.format
-            };
-            if fmt == read_lines::MAC {
-                return false;
-            }
-
-            let Some(mut idx) = crate::large_file::index_fd_streaming(
-                self.state.fd,
-                enc.bom_len,
-                file_size,
-                fmt == read_lines::DOS,
-                formats_copy.unix != 0,
-            ) else {
-                return false;
-            };
-            let switched_to_unix = idx.switched_to_unix;
-            if switched_to_unix {
-                fmt = read_lines::UNIX;
-            }
-            let tail = core::mem::take(&mut idx.tail);
-
-            let Some(lines_added) = ml_attach_large_file_current(idx) else {
-                return false;
-            };
-
-            enc.commit(self, current);
-            self.input.formats = formats_copy;
-            self.state.format = fmt;
-            if self.input.set_options && (was_unknown || switched_to_unix) {
-                reovim_set_fileformat(fmt, 2);
-            }
-            self.state.bytes = file_size as i64;
-            self.state.line = lines_added;
-            self.state.remaining = self.input.count - lines_added;
-            self.install_tail_buffer(&tail);
-            true
+            got += n as usize;
         }
+        if got == 0 {
+            return None;
+        }
+        let head = &probe[..got];
+        let enc = self.probe_fast_path_encoding(current, head)?;
+
+        let head_body = &head[enc.bom_len.min(head.len())..];
+        let mut formats_copy = self.input.formats;
+        let was_unknown = self.state.format == read_lines::UNKNOWN;
+        let mut fmt = if was_unknown {
+            formats_copy.detect(head_body, false)
+        } else {
+            self.state.format
+        };
+        if fmt == read_lines::MAC {
+            return None;
+        }
+
+        let mut idx = crate::large_file::index_fd_streaming(
+            self.state.fd,
+            enc.bom_len,
+            file_size,
+            fmt == read_lines::DOS,
+            formats_copy.unix != 0,
+        )?;
+        let switched_to_unix = idx.switched_to_unix;
+        if switched_to_unix {
+            fmt = read_lines::UNIX;
+        }
+        let tail = core::mem::take(&mut idx.tail);
+        let lines_added = ml_attach_large_file_current(idx)?;
+
+        Some(LargeFilePlan {
+            enc,
+            formats: formats_copy,
+            format: fmt,
+            update_fileformat: self.input.set_options && (was_unknown || switched_to_unix),
+            lines_added,
+            tail,
+        })
     }
 
     #[cfg(not(unix))]
@@ -948,9 +1020,10 @@ impl<'a> Stream<'a> {
                     self.skip = self.input.skip;
                     self.state.remaining = self.input.count;
                     self.block.carry_len = 0;
-                    let curbuf = BufferRef::from_raw_unchecked(
+                    let curbuf = LiveBuffer::from_raw(
                         *reovim_upcall_l2_undo_global_ptr(21).cast::<*mut c_void>(),
-                    );
+                    )
+                    .expect("curbuf must be non-null");
                     let b_ffname = curbuf.read(buf::FULL_NAME);
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
@@ -1154,6 +1227,44 @@ mod tests {
         assert!(input.stdin());
         assert!(!input.buffer());
         assert!(input.fifo());
+    }
+
+    #[test]
+    fn resolve_eof_carry_handles_drop_replace_and_keep() {
+        let mut drop_buf = *b"abc";
+        assert_eq!(
+            resolve_eof_carry(&mut drop_buf, -2, true),
+            EofCarryAction::Drop
+        );
+        assert_eq!(drop_buf[0], 0);
+
+        let mut replace_buf = *b"xyz";
+        assert_eq!(
+            resolve_eof_carry(&mut replace_buf, i32::from(b'?'), true),
+            EofCarryAction::ReplaceAndClear
+        );
+        assert_eq!(&replace_buf, b"???");
+
+        let mut keep_buf = *b"xyz";
+        assert_eq!(
+            resolve_eof_carry(&mut keep_buf, -1, true),
+            EofCarryAction::KeepRaw
+        );
+        assert_eq!(
+            resolve_eof_carry(&mut keep_buf, i32::from(b'?'), false),
+            EofCarryAction::KeepRaw
+        );
+        assert_eq!(&keep_buf, b"xyz");
+    }
+
+    #[test]
+    fn shift_bom_prefix_moves_remaining_bytes_to_front() {
+        let mut buf = *b"\xef\xbb\xbfhello";
+        shift_bom_prefix(&mut buf, 3);
+        assert_eq!(&buf[..5], b"hello");
+
+        let mut exact = *b"\xef\xbb\xbf";
+        shift_bom_prefix(&mut exact, 3);
     }
 
     #[test]
