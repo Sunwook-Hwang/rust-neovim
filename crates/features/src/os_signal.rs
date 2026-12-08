@@ -65,7 +65,25 @@ const NAMES: [&CStr; 9] = [
 
 static REJECT_DEADLY: AtomicBool = AtomicBool::new(false);
 
-use crate::ffi::libc_ext::snprintf;
+/// Pure Safe Rust formatter for `"Nvim: Caught deadly signal '<name>'\n\0"` into `dst`.
+fn format_deadly_signal_msg(dst: &mut [u8], name: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    for part in [
+        b"Nvim: Caught deadly signal '".as_slice(),
+        name,
+        b"'\n".as_slice(),
+    ] {
+        let take = part.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
 
 #[cfg(not(windows))]
 use crate::ffi::libc_ext::{pthread_sigmask, sigemptyset};
@@ -210,12 +228,8 @@ unsafe fn deadly_signal(signum: i32) -> ! {
             format_args!("got signal {signum} ({})", name.to_string_lossy()),
         );
         let io_buf = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-        snprintf(
-            io_buf,
-            IOSIZE,
-            c"Nvim: Caught deadly signal '%s'\n".as_ptr().cast(),
-            name.as_ptr(),
-        );
+        let io_slice = core::slice::from_raw_parts_mut(io_buf, IOSIZE);
+        format_deadly_signal_msg(io_slice, name.to_bytes());
         if *crate::startup::globals_retired::p_awa
             .get()
             .cast_const()
@@ -284,5 +298,21 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_deadly_signal_msg;
+
+    #[test]
+    fn format_deadly_signal_msg_formats_and_truncates() {
+        let mut buf = [0xffu8; 64];
+        let n = format_deadly_signal_msg(&mut buf, b"SIGTERM");
+        assert_eq!(&buf[..n + 1], b"Nvim: Caught deadly signal 'SIGTERM'\n\0");
+
+        let mut tiny = [0xffu8; 10];
+        let n = format_deadly_signal_msg(&mut tiny, b"SIGHUP");
+        assert_eq!(&tiny[..n + 1], b"Nvim: Cau\0");
     }
 }

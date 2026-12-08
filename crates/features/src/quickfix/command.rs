@@ -10,40 +10,50 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 const IDS: [i32; 4] = [62, 228, 66, 234];
-unsafe fn command_error(code: i32, p: *const u8) {
-    unsafe {
-        match code {
-            0 => {
-                crate::message::emsg(c"E776: No location list".as_ptr().cast());
-            }
-            1 => {
-                crate::message::emsg(c"E715: Dictionary required".as_ptr().cast());
-            }
-            2 => {
-                crate::message::emsg(c"E714: List required".as_ptr().cast());
-            }
-            3 => {
-                crate::message::emsg(
-                    c"E952: Autocommand caused recursive behavior"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            4 => {
-                crate::message::emsg(c"E928: String required".as_ptr().cast());
-            }
-            5 => {
-                crate::message::semsg_fmt(
-                    c"E927: Invalid action: '%s'".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(p)],
-                );
-            }
-            _ => {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QfCommandError {
+    NoLoclist,
+    DictRequired,
+    ListRequired,
+    Recursive,
+    StringRequired,
+}
+
+impl QfCommandError {
+    const fn message(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::NoLoclist => c"E776: No location list",
+            Self::DictRequired => c"E715: Dictionary required",
+            Self::ListRequired => c"E714: List required",
+            Self::Recursive => c"E952: Autocommand caused recursive behavior",
+            Self::StringRequired => c"E928: String required",
         }
     }
 }
+
+/// Pure Safe Rust validator for `setqflist()` / `setloclist()` action strings (`"a"`, `"r"`, `"u"`, `" "`, `"f"`).
+#[inline]
+pub(crate) fn parse_qf_action(bytes: &[u8]) -> Option<u8> {
+    match bytes {
+        [b @ (b'a' | b'r' | b'u' | b' ' | b'f')] => Some(*b),
+        _ => None,
+    }
+}
+
+unsafe fn emit_error(err: QfCommandError) {
+    // SAFETY: `err.message()` is a static NUL-terminated error string.
+    unsafe {
+        crate::message::emsg(err.message().as_ptr().cast());
+    }
+}
+
 use crate::options::field;
-unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_stack(e: *const Exarg, print: bool) -> *mut Stack {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
@@ -59,7 +69,7 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
             );
             if s.is_null() {
                 if print {
-                    command_error(0, ptr::null());
+                    emit_error(QfCommandError::NoLoclist);
                 }
                 return ptr::null_mut();
             }
@@ -67,7 +77,14 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
         s
     }
 }
-unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_allocate(
+    e: *const Exarg,
+    w: *mut *mut c_void,
+) -> *mut Stack {
+    // SAFETY: `e` and `w` are valid main-thread pointers.
     unsafe {
         let mut s = *super::global();
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
@@ -77,10 +94,13 @@ unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
         s
     }
 }
-unsafe fn size(e: *const Exarg) -> usize {
-    // SAFETY: Caller passes a valid `Exarg`; `stack()` returns null or a live `Stack`.
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_size(e: *const Exarg) -> usize {
+    // SAFETY: Caller passes a valid `Exarg`; `reovim_qf_command_stack()` returns null or a live `Stack`.
     unsafe {
-        let s = stack(e, false);
+        let s = reovim_qf_command_stack(e, false);
         if s.is_null() {
             0
         } else {
@@ -88,10 +108,13 @@ unsafe fn size(e: *const Exarg) -> usize {
         }
     }
 }
-unsafe fn valid_size(e: *const Exarg) -> usize {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_valid_size(e: *const Exarg) -> usize {
     // SAFETY: Caller passes a valid `Exarg`; quickfix list and `got_int` are live on the main thread.
     unsafe {
-        let s = stack(e, false);
+        let s = reovim_qf_command_stack(e, false);
         if s.is_null() {
             return 0;
         }
@@ -103,10 +126,13 @@ unsafe fn valid_size(e: *const Exarg) -> usize {
         count_valid_entries(first, l.count, by_file, || *retired::got_int_ptr())
     }
 }
-unsafe fn index(e: *const Exarg) -> usize {
-    // SAFETY: Caller passes a valid `Exarg`; `stack()` returns null or a live `Stack`.
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_index(e: *const Exarg) -> usize {
+    // SAFETY: Caller passes a valid `Exarg`; `reovim_qf_command_stack()` returns null or a live `Stack`.
     unsafe {
-        let s = stack(e, false);
+        let s = reovim_qf_command_stack(e, false);
         if s.is_null() {
             return 0;
         }
@@ -117,10 +143,13 @@ unsafe fn index(e: *const Exarg) -> usize {
         l.index as usize
     }
 }
-unsafe fn valid_index(e: *const Exarg) -> i32 {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
     // SAFETY: Caller passes a valid `Exarg`; quickfix list is live on the main thread.
     unsafe {
-        let s = stack(e, false);
+        let s = reovim_qf_command_stack(e, false);
         if s.is_null() {
             return 1;
         }
@@ -136,7 +165,9 @@ unsafe fn valid_index(e: *const Exarg) -> i32 {
         count_valid_index(first, l.index as usize, by_file)
     }
 }
+
 unsafe fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
+    // SAFETY: `what` and `ret` are valid `typval_T*` on the editor main thread.
     unsafe {
         if (*what).kind == 0 {
             let list = value::reovim_tv_list_alloc_ret(ret, -3);
@@ -152,21 +183,23 @@ unsafe fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) 
                         properties::reovim_qf_query_properties(w, d, (*ret).data.dict);
                     }
                 } else {
-                    command_error(1, ptr::null());
+                    emit_error(QfCommandError::DictRequired);
                 }
             }
         }
     }
 }
+
 unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
+    // SAFETY: `args` and `ret` follow Neovim `setqflist`/`setloclist` builtin ABI.
     unsafe {
         (*ret).data.number = -1;
         if (*args).kind != 4 {
-            command_error(2, ptr::null());
+            emit_error(QfCommandError::ListRequired);
             return;
         }
         if *retired::reovim_qf_command_recursive.get() != 0 {
-            command_error(3, ptr::null());
+            emit_error(QfCommandError::Recursive);
             return;
         }
         let mut action = b' ';
@@ -175,14 +208,22 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
         let a = args.add(1);
         if (*a).kind != 0 {
             if (*a).kind != 2 {
-                command_error(4, ptr::null());
+                emit_error(QfCommandError::StringRequired);
                 return;
             }
             let act = retired::tv_get_string_chk(a);
-            if matches!(*act, b'a' | b'r' | b'u' | b' ' | b'f') && *act.add(1) == 0 {
-                action = *act;
+            let act_bytes = if act.is_null() {
+                &[][..]
             } else {
-                command_error(5, act);
+                core::ffi::CStr::from_ptr(act.cast()).to_bytes()
+            };
+            if let Some(parsed) = parse_qf_action(act_bytes) {
+                action = parsed;
+            } else {
+                crate::message::semsg_fmt(
+                    c"E927: Invalid action: '%s'".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(act)],
+                );
                 return;
             }
             let q = args.add(2);
@@ -195,7 +236,7 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
                 } else if (*q).kind == 5 && !(*q).data.dict.is_null() {
                     what = (*q).data.dict;
                 } else {
-                    command_error(1, ptr::null());
+                    emit_error(QfCommandError::DictRequired);
                     return;
                 }
             }
@@ -221,16 +262,28 @@ unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
         *retired::reovim_qf_command_recursive.get() -= 1;
     }
 }
-unsafe fn get_location(args: *mut Value, ret: *mut Value) {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_get_location(args: *mut Value, ret: *mut Value) {
+    // SAFETY: `args` and `ret` follow Neovim `getloclist` builtin ABI.
     unsafe {
         let w = window::reovim_find_win_by_nr_or_id(args);
         get(false, w, args.add(1), ret);
     }
 }
-unsafe fn get_quick(args: *mut Value, ret: *mut Value) {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_get_quick(args: *mut Value, ret: *mut Value) {
+    // SAFETY: `args` and `ret` follow Neovim `getqflist` builtin ABI.
     unsafe { get(true, ptr::null_mut(), args, ret) }
 }
-unsafe fn set_location(args: *mut Value, ret: *mut Value) {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_set_location(args: *mut Value, ret: *mut Value) {
+    // SAFETY: `args` and `ret` follow Neovim `setloclist` builtin ABI.
     unsafe {
         (*ret).data.number = -1;
         let w = window::reovim_find_win_by_nr_or_id(args);
@@ -239,10 +292,18 @@ unsafe fn set_location(args: *mut Value, ret: *mut Value) {
         }
     }
 }
-unsafe fn set_quick(args: *mut Value, ret: *mut Value) {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut Value) {
+    // SAFETY: `args` and `ret` follow Neovim `setqflist` builtin ABI.
     unsafe { set(ptr::null_mut(), args, ret) }
 }
-unsafe fn busy() {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_busy() {
+    // SAFETY: Quickfix busy counter is a live main-thread static.
     unsafe {
         if *super::busy() != 0 {
             let n = i64::from(*super::busy());
@@ -253,7 +314,11 @@ unsafe fn busy() {
         }
     }
 }
-unsafe fn option(_args: *mut c_void) -> *const u8 {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_option(_args: *mut c_void) -> *const u8 {
+    // SAFETY: `p_qftf` and `qftf_cb` are initialized main-thread statics.
     unsafe {
         if crate::options::reovim_option_set_callback_func(
             *retired::p_qftf_ptr(),
@@ -266,8 +331,11 @@ unsafe fn option(_args: *mut c_void) -> *const u8 {
         }
     }
 }
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
 #[allow(clippy::too_many_arguments)]
-unsafe fn initialize(
+pub unsafe extern "C" fn reovim_qf_command_initialize(
     w: *mut c_void,
     file: *const u8,
     format: *mut u8,
@@ -275,6 +343,7 @@ unsafe fn initialize(
     title: *const u8,
     encoding: *mut u8,
 ) -> i32 {
+    // SAFETY: Caller passes valid main-thread quickfix initialization pointers.
     unsafe {
         let s = if w.is_null() {
             *super::global()
@@ -315,7 +384,9 @@ pub(crate) fn format_qf_title(cmd: &[u8], out: &mut [u8]) -> usize {
     total
 }
 
-unsafe fn title(cmd: *const u8) -> *mut u8 {
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_title(cmd: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated command string; `reovim_qf_command_title_buffer`
     // is an editor-thread static buffer of `IOSIZE` bytes.
     unsafe {
@@ -326,9 +397,13 @@ unsafe fn title(cmd: *const u8) -> *mut u8 {
         buf
     }
 }
-unsafe fn bottom(e: *mut Exarg) {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_bottom(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
-        let s = stack(e, true);
+        let s = reovim_qf_command_stack(e, true);
         if s.is_null() {
             return;
         }
@@ -349,9 +424,13 @@ unsafe fn bottom(e: *mut Exarg) {
         }
     }
 }
-unsafe fn close(e: *mut Exarg) {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_close(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
-        let s = stack(e, false);
+        let s = reovim_qf_command_stack(e, false);
         if s.is_null() {
             return;
         }
@@ -361,9 +440,13 @@ unsafe fn close(e: *mut Exarg) {
         }
     }
 }
-unsafe fn cwindow(e: *mut Exarg) {
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub unsafe extern "C" fn reovim_qf_command_window(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
-        let s = stack(e, true);
+        let s = reovim_qf_command_stack(e, true);
         if s.is_null() {
             return;
         }
@@ -371,41 +454,27 @@ unsafe fn cwindow(e: *mut Exarg) {
         let w = properties::reovim_qf_find_window(s);
         if s.as_ref().is_none_or(super::Stack::is_empty) || !l.is_some_and(super::List::is_valid) {
             if !w.is_null() {
-                close(e);
+                reovim_qf_command_close(e);
             }
         } else if w.is_null() {
             super::open::reovim_qf_open_native(e);
         }
     }
 }
-macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$func:ident)=>{
- /// # Safety
- /// Native arguments and owner state obey the corresponding Quickfix command contract.
- #[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$func($($arg),*)}}
-};}
-export!(reovim_qf_command_stack,(e:*const Exarg,print:bool)->*mut Stack,stack);
-export!(reovim_qf_command_allocate,(e:*const Exarg,w:*mut *mut c_void)->*mut Stack,allocate);
-export!(reovim_qf_command_size,(e:*const Exarg)->usize,size);
-export!(reovim_qf_command_valid_size,(e:*const Exarg)->usize,valid_size);
-export!(reovim_qf_command_index,(e:*const Exarg)->usize,index);
-export!(reovim_qf_command_valid_index,(e:*const Exarg)->i32,valid_index);
-export!(reovim_qf_command_get,(quick:bool,w:*mut c_void,what:*const Value,ret:*mut Value)->(),get);
-export!(reovim_qf_command_set,(w:*mut c_void,args:*mut Value,ret:*mut Value)->(),set);
-export!(reovim_qf_command_get_location,(args:*mut Value,ret:*mut Value)->(),get_location);
-export!(reovim_qf_command_get_quick,(args:*mut Value,ret:*mut Value)->(),get_quick);
-export!(reovim_qf_command_set_location,(args:*mut Value,ret:*mut Value)->(),set_location);
-export!(reovim_qf_command_set_quick,(args:*mut Value,ret:*mut Value)->(),set_quick);
-export!(reovim_qf_command_busy,()->(),busy);
-export!(reovim_qf_command_option,(args:*mut c_void)->*const u8,option);
-export!(reovim_qf_command_initialize,(w:*mut c_void,file:*const u8,format:*mut u8,new:i32,title:*const u8,encoding:*mut u8)->i32,initialize);
-export!(reovim_qf_command_title,(cmd:*const u8)->*mut u8,title);
-export!(reovim_qf_command_bottom,(e:*mut Exarg)->(),bottom);
-export!(reovim_qf_command_close,(e:*mut Exarg)->(),close);
-export!(reovim_qf_command_window,(e:*mut Exarg)->(),cwindow);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_qf_action_accepts_only_valid_single_byte_actions() {
+        for &a in b"aru f" {
+            assert_eq!(parse_qf_action(&[a]), Some(a));
+        }
+        assert_eq!(parse_qf_action(b""), None);
+        assert_eq!(parse_qf_action(b"x"), None);
+        assert_eq!(parse_qf_action(b"ra"), None);
+    }
 
     #[test]
     fn format_qf_title_prefixes_colon_and_respects_bounds() {

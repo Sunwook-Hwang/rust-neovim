@@ -22,7 +22,7 @@ pub struct Shared<T>(T);
 unsafe impl<T> Sync for Shared<T> {}
 
 pub(crate) use crate::allocation::xrealloc;
-pub(crate) use crate::ffi::libc_ext::{abort, snprintf};
+pub(crate) use crate::ffi::libc_ext::abort;
 pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::emsg;
 pub(crate) use crate::text::case_compare::strncasecmp;
@@ -276,14 +276,48 @@ pub(crate) unsafe extern "C" fn reovim_expression_line_position(
         }
     }
 }
+/// Pure Safe Rust bounded single-`%s` formatter into a NUL-terminated buffer `dst`.
+fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    if let Some(idx) = fmt.windows(2).position(|w| w == b"%s") {
+        push(&fmt[..idx]);
+        push(arg);
+        push(&fmt[idx + 2..]);
+    } else {
+        push(fmt);
+    }
+    dst[pos] = 0;
+    pos
+}
+
 pub(crate) unsafe extern "C" fn reovim_expression_callback_format(
     buf: *mut u8,
     n: usize,
     fmt: *const u8,
     name: *const u8,
 ) {
+    if buf.is_null() || n == 0 {
+        return;
+    }
+    // SAFETY: Caller supplies writable `buf[..n]` and NUL-terminated `fmt`/`name`.
     unsafe {
-        snprintf(buf, n, fmt, name);
+        let dst = core::slice::from_raw_parts_mut(buf, n);
+        let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();
+        let name_bytes = if name.is_null() {
+            b"(null)".as_slice()
+        } else {
+            core::ffi::CStr::from_ptr(name.cast()).to_bytes()
+        };
+        format_single_s(dst, fmt_bytes, name_bytes);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_fixed_check(
@@ -576,12 +610,12 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
             4 => _ = emsg((&raw const globals::e_invchan).cast()),
             _ => {
                 let mut buf = [0u8; IOSIZE];
-                snprintf(
-                    buf.as_mut_ptr(),
-                    IOSIZE,
-                    c"'%s' is not executable".as_ptr().cast(),
-                    text,
-                );
+                let cmd_bytes = if text.is_null() {
+                    b"(null)".as_slice()
+                } else {
+                    core::ffi::CStr::from_ptr(text.cast()).to_bytes()
+                };
+                format_single_s(&mut buf, b"'%s' is not executable", cmd_bytes);
                 semsg_fmt(
                     (&raw const globals::e_invargNval).cast(),
                     &[
