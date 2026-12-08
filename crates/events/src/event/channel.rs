@@ -15,7 +15,7 @@ use crate::{
         reovim_xcalloc, reovim_xfree, reovim_xmemdup, reovim_xstrdup,
     },
     autocmd::dispatch::direct::has_event,
-    garray, maps,
+    garray,
     os_shell::reovim_shell_free_argv,
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
@@ -33,6 +33,12 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+thread_local! {
+    static CHANNELS: RefCell<BTreeMap<u64, Channel>> = const { RefCell::new(BTreeMap::new()) };
+}
 type Channel = *mut c_void;
 const CHANNEL_SIZE: usize = 2008;
 const REFS: usize = 8;
@@ -73,14 +79,10 @@ pub const NO_REF: i32 = -2;
 pub(crate) const WINDOWS: bool = cfg!(windows);
 pub mod channel_hf {
     use super::{super::multiqueue as q, retired};
+    use crate::startup::globals_retired;
     #[cfg(feature = "exitfree")]
     use crate::value::Callback;
-    use crate::{maps::Map, startup::globals_retired};
     use core::ffi::c_void;
-    #[inline(always)]
-    pub(crate) fn channels() -> *mut Map {
-        globals_retired::channels.get().cast()
-    }
     #[inline(always)]
     pub(crate) fn next_id() -> *mut u64 {
         retired::NEXT_CHAN_ID.get()
@@ -224,72 +226,24 @@ unsafe fn rpc_state(ch: Channel) -> *mut rpc::State {
     // SAFETY: `ch` is a live `Channel` allocation of `CHANNEL_SIZE` bytes; `RPC_OFFSET` is in-bounds.
     unsafe { ch.byte_add(RPC_OFFSET).cast() }
 }
-pub(crate) unsafe fn find(id: u64) -> Channel {
-    // SAFETY: `channels` map is initialized on the main thread; `id` is a valid u64 key.
-    unsafe {
-        let p = maps::reovim_map_ref(
-            channel_hf::channels(),
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            mem::size_of::<Channel>(),
-            ptr::null_mut(),
-        );
-        if p.is_null() {
-            ptr::null_mut()
-        } else {
-            p.cast::<Channel>().read()
-        }
-    }
+pub(crate) fn find(id: u64) -> Channel {
+    CHANNELS.with_borrow(|m| m.get(&id).copied().unwrap_or(ptr::null_mut()))
 }
-unsafe fn put(ch: Channel) {
-    // SAFETY: `ch` is a live `Channel` and `channels` map is initialized on the main thread.
-    unsafe {
-        let id = read::<u64>(ch, ID);
-        let empty: Channel = ptr::null_mut();
-        let p = maps::reovim_map_put_ref(
-            channel_hf::channels(),
-            ptr::addr_of!(id).cast(),
-            8,
-            1,
-            mem::size_of::<Channel>(),
-            ptr::addr_of!(empty).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        p.cast::<Channel>().write(ch);
-    }
+fn put(id: u64, ch: Channel) {
+    CHANNELS.with_borrow_mut(|m| {
+        m.insert(id, ch);
+    });
 }
-unsafe fn remove(id: u64) {
-    // SAFETY: `channels` map is initialized on the main thread.
-    unsafe {
-        let mut key = id;
-        let mut old: Channel = ptr::null_mut();
-        maps::reovim_map_del(
-            channel_hf::channels(),
-            ptr::addr_of_mut!(key).cast(),
-            8,
-            1,
-            mem::size_of::<Channel>(),
-            ptr::addr_of_mut!(old).cast(),
-            ptr::null_mut(),
-        );
-    }
+fn remove(id: u64) {
+    CHANNELS.with_borrow_mut(|m| {
+        m.remove(&id);
+    });
 }
-pub(crate) unsafe fn each(visit: unsafe extern "C" fn(Channel, *mut c_void), data: *mut c_void) {
-    // SAFETY: `channels` map values array has `set.hash.keys` live `Channel` entries.
-    unsafe {
-        let mut i = 0;
-        while i < (*channel_hf::channels()).set.hash.keys {
-            let ch = (*channel_hf::channels())
-                .values
-                .cast::<Channel>()
-                .add(i as usize)
-                .read();
-            visit(ch, data);
-            i += 1;
-        }
-    }
+pub(crate) fn snapshot() -> Vec<Channel> {
+    CHANNELS.with_borrow(|m| m.values().copied().collect())
+}
+fn sorted_ids() -> Vec<u64> {
+    CHANNELS.with_borrow(|m| m.keys().copied().collect())
 }
 unsafe fn enqueue(
     events: *mut q::Queue,
@@ -325,7 +279,7 @@ pub(crate) unsafe fn alloc(kind: i32) -> Channel {
         write(ch, EXIT_STATUS, -1i32);
         write(ch, KIND, kind);
         write(ch, DETACH, false);
-        put(ch);
+        put(id, ch);
         ch
     }
 }
@@ -504,36 +458,25 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8) -> bool {
     }
 }
 pub(crate) unsafe fn teardown() {
-    // SAFETY: Main thread; closes every registered channel in `channels`.
+    // SAFETY: Main thread; closes every registered channel in `CHANNELS`.
     unsafe {
-        let mut i = 0;
-        while i < (*channel_hf::channels()).set.hash.keys {
-            let ch = (*channel_hf::channels())
-                .values
-                .cast::<Channel>()
-                .add(i as usize)
-                .read();
+        for ch in snapshot() {
             close(read(ch, ID), 4, ptr::null_mut());
-            i += 1;
         }
     }
 }
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe fn free_all() {
-    // SAFETY: Runs under `exitfree` shutdown; destroys all remaining channels and frees the map.
+    // SAFETY: Runs under `exitfree` shutdown; destroys all remaining channels and clears the table.
     unsafe {
-        let mut i = 0;
-        while i < (*channel_hf::channels()).set.hash.keys {
-            destroy(
-                (*channel_hf::channels())
-                    .values
-                    .cast::<Channel>()
-                    .add(i as usize)
-                    .read(),
-            );
-            i += 1;
+        let remaining: Vec<Channel> = CHANNELS.with_borrow_mut(|m| {
+            let v = m.values().copied().collect();
+            m.clear();
+            v
+        });
+        for ch in remaining {
+            destroy(ch);
         }
-        maps::reovim_map_destroy(channel_hf::channels());
         crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(channel_hf::print_callback());
     }
 }
@@ -1124,31 +1067,12 @@ pub(crate) unsafe fn info(id: u64, arena: *mut Arena) -> ApiDict {
     }
 }
 pub(crate) unsafe fn all_info(arena: *mut Arena) -> Array {
-    // SAFETY: Main thread; `arena` is either null or a valid `Arena` and `channels` is initialized.
+    // SAFETY: Main thread; `arena` is either null or a valid `Arena`.
     unsafe {
-        let n = (*channel_hf::channels()).set.hash.size as usize;
-        let ids = reovim_arena_alloc(arena, n * mem::size_of::<i64>(), true).cast::<i64>();
-        let count = (*channel_hf::channels()).set.hash.keys as usize;
-        assert!(count <= n);
-        for i in 0..count {
-            ids.add(i).write(
-                (*channel_hf::channels())
-                    .set
-                    .keys
-                    .cast::<u64>()
-                    .add(i)
-                    .read() as i64,
-            );
-        }
-        let ordered = if count == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(ids, count)
-        };
-        ordered.sort_unstable();
-        let mut a = api_array(arena, count);
-        for &id in ordered.iter() {
-            a.items.add(a.size).write(dict(info(id as u64, arena)));
+        let ordered = sorted_ids();
+        let mut a = api_array(arena, ordered.len());
+        for id in ordered {
+            a.items.add(a.size).write(dict(info(id, arena)));
             a.size += 1;
         }
         a
@@ -1507,5 +1431,30 @@ mod tests {
         assert_eq!(alloc_channel_id(3, 3), (2, 3));
         assert_eq!(alloc_channel_id(0, 3), (3, 4));
         assert_eq!(alloc_channel_id(1, 10), (10, 11));
+    }
+
+    #[test]
+    fn safe_channel_registry_lookup_order_and_removal() {
+        let mut a = 1u8;
+        let mut b = 2u8;
+        let mut c = 3u8;
+        let pa = (&raw mut a).cast::<c_void>();
+        let pb = (&raw mut b).cast::<c_void>();
+        let pc = (&raw mut c).cast::<c_void>();
+        put(9002, pb);
+        put(9001, pa);
+        put(9003, pc);
+        assert_eq!(find(9001), pa);
+        assert_eq!(find(9002), pb);
+        assert_eq!(find(9999), ptr::null_mut());
+        let ids = sorted_ids();
+        assert!(ids.windows(2).all(|w| w[0] < w[1]));
+        assert!(ids.contains(&9001) && ids.contains(&9002) && ids.contains(&9003));
+        let snap = snapshot();
+        assert!(snap.contains(&pa) && snap.contains(&pb) && snap.contains(&pc));
+        remove(9002);
+        assert_eq!(find(9002), ptr::null_mut());
+        remove(9001);
+        remove(9003);
     }
 }

@@ -670,51 +670,15 @@ unsafe fn send_error(
         reovim_api_api_clear_error_native(&mut err);
     }
 }
-struct Broadcast {
-    inline: [Channel; 4],
-    items: *mut Channel,
-    size: usize,
-    capacity: usize,
-}
-unsafe extern "C" fn collect(ch: Channel, data: *mut c_void) {
-    // SAFETY: `data` points to the stack-local `Broadcast` collector in `broadcast`.
-    unsafe {
-        let list = data.cast::<Broadcast>();
-        if !read::<bool>(ch, retired::CHANNEL_IS_RPC) {
-            return;
-        }
-        if (*list).size == (*list).capacity {
-            let n = (*list).capacity * 2;
-            if (*list).items == ptr::addr_of_mut!((*list).inline).cast() {
-                let items = reovim_xmalloc(n * mem::size_of::<Channel>()).cast::<Channel>();
-                ptr::copy_nonoverlapping((*list).items, items, (*list).size);
-                (*list).items = items;
-            } else {
-                (*list).items =
-                    reovim_xrealloc((*list).items.cast(), n * mem::size_of::<Channel>()).cast();
-            }
-            (*list).capacity = n;
-        }
-        (*list).items.add((*list).size).write(ch);
-        (*list).size += 1;
-    }
-}
 unsafe fn broadcast(name: *const u8, args: Array) {
     // SAFETY: Main thread; collects all RPC channels and serializes the event to them.
     unsafe {
-        let mut list = Broadcast {
-            inline: [ptr::null_mut(); 4],
-            items: ptr::null_mut(),
-            size: 0,
-            capacity: 4,
-        };
-        list.items = list.inline.as_mut_ptr();
-        channel::each(collect, ptr::addr_of_mut!(list).cast());
-        if list.size > 0 {
-            serialize_request(list.items, list.size, 0, name, args);
-        }
-        if list.items != list.inline.as_mut_ptr() {
-            reovim_xfree(list.items.cast());
+        let mut rpc_channels: Vec<Channel> = channel::snapshot()
+            .into_iter()
+            .filter(|&ch| read::<bool>(ch, retired::CHANNEL_IS_RPC))
+            .collect();
+        if !rpc_channels.is_empty() {
+            serialize_request(rpc_channels.as_mut_ptr(), rpc_channels.len(), 0, name, args);
         }
     }
 }

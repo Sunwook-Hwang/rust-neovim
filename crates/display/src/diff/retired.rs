@@ -19,7 +19,11 @@ use crate::{
     value::Value,
     value::abi_types::Exarg,
 };
-use core::{ffi::c_void, mem::size_of};
+use core::{
+    ffi::c_void,
+    mem::size_of,
+    sync::atomic::{AtomicI32, Ordering},
+};
 use reovim_base::SyncCell;
 use std::sync::OnceLock;
 
@@ -49,8 +53,9 @@ const HLF_TXA: i32 = 34;
 
 static DIFF_BUSY: SyncCell<bool> = SyncCell::new(false);
 static DIFF_NEED_UPDATE: SyncCell<bool> = SyncCell::new(false);
-static DIFF_FLAGS: SyncCell<i32> =
-    SyncCell::new(DIFF_INTERNAL | DIFF_FILLER | DIFF_CLOSE_OFF | DIFF_LINEMATCH | DIFF_INLINE_CHAR);
+static DIFF_FLAGS: AtomicI32 = AtomicI32::new(
+    DIFF_INTERNAL | DIFF_FILLER | DIFF_CLOSE_OFF | DIFF_LINEMATCH | DIFF_INLINE_CHAR,
+);
 static DIFF_ALGORITHM: SyncCell<i32> = SyncCell::new(XDF_INDENT_HEURISTIC);
 static LINEMATCH_LINES: SyncCell<i32> = SyncCell::new(40);
 static DIFF_A_WORKS: SyncCell<i32> = SyncCell::new(-1); // kNone
@@ -201,7 +206,7 @@ pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
             invalid,
             update,
             first,
-            flags: DIFF_FLAGS.get(),
+            flags: DIFF_FLAGS.as_ptr(),
             match_limit: LINEMATCH_LINES.get().cast_const(),
         }
     })
@@ -370,29 +375,28 @@ pub unsafe extern "C" fn diffopt_changed() -> i32 {
 }
 
 pub extern "C" fn diffopt_horizontal() -> bool {
-    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
-    unsafe { options::reovim_diffopt_horizontal(*DIFF_FLAGS.get()) }
+    options::reovim_diffopt_horizontal(DIFF_FLAGS.load(Ordering::Relaxed))
 }
 
 pub extern "C" fn diffopt_hiddenoff() -> bool {
-    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
-    unsafe { options::reovim_diffopt_hiddenoff(*DIFF_FLAGS.get()) }
+    options::reovim_diffopt_hiddenoff(DIFF_FLAGS.load(Ordering::Relaxed))
 }
 
 pub extern "C" fn diffopt_closeoff() -> bool {
-    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
-    unsafe { options::reovim_diffopt_closeoff(*DIFF_FLAGS.get()) }
+    options::reovim_diffopt_closeoff(DIFF_FLAGS.load(Ordering::Relaxed))
 }
 
 pub extern "C" fn diffopt_filler() -> bool {
-    // SAFETY: Main-thread editor state read; `DIFF_FLAGS` is initialized static storage.
-    unsafe { options::reovim_diffopt_filler(*DIFF_FLAGS.get()) }
+    options::reovim_diffopt_filler(DIFF_FLAGS.load(Ordering::Relaxed))
 }
 
 pub unsafe extern "C" fn diff_internal() -> i32 {
     unsafe {
         let dex = *option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast::<*const u8>();
-        i32::from(options::reovim_diff_internal(*DIFF_FLAGS.get(), dex))
+        i32::from(options::reovim_diff_internal(
+            DIFF_FLAGS.load(Ordering::Relaxed),
+            dex,
+        ))
     }
 }
 
