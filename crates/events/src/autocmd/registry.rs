@@ -86,12 +86,12 @@ pub(crate) fn compact_keeping_one_dead<T>(items: &mut [T], is_live: impl Fn(&T) 
     }
 }
 
-pub(super) unsafe fn cleanup() {
+pub(super) fn cleanup() {
+    if reovim_base::editor_globals::autocmd_busy() != 0 || !super::retired::need_clean() {
+        return;
+    }
     // SAFETY: Main-thread editor cleanup; each `Commands` slot buffer owns `size` initialized `Command`s.
     unsafe {
-        if reovim_base::editor_globals::autocmd_busy() != 0 || !super::retired::need_clean() {
-            return;
-        }
         for event in 0..COUNT {
             let commands = COMMANDS.add(event as usize);
             let len = (*commands).size;
@@ -123,7 +123,11 @@ macro_rules! export {
     };
 }
 export!(reovim_autocmd_release, (ac:*mut Command) -> (),|| release(ac));
-export!(reovim_autocmd_cleanup, () -> (), cleanup);
+/// # Safety
+/// Host and editor-owned storage obey the Native autocommand lifetime contract.
+pub unsafe fn reovim_autocmd_cleanup(_h: *const core::ffi::c_void) {
+    cleanup();
+}
 export!(reovim_autocmd_commands, (event:i32) -> *mut Commands,|| COMMANDS.add(event as usize));
 export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
     let mut released = false;

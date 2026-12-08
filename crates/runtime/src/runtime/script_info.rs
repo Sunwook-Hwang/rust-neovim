@@ -17,7 +17,10 @@ use crate::{
         control::reovim_value_check_optional_dict,
     },
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
 #[repr(C)]
 pub(super) struct Info {
@@ -27,8 +30,8 @@ pub(super) struct Info {
     pub(super) file_size: usize,
     pub(super) io: *mut u8,
     pub(super) io_size: usize,
-    pub(super) expand: unsafe fn(*const u8),
-    pub(super) error: unsafe fn(*const u8),
+    pub(super) expand: fn(&CStr),
+    pub(super) error: fn(Option<&CStr>),
 }
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
@@ -40,12 +43,12 @@ pub(crate) unsafe fn reovim_ex_scriptnames(e: *mut Exarg) {
             if (*e).addr_count > 0 {
                 let id = (*e).line2;
                 if !(1..=(*script_items.get()).len).contains(&id) {
-                    (h.error)(ptr::null());
+                    (h.error)(None);
                     return;
                 }
                 (*e).arg = scripts::name(id);
             } else {
-                (h.expand)((*e).arg);
+                (h.expand)(CStr::from_ptr((*e).arg.cast()));
                 (*e).arg = h.file;
             }
             reovim_do_exedit(e, ptr::null_mut());
@@ -147,10 +150,8 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
                     return;
                 }
                 if id <= 0 {
-                    (h.error)(value::reovim_tv_get_string_buf_chk(
-                        val,
-                        buffer.as_mut_ptr(),
-                    ));
+                    let s = value::reovim_tv_get_string_buf_chk(val, buffer.as_mut_ptr());
+                    (h.error)((!s.is_null()).then(|| CStr::from_ptr(s.cast())));
                     return;
                 }
             }

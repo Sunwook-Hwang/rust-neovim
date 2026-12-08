@@ -24,7 +24,7 @@ pub(super) struct Commands {
     pub(super) modifiers: *const c_void,
     pub(super) options_script: *mut u8,
     pub(super) open_flags: i32,
-    pub(super) error: unsafe fn(i32, *const u8),
+    pub(super) error: fn(i32, Option<&CStr>),
 }
 
 fn write_truncated_cstr(buf: &mut [u8], parts: &[&[u8]]) {
@@ -72,13 +72,13 @@ pub(crate) unsafe fn reovim_do_source(
     // SAFETY: Caller supplies valid `name` and optional `sid` on the main thread.
     unsafe {
         super::engine::reovim_do_source_ext(
-            name,
+            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
             check_other,
             vimrc,
-            sid,
-            ptr::null(),
+            sid.as_mut(),
+            None,
             false,
-            ptr::null(),
+            None,
         )
     }
 }
@@ -86,15 +86,7 @@ pub(crate) unsafe fn reovim_do_source(
 pub(crate) unsafe fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
-        super::engine::reovim_do_source_ext(
-            ptr::null_mut(),
-            false,
-            0,
-            ptr::null_mut(),
-            e.cast(),
-            lua,
-            ptr::null(),
-        );
+        super::engine::reovim_do_source_ext(None, false, 0, None, e.as_ref(), lua, None);
     }
 }
 
@@ -113,29 +105,29 @@ pub unsafe fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
             name = buffer.as_mut_ptr();
         }
         super::engine::reovim_do_source_ext(
-            name,
+            (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
             false,
             0,
-            ptr::null_mut(),
-            ptr::null(),
+            None,
+            None,
             false,
-            text,
+            (!text.is_null()).then(|| CStr::from_ptr(text.cast())),
         )
     }
 }
 
-unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
-    // SAFETY: `name` is a valid NUL-terminated C string and `e` is null or a valid `Exarg`.
+fn reovim_cmd_source(name: &CStr, e: Option<&Exarg>) {
+    let h = super::retired::commands_host();
+    // SAFETY: `name` is a valid `CStr` and FFI calls run on the main editor thread.
     unsafe {
-        let h = super::retired::commands_host();
-        if let Some(e) = e.as_ref() {
-            if *name != 0 && e.addr_count > 0 {
-                (h.error)(0, ptr::null());
+        if let Some(e) = e {
+            if !name.is_empty() && e.addr_count > 0 {
+                (h.error)(0, None);
                 return;
             }
-            if *name == 0 {
+            if name.is_empty() {
                 if e.forceit != 0 {
-                    (h.error)(1, ptr::null());
+                    (h.error)(1, None);
                 } else {
                     reovim_cmd_source_buffer(e, false);
                 }
@@ -147,12 +139,15 @@ unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
                     || !e.nextcmd.is_null()
                     || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
                         >= 0;
-                reovim_edit::input::buffer::reovim_openscript(name, direct);
+                reovim_edit::input::buffer::reovim_openscript(
+                    name.as_ptr().cast_mut().cast(),
+                    direct,
+                );
                 return;
             }
         }
-        if reovim_do_source(name, false, 0, ptr::null_mut()) == 0 {
-            (h.error)(2, name);
+        if reovim_do_source(name.as_ptr().cast_mut().cast(), false, 0, ptr::null_mut()) == 0 {
+            (h.error)(2, Some(name));
         }
     }
 }
@@ -160,7 +155,7 @@ unsafe fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
 pub(crate) unsafe fn reovim_ex_source(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
     unsafe {
-        reovim_cmd_source((*e).arg, e);
+        reovim_cmd_source(CStr::from_ptr((*e).arg.cast()), e.as_ref());
     }
 }
 
@@ -175,7 +170,7 @@ pub(crate) fn reovim_ex_options() {
             &mut false,
         );
         crate::environment::reovim_os_setenv(c"OPTWIN_CMD".as_ptr().cast(), modifiers.as_ptr(), 1);
-        reovim_cmd_source(h.options_script, ptr::null_mut());
+        reovim_cmd_source(CStr::from_ptr(h.options_script.cast()), None);
     }
 }
 
@@ -197,12 +192,15 @@ pub(super) fn reovim_open_script(filename: &CStr) -> *mut c_void {
     }
 }
 
-pub(super) unsafe fn reovim_do_source_buffer_init(
-    cookie: *mut c_void,
-    e: *const Exarg,
+pub(super) fn reovim_do_source_buffer_init(
+    cookie: &mut super::engine::Cookie,
+    e: Option<&Exarg>,
     lua: bool,
 ) -> *mut u8 {
-    // SAFETY: `cookie` points to a `SourceCookie` and `e` points to a valid `Exarg`.
+    let Some(e) = e else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `curbuf`, `h.io`, and `reovim_ml_get` are valid on the main editor thread.
     unsafe {
         if (*crate::startup::globals_retired::curbuf
             .get()
@@ -235,12 +233,12 @@ pub(super) unsafe fn reovim_do_source_buffer_init(
         let result = xstrdup(name);
         let arr = lines::buffer_lines(cookie);
         ga_init(arr, size_of::<*mut u8>() as i32, 100);
-        for n in (*e).line1..=(*e).line2 {
+        for n in e.line1..=e.line2 {
             let line = reovim_ml_get(n);
             let slot = ga_append_via_ptr(arr, size_of::<*mut u8>()).cast::<*mut u8>();
             slot.write(xstrdup(line));
         }
-        lines::start_buffer(cookie, (*e).line1 - 1);
+        lines::start_buffer(cookie, e.line1 - 1);
         result
     }
 }
@@ -250,7 +248,7 @@ pub(crate) unsafe fn reovim_ex_scriptencoding(e: *mut Exarg) {
     unsafe {
         let h = super::retired::commands_host();
         if lines::reovim_sourcing_a_script(e) == 0 {
-            (h.error)(3, ptr::null());
+            (h.error)(3, None);
             return;
         }
         let arg = (*e).arg;
@@ -259,7 +257,7 @@ pub(crate) unsafe fn reovim_ex_scriptencoding(e: *mut Exarg) {
         } else {
             arg
         };
-        let conv = field::<Conversion>(lines::cookie(e), h.conversion);
+        let conv = field::<Conversion>(lines::cookie(&*e), h.conversion);
         reovim_convert_setup_ext(conv, name, true, *h.encoding, true);
         if arg != name {
             xfree(name.cast());
@@ -270,11 +268,12 @@ pub(crate) unsafe fn reovim_ex_scriptencoding(e: *mut Exarg) {
 pub(crate) unsafe fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
     // SAFETY: `e` points to a valid `Exarg` on the main thread.
     unsafe {
+        let cookie = &mut *lines::cookie(&*e).cast::<super::engine::Cookie>();
         if reanimate {
-            lines::set_finished(lines::cookie(e), false);
+            lines::set_finished(cookie, false);
         }
         if !crate::upcalls_features::reovim_upcall_feat_ex_finish_cstack((*e).cstack.cast()) {
-            lines::set_finished(lines::cookie(e), true);
+            lines::set_finished(cookie, true);
         }
     }
 }
@@ -285,7 +284,7 @@ pub(crate) unsafe fn reovim_ex_finish(e: *mut Exarg) {
         if lines::reovim_sourcing_a_script(e) != 0 {
             reovim_do_finish(e, false);
         } else {
-            (super::retired::commands_host().error)(4, ptr::null());
+            (super::retired::commands_host().error)(4, None);
         }
     }
 }

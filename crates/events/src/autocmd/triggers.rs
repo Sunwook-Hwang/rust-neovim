@@ -88,7 +88,7 @@ unsafe fn apply(event: i32, buf: *mut c_void) {
         );
     }
 }
-unsafe fn current() -> *mut c_void {
+fn current() -> *mut c_void {
     // SAFETY: `CURRENT_BUFFER` is the live main-thread `curbuf` global.
     unsafe { *super::CURRENT_BUFFER }
 }

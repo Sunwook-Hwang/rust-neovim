@@ -39,18 +39,16 @@ pub struct Deferred {
 }
 /// Address token: the only former field, `set_reference`, is the direct `set_bufref` call
 /// now; the type stays because entry points still pass `&reovim_autocmd_context_host`.
-unsafe fn is_window(win: *mut c_void) -> bool {
-    unsafe {
-        let mut i = 0;
-        while i < (*WINDOWS).size {
-            let slot = (*WINDOWS).items.add(i);
-            if (*slot).used && (*slot).window == win {
-                return true;
-            }
-            i += 1;
+fn is_window(win: *mut c_void) -> bool {
+    // SAFETY: `WINDOWS` points to the editor-owned `aucmd_win_vec`; when `size > 0`, `items` holds `size` valid `WindowSlot`s.
+    let slots = unsafe {
+        if (*WINDOWS).size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*WINDOWS).items, (*WINDOWS).size)
         }
-        false
-    }
+    };
+    slots.iter().any(|slot| slot.used && slot.window == win)
 }
 /// First window in the current tab page that shows `buf`, or null (the `aucmd_prepbuf` search).
 unsafe fn window_showing(buf: *mut c_void) -> *mut c_void {
@@ -464,7 +462,11 @@ macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$bod
  /// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
  #[allow(clippy::too_many_arguments)]pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
-export!(reovim_autocmd_is_window,(win:*mut c_void)->bool,h,{is_window(win)});
+/// # Safety
+/// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
+pub unsafe fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
+    is_window(win)
+}
 export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(save,buf)});
 export!(reovim_autocmd_restore,(save:*mut AutoCommandSave)->(),h,{restore(save)});
 export!(reovim_autocmd_all_buffers,(eap:*mut c_void)->(),h,{all(eap)});

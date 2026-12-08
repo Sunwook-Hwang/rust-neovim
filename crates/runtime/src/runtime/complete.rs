@@ -196,18 +196,20 @@ fn new_matches() -> GArray {
         data: ptr::null_mut(),
     }
 }
-unsafe fn collect(
+fn collect(
     output: &mut GArray,
-    path: *mut u8,
+    path: Option<&CStr>,
     prefix: &[u8],
     base: &[u8],
     suffix: &[u8],
     dirs: bool,
     flags: i32,
 ) {
+    let mut pat = [prefix, base, suffix, b"\0"].concat();
+    let path_ptr = path.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    // SAFETY: `output` is a valid `GArray`, `path_ptr` is null or a valid C string, and `pat` is NUL-terminated.
     unsafe {
-        let mut pat = [prefix, base, suffix, b"\0"].concat();
-        reovim_globpath(path, pat.as_mut_ptr(), output, flags, dirs);
+        reovim_globpath(path_ptr, pat.as_mut_ptr(), output, flags, dirs);
     }
 }
 fn finish(output: GArray, count: &mut i32, files: &mut *mut *mut u8) -> i32 {
@@ -240,12 +242,13 @@ fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) 
                 let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
                 let glob_flags = if dirs { 0x10 } else { 0 };
                 if flags & NO_RTP == 0 {
+                    let rtp = *crate::startup::globals_retired::p_rtp
+                        .get()
+                        .cast_const()
+                        .cast::<*mut u8>();
                     collect(
                         &mut output,
-                        *crate::startup::globals_retired::p_rtp
-                            .get()
-                            .cast_const()
-                            .cast::<*mut u8>(),
+                        (!rtp.is_null()).then(|| CStr::from_ptr(rtp.cast())),
                         b"",
                         &base,
                         suffix,
@@ -260,12 +263,13 @@ fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) 
                     (OPT, b"opt/*/"),
                 ] {
                     if flags & flag != 0 {
+                        let pp = *crate::startup::globals_retired::p_pp
+                            .get()
+                            .cast_const()
+                            .cast::<*mut u8>();
                         collect(
                             &mut output,
-                            *crate::startup::globals_retired::p_pp
-                                .get()
-                                .cast_const()
-                                .cast::<*mut u8>(),
+                            (!pp.is_null()).then(|| CStr::from_ptr(pp.cast())),
                             prefix,
                             &base,
                             suffix,
@@ -341,19 +345,19 @@ pub(crate) unsafe fn reovim_expand_rt_dir(
         finish(output, &mut *count, &mut *files)
     }
 }
-pub(super) unsafe fn reovim_expand_runtime_cmd(
-    pat: *const u8,
+pub(super) fn reovim_expand_runtime_cmd(
+    pat: &CStr,
     flags: i32,
-    count: *mut i32,
-    files: *mut *mut *mut u8,
+    count: &mut i32,
+    files: &mut *mut *mut u8,
 ) -> i32 {
-    // SAFETY: `pat` is a NUL-terminated C string and `count`/`files` are valid output pointers.
-    unsafe {
-        let prefix = CStr::from_ptr(pat.cast()).to_bytes();
-        let mut output = runtime_matches(prefix, flags, true, &[c""]);
-        if flags == 0 {
-            for value in [c"START", c"OPT", c"PACK", c"ALL"] {
-                if value.to_bytes().starts_with(prefix) {
+    let prefix = pat.to_bytes();
+    let mut output = runtime_matches(prefix, flags, true, &[c""]);
+    if flags == 0 {
+        for value in [c"START", c"OPT", c"PACK", c"ALL"] {
+            if value.to_bytes().starts_with(prefix) {
+                // SAFETY: `output` is a valid `GArray` of `*mut u8` and `value` is NUL-terminated.
+                unsafe {
                     ga_grow(&mut output, 1);
                     *output.data.cast::<*mut u8>().add(output.len as usize) =
                         xstrdup(value.as_ptr().cast());
@@ -361,8 +365,8 @@ pub(super) unsafe fn reovim_expand_runtime_cmd(
                 }
             }
         }
-        finish(output, &mut *count, &mut *files)
     }
+    finish(output, count, files)
 }
 pub(crate) unsafe fn reovim_expand_packadd_dir(
     pat: *const u8,
@@ -374,12 +378,13 @@ pub(crate) unsafe fn reovim_expand_packadd_dir(
         let mut output = new_matches();
         let prefix = CStr::from_ptr(pat.cast()).to_bytes();
         for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
+            let pp = *crate::startup::globals_retired::p_pp
+                .get()
+                .cast_const()
+                .cast::<*mut u8>();
             collect(
                 &mut output,
-                *crate::startup::globals_retired::p_pp
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>(),
+                (!pp.is_null()).then(|| CStr::from_ptr(pp.cast())),
                 folder,
                 prefix,
                 b"*",

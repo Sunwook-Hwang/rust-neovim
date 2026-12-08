@@ -1052,25 +1052,26 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
     let res = read_tree(r, &mut slang.sl_ptrie, true, slang.sl_prefprog.len() as i32);
     !error_result(res)
 }
-unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *mut Slang {
-    // SAFETY: Caller passes NUL-terminated `name`, optional NUL-terminated `lang`, and optional live `old`.
+fn load(name: &CStr, lang: Option<&CStr>, old: Option<&mut Slang>, silent: bool) -> *mut Slang {
+    let name_ptr: *const u8 = name.as_ptr().cast();
+    // SAFETY: `name` is a valid NUL-terminated path and FFI upcalls run on the main editor thread.
     unsafe {
-        let name_cstr = CStr::from_ptr(name.cast());
-        let fd = os_fopen(name, c"r".as_ptr().cast());
-        let mut p = ptr::null_mut();
+        let fd = os_fopen(name_ptr, c"r".as_ptr().cast());
+        let mut p: *mut Slang = ptr::null_mut();
+        let mut owned = false;
         let mut stack = false;
         let ok = if fd.is_null() {
             if !silent {
                 crate::spell_affix::semsg_fmt(
                     c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(name)],
+                    &[crate::spell_affix::FormatArg::Str(name_ptr)],
                 );
             } else if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
                 verbose_enter();
                 crate::spell_affix::smsg_fmt(
                     0,
                     c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(name)],
+                    &[crate::spell_affix::FormatArg::Str(name_ptr)],
                 );
                 verbose_leave();
             }
@@ -1081,38 +1082,33 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
                 crate::spell_affix::smsg_fmt(
                     0,
                     c"Reading spell file \"%s\"".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(name)],
+                    &[crate::spell_affix::FormatArg::Str(name_ptr)],
                 );
                 verbose_leave();
             }
-            p = if old.is_null() {
-                let lang_bytes = if lang.is_null() {
-                    None
-                } else {
-                    Some(CStr::from_ptr(lang.cast()).to_bytes())
-                };
-                let q = dictionary::alloc(lang_bytes);
-                (*q).set_fname_bytes(name_cstr.to_bytes());
-                (*q).sl_add =
-                    is_spell_add_filename(CStr::from_ptr(path_tail(name).cast()).to_bytes());
-                q
-            } else {
-                old
+            p = match old {
+                Some(existing) => existing,
+                None => {
+                    owned = true;
+                    let q = dictionary::alloc(lang.map(CStr::to_bytes));
+                    (*q).set_fname_bytes(name.to_bytes());
+                    (*q).sl_add = is_spell_add_filename(
+                        CStr::from_ptr(path_tail(name_ptr).cast()).to_bytes(),
+                    );
+                    q
+                }
             };
-            let _ = estack_push(9, name, 0);
+            let _ = estack_push(9, name_ptr.cast_mut(), 0);
             stack = true;
-            contents(&mut Reader::read_all(fd), &mut *p, name_cstr)
+            contents(&mut Reader::read_all(fd), &mut *p, name)
         };
         if ok {
-            if old.is_null() && !lang.is_null() {
+            if owned && lang.is_some() {
                 (*p).sl_next = dictionary::first_lang_get();
                 dictionary::first_lang_set(p);
             }
         } else {
-            if !lang.is_null() {
-                *lang = 0;
-            }
-            if !p.is_null() && old.is_null() {
+            if !p.is_null() && owned {
                 dictionary::free(p);
             }
             p = ptr::null_mut();
@@ -1150,7 +1146,16 @@ pub unsafe extern "C-unwind" fn reovim_spell_file_load(
     s: bool,
 ) -> *mut Slang {
     // SAFETY: Caller satisfies `load`'s pointer contracts.
-    unsafe { load(f, l, p, s) }
+    unsafe {
+        let name = CStr::from_ptr(f.cast());
+        let lang = (!l.is_null()).then(|| CStr::from_ptr(l.cast()));
+        let old = (!p.is_null()).then(|| &mut *p);
+        let loaded = load(name, lang, old, s);
+        if loaded.is_null() && !l.is_null() {
+            *l = 0;
+        }
+        loaded
+    }
 }
 
 #[cfg(test)]

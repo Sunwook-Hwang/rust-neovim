@@ -343,26 +343,26 @@ fn expand_cap(col: i32) {
         *spell_expand_need_cap.get() = needs_cap(w, (*cursor(w)).line, col);
     }
 }
-unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
-    // SAFETY: caller supplies NUL-terminated `pattern` and writable `matches`.
+fn expand(pattern: &core::ffi::CStr, matches: &mut *mut *mut u8) -> i32 {
+    let mut array = GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 0,
+        growsize: 0,
+        data: ptr::null_mut(),
+    };
+    // SAFETY: `pattern` is NUL-terminated and `reovim_spell_sugdrive_list` initializes `array`.
     unsafe {
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 0,
-            data: ptr::null_mut(),
-        };
         spell_suggest_drive::reovim_spell_sugdrive_list(
             &mut array,
-            pattern,
+            pattern.as_ptr().cast_mut().cast(),
             100,
             *spell_expand_need_cap.get(),
             true,
         );
-        *matches = array.data.cast();
-        array.len
     }
+    *matches = array.data.cast();
+    array.len
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
@@ -384,4 +384,13 @@ pub unsafe extern "C-unwind" fn reovim_spell_navigation_word_start(c: i32) -> i3
 pub unsafe extern "C-unwind" fn reovim_spell_navigation_expand_cap(c: i32) {
     expand_cap(c);
 }
-export!(reovim_spell_navigation_expand,expand,(n:i32,p:*mut u8,m:*mut *mut *mut u8)->i32);
+/// # Safety
+/// Native supplies NUL-terminated `p` and writable `m`.
+pub unsafe extern "C-unwind" fn reovim_spell_navigation_expand(
+    _n: i32,
+    p: *mut u8,
+    m: *mut *mut *mut u8,
+) -> i32 {
+    // SAFETY: Caller satisfies the exported spell navigation ABI contract.
+    unsafe { expand(core::ffi::CStr::from_ptr(p.cast()), &mut *m) }
+}

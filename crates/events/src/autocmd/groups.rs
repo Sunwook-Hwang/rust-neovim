@@ -381,26 +381,19 @@ pub unsafe fn reovim_autocmd_group_exists(text: *const u8, _h: *const c_void) ->
     find_bytes(bytes) > 0
 }
 
-/// # Safety
-/// `text` must be a valid NUL-terminated C string on the main thread.
-pub unsafe fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *const c_void) {
-    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string on the main thread.
+pub(super) fn delete_group(name: Option<&CStr>, legacy: bool) {
+    let bytes = name.map_or(&[][..], CStr::to_bytes);
+    let group = find_bytes(bytes);
+    if group == ERROR {
+        super::retired::reovim_autocmd_group_message(0, name);
+        return;
+    }
+    if group == current_group() {
+        super::retired::reovim_autocmd_group_message(1, None);
+        return;
+    }
+    // SAFETY: Main-thread editor call; `COMMANDS` holds `COUNT` initialized `Commands` entries.
     unsafe {
-        let bytes = if text.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(text.cast()).to_bytes()
-        };
-        let group = find_bytes(bytes);
-        let text_cstr = (!text.is_null()).then(|| CStr::from_ptr(text.cast()));
-        if group == ERROR {
-            super::retired::reovim_autocmd_group_message(0, text_cstr);
-            return;
-        }
-        if group == current_group() {
-            super::retired::reovim_autocmd_group_message(1, None);
-            return;
-        }
         for event in 0..crate::autocmd::registry::COUNT {
             let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
             let mut i = 0;
@@ -421,9 +414,21 @@ pub unsafe fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *co
                 i += 1;
             }
         }
-        map_delete_bytes(group, (!text.is_null()).then_some(bytes));
-        registry::cleanup();
     }
+    map_delete_bytes(group, name.map(CStr::to_bytes));
+    registry::cleanup();
+}
+
+/// # Safety
+/// `text` must be null or a valid NUL-terminated C string on the main thread.
+pub unsafe fn reovim_autocmd_group_delete(text: *const u8, legacy: bool, _h: *const c_void) {
+    let name = if text.is_null() {
+        None
+    } else {
+        // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
+        Some(unsafe { CStr::from_ptr(text.cast()) })
+    };
+    delete_group(name, legacy);
 }
 
 /// # Safety

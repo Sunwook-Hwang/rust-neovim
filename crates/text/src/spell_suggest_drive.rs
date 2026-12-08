@@ -535,16 +535,25 @@ pub unsafe fn find_suggest(
     }
 }
 /// Get up to `maxcount` suggestions for `word` as a list of allocated strings.
-unsafe fn suggest_list_of(
-    gap: *mut GArray,
-    word: *mut u8,
+fn suggest_list_of(
+    gap: &mut GArray,
+    word: &CStr,
     maxcount: i32,
     need_cap: bool,
     interactive: bool,
 ) {
+    // SAFETY: `word` is a NUL-terminated buffer and `gap` is an uninitialized `GArray`.
     unsafe {
         let mut sug = SugInfo::default();
-        find_suggest(word, 0, &mut sug, maxcount, false, need_cap, interactive);
+        find_suggest(
+            word.as_ptr().cast_mut().cast(),
+            0,
+            &mut sug,
+            maxcount,
+            false,
+            need_cap,
+            interactive,
+        );
 
         // Make room in "gap".
         let count = sug.ga.len() as i32;
@@ -559,8 +568,8 @@ unsafe fn suggest_list_of(
             ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len().min(wlen));
             ptr::copy_nonoverlapping(tail.as_ptr(), wcopy.add(wlen), tail.len());
             *wcopy.add(wlen + tail.len()) = 0;
-            *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = wcopy;
-            (*gap).len += 1;
+            *gap.data.cast::<*mut u8>().add(gap.len as usize) = wcopy;
+            gap.len += 1;
         }
         suggest_list::find_cleanup(&mut sug);
     }
@@ -574,7 +583,16 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_list(
     need_cap: bool,
     interactive: bool,
 ) {
-    unsafe { suggest_list_of(gap, word, maxcount, need_cap, interactive) }
+    // SAFETY: Caller guarantees `gap` is writable and `word` is NUL-terminated.
+    unsafe {
+        suggest_list_of(
+            &mut *gap,
+            CStr::from_ptr(word.cast()),
+            maxcount,
+            need_cap,
+            interactive,
+        );
+    }
 }
 
 #[cfg(test)]

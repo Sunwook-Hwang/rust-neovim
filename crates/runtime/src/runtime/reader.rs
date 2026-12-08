@@ -6,7 +6,7 @@ use super::{
 use crate::{
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
     options::{field, load},
-    value::mbyte::{Conversion, reovim_string_convert_ext},
+    value::mbyte::reovim_string_convert_ext,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -38,39 +38,44 @@ fn byte_array(growsize: i32) -> GArray {
     }
 }
 
-unsafe fn source_line() -> *mut i32 {
+fn source_line(set: Option<i32>) -> i32 {
+    // SAFETY: Main-thread access to the top `StackEntry` in global `exestack`.
     unsafe {
         let entry = (*exestack.get())
             .data
             .cast::<StackEntry>()
             .add((*exestack.get()).len as usize - 1);
-        &raw mut (*entry).line
+        if let Some(line) = set {
+            (*entry).line = line;
+        }
+        (*entry).line
     }
 }
 
-unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: &Reader) -> *mut u8 {
-    // SAFETY: `cookie` points to a valid `SourceCookie` and `reader` is `READER`.
+fn reovim_get_one_sourceline(cookie: &mut super::engine::Cookie, reader: &Reader) -> *mut u8 {
+    let cookie_raw = ptr::from_mut(cookie).cast::<c_void>();
+    // SAFETY: `cookie` is a valid `Cookie` with `CookieLayout` matching `reader`, on the main thread.
     unsafe {
-        let layout = super::retired::cookie();
         let mut arr = byte_array(250);
         let mut have_read = false;
-        let number = field::<i32>(cookie, layout.line);
-        *number += 1;
+        cookie.line += 1;
         loop {
             ga_grow(&mut arr, 120);
-            let mut len = if load::<bool>(cookie, layout.from_buffer) {
-                let index = field::<i32>(cookie, layout.buf_line);
-                let lines = field::<GArray>(cookie, layout.lines);
-                if *index >= (*lines).len {
+            let mut len = if cookie.from_memory {
+                if cookie.buffer_line >= cookie.lines.len {
                     break;
                 }
-                let line = *(*lines).data.cast::<*mut u8>().add(*index as usize);
+                let line = *cookie
+                    .lines
+                    .data
+                    .cast::<*mut u8>()
+                    .add(cookie.buffer_line as usize);
                 ga_concat(&mut arr, line);
-                *index += 1;
+                cookie.buffer_line += 1;
                 ga_append(&mut arr, 0);
                 arr.len
             } else {
-                let file = load(cookie, reader.file);
+                let file = cookie.file;
                 let dest = arr.data.add(arr.len as usize);
                 let capacity = arr.maxlen - arr.len;
                 let read = loop {
@@ -88,7 +93,7 @@ unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: &Reader) -> *mu
             if reader.format != usize::MAX
                 && bytes.ends_with(&[26])
                 && (len == 1 || bytes[len as usize - 2] == b'\n')
-                && load::<i32>(cookie, reader.format) == 1
+                && load::<i32>(cookie_raw, reader.format) == 1
             {
                 bytes[len as usize - 1] = 0;
                 break;
@@ -101,7 +106,7 @@ unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: &Reader) -> *mu
             if bytes.ends_with(b"\n") {
                 if reader.format != usize::MAX {
                     let dos = bytes.ends_with(b"\r\n");
-                    let format = field::<i32>(cookie, reader.format);
+                    let format = field::<i32>(cookie_raw, reader.format);
                     if *format == -1 {
                         *format = i32::from(dos);
                     }
@@ -111,7 +116,7 @@ unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: &Reader) -> *mu
                             arr.len = len;
                             bytes[len as usize - 1] = b'\n';
                         } else {
-                            *field::<bool>(cookie, reader.error) = true;
+                            *field::<bool>(cookie_raw, reader.error) = true;
                             *format = 0;
                         }
                     }
@@ -123,7 +128,7 @@ unsafe fn reovim_get_one_sourceline(cookie: *mut c_void, reader: &Reader) -> *mu
                     .take_while(|&&c| c == 22)
                     .count();
                 if controls % 2 == 1 {
-                    *number += 1;
+                    cookie.line += 1;
                     continue;
                 }
                 bytes[len as usize - 1] = 0;
@@ -153,32 +158,26 @@ pub(crate) unsafe fn reovim_getsourceline(
     _indent: i32,
     concat: bool,
 ) -> *mut u8 {
-    // SAFETY: `cookie` points to a valid `SourceCookie` on the main thread.
+    // SAFETY: `cookie` points to a valid `Cookie` on the main thread.
     unsafe {
         let reader = super::retired::reader_host();
-        let layout = super::retired::cookie();
-        let from_buffer = load::<bool>(cookie, layout.from_buffer);
-        let tick = field::<i32>(cookie, layout.tick);
-        let breakpoint = field::<i32>(cookie, layout.breakpoint);
-        if *tick < reovim_base::editor_globals::debug_tick() && !from_buffer {
-            *breakpoint = dbg_find_breakpoint(true, load(cookie, reader.name), *source_line());
-            *tick = reovim_base::editor_globals::debug_tick();
+        let cookie = &mut *cookie.cast::<super::engine::Cookie>();
+        let from_buffer = cookie.from_memory;
+        if cookie.tick < reovim_base::editor_globals::debug_tick() && !from_buffer {
+            cookie.breakpoint = dbg_find_breakpoint(true, cookie.filename, source_line(None));
+            cookie.tick = reovim_base::editor_globals::debug_tick();
         }
         if reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_end();
         }
-        let number = field::<i32>(cookie, layout.line);
-        *source_line() = *number + 1;
-        let next = field::<*mut u8>(cookie, reader.next);
-        let mut line = if load::<bool>(cookie, layout.finished)
-            || (!from_buffer && load::<*mut c_void>(cookie, reader.file).is_null())
-        {
+        source_line(Some(cookie.line + 1));
+        let mut line = if cookie.finished || (!from_buffer && cookie.file.is_null()) {
             ptr::null_mut()
-        } else if (*next).is_null() {
+        } else if cookie.next.is_null() {
             reovim_get_one_sourceline(cookie, reader)
         } else {
-            *number += 1;
-            next.replace(ptr::null_mut())
+            cookie.line += 1;
+            core::mem::replace(&mut cookie.next, ptr::null_mut())
         };
         if !line.is_null() && reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_start();
@@ -194,40 +193,44 @@ pub(crate) unsafe fn reovim_getsourceline(
             .to_bytes()
             .contains(&b'C')
         {
-            *number -= 1;
-            *next = reovim_get_one_sourceline(cookie, reader);
-            if !(*next).is_null() && continued(CStr::from_ptr((*next).cast()).to_bytes()) {
+            cookie.line -= 1;
+            cookie.next = reovim_get_one_sourceline(cookie, reader);
+            if !cookie.next.is_null() && continued(CStr::from_ptr(cookie.next.cast()).to_bytes()) {
                 let mut arr = byte_array(400);
                 ga_concat(&mut arr, line);
-                while !(*next).is_null()
+                while !cookie.next.is_null()
                     && reovim_concat_continued_line(
                         &mut arr,
                         400,
-                        CStr::from_ptr((*next).cast()).to_bytes(),
+                        CStr::from_ptr(cookie.next.cast()).to_bytes(),
                     )
                 {
-                    ga_free((*next).cast());
-                    *next = reovim_get_one_sourceline(cookie, reader);
+                    ga_free(cookie.next.cast());
+                    cookie.next = reovim_get_one_sourceline(cookie, reader);
                 }
                 ga_append(&mut arr, 0);
                 ga_free(line.cast());
                 line = arr.data;
             }
         }
-        let conversion = field::<Conversion>(cookie, reader.conversion);
-        if !line.is_null() && (*conversion).kind != 0 {
-            let converted =
-                reovim_string_convert_ext(conversion, line, ptr::null_mut(), ptr::null_mut());
+        if !line.is_null() && cookie.conversion.kind != 0 {
+            let converted = reovim_string_convert_ext(
+                &raw mut cookie.conversion,
+                line,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
             if !converted.is_null() {
                 ga_free(line.cast());
                 line = converted;
             }
         }
-        if !from_buffer && *breakpoint != 0 && *breakpoint <= *source_line() {
-            let name = load(cookie, reader.name);
-            dbg_breakpoint(name, *source_line());
-            *breakpoint = dbg_find_breakpoint(true, name, *source_line());
-            *tick = reovim_base::editor_globals::debug_tick();
+        if !from_buffer && cookie.breakpoint != 0 && cookie.breakpoint <= source_line(None) {
+            let name = cookie.filename;
+            let lnum = source_line(None);
+            dbg_breakpoint(name, lnum);
+            cookie.breakpoint = dbg_find_breakpoint(true, name, lnum);
+            cookie.tick = reovim_base::editor_globals::debug_tick();
         }
         line
     }

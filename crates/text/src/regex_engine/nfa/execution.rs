@@ -12,30 +12,35 @@ fn negative(state: &State) -> bool {
             | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
     )
 }
-unsafe fn copy_offsets(to: *mut Subs, from: *mut Subs) {
+fn copy_offsets(to: &mut Subs, from: &Subs) {
+    copy_sub_off(&mut to.normal, &from.normal);
+    // SAFETY: `rex()` provides the editor-thread regex execution state.
     unsafe {
-        copy_sub_off(&raw mut (*to).normal, &raw mut (*from).normal);
         if (*rex()).zgroups != 0 {
-            copy_sub_off(&raw mut (*to).syntax, &raw mut (*from).syntax);
+            copy_sub_off(&mut to.syntax, &from.syntax);
         }
     }
 }
-unsafe fn composing(mut state: *mut State, current: i32, cluster_len: i32) -> bool {
+fn composing(mut state: Option<&State>, current: i32, cluster_len: i32) -> bool {
+    let Some(first) = state else {
+        return false;
+    };
+    // SAFETY: `rex()` and `State` chains belong to the active editor-thread match.
     unsafe {
-        let mut len = if legacy_composing((*state).c) {
+        let mut len = if legacy_composing(first.c) {
             char_bytes(current) as i32
         } else {
             0
         };
         if (*rex()).icombine && len == 0 {
-            return (*state).c == current;
+            return first.c == current;
         }
         if len == 0 {
-            if current != (*state).c {
+            if current != first.c {
                 return false;
             }
             len += char_bytes(current) as i32;
-            state = (*state).out;
+            state = first.out.as_ref();
         }
         let mut chars = [0i32; 6];
         let mut count = 0;
@@ -48,11 +53,14 @@ unsafe fn composing(mut state: *mut State, current: i32, cluster_len: i32) -> bo
                 break;
             }
         }
-        while (*state).c != NFA_END_COMPOSING {
-            if !chars[..count].contains(&(*state).c) {
+        while let Some(st) = state {
+            if st.c == NFA_END_COMPOSING {
+                break;
+            }
+            if !chars[..count].contains(&st.c) {
                 return false;
             }
-            state = (*state).out;
+            state = st.out.as_ref();
         }
         true
     }
@@ -331,12 +339,9 @@ pub(super) unsafe fn nfa_regmatch(
                                 continue;
                             }
                             matched_set(1);
-                            copy_sub(&raw mut (*submatch).normal, &raw mut (*thread).subs.normal);
+                            copy_sub(&mut (*submatch).normal, &(*thread).subs.normal);
                             if (*rex()).zgroups != 0 {
-                                copy_sub(
-                                    &raw mut (*submatch).syntax,
-                                    &raw mut (*thread).subs.syntax,
-                                );
+                                copy_sub(&mut (*submatch).syntax, &(*thread).subs.syntax);
                             }
                             if (*next).n == 0 {
                                 clen = 0;
@@ -359,9 +364,9 @@ pub(super) unsafe fn nfa_regmatch(
                                 continue;
                             }
                             if c != NFA_END_INVISIBLE_NEG {
-                                copy_sub(&raw mut (*m).normal, &raw mut (*thread).subs.normal);
+                                copy_sub(&mut (*m).normal, &(*thread).subs.normal);
                                 if (*rex()).zgroups != 0 {
-                                    copy_sub(&raw mut (*m).syntax, &raw mut (*thread).subs.syntax);
+                                    copy_sub(&mut (*m).syntax, &(*thread).subs.syntax);
                                 }
                             }
                             matched_set(1);
@@ -382,7 +387,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 )
                             {
                                 let used = (*m).normal.used;
-                                copy_offsets(m, &raw mut (*thread).subs);
+                                copy_offsets(&mut *m, &(*thread).subs);
                                 let result = recursive_regmatch(
                                     state,
                                     ptr::null_mut(),
@@ -397,11 +402,8 @@ pub(super) unsafe fn nfa_regmatch(
                                     break 'execute;
                                 }
                                 if result != i32::from(negative(&*state)) {
-                                    copy_offsets(&raw mut (*thread).subs, m);
-                                    copy_ze_off(
-                                        &raw mut (*thread).subs.normal,
-                                        &raw mut (*m).normal,
-                                    );
+                                    copy_offsets(&mut (*thread).subs, &*m);
+                                    copy_ze_off(&mut (*thread).subs.normal, &(*m).normal);
                                     here = true;
                                     add = (*(*state).out1).out;
                                 }
@@ -441,14 +443,14 @@ pub(super) unsafe fn nfa_regmatch(
                         }
                         NFA_START_PATTERN => {
                             let skip = (*(*state).out1).out;
-                            if state_in_list(next, skip, &raw mut (*thread).subs)
-                                || state_in_list(next, (*skip).out, &raw mut (*thread).subs)
-                                || state_in_list(this, (*skip).out, &raw mut (*thread).subs)
+                            if state_in_list(&*next, &*skip, &(*thread).subs)
+                                || state_in_list(&*next, &*(*skip).out, &(*thread).subs)
+                                || state_in_list(&*this, &*(*skip).out, &(*thread).subs)
                             {
                                 idx += 1;
                                 continue;
                             }
-                            copy_offsets(m, &raw mut (*thread).subs);
+                            copy_offsets(&mut *m, &(*thread).subs);
                             let result = recursive_regmatch(
                                 state,
                                 ptr::null_mut(),
@@ -463,7 +465,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 break 'execute;
                             }
                             if result != 0 {
-                                copy_offsets(&raw mut (*thread).subs, m);
+                                copy_offsets(&mut (*thread).subs, &*m);
                                 let n = if (*rex()).single.is_null() {
                                     (*m).normal.positions.multi[0].end_col
                                         - (*rex()).input.offset_from((*rex()).line) as i32
@@ -539,7 +541,7 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_COMPOSING => {
-                            if composing((*state).out, current, clen) {
+                            if composing((*state).out.as_ref(), current, clen) {
                                 add = (*(*state).out1).out;
                                 off = clen;
                             }
@@ -568,7 +570,8 @@ pub(super) unsafe fn nfa_regmatch(
                             let matched;
                             loop {
                                 if (*item).c == NFA_COMPOSING {
-                                    matched = composing((*(*state).out).out, current, clen);
+                                    matched =
+                                        composing((*(*state).out).out.as_ref(), current, clen);
                                     break;
                                 }
                                 if (*item).c == NFA_END_COLL {
@@ -627,11 +630,7 @@ pub(super) unsafe fn nfa_regmatch(
                         NFA_BACKREF1..=NFA_ZREF9 => {
                             let mut n = 0;
                             let result = if c <= NFA_BACKREF9 {
-                                match_backref(
-                                    &raw mut (*thread).subs.normal,
-                                    c - NFA_BACKREF1 + 1,
-                                    &mut n,
-                                )
+                                match_backref(&(*thread).subs.normal, c - NFA_BACKREF1 + 1, &mut n)
                             } else {
                                 match_zref(c - NFA_ZREF1 + 1, &mut n)
                             };
@@ -737,13 +736,14 @@ pub(super) unsafe fn nfa_regmatch(
                             } else {
                                 0
                             };
-                            let mut pos = Pos { line: 0, col: 0 };
-                            let exists = mark_position((*rex()).buf, (*state).val, &mut pos);
+                            let pos = mark_position((*state).val);
                             if (*rex()).single.is_null() {
                                 (*rex()).line = line((*rex()).line_number);
                                 (*rex()).input = (*rex()).line.offset(col);
                             }
-                            if exists && pos.line > 0 {
+                            if let Some(pos) = pos
+                                && pos.line > 0
+                            {
                                 let line = (*rex()).line_number + (*rex()).first;
                                 let col = if pos.line == line && pos.col == i32::MAX {
                                     line_len(pos.line - (*rex()).first)
@@ -815,7 +815,7 @@ pub(super) unsafe fn nfa_regmatch(
                         } else {
                             &raw mut (*thread).pim
                         };
-                        if !pim.is_null() && (clen == 0 || match_follows(add, 0)) {
+                        if !pim.is_null() && (clen == 0 || match_follows(add.as_ref(), 0)) {
                             let result = if (*pim).result == 1 {
                                 let result = recursive_regmatch(
                                     (*pim).state,
@@ -828,14 +828,14 @@ pub(super) unsafe fn nfa_regmatch(
                                 );
                                 (*pim).result = if result != 0 { 2 } else { 3 };
                                 if result != i32::from(negative(&*(*pim).state)) {
-                                    copy_offsets(&raw mut (*pim).subs, m);
+                                    copy_offsets(&mut (*pim).subs, &*m);
                                 }
                                 result
                             } else {
                                 i32::from((*pim).result == 2)
                             };
                             if result != i32::from(negative(&*(*pim).state)) {
-                                copy_offsets(&raw mut (*thread).subs, &raw mut (*pim).subs);
+                                copy_offsets(&mut (*thread).subs, &(*pim).subs);
                             } else {
                                 idx += 1;
                                 continue;
@@ -845,7 +845,7 @@ pub(super) unsafe fn nfa_regmatch(
                         let mut saved_pim: Pim;
                         if pim == &raw mut (*thread).pim {
                             saved_pim = Pim::default();
-                            copy_pim(&mut saved_pim, pim);
+                            copy_pim(&mut saved_pim, &*pim);
                             pim = &mut saved_pim;
                         }
                         let r = if here {

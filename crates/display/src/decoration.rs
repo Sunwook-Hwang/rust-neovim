@@ -1,6 +1,7 @@
 //! Decoration callbacks retain native allocation and reacquire providers after Lua calls.
 use core::ffi::c_void;
 use core::ptr;
+use reovim_state::typed_refs::{BufferTag, LiveBuffer, LiveWindow};
 
 pub use crate::script::api_object::{
     ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString,
@@ -244,54 +245,52 @@ fn empty_array() -> ApiArray {
         items: ptr::null_mut(),
     }
 }
-unsafe fn call<const N: usize>(
+fn call<const N: usize>(
     h: &DecorProviders,
     index: usize,
     name: &'static core::ffi::CStr,
     reference: i32,
     mut args: [ApiObject; N],
-    result: *mut ApiArray,
+    result: Option<&mut ApiArray>,
 ) -> bool {
-    unsafe {
-        invoke(
-            h,
-            index,
-            name.as_ptr().cast(),
-            reference,
-            ApiArray {
-                size: N,
-                capacity: N,
-                items: args.as_mut_ptr(),
-            },
-            true,
-            result,
-        )
-    }
+    invoke(
+        h,
+        index,
+        name,
+        reference,
+        ApiArray {
+            size: N,
+            capacity: N,
+            items: args.as_mut_ptr(),
+        },
+        true,
+        result,
+    )
 }
-unsafe fn invoke(
+fn invoke(
     h: &DecorProviders,
     index: usize,
-    name: *const u8,
+    name: &core::ffi::CStr,
     reference: i32,
     args: ApiArray,
     default_true: bool,
-    result: *mut ApiArray,
+    result: Option<&mut ApiArray>,
 ) -> bool {
-    // SAFETY: h is the live provider host, error is a local, and result is null or a writable ApiArray per the caller contract.
+    // SAFETY: h is the live provider host, error is a local, and result is an optional writable ApiArray per the caller contract.
     unsafe {
         let mut error = ApiError {
             kind: -1,
             message: ptr::null_mut(),
         };
         *h.textlock() += 1;
-        let ret = provider_call(reference, name, args, !result.is_null(), &mut error, h);
+        let ret = provider_call(reference, name, args, result.is_some(), &mut error, h);
         *h.textlock() -= 1;
         // Lua can grow the provider registry; re-index safely after the callback.
         if error.kind == -1 {
             crate::decoration_provider::with_provider_mut(index, Provider::clear_errors);
-            if !result.is_null() {
+            if let Some(out) = result {
                 debug_assert_eq!(ret.kind, 5);
-                *result = ret.data.array;
+                *out = ret.data.array;
                 return true;
             } else if crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(
                 ret,
@@ -308,7 +307,7 @@ unsafe fn invoke(
                 })
             && should_report
         {
-            crate::decoration_diagnostic::report(ns, name, error.message);
+            crate::decoration_diagnostic::report(ns, name.as_ptr().cast(), error.message);
         }
         clear_api_error(&mut error);
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
@@ -358,20 +357,21 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
                         integer(2, end_row as i64),
                         integer(2, end_col as i64),
                     ],
-                    ptr::null_mut(),
+                    None,
                 );
             }
             i += 1;
         }
     }
 }
-unsafe fn key_count(_h: &DecorProviders, window: *mut c_void) -> usize {
+fn key_count(_h: &DecorProviders, window: LiveWindow<'_>) -> usize {
+    let buffer = window
+        .read_linked::<BufferTag>(reovim_state::typed_refs::win::BUFFER)
+        .expect("non-null window buffer");
+    // SAFETY: `buffer` is a live `buf_T` whose `MARKTREE` field holds a live `MarkTree`.
     unsafe {
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::BUFFER);
         load(
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                .field(reovim_state::typed_refs::buf::MARKTREE),
+            buffer.raw().field(reovim_state::typed_refs::buf::MARKTREE),
             TREE_KEYS,
         )
     }
@@ -384,6 +384,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
 ) -> bool {
     unsafe {
         let h = &DecorProviders;
+        let win = LiveWindow::from_raw(window).expect("non-null window");
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .read(reovim_state::typed_refs::win::BUFFER);
         let native = crate::decoration_provider::invoke_native_on_conceal_line(
@@ -393,7 +394,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
                 .read(reovim_state::typed_refs::buf::NUMBER),
             row,
         );
-        let keys = key_count(h, window);
+        let keys = key_count(h, win);
         let mut i = 0;
         while i < crate::decoration_provider::provider_count() {
             let conceal_ref = crate::decoration_provider::with_provider(i, |p| {
@@ -423,12 +424,12 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
                         ),
                         integer(2, row as i64),
                     ],
-                    ptr::null_mut(),
+                    None,
                 );
             }
             i += 1;
         }
-        native || key_count(h, window) > keys
+        native || key_count(h, win) > keys
     }
 }
 /// # Safety
@@ -456,7 +457,7 @@ pub unsafe extern "C" fn reovim_decor_providers_start() {
                     c"start",
                     start_ref,
                     [integer(2, *h.display_tick() as i32 as i64)],
-                    ptr::null_mut(),
+                    None,
                 );
                 crate::decoration_provider::with_provider_mut(i, |p| {
                     p.state = if active { ACTIVE } else { REDRAW_DISABLED };
@@ -525,7 +526,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
                         ),
                         integer(2, (bottom - 1) as i64),
                     ],
-                    ptr::null_mut(),
+                    None,
                 ) {
                     crate::decoration_provider::with_provider_mut(i, |p| {
                         p.state = WIN_DISABLED;
@@ -600,7 +601,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void,
                         ),
                         integer(2, row as i64),
                     ],
-                    ptr::null_mut(),
+                    None,
                 ) {
                     crate::decoration_provider::with_provider_mut(i, |p| {
                         p.state = WIN_DISABLED;
@@ -666,7 +667,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                         integer(2, end_row as i64),
                         integer(2, end_col as i64),
                     ],
-                    &mut result,
+                    Some(&mut result),
                 );
                 let result_items = if result.size == 0 || result.items.is_null() {
                     &[]
@@ -731,7 +732,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(buffer: *mut c_void) 
                         ),
                         integer(2, *h.display_tick() as i64),
                     ],
-                    ptr::null_mut(),
+                    None,
                 );
             }
             i += 1;
@@ -756,7 +757,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_end() {
                     c"end",
                     end_ref,
                     [integer(2, *h.display_tick() as i32 as i64)],
-                    ptr::null_mut(),
+                    None,
                 );
             }
             i += 1;
@@ -894,7 +895,8 @@ impl Decorations {
     }
 }
 const INVALID_DECOR: u32 = u32::MAX;
-unsafe fn sign(h: &Decorations, index: u32) -> *mut SignHighlight {
+fn sign(h: &Decorations, index: u32) -> *mut SignHighlight {
+    // SAFETY: `h.items()` points to the live `decor_items` vector and `index` is a valid slot index.
     unsafe { (*h.items()).items.add(index as usize) }
 }
 /// # Safety
@@ -1185,19 +1187,14 @@ fn inline_sign(item: InlineHighlight) -> SignHighlight {
 pub unsafe extern "C" fn reovim_decor_sh_from_inline(item: InlineHighlight) -> SignHighlight {
     inline_sign(item)
 }
-unsafe fn redraw_sign(
-    _h: &Decorations,
-    buffer: *mut c_void,
-    row1: i32,
-    row2: i32,
-    sh: SignHighlight,
-) {
+fn redraw_sign(_h: &Decorations, buffer: LiveBuffer<'_>, row1: i32, row2: i32, sh: SignHighlight) {
+    // SAFETY: `buffer` is a live `buf_T` and redraw/window hooks run on the main thread.
     unsafe {
         if (sh.highlight != 0 || !sh.url.is_null() || sh.flags & (1 | 16 | 32 | 64) != 0)
             && row2 >= row1
         {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
-                buffer,
+                buffer.as_ptr(),
                 row1 + 1,
                 row2 + 1,
             );
@@ -1207,7 +1204,7 @@ unsafe fn redraw_sign(
             while !window.is_null() {
                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::BUFFER)
-                    == buffer
+                    == buffer.as_ptr()
                 {
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window);
                 }
@@ -1218,7 +1215,7 @@ unsafe fn redraw_sign(
         }
         if sh.flags & 4 != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
-                buffer,
+                buffer.as_ptr(),
                 row1 + 1,
                 false,
             );
@@ -1233,9 +1230,9 @@ pub unsafe extern "C" fn reovim_decor_redraw_sh(
     row2: i32,
     sh: SignHighlight,
 ) {
-    unsafe {
-        redraw_sign(&Decorations, buffer, row1, row2, sh);
-    }
+    // SAFETY: Caller passes a live buffer pointer.
+    let buf = unsafe { LiveBuffer::from_raw(buffer) }.expect("non-null buffer");
+    redraw_sign(&Decorations, buf, row1, row2, sh);
 }
 #[inline]
 fn redraw_virt_target_line(row1: i32, flags: u8) -> (bool, i32) {
@@ -1244,15 +1241,15 @@ fn redraw_virt_target_line(row1: i32, flags: u8) -> (bool, i32) {
     (lines, row1 + 1 + i32::from(below))
 }
 
-unsafe fn redraw(
+fn redraw(
     h: &Decorations,
-    buffer: *mut c_void,
+    buffer: LiveBuffer<'_>,
     row1: i32,
     row2: i32,
     col1: i32,
     decor: InlineDecoration,
 ) {
-    // SAFETY: Caller passes a live buffer pointer and valid `InlineDecoration` chain.
+    // SAFETY: `buffer` is a live `buf_T` and `decor` references live decoration nodes.
     unsafe {
         if decor.ext {
             let ext = decor.data.ext;
@@ -1260,11 +1257,13 @@ unsafe fn redraw(
             while !vt.is_null() {
                 let (lines, lnum) = redraw_virt_target_line(row1, (*vt).flags);
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
-                    buffer, lnum, true,
+                    buffer.as_ptr(),
+                    lnum,
+                    true,
                 );
                 if lines || (*vt).position == 2 {
                     crate::storage::change::views::reovim_change_invalidate_buffer(
-                        buffer,
+                        buffer.as_ptr(),
                         lnum,
                         if lines { 0 } else { col1 },
                         lnum + 1,
@@ -1282,7 +1281,7 @@ unsafe fn redraw(
         } else if decor.data.highlight.flags == 0 {
             if decor.data.highlight.highlight != 0 && row2 >= row1 {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
-                    buffer,
+                    buffer.as_ptr(),
                     row1 + 1,
                     row2 + 1,
                 );
@@ -1301,9 +1300,9 @@ pub unsafe extern "C" fn reovim_decor_redraw(
     col1: i32,
     decor: InlineDecoration,
 ) {
-    unsafe {
-        redraw(&Decorations, buffer, row1, row2, col1, decor);
-    }
+    // SAFETY: Caller passes a live buffer pointer.
+    let buf = unsafe { LiveBuffer::from_raw(buffer) }.expect("non-null buffer");
+    redraw(&Decorations, buf, row1, row2, col1, decor);
 }
 fn recompute_number_width(h: &Decorations, buffer: *mut c_void, unplace: bool) {
     // SAFETY: Walks live tabpage and window chains on the main editor thread.
@@ -1345,20 +1344,15 @@ fn recompute_number_width(h: &Decorations, buffer: *mut c_void, unplace: bool) {
         }
     }
 }
-unsafe fn put_sign(
-    h: &Decorations,
-    buffer: *mut c_void,
-    sh: *mut SignHighlight,
-    row1: i32,
-    row2: i32,
-) {
-    unsafe {
-        if (*sh).flags & 1 != 0 {
-            (*sh).sign_add_id = crate::decoration_retired::next_sign_add_id();
-            if (*sh).text[0] != 0 {
-                reovim_buf_signcols_count_range(buffer, row1, row2, 1, 0);
-                recompute_number_width(h, buffer, false);
+fn put_sign(h: &Decorations, buffer: LiveBuffer<'_>, sh: &mut SignHighlight, row1: i32, row2: i32) {
+    if sh.flags & 1 != 0 {
+        sh.sign_add_id = crate::decoration_retired::next_sign_add_id();
+        if sh.text[0] != 0 {
+            // SAFETY: `buffer` is a live `buf_T` with valid signcolumn counters.
+            unsafe {
+                reovim_buf_signcols_count_range(buffer.as_ptr(), row1, row2, 1, 0);
             }
+            recompute_number_width(h, buffer.as_ptr(), false);
         }
     }
 }
@@ -1370,8 +1364,10 @@ pub unsafe extern "C" fn reovim_buf_put_decor_sh(
     row1: i32,
     row2: i32,
 ) {
+    // SAFETY: Caller passes a live buffer pointer and writable `SignHighlight`.
     unsafe {
-        put_sign(&Decorations, buffer, sh, row1, row2);
+        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
+        put_sign(&Decorations, buf, &mut *sh, row1, row2);
     }
 }
 /// # Safety
@@ -1382,36 +1378,32 @@ pub unsafe extern "C" fn reovim_buf_put_decor(
     row1: i32,
     row2: i32,
 ) {
+    // SAFETY: Caller passes a live buffer pointer and valid `InlineDecoration`.
     unsafe {
         let h = &Decorations;
-        let lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-            .read(reovim_state::typed_refs::buf::LINES);
+        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
+        let lines = buf.read(reovim_state::typed_refs::buf::LINES);
         if decor.ext && row1 < lines {
             let mut index = decor.data.ext.sign_index;
             let end = (lines - 1).min(row2);
             while index != INVALID_DECOR {
                 let sh = sign(h, index);
-                put_sign(h, buffer, sh, row1, end);
+                put_sign(h, buf, &mut *sh, row1, end);
                 index = (*sh).next;
             }
         }
     }
 }
-unsafe fn remove_sign(
-    h: &Decorations,
-    buffer: *mut c_void,
-    row1: i32,
-    row2: i32,
-    sh: *mut SignHighlight,
-) {
-    unsafe {
-        if (*sh).flags & 1 != 0 && (*sh).text[0] != 0 {
-            if crate::decoration_retired::sign_meta(buffer) != 0 {
-                reovim_buf_signcols_count_range(buffer, row1, row2, -1, 0);
+fn remove_sign(h: &Decorations, buffer: LiveBuffer<'_>, row1: i32, row2: i32, sh: &SignHighlight) {
+    if sh.flags & 1 != 0 && sh.text[0] != 0 {
+        // SAFETY: `buffer` is a live `buf_T` with valid sign metadata and signcolumn fields.
+        unsafe {
+            if crate::decoration_retired::sign_meta(buffer.as_ptr()) != 0 {
+                reovim_buf_signcols_count_range(buffer.as_ptr(), row1, row2, -1, 0);
             } else {
-                recompute_number_width(h, buffer, true);
-                *field::<i32>(buffer, h.buf_sign_count()) = 0;
-                *field::<i32>(buffer, h.buf_sign_max()) = 0;
+                recompute_number_width(h, buffer.as_ptr(), true);
+                *field::<i32>(buffer.as_ptr(), h.buf_sign_count()) = 0;
+                *field::<i32>(buffer.as_ptr(), h.buf_sign_max()) = 0;
             }
         }
     }
@@ -1424,8 +1416,10 @@ pub unsafe extern "C" fn reovim_buf_remove_decor_sh(
     row2: i32,
     sh: *mut SignHighlight,
 ) {
+    // SAFETY: Caller passes a live buffer pointer and readable `SignHighlight`.
     unsafe {
-        remove_sign(&Decorations, buffer, row1, row2, sh);
+        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
+        remove_sign(&Decorations, buf, row1, row2, &*sh);
     }
 }
 /// # Safety
@@ -1441,15 +1435,15 @@ pub unsafe extern "C" fn reovim_buf_decor_remove(
     // SAFETY: host points to the process-lifetime decoration host singleton and buffer is a live buffer per the caller contract.
     unsafe {
         let h = &Decorations;
-        redraw(h, buffer, row1, row2, col1, decor);
-        let lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-            .read(reovim_state::typed_refs::buf::LINES);
+        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
+        redraw(h, buf, row1, row2, col1, decor);
+        let lines = buf.read(reovim_state::typed_refs::buf::LINES);
         if decor.ext && row1 < lines {
             let mut index = decor.data.ext.sign_index;
             let end = (lines - 1).min(row2);
             while index != INVALID_DECOR {
                 let sh = sign(h, index);
-                remove_sign(h, buffer, row1, end, sh);
+                remove_sign(h, buf, row1, end, &*sh);
                 index = (*sh).next;
             }
         }
@@ -1538,33 +1532,35 @@ fn mark_pair(pair: *mut MarkPair) -> *mut crate::marktree::Pair {
     pair.cast()
 }
 #[inline]
-unsafe fn mark_current(iterator: *mut MarkIter) -> MarkKey {
+fn mark_current(iterator: &MarkIter) -> MarkKey {
+    // SAFETY: `MarkIter` and `marktree::Iter` have identical repr(C) layouts, and `MarkKey` matches `marktree::Key`.
     unsafe {
         core::mem::transmute::<crate::marktree::Key, MarkKey>(
-            crate::marktree::abi::reovim_mt_marktree_itr_current(mark_iter(iterator)),
+            crate::marktree::abi::reovim_mt_marktree_itr_current(
+                (iterator as *const MarkIter).cast(),
+            ),
         )
     }
 }
 #[inline]
-unsafe fn mark_end(
-    tree: *mut c_void,
+fn mark_end(
+    tree: &mut crate::marktree::Tree,
     key: MarkKey,
-    iterator: *mut MarkIter,
+    iterator: Option<&mut MarkIter>,
     _h: &Decorations,
 ) -> MarkPos {
-    // SAFETY: Caller guarantees `tree` is live and `iterator`, if non-null, is writable.
-    unsafe {
-        let it = mark_iter(iterator);
-        let itr_opt = if it.is_null() { None } else { Some(&mut *it) };
-        let pos = crate::marktree::abi::reovim_mt_marktree_get_altpos(
-            &mut *tree.cast(),
+    // SAFETY: `MarkIter`/`marktree::Iter` and `MarkKey`/`marktree::Key` have identical repr(C) layouts.
+    let pos = unsafe {
+        let itr_opt = iterator.map(|it| &mut *mark_iter(it));
+        crate::marktree::abi::reovim_mt_marktree_get_altpos(
+            tree,
             core::mem::transmute::<MarkKey, crate::marktree::Key>(key),
             itr_opt,
-        );
-        MarkPos {
-            row: pos.row,
-            col: pos.col,
-        }
+        )
+    };
+    MarkPos {
+        row: pos.row,
+        col: pos.col,
     }
 }
 #[repr(C)]
@@ -1667,11 +1663,13 @@ fn inline_mark(mark: MarkKey) -> InlineDecoration {
         data: mark.decoration,
     }
 }
-unsafe fn tree(h: &Decorations, buffer: *mut c_void) -> *mut c_void {
-    unsafe { field(buffer, h.buf_marktree()) }
+fn tree(h: &Decorations, buffer: LiveBuffer<'_>) -> *mut crate::marktree::Tree {
+    // SAFETY: `LiveBuffer` guarantees `buffer` is a live `buf_T` and `buf_marktree()` is its marktree offset.
+    unsafe { field(buffer.as_ptr(), h.buf_marktree()) }
 }
-unsafe fn slot_range(state: *mut DecorState, index: i32) -> *mut DecorRange {
-    unsafe { ptr::addr_of_mut!((*(*state).slots.items.add(index as usize)).range) }
+fn slot_range(slots: &NativeVec<RangeSlot>, index: i32) -> *mut DecorRange {
+    // SAFETY: `slots.items` holds `slots.size` initialized `RangeSlot` items and `index` is in bounds.
+    unsafe { ptr::addr_of_mut!((*slots.items.add(index as usize)).range) }
 }
 #[inline]
 fn virtual_position(range: &DecorRange) -> bool {
@@ -1760,64 +1758,63 @@ fn find_range_insert_pos(
     begin
 }
 
-unsafe fn insert_range(_h: &Decorations, state: *mut DecorState, range: *mut DecorRange) {
+fn insert_range(_h: &Decorations, state: &mut DecorState, range: &mut DecorRange) {
+    // SAFETY: `state` owns valid `slots` and `indices` NativeVecs; `reserve_slot`/`reserve_index` grow capacity as needed.
     unsafe {
-        (*range).ordering = (*state).new_ordering;
-        (*state).new_ordering += 1;
+        range.ordering = state.new_ordering;
+        state.new_ordering += 1;
         let index;
-        if (*state).free_slot >= 0 {
-            index = (*state).free_slot;
-            let slot = (*state).slots.items.add(index as usize);
-            (*state).free_slot = (*slot).next_free;
+        if state.free_slot >= 0 {
+            index = state.free_slot;
+            let slot = state.slots.items.add(index as usize);
+            state.free_slot = (*slot).next_free;
             (*slot).range = *range;
         } else {
-            index = (*state).slots.size as i32;
+            index = state.slots.size as i32;
             (*crate::decoration_retired::reserve_slot(state)).range = *range;
         }
-        let row = (*range).start_row;
-        let col = (*range).start_col;
-        let count = (*state).indices.size;
-        let indices_slice = native_vec_slice(&(*state).indices);
+        let row = range.start_row;
+        let col = range.start_col;
+        let count = state.indices.size;
+        let indices_slice = native_vec_slice(&state.indices);
         let begin = find_range_insert_pos(
             indices_slice,
-            (*state).future_begin.max(0) as usize,
+            state.future_begin.max(0) as usize,
             row,
             col,
             |slot_idx| {
-                let other = slot_range(state, slot_idx);
+                let other = slot_range(&state.slots, slot_idx);
                 ((*other).start_row, (*other).start_col)
             },
         );
         crate::decoration_retired::reserve_index(state);
-        let indices = core::slice::from_raw_parts_mut((*state).indices.items, count + 1);
+        let indices = core::slice::from_raw_parts_mut(state.indices.items, count + 1);
         indices.copy_within(begin..count, begin + 1);
         indices[begin] = index;
     }
 }
-unsafe fn add_virtual(
+fn add_virtual(
     h: &Decorations,
-    state: *mut DecorState,
+    state: &mut DecorState,
     start: MarkPos,
     end: MarkPos,
-    vt: *mut VirtText,
+    vt: &mut VirtText,
     owned: bool,
 ) {
-    unsafe {
-        let mut range = DecorRange {
-            start_row: start.row,
-            start_col: start.col,
-            end_row: end.row,
-            end_col: end.col,
-            ordering: 0,
-            priority: ((*vt).priority as u32) << 16,
-            owned,
-            kind: if (*vt).flags & 1 != 0 { 3 } else { 2 },
-            data: RangeData { virtual_text: vt },
-            attr: 0,
-            draw_col: -10,
-        };
-        insert_range(h, state, &mut range);
-    }
+    let mut range = DecorRange {
+        start_row: start.row,
+        start_col: start.col,
+        end_row: end.row,
+        end_col: end.col,
+        ordering: 0,
+        priority: (vt.priority as u32) << 16,
+        owned,
+        kind: if vt.flags & 1 != 0 { 3 } else { 2 },
+        data: RangeData { virtual_text: vt },
+        attr: 0,
+        draw_col: -10,
+    };
+    insert_range(h, state, &mut range);
 }
 /// # Safety
 /// State and virtual text reference live native decorations.
@@ -1834,7 +1831,7 @@ pub unsafe extern "C" fn reovim_decor_range_add_virt(
     unsafe {
         add_virtual(
             &Decorations,
-            state,
+            &mut *state,
             MarkPos {
                 row: start_row,
                 col: start_col,
@@ -1843,59 +1840,58 @@ pub unsafe extern "C" fn reovim_decor_range_add_virt(
                 row: end_row,
                 col: end_col,
             },
-            vt,
+            &mut *vt,
             owned,
         );
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn add_sign(
+fn add_sign(
     h: &Decorations,
-    state: *mut DecorState,
+    state: &mut DecorState,
     start: MarkPos,
     end: MarkPos,
-    sh: *mut SignHighlight,
+    sh: &SignHighlight,
     owned: bool,
     namespace: u32,
     mark: u32,
     subpriority: u16,
 ) {
-    // SAFETY: sh is a live SignHighlight owned by the caller, and state is the active DecorState for this redraw.
-    unsafe {
-        if (*sh).flags & 1 != 0 {
-            return;
-        }
-        let mut range = DecorRange {
-            start_row: start.row,
-            start_col: start.col,
-            end_row: end.row,
-            end_col: end.col,
-            ordering: 0,
-            priority: (((*sh).priority as u32) << 16) + subpriority as u32,
-            owned,
-            kind: 0,
-            data: RangeData { sign: *sh },
-            attr: 0,
-            draw_col: -10,
-        };
-        if sign_needs_range(&*sh) {
-            if (*sh).highlight != 0 {
-                range.attr =
-                    crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr((*sh).highlight);
-            }
-            insert_range(h, state, &mut range);
-        }
-        if (*sh).flags & 4 != 0 {
-            range.kind = 4;
-            range.data = RangeData {
-                watched: Watched {
-                    namespace,
-                    mark,
-                    position: if (*sh).flags & 8 != 0 { 3 } else { 0 },
-                },
+    if sh.flags & 1 != 0 {
+        return;
+    }
+    let mut range = DecorRange {
+        start_row: start.row,
+        start_col: start.col,
+        end_row: end.row,
+        end_col: end.col,
+        ordering: 0,
+        priority: ((sh.priority as u32) << 16) + subpriority as u32,
+        owned,
+        kind: 0,
+        data: RangeData { sign: *sh },
+        attr: 0,
+        draw_col: -10,
+    };
+    if sign_needs_range(sh) {
+        if sh.highlight != 0 {
+            // SAFETY: `sh.highlight` is a registered highlight group ID on the main thread.
+            range.attr = unsafe {
+                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(sh.highlight)
             };
-            insert_range(h, state, &mut range);
         }
+        insert_range(h, state, &mut range);
+    }
+    if sh.flags & 4 != 0 {
+        range.kind = 4;
+        range.data = RangeData {
+            watched: Watched {
+                namespace,
+                mark,
+                position: if sh.flags & 8 != 0 { 3 } else { 0 },
+            },
+        };
+        insert_range(h, state, &mut range);
     }
 }
 /// # Safety
@@ -1916,7 +1912,7 @@ pub unsafe extern "C" fn reovim_decor_range_add_sh(
     unsafe {
         add_sign(
             &Decorations,
-            state,
+            &mut *state,
             MarkPos {
                 row: start_row,
                 col: start_col,
@@ -1925,7 +1921,7 @@ pub unsafe extern "C" fn reovim_decor_range_add_sh(
                 row: end_row,
                 col: end_col,
             },
-            sh,
+            &*sh,
             owned,
             namespace,
             mark,
@@ -1934,9 +1930,9 @@ pub unsafe extern "C" fn reovim_decor_range_add_sh(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn add_inline(
+fn add_inline(
     h: &Decorations,
-    state: *mut DecorState,
+    state: &mut DecorState,
     start: MarkPos,
     end: MarkPos,
     decor: InlineDecoration,
@@ -1949,18 +1945,18 @@ unsafe fn add_inline(
         if decor.ext {
             let mut vt = decor.data.ext.virtual_text;
             while !vt.is_null() {
-                add_virtual(h, state, start, end, vt, owned);
+                add_virtual(h, state, start, end, &mut *vt, owned);
                 vt = (*vt).next;
             }
             let mut index = decor.data.ext.sign_index;
             while index != INVALID_DECOR {
                 let sh = sign(h, index);
-                add_sign(h, state, start, end, sh, owned, namespace, mark, 0);
+                add_sign(h, state, start, end, &*sh, owned, namespace, mark, 0);
                 index = (*sh).next;
             }
         } else {
-            let mut sh = inline_sign(decor.data.highlight);
-            add_sign(h, state, start, end, &mut sh, owned, namespace, mark, 0);
+            let sh = inline_sign(decor.data.highlight);
+            add_sign(h, state, start, end, &sh, owned, namespace, mark, 0);
         }
     }
 }
@@ -1981,7 +1977,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         ] {
             if let Some(slice) = indices.get(start..end) {
                 for &idx in slice {
-                    free_owned_range(&mut *slot_range(state, idx));
+                    free_owned_range(&mut *slot_range(&(*state).slots, idx));
                 }
             }
         }
@@ -1991,9 +1987,11 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         (*state).current_end = 0;
         (*state).future_begin = 0;
         (*state).new_ordering = 0;
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::BUFFER);
-        load::<usize>(tree(h, buffer), TREE_KEYS) != 0
+        let win = LiveWindow::from_raw(window).expect("non-null window");
+        let buffer = win
+            .read_linked::<BufferTag>(reovim_state::typed_refs::win::BUFFER)
+            .expect("non-null window buffer");
+        load::<usize>(tree(h, buffer).cast(), TREE_KEYS) != 0
     }
 }
 /// Pure Safe Rust compaction of `indices[future_begin..]` down to `current_end`.
@@ -2032,31 +2030,27 @@ pub unsafe extern "C" fn pack_state(state: *mut DecorState) {
 /// # Safety
 /// State references a native decoration range index vector.
 pub use pack_state as reovim_decor_state_pack;
-unsafe fn redraw_start(
-    h: &Decorations,
-    window: *mut c_void,
-    top: i32,
-    state: *mut DecorState,
-) -> bool {
+fn redraw_start(h: &Decorations, window: LiveWindow<'_>, top: i32, state: &mut DecorState) -> bool {
+    // SAFETY: `window` is a live `win_T` and `state` owns a valid `MarkIter`.
     unsafe {
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::BUFFER);
+        let buffer = window
+            .read_linked::<BufferTag>(reovim_state::typed_refs::win::BUFFER)
+            .expect("non-null window buffer");
         let marks = tree(h, buffer);
-        (*state).top_row = top;
-        (*state).iterator_valid = true;
-        let iterator = ptr::addr_of_mut!((*state).iterator);
+        state.top_row = top;
+        state.iterator_valid = true;
         if !crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            (marks).cast(),
+            marks.cast(),
             top,
             0,
-            mark_iter(iterator),
+            mark_iter(&mut state.iterator),
         ) {
             return false;
         }
         let mut pair = MarkPair::default();
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            (marks).cast(),
-            mark_iter(iterator),
+            marks.cast(),
+            mark_iter(&mut state.iterator),
             mark_pair(&mut pair),
         ) {
             let mark = pair.start;
@@ -2084,7 +2078,11 @@ pub unsafe extern "C" fn reovim_decor_redraw_start(
     top: i32,
     state: *mut DecorState,
 ) -> bool {
-    unsafe { redraw_start(&Decorations, window, top, state) }
+    // SAFETY: Caller passes live `window` and `state` pointers.
+    unsafe {
+        let win = LiveWindow::from_raw(window).expect("non-null window");
+        redraw_start(&Decorations, win, top, &mut *state)
+    }
 }
 /// # Safety
 /// Window and state reference live native editor storage.
@@ -2093,16 +2091,19 @@ pub unsafe extern "C" fn reovim_decor_redraw_line(
     row: i32,
     state: *mut DecorState,
 ) {
+    // SAFETY: Caller passes live `window` and `state` pointers.
     unsafe {
         let h = &Decorations;
+        let win = LiveWindow::from_raw(window).expect("non-null window");
         pack_state(state);
         if (*state).row == -1 {
-            redraw_start(h, window, row, state);
+            redraw_start(h, win, row, &mut *state);
         } else if !(*state).iterator_valid {
-            let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-                .read(reovim_state::typed_refs::win::BUFFER);
+            let buffer = win
+                .read_linked::<BufferTag>(reovim_state::typed_refs::win::BUFFER)
+                .expect("non-null window buffer");
             crate::marktree::abi::reovim_mt_marktree_itr_get(
-                (tree(h, buffer)).cast(),
+                tree(h, buffer).cast(),
                 row,
                 0,
                 mark_iter(ptr::addr_of_mut!((*state).iterator)),
@@ -2124,7 +2125,7 @@ pub unsafe extern "C" fn reovim_decor_has_more_decorations(
         if (*state).current_end != 0 || (*state).future_begin != (*state).indices.size as i32 {
             return true;
         }
-        let mark = mark_current(ptr::addr_of_mut!((*state).iterator));
+        let mark = mark_current(&(*state).iterator);
         mark.position.row >= 0 && mark.position.row <= row
     }
 }
@@ -2162,7 +2163,7 @@ pub unsafe extern "C" fn reovim_decor_recheck_draw_col(
     unsafe {
         let indices = native_vec_slice(&(*state).indices);
         for &idx in &indices[..((*state).current_end.max(0) as usize).min(indices.len())] {
-            let range = slot_range(state, idx);
+            let range = slot_range(&(*state).slots, idx);
             if (*range).draw_col == -3 {
                 init_draw_col(win_col, hidden, range);
             }
@@ -2176,18 +2177,20 @@ pub unsafe extern "C" fn reovim_decor_find_virttext(
     row: i32,
     namespace: u64,
 ) -> *mut VirtText {
+    // SAFETY: Caller passes a live buffer pointer with initialized marktree storage.
     unsafe {
         let h = &Decorations;
-        let marks = tree(h, buffer);
+        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
+        let marks = tree(h, buf);
         let mut iterator = empty_mark_iter();
         crate::marktree::abi::reovim_mt_marktree_itr_get(
-            (marks).cast(),
+            marks.cast(),
             row,
             0,
             mark_iter(&mut iterator),
         );
         loop {
-            let mark = mark_current(&mut iterator);
+            let mark = mark_current(&iterator);
             if mark.position.row < 0 || mark.position.row > row {
                 break;
             }
@@ -2212,25 +2215,25 @@ pub unsafe extern "C" fn reovim_decor_find_virttext(
         ptr::null_mut()
     }
 }
-unsafe fn redraw_col(
+fn redraw_col(
     h: &Decorations,
-    window: *mut c_void,
+    window: LiveWindow<'_>,
     col: i32,
     win_col: i32,
     hidden: bool,
-    state: *mut DecorState,
+    state: &mut DecorState,
     max_col_last: i32,
 ) -> i32 {
     // SAFETY: window is the live window being drawn and state is its DecorState, both held by the redraw caller.
     unsafe {
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::BUFFER);
+        let buffer = window
+            .read_linked::<BufferTag>(reovim_state::typed_refs::win::BUFFER)
+            .expect("non-null window buffer");
         let marks = tree(h, buffer);
-        let row = (*state).row;
+        let row = state.row;
         let mut col_last = max_col_last;
-        let iterator = ptr::addr_of_mut!((*state).iterator);
         loop {
-            let mark = mark_current(iterator);
+            let mark = mark_current(&state.iterator);
             if mark.position.row < 0 || mark.position.row > row {
                 break;
             } else if mark.position.row == row && mark.position.col > col {
@@ -2239,9 +2242,9 @@ unsafe fn redraw_col(
             }
             if mark.flags & (MARK_INVALID | MARK_END) == 0
                 && mark.flags & MARK_DECOR != 0
-                && crate::decoration_retired::visible_namespace(mark.namespace, window)
+                && crate::decoration_retired::visible_namespace(mark.namespace, window.as_ptr())
             {
-                let end = mark_end(marks, mark, ptr::null_mut(), h);
+                let end = mark_end(&mut *marks, mark, None, h);
                 add_inline(
                     h,
                     state,
@@ -2253,29 +2256,32 @@ unsafe fn redraw_col(
                     mark.id,
                 );
             }
-            crate::marktree::abi::reovim_mt_marktree_itr_next((marks).cast(), mark_iter(iterator));
+            crate::marktree::abi::reovim_mt_marktree_itr_next(
+                marks.cast(),
+                mark_iter(&mut state.iterator),
+            );
         }
-        let indices = (*state).indices.items;
-        let mut count = (*state).indices.size as i32;
-        let mut current = (*state).current_end;
-        let mut future = (*state).future_begin;
+        let indices = state.indices.items;
+        let mut count = state.indices.size as i32;
+        let mut current = state.current_end;
+        let mut future = state.future_begin;
         while future < count {
             let index = *indices.add(future as usize);
-            let range = slot_range(state, index);
+            let range = slot_range(&state.slots, index);
             if (*range).start_row > row || ((*range).start_row == row && (*range).start_col > col) {
                 break;
             }
             let key = ((*range).priority, (*range).ordering);
             let active_slice = core::slice::from_raw_parts_mut(indices, (current + 1) as usize);
             insert_active_range_index(active_slice, current as usize, index, key, |slot_idx| {
-                let other = slot_range(state, slot_idx);
+                let other = slot_range(&state.slots, slot_idx);
                 ((*other).priority, (*other).ordering)
             });
             current += 1;
             future += 1;
         }
         if future < count {
-            let range = slot_range(state, *indices.add(future as usize));
+            let range = slot_range(&state.slots, *indices.add(future as usize));
             if (*range).start_row == row {
                 col_last = col_last.min((*range).start_col - 1);
             }
@@ -2288,7 +2294,7 @@ unsafe fn redraw_col(
         let mut spell = -1;
         for i in 0..current {
             let index = *indices.add(i as usize);
-            let slot = (*state).slots.items.add(index as usize);
+            let slot = state.slots.items.add(index as usize);
             let range = ptr::addr_of_mut!((*slot).range);
             let keep;
             if (*range).end_row < row || ((*range).end_row == row && (*range).end_col <= col) {
@@ -2337,8 +2343,8 @@ unsafe fn redraw_col(
                 new_current += 1;
             } else {
                 free_owned_range(&mut *range);
-                (*slot).next_free = (*state).free_slot;
-                (*state).free_slot = index;
+                (*slot).next_free = state.free_slot;
+                state.free_slot = index;
             }
         }
         current = new_current;
@@ -2346,15 +2352,15 @@ unsafe fn redraw_col(
             future = current;
             count = current;
         }
-        (*state).indices.size = count as usize;
-        (*state).future_begin = future;
-        (*state).current_end = current;
-        (*state).col_last = col_last;
-        (*state).current = attr;
-        (*state).conceal = conceal;
-        (*state).conceal_char = conceal_char;
-        (*state).conceal_attr = conceal_attr;
-        (*state).spell = spell;
+        state.indices.size = count as usize;
+        state.future_begin = future;
+        state.current_end = current;
+        state.col_last = col_last;
+        state.current = attr;
+        state.conceal = conceal;
+        state.conceal_char = conceal_char;
+        state.conceal_attr = conceal_attr;
+        state.spell = spell;
         attr
     }
 }
@@ -2376,13 +2382,14 @@ pub unsafe fn decor_redraw_col(
         if col <= (*state).col_last {
             return (*state).current;
         }
+        let win = LiveWindow::from_raw(window).expect("non-null window");
         redraw_col(
             &Decorations,
-            window,
+            win,
             col,
             win_col,
             hidden,
-            state,
+            &mut *state,
             max_col_last,
         )
     }
@@ -2399,13 +2406,14 @@ pub unsafe extern "C" fn reovim_decor_redraw_col_impl(
 ) -> i32 {
     // SAFETY: host points to the process-lifetime decoration host singleton; window and state follow this function's documented contract.
     unsafe {
+        let win = LiveWindow::from_raw(window).expect("non-null window");
         redraw_col(
             &Decorations,
-            window,
+            win,
             col,
             win_col,
             hidden,
-            state,
+            &mut *state,
             max_col_last,
         )
     }
@@ -2418,16 +2426,18 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
     attr: *mut i32,
     col: i32,
 ) -> bool {
+    // SAFETY: Caller passes live `window`, `state`, and writable `attr` pointers.
     unsafe {
         let h = &Decorations;
+        let win = LiveWindow::from_raw(window).expect("non-null window");
         if i32::MAX > (*state).col_last {
-            redraw_col(h, window, i32::MAX, i32::MAX, false, state, i32::MAX);
+            redraw_col(h, win, i32::MAX, i32::MAX, false, &mut *state, i32::MAX);
         }
         (*state).eol_col = col;
         let mut virtual_pos = false;
         let indices = native_vec_slice(&(*state).indices);
         for &idx in &indices[..((*state).current_end.max(0) as usize).min(indices.len())] {
-            let range = slot_range(state, idx);
+            let range = slot_range(&(*state).slots, idx);
             virtual_pos |= (*range).start_row == (*state).row && virtual_position(&*range);
             if (*range).kind == 0 && (*range).data.sign.flags & 2 != 0 {
                 *attr = crate::upcalls_l4_display::reovim_upcall_l4d_hl_combine_attr(
@@ -2443,67 +2453,70 @@ const CONCEAL_FILTER: [u32; 5] = [0, 0, 0, 0, u32::MAX];
 const SIGN_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
 const SIGN_TEXT_FILTER: [u32; 5] = [0, 0, 0, u32::MAX, 0];
 const LINES_FILTER: [u32; 5] = [0, u32::MAX, 0, 0, 0];
-unsafe fn conceal_line(h: &Decorations, window: *mut c_void, row: i32, check_cursor: bool) -> bool {
+fn conceal_line(h: &Decorations, window: LiveWindow<'_>, row: i32, check_cursor: bool) -> bool {
+    // SAFETY: `window` is a live `win_T` and its buffer/marktree remain valid during conceal inspection.
     unsafe {
+        let win_ptr = window.as_ptr();
         if row < 0
-            || load::<i64>(window, h.win_conceallevel()) < 2
+            || load::<i64>(win_ptr, h.win_conceallevel()) < 2
             || (!check_cursor
-                && window == *crate::value::window::host::current_win()
-                && row + 1 == load::<i32>(window, crate::value::window::host::win_cursor())
-                && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(window))
+                && win_ptr == *crate::value::window::host::current_win()
+                && row + 1 == load::<i32>(win_ptr, crate::value::window::host::win_cursor())
+                && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(win_ptr))
         {
             return false;
         }
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::BUFFER);
-        if h.meta_total(buffer, 4) == 0 {
-            return reovim_decor_providers_invoke_conceal_line(window, row);
+        let buffer = window
+            .read_linked::<BufferTag>(reovim_state::typed_refs::win::BUFFER)
+            .expect("non-null window buffer");
+        if h.meta_total(buffer.as_ptr(), 4) == 0 {
+            return reovim_decor_providers_invoke_conceal_line(win_ptr, row);
         }
         let marks = tree(h, buffer);
         let mut iterator = empty_mark_iter();
         crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            (marks).cast(),
+            marks.cast(),
             row,
             0,
             mark_iter(&mut iterator),
         );
         let mut pair = MarkPair::default();
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            (marks).cast(),
+            marks.cast(),
             mark_iter(&mut iterator),
             mark_pair(&mut pair),
         ) {
             let mark = pair.start;
             if mark.flags & (1 << 13) != 0
-                && crate::decoration_retired::visible_namespace(mark.namespace, window)
+                && crate::decoration_retired::visible_namespace(mark.namespace, win_ptr)
             {
                 return true;
             }
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            &*marks.cast(),
+            &*marks,
             &mut *mark_iter(&mut iterator),
             &CONCEAL_FILTER,
         );
         while !iterator.node.is_null() {
-            let mark = mark_current(&mut iterator);
+            let mark = mark_current(&iterator);
             if mark.position.row > row {
                 break;
             }
             if mark.flags & (1 << 13) != 0
-                && crate::decoration_retired::visible_namespace(mark.namespace, window)
+                && crate::decoration_retired::visible_namespace(mark.namespace, win_ptr)
             {
                 return true;
             }
             crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                (marks).cast(),
+                marks.cast(),
                 mark_iter(&mut iterator),
                 row + 1,
                 0,
                 CONCEAL_FILTER.as_ptr(),
             );
         }
-        reovim_decor_providers_invoke_conceal_line(window, row)
+        reovim_decor_providers_invoke_conceal_line(win_ptr, row)
     }
 }
 /// # Safety
@@ -2513,7 +2526,9 @@ pub unsafe extern "C" fn reovim_decor_conceal_line(
     row: i32,
     check_cursor: bool,
 ) -> bool {
-    unsafe { conceal_line(&Decorations, window, row, check_cursor) }
+    // SAFETY: Caller passes a live window pointer.
+    let win = unsafe { LiveWindow::from_raw(window) }.expect("non-null window");
+    conceal_line(&Decorations, win, row, check_cursor)
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2598,19 +2613,20 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
         {
             return;
         }
-        let marks = tree(h, buffer);
+        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
+        let marks = tree(h, buf);
         let mut iterator = empty_mark_iter();
         let mut pair = MarkPair::default();
         let mut signs = Vec::<SignItem>::new();
         let mut num_text = 0;
         crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            (marks).cast(),
+            marks.cast(),
             row,
             0,
             mark_iter(&mut iterator),
         );
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            (marks).cast(),
+            marks.cast(),
             mark_iter(&mut iterator),
             mark_pair(&mut pair),
         ) {
@@ -2628,12 +2644,12 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             }
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            &*marks.cast(),
+            &*marks,
             &mut *mark_iter(&mut iterator),
             &SIGN_FILTER,
         );
         while !iterator.node.is_null() {
-            let mark = mark_current(&mut iterator);
+            let mark = mark_current(&iterator);
             if mark.position.row != row {
                 break;
             }
@@ -2649,7 +2665,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
                 });
             }
             crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                (marks).cast(),
+                marks.cast(),
                 mark_iter(&mut iterator),
                 row + 1,
                 0,
@@ -2735,18 +2751,19 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
         if !load::<bool>(buffer, h.buf_sign_auto()) || row2 < row1 || h.meta_total(buffer, 3) == 0 {
             return;
         }
+        let buf = LiveBuffer::from_raw(buffer).expect("non-null buffer");
         let mut counts = vec![0i32; (row2 + 1 - row1) as usize];
-        let marks = tree(h, buffer);
+        let marks = tree(h, buf);
         let mut iterator = empty_mark_iter();
         let mut pair = MarkPair::default();
         crate::marktree::abi::reovim_mt_marktree_itr_get_overlap(
-            (marks).cast(),
+            marks.cast(),
             row1,
             0,
             mark_iter(&mut iterator),
         );
         while crate::marktree::abi::reovim_mt_marktree_itr_step_overlap(
-            (marks).cast(),
+            marks.cast(),
             mark_iter(&mut iterator),
             mark_pair(&mut pair),
         ) {
@@ -2757,23 +2774,23 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
             }
         }
         crate::marktree::abi::reovim_mt_marktree_itr_step_out_filter(
-            &*marks.cast(),
+            &*marks,
             &mut *mark_iter(&mut iterator),
             &SIGN_TEXT_FILTER,
         );
         while !iterator.node.is_null() {
-            let mark = mark_current(&mut iterator);
+            let mark = mark_current(&iterator);
             if mark.position.row > row2 {
                 break;
             }
             if mark.flags & (1 << 9) != 0 && mark.flags & (MARK_INVALID | MARK_END) == 0 {
-                let end = mark_end(marks, mark, ptr::null_mut(), h);
+                let end = mark_end(&mut *marks, mark, None, h);
                 for i in mark.position.row..=row2.min(end.row) {
                     counts[(i - row1) as usize] += 1;
                 }
             }
             crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                (marks).cast(),
+                marks.cast(),
                 mark_iter(&mut iterator),
                 row2 + 1,
                 0,
@@ -2798,15 +2815,17 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
     // SAFETY: host is the process-lifetime decoration host singleton; window, buffer and out pointers are live per the documented contract.
     unsafe {
         let h = &Decorations;
-        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
-            .read(reovim_state::typed_refs::win::BUFFER);
-        if h.meta_total(buffer, 1) == 0 {
+        let win = LiveWindow::from_raw(window).expect("non-null window");
+        let buffer = win
+            .read_linked::<BufferTag>(reovim_state::typed_refs::win::BUFFER)
+            .expect("non-null window buffer");
+        if h.meta_total(buffer.as_ptr(), 1) == 0 {
             return 0;
         }
         let marks = tree(h, buffer);
         let mut iterator = empty_mark_iter();
         if !crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
-            (marks).cast(),
+            marks.cast(),
             (start - 1).max(0),
             0,
             end,
@@ -2819,7 +2838,7 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
         debug_assert!(start >= 0);
         let mut count = 0;
         loop {
-            let mark = mark_current(&mut iterator);
+            let mark = mark_current(&iterator);
             let mut vt = if mark.flags & MARK_EXT != 0 {
                 mark.decoration.ext.virtual_text
             } else {
@@ -2837,7 +2856,7 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
                             && draw_row < end
                             && (!apply_folds
                                 || !(crate::decoration_retired::has_folding(window, row + 1)
-                                    || conceal_line(h, window, row, false)))
+                                    || conceal_line(h, win, row, false)))
                         {
                             count += (*vt).data.lines.size as i32;
                             if !lines.is_null() {
@@ -2852,7 +2871,7 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
                 }
             }
             if !crate::marktree::abi::reovim_mt_marktree_itr_next_filter(
-                (marks).cast(),
+                marks.cast(),
                 mark_iter(&mut iterator),
                 end,
                 0,
@@ -2875,10 +2894,6 @@ fn string_object_cstr(text: &core::ffi::CStr) -> ApiObject {
             },
         },
     }
-}
-
-unsafe fn string_object(text: *const u8) -> ApiObject {
-    unsafe { string_object_cstr(core::ffi::CStr::from_ptr(text.cast())) }
 }
 fn boolean(value: bool) -> ApiObject {
     ApiObject {
@@ -3036,7 +3051,12 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
             put(h, dict, c"ui_watched", boolean(true));
         }
         if !hl.url.is_null() {
-            put(h, dict, c"url", string_object(hl.url));
+            put(
+                h,
+                dict,
+                c"url",
+                string_object_cstr(core::ffi::CStr::from_ptr(hl.url.cast())),
+            );
         }
         if !text.is_null() {
             if (*text).hl_mode != 0 {
@@ -3044,7 +3064,9 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                     h,
                     dict,
                     c"hl_mode",
-                    string_object(*h.highlight_modes().add((*text).hl_mode as usize)),
+                    string_object_cstr(core::ffi::CStr::from_ptr(
+                        (*h.highlight_modes().add((*text).hl_mode as usize)).cast(),
+                    )),
                 );
             }
             put(
@@ -3078,7 +3100,9 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 h,
                 dict,
                 c"virt_text_pos",
-                string_object(*h.virtual_positions().add((*text).position as usize)),
+                string_object_cstr(core::ffi::CStr::from_ptr(
+                    (*h.virtual_positions().add((*text).position as usize)).cast(),
+                )),
             );
             priority = (*text).priority as i32;
         }
@@ -3131,7 +3155,12 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 );
             }
             if !sign.sign_name.is_null() {
-                put(h, dict, c"sign_name", string_object(sign.sign_name));
+                put(
+                    h,
+                    dict,
+                    c"sign_name",
+                    string_object_cstr(core::ffi::CStr::from_ptr(sign.sign_name.cast())),
+                );
             }
             for (name, value) in [
                 (c"sign_hl_group", sign.highlight),
@@ -3364,18 +3393,19 @@ fn layout_inlinedecoration(out: &mut [usize]) -> usize {
 }
 
 // `clear_api_error` is re-exported from `reovim_state::decoration`.
-unsafe fn provider_call(
+fn provider_call(
     reference: i32,
-    name: *const u8,
+    name: &core::ffi::CStr,
     args: ApiArray,
     multi: bool,
-    error: *mut ApiError,
+    error: &mut ApiError,
     _h: &DecorProviders,
 ) -> ApiObject {
+    // SAFETY: `reference` is a valid Lua callback ref, `name` is NUL-terminated, and `error` is writable.
     unsafe {
         crate::upcalls::reovim_lua_call_ref(
             reference,
-            name,
+            name.as_ptr().cast(),
             args,
             if multi { 3 } else { 1 },
             core::ptr::null_mut(),

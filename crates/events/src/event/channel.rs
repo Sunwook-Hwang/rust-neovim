@@ -950,19 +950,19 @@ pub(crate) unsafe fn job_running(id: u64) -> bool {
         read::<i32>(p, proc_host::STATUS) < 0 && read::<u64>(p, proc_host::STOPPED_TIME) == 0
     }
 }
-unsafe fn add(d: *mut ApiDict, key: &CStr, value: Object) {
-    // SAFETY: `d` has spare capacity for one more `ApiPair`.
+fn add(d: &mut ApiDict, key: &'static CStr, value: Object) {
+    assert!(!d.items.is_null() && d.size < d.capacity);
+    // SAFETY: `d.items` has `d.capacity` allocated `ApiPair` slots and `d.size < d.capacity`.
     unsafe {
-        let i = (*d).size;
-        (*d).items.add(i).write(ApiPair {
+        d.items.add(d.size).write(ApiPair {
             key: String {
                 data: key.as_ptr().cast_mut().cast(),
                 size: key.count_bytes(),
             },
             value,
         });
-        (*d).size = i + 1;
     }
+    d.size += 1;
 }
 fn api_array(arena: Option<&mut Arena>, size: usize) -> Array {
     let arena_ptr = arena.map_or(ptr::null_mut(), |a| &raw mut *a);

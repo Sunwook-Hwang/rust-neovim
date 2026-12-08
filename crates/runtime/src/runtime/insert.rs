@@ -12,9 +12,11 @@ use crate::{
     },
 };
 use core::ffi::CStr;
-unsafe fn roots(fname: *mut u8) -> *mut u8 {
+fn roots(fname: &CStr) -> *mut u8 {
+    let mut buf = fname.to_bytes_with_nul().to_vec();
+    // SAFETY: `buf` is an owned, mutable NUL-terminated copy of `fname`.
     unsafe {
-        let mut cursor = crate::paths::native::past_head(fname);
+        let mut cursor = crate::paths::native::past_head(buf.as_mut_ptr());
         let mut separators = [cursor; 4];
         while *cursor != 0 {
             if crate::paths::native::is_separator_no_colon(*cursor) {
@@ -24,11 +26,8 @@ unsafe fn roots(fname: *mut u8) -> *mut u8 {
             cursor = cursor.add(crate::paths::native::character_len(cursor));
         }
         let end = separators[0].add(1);
-        let saved = *end;
         *end = 0;
-        let dir = crate::paths::native::fix_name(fname);
-        *end = saved;
-        dir
+        crate::paths::native::fix_name(buf.as_mut_ptr())
     }
 }
 // Match the first occurrence of "after" using package-insertion separator rules.
@@ -125,19 +124,22 @@ fn build_rtp_with_pack_dir(
     (out, first, after_pos)
 }
 
-pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -> i32 {
-    // SAFETY: `fname` is a valid NUL-terminated path on the main thread.
+pub(super) fn reovim_add_pack_dir_to_rtp(fname: &CStr, is_pack: bool) -> i32 {
+    let root = roots(fname);
+    if root.is_null() {
+        return 0;
+    }
+    // SAFETY: `root` and `afterdir` are NUL-terminated allocations and `p_rtp` is read on the main thread.
     unsafe {
-        let root = roots(fname);
-        if root.is_null() {
-            return 0;
-        }
         let insertion = positions(CStr::from_ptr(root.cast()));
         xfree(root.cast());
         let Some((keep, after_insert)) = insertion else {
             return 0;
         };
-        let afterdir = crate::paths::native::concat_fnames(fname, c"after".as_ptr().cast());
+        let afterdir = crate::paths::native::concat_fnames(
+            fname.as_ptr().cast_mut().cast(),
+            c"after".as_ptr().cast(),
+        );
         let ad_cstr = CStr::from_ptr(afterdir.cast());
         let has_after = if is_pack {
             reovim_pack_has_entries(ad_cstr)
@@ -152,7 +154,7 @@ pub(super) unsafe fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -
             .cast(),
         )
         .to_bytes();
-        let file = CStr::from_ptr(fname.cast()).to_bytes();
+        let file = fname.to_bytes();
         let ad = ad_cstr.to_bytes();
         let addlen = file.len() + 1;
         let afterlen = if has_after { ad.len() + 1 } else { 0 };

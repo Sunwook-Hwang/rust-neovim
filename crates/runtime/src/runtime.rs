@@ -61,7 +61,7 @@ const CMDMOD: *const [u64; 16] = crate::startup::globals_retired::cmdmod
     .cast_const()
     .cast();
 
-unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
+fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
     // SAFETY: Main-thread mutation of global `exestack`.
     unsafe {
         ga_grow(exestack.get(), reserve);
@@ -80,14 +80,10 @@ unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackE
     }
 }
 pub(crate) unsafe fn reovim_estack_init() {
-    // SAFETY: Main-thread initialization of global `exestack`.
-    unsafe {
-        push(0, ptr::null_mut(), 0, 10);
-    }
+    push(0, ptr::null_mut(), 0, 10);
 }
 pub(crate) unsafe fn reovim_estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
-    // SAFETY: Main-thread push onto global `exestack`.
-    unsafe { push(kind, name, line, 1) }
+    push(kind, name, line, 1)
 }
 pub(crate) unsafe fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
     // SAFETY: `function` points to a valid `ufunc_T` on the main thread.
@@ -198,31 +194,42 @@ pub(crate) unsafe fn reovim_estack_sfile(which: i32) -> *mut u8 {
     }
 }
 
-unsafe fn reovim_stacktrace_push_item(
-    list: *mut List,
-    function: *mut c_void,
-    event: *const u8,
+fn reovim_stacktrace_push_item(
+    list: &mut List,
+    function_name: Option<&[u8]>,
+    event: Option<&CStr>,
     line: i32,
-    file: *const u8,
+    file: Option<&CStr>,
 ) {
-    // SAFETY: `list` is a valid `List`, and non-null `function`/`event`/`file` pointers are valid.
+    // SAFETY: `list` is valid and `reovim_tv_dict_*` / `reovim_tv_list_append_tv` operate on main-thread `Dict`/`List`.
     unsafe {
         let d = value::reovim_tv_dict_alloc_lock(2);
-        if !function.is_null() {
-            let h = retired::stack_fields();
+        if let Some(name) = function_name {
             value::reovim_tv_dict_add_func(
                 d,
                 c"funcref".as_ptr().cast(),
                 7,
-                field(function, h.name),
-                load(function, h.name_length),
+                name.as_ptr(),
+                name.len(),
             );
         }
-        if !event.is_null() {
-            value::reovim_tv_dict_add_str_len(d, c"event".as_ptr().cast(), 5, event, -1);
+        if let Some(event) = event {
+            value::reovim_tv_dict_add_str_len(
+                d,
+                c"event".as_ptr().cast(),
+                5,
+                event.as_ptr().cast(),
+                -1,
+            );
         }
         value::reovim_tv_dict_add_nr(d, c"lnum".as_ptr().cast(), 4, i64::from(line));
-        value::reovim_tv_dict_add_str_len(d, c"filepath".as_ptr().cast(), 8, file, -1);
+        value::reovim_tv_dict_add_str_len(
+            d,
+            c"filepath".as_ptr().cast(),
+            8,
+            file.map_or(ptr::null(), |s| s.as_ptr().cast()),
+            -1,
+        );
         let tv = Value {
             kind: 5,
             lock: 1,
@@ -244,25 +251,42 @@ pub(crate) unsafe fn reovim_stacktrace_create() -> *mut List {
                 .add(idx as usize);
             match entry.kind {
                 1 => reovim_stacktrace_push_item(
-                    list,
-                    ptr::null_mut(),
-                    ptr::null(),
+                    &mut *list,
+                    None,
+                    None,
                     entry.line,
-                    entry.name,
+                    (!entry.name.is_null()).then(|| CStr::from_ptr(entry.name.cast())),
                 ),
                 2 | 3 => {
                     let ctx = context(entry);
                     let path = if ctx.id > 0 {
-                        scripts::reovim_get_scriptname(ctx, ptr::null_mut())
+                        let p = scripts::reovim_get_scriptname(ctx, ptr::null_mut());
+                        (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
                     } else {
-                        c"".as_ptr().cast_mut().cast()
+                        Some(c"")
                     };
-                    let (function, event) = if entry.kind == 2 {
-                        (entry.info, ptr::null_mut())
+                    let (function_name, event) = if entry.kind == 2 {
+                        let h = retired::stack_fields();
+                        (
+                            Some(core::slice::from_raw_parts(
+                                field(entry.info, h.name),
+                                load(entry.info, h.name_length),
+                            )),
+                            None,
+                        )
                     } else {
-                        (ptr::null_mut(), entry.name)
+                        (
+                            None,
+                            (!entry.name.is_null()).then(|| CStr::from_ptr(entry.name.cast())),
+                        )
                     };
-                    reovim_stacktrace_push_item(list, function, event, entry.line + ctx.line, path);
+                    reovim_stacktrace_push_item(
+                        &mut *list,
+                        function_name,
+                        event,
+                        entry.line + ctx.line,
+                        path,
+                    );
                 }
                 _ => {}
             }

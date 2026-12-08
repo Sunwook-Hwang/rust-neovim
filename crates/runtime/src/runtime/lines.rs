@@ -52,7 +52,8 @@ pub(crate) unsafe fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mu
         }
     }
 }
-unsafe fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
+fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
+    // SAFETY: `reovim_cmd_getline_equal` only compares function/cookie identities.
     unsafe { reovim_cmd_getline_equal(getter, cookie, source_getter()) }
 }
 pub(crate) unsafe fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
@@ -124,46 +125,39 @@ pub(super) fn reovim_concat_continued_line(arr: &mut GArray, initial: i32, raw: 
         }
     }
 }
-pub(super) unsafe fn reovim_do_source_str_init(cookie: *mut c_void, text: *const u8) {
-    // SAFETY: `cookie` points to a valid `SourceCookie` and `text` is a NUL-terminated C string.
+pub(super) fn reovim_do_source_str_init(cookie: &mut super::engine::Cookie, text: &CStr) {
+    // SAFETY: `cookie.lines` is initialized as a `*mut u8` `GArray` and filled with `xmemdupz` copies.
     unsafe {
-        let h = super::retired::cookie();
-        let arr = field::<GArray>(cookie, h.lines);
+        let arr = &mut cookie.lines;
         ga_init(arr, size_of::<*mut u8>() as i32, 100);
-        let bytes = CStr::from_ptr(text.cast()).to_bytes();
-        for segment in split_source_lines(bytes) {
+        for segment in split_source_lines(text.to_bytes()) {
             let line = xmemdupz(segment.as_ptr().cast(), segment.len());
             ga_append_via_ptr(arr, size_of::<*mut u8>())
                 .cast::<*mut u8>()
                 .write(line);
         }
-        field::<i32>(cookie, h.buf_line).write(0);
-        field::<bool>(cookie, h.from_buffer).write(true);
     }
+    cookie.buffer_line = 0;
+    cookie.from_memory = true;
 }
 
-pub(super) unsafe fn cookie(e: *mut Exarg) -> *mut c_void {
-    unsafe { reovim_cmd_getline_cookie((*e).ea_getline, (*e).cookie) }
+pub(super) fn cookie(e: &Exarg) -> *mut c_void {
+    // SAFETY: `reovim_cmd_getline_cookie` inspects `e.ea_getline` and `e.cookie`.
+    unsafe { reovim_cmd_getline_cookie(e.ea_getline, e.cookie) }
 }
 
-pub(super) unsafe fn buffer_lines(cookie: *mut c_void) -> *mut GArray {
-    unsafe { field(cookie, super::retired::cookie().lines) }
+pub(super) fn buffer_lines(cookie: &mut super::engine::Cookie) -> &mut GArray {
+    &mut cookie.lines
 }
 
-pub(super) unsafe fn start_buffer(cookie: *mut c_void, first: i32) {
-    unsafe {
-        let h = super::retired::cookie();
-        field::<i32>(cookie, h.buf_line).write(0);
-        field::<bool>(cookie, h.from_buffer).write(true);
-        field::<i32>(cookie, h.line).write(first);
-    }
+pub(super) fn start_buffer(cookie: &mut super::engine::Cookie, first: i32) {
+    cookie.buffer_line = 0;
+    cookie.from_memory = true;
+    cookie.line = first;
 }
 
-pub(super) unsafe fn set_finished(cookie: *mut c_void, value: bool) {
-    // SAFETY: `cookie` points to a valid `SourceCookie`.
-    unsafe {
-        field::<bool>(cookie, super::retired::cookie().finished).write(value);
-    }
+pub(super) fn set_finished(cookie: &mut super::engine::Cookie, value: bool) {
+    cookie.finished = value;
 }
 
 #[cfg(test)]

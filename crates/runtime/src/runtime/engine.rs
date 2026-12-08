@@ -9,6 +9,7 @@ use crate::{
     upcalls::{nlua_exec_file, nlua_exec_ga},
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline,
     value::{
+        abi_types::Exarg,
         expr_types::SavedCall,
         mbyte::{Conversion, convert_setup, string_convert},
     },
@@ -20,23 +21,23 @@ use core::{
 };
 
 #[repr(C)]
-struct Cookie {
-    file: *mut c_void,
-    next: *mut u8,
-    line: i32,
-    finished: bool,
-    from_memory: bool,
-    buffer_line: i32,
-    lines: GArray,
+pub(super) struct Cookie {
+    pub(super) file: *mut c_void,
+    pub(super) next: *mut u8,
+    pub(super) line: i32,
+    pub(super) finished: bool,
+    pub(super) from_memory: bool,
+    pub(super) buffer_line: i32,
+    pub(super) lines: GArray,
     #[cfg(windows)]
-    fileformat: i32,
+    pub(super) fileformat: i32,
     #[cfg(windows)]
-    format_error: bool,
-    breakpoint: i32,
-    filename: *mut u8,
-    tick: i32,
-    level: i32,
-    conversion: Conversion,
+    pub(super) format_error: bool,
+    pub(super) breakpoint: i32,
+    pub(super) filename: *mut u8,
+    pub(super) tick: i32,
+    pub(super) level: i32,
+    pub(super) conversion: Conversion,
 }
 
 impl Cookie {
@@ -112,9 +113,9 @@ pub(super) struct Layout {
     pub(super) source_cmd: i32,
     pub(super) source_pre: i32,
     pub(super) source_post: i32,
-    pub(super) range_is_lua: unsafe fn(*const c_void) -> bool,
-    pub(super) message: unsafe fn(i32, *const u8),
-    pub(super) time_message: unsafe fn(*const u8, *mut u64),
+    pub(super) range_is_lua: fn(&Exarg) -> bool,
+    pub(super) message: fn(i32, Option<&CStr>),
+    pub(super) time_message: fn(Option<&CStr>, &mut u64),
 }
 
 use crate::{
@@ -128,12 +129,13 @@ use reovim_expr::value::expression::evaluator::userfunc::retired::{
     entry_restore_funccal as restore_funccal, entry_save_funccal as save_funccal,
 };
 
-unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
+fn autocmd(event: i32, name: &CStr) -> bool {
+    // SAFETY: `name` is a valid `CStr` and `curbuf` is valid on the main editor thread.
     unsafe {
         crate::autocmd::apply_autocmds(
             event,
-            name,
-            name,
+            name.as_ptr().cast_mut().cast(),
+            name.as_ptr().cast_mut().cast(),
             false,
             *crate::startup::globals_retired::curbuf
                 .get()
@@ -141,7 +143,8 @@ unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
         )
     }
 }
-unsafe fn verbose(kind: i32, name: *const u8) {
+fn verbose(kind: i32, name: Option<&CStr>) {
+    // SAFETY: Main-thread read of `p_verbose` and verbose message bracket.
     unsafe {
         if *crate::startup::globals_retired::p_verbose
             .get()
@@ -273,84 +276,90 @@ fn alternate_rc_tail(tail: &mut [u8]) -> bool {
     false
 }
 
-unsafe fn alternate_rc(name: *mut u8) -> bool {
-    // SAFETY: `name` is a valid mutable NUL-terminated path buffer.
+fn alternate_rc(name: &mut OwnedCString) -> bool {
+    // SAFETY: `name` owns a valid mutable NUL-terminated path buffer.
     unsafe {
-        let tail = crate::paths::native::tail(name);
+        let tail = crate::paths::native::tail(name.as_mut_ptr());
         let len = CStr::from_ptr(tail.cast()).to_bytes().len();
         alternate_rc_tail(core::slice::from_raw_parts_mut(tail, len))
     }
 }
 
-pub(crate) unsafe fn reovim_do_source_ext(
-    fname: *mut u8,
+pub(crate) fn reovim_do_source_ext(
+    fname: Option<&CStr>,
     check_other: bool,
     is_vimrc: i32,
-    ret_sid: *mut i32,
-    eap: *const c_void,
+    ret_sid: Option<&mut i32>,
+    eap: Option<&Exarg>,
     ex_lua: bool,
-    text: *const u8,
+    text: Option<&CStr>,
 ) -> i32 {
-    // SAFETY: Caller supplies valid C strings/pointers for sourcing on the main thread.
+    // SAFETY: `Cookie` layout matches `engine_host()` and all sourcing globals run on the main thread.
     unsafe {
         let h = super::retired::engine_host();
         assert_eq!(size_of::<Cookie>(), h.cookie_size);
         assert_eq!(offset_of!(Cookie, conversion), h.conv_offset);
         let mut cookie: Cookie = core::mem::zeroed();
         let saved_break_level = reovim_base::editor_globals::debug_break_level();
-        let Some(mut name) = (if fname.is_null() {
-            debug_assert!(text.is_null());
+        let Some(mut name) = (if let Some(fname) = fname {
+            if let Some(text) = text {
+                super::lines::reovim_do_source_str_init(&mut cookie, text);
+                OwnedCString::from_raw(xstrdup(fname.as_ptr().cast()))
+            } else {
+                let Some(expanded) =
+                    OwnedCString::from_raw(expand_env_save(fname.as_ptr().cast_mut().cast()))
+                else {
+                    return 0;
+                };
+                let name =
+                    OwnedCString::from_raw(crate::paths::native::fix_name(expanded.as_mut_ptr()));
+                drop(expanded);
+                if let Some(ref resolved) = name
+                    && reovim_os_isdir(resolved.as_mut_ptr())
+                {
+                    (h.message)(0, Some(fname));
+                    return 0;
+                }
+                name
+            }
+        } else {
+            debug_assert!(text.is_none());
             OwnedCString::from_raw(super::commands::reovim_do_source_buffer_init(
-                ptr::from_mut(&mut cookie).cast(),
-                eap.cast(),
+                &mut cookie,
+                eap,
                 ex_lua,
             ))
-        } else if !text.is_null() {
-            super::lines::reovim_do_source_str_init(ptr::from_mut(&mut cookie).cast(), text);
-            OwnedCString::from_raw(xstrdup(fname))
-        } else {
-            let Some(expanded) = OwnedCString::from_raw(expand_env_save(fname)) else {
-                return 0;
-            };
-            let name =
-                OwnedCString::from_raw(crate::paths::native::fix_name(expanded.as_mut_ptr()));
-            drop(expanded);
-            if let Some(ref resolved) = name
-                && reovim_os_isdir(resolved.as_mut_ptr())
-            {
-                (h.message)(0, fname);
-                return 0;
-            }
-            name
         }) else {
             return 0;
         };
-        let mut sid = if text.is_null() {
+        let mut sid = if text.is_none() {
             super::scripts::reovim_find_script_by_name(name.as_mut_ptr())
         } else {
             -10
         };
-        if sid > 0 && !ret_sid.is_null() {
-            *ret_sid = sid;
+        if sid > 0
+            && let Some(out) = ret_sid
+        {
+            *out = sid;
             return 1;
         }
-        if text.is_null() {
+        if text.is_none() {
             if has_autocmd(h.source_cmd, name.as_mut_ptr(), ptr::null_mut())
-                && autocmd(h.source_cmd, name.as_mut_ptr())
+                && autocmd(h.source_cmd, CStr::from_ptr(name.as_mut_ptr().cast()))
             {
                 let ok = !crate::upcalls_features::reovim_upcall_feat_ex_aborting();
                 if ok {
-                    autocmd(h.source_post, name.as_mut_ptr());
+                    autocmd(h.source_post, CStr::from_ptr(name.as_mut_ptr().cast()));
                 }
                 return i32::from(ok);
             }
-            autocmd(h.source_pre, name.as_mut_ptr());
+            autocmd(h.source_pre, CStr::from_ptr(name.as_mut_ptr().cast()));
         }
         if !cookie.from_memory {
             cookie.file =
                 super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
         }
-        if cookie.file.is_null() && check_other && alternate_rc(name.as_mut_ptr()) {
+        if cookie.file.is_null() && check_other && alternate_rc(&mut name) {
             cookie.file =
                 super::commands::reovim_open_script(CStr::from_ptr(name.as_mut_ptr().cast()));
         }
@@ -402,7 +411,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
         let mut item = ptr::null_mut();
         if sid > 0 {
             item = script(sid);
-        } else if text.is_null() {
+        } else if text.is_none() {
             item = super::scripts::reovim_new_script_item(name.into_raw(), &mut sid);
             let owned_script_name = script_name(item);
             field::<bool>(item, h.lua).write(crate::paths::native::path_with_extension(
@@ -411,11 +420,11 @@ pub(crate) unsafe fn reovim_do_source_ext(
             ));
             // The script now owns the original name. SourcePost needs a private copy.
             name = OwnedCString(xstrdup(owned_script_name));
-            if !ret_sid.is_null() {
-                *ret_sid = sid;
+            if let Some(out) = ret_sid {
+                *out = sid;
             }
         }
-        if text.is_null()
+        if text.is_none()
             || !super::scripts::reovim_script_is_lua(
                 (*crate::startup::globals_retired::current_sctx
                     .get()
@@ -483,13 +492,12 @@ pub(crate) unsafe fn reovim_do_source_ext(
         if profiling && !item.is_null() {
             start_profile(item);
         }
-        let injected = fname.is_null()
-            && !eap.is_null()
+        let injected = fname.is_none()
             && !ex_lua
             && !buffer_is_lua()
-            && (h.range_is_lua)(eap);
+            && eap.is_some_and(|e| (h.range_is_lua)(e));
         let mut firstline = None;
-        if fname.is_null() && (ex_lua || injected || buffer_is_lua()) {
+        if fname.is_none() && (ex_lua || injected || buffer_is_lua()) {
             nlua_exec_ga(&mut cookie.lines, name.as_mut_ptr());
         } else if !item.is_null() && load::<bool>(item, h.lua) {
             nlua_exec_file(name.as_mut_ptr());
@@ -514,7 +522,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
             .get()
             .cast::<bool>()
         {
-            (h.message)(4, ptr::null());
+            (h.message)(4, None);
         }
         reovim_estack_pop();
         verbose(3, fname);
@@ -542,8 +550,8 @@ pub(crate) unsafe fn reovim_do_source_ext(
         }
         cookie.cleanup();
         drop(firstline);
-        if text.is_null() && post {
-            autocmd(h.source_post, name.as_mut_ptr());
+        if text.is_none() && post {
+            autocmd(h.source_post, CStr::from_ptr(name.as_mut_ptr().cast()));
         }
         1
     }

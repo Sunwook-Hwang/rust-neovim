@@ -42,22 +42,23 @@ fn line_pos_equal(a: &[LinePos], b: &[LinePos], backref: bool) -> bool {
 }
 
 #[inline]
-pub(super) unsafe fn sub_equal(a: *mut Sub, b: *mut Sub) -> bool {
+pub(super) fn sub_equal(a: &Sub, b: &Sub) -> bool {
+    // SAFETY: `rex()` is valid on the editor thread and `a`/`b` have `used` initialized capture slots.
     unsafe {
-        let a_used = (*a).used as usize;
-        let b_used = (*b).used as usize;
+        let a_used = a.used as usize;
+        let b_used = b.used as usize;
         let backref = (*rex()).backref != 0;
         if (*rex()).single.is_null() {
             let a_slice =
-                core::slice::from_raw_parts((&raw const (*a).positions).cast::<MultiPos>(), a_used);
+                core::slice::from_raw_parts((&raw const a.positions).cast::<MultiPos>(), a_used);
             let b_slice =
-                core::slice::from_raw_parts((&raw const (*b).positions).cast::<MultiPos>(), b_used);
+                core::slice::from_raw_parts((&raw const b.positions).cast::<MultiPos>(), b_used);
             multi_pos_equal(a_slice, b_slice, backref)
         } else {
             let a_slice =
-                core::slice::from_raw_parts((&raw const (*a).positions).cast::<LinePos>(), a_used);
+                core::slice::from_raw_parts((&raw const a.positions).cast::<LinePos>(), a_used);
             let b_slice =
-                core::slice::from_raw_parts((&raw const (*b).positions).cast::<LinePos>(), b_used);
+                core::slice::from_raw_parts((&raw const b.positions).cast::<LinePos>(), b_used);
             line_pos_equal(a_slice, b_slice, backref)
         }
     }
@@ -96,24 +97,25 @@ const fn classify_match_follows_op(c: i32) -> MatchFollowsAction {
     }
 }
 
-unsafe fn match_follows(mut state: *const State, depth: i32) -> bool {
+fn match_follows(mut state: Option<&State>, depth: i32) -> bool {
+    if depth > 10 {
+        return false;
+    }
+    // SAFETY: `State` links (`out`, `out1`) belong to the live `NfaProg`.
     unsafe {
-        if depth > 10 {
-            return false;
-        }
-        while !state.is_null() {
-            match classify_match_follows_op((*state).c) {
+        while let Some(st) = state {
+            match classify_match_follows_op(st.c) {
                 MatchFollowsAction::Accept => return true,
                 MatchFollowsAction::Split => {
-                    return match_follows((*state).out, depth + 1)
-                        || match_follows((*state).out1, depth + 1);
+                    return match_follows(st.out.as_ref(), depth + 1)
+                        || match_follows(st.out1.as_ref(), depth + 1);
                 }
                 MatchFollowsAction::SkipInvisible => {
-                    state = (*(*state).out1).out;
+                    state = (*st.out1).out.as_ref();
                     continue;
                 }
                 MatchFollowsAction::Reject => return false,
-                MatchFollowsAction::FollowOut => state = (*state).out,
+                MatchFollowsAction::FollowOut => state = st.out.as_ref(),
             }
         }
         false
@@ -142,9 +144,9 @@ unsafe fn grow_state_threads(l: *mut StateList, mut subs: *mut Subs) -> *mut Sub
             return ptr::null_mut();
         }
         if subs != add_temp() {
-            copy_sub(&raw mut (*add_temp()).normal, &raw mut (*subs).normal);
+            copy_sub(&mut (*add_temp()).normal, &(*subs).normal);
             if (*rex()).zgroups != 0 {
-                copy_sub(&raw mut (*add_temp()).syntax, &raw mut (*subs).syntax);
+                copy_sub(&mut (*add_temp()).syntax, &(*subs).syntax);
             }
             subs = add_temp();
         }
@@ -184,7 +186,7 @@ unsafe fn register_state_thread(
                     return (subs, false);
                 }
             }
-            if has_state_with_pos(l, state, subs, pim) {
+            if has_state_with_pos(&*l, &*state, &*subs, pim.as_ref()) {
                 return (subs, false);
             }
         }
@@ -201,12 +203,12 @@ unsafe fn register_state_thread(
         if pim.is_null() {
             (*thread).pim.result = 0;
         } else {
-            copy_pim(&raw mut (*thread).pim, pim);
+            copy_pim(&mut (*thread).pim, &*pim);
             (*l).has_pim = 1;
         }
-        copy_sub(&raw mut (*thread).subs.normal, &raw mut (*subs).normal);
+        copy_sub(&mut (*thread).subs.normal, &(*subs).normal);
         if (*rex()).zgroups != 0 {
-            copy_sub(&raw mut (*thread).subs.syntax, &raw mut (*subs).syntax);
+            copy_sub(&mut (*thread).subs.syntax, &(*subs).syntax);
         }
         (subs, true)
     }
@@ -292,7 +294,7 @@ unsafe fn addstate(
                         return subs;
                     }
                 }
-                if has_state_with_pos(l, state, subs, pim) {
+                if has_state_with_pos(&*l, &*state, &*subs, pim.as_ref()) {
                     return subs;
                 }
             }
@@ -309,12 +311,12 @@ unsafe fn addstate(
             if pim.is_null() {
                 (*thread).pim.result = 0;
             } else {
-                copy_pim(&raw mut (*thread).pim, pim);
+                copy_pim(&mut (*thread).pim, &*pim);
                 (*l).has_pim = 1;
             }
-            copy_sub(&raw mut (*thread).subs.normal, &raw mut (*subs).normal);
+            copy_sub(&mut (*thread).subs.normal, &(*subs).normal);
             if (*rex()).zgroups != 0 {
-                copy_sub(&raw mut (*thread).subs.syntax, &raw mut (*subs).syntax);
+                copy_sub(&mut (*thread).subs.syntax, &(*subs).syntax);
             }
         }
         match c {
@@ -536,9 +538,10 @@ unsafe fn addstate_here(
         r
     }
 }
-unsafe fn match_backref(sub: *mut Sub, idx: i32, length: *mut i32) -> i32 {
+fn match_backref(sub: &Sub, idx: i32, length: &mut i32) -> i32 {
+    // SAFETY: `rex()` and `sub` capture positions refer to live editor-thread buffer lines.
     unsafe {
-        if (*sub).used <= idx {
+        if sub.used <= idx {
             *length = 0;
             return 1;
         }
@@ -546,7 +549,7 @@ unsafe fn match_backref(sub: *mut Sub, idx: i32, length: *mut i32) -> i32 {
         let mut len;
         let start;
         if (*rex()).single.is_null() {
-            let pos = (*sub).positions.multi[idx];
+            let pos = sub.positions.multi[idx];
             if pos.start_line < 0 || pos.end_line < 0 {
                 *length = 0;
                 return 1;
@@ -565,7 +568,7 @@ unsafe fn match_backref(sub: *mut Sub, idx: i32, length: *mut i32) -> i32 {
             len = pos.end_col - pos.start_col;
             start = (*rex()).line.offset(pos.start_col as isize);
         } else {
-            let pos = (*sub).positions.single[idx];
+            let pos = sub.positions.single[idx];
             if pos.start.is_null() || pos.end.is_null() {
                 *length = 0;
                 return 1;
@@ -884,18 +887,19 @@ const fn classify_nfa_width_op(c: i32) -> NfaWidthAction {
     }
 }
 
-unsafe fn nfa_max_width(mut state: *mut State, depth: i32) -> i32 {
+fn nfa_max_width(mut state: Option<&State>, depth: i32) -> i32 {
+    if depth > 4 {
+        return -1;
+    }
+    // SAFETY: `State` links (`out`, `out1`) belong to the live `NfaProg`.
     unsafe {
-        if depth > 4 {
-            return -1;
-        }
         let mut len = 0i32;
-        while !state.is_null() {
-            match classify_nfa_width_op((*state).c) {
+        while let Some(st) = state {
+            match classify_nfa_width_op(st.c) {
                 NfaWidthAction::EndInvisible => return len,
                 NfaWidthAction::Split => {
-                    let a = nfa_max_width((*state).out, depth + 1);
-                    let b = nfa_max_width((*state).out1, depth + 1);
+                    let a = nfa_max_width(st.out.as_ref(), depth + 1);
+                    let b = nfa_max_width(st.out1.as_ref(), depth + 1);
                     return if a < 0 || b < 0 {
                         -1
                     } else {
@@ -905,21 +909,24 @@ unsafe fn nfa_max_width(mut state: *mut State, depth: i32) -> i32 {
                 NfaWidthAction::Add(delta) => len = len.wrapping_add(delta),
                 NfaWidthAction::AddAndSkipCollection(delta) => {
                     len = len.wrapping_add(delta);
-                    if (*state).out1.is_null() || (*(*state).out1).out.is_null() {
+                    let Some(out1) = st.out1.as_ref() else {
+                        return -1;
+                    };
+                    if out1.out.is_null() {
                         return -1;
                     }
-                    state = (*(*state).out1).out;
+                    state = out1.out.as_ref();
                     continue;
                 }
                 NfaWidthAction::SkipInvisible => {
-                    state = (*(*state).out1).out;
+                    state = (*st.out1).out.as_ref();
                     continue;
                 }
                 NfaWidthAction::Zero => {}
                 NfaWidthAction::Unknown => return -1,
                 NfaWidthAction::Literal(c) => len = len.wrapping_add(char_bytes(c) as i32),
             }
-            state = (*state).out;
+            state = st.out.as_ref();
         }
         -1
     }
@@ -951,21 +958,27 @@ const fn classify_failure_chance_op(c: i32) -> FailureChanceAction {
     }
 }
 
-unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
+fn failure_chance(state: Option<&State>, depth: i32) -> i32 {
+    let Some(state) = state else {
+        return 1;
+    };
+    if depth > 4 {
+        return 1;
+    }
+    // SAFETY: `State` links (`out`, `out1`) belong to the live `NfaProg`.
     unsafe {
-        if depth > 4 {
-            return 1;
-        }
-        match classify_failure_chance_op((*state).c) {
+        match classify_failure_chance_op(state.c) {
             FailureChanceAction::Split => {
-                if (*(*state).out).c == NFA_SPLIT || (*(*state).out1).c == NFA_SPLIT {
+                if state.out.as_ref().is_some_and(|s| s.c == NFA_SPLIT)
+                    || state.out1.as_ref().is_some_and(|s| s.c == NFA_SPLIT)
+                {
                     1
                 } else {
-                    failure_chance((*state).out, depth + 1)
-                        .min(failure_chance((*state).out1, depth + 1))
+                    failure_chance(state.out.as_ref(), depth + 1)
+                        .min(failure_chance(state.out1.as_ref(), depth + 1))
                 }
             }
-            FailureChanceAction::FollowOut => failure_chance((*state).out, depth + 1),
+            FailureChanceAction::FollowOut => failure_chance(state.out.as_ref(), depth + 1),
             FailureChanceAction::Score(score) => score,
         }
     }
@@ -1118,11 +1131,11 @@ unsafe fn nfa_postprocess(prog: *mut NfaProg) {
                     | NFA_START_INVISIBLE_BEFORE_NEG
             ) {
                 let next = (*(*state).out1).out;
-                let directly = if match_follows(next, 0) {
+                let directly = if match_follows(next.as_ref(), 0) {
                     true
                 } else {
-                    let invisible = failure_chance((*state).out, 0);
-                    let following = failure_chance(next, 0);
+                    let invisible = failure_chance((*state).out.as_ref(), 0);
+                    let following = failure_chance(next.as_ref(), 0);
                     if matches!(
                         c,
                         NFA_START_INVISIBLE_BEFORE | NFA_START_INVISIBLE_BEFORE_NEG
@@ -1436,11 +1449,11 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             (*prog).backref = (*rex()).backref;
             (*prog).groups = regnpar_get();
             nfa_postprocess(prog);
-            (*prog).anchored = nfa_get_reganch((*prog).start, 0);
-            (*prog).first = nfa_get_regstart((*prog).start, 0);
+            (*prog).anchored = nfa_get_reganch((*prog).start.as_ref(), 0);
+            (*prog).first = nfa_get_regstart((*prog).start.as_ref(), 0);
             (*prog).first_bytes = if (*prog).first == 0 && (*prog).anchored == 0 {
                 let mut mask = 0u128;
-                if collect_first_bytes((*prog).start, 0, &mut mask) && mask != 0 {
+                if collect_first_bytes((*prog).start.as_ref(), 0, &mut mask) && mask != 0 {
                     super::FirstByteSet::from_exact_mask(mask)
                 } else {
                     super::FirstByteSet::default()
@@ -1448,7 +1461,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             } else {
                 super::FirstByteSet::default()
             };
-            (*prog).text = nfa_get_match_text((*prog).start);
+            (*prog).text = nfa_get_match_text(&*(*prog).start);
             (*prog).zgroups = re_has_z_get();
             let len = garray::string_len(expr);
             (*prog).pattern = alloc(len + 1).cast();
@@ -1462,48 +1475,52 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
 /// Collect the exact ASCII first-byte bitmask required by every non-empty path
 /// from `start`. Returns `false` if any branch can match empty, newline, non-ASCII,
 /// negated/special classes, or exceeds recursion depth.
-unsafe fn collect_first_bytes(start: *mut State, depth: i32, mask: &mut u128) -> bool {
+fn collect_first_bytes(start: Option<&State>, depth: i32, mask: &mut u128) -> bool {
     if depth > 8 {
         return false;
     }
     // SAFETY: `start` and its reachable `out`/`out1` pointers belong to the live `NfaProg`.
     unsafe {
         let mut p = start;
-        while !p.is_null() {
-            let c = (*p).c;
+        while let Some(st) = p {
+            let c = st.c;
             if super::zero_width(c, false) {
-                p = (*p).out;
+                p = st.out.as_ref();
             } else if c == NFA_SPLIT {
-                return collect_first_bytes((*p).out, depth + 1, mask)
-                    && collect_first_bytes((*p).out1, depth + 1, mask);
+                return collect_first_bytes(st.out.as_ref(), depth + 1, mask)
+                    && collect_first_bytes(st.out1.as_ref(), depth + 1, mask);
             } else if c > 0 && c < 128 && c != i32::from(b'\n') {
                 *mask |= 1u128 << (c as u32);
                 return true;
             } else if c == NFA_START_COLL {
-                let mut item = (*p).out;
+                let mut item = st.out.as_ref();
                 let mut any = false;
-                while !item.is_null() && (*item).c != NFA_END_COLL {
-                    let ic = (*item).c;
+                while let Some(it) = item {
+                    if it.c == NFA_END_COLL {
+                        break;
+                    }
+                    let ic = it.c;
                     if ic == NFA_RANGE_MIN {
-                        let low = (*item).val;
-                        item = (*item).out;
-                        if item.is_null() {
+                        let low = it.val;
+                        item = it.out.as_ref();
+                        let Some(hi_item) = item else {
                             return false;
-                        }
-                        let high = (*item).val;
+                        };
+                        let high = hi_item.val;
                         if !add_ascii_range_to_mask(low, high, mask) {
                             return false;
                         }
                         any = true;
+                        item = hi_item.out.as_ref();
                     } else if ic > 0 && ic < 128 && ic != i32::from(b'\n') {
                         *mask |= 1u128 << (ic as u32);
                         any = true;
+                        item = it.out.as_ref();
                     } else {
                         return false;
                     }
-                    item = (*item).out;
                 }
-                return any && !item.is_null();
+                return any && item.is_some();
             } else {
                 return false;
             }
@@ -1720,7 +1737,7 @@ fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
                             push!(s, list1(ptr::addr_of_mut!((*end).out)));
                             if before {
                                 if count <= 0 {
-                                    count = nfa_max_width(e.start, 0);
+                                    count = nfa_max_width(e.start.as_ref(), 0);
                                 }
                                 (*s).val = count;
                             }

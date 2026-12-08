@@ -1,12 +1,8 @@
 //! Ex command parsing, listing and completion retain Native message semantics.
 use super::{
-    field, flag, groups, local_number, local_pattern, normalize, parse_event, pattern_span,
-    registry, white,
+    field, flag, groups, is_buflocal_pattern, local_number, normalize, parse_event, registry, white,
 };
-use crate::{
-    event::multiqueue::{self, Queue},
-    garray::string_len,
-};
+use crate::event::multiqueue::{self, Queue};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -107,39 +103,35 @@ pub(crate) fn scan_completion_tail(
         context: if doautocmd { CONTEXTS[1] } else { CONTEXTS[2] },
     }
 }
-unsafe fn show(group: i32, event: i32, mut text: *const u8) {
-    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string and `event` is in `0..COUNT`.
+fn show(group: i32, event: i32, text: &[u8]) {
+    if !(0..crate::autocmd::registry::COUNT).contains(&event) {
+        return;
+    }
+    let mut rest = text;
+    let mut span: &[u8] = &[];
+    if !rest.is_empty() {
+        let (off, len) = reovim_base::text::autocmd_pattern_span_bytes(rest);
+        if len == 0 {
+            return;
+        }
+        span = &rest[off..off + len];
+        rest = &rest[off + len..];
+    }
+    // SAFETY: `event` is within `0..COUNT` and `COMMANDS` / `Command` entries are editor-owned on the main thread.
     unsafe {
         let commands = crate::autocmd::registry::COMMANDS.add(event as usize);
         if (*commands).size == 0 {
             return;
         }
-        let mut length = 0;
-        if *text != 0 {
-            length = pattern_span(text, &mut text) as i32;
-            if length == 0 {
-                return;
-            }
-        }
         let mut normalized = [0u8; 25];
         let mut last_group = -2;
         loop {
             let mut last_pattern = ptr::null_mut();
-            let end = text.add(length as usize);
-            if local_pattern(text, length) {
-                let pat_slice = if length > 0 {
-                    core::slice::from_raw_parts(text, length as usize)
-                } else {
-                    &[]
-                };
-                normalize(&mut normalized, pat_slice, local_number(pat_slice));
-                text = normalized.as_ptr();
-                length = string_len(text) as i32;
-            }
-            let filter_pat = if length == 0 {
-                &[][..]
+            let filter_pat = if is_buflocal_pattern(span) {
+                normalize(&mut normalized, span, local_number(span));
+                CStr::from_bytes_until_nul(&normalized).map_or(&[][..], CStr::to_bytes)
             } else {
-                core::slice::from_raw_parts(text, length as usize)
+                span
             };
             let mut i = 0;
             while i < (*commands).size {
@@ -247,30 +239,31 @@ unsafe fn show(group: i32, event: i32, mut text: *const u8) {
                     return;
                 }
             }
-            length = pattern_span(end, &mut text) as i32;
-            if length == 0 {
+            let (off, next_len) = reovim_base::text::autocmd_pattern_span_bytes(rest);
+            if next_len == 0 {
                 break;
             }
+            span = &rest[off..off + next_len];
+            rest = &rest[off + next_len..];
         }
     }
 }
-unsafe fn show_all(group: i32, text: *const u8) {
-    unsafe {
-        for e in 0..crate::autocmd::registry::COUNT {
-            if (*crate::autocmd::registry::COMMANDS.add(e as usize)).size != 0 {
-                show(group, e, text);
-            }
+fn show_all(group: i32, text: &[u8]) {
+    for e in 0..crate::autocmd::registry::COUNT {
+        // SAFETY: `e` is in `0..COUNT` and `COMMANDS` points to the static `[Commands; COUNT]` array.
+        let has_cmds = unsafe { (*crate::autocmd::registry::COMMANDS.add(e as usize)).size != 0 };
+        if has_cmds {
+            show(group, e, text);
         }
     }
 }
-unsafe fn group(arg: &CStr, delete: bool) {
+fn group(arg: &CStr, delete: bool) {
     let bytes = arg.to_bytes();
     if delete {
         if bytes.is_empty() {
             super::retired::reovim_autocmd_command_message(10, None, 0);
         } else {
-            // SAFETY: Main thread; `arg` is a valid NUL-terminated C string.
-            unsafe { groups::reovim_autocmd_group_delete(arg.as_ptr().cast(), true, ptr::null()) };
+            groups::delete_group(Some(arg), true);
         }
     } else if bytes.eq_ignore_ascii_case(b"end") {
         groups::set_current_group(-1);
@@ -364,12 +357,13 @@ unsafe fn command(eap: *mut c_void, mut arg: *mut u8, force: i32) {
         if force == 0 && *cmd == 0 {
             super::retired::reovim_autocmd_command_message(1, None, 0);
             super::retired::reovim_autocmd_command_message(9, None, 0);
+            let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
             if *arg == b'*' || *arg == b'|' || *arg == 0 {
-                show_all(group, pattern);
+                show_all(group, pat_bytes);
             } else {
                 let (event, _) = parse_event(CStr::from_ptr(arg.cast()).to_bytes());
                 debug_assert!(event < super::COUNT);
-                show(group, event, pattern);
+                show(group, event, pat_bytes);
             }
         } else if *arg == b'*' || *arg == 0 || *arg == b'|' {
             if *cmd != 0 {
@@ -447,8 +441,8 @@ macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=
 /// Host and mutable Native argument/expand storage follow original command contracts.
 pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 };}
-export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,text));
-export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,text));
+export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,CStr::from_ptr(text.cast()).to_bytes()));
+export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,CStr::from_ptr(text.cast()).to_bytes()));
 export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(CStr::from_ptr(arg.cast()),delete));
 export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),||command(eap,arg,force));
 export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,||context(xp,arg,doautocmd));

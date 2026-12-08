@@ -535,7 +535,8 @@ pub(super) unsafe fn bt_regexec_both(
                     s = if (*r).ic {
                         cstrchr(s, c)
                     } else {
-                        find_char(s, c)
+                        find_char(core::ffi::CStr::from_ptr(s.cast()), c)
+                            .map_or(ptr::null_mut(), |idx| s.add(idx))
                     };
                     if s.is_null() {
                         break 'execute;

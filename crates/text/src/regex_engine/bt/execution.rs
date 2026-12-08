@@ -6,9 +6,8 @@ const BREAK: i32 = 3;
 const MATCHED: i32 = 4;
 const NO: i32 = 5;
 fn save_capture(item: &mut RegItem, z: bool, end: bool, n: usize) {
-    // SAFETY: `item.saved` is valid `SaveExpr` storage and `n` is an in-bounds capture index.
+    // SAFETY: `n` is an in-bounds capture index and `rex()` holds editor-thread pointers.
     unsafe {
-        let saved = ptr::addr_of_mut!(item.saved).cast::<SaveExpr>();
         let r = super::super::rex();
         if (*r).single.is_null() {
             if z {
@@ -16,16 +15,16 @@ fn save_capture(item: &mut RegItem, z: bool, end: bool, n: usize) {
                     line: (*r).line_number,
                     col: (*r).input.offset_from((*r).line) as i32,
                 };
-                (*saved).location.pos = super::super::zsub_swap_pos(end, n, cur);
+                item.saved.location.pos = super::super::zsub_swap_pos(end, n, cur);
             } else {
                 let base = if end { (*r).endpos } else { (*r).startpos };
-                save_se_multi(saved, base.add(n));
+                save_se_multi(&mut item.saved.location, &mut *base.add(n));
             }
         } else if z {
-            (*saved).location.ptr = super::super::zsub_swap_ptr(end, n, (*r).input);
+            item.saved.location.ptr = super::super::zsub_swap_ptr(end, n, (*r).input);
         } else {
             let base = if end { (*r).endp } else { (*r).startp };
-            save_se_one(saved, base.add(n));
+            save_se_one(&mut item.saved.location, &mut *base.add(n));
         }
     }
 }
@@ -114,15 +113,12 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                 } else {
                     0
                 };
-                let mut p = Pos { line: 0, col: 0 };
-                let exists = super::super::mark_position((*r).buf, i32::from(*operand), &mut p);
+                let p = super::super::mark_position(i32::from(*operand));
                 if multi {
                     (*r).line = line((*r).line_number);
                     (*r).input = (*r).line.offset(col);
                 }
-                if !exists || p.line <= 0 {
-                    status = NO;
-                } else {
+                if let Some(p) = p.filter(|p| p.line > 0) {
                     let lnum = (*r).line_number + (*r).first;
                     let mark_col = if p.line == lnum && p.col == i32::MAX {
                         line_len(p.line - (*r).first)
@@ -142,6 +138,8 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     } {
                         status = NO;
                     }
+                } else {
+                    status = NO;
                 }
             }
             208 => {
@@ -150,12 +148,14 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                 }
             }
             204 => {
-                if !multi || re_num_cmp(((*r).line_number + (*r).first) as u32, scan) == 0 {
+                let bytes = core::slice::from_raw_parts(scan, 8);
+                if !multi || re_num_cmp(((*r).line_number + (*r).first) as u32, bytes) == 0 {
                     status = NO;
                 }
             }
             205 => {
-                if re_num_cmp((*r).input.offset_from((*r).line) as u32 + 1, scan) == 0 {
+                let bytes = core::slice::from_raw_parts(scan, 8);
+                if re_num_cmp((*r).input.offset_from((*r).line) as u32 + 1, bytes) == 0 {
                     status = NO;
                 }
             }
@@ -192,7 +192,8 @@ pub(super) unsafe fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     (*r).line,
                     (*r).input.offset_from((*r).line) as i32,
                 );
-                if re_num_cmp(v as u32 + 1, scan) == 0 {
+                let bytes = core::slice::from_raw_parts(scan, 8);
+                if re_num_cmp(v as u32 + 1, bytes) == 0 {
                     status = NO;
                 }
             }

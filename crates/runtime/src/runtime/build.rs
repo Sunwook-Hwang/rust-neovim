@@ -4,7 +4,7 @@ use super::{
     search::{path_limit, reovim_path_is_after},
 };
 use crate::options::reovim_copy_option_part;
-use core::{ffi::CStr, ptr, slice};
+use core::{ffi::CStr, ptr};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -77,14 +77,23 @@ impl Builder {
     }
 }
 
-unsafe fn next_option(cursor: &mut *mut u8, buf: &mut [u8]) -> usize {
+fn next_option(rest: &mut &[u8], buf: &mut [u8]) -> usize {
+    if rest.last() != Some(&0) {
+        return 0;
+    }
+    let start = rest.as_ptr();
+    let mut ptr = start.cast_mut();
+    // SAFETY: `rest` ends in NUL, `ptr` stays within `rest`, and `buf` is valid for `buf.len()` bytes.
     unsafe {
-        reovim_copy_option_part(
-            cursor,
+        let len = reovim_copy_option_part(
+            &mut ptr,
             buf.as_mut_ptr(),
             buf.len(),
             c",".as_ptr().cast_mut().cast(),
-        )
+        );
+        let consumed = (ptr.cast_const().offset_from(start) as usize).min(rest.len());
+        *rest = &rest[consumed..];
+        len
     }
 }
 
@@ -99,34 +108,38 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
         let mut buf = vec![0; path_limit()];
         let mut packages = Vec::new();
         let mut pack_used = HashMap::new();
-        let mut cursor = *crate::startup::globals_retired::p_pp
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        while *cursor != 0 {
-            let start = cursor;
-            let length = next_option(&mut cursor, &mut buf);
+        let mut pp_rest = CStr::from_ptr(
+            (*crate::startup::globals_retired::p_pp
+                .get()
+                .cast_const()
+                .cast::<*mut u8>())
+            .cast(),
+        )
+        .to_bytes_with_nul();
+        while !matches!(pp_rest.first(), None | Some(&0)) {
+            let start = pp_rest;
+            let length = next_option(&mut pp_rest, &mut buf);
             // packpath keys use the original option bytes with the decoded entry length.
-            let key = slice::from_raw_parts(start, length).to_vec();
+            let key = start[..length].to_vec();
             pack_used.insert(key.clone(), false);
             packages.push(key);
         }
-        let mut cursor = *crate::startup::globals_retired::p_rtp
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        while *cursor != 0 {
-            let start = cursor;
-            let length = next_option(&mut cursor, &mut buf);
-            let position = start.offset_from(
-                *crate::startup::globals_retired::p_rtp
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>(),
-            ) as usize;
+        let rtp_bytes = CStr::from_ptr(
+            (*crate::startup::globals_retired::p_rtp
+                .get()
+                .cast_const()
+                .cast::<*mut u8>())
+            .cast(),
+        )
+        .to_bytes_with_nul();
+        let mut rtp_rest = rtp_bytes;
+        while !matches!(rtp_rest.first(), None | Some(&0)) {
+            let start = rtp_rest;
+            let position = rtp_bytes.len() - start.len();
+            let length = next_option(&mut rtp_rest, &mut buf);
             let is_after = reovim_path_is_after(&buf[..length]);
             if is_after {
-                cursor = start;
+                rtp_rest = start;
                 break;
             }
             let dir = CStr::from_ptr(buf.as_ptr().cast());
@@ -137,13 +150,7 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
                 work.expand_pack_entry(dir.to_bytes(), position);
             }
         }
-        let sentinel = (cursor.offset_from(
-            *crate::startup::globals_retired::p_rtp
-                .get()
-                .cast_const()
-                .cast::<*mut u8>(),
-        ) as usize)
-            .saturating_sub(1);
+        let sentinel = (rtp_bytes.len() - rtp_rest.len()).saturating_sub(1);
         for package in packages {
             if !pack_used[&package] {
                 work.expand_pack_entry(&package, sentinel);
@@ -152,18 +159,13 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
         for after in std::mem::take(&mut work.after) {
             work.expand_rtp_entry(CStr::from_bytes_with_nul_unchecked(&after), true, sentinel);
         }
-        while *cursor != 0 {
-            let start = cursor;
-            let length = next_option(&mut cursor, &mut buf);
+        while !matches!(rtp_rest.first(), None | Some(&0)) {
+            let position = rtp_bytes.len() - rtp_rest.len();
+            let length = next_option(&mut rtp_rest, &mut buf);
             work.expand_rtp_entry(
                 CStr::from_ptr(buf.as_ptr().cast()),
                 reovim_path_is_after(&buf[..length]),
-                start.offset_from(
-                    *crate::startup::globals_retired::p_rtp
-                        .get()
-                        .cast_const()
-                        .cast::<*mut u8>(),
-                ) as usize,
+                position,
             );
         }
         work.finish()

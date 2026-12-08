@@ -481,13 +481,15 @@ fn attr_table_len() -> usize {
     ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 use crate::options::field;
-unsafe fn alloc_array(arena: *mut Arena, capacity: usize) -> ApiArray {
+fn alloc_array(arena: Option<&mut Arena>, capacity: usize) -> ApiArray {
+    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a);
+    // SAFETY: `arena_ptr` is null (heap fallback) or a live mutable `Arena` for `capacity` items.
     unsafe {
         ApiArray {
             size: 0,
             capacity,
             items: allocation::reovim_arena_alloc(
-                arena,
+                arena_ptr,
                 capacity * mem::size_of::<ApiObject>(),
                 true,
             )
@@ -495,13 +497,15 @@ unsafe fn alloc_array(arena: *mut Arena, capacity: usize) -> ApiArray {
         }
     }
 }
-unsafe fn alloc_dict(arena: *mut Arena, capacity: usize) -> ApiDict {
+fn alloc_dict(arena: Option<&mut Arena>, capacity: usize) -> ApiDict {
+    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a);
+    // SAFETY: `arena_ptr` is null (heap fallback) or a live mutable `Arena` for `capacity` pairs.
     unsafe {
         ApiDict {
             size: 0,
             capacity,
             items: allocation::reovim_arena_alloc(
-                arena,
+                arena_ptr,
                 capacity * mem::size_of::<ApiPair>(),
                 true,
             )
@@ -752,7 +756,7 @@ pub unsafe extern "C" fn hl_get_attr_by_id(
     }
     // SAFETY: Caller provides a valid `arena` pointer for the returned dictionary.
     unsafe {
-        let mut dict = alloc_dict(arena, 24);
+        let mut dict = alloc_dict(arena.as_mut(), 24);
         dictionary::hlattrs2dict(
             &mut dict,
             ptr::null_mut(),
@@ -834,7 +838,7 @@ pub unsafe fn cached_combination(low: i32, high: i32) -> i32 {
 }
 #[cold]
 #[inline(never)]
-unsafe fn hl_combine_attr_miss(low: i32, high: i32, tag: u64) -> i32 {
+fn hl_combine_attr_miss(low: i32, high: i32, tag: u64) -> i32 {
     // SAFETY: Caller invokes on the main thread with valid highlight IDs.
     let id = unsafe {
         let attrs = combine(syn_attr2entry(low), syn_attr2entry(high));
@@ -866,8 +870,7 @@ pub unsafe extern "C" fn hl_combine_attr(low: i32, high: i32) -> i32 {
     if cached > 0 {
         return cached;
     }
-    // SAFETY: Cache miss path invokes `get_attr_entry` on the main thread.
-    unsafe { hl_combine_attr_miss(low, high, tag) }
+    hl_combine_attr_miss(low, high, tag)
 }
 /// # Safety
 /// Normal-color pointers and background option obey Native option lifetimes.
@@ -992,7 +995,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
         let value = read_entry(id);
         let mut dict = match value.kind {
             2 => {
-                let mut d = alloc_dict(arena, 3);
+                let mut d = alloc_dict(arena.as_mut(), 3);
                 put(
                     &mut d,
                     c"kind".as_ptr().cast(),
@@ -1008,7 +1011,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
                 d
             }
             1 => {
-                let mut d = alloc_dict(arena, 4);
+                let mut d = alloc_dict(arena.as_mut(), 4);
                 put(
                     &mut d,
                     c"kind".as_ptr().cast(),
@@ -1030,7 +1033,7 @@ pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *
                 d
             }
             3 => {
-                let mut d = alloc_dict(arena, 2);
+                let mut d = alloc_dict(arena.as_mut(), 2);
                 put(
                     &mut d,
                     c"kind".as_ptr().cast(),
@@ -1071,7 +1074,7 @@ pub fn dump_hl_inspect_stats() {
 pub unsafe extern "C" fn hl_inspect(id: i32, arena: *mut Arena) -> ApiArray {
     unsafe {
         HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut array = alloc_array(arena, hl_inspect_size(id));
+        let mut array = alloc_array(arena.as_mut(), hl_inspect_size(id));
         hl_inspect_impl(&mut array, id, arena);
         array
     }

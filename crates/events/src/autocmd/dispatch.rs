@@ -47,7 +47,11 @@ pub(crate) fn build_disabled_eventignore(ignored: &[u8], what: &[u8]) -> Vec<u8>
 /// Address token: `aborting` is the direct `aborting()` call and `engine` the constant
 /// `context::ENGINE` now; the type stays because entry points and other hosts still pass
 /// `&reovim_autocmd_dispatch_host`.
-pub(super) unsafe fn has_event(event: i32) -> bool {
+pub(super) fn has_event(event: i32) -> bool {
+    if !(0..super::COUNT).contains(&event) {
+        return false;
+    }
+    // SAFETY: `event` is within `0..COUNT` and `COMMANDS` points to the static `[Commands; COUNT]` array.
     unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
 }
 #[allow(clippy::too_many_arguments)]
@@ -76,9 +80,10 @@ pub(super) unsafe fn apply_group(
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe { super::engine::apply(event, fname, io, force, group, buf, eap, data.cast()) }
 }
-unsafe fn cursorhold() -> bool {
-    // SAFETY: Queries editor real state and autocmd registry on the main thread.
-    unsafe { has_event(cursorhold_event_for_state(super::retired::get_real_state())) }
+fn cursorhold() -> bool {
+    // SAFETY: Queries editor real state on the main thread.
+    let real_state = unsafe { super::retired::get_real_state() };
+    has_event(cursorhold_event_for_state(real_state))
 }
 macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
@@ -87,8 +92,16 @@ macro_rules! export {
 pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
-export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(event)});
-export!(reovim_autocmd_has_cursorhold,()->bool,h,{cursorhold()});
+/// # Safety
+/// Host points to actual editor state; input pointers follow the Native lifetime contract.
+pub unsafe fn reovim_autocmd_has_event(event: i32) -> bool {
+    has_event(event)
+}
+/// # Safety
+/// Host points to actual editor state; input pointers follow the Native lifetime contract.
+pub unsafe fn reovim_autocmd_has_cursorhold() -> bool {
+    cursorhold()
+}
 export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
  if !*DID_HOLD && cursorhold() && reovim_base::editor_globals::reg_recording()==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){
   should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())

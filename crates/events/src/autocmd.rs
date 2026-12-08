@@ -172,29 +172,27 @@ pub(crate) use reovim_state::autocmd_facade::retired::{
     aucmd_span_pattern as pattern_span, aupat_is_buflocal as local_pattern,
 };
 
-unsafe fn local_number(pattern: &[u8]) -> i32 {
-    // SAFETY: Caller guarantees `CURRENT_BUFFER` and `AUTOCMD_BUFFER` are initialized.
-    unsafe {
-        match parse_buflocal_ref(pattern) {
-            BuflocalRef::Current => *field(*CURRENT_BUFFER, BUFFER_NUMBER),
-            BuflocalRef::Autocmd => reovim_base::editor_globals::autocmd_bufnr(),
-            BuflocalRef::Number(n) => n,
-            BuflocalRef::Invalid => 0,
+fn local_number(pattern: &[u8]) -> i32 {
+    match parse_buflocal_ref(pattern) {
+        BuflocalRef::Current => {
+            // SAFETY: Caller invokes on the main editor thread where `CURRENT_BUFFER` is initialized.
+            unsafe { *field(*CURRENT_BUFFER, BUFFER_NUMBER) }
         }
+        BuflocalRef::Autocmd => reovim_base::editor_globals::autocmd_bufnr(),
+        BuflocalRef::Number(n) => n,
+        BuflocalRef::Invalid => 0,
     }
 }
 
-unsafe fn normalize(dest: &mut [u8; 25], pattern: &[u8], number: i32) {
-    // SAFETY: Caller guarantees `CURRENT_BUFFER` is initialized when `number == 0`.
-    unsafe {
-        debug_assert!(is_buflocal_pattern(pattern));
-        let number = if number == 0 {
-            *field::<i32>(*CURRENT_BUFFER, BUFFER_HANDLE)
-        } else {
-            number
-        };
-        format_buflocal_pat(number, dest);
-    }
+fn normalize(dest: &mut [u8; 25], pattern: &[u8], number: i32) {
+    debug_assert!(is_buflocal_pattern(pattern));
+    let number = if number == 0 {
+        // SAFETY: Caller invokes on the main editor thread where `CURRENT_BUFFER` is initialized.
+        unsafe { *field::<i32>(*CURRENT_BUFFER, BUFFER_HANDLE) }
+    } else {
+        number
+    };
+    format_buflocal_pat(number, dest);
 }
 
 /// Pure Safe Rust check for an autocmd flag token followed by ASCII whitespace (`++once`, `++nested`, `nested`).

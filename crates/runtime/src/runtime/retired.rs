@@ -24,7 +24,7 @@ use crate::{
     value::expr_types::StackEntry,
 };
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     mem::{offset_of, size_of},
     ptr,
     sync::atomic::{AtomicI32, Ordering},
@@ -103,8 +103,8 @@ pub(super) fn next_current_sid_seq() -> i32 {
     LAST_CURRENT_SID_SEQ.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-unsafe fn source_command_error(kind: i32, filename: *const u8) {
-    // SAFETY: Caller invokes on the main thread with a valid NUL-terminated `filename` when `kind == 2`.
+fn source_command_error(kind: i32, filename: Option<&CStr>) {
+    // SAFETY: Caller invokes on the main thread; `filename` is valid when `kind == 2`.
     unsafe {
         match kind {
             0 => {
@@ -116,7 +116,9 @@ unsafe fn source_command_error(kind: i32, filename: *const u8) {
             2 => {
                 semsg_fmt(
                     c"E484: Can't open file %s".as_ptr().cast(),
-                    &[FormatArg::Str(filename)],
+                    &[FormatArg::Str(
+                        filename.map_or(ptr::null(), |s| s.as_ptr().cast()),
+                    )],
                 );
             }
             3 => {
@@ -138,26 +140,29 @@ unsafe fn source_command_error(kind: i32, filename: *const u8) {
     }
 }
 
-unsafe fn expand_script_name(name: *const u8) {
-    // SAFETY: `name` is a valid NUL-terminated C string and `NAMEBUFF` holds at least `MAXPATHL` bytes.
+fn expand_script_name(name: &CStr) {
+    // SAFETY: `name` is a valid `CStr` and `NAMEBUFF` holds at least `MAXPATHL` bytes.
     unsafe {
-        expand_env(name, NAMEBUFF, MAXPATHL as i32);
+        expand_env(name.as_ptr().cast(), NAMEBUFF, MAXPATHL as i32);
     }
 }
 
-unsafe fn script_id_error(value: *const u8) {
-    // SAFETY: `value` is null or a valid NUL-terminated C string.
+fn script_id_error(value: Option<&CStr>) {
+    // SAFETY: Main-thread error reporting with an optional `CStr` value.
     unsafe {
-        if value.is_null() {
-            let _ = emsg(c"E474: Invalid argument".as_ptr().cast());
-        } else {
-            semsg_fmt(
-                c"E475: Invalid value for argument %s: %s".as_ptr().cast(),
-                &[
-                    FormatArg::Str(c"sid".as_ptr().cast()),
-                    FormatArg::Str(value),
-                ],
-            );
+        match value {
+            None => {
+                let _ = emsg(c"E474: Invalid argument".as_ptr().cast());
+            }
+            Some(value) => {
+                semsg_fmt(
+                    c"E475: Invalid value for argument %s: %s".as_ptr().cast(),
+                    &[
+                        FormatArg::Str(c"sid".as_ptr().cast()),
+                        FormatArg::Str(value.as_ptr().cast()),
+                    ],
+                );
+            }
         }
     }
 }
@@ -179,41 +184,46 @@ fn script_message(index: i32) -> *mut u8 {
     MESSAGES[index as usize].map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast())
 }
 
-unsafe fn runtime_path_message(kind: i32, first: *const u8, second: *const u8, third: *const u8) {
-    // SAFETY: Non-null message arguments are valid NUL-terminated C strings on the main thread.
+fn runtime_path_message(
+    kind: i32,
+    first: Option<&CStr>,
+    second: Option<&CStr>,
+    third: Option<&CStr>,
+) {
+    let raw = |s: Option<&CStr>| s.map_or(ptr::null(), |c| c.as_ptr().cast());
+    // SAFETY: All `CStr` arguments are NUL-terminated and message formatting runs on the main thread.
     unsafe {
         if kind == 3 {
-            let label = if first.is_null() {
-                c"runtime path".as_ptr().cast()
-            } else {
-                first
-            };
+            let label = first.unwrap_or(c"runtime path");
             semsg_fmt(
                 c"E919: Directory not found in '%s': \"%s\"".as_ptr().cast(),
-                &[FormatArg::Str(label), FormatArg::Str(second)],
+                &[
+                    FormatArg::Str(label.as_ptr().cast()),
+                    FormatArg::Str(raw(second)),
+                ],
             );
             return;
         }
         verbose_enter();
         match kind {
             0 => {
-                if !second.is_null() && *second != 0 {
+                if second.is_some_and(|s| !s.is_empty()) {
                     smsg_fmt(
                         0,
                         c"Searching for \"%s\" under \"%s\" in \"%s\""
                             .as_ptr()
                             .cast(),
                         &[
-                            FormatArg::Str(first),
-                            FormatArg::Str(second),
-                            FormatArg::Str(third),
+                            FormatArg::Str(raw(first)),
+                            FormatArg::Str(raw(second)),
+                            FormatArg::Str(raw(third)),
                         ],
                     );
                 } else {
                     smsg_fmt(
                         0,
                         c"Searching for \"%s\" in \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Str(first), FormatArg::Str(third)],
+                        &[FormatArg::Str(raw(first)), FormatArg::Str(raw(third))],
                     );
                 }
             }
@@ -221,28 +231,28 @@ unsafe fn runtime_path_message(kind: i32, first: *const u8, second: *const u8, t
                 smsg_fmt(
                     0,
                     c"Searching for \"%s\" in runtime path".as_ptr().cast(),
-                    &[FormatArg::Str(first)],
+                    &[FormatArg::Str(raw(first))],
                 );
             }
             2 => {
                 smsg_fmt(
                     0,
                     c"Searching for \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(first)],
+                    &[FormatArg::Str(raw(first))],
                 );
             }
             4 => {
                 smsg_fmt(
                     0,
                     c"not found in '%s': \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(first), FormatArg::Str(second)],
+                    &[FormatArg::Str(raw(first)), FormatArg::Str(raw(second))],
                 );
             }
             5 => {
                 smsg_fmt(
                     0,
                     c"not found in runtime path: \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(second)],
+                    &[FormatArg::Str(raw(second))],
                 );
             }
             _ => {}
@@ -251,10 +261,9 @@ unsafe fn runtime_path_message(kind: i32, first: *const u8, second: *const u8, t
     }
 }
 
-unsafe fn source_range_is_lua(eap: *const c_void) -> bool {
-    // SAFETY: `eap` points to a valid `Exarg` and `curbuf` is valid on the main thread.
+fn source_range_is_lua(e: &Exarg) -> bool {
+    // SAFETY: `curbuf` is valid on the main thread and `nlua_exec` / `api_clear_error` run on the main thread.
     unsafe {
-        let e = &*eap.cast::<Exarg>();
         let curbuf = *crate::value::window::host::current_buf();
         let handle = *curbuf
             .byte_add(crate::value::window::BUF_NUMBER)
@@ -307,7 +316,8 @@ unsafe fn source_range_is_lua(eap: *const c_void) -> bool {
     }
 }
 
-unsafe fn sourcing_top() -> (*const u8, i64) {
+fn sourcing_top() -> (*const u8, i64) {
+    // SAFETY: Main-thread read of global `exestack`.
     unsafe {
         let len = (*exestack.get()).len;
         if len <= 0 || (*exestack.get()).data.is_null() {
@@ -321,8 +331,9 @@ unsafe fn sourcing_top() -> (*const u8, i64) {
     }
 }
 
-unsafe fn source_message(kind: i32, name: *const u8) {
-    // SAFETY: `name` is a valid NUL-terminated C string when `kind < 4` on the main thread.
+fn source_message(kind: i32, name: Option<&CStr>) {
+    let raw_name = name.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: `raw_name` is null or a valid NUL-terminated `CStr`, and `sourcing_top()` returns a valid pointer on the main thread.
     unsafe {
         let (sname, slnum) = sourcing_top();
         match kind {
@@ -330,7 +341,7 @@ unsafe fn source_message(kind: i32, name: *const u8) {
                 smsg_fmt(
                     0,
                     c"Cannot source a directory: \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
+                    &[FormatArg::Str(raw_name)],
                 );
             }
             1 => {
@@ -338,13 +349,13 @@ unsafe fn source_message(kind: i32, name: *const u8) {
                     smsg_fmt(
                         0,
                         c"could not source \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Str(name)],
+                        &[FormatArg::Str(raw_name)],
                     );
                 } else {
                     smsg_fmt(
                         0,
                         c"line %llu: could not source \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Unsigned(slnum as u64), FormatArg::Str(name)],
+                        &[FormatArg::Unsigned(slnum as u64), FormatArg::Str(raw_name)],
                     );
                 }
             }
@@ -353,13 +364,13 @@ unsafe fn source_message(kind: i32, name: *const u8) {
                     smsg_fmt(
                         0,
                         c"sourcing \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Str(name)],
+                        &[FormatArg::Str(raw_name)],
                     );
                 } else {
                     smsg_fmt(
                         0,
                         c"line %llu: sourcing \"%s\"".as_ptr().cast(),
-                        &[FormatArg::Unsigned(slnum as u64), FormatArg::Str(name)],
+                        &[FormatArg::Unsigned(slnum as u64), FormatArg::Str(raw_name)],
                     );
                 }
             }
@@ -367,7 +378,7 @@ unsafe fn source_message(kind: i32, name: *const u8) {
                 smsg_fmt(
                     0,
                     c"finished sourcing %s".as_ptr().cast(),
-                    &[FormatArg::Str(name)],
+                    &[FormatArg::Str(raw_name)],
                 );
                 if !sname.is_null() {
                     smsg_fmt(
@@ -385,11 +396,11 @@ unsafe fn source_message(kind: i32, name: *const u8) {
     }
 }
 
-unsafe fn source_time_message(name: *const u8, start: *mut u64) {
-    // SAFETY: `name` is a valid NUL-terminated C string, `IOBUFF` has `IOBUFF_SIZE` bytes, and `start` is valid.
+fn source_time_message(name: Option<&CStr>, start: &mut u64) {
+    let s = name.map_or(&[][..], CStr::to_bytes);
+    let prefix = b"sourcing ";
+    // SAFETY: `IOBUFF` has `IOBUFF_SIZE` bytes and is only mutated on the main thread.
     unsafe {
-        let s = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let prefix = b"sourcing ";
         let io = core::slice::from_raw_parts_mut(IOBUFF, IOBUFF_SIZE);
         let p_len = prefix.len().min(IOBUFF_SIZE - 1);
         io[..p_len].copy_from_slice(&prefix[..p_len]);
@@ -398,7 +409,7 @@ unsafe fn source_time_message(name: *const u8, start: *mut u64) {
         io[p_len + n_len] = 0;
         crate::upcalls_features::reovim_upcall_feat_prof_time_msg(
             IOBUFF.cast_const(),
-            start.cast(),
+            ptr::from_mut(start).cast(),
         );
     }
 }
@@ -566,10 +577,10 @@ pub(crate) unsafe fn expand_runtime_cmd(
     // SAFETY: Main-thread completion call with valid pattern and output pointers.
     unsafe {
         complete::reovim_expand_runtime_cmd(
-            pat,
+            CStr::from_ptr(pat.cast()),
             RUNTIME_EXPAND_FLAGS.load(Ordering::Relaxed),
-            num_matches,
-            matches,
+            &mut *num_matches,
+            &mut *matches,
         )
     }
 }
@@ -597,10 +608,10 @@ pub unsafe extern "C" fn c_f_getstacktrace(
 pub(crate) unsafe fn set_context_in_runtime_cmd(xp: *mut c_void, arg: *const u8) {
     // SAFETY: `xp` points to a valid `expand_T` struct and `arg` is a NUL-terminated C string.
     unsafe {
-        let xp_context = xp.byte_add(EXPAND_XP_CONTEXT_OFF).cast::<i32>();
-        let xp_pattern = xp.byte_add(EXPAND_XP_PATTERN_OFF).cast::<*mut u8>();
+        let xp_context = &mut *xp.byte_add(EXPAND_XP_CONTEXT_OFF).cast::<i32>();
+        let xp_pattern = &mut *xp.byte_add(EXPAND_XP_PATTERN_OFF).cast::<*mut u8>();
         source::reovim_set_context_in_runtime_cmd(
-            arg.cast_mut(),
+            CStr::from_ptr(arg.cast()),
             &RUNTIME_EXPAND_FLAGS,
             xp_context,
             EXPAND_RUNTIME,

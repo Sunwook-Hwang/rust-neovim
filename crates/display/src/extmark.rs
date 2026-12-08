@@ -14,6 +14,7 @@ use crate::{
 };
 use core::{ffi::c_void, mem, ptr};
 pub use reovim_state::extmark::{Move, NAMESPACE, SavePos, Splice, UndoData, UndoObject};
+use reovim_state::typed_refs::LiveBuffer;
 /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
 const SIGN_COUNT_LEN: usize = 9;
 #[inline(always)]
@@ -26,14 +27,17 @@ const DECOR_EXT: u16 = 1 << 7;
 const DECOR_MASK: u16 = 0x1f80;
 const EXTERNAL_MASK: u16 = DECOR_MASK | NO_UNDO | INVALIDATE | INVALID | (1 << 13);
 use crate::options::field;
-unsafe fn tree(b: *mut c_void) -> *mut Tree {
-    unsafe { field(b, decoration::Decorations.buf_marktree()) }
+fn tree(buf: LiveBuffer<'_>) -> *mut Tree {
+    // SAFETY: `LiveBuffer` guarantees `buf` is a live `buf_T` and `buf_marktree()` is its `Tree` offset.
+    unsafe { field(buf.as_ptr(), decoration::Decorations.buf_marktree()) }
 }
-unsafe fn namespaces(b: *mut c_void) -> *mut Map {
-    unsafe { field(b, NAMESPACE) }
+fn namespaces(buf: LiveBuffer<'_>) -> *mut Map {
+    // SAFETY: `LiveBuffer` guarantees `buf` is a live `buf_T` and `NAMESPACE` is its namespace map offset.
+    unsafe { field(buf.as_ptr(), NAMESPACE) }
 }
-unsafe fn lines(b: *mut c_void) -> *mut memline::Lines {
-    unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
+fn lines(buf: LiveBuffer<'_>) -> *mut memline::Lines {
+    // SAFETY: `LiveBuffer` guarantees `buf` is a live `buf_T` and `LINES_OFFSET` is its memline offset.
+    unsafe { field(buf.as_ptr(), crate::storage::memline::LINES_OFFSET) }
 }
 fn decor(key: Key) -> InlineDecoration {
     // SAFETY: `marktree::DecorData` and `decoration::InlineData` have identical repr(C) layout.
@@ -62,9 +66,10 @@ fn push<T>(v: &mut NativeVec<T>, value: T) {
         v.size += 1;
     }
 }
-unsafe fn undo_vector(b: *mut c_void) -> *mut NativeVec<UndoObject> {
+fn undo_vector(buf: LiveBuffer<'_>) -> *mut NativeVec<UndoObject> {
+    // SAFETY: `LiveBuffer` guarantees `buf` is a live `buf_T` for undo header lookup.
     unsafe {
-        let header = undo::reovim_undo_force_header(b);
+        let header = undo::reovim_undo_force_header(buf.as_ptr());
         if header.is_null() {
             ptr::null_mut()
         } else {
@@ -72,8 +77,9 @@ unsafe fn undo_vector(b: *mut c_void) -> *mut NativeVec<UndoObject> {
         }
     }
 }
-unsafe fn signs(b: *mut c_void, first: i32, last: i32, clear: i32) {
-    unsafe { decoration::reovim_buf_signcols_count_range(b, first, last, 0, clear) }
+fn signs(buf: LiveBuffer<'_>, first: i32, last: i32, clear: i32) {
+    // SAFETY: `LiveBuffer` guarantees `buf` is a live `buf_T` with valid signcolumn counters.
+    unsafe { decoration::reovim_buf_signcols_count_range(buf.as_ptr(), first, last, 0, clear) }
 }
 fn build_extmark_flags(
     decor_flags: u16,
@@ -109,9 +115,10 @@ pub unsafe extern "C" fn extmark_set(
 ) {
     // SAFETY: the caller guarantees b is a live buffer; the namespace map and marktree calls only touch that buffer's extmark storage.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let initial = 0u32;
         let ns = maps::reovim_map_put_ref(
-            namespaces(b),
+            namespaces(buf),
             ptr::addr_of!(ns_id).cast(),
             4,
             0,
@@ -129,7 +136,7 @@ pub unsafe extern "C" fn extmark_set(
             id = *ns;
         } else {
             let mut itr = Iter::default();
-            let old = marktree_lookup_ns(tree(b), ns_id, id, false, &mut itr);
+            let old = marktree_lookup_ns(tree(buf), ns_id, id, false, &mut itr);
             if old.id != 0 {
                 if old.flags & PAIRED != 0 || end_row > -1 {
                     extmark_del_id(b, ns_id, id);
@@ -141,10 +148,10 @@ pub unsafe extern "C" fn extmark_set(
                     (*raw_key(&itr)).flags |= flags;
                     (*raw_key(&itr)).decor =
                         mem::transmute::<decoration::InlineData, marktree::DecorData>(d.data);
-                    marktree_revise_meta(&mut *tree(b), &itr, old);
+                    marktree_revise_meta(&mut *tree(buf), &itr, old);
                     revised = true;
                 } else {
-                    marktree_del_itr(&mut *tree(b), &mut itr, false);
+                    marktree_del_itr(&mut *tree(buf), &mut itr, false);
                     if old.flags & INVALID == 0 {
                         decoration::reovim_buf_decor_remove(
                             b,
@@ -168,7 +175,7 @@ pub unsafe extern "C" fn extmark_set(
                 flags,
                 decor: mem::transmute::<decoration::InlineData, marktree::DecorData>(d.data),
             };
-            marktree_put(&mut *tree(b), mark, end_row, end_col, end_right);
+            marktree_put(&mut *tree(buf), mark, end_row, end_col, end_right);
             crate::decoration_lifecycle::reovim_decor_state_invalidate(b);
         }
         if decor_flags != 0 || d.ext {
@@ -194,8 +201,9 @@ pub unsafe extern "C" fn extmark_setraw(
 ) {
     // SAFETY: Caller passes a live buffer `b` and marktree key id from undo metadata.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let mut itr = Iter::default();
-        let key = marktree_lookup(&mut *tree(b), id, Some(&mut itr));
+        let key = marktree_lookup(&mut *tree(buf), id, Some(&mut itr));
         let moving = key.pos != (Pos { row, col });
         if key.pos.row < 0 || (!moving && !invalid) {
             return;
@@ -204,7 +212,7 @@ pub unsafe extern "C" fn extmark_setraw(
             decoration::reovim_decor_redraw(b, key.pos.row, key.pos.row, key.pos.col, decor(key));
         }
         let mut altitr = itr;
-        let alt = marktree_get_alt(&mut *tree(b), key, Some(&mut altitr));
+        let alt = marktree_get_alt(&mut *tree(buf), key, Some(&mut altitr));
         let (mut row1, mut row2) = (0, 0);
         let count_signs = key.flags & INVALID == 0
             && key.flags & (1 << 9) != 0
@@ -213,17 +221,18 @@ pub unsafe extern "C" fn extmark_setraw(
             (*raw_key(&itr)).flags &= !INVALID;
             (*raw_key(&altitr)).flags &= !INVALID;
             if key.flags & END != 0 {
-                marktree_revise_meta(&mut *tree(b), &altitr, alt);
+                marktree_revise_meta(&mut *tree(buf), &altitr, alt);
             } else {
-                marktree_revise_meta(&mut *tree(b), &itr, key);
+                marktree_revise_meta(&mut *tree(buf), &itr, key);
             }
         } else if count_signs {
+            let curbuf = LiveBuffer::from_raw(*current_buf()).expect("non-null curbuf");
             row1 = alt.pos.row.min(key.pos.row.min(row));
             row2 = alt.pos.row.max(key.pos.row.max(row));
-            signs(b, row1, row2.min((*lines(*current_buf())).count - 1), 1);
+            signs(buf, row1, row2.min((*lines(curbuf)).count - 1), 1);
         }
         if moving {
-            marktree_move(&mut *tree(b), &mut itr, row, col);
+            marktree_move(&mut *tree(buf), &mut itr, row, col);
         }
         if invalid {
             decoration::reovim_buf_put_decor(
@@ -233,7 +242,8 @@ pub unsafe extern "C" fn extmark_setraw(
                 row.max(alt.pos.row),
             );
         } else if count_signs {
-            signs(b, row1, row2.min((*lines(*current_buf())).count - 1), 0);
+            let curbuf = LiveBuffer::from_raw(*current_buf()).expect("non-null curbuf");
+            signs(buf, row1, row2.min((*lines(curbuf)).count - 1), 0);
         }
     }
 }
@@ -242,8 +252,9 @@ pub unsafe extern "C" fn extmark_setraw(
 pub unsafe extern "C" fn extmark_del_id(b: *mut c_void, ns: u32, id: u32) -> bool {
     // SAFETY: Caller passes a live buffer `b` with initialized marktree storage.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let mut itr = Iter::default();
-        let key = marktree_lookup_ns(tree(b), ns, id, false, &mut itr);
+        let key = marktree_lookup_ns(tree(buf), ns, id, false, &mut itr);
         if key.id != 0 {
             extmark_del(b, &mut itr, key, false);
         }
@@ -253,16 +264,18 @@ pub unsafe extern "C" fn extmark_del_id(b: *mut c_void, ns: u32, id: u32) -> boo
 /// # Safety
 /// Iterator and key select a live mark in this buffer.
 pub unsafe extern "C" fn extmark_del(b: *mut c_void, itr: *mut Iter, mut key: Key, restore: bool) {
+    // SAFETY: Caller passes a live buffer `b` and valid iterator `itr` positioned at `key`.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         debug_assert!(key.pos.row >= 0);
         let mut otherkey = key;
-        let other = marktree_del_itr(&mut *tree(b), &mut *itr, false);
+        let other = marktree_del_itr(&mut *tree(buf), &mut *itr, false);
         if other != 0 {
-            otherkey = marktree_lookup(&mut *tree(b), other, Some(&mut *itr));
+            otherkey = marktree_lookup(&mut *tree(buf), other, Some(&mut *itr));
             debug_assert!(otherkey.pos.row >= 0);
-            marktree_del_itr(&mut *tree(b), &mut *itr, false);
+            marktree_del_itr(&mut *tree(buf), &mut *itr, false);
             if restore {
-                marktree_itr_get(tree(b), key.pos.row, key.pos.col, itr);
+                marktree_itr_get(tree(buf), key.pos.row, key.pos.col, itr);
             }
         }
         if key.flags & DECOR_MASK != 0 {
@@ -326,7 +339,8 @@ pub unsafe extern "C" fn extmark_clear(
 ) -> bool {
     // SAFETY: Caller supplies a live buffer pointer with initialized namespaces and marktree.
     unsafe {
-        let map = namespaces(b);
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
+        let map = namespaces(buf);
         if (*map).set.hash.keys == 0 {
             return false;
         }
@@ -338,7 +352,7 @@ pub unsafe extern "C" fn extmark_clear(
         let mut cleared_all = lrow == 0 && lcol == 0;
         let mut itr = Iter::default();
         if cleared_all && (all || (*map).set.hash.keys == 1) {
-            marktree_itr_get(tree(b), 0, 0, &mut itr);
+            marktree_itr_get(tree(buf), 0, 0, &mut itr);
             let mut can_bulk_clear = true;
             let mut saw_any = false;
             loop {
@@ -351,10 +365,10 @@ pub unsafe extern "C" fn extmark_clear(
                     break;
                 }
                 saw_any = true;
-                marktree_itr_next(tree(b), &mut itr);
+                marktree_itr_next(tree(buf), &mut itr);
             }
             if can_bulk_clear {
-                marktree::marktree_clear(&mut *tree(b));
+                marktree::marktree_clear(&mut *tree(buf));
                 maps::reovim_map_destroy(map);
                 ptr::write_bytes(map, 0, 1);
                 if saw_any {
@@ -363,7 +377,7 @@ pub unsafe extern "C" fn extmark_clear(
                 return saw_any;
             }
         }
-        marktree_itr_get(tree(b), lrow, lcol, &mut itr);
+        marktree_itr_get(tree(buf), lrow, lcol, &mut itr);
         loop {
             let key = marktree_itr_current(&itr);
             if key.pos.row < 0 || pos_past_upper(key.pos.row, key.pos.col, urow, ucol) {
@@ -376,7 +390,7 @@ pub unsafe extern "C" fn extmark_clear(
                 any = true;
                 extmark_del(b, &mut itr, key, true);
             } else {
-                marktree_itr_next(tree(b), &mut itr);
+                marktree_itr_next(tree(buf), &mut itr);
             }
         }
         if cleared_all {
@@ -468,6 +482,7 @@ pub unsafe fn extmark_get(
 ) -> NativeVec<Pair> {
     // SAFETY: the caller guarantees b is a live buffer; the iterator reads its marktree and the result vector is owned by this function.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let mut array = NativeVec {
             size: 0,
             capacity: 0,
@@ -476,19 +491,19 @@ pub unsafe fn extmark_get(
         let mut itr = Iter::default();
         let (first, last) = extmark_get_bounds(lrow, lcol, urow, ucol, reverse);
         if overlap {
-            if !marktree_itr_get_overlap(tree(b), lrow, lcol, &mut itr) {
+            if !marktree_itr_get_overlap(tree(buf), lrow, lcol, &mut itr) {
                 return array;
             }
             while (array.size as i64) < amount {
                 let mut mark = Pair::default();
-                if !marktree_itr_step_overlap(tree(b), &mut itr, &mut mark) {
+                if !marktree_itr_step_overlap(tree(buf), &mut itr, &mut mark) {
                     break;
                 }
                 push_mark(&mut array, ns, filter, mark);
             }
         } else {
             marktree_itr_get_ext(
-                &mut *tree(b),
+                &mut *tree(buf),
                 Pos {
                     row: first.0,
                     col: first.1,
@@ -507,13 +522,13 @@ pub unsafe fn extmark_get(
                 break;
             }
             if mark.flags & END == 0 && selected(mark, ns, filter) {
-                let end = marktree_get_alt(&mut *tree(b), mark, None);
+                let end = marktree_get_alt(&mut *tree(buf), mark, None);
                 push(&mut array, pair(mark, end));
             }
             if reverse {
                 marktree_itr_prev(&mut itr);
             } else {
-                marktree_itr_next(tree(b), &mut itr);
+                marktree_itr_next(tree(buf), &mut itr);
             }
         }
         array
@@ -522,13 +537,15 @@ pub unsafe fn extmark_get(
 /// # Safety
 /// Buffer owns live extmarks.
 pub unsafe extern "C" fn extmark_from_id(b: *mut c_void, ns: u32, id: u32) -> Pair {
+    // SAFETY: Caller passes a live buffer `b` with initialized marktree storage.
     unsafe {
-        let mark = marktree_lookup_ns(tree(b), ns, id, false, ptr::null_mut());
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
+        let mark = marktree_lookup_ns(tree(buf), ns, id, false, ptr::null_mut());
         if mark.id == 0 {
             return pair(mark, mark);
         }
         debug_assert!(mark.pos.row >= 0);
-        pair(mark, marktree_get_alt(&mut *tree(b), mark, None))
+        pair(mark, marktree_get_alt(&mut *tree(buf), mark, None))
     }
 }
 /// # Safety
@@ -536,8 +553,9 @@ pub unsafe extern "C" fn extmark_from_id(b: *mut c_void, ns: u32, id: u32) -> Pa
 pub unsafe extern "C" fn extmark_free_all(b: *mut c_void) {
     // SAFETY: Caller has exclusive teardown ownership of buffer `b` and its marktree/namespaces.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let mut itr = Iter::default();
-        marktree_itr_get(tree(b), 0, 0, &mut itr);
+        marktree_itr_get(tree(buf), 0, 0, &mut itr);
         loop {
             let key = marktree_itr_current(&itr);
             if key.pos.row < 0 {
@@ -546,16 +564,16 @@ pub unsafe extern "C" fn extmark_free_all(b: *mut c_void) {
             if key.flags & (PAIRED | END) != (PAIRED | END) {
                 decoration::reovim_decor_free(decor(key));
             }
-            marktree_itr_next(tree(b), &mut itr);
+            marktree_itr_next(tree(buf), &mut itr);
         }
-        marktree::marktree_clear(&mut *tree(b));
+        marktree::marktree_clear(&mut *tree(buf));
         *field::<i32>(b, decoration::Decorations.buf_sign_max()) = 0;
         ptr::write_bytes(
             field::<i32>(b, decoration::Decorations.buf_sign_count()),
             0,
             SIGN_COUNT_LEN,
         );
-        let map = namespaces(b);
+        let map = namespaces(buf);
         maps::reovim_map_destroy(map);
         ptr::write_bytes(map, 0, 1);
     }
@@ -626,8 +644,9 @@ pub unsafe extern "C" fn extmark_splice_delete(
 ) {
     // SAFETY: the iterator is default-initialized before marktree_itr_get fills it, and b is a live buffer per the caller contract.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let mut itr = Iter::default();
-        marktree_itr_get(tree(b), lrow, lcol, &mut itr);
+        marktree_itr_get(tree(buf), lrow, lcol, &mut itr);
         loop {
             let mark = marktree_itr_current(&itr);
             let right = mark.flags & RIGHT != 0;
@@ -651,7 +670,7 @@ pub unsafe extern "C" fn extmark_splice_delete(
                 && mark.flags & END == 0
             {
                 let mut enditr = itr;
-                let end = marktree_get_altpos(&mut *tree(b), mark, Some(&mut enditr));
+                let end = marktree_get_altpos(&mut *tree(buf), mark, Some(&mut enditr));
                 let paired = mark.flags & PAIRED != 0;
                 if should_invalidate_on_splice_delete(
                     mark.pos.row,
@@ -673,7 +692,7 @@ pub unsafe extern "C" fn extmark_splice_delete(
                     (*raw_key(&itr)).flags |= INVALID;
                     (*raw_key(&enditr)).flags |= INVALID;
                     marktree::note_invalidated_mark();
-                    marktree_revise_meta(&mut *tree(b), &itr, mark);
+                    marktree_revise_meta(&mut *tree(buf), &itr, mark);
                     decoration::reovim_buf_decor_remove(
                         b,
                         mark.pos.row,
@@ -700,7 +719,7 @@ pub unsafe extern "C" fn extmark_splice_delete(
                     },
                 );
             }
-            marktree_itr_next(tree(b), &mut itr);
+            marktree_itr_next(tree(buf), &mut itr);
         }
     }
 }
@@ -874,8 +893,9 @@ pub unsafe extern "C" fn extmark_splice(
 ) {
     // SAFETY: b is a live loaded buffer per the caller contract, so memline offset lookup and the splice fields it reads are valid.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let mut offset = memline::reovim_ml_find_offset(b, row + 1, ptr::null_mut(), true);
-        if offset < 0 && (*lines(b)).chunks.is_null() {
+        if offset < 0 && (*lines(buf)).chunks.is_null() {
             offset = 0;
         }
         extmark_splice_impl(
@@ -942,17 +962,18 @@ pub unsafe extern "C" fn extmark_splice_impl(
 ) {
     // SAFETY: b is a live buffer per the caller contract; DELETED_BYTES2 is a usize field at that offset in its native struct.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) = 0;
         crate::storage::updates::reovim_update_splice(
             b, row, col, byte, old_row, old_col, old_byte, new_row, new_col, new_byte,
         );
-        let t = tree(b);
+        let t = tree(buf);
         let has_marks = !t.is_null() && (*t).key_count != 0;
         if has_marks {
             if old_row > 0 || old_col > 0 {
                 let end_row = row + old_row;
                 let end_col = if old_row != 0 { 0 } else { col } + old_col;
-                let uv = undo_vector(b);
+                let uv = undo_vector(buf);
                 extmark_splice_delete(b, row, col, end_row, end_col, uv, false, op);
             }
             if old_row > 0 || new_row > 0 {
@@ -960,14 +981,14 @@ pub unsafe extern "C" fn extmark_splice_impl(
                 let count = if *previous > 0 {
                     *previous
                 } else {
-                    (*lines(b)).count
+                    (*lines(buf)).count
                 };
-                signs(b, row, (count - 1).min(row + old_row), 1);
+                signs(buf, row, (count - 1).min(row + old_row), 1);
                 *previous = 0;
             }
             marktree_splice(&mut *t, row, col, old_row, old_col, new_row, new_col);
             if old_row > 0 || new_row > 0 {
-                signs(b, row, ((*lines(b)).count - 1).min(row + new_row), 0);
+                signs(buf, row, ((*lines(buf)).count - 1).min(row + new_row), 0);
             }
         } else if old_row > 0 || new_row > 0 {
             *field::<i32>(b, crate::storage::memline::PREVIOUS_LINES) = 0;
@@ -975,7 +996,7 @@ pub unsafe extern "C" fn extmark_splice_impl(
         if op != 1 {
             return;
         }
-        let uv = undo_vector(b);
+        let uv = undo_vector(buf);
         if uv.is_null() {
             return;
         }
@@ -1060,6 +1081,7 @@ pub unsafe extern "C" fn extmark_move_region(
 ) {
     // SAFETY: b is a live buffer per the caller contract; DELETED_BYTES2 is a usize field at that offset in its native struct.
     unsafe {
+        let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) = 0;
         crate::storage::updates::reovim_update_splice(
             b,
@@ -1075,9 +1097,9 @@ pub unsafe extern "C" fn extmark_move_region(
         );
         let row1 = row.min(new_row);
         let row2 = row.max(new_row) + extent_row;
-        signs(b, row1, row2, 1);
+        signs(buf, row1, row2, 1);
         marktree_move_region(
-            &mut *tree(b),
+            &mut *tree(buf),
             row,
             col,
             extent_row,
@@ -1085,7 +1107,7 @@ pub unsafe extern "C" fn extmark_move_region(
             new_row,
             new_col,
         );
-        signs(b, row1, row2, 0);
+        signs(buf, row1, row2, 0);
         crate::storage::updates::reovim_update_splice(
             b,
             new_row,
@@ -1099,7 +1121,7 @@ pub unsafe extern "C" fn extmark_move_region(
             extent_byte,
         );
         if op == 1 {
-            let uv = undo_vector(b);
+            let uv = undo_vector(buf);
             if uv.is_null() {
                 return;
             }

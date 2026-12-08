@@ -438,7 +438,8 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
                 },
             };
             if cb.kind != 3 {
-                return script_callback(cb, &arg);
+                let table = crate::script::api_object::from_api(&arg);
+                return script_callback(cb.data.lua_ref, table);
             }
             let result = super::retired::nlua_call_ref(
                 cb.data.lua_ref,
@@ -467,12 +468,8 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
 }
 /// Native (kind 5) autocmd callbacks receive the same table as Lua callbacks.
 /// Native callbacks can request detachment, and a native panic also detaches.
-unsafe fn script_callback(cb: crate::value::Callback, arg: &ApiObject) -> bool {
+fn script_callback(id: i32, table: crate::script::Object) -> bool {
     use crate::script::{AutocmdEvent, NativeEvent, NativeRef, Object, native};
-    // SAFETY: kind 5 stores its ref in `lua_ref`.
-    let id = unsafe { cb.data.lua_ref };
-    // SAFETY: `arg` is the live dict built by `callback`.
-    let table = unsafe { crate::script::api_object::from_api(arg) };
     let Object::Dict(fields) = table else {
         unreachable!("autocmd argument is a dict")
     };
