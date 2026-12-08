@@ -1,7 +1,9 @@
 //! MessagePack byte emission and iterative Object traversal own one Rust boundary.
 use crate::{
     allocation::{reovim_xmalloc, reovim_xrealloc},
-    script::api_object::{ApiArray as Array, ApiData, ApiObject as Object, ApiString as String},
+    script::api_object::{
+        ApiArray as Array, ApiObject as Object, ApiPair as KeyValuePair, ApiString as String,
+    },
 };
 use core::{ffi::c_void, ptr};
 
@@ -204,21 +206,270 @@ fn next_doubled_capacity(mut current: usize, required: usize) -> usize {
 }
 
 #[inline]
-unsafe fn byte(out: *mut *mut u8, value: u8) {
-    // SAFETY: Caller guarantees `*out` points to at least 1 writable byte.
-    unsafe {
-        **out = value;
-        *out = (*out).add(1);
-    }
-}
-
-#[inline]
 unsafe fn bytes(out: *mut *mut u8, value: &[u8]) {
     // SAFETY: Caller guarantees `*out` points to at least `value.len()` writable bytes non-overlapping with `value`.
     unsafe {
         ptr::copy_nonoverlapping(value.as_ptr(), *out, value.len());
         *out = (*out).add(value.len());
     }
+}
+
+/// Safe Rust writer facade over a C-ABI `Buffer` (`start <= cursor <= end`, `flush` callback).
+pub(crate) struct PackWriter<'a> {
+    buf: &'a mut Buffer,
+}
+
+impl<'a> PackWriter<'a> {
+    /// Wraps a live `Buffer` reference.
+    ///
+    /// # Safety
+    /// `buf` must maintain `start <= cursor <= end` and a valid `flush` callback for `'a`.
+    #[inline]
+    pub(crate) unsafe fn new(buf: &'a mut Buffer) -> Self {
+        Self { buf }
+    }
+
+    #[inline]
+    fn room(&self) -> usize {
+        // SAFETY: `PackWriter` invariant guarantees `cursor <= end` within the same allocation.
+        unsafe { self.buf.end.offset_from(self.buf.cursor) as usize }
+    }
+
+    #[inline]
+    fn flush(&mut self) {
+        // SAFETY: `PackWriter` invariant guarantees `self.buf.flush` is valid for `self.buf`.
+        unsafe { (self.buf.flush)(self.buf) };
+    }
+
+    #[inline]
+    pub(crate) fn ensure_room(&mut self) {
+        if self.room() < 18 {
+            self.flush();
+        }
+    }
+
+    #[inline]
+    fn write_byte(&mut self, value: u8) {
+        debug_assert!(self.room() >= 1);
+        // SAFETY: Caller ensured at least 1 byte of room in `self.buf`.
+        unsafe {
+            *self.buf.cursor = value;
+            self.buf.cursor = self.buf.cursor.add(1);
+        }
+    }
+
+    #[inline]
+    fn write_slice(&mut self, value: &[u8]) {
+        if value.is_empty() {
+            return;
+        }
+        debug_assert!(self.room() >= value.len());
+        // SAFETY: Caller ensured at least `value.len()` bytes of room non-overlapping with `value`.
+        unsafe {
+            ptr::copy_nonoverlapping(value.as_ptr(), self.buf.cursor, value.len());
+            self.buf.cursor = self.buf.cursor.add(value.len());
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_raw(&mut self, data: &[u8]) {
+        let mut pos = 0;
+        while pos < data.len() {
+            let remaining = self.room();
+            let count = (data.len() - pos).min(remaining);
+            self.write_slice(&data[pos..pos + count]);
+            pos += count;
+            if pos < data.len() {
+                self.flush();
+            }
+        }
+        self.ensure_room();
+    }
+
+    #[inline]
+    fn write_integer(&mut self, value: i64) {
+        let mut scratch = [0u8; 9];
+        let n = encode_integer(value, &mut scratch);
+        self.write_slice(&scratch[..n]);
+    }
+
+    #[inline]
+    fn write_float8(&mut self, value: f64) {
+        let mut scratch = [0u8; 9];
+        let n = encode_float8(value, &mut scratch);
+        self.write_slice(&scratch[..n]);
+    }
+
+    #[inline]
+    fn write_string_header(&mut self, len: usize) {
+        let mut scratch = [0u8; 5];
+        let n = encode_string_header(len, &mut scratch);
+        self.write_slice(&scratch[..n]);
+    }
+
+    #[inline]
+    pub(crate) fn write_str(&mut self, data: &[u8]) {
+        self.write_string_header(data.len());
+        self.write_raw(data);
+    }
+
+    // Caller proves header + payload + trailing 18 room, so raw/check cannot flush.
+    #[inline]
+    fn write_str_ready(&mut self, data: &[u8]) {
+        self.write_string_header(data.len());
+        self.write_slice(data);
+    }
+
+    #[inline]
+    pub(crate) fn write_bin(&mut self, data: &[u8]) {
+        let mut scratch = [0u8; 5];
+        let n = encode_binary_header(data.len(), &mut scratch);
+        self.write_slice(&scratch[..n]);
+        self.write_raw(data);
+    }
+
+    #[inline]
+    pub(crate) fn write_handle(&mut self, kind: i32, value: i32) {
+        let mut scratch = [0u8; 12];
+        let n = encode_handle(kind, value, &mut scratch);
+        self.write_slice(&scratch[..n]);
+    }
+
+    #[inline]
+    fn write_container_header(&mut self, len: u32, map: bool) {
+        let mut scratch = [0u8; 5];
+        let n = encode_container_header(len, map, &mut scratch);
+        self.write_slice(&scratch[..n]);
+    }
+}
+
+#[inline]
+fn api_string_bytes<'a>(value: String) -> &'a [u8] {
+    if value.size == 0 {
+        &[]
+    } else {
+        // SAFETY: Valid `ApiString` carries a readable `data[..size]` slice for `'a`.
+        unsafe { core::slice::from_raw_parts(value.data, value.size) }
+    }
+}
+
+enum ObjectView<'a> {
+    Nil,
+    Boolean(bool),
+    Integer(i64),
+    Float(f64),
+    String(&'a [u8]),
+    Array(&'a [Object]),
+    Dict(&'a [KeyValuePair]),
+    Handle { kind: i32, value: i32 },
+    Other,
+}
+
+enum ObjectViewMut<'a> {
+    Nil,
+    Boolean(bool),
+    Integer(i64),
+    Float(f64),
+    String(&'a [u8]),
+    Array(&'a mut [Object]),
+    Dict(&'a mut [KeyValuePair]),
+    Handle { kind: i32, value: i32 },
+    LuaRef(&'a mut Object),
+    ScriptRef(&'a mut Object),
+    Other,
+}
+
+#[inline]
+fn view_object(value: &Object) -> ObjectView<'_> {
+    // SAFETY: `value.kind` identifies the active union arm of `value.data`.
+    unsafe {
+        match value.kind {
+            0 => ObjectView::Nil,
+            1 => ObjectView::Boolean(value.data.boolean),
+            2 => ObjectView::Integer(value.data.integer),
+            3 => ObjectView::Float(value.data.floating),
+            4 => ObjectView::String(api_string_bytes(value.data.string)),
+            5 => {
+                let array = value.data.array;
+                let items = if array.size == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(array.items, array.size)
+                };
+                ObjectView::Array(items)
+            }
+            6 => {
+                let dict = value.data.dict;
+                let pairs = if dict.size == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(dict.items, dict.size)
+                };
+                ObjectView::Dict(pairs)
+            }
+            8..=10 => ObjectView::Handle {
+                kind: value.kind,
+                value: value.data.integer as i32,
+            },
+            _ => ObjectView::Other,
+        }
+    }
+}
+
+#[inline]
+fn view_object_mut(value: &mut Object) -> ObjectViewMut<'_> {
+    // SAFETY: `value.kind` identifies the active union arm of `value.data`.
+    unsafe {
+        match value.kind {
+            0 => ObjectViewMut::Nil,
+            1 => ObjectViewMut::Boolean(value.data.boolean),
+            2 => ObjectViewMut::Integer(value.data.integer),
+            3 => ObjectViewMut::Float(value.data.floating),
+            4 => ObjectViewMut::String(api_string_bytes(value.data.string)),
+            5 => {
+                let array = value.data.array;
+                let items = if array.size == 0 {
+                    &mut []
+                } else {
+                    core::slice::from_raw_parts_mut(array.items, array.size)
+                };
+                ObjectViewMut::Array(items)
+            }
+            6 => {
+                let dict = value.data.dict;
+                let pairs = if dict.size == 0 {
+                    &mut []
+                } else {
+                    core::slice::from_raw_parts_mut(dict.items, dict.size)
+                };
+                ObjectViewMut::Dict(pairs)
+            }
+            7 => ObjectViewMut::LuaRef(value),
+            8..=10 => ObjectViewMut::Handle {
+                kind: value.kind,
+                value: value.data.integer as i32,
+            },
+            crate::script::api_object::SCRIPT_REF => ObjectViewMut::ScriptRef(value),
+            _ => ObjectViewMut::Other,
+        }
+    }
+}
+
+#[inline]
+fn consume_lua_ref(value: &mut Object) {
+    // SAFETY: Caller matched `ObjectViewMut::LuaRef` (`kind == 7`), so `lua_ref` is active.
+    unsafe {
+        super::packer_retired::api_free_luaref(value.data.lua_ref);
+        value.data.lua_ref = super::packer_retired::LUA_NOREF;
+    }
+}
+
+#[inline]
+fn consume_script_ref(value: &mut Object) {
+    if let Some((engine, id)) = crate::script::api_object::script_ref_parts(value) {
+        crate::script::free_ref(engine, id);
+    }
+    value.kind = 0;
 }
 
 /// # Safety
@@ -262,83 +513,45 @@ pub unsafe extern "C" fn reovim_rpc_mpack_float8(out: *mut *mut u8, value: f64) 
 /// `buffer` is a live `Buffer` with valid `cursor`, `end`, and `flush` callback.
 pub unsafe extern "C" fn reovim_rpc_mpack_check_buffer(buffer: *mut Buffer) {
     // SAFETY: Caller guarantees `buffer` is a valid `Buffer` with `cursor <= end`.
-    unsafe {
-        if (*buffer).end.offset_from((*buffer).cursor) < 18 {
-            ((*buffer).flush)(buffer);
-        }
-    }
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    writer.ensure_room();
 }
 
 /// # Safety
 /// `data[..len]` is readable and `buffer` is a live `Buffer`.
 pub unsafe extern "C" fn reovim_rpc_mpack_raw(data: *const u8, len: usize, buffer: *mut Buffer) {
     // SAFETY: Caller guarantees `data[..len]` is readable and `buffer` is valid with `cursor <= end`.
-    unsafe {
-        let mut pos = 0;
-        while pos < len {
-            let remaining = (*buffer).end.offset_from((*buffer).cursor) as usize;
-            let count = (len - pos).min(remaining);
-            ptr::copy_nonoverlapping(data.add(pos), (*buffer).cursor, count);
-            (*buffer).cursor = (*buffer).cursor.add(count);
-            pos += count;
-            if pos < len {
-                ((*buffer).flush)(buffer);
-            }
-        }
-        reovim_rpc_mpack_check_buffer(buffer);
-    }
-}
-
-#[inline]
-unsafe fn string_header(out: *mut *mut u8, len: usize) {
-    let mut buf = [0u8; 5];
-    let n = encode_string_header(len, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for the encoded string header (`<= 5` bytes).
-    unsafe { bytes(out, &buf[..n]) };
+    let slice = if len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(data, len) }
+    };
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    writer.write_raw(slice);
 }
 
 /// # Safety
 /// `value` is readable and `buffer` is a live `Buffer` with at least 5 bytes of header room.
 pub unsafe extern "C" fn reovim_rpc_mpack_str(value: String, buffer: *mut Buffer) {
     // SAFETY: Caller guarantees `buffer` is live with header room and `value.data[..value.size]` is readable.
-    unsafe {
-        string_header(ptr::addr_of_mut!((*buffer).cursor), value.size);
-        reovim_rpc_mpack_raw(value.data, value.size, buffer);
-    }
-}
-
-// Caller proves header + payload + trailing 18 room, so raw/check cannot flush.
-#[inline]
-unsafe fn string_ready(value: String, buffer: *mut Buffer) {
-    // SAFETY: Caller proved `buffer` has room for header + `value.size` + 18 trailing bytes.
-    unsafe {
-        string_header(ptr::addr_of_mut!((*buffer).cursor), value.size);
-        if value.size != 0 {
-            ptr::copy_nonoverlapping(value.data, (*buffer).cursor, value.size);
-        }
-        (*buffer).cursor = (*buffer).cursor.add(value.size);
-    }
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    writer.write_str(api_string_bytes(value));
 }
 
 /// # Safety
 /// `value` is readable and `buffer` is a live `Buffer` with at least 5 bytes of header room.
 pub unsafe extern "C" fn reovim_rpc_mpack_bin(value: String, buffer: *mut Buffer) {
-    let mut buf = [0u8; 5];
-    let n = encode_binary_header(value.size, &mut buf);
     // SAFETY: Caller guarantees `buffer` is live with header room and `value.data[..value.size]` is readable.
-    unsafe {
-        bytes(ptr::addr_of_mut!((*buffer).cursor), &buf[..n]);
-        reovim_rpc_mpack_raw(value.data, value.size, buffer);
-    }
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    writer.write_bin(api_string_bytes(value));
 }
 
 /// # Safety
 /// `buffer` is a live `Buffer` with at least 12 bytes of room.
 pub unsafe extern "C" fn reovim_rpc_mpack_handle(kind: i32, value: i32, buffer: *mut Buffer) {
-    let mut buf = [0u8; 12];
-    let n = encode_handle(kind, value, &mut buf);
     // SAFETY: Caller guarantees `buffer` is live with room for the encoded handle (`<= 8` bytes).
-    unsafe { bytes(ptr::addr_of_mut!((*buffer).cursor), &buf[..n]) };
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    writer.write_handle(kind, value);
 }
 
 /// # Safety
@@ -351,27 +564,23 @@ pub unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
     unsafe { bytes(out, &buf[..n]) };
 }
 
-#[derive(Clone, Copy)]
-struct Frame {
-    container: *mut Object,
-    index: usize,
+enum Frame<'a> {
+    Array(&'a mut [Object]),
+    Dict(&'a mut [KeyValuePair]),
 }
 
 /// Safe small-vector stack avoiding heap allocation for typical nesting depths (<= 16).
-struct SmallFrameStack {
-    inline: [Frame; 16],
+struct SmallFrameStack<'a> {
+    inline: [Option<Frame<'a>>; 16],
     inline_len: usize,
-    overflow: Vec<Frame>,
+    overflow: Vec<Frame<'a>>,
 }
 
-impl SmallFrameStack {
+impl<'a> SmallFrameStack<'a> {
     #[inline]
     fn new() -> Self {
         Self {
-            inline: [Frame {
-                container: ptr::null_mut(),
-                index: 0,
-            }; 16],
+            inline: [const { None }; 16],
             inline_len: 0,
             overflow: Vec::new(),
         }
@@ -383,9 +592,9 @@ impl SmallFrameStack {
     }
 
     #[inline]
-    fn push(&mut self, frame: Frame) {
+    fn push(&mut self, frame: Frame<'a>) {
         if self.inline_len < self.inline.len() && self.overflow.is_empty() {
-            self.inline[self.inline_len] = frame;
+            self.inline[self.inline_len] = Some(frame);
             self.inline_len += 1;
         } else {
             self.overflow.push(frame);
@@ -393,103 +602,89 @@ impl SmallFrameStack {
     }
 
     #[inline]
-    fn pop(&mut self) -> Option<Frame> {
+    fn pop(&mut self) -> Option<Frame<'a>> {
         if let Some(frame) = self.overflow.pop() {
             return Some(frame);
         }
         if self.inline_len > 0 {
             self.inline_len -= 1;
-            Some(self.inline[self.inline_len])
+            self.inline[self.inline_len].take()
         } else {
             None
         }
     }
 }
 
-/// # Safety
-/// Native buffer/object layout, header room, flush callback and object ownership remain valid.
 #[inline(never)]
-pub unsafe extern "C" fn reovim_rpc_mpack_object_inner(
-    mut current: *mut Object,
-    mut container: *mut Object,
-    mut index: usize,
-    buffer: *mut Buffer,
+fn pack_object_inner<'a>(
+    current: &'a mut Object,
+    mut active: Option<Frame<'a>>,
+    writer: &mut PackWriter<'_>,
 ) {
     let mut stack = SmallFrameStack::new();
-    // SAFETY: Caller guarantees `current`, `container` (when non-null), and `buffer` obey Neovim `mpack_object_inner` C ABI.
-    unsafe {
-        loop {
-            reovim_rpc_mpack_check_buffer(buffer);
-            let out = ptr::addr_of_mut!((*buffer).cursor);
-            match (*current).kind {
-                7 => {
-                    super::packer_retired::api_free_luaref((*current).data.lua_ref);
-                    (*current).data.lua_ref = super::packer_retired::LUA_NOREF;
-                    byte(out, 0xc0);
-                }
-                // Native callables serialize as nil, like Lua refs.
-                crate::script::api_object::SCRIPT_REF => {
-                    if let Some((engine, id)) =
-                        crate::script::api_object::script_ref_parts(&*current)
-                    {
-                        crate::script::free_ref(engine, id);
-                    }
-                    (*current).kind = 0;
-                    byte(out, 0xc0);
-                }
-                0 => byte(out, 0xc0),
-                1 => byte(out, 0xc2 | u8::from((*current).data.boolean)),
-                2 => reovim_rpc_mpack_integer(out, (*current).data.integer),
-                3 => reovim_rpc_mpack_float8(out, (*current).data.floating),
-                4 => reovim_rpc_mpack_str((*current).data.string, buffer),
-                8..=10 => {
-                    reovim_rpc_mpack_handle((*current).kind, (*current).data.integer as i32, buffer)
-                }
-                5 | 6 => {
-                    let array = (*current).kind == 5;
-                    let count = if array {
-                        (*current).data.array.size
-                    } else {
-                        (*current).data.dict.size
-                    };
-                    container_header(out, count as u32, !array);
-                    if count > 0 {
-                        if array && count == 1 {
-                            current = (*current).data.array.items;
-                            continue;
-                        }
-                        if !container.is_null() {
-                            stack.push(Frame { container, index });
-                        }
-                        container = current;
-                        index = 0;
-                    }
-                }
-                _ => {}
+    let mut next = Some(current);
+    while let Some(obj) = next.take() {
+        writer.ensure_room();
+        match view_object_mut(obj) {
+            ObjectViewMut::LuaRef(obj) => {
+                consume_lua_ref(obj);
+                writer.write_byte(0xc0);
             }
-            if container.is_null() {
-                let Some(frame) = stack.pop() else {
-                    break;
-                };
-                container = frame.container;
-                index = frame.index;
+            // Native callables serialize as nil, like Lua refs.
+            ObjectViewMut::ScriptRef(obj) => {
+                consume_script_ref(obj);
+                writer.write_byte(0xc0);
             }
-            if (*container).kind == 5 {
-                let arr = (*container).data.array;
-                current = arr.items.add(index);
-                index += 1;
-                if index >= arr.size {
-                    container = ptr::null_mut();
+            ObjectViewMut::Nil => writer.write_byte(0xc0),
+            ObjectViewMut::Boolean(b) => writer.write_byte(0xc2 | u8::from(b)),
+            ObjectViewMut::Integer(i) => writer.write_integer(i),
+            ObjectViewMut::Float(f) => writer.write_float8(f),
+            ObjectViewMut::String(s) => writer.write_str(s),
+            ObjectViewMut::Handle { kind, value } => writer.write_handle(kind, value),
+            ObjectViewMut::Array(items) => {
+                writer.write_container_header(items.len() as u32, false);
+                if let Some((first, rest)) = items.split_first_mut() {
+                    if !rest.is_empty() {
+                        if let Some(prev) = active.take() {
+                            stack.push(prev);
+                        }
+                        active = Some(Frame::Array(rest));
+                    }
+                    next = Some(first);
+                    continue;
                 }
-            } else {
-                let dict = (*container).data.dict;
-                let pair = dict.items.add(index);
-                index += 1;
-                reovim_rpc_mpack_check_buffer(buffer);
-                reovim_rpc_mpack_str((*pair).key, buffer);
-                current = ptr::addr_of_mut!((*pair).value);
-                if index >= dict.size {
-                    container = ptr::null_mut();
+            }
+            ObjectViewMut::Dict(pairs) => {
+                writer.write_container_header(pairs.len() as u32, true);
+                if !pairs.is_empty() {
+                    if let Some(prev) = active.take() {
+                        stack.push(prev);
+                    }
+                    active = Some(Frame::Dict(pairs));
+                }
+            }
+            ObjectViewMut::Other => {}
+        }
+        let Some(frame) = active.take().or_else(|| stack.pop()) else {
+            break;
+        };
+        match frame {
+            Frame::Array(items) => {
+                if let Some((first, rest)) = items.split_first_mut() {
+                    if !rest.is_empty() {
+                        active = Some(Frame::Array(rest));
+                    }
+                    next = Some(first);
+                }
+            }
+            Frame::Dict(pairs) => {
+                if let Some((first, rest)) = pairs.split_first_mut() {
+                    if !rest.is_empty() {
+                        active = Some(Frame::Dict(rest));
+                    }
+                    writer.ensure_room();
+                    writer.write_str(api_string_bytes(first.key));
+                    next = Some(&mut first.value);
                 }
             }
         }
@@ -497,93 +692,102 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object_inner(
     debug_assert!(stack.is_empty());
 }
 
-#[inline]
-unsafe fn primitive(value: *mut Object, out: *mut *mut u8) -> bool {
-    // SAFETY: Caller guarantees `value` is a valid `Object` and `*out` has at least 9 writable bytes.
-    unsafe {
-        match (*value).kind {
-            0 => byte(out, 0xc0),
-            1 => byte(out, 0xc2 | u8::from((*value).data.boolean)),
-            2 => reovim_rpc_mpack_integer(out, (*value).data.integer),
-            3 => reovim_rpc_mpack_float8(out, (*value).data.floating),
-            _ => return false,
+/// # Safety
+/// Native buffer/object layout, header room, flush callback and object ownership remain valid.
+#[inline(never)]
+pub unsafe extern "C" fn reovim_rpc_mpack_object_inner(
+    current: *mut Object,
+    container: *mut Object,
+    index: usize,
+    buffer: *mut Buffer,
+) {
+    // SAFETY: Caller guarantees `current`, `container` (when non-null), and `buffer` obey Neovim `mpack_object_inner` C ABI.
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    let active = if container.is_null() {
+        None
+    } else {
+        match view_object_mut(unsafe { &mut *container }) {
+            ObjectViewMut::Array(items) if index < items.len() => {
+                Some(Frame::Array(&mut items[index..]))
+            }
+            ObjectViewMut::Dict(pairs) if index < pairs.len() => {
+                Some(Frame::Dict(&mut pairs[index..]))
+            }
+            _ => None,
         }
-        true
-    }
+    };
+    pack_object_inner(unsafe { &mut *current }, active, &mut writer);
 }
 
 #[inline]
-unsafe fn array_prefix(value: Array, buffer: *mut Buffer) -> usize {
-    // SAFETY: Caller guarantees `value.items[..value.size]` and `buffer` are valid.
-    unsafe {
-        let mut index = 0;
-        while index < value.size && (*buffer).end.offset_from((*buffer).cursor) >= 18 {
-            if !primitive(value.items.add(index), ptr::addr_of_mut!((*buffer).cursor)) {
-                break;
-            }
-            index += 1;
-        }
-        index
+fn emit_primitive(value: &Object, writer: &mut PackWriter<'_>) -> bool {
+    match view_object(value) {
+        ObjectView::Nil => writer.write_byte(0xc0),
+        ObjectView::Boolean(b) => writer.write_byte(0xc2 | u8::from(b)),
+        ObjectView::Integer(i) => writer.write_integer(i),
+        ObjectView::Float(f) => writer.write_float8(f),
+        _ => return false,
     }
+    true
+}
+
+#[inline]
+fn pack_array_prefix(items: &[Object], writer: &mut PackWriter<'_>) -> usize {
+    let mut index = 0;
+    while index < items.len() && writer.room() >= 18 {
+        if !emit_primitive(&items[index], writer) {
+            break;
+        }
+        index += 1;
+    }
+    index
 }
 
 // These leaves never call flush at the stated capacity. LuaRef and nonprimitive
 // child containers remain in the reentrant general traversal.
 #[inline]
-unsafe fn leaf_fits(value: *mut Object, room: usize) -> bool {
+fn leaf_fits(value: &Object, room: usize) -> bool {
     if room < 18 {
         return false;
     }
-    // SAFETY: Caller guarantees `value` and its active union payload are valid.
-    unsafe {
-        match (*value).kind {
-            0..=3 => true,
-            4 => room >= 23 && (*value).data.string.size <= room - 23,
-            5 => {
-                let array = (*value).data.array;
-                if array.size == 0 {
-                    return true;
-                }
-                if room < 23 || array.size > (room - 23) / 9 {
-                    return false;
-                }
-                for i in 0..array.size {
-                    if !matches!((*array.items.add(i)).kind, 0..=3) {
-                        return false;
-                    }
-                }
-                true
-            }
-            6 => (*value).data.dict.size == 0,
-            8..=10 => room >= 36,
-            _ => false,
+    match view_object(value) {
+        ObjectView::Nil | ObjectView::Boolean(_) | ObjectView::Integer(_) | ObjectView::Float(_) => {
+            true
         }
+        ObjectView::String(s) => room >= 23 && s.len() <= room - 23,
+        ObjectView::Array(items) => {
+            if items.is_empty() {
+                return true;
+            }
+            if room < 23 || items.len() > (room - 23) / 9 {
+                return false;
+            }
+            items.iter().all(|item| matches!(item.kind, 0..=3))
+        }
+        ObjectView::Dict(pairs) => pairs.is_empty(),
+        ObjectView::Handle { .. } => room >= 36,
+        ObjectView::Other => false,
     }
 }
 
 #[inline]
-unsafe fn leaf_emit(value: *mut Object, buffer: *mut Buffer) {
-    // SAFETY: Caller proved `leaf_fits(value, room)` so no flush can occur.
-    unsafe {
-        let out = ptr::addr_of_mut!((*buffer).cursor);
-        match (*value).kind {
-            4 => string_ready((*value).data.string, buffer),
-            5 => {
-                let array = (*value).data.array;
-                if array.size == 0 {
-                    byte(out, 0x90);
-                } else {
-                    container_header(out, array.size as u32, false);
-                    for i in 0..array.size {
-                        primitive(array.items.add(i), out);
-                    }
+fn emit_leaf(value: &Object, writer: &mut PackWriter<'_>) {
+    match view_object(value) {
+        ObjectView::String(s) => writer.write_str_ready(s),
+        ObjectView::Array(items) => {
+            if items.is_empty() {
+                writer.write_byte(0x90);
+            } else {
+                writer.write_container_header(items.len() as u32, false);
+                for item in items {
+                    emit_primitive(item, writer);
                 }
             }
-            6 => byte(out, 0x80),
-            8..=10 => reovim_rpc_mpack_handle((*value).kind, (*value).data.integer as i32, buffer),
-            _ => {
-                primitive(value, out);
-            }
+        }
+        ObjectView::Dict(_) => writer.write_byte(0x80),
+        ObjectView::Handle { kind, value } => writer.write_handle(kind, value),
+        _ => {
+            emit_primitive(value, writer);
         }
     }
 }
@@ -591,195 +795,201 @@ unsafe fn leaf_emit(value: *mut Object, buffer: *mut Buffer) {
 // A string run uses one type/capacity classification per element. Keep this
 // dispatcher out of the existing empty/handle/general leaf loop.
 #[inline(never)]
-unsafe fn array_strings(owner: *mut Object, array: Array, mut index: usize, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `owner`, `array.items[index..array.size]`, and `buffer` are valid.
-    unsafe {
-        while index < array.size {
-            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
-            let value = array.items.add(index);
-            if room >= 23 && (*value).kind == 4 && (*value).data.string.size <= room - 23 {
-                string_ready((*value).data.string, buffer);
-                index += 1;
-            } else if room >= 18 && matches!((*value).kind, 0..=3) {
-                let tail = Array {
-                    items: value,
-                    size: array.size - index,
-                    capacity: array.size - index,
-                };
-                index += array_prefix(tail, buffer);
-            } else {
-                array_remainder(owner, array, index, buffer);
-                return;
-            }
+fn pack_array_strings(mut items: &mut [Object], writer: &mut PackWriter<'_>) {
+    while !items.is_empty() {
+        let room = writer.room();
+        if room >= 23
+            && let ObjectView::String(s) = view_object(&items[0])
+            && s.len() <= room - 23
+        {
+            writer.write_str_ready(s);
+            items = &mut items[1..];
+        } else if room >= 18 && matches!(items[0].kind, 0..=3) {
+            let consumed = pack_array_prefix(items, writer);
+            items = &mut items[consumed..];
+        } else {
+            pack_array_remainder(items, writer);
+            return;
         }
     }
 }
 
 #[inline(never)]
-unsafe fn array_remainder(owner: *mut Object, array: Array, mut index: usize, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `owner`, `array.items[index..array.size]`, and `buffer` are valid.
-    unsafe {
-        let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
-        if index < array.size && room >= 23 {
-            let current = array.items.add(index);
-            if (*current).kind == 4 && (*current).data.string.size <= room - 23 {
-                array_strings(owner, array, index, buffer);
-                return;
+fn pack_array_remainder(mut items: &mut [Object], writer: &mut PackWriter<'_>) {
+    let room = writer.room();
+    if let Some(first) = items.first()
+        && room >= 23
+        && let ObjectView::String(s) = view_object(first)
+        && s.len() <= room - 23
+    {
+        pack_array_strings(items, writer);
+        return;
+    }
+    while let Some((current, rest)) = items.split_first_mut() {
+        let room = writer.room();
+        if room >= 18 {
+            let empty = match view_object(current) {
+                ObjectView::Array([]) => Some(0x90),
+                ObjectView::Dict([]) => Some(0x80),
+                _ => None,
+            };
+            if let Some(tag) = empty {
+                writer.write_byte(tag);
+                items = rest;
+                continue;
             }
         }
-        while index < array.size {
-            let current = array.items.add(index);
-            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
-            if room >= 18 {
-                let empty = match (*current).kind {
-                    5 if (*current).data.array.size == 0 => Some(0x90),
-                    6 if (*current).data.dict.size == 0 => Some(0x80),
-                    _ => None,
-                };
-                if let Some(tag) = empty {
-                    byte(ptr::addr_of_mut!((*buffer).cursor), tag);
-                    index += 1;
-                    continue;
-                }
-            }
-            if !leaf_fits(current, room) {
-                reovim_rpc_mpack_object_inner(
-                    current,
-                    if index + 1 < array.size {
-                        owner
-                    } else {
-                        ptr::null_mut()
-                    },
-                    index + 1,
-                    buffer,
-                );
-                return;
-            }
-            leaf_emit(current, buffer);
-            index += 1;
-            if index < array.size
-                && (*buffer).end.offset_from((*buffer).cursor) >= 18
-                && matches!((*array.items.add(index)).kind, 0..=3)
-            {
-                let remaining = Array {
-                    items: array.items.add(index),
-                    size: array.size - index,
-                    capacity: array.size - index,
-                };
-                index += array_prefix(remaining, buffer);
-            }
+        if !leaf_fits(current, room) {
+            let next_frame = (!rest.is_empty()).then_some(Frame::Array(rest));
+            pack_object_inner(current, next_frame, writer);
+            return;
+        }
+        emit_leaf(current, writer);
+        items = rest;
+        if let Some(next) = items.first()
+            && writer.room() >= 18
+            && matches!(next.kind, 0..=3)
+        {
+            let consumed = pack_array_prefix(items, writer);
+            items = &mut items[consumed..];
         }
     }
 }
 
 #[inline]
-unsafe fn dict_prefix(value: crate::script::api_object::ApiDict, buffer: *mut Buffer) -> usize {
-    // SAFETY: Caller guarantees `value.items[..value.size]` and `buffer` are valid.
-    unsafe {
-        let mut index = 0;
-        while index < value.size {
-            let pair = value.items.add(index);
-            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
-            // Header <= 5 bytes, primitive <= 9; both key/value checks stay ready.
-            if room < 23 || (*pair).key.size > room - 23 || !matches!((*pair).value.kind, 0..=3) {
-                break;
-            }
-            string_ready((*pair).key, buffer);
-            primitive(
-                ptr::addr_of_mut!((*pair).value),
-                ptr::addr_of_mut!((*buffer).cursor),
-            );
-            index += 1;
+fn pack_dict_prefix(pairs: &[KeyValuePair], writer: &mut PackWriter<'_>) -> usize {
+    let mut index = 0;
+    while index < pairs.len() {
+        let pair = &pairs[index];
+        let room = writer.room();
+        let key = api_string_bytes(pair.key);
+        // Header <= 5 bytes, primitive <= 9; both key/value checks stay ready.
+        if room < 23 || key.len() > room - 23 || !matches!(pair.value.kind, 0..=3) {
+            break;
         }
-        index
+        writer.write_str_ready(key);
+        emit_primitive(&pair.value, writer);
+        index += 1;
+    }
+    index
+}
+
+#[inline(never)]
+fn pack_dict_remainder(mut pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_>) {
+    while let Some((pair, rest)) = pairs.split_first_mut() {
+        let room = writer.room();
+        let key = api_string_bytes(pair.key);
+        if room < 23 || key.len() > room - 23 || !leaf_fits(&pair.value, room - 5 - key.len()) {
+            writer.ensure_room();
+            writer.write_str(key);
+            let next_frame = (!rest.is_empty()).then_some(Frame::Dict(rest));
+            pack_object_inner(&mut pair.value, next_frame, writer);
+            return;
+        }
+        writer.write_str_ready(key);
+        emit_leaf(&pair.value, writer);
+        let consumed = pack_dict_prefix(rest, writer);
+        pairs = &mut rest[consumed..];
     }
 }
 
 #[inline(never)]
-unsafe fn dictionary_remainder(
-    owner: *mut Object,
-    dict: crate::script::api_object::ApiDict,
-    mut index: usize,
-    buffer: *mut Buffer,
-) {
-    // SAFETY: Caller guarantees `owner`, `dict.items[index..dict.size]`, and `buffer` are valid.
-    unsafe {
-        while index < dict.size {
-            let pair = dict.items.add(index);
-            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
-            if room < 23
-                || (*pair).key.size > room - 23
-                || !leaf_fits(
-                    ptr::addr_of_mut!((*pair).value),
-                    room - 5 - (*pair).key.size,
-                )
-            {
-                reovim_rpc_mpack_check_buffer(buffer);
-                reovim_rpc_mpack_str((*pair).key, buffer);
-                reovim_rpc_mpack_object_inner(
-                    ptr::addr_of_mut!((*pair).value),
-                    if index + 1 < dict.size {
-                        owner
-                    } else {
-                        ptr::null_mut()
-                    },
-                    index + 1,
-                    buffer,
-                );
-                return;
-            }
-            string_ready((*pair).key, buffer);
-            leaf_emit(ptr::addr_of_mut!((*pair).value), buffer);
-            index += 1;
-            let remaining = crate::script::api_object::ApiDict {
-                items: dict.items.add(index),
-                size: dict.size - index,
-                capacity: dict.size - index,
-            };
-            index += dict_prefix(remaining, buffer);
-        }
-    }
-}
-
-#[inline(never)]
-unsafe fn dictionary_ready(value: *mut Object, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `value` is a dictionary `Object` and `buffer` has at least 18 bytes of room.
-    unsafe {
-        let out = ptr::addr_of_mut!((*buffer).cursor);
-        let dict = (*value).data.dict;
-        container_header(out, dict.size as u32, true);
-        let index = dict_prefix(dict, buffer);
-        if index < dict.size {
-            dictionary_remainder(value, dict, index, buffer);
-        }
+fn pack_dictionary_ready(pairs: &mut [KeyValuePair], writer: &mut PackWriter<'_>) {
+    writer.write_container_header(pairs.len() as u32, true);
+    let consumed = pack_dict_prefix(pairs, writer);
+    if consumed < pairs.len() {
+        pack_dict_remainder(&mut pairs[consumed..], writer);
     }
 }
 
 // Keep nil's established entry free of the traversal/scalar dispatch frame.
 #[inline(never)]
-unsafe fn object_ready(value: *mut Object, buffer: *mut Buffer) {
-    // SAFETY: Caller guarantees `value` is a valid `Object` and `buffer` has at least 18 bytes of room.
-    unsafe {
-        let out = ptr::addr_of_mut!((*buffer).cursor);
-        match (*value).kind {
-            1 => byte(out, 0xc2 | u8::from((*value).data.boolean)),
-            2 => reovim_rpc_mpack_integer(out, (*value).data.integer),
-            3 => reovim_rpc_mpack_float8(out, (*value).data.floating),
-            4 => reovim_rpc_mpack_str((*value).data.string, buffer),
-            8..=10 => reovim_rpc_mpack_handle((*value).kind, (*value).data.integer as i32, buffer),
-            5 => {
-                let array = (*value).data.array;
-                container_header(out, array.size as u32, false);
-                let index = array_prefix(array, buffer);
-                if index < array.size {
-                    array_remainder(value, array, index, buffer);
-                }
-            }
-            6 if (*value).data.dict.size == 0 => byte(out, 0x80),
-            _ => {
-                reovim_rpc_mpack_object_inner(value, ptr::null_mut(), 0, buffer);
+fn pack_object_ready(value: &mut Object, writer: &mut PackWriter<'_>) {
+    match view_object_mut(value) {
+        ObjectViewMut::Boolean(b) => writer.write_byte(0xc2 | u8::from(b)),
+        ObjectViewMut::Integer(i) => writer.write_integer(i),
+        ObjectViewMut::Float(f) => writer.write_float8(f),
+        ObjectViewMut::String(s) => writer.write_str(s),
+        ObjectViewMut::Handle { kind, value } => writer.write_handle(kind, value),
+        ObjectViewMut::Array(items) => {
+            writer.write_container_header(items.len() as u32, false);
+            let consumed = pack_array_prefix(items, writer);
+            if consumed < items.len() {
+                pack_array_remainder(&mut items[consumed..], writer);
             }
         }
+        ObjectViewMut::Dict([]) => writer.write_byte(0x80),
+        _ => pack_object_inner(value, None, writer),
+    }
+}
+
+pub(crate) fn pack_object(value: &mut Object, writer: &mut PackWriter<'_>) {
+    // Nil bypasses even the call frame and host-dependent scalar dispatch.
+    if value.kind == 0 && writer.room() >= 18 {
+        writer.write_byte(0xc0);
+        return;
+    }
+    if writer.room() < 18 {
+        pack_object_inner(value, None, writer);
+        return;
+    }
+    // Nested arrays keep the direct general entry. Dictionaries use a separate
+    // frame so their batching does not enlarge the scalar-array dispatcher.
+    match view_object_mut(value) {
+        ObjectViewMut::Dict(pairs) => {
+            if pairs.is_empty() {
+                writer.write_byte(0x80);
+            } else {
+                pack_dictionary_ready(pairs, writer);
+            }
+            return;
+        }
+        ObjectViewMut::Array(items) => {
+            if items.is_empty() {
+                writer.write_byte(0x90);
+                return;
+            }
+            if items.len() == 1 && writer.room() >= 19 {
+                match view_object(&items[0]) {
+                    ObjectView::Nil
+                    | ObjectView::Boolean(_)
+                    | ObjectView::Integer(_)
+                    | ObjectView::Float(_) => {
+                        writer.write_byte(0x91);
+                        emit_primitive(&items[0], writer);
+                        return;
+                    }
+                    ObjectView::String(s) if leaf_fits(&items[0], writer.room() - 1) => {
+                        writer.write_byte(0x91);
+                        writer.write_str_ready(s);
+                        return;
+                    }
+                    ObjectView::Array([]) => {
+                        writer.write_slice(&[0x91, 0x90]);
+                        return;
+                    }
+                    ObjectView::Dict([]) => {
+                        writer.write_slice(&[0x91, 0x80]);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if !items.is_empty() && writer.room() >= 23 && matches!(items[0].kind, 8..=10) {
+                pack_object_inner(value, None, writer);
+                return;
+            }
+        }
+        _ => {}
+    }
+    pack_object_ready(value, writer);
+}
+
+fn pack_object_array(items: &mut [Object], writer: &mut PackWriter<'_>) {
+    writer.write_container_header(items.len() as u32, false);
+    let consumed = pack_array_prefix(items, writer);
+    if consumed < items.len() {
+        pack_array_remainder(&mut items[consumed..], writer);
     }
 }
 
@@ -787,21 +997,13 @@ unsafe fn object_ready(value: *mut Object, buffer: *mut Buffer) {
 /// `value` holds valid `Object`s and `buffer` is a live `Buffer` with header room.
 pub unsafe extern "C" fn reovim_rpc_mpack_object_array(value: Array, buffer: *mut Buffer) {
     // SAFETY: Caller guarantees `value.items[..value.size]` and `buffer` are valid.
-    unsafe {
-        container_header(
-            ptr::addr_of_mut!((*buffer).cursor),
-            value.size as u32,
-            false,
-        );
-        let index = array_prefix(value, buffer);
-        if index < value.size {
-            let mut object = Object {
-                kind: 5,
-                data: ApiData { array: value },
-            };
-            array_remainder(ptr::addr_of_mut!(object), value, index, buffer);
-        }
-    }
+    let items = if value.size == 0 {
+        &mut []
+    } else {
+        unsafe { core::slice::from_raw_parts_mut(value.items, value.size) }
+    };
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    pack_object_array(items, &mut writer);
 }
 
 /// # Safety
@@ -870,69 +1072,8 @@ pub unsafe extern "C" fn reovim_rpc_packer_take_string(buffer: *mut Buffer) -> S
 /// Native object/buffer/host layouts and flush callback lifetime remain valid.
 pub unsafe extern "C" fn reovim_rpc_mpack_object(value: *mut Object, buffer: *mut Buffer) {
     // SAFETY: Caller guarantees `value` and `buffer` obey Neovim `mpack_object` C ABI.
-    unsafe {
-        // Nil bypasses even the call frame and host-dependent scalar dispatch.
-        if (*value).kind == 0 && (*buffer).end.offset_from((*buffer).cursor) >= 18 {
-            byte(ptr::addr_of_mut!((*buffer).cursor), 0xc0);
-            return;
-        }
-        if (*buffer).end.offset_from((*buffer).cursor) < 18 {
-            reovim_rpc_mpack_object_inner(value, ptr::null_mut(), 0, buffer);
-            return;
-        }
-        // Nested arrays keep the direct general entry. Dictionaries use a separate
-        // frame so their batching does not enlarge the scalar-array dispatcher.
-        if (*value).kind == 6 {
-            if (*value).data.dict.size == 0 {
-                byte(ptr::addr_of_mut!((*buffer).cursor), 0x80);
-            } else {
-                dictionary_ready(value, buffer);
-            }
-            return;
-        }
-        if (*value).kind == 5 {
-            let array = (*value).data.array;
-            if array.size == 0 {
-                byte(ptr::addr_of_mut!((*buffer).cursor), 0x90);
-                return;
-            }
-            if array.size == 1 && (*buffer).end.offset_from((*buffer).cursor) >= 19 {
-                match (*array.items).kind {
-                    0..=3 => {
-                        byte(ptr::addr_of_mut!((*buffer).cursor), 0x91);
-                        primitive(array.items, ptr::addr_of_mut!((*buffer).cursor));
-                        return;
-                    }
-                    4 if leaf_fits(
-                        array.items,
-                        (*buffer).end.offset_from((*buffer).cursor) as usize - 1,
-                    ) =>
-                    {
-                        byte(ptr::addr_of_mut!((*buffer).cursor), 0x91);
-                        string_ready((*array.items).data.string, buffer);
-                        return;
-                    }
-                    5 if (*array.items).data.array.size == 0 => {
-                        bytes(ptr::addr_of_mut!((*buffer).cursor), &[0x91, 0x90]);
-                        return;
-                    }
-                    6 if (*array.items).data.dict.size == 0 => {
-                        bytes(ptr::addr_of_mut!((*buffer).cursor), &[0x91, 0x80]);
-                        return;
-                    }
-                    _ => {}
-                }
-            }
-            if array.size > 0
-                && (*buffer).end.offset_from((*buffer).cursor) >= 23
-                && matches!((*array.items).kind, 8..=10)
-            {
-                reovim_rpc_mpack_object_inner(value, ptr::null_mut(), 0, buffer);
-                return;
-            }
-        }
-        object_ready(value, buffer);
-    }
+    let mut writer = unsafe { PackWriter::new(&mut *buffer) };
+    pack_object(unsafe { &mut *value }, &mut writer);
 }
 
 crate::foundations::layout!(
@@ -1023,19 +1164,51 @@ mod tests {
 
     #[test]
     fn small_frame_stack_inline_and_overflow_lifo() {
+        let mut backing = vec![
+            Object {
+                kind: 0,
+                data: crate::script::api_object::ApiData { integer: 0 },
+            };
+            24
+        ];
         let mut stack = SmallFrameStack::new();
         assert!(stack.is_empty());
+        let mut rem: &mut [Object] = &mut backing[..];
         for i in 0..24 {
-            stack.push(Frame {
-                container: ptr::null_mut(),
-                index: i,
-            });
+            let (head, tail) = rem.split_at_mut(1);
+            head[0].kind = i as i32;
+            stack.push(Frame::Array(head));
+            rem = tail;
         }
         assert!(!stack.is_empty());
         for i in (0..24).rev() {
-            assert_eq!(stack.pop().unwrap().index, i);
+            match stack.pop() {
+                Some(Frame::Array(slice)) => assert_eq!(slice[0].kind, i as i32),
+                _ => panic!("expected Frame::Array"),
+            }
         }
         assert!(stack.is_empty());
         assert!(stack.pop().is_none());
+    }
+
+    #[test]
+    fn leaf_fits_and_next_doubled_capacity_invariants() {
+        let nil = Object {
+            kind: 0,
+            data: crate::script::api_object::ApiData { integer: 0 },
+        };
+        assert!(!leaf_fits(&nil, 17));
+        assert!(leaf_fits(&nil, 18));
+
+        let handle = Object {
+            kind: 8,
+            data: crate::script::api_object::ApiData { integer: 1 },
+        };
+        assert!(!leaf_fits(&handle, 35));
+        assert!(leaf_fits(&handle, 36));
+
+        assert_eq!(next_doubled_capacity(64, 64), 64);
+        assert_eq!(next_doubled_capacity(64, 65), 128);
+        assert_eq!(next_doubled_capacity(64, 260), 512);
     }
 }
