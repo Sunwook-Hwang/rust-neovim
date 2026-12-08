@@ -52,7 +52,7 @@ macro_rules! motion {
  };
 }
 motion!(reovim_beginline,(flags:i32)->(),_h,{
- if flags&2!=0&&*super::retired::p_sol()==0{crate::input::edit::lifecycle::advance(window().cast(),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());}else{
+ if flags&2!=0&&*super::retired::p_sol()==0{crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());}else{
   (*cursor()).col=0;(*cursor()).extra=0;
   if flags&3!=0{let mut p=super::arrow::current_line();while matches!(*p,b' '|b'\t')&&!(flags&4!=0&&*p.add(1)==0){(*cursor()).col+=1;p=p.add(1);}}
   *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
@@ -61,7 +61,7 @@ motion!(reovim_beginline,(flags:i32)->(),_h,{
 motion!(reovim_oneright,()->i32,_h,{
  if super::lifecycle::virtual_active(window().cast()){
   let saved= *cursor();let p=super::lifecycle::cursor_text();let width=if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),crate::value::expression::text::chartab()){crate::value::expression::text::reovim_ptr2cells(p)}else{1};
-  crate::input::edit::lifecycle::advance(window().cast(),crate::input::edit::lifecycle::visual_column()+width);*window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
+  crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),crate::input::edit::lifecycle::visual_column()+width);*window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
   return i32::from(saved.col!=(*cursor()).col||saved.extra!=(*cursor()).extra);
  }
  // Resolve the window and viewport once: the per-step stores below would otherwise force the host chains to be reloaded.
@@ -73,7 +73,7 @@ motion!(reovim_oneright,()->i32,_h,{
 motion!(reovim_oneleft,()->i32,_h,{
  if super::lifecycle::virtual_active(window().cast()){
   let v=crate::input::edit::lifecycle::visual_column();if v==0{return 0;}let mut width=1;
-  loop{crate::input::edit::lifecycle::advance(window().cast(),v-width);if crate::input::edit::lifecycle::visual_column()<v{break;}width+=1;}
+  loop{crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),v-width);if crate::input::edit::lifecycle::visual_column()<v{break;}width+=1;}
   if (*cursor()).extra==1{let p=super::lifecycle::cursor_text();if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),crate::value::expression::text::chartab())&&crate::value::expression::text::reovim_ptr2cells(p)>1{(*cursor()).extra=0;}}
   *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;adjust_skip();return 1;
  }
@@ -92,7 +92,7 @@ motion!(reovim_cursor_up_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->()
 });
 motion!(reovim_cursor_up,(count:i32,update:bool)->i32,h,{
  if count>0&&(*cursor()).line<=1{return 0;}reovim_cursor_up_inner(window().cast(),count,false);
- crate::input::edit::lifecycle::advance(window().cast(),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
+ crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
 });
 motion!(reovim_cursor_down_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),_h,{
  let mut n=count;let mut line=(*position(win)).line;let lines=line_count(win);
@@ -104,7 +104,7 @@ motion!(reovim_cursor_down_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->
 motion!(reovim_cursor_down,(count:i32,update:bool)->i32,h,{
 let mut line=(*cursor()).line;
  fold_window(window().cast(),line,ptr::null_mut(),&mut line,true,ptr::null_mut());if count>0&&line>=line_count(window().cast()){return 0;}
- reovim_cursor_down_inner(window().cast(),count,false);crate::input::edit::lifecycle::advance(window().cast(),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
+ reovim_cursor_down_inner(window().cast(),count,false);crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
 });
 
 pub(crate) use crate::cursor::viewport::reovim_adjust_skipcol as adjust_skip;

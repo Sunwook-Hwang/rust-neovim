@@ -57,13 +57,6 @@ fn selection_ptr() -> *const *mut u8 {
         .cast_const()
         .cast()
 }
-macro_rules! shape {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
- /// # Safety
- /// Native table, global mode state, arena and callback order obey the original cursor-style contract.
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
- };
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParseError {
     MissingColon,
@@ -274,7 +267,7 @@ fn parse_guicursor_into(
     Ok(())
 }
 
-unsafe fn parse(what: i32) -> *const u8 {
+pub fn reovim_parse_shape_opt(what: i32) -> *const u8 {
     // SAFETY: `p_guicursor` and `shape_table` are initialized NUL-terminated/fixed-size globals.
     unsafe {
         let opt = *option_ptr();
@@ -316,6 +309,7 @@ fn number(n: i32) -> ApiObject {
     }
 }
 unsafe fn string(p: *mut u8) -> ApiObject {
+    // SAFETY: Caller supplies a valid NUL-terminated UTF-8 string pointer `p`.
     unsafe {
         ApiObject {
             kind: 4,
@@ -329,6 +323,7 @@ unsafe fn string(p: *mut u8) -> ApiObject {
     }
 }
 unsafe fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
+    // SAFETY: Caller pre-allocated `dict.items` with capacity strictly greater than `dict.size`.
     unsafe {
         dict.items.add(dict.size).write(ApiPair {
             key: ApiString {
@@ -340,7 +335,10 @@ unsafe fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
         dict.size += 1;
     }
 }
-unsafe fn styles(arena: *mut c_void) -> ApiArray {
+/// # Safety
+/// `arena` must be a valid Neovim `Arena *` for the duration of the call.
+pub unsafe fn reovim_mode_style_array(arena: *mut c_void) -> ApiArray {
+    // SAFETY: Caller supplies a valid `arena` pointer; `shape_table` is a live 18-entry static.
     unsafe {
         let mut all = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
             arena.cast(),
@@ -397,17 +395,71 @@ unsafe fn styles(arena: *mut c_void) -> ApiArray {
         all
     }
 }
-shape!(reovim_clear_shape_table,()->(),h,{clear_table(&mut *table_ptr().cast::<[Entry; 18]>())});
-shape!(reovim_parse_shape_opt,(what:i32)->*const u8,h,{parse(what)});
-shape!(reovim_mode_style_array,(arena:*mut c_void)->ApiArray,h,{styles(arena)});
-shape!(reovim_cursor_is_block_during_visual,(exclusive:bool)->bool,_h,{let p=table_ptr().add(if exclusive{8}else{1});(*p).shape==0&&(*p).blinkon==0});
-shape!(reovim_cursor_mode_str2int,(mode:*const u8)->i32,_h,{for i in 0..18{if CStr::from_ptr((*table_ptr().add(i)).full_name.cast())==CStr::from_ptr(mode.cast()){return i as i32;}}super::shape_retired::unknown_mode(mode);-1});
-shape!(reovim_cursor_mode_uses_syn_id,(id:i32)->bool,_h,{if **option_ptr()==0{return false;}for i in 0..18{let p=table_ptr().add(i);if (*p).id==id||(*p).language_id==id{return true;}}false});
-shape!(reovim_cursor_get_mode_idx,()->i32,_h,{
- let state=*state_ptr();if state==0x6010{16}else if state==0x80{17}else if state&(0x200|0x100)!=0{3}else if state&0x10!=0{2}else if state&8!=0{
-  if crate::completion::boundary::reovim_cmdline_at_end(){4}else if crate::completion::boundary::reovim_cmdline_overstrike(){6}else{5}
- }else if *finish_operator_ptr(){7}else if *visual_ptr(){if **selection_ptr()==b'e'{8}else{1}}else{0}
-});
+pub fn reovim_cursor_is_block_during_visual(exclusive: bool) -> bool {
+    // SAFETY: `shape_table` is a live 18-entry static; indices 1 and 8 are in bounds.
+    unsafe {
+        let p = table_ptr().add(if exclusive { 8 } else { 1 });
+        (*p).shape == 0 && (*p).blinkon == 0
+    }
+}
+pub fn reovim_cursor_mode_str2int(mode: &CStr) -> i32 {
+    // SAFETY: `shape_table` is a live 18-entry static whose `full_name` entries are NUL-terminated.
+    unsafe {
+        for i in 0..18 {
+            if CStr::from_ptr((*table_ptr().add(i)).full_name.cast()) == mode {
+                return i as i32;
+            }
+        }
+    }
+    super::shape_retired::unknown_mode(mode);
+    -1
+}
+pub fn reovim_cursor_mode_uses_syn_id(id: i32) -> bool {
+    // SAFETY: `p_guicursor` and `shape_table` are live globals.
+    unsafe {
+        if **option_ptr() == 0 {
+            return false;
+        }
+        for i in 0..18 {
+            let p = table_ptr().add(i);
+            if (*p).id == id || (*p).language_id == id {
+                return true;
+            }
+        }
+        false
+    }
+}
+/// # Safety
+/// Single-threaded editor runtime globals (`State`, `finish_op`, `VIsual_active`, `p_sel`) must be initialized.
+pub unsafe fn reovim_cursor_get_mode_idx() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `State`, `finish_op`, `VIsual_active`, `p_sel` are live.
+    unsafe {
+        let state = *state_ptr();
+        if state == 0x6010 {
+            16
+        } else if state == 0x80 {
+            17
+        } else if state & (0x200 | 0x100) != 0 {
+            3
+        } else if state & 0x10 != 0 {
+            2
+        } else if state & 8 != 0 {
+            if crate::completion::boundary::reovim_cmdline_at_end() {
+                4
+            } else if crate::completion::boundary::reovim_cmdline_overstrike() {
+                6
+            } else {
+                5
+            }
+        } else if *finish_operator_ptr() {
+            7
+        } else if *visual_ptr() {
+            if **selection_ptr() == b'e' { 8 } else { 1 }
+        } else {
+            0
+        }
+    }
+}
 
 pub use reovim_parse_shape_opt as parse_shape_opt;
 

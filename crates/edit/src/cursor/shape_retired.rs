@@ -62,9 +62,10 @@ pub static shape_table: SyncCell<[Entry; 18]> = SyncCell::new([
 ]);
 
 /// `static void reovim_shape_unknown_mode(const char *mode) { WLOG("Unknown mode %s", mode); }`
-pub(super) unsafe extern "C" fn unknown_mode(mode: *const u8) {
+pub(super) fn unknown_mode(mode: &core::ffi::CStr) {
+    let mode_s = mode.to_string_lossy();
+    // SAFETY: `log_fmt` takes static metadata and formatted args in the single-threaded runtime.
     unsafe {
-        let mode_s = crate::logging::cstr_lossy(mode);
         crate::logging::log_fmt(
             3,
             ptr::null(),
@@ -77,16 +78,58 @@ pub(super) unsafe extern "C" fn unknown_mode(mode: *const u8) {
 }
 
 /// `reovim_cursor_shape_host` of the retired `cursor_shape.c`.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `cursor_shape.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
-entry!("mode_style_array",entry_mode_style_array,(arena:*mut c_void)->ApiArray,reovim_mode_style_array(arena));
-entry!("parse_shape_opt",entry_parse_shape_opt,(what:i32)->*const u8,reovim_parse_shape_opt(what));
-entry!("cursor_is_block_during_visual",entry_cursor_is_block_during_visual,(exclusive:bool)->bool,
-    reovim_cursor_is_block_during_visual(exclusive));
-entry!("cursor_mode_str2int",entry_cursor_mode_str2int,(mode:*const u8)->i32,reovim_cursor_mode_str2int(mode));
-entry!("cursor_mode_uses_syn_id",entry_cursor_mode_uses_syn_id,(syn_id:i32)->bool,
-    reovim_cursor_mode_uses_syn_id(syn_id));
-entry!("cursor_get_mode_idx",entry_cursor_get_mode_idx,()->i32,reovim_cursor_get_mode_idx());
+macro_rules! entry {
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
+        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, $body);
+    };
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, {
+            // SAFETY: Caller upholds the C entry-point contract of the retired `cursor_shape.c`.
+            unsafe { $body }
+        });
+    };
+    (@emit $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `cursor_shape.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+}
+entry!(
+    "mode_style_array",
+    entry_mode_style_array,
+    (arena: *mut c_void) -> ApiArray,
+    reovim_mode_style_array(arena)
+);
+entry!(
+    "parse_shape_opt",
+    entry_parse_shape_opt,
+    (what: i32) -> *const u8,
+    safe reovim_parse_shape_opt(what)
+);
+entry!(
+    "cursor_is_block_during_visual",
+    entry_cursor_is_block_during_visual,
+    (exclusive: bool) -> bool,
+    safe reovim_cursor_is_block_during_visual(exclusive)
+);
+entry!(
+    "cursor_mode_str2int",
+    entry_cursor_mode_str2int,
+    (mode: *const u8) -> i32,
+    reovim_cursor_mode_str2int(core::ffi::CStr::from_ptr(mode.cast()))
+);
+entry!(
+    "cursor_mode_uses_syn_id",
+    entry_cursor_mode_uses_syn_id,
+    (syn_id: i32) -> bool,
+    safe reovim_cursor_mode_uses_syn_id(syn_id)
+);
+entry!(
+    "cursor_get_mode_idx",
+    entry_cursor_get_mode_idx,
+    () -> i32,
+    reovim_cursor_get_mode_idx()
+);

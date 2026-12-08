@@ -555,8 +555,7 @@ unsafe fn horizontal(left: i32) -> bool {
             (*position(w)).line = longest();
             (*position(w)).col = 0;
         }
-        let mut scratch = crate::input::empty_character_size_context();
-        super::reovim_set_leftcol(left, (&raw mut scratch).cast())
+        super::reovim_set_leftcol(left)
     }
 }
 unsafe fn mouse_position(p: *mut Position) -> i32 {

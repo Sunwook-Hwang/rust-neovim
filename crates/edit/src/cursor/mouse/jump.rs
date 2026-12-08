@@ -494,7 +494,11 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             .field(reovim_state::typed_refs::win::CURSWANT) = col;
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::SET_CURSWANT) = 0;
-        if advance(w, col) == 0 {
+        if advance(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+            col,
+        ) == 0
+        {
             if !inclusive.is_null() {
                 *inclusive = true;
             }

@@ -1624,7 +1624,7 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
     }
 }
 export!(reovim_change_indent,change_indent,(typ:i32,amount:i32,round:i32,changed:bool,context:*mut c_void) -> ());
-unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
+unsafe fn ex_retab(ex: *mut c_void, _context: *mut c_void) {
     unsafe {
         let mut got_tab = false;
         let mut spaces = 0;
@@ -1800,11 +1800,10 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
                 crate::allocation::xfree(new_vts.cast());
             }
         }
+        let curwin = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win());
         crate::cursor::reovim_coladvance(
-            *host::current_win(),
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
-                .read(reovim_state::typed_refs::win::CURSWANT),
-            context,
+            curwin,
+            curwin.read(reovim_state::typed_refs::win::CURSWANT),
         );
         retired::native_edit_undo_clear(*host::current_buf());
     }

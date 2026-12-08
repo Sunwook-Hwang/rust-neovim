@@ -592,7 +592,12 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 }
                 start = *position(*crate::value::window::host::current_win());
                 *position(*crate::value::window::host::current_win()) = end;
-                jump::advance(*crate::value::window::host::current_win(), end.col);
+                jump::advance(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *crate::value::window::host::current_win(),
+                    ),
+                    end.col,
+                );
                 *crate::value::window::host::visual() =
                     *position(*crate::value::window::host::current_win());
                 *position(*crate::value::window::host::current_win()) = start;

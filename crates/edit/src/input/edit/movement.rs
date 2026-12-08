@@ -96,7 +96,10 @@ movement!(reovim_ins_left, (), _h, {
     } else if wraps(b'[') && (*cursor()).line > 1 {
         arrow::reovim_start_arrow(&mut saved);
         (*cursor()).line -= 1;
-        crate::input::edit::lifecycle::advance(window().cast(), MAX_COLUMN);
+        crate::input::edit::lifecycle::advance(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),
+            MAX_COLUMN,
+        );
         *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
     } else {
         beep(BEEP_FLAGS);
@@ -109,7 +112,7 @@ prepare();let mut saved= *cursor();
 });
 movement!(reovim_ins_end,(character:i32),_h,{
 prepare();let mut saved= *cursor();
- if character==CONTROL_END{(*cursor()).line= *buffer().add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>();}crate::input::edit::lifecycle::advance(window().cast(),MAX_COLUMN);*window().add(WANT_OFFSET).cast::<i32>()=MAX_COLUMN;arrow::reovim_start_arrow(&mut saved);
+ if character==CONTROL_END{(*cursor()).line= *buffer().add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>();}crate::input::edit::lifecycle::advance(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),MAX_COLUMN);*window().add(WANT_OFFSET).cast::<i32>()=MAX_COLUMN;arrow::reovim_start_arrow(&mut saved);
 });
 movement!(reovim_ins_s_left, (), _h, {
     let end_change = super::with_edit_state(|s| s.undo_sync.should_sync_undo());
@@ -205,7 +208,7 @@ unsafe fn vertical(start_column: bool, up: bool) {
         {
             if start_column {
                 crate::input::edit::lifecycle::advance(
-                    window().cast(),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),
                     crate::input::edit::movement::start_column(
                         crate::startup::globals_retired::Insstart
                             .get()

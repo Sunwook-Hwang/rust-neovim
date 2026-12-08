@@ -135,8 +135,7 @@ pub fn reovim_check_scrollbind(vertical: i32, horizontal: i32) {
                         true;
                 }
                 if sync_h {
-                    let mut context = crate::input::empty_character_size_context();
-                    crate::cursor::reovim_set_leftcol(left, (&raw mut context).cast());
+                    crate::cursor::reovim_set_leftcol(left);
                 }
             }
             win_ptr = win_ref.read(win::NEXT).cast();

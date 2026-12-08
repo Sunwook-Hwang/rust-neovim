@@ -814,7 +814,14 @@ pub unsafe extern "C" fn reovim_do_put(
                                     col: 0,
                                     extra: 0,
                                 };
-                                col = if virtual_position(window(), &mut pos, vcol) != 0 {
+                                col = if crate::cursor::reovim_getvpos(
+                                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                                        window(),
+                                    ),
+                                    &mut pos,
+                                    vcol,
+                                ) != 0
+                                {
                                     pos.col
                                 } else {
                                     i32::MAX
@@ -1104,13 +1111,6 @@ pub unsafe extern "C" fn reovim_do_put(
             *crate::input::buffer::buffer_hf::visual_active() = false;
         }
         adjust_eol();
-    }
-}
-
-pub(crate) unsafe fn virtual_position(a0: *mut c_void, a1: *mut Position, a2: i32) -> i32 {
-    unsafe {
-        let mut scratch = crate::input::empty_character_size_context();
-        crate::cursor::reovim_getvpos(a0, a1, a2, (&raw mut scratch).cast())
     }
 }
 pub(crate) use crate::cursor::viewport::reovim_changed_cline_bef_curs as before_cursor;

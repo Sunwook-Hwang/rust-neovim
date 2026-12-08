@@ -274,8 +274,10 @@ unsafe fn correct_sms(w: *mut c_void) {
         {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::CURSWANT) = col;
-            let mut scratch = crate::input::empty_character_size_context();
-            let rc = crate::cursor::reovim_coladvance(w, col, (&raw mut scratch).cast());
+            let rc = crate::cursor::reovim_coladvance(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+                col,
+            );
             *flags(w) &= !(1 | 2 | 8 | 16 | 4);
             if rc == 0
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -480,12 +482,8 @@ scroll!(reovim_f_screenpos,(args:*mut crate::value::Value,ret:*mut crate::value:
  for (key,n)in[(c"row",row),(c"col",start),(c"curscol",col),(c"endcol",end)]{crate::value::reovim_tv_dict_add_nr(dict,key.as_ptr().cast(),key.to_bytes().len(),i64::from(n));}
 });
 #[inline(never)]
-pub(crate) unsafe fn advance(w: *mut c_void, col: i32) -> i32 {
-    // SAFETY: Caller supplies a valid window pointer `w`.
-    unsafe {
-        let mut scratch = crate::input::empty_character_size_context();
-        crate::cursor::reovim_coladvance(w, col, (&raw mut scratch).cast())
-    }
+pub(crate) fn advance(w: reovim_state::typed_refs::WindowRef, col: i32) -> i32 {
+    crate::cursor::reovim_coladvance(w, col)
 }
 unsafe fn correct(w: *mut c_void) {
     unsafe {
@@ -856,11 +854,8 @@ unsafe fn down(w: *mut c_void, count: i32, byfold: bool) -> bool {
         }
         if moved {
             super::retired::foldAdjustCursor(w);
-            advance(
-                w,
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .read(reovim_state::typed_refs::win::CURSWANT),
-            );
+            let w_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+            advance(w_ref, w_ref.read(reovim_state::typed_refs::win::CURSWANT));
         }
         (*position(w)).line = (*position(w)).line.max(
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -1031,11 +1026,8 @@ unsafe fn up(w: *mut c_void, count: i32, byfold: bool) -> bool {
             (*position(w)).line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::TOPLINE);
             *flags(w) &= !(1 | 2 | 8 | 16 | 4);
-            advance(
-                w,
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .read(reovim_state::typed_refs::win::CURSWANT),
-            );
+            let w_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+            advance(w_ref, w_ref.read(reovim_state::typed_refs::win::CURSWANT));
         }
         old_top
             != reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -1319,10 +1311,10 @@ unsafe fn scroll_redraw(forward: bool, count: i32) {
         }
         correct_sms(current());
         if (*position(current())).line != line {
+            let cur_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(current());
             advance(
-                current(),
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(current())
-                    .read(reovim_state::typed_refs::win::CURSWANT),
+                cur_ref,
+                cur_ref.read(reovim_state::typed_refs::win::CURSWANT),
             );
         }
         redraw(current(), 10);

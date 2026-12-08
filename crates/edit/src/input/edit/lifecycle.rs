@@ -281,7 +281,9 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
             && (*cursor()).extra > 0
         {
             advance(
-                *crate::input::buffer::buffer_hf::current_window(),
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::input::buffer::buffer_hf::current_window(),
+                ),
                 visual_column(),
             );
         }
