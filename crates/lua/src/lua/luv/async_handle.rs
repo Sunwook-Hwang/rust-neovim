@@ -38,7 +38,7 @@ unsafe extern "C" fn async_cb(raw: *mut c_void) {
         let l = (*(*data).ctx).state;
         let (nargs, ud_refs) = push_args(l, &args);
         handle::call_callback(data, CallbackSlot::Event, nargs);
-        clear_pushed_userdata(l, &ud_refs);
+        clear_pushed_userdata(LuvStack::from_raw(l), &ud_refs);
     }
 }
 

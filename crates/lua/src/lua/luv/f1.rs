@@ -123,8 +123,7 @@ pub(super) fn register(s: LuvStack) {
         // SAFETY: `l` is live with the module table at stack top.
         unsafe { register_functions(l, spec.functions) };
     }
-    // SAFETY: `l` is live with the module table at stack top.
-    unsafe { work::register(l) };
+    work::register(s);
     for &(kind, methods, functions) in F1_SAFE_HANDLE_MODULES {
         super::handle::register_metatable_with_safe(s, kind, &[], methods);
         s.register_safe_functions(functions);

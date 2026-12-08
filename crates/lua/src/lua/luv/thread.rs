@@ -156,7 +156,7 @@ unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
                 native_thread::uv_thread_join(&raw mut (*n.thread).tid);
                 (*n.thread).tid = 0;
             }
-            release_parent_refs(n.owner_l, &n.parent_refs);
+            release_parent_refs(LuvStack::from_raw(n.owner_l), &n.parent_refs);
             if n.thread_ref != NOREF {
                 luajit::luaL_unref(n.owner_l, REGISTRY, n.thread_ref);
             }
@@ -173,9 +173,8 @@ unsafe extern "C" fn thread_exit_cb(raw: *mut c_void) {
     }
 }
 
-unsafe fn check_thread(l: *mut State, index: i32) -> *mut ThreadHandle {
-    // SAFETY: The caller provides a live Lua state with the thread metatable registered.
-    unsafe { luajit::luaL_checkudata(l, index, THREAD_MT.as_ptr().cast()).cast() }
+fn check_thread(s: LuvStack, index: i32) -> *mut ThreadHandle {
+    s.inner().check_udata(index, THREAD_MT).cast()
 }
 
 /// Returns the thread handle at `index`, or raises `ESRCH` once its native ID was released.
@@ -184,45 +183,37 @@ unsafe fn check_thread(l: *mut State, index: i32) -> *mut ThreadHandle {
 /// stale ID) to `pthread_join`/`pthread_detach`/`pthread_*sched*`/`pthread_*affinity_np` is
 /// undefined: macOS returns `ESRCH`, glibc dereferences the descriptor and faults.
 unsafe fn check_live_thread(s: LuvStack, index: i32) -> Result<*mut ThreadHandle, i32> {
-    // SAFETY: The caller provides a live Lua state with the thread metatable registered.
-    unsafe {
-        let th = check_thread(s.raw(), index);
-        if (*th).tid == 0 {
-            return Err(s.push_error(-libc::ESRCH));
-        }
-        Ok(th)
+    let th = check_thread(s, index);
+    // SAFETY: `check_thread` guarantees `th` points to an initialized `ThreadHandle` userdata.
+    if unsafe { (*th).tid } == 0 {
+        return Err(s.push_error(-libc::ESRCH));
     }
+    Ok(th)
 }
 
-unsafe fn new_thread_userdata(s: LuvStack, id: usize) -> *mut ThreadHandle {
-    // SAFETY: Lua owns the userdata and provides storage aligned for `ThreadHandle`.
-    let thread = unsafe {
-        let thread =
-            luajit::lua_newuserdata(s.raw(), size_of::<ThreadHandle>()).cast::<ThreadHandle>();
-        thread.write(ThreadHandle { tid: id });
-        thread
-    };
+fn new_thread_userdata(s: LuvStack, id: usize) -> *mut ThreadHandle {
+    let thread = s
+        .inner()
+        .new_userdata(size_of::<ThreadHandle>())
+        .cast::<ThreadHandle>();
+    // SAFETY: `new_userdata` allocated `size_of::<ThreadHandle>()` writable bytes.
+    unsafe { thread.write(ThreadHandle { tid: id }) };
     s.get_registry_field(THREAD_MT);
     s.set_metatable(-2);
     thread
 }
 
 fn luv_thread_tostring(s: LuvStack) -> i32 {
-    // SAFETY: Lua checks the live thread userdata and formats the ID without dereferencing it.
-    unsafe {
-        let tid = (*check_thread(s.raw(), 1)).tid;
-        luajit::lua_pushfstring(
-            s.raw(),
-            c"uv_thread_t: %p".as_ptr().cast(),
-            tid as *const c_void,
-        );
-    }
+    let th = check_thread(s, 1);
+    // SAFETY: `check_thread` guarantees `th` points to an initialized `ThreadHandle` userdata.
+    let tid = unsafe { (*th).tid };
+    let formatted = format!("uv_thread_t: {:p}", tid as *const c_void);
+    s.push_bytes(formatted.as_bytes());
     1
 }
 
 fn luv_thread_gc(s: LuvStack) -> i32 {
-    // SAFETY: The thread's notification owns cleanup; Lua owns the numeric ID storage.
-    unsafe { check_thread(s.raw(), 1) };
+    let _ = check_thread(s, 1);
     0
 }
 
@@ -246,7 +237,7 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
                 if let Some(pcall) = (*ctx).thread_pcall {
                     pcall(l, nargs, 0, 0);
                 }
-                clear_pushed_userdata(l, &cloned);
+                clear_pushed_userdata(LuvStack::from_raw(l), &cloned);
             } else {
                 let message = luajit::lua_tolstring(l, -1, ptr::null_mut());
                 libc_ext::fprintf(
@@ -286,27 +277,27 @@ fn luv_new_thread(s: LuvStack) -> i32 {
     // SAFETY: Lua owns the thread userdata; `notify_raw` is an initialized `uv_async_t`
     // and `args` is transferred to `run_thread` on success.
     unsafe {
-        let Ok(code) = dump_lua_function(s.raw(), cbidx) else {
+        let Ok(code) = dump_lua_function(s, cbidx) else {
             s.raise_error("Error: unable to dump given function");
         };
         let captured = match capture_args(s.raw(), cbidx + 1, top, true) {
             Ok(c) => c,
             Err((ty, pos)) => {
                 drop(code);
-                return raise_arg_error(s.raw(), ty, pos);
+                raise_arg_error(s, ty, pos);
             }
         };
         let ctx = context(s.raw());
         let thread = new_thread_userdata(s, 0);
         let notify_raw = libc_ext::malloc(libuv::uv_handle_size(HandleKind::Async as i32));
         if notify_raw.is_null() {
-            release_parent_refs(s.raw(), &captured.parent_refs);
+            release_parent_refs(s, &captured.parent_refs);
             return s.push_error(-libc::ENOMEM);
         }
         let init_rc = libuv::uv_async_init((*ctx).loop_, notify_raw, thread_exit_cb);
         if init_rc < 0 {
             libc_ext::free(notify_raw);
-            release_parent_refs(s.raw(), &captured.parent_refs);
+            release_parent_refs(s, &captured.parent_refs);
             return s.push_error(init_rc);
         }
         // Leave libuv handle data NULL so `loop_gc` walk can safely close/free without `HandleData`.
@@ -325,7 +316,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
         );
         if status < 0 {
             drop(Box::from_raw(args));
-            release_parent_refs(s.raw(), &captured.parent_refs);
+            release_parent_refs(s, &captured.parent_refs);
             libuv::uv_close(notify_raw, Some(thread_notify_close_cb));
             return s.push_error(status);
         }
@@ -347,16 +338,15 @@ fn luv_new_thread(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_self(s: LuvStack) -> i32 {
-    // SAFETY: Lua owns the resulting userdata and native_thread returns this thread's ID.
-    unsafe { new_thread_userdata(s, native_thread::uv_thread_self()) };
+    new_thread_userdata(s, native_thread::uv_thread_self());
     1
 }
 
 fn luv_thread_equal(s: LuvStack) -> i32 {
     // SAFETY: Both argument types are checked before native_thread reads the native IDs.
     let eq = unsafe {
-        let left = &raw const (*check_thread(s.raw(), 1)).tid;
-        let right = &raw const (*check_thread(s.raw(), 2)).tid;
+        let left = &raw const (*check_thread(s, 1)).tid;
+        let right = &raw const (*check_thread(s, 2)).tid;
         native_thread::uv_thread_equal(left, right) != 0
     };
     s.push_bool(eq);
