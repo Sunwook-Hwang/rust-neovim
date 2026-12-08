@@ -14,9 +14,9 @@ pub(crate) use crate::input::prompt::{external_messages, set_mouse as mouse};
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_skip_showmode as skip_mode;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as unshow;
 
-/// # Safety
-/// Native globals and insert services follow the exit/redo and callback reentry contracts.
-pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: bool) -> bool {
+/// Handle `<Esc>` / insert exit, repeating redo when `*count > 1`.
+pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
+    // SAFETY: Single-threaded editor runtime; insert globals and services are live.
     unsafe {
         super::arrow::reovim_check_spell_redraw();
         let column = (*cursor()).col;

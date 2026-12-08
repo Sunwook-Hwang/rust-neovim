@@ -14,14 +14,11 @@ use crate::storage::change::notify::reovim_change_warning as warning;
 pub(crate) use crate::message::reovim_msg_check_for_delay as delay;
 pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed as highlight;
 
-/// # Safety
-/// InsertState and current buffer/window remain valid through the ordered Native callbacks.
-pub unsafe extern "C" fn reovim_insert_enter(
-    state: *mut InsertState,
-    _host: *const core::ffi::c_void,
-) {
+/// Enter the Insert-mode state loop for `state`.
+pub fn reovim_insert_enter(state: &mut InsertState) {
+    // SAFETY: Single-threaded editor runtime; `state` and current buffer/window are live.
     unsafe {
-        let s = state;
+        let s: *mut InsertState = core::ptr::from_mut(state);
 
         let mode = crate::input::state::state_hf::mode().cast_mut();
         (*s).did_backspace = true;
@@ -251,11 +248,8 @@ pub unsafe extern "C" fn reovim_insert_enter(
         reovim_base::editor_globals::set_old_indent(0);
         loop {
             crate::input::state::reovim_state_enter(&mut (*s).state);
-            if super::escape::reovim_ins_esc(
-                core::ptr::addr_of_mut!((*s).count),
-                (*s).command_character,
-                (*s).no_move,
-            ) {
+            if super::escape::reovim_ins_esc(&mut (*s).count, (*s).command_character, (*s).no_move)
+            {
                 break;
             }
         }

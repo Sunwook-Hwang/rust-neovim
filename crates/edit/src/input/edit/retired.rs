@@ -118,18 +118,18 @@ pub extern "C" fn entry_ins_need_undo_get() -> bool {
 entry!("ins_redraw",entry_ins_redraw,(ready:bool)->(),safe redraw::reovim_ins_redraw(ready));
 entry!("edit_putchar",entry_edit_putchar,(c:i32,highlight:bool)->(),safe ui::reovim_edit_putchar(c,highlight));
 entry!("buf_prompt_text",entry_buf_prompt_text,(buf:*const c_void)->*mut u8,super::reovim_buf_prompt_text(buf));
-entry!("prompt_text",entry_prompt_text,()->*mut u8,super::reovim_prompt_text());
-entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,super::reovim_prompt_curpos_editable());
+entry!("prompt_text",entry_prompt_text,()->*mut u8,safe super::reovim_prompt_text());
+entry!("prompt_curpos_editable",entry_prompt_curpos_editable,()->bool,safe super::reovim_prompt_curpos_editable());
 entry!("edit_unputchar",entry_edit_unputchar,()->(),safe ui::reovim_edit_unputchar());
 entry!("display_dollar",entry_display_dollar,(col:i32)->(),safe ui::reovim_display_dollar(col));
 entry!("undisplay_dollar",entry_undisplay_dollar,()->(),safe ui::reovim_undisplay_dollar());
 entry!("truncate_spaces",entry_truncate_spaces,(line:*mut u8,len:usize)->(),super::reovim_truncate_spaces(line,len));
-entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),lifecycle::reovim_backspace_until_column(col));
-entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,super::reovim_get_literal(no_simplify));
+entry!("backspace_until_column",entry_backspace_until_column,(col:i32)->(),safe lifecycle::reovim_backspace_until_column(col));
+entry!("get_literal",entry_get_literal,(no_simplify:bool)->i32,safe super::reovim_get_literal(no_simplify));
 entry!("insertchar",entry_insertchar,(c:i32,flags:i32,second_indent:i32)->(),safe text::reovim_insertchar(c,flags,second_indent));
 entry!("start_arrow",entry_start_arrow,(end_insert_pos:*mut Position)->(),arrow::reovim_start_arrow(end_insert_pos));
 entry!("stop_arrow",entry_stop_arrow,()->i32,safe arrow::reovim_stop_arrow());
-entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),super::reovim_set_last_insert(c));
+entry!("set_last_insert",entry_set_last_insert,(c:i32)->(),safe super::reovim_set_last_insert(c));
 #[unsafe(export_name = "free_last_insert")]
 pub extern "C" fn entry_free_last_insert() {
     super::reovim_free_last_insert();
@@ -146,7 +146,7 @@ entry!("stuff_inserted",entry_stuff_inserted,(c:i32,count:i32,no_esc:i32)->i32,s
 pub extern "C" fn entry_get_last_insert() -> ApiString {
     super::reovim_get_last_insert()
 }
-entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,super::reovim_get_last_insert_save());
+entry!("get_last_insert_save",entry_get_last_insert_save,()->*mut u8,safe super::reovim_get_last_insert_save());
 entry!("replace_push",entry_replace_push,(str:*mut u8,len:usize)->(),super::reovim_replace_push(str,len));
 #[unsafe(export_name = "replace_push_nul")]
 pub extern "C" fn entry_replace_push_nul() {
@@ -156,7 +156,7 @@ pub extern "C" fn entry_replace_push_nul() {
 pub extern "C" fn entry_replace_join(off: i32) {
     super::reovim_replace_join(off);
 }
-entry!("ins_eol",entry_ins_eol,(c:i32)->bool,lifecycle::reovim_ins_eol(c));
+entry!("ins_eol",entry_ins_eol,(c:i32)->bool,safe lifecycle::reovim_ins_eol(c));
 entry!("ins_copychar",entry_ins_copychar,(lnum:i32)->i32,safe text::reovim_ins_copychar(lnum));
 entry!("get_nolist_virtcol",entry_get_nolist_virtcol,()->i32,safe ui::reovim_get_nolist_virtcol());
 #[unsafe(export_name = "get_can_cindent")]

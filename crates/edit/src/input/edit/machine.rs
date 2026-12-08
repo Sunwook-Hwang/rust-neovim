@@ -35,11 +35,8 @@ pub(crate) use crate::fold::retired::entry_foldCheckClose as close_folds;
 pub(crate) use crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind as scrollbind;
 /// # Safety
 /// VimState is the leading field of a live Native InsertState with valid insert services.
-pub unsafe extern "C" fn reovim_insert_execute(
-    state: *mut VimState,
-    key: i32,
-    _host: *const core::ffi::c_void,
-) -> i32 {
+unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
+    // SAFETY: Caller upholds the VimState callback contract; `state` is the leading field of `InsertState`.
     unsafe {
         let s = state.cast::<InsertState>();
         if reovim_base::editor_globals::stop_insert_mode() {
@@ -206,16 +203,14 @@ pub unsafe extern "C" fn reovim_insert_execute(
         if super::lifecycle::reovim_ins_start_select((*s).character) {
             return 1;
         }
-        super::dispatch::reovim_insert_handle_key(s)
+        super::dispatch::reovim_insert_handle_key(&mut *s)
     }
 }
 
 /// # Safety
 /// VimState starts a live InsertState; Native state is re-read after viewport and autocmd services.
-pub unsafe extern "C" fn reovim_insert_check(
-    state: *mut VimState,
-    _host: *const core::ffi::c_void,
-) -> i32 {
+unsafe extern "C" fn check(state: *mut VimState) -> i32 {
+    // SAFETY: Caller upholds the VimState callback contract; `state` is the leading field of `InsertState`.
     unsafe {
         let s = state.cast::<InsertState>();
         super::with_edit_state(|st| st.revins.check_legal());
@@ -449,7 +444,8 @@ pub unsafe extern "C" fn reovim_insert_check(
 use crate::command::lifecycle::reovim_cmd_expression_locked as expression_locked;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_enter as terminal_enter;
 #[inline]
-unsafe fn error(which: i32) {
+fn error(which: i32) {
+    // SAFETY: Single-threaded editor runtime; `e_sandbox` and `e_textlock` are static C error strings.
     unsafe {
         crate::input::buffer::host::error(
             ([
@@ -463,12 +459,6 @@ unsafe fn error(which: i32) {
 #[repr(C)]
 struct Session {
     state: InsertState,
-}
-unsafe extern "C" fn check(state: *mut VimState) -> i32 {
-    unsafe { reovim_insert_check(state, core::ptr::null()) }
-}
-unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
-    unsafe { reovim_insert_execute(state, key, core::ptr::null()) }
 }
 /// Enter Insert/Replace mode for `command` with repeat `count`.
 pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
@@ -533,10 +523,7 @@ pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
                 no_move: false,
             },
         };
-        super::start::reovim_insert_enter(
-            core::ptr::addr_of_mut!(session.state),
-            core::ptr::null(),
-        );
+        super::start::reovim_insert_enter(&mut session.state);
         session.state.character == 15
     }
 }

@@ -25,7 +25,8 @@ unsafe fn class(p: *const u8) -> i32 {
         )
     }
 }
-unsafe fn word(c: i32) -> bool {
+fn word(c: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf->b_chartab` is initialized.
     unsafe {
         crate::unicode::reovim_isword(
             c,
@@ -45,14 +46,9 @@ unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
         )
     }
 }
-/// # Safety
-/// Native cursor, line ownership and callbacks follow backspace/replace-mode reentry contracts.
-pub unsafe extern "C" fn reovim_ins_bs(
-    character: i32,
-    delete_mode: i32,
-    inserted_space: *mut i32,
-    _host: *const core::ffi::c_void,
-) -> bool {
+/// Handle `<BS>`, `<C-W>`, and `<C-U>` deletion in Insert/Replace mode.
+pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; cursor, line ownership, and insert state are live.
     unsafe {
         let mut mode = delete_mode;
         let mut temp = 0;

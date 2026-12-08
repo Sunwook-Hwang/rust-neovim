@@ -16,12 +16,14 @@ pub(crate) use crate::value::textformat::retired::entry_check_auto_format as che
 // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
 pub(crate) use crate::cursor::viewport::scroll::advance;
 #[inline]
-pub(crate) unsafe fn cursor_character() -> i32 {
+pub(crate) fn cursor_character() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `cursor_text()` points into the live current line.
     unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text()) }
 }
 pub(crate) use crate::storage::memline::reovim_ml_position_char as character_at;
 #[inline]
-pub(crate) unsafe fn increment() -> i32 {
+pub(crate) fn increment() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor` is live.
     unsafe { crate::storage::memline::reovim_ml_increment(cursor()) }
 }
 pub(crate) use crate::cursor::reovim_check_cursor_col as check_column;
@@ -29,7 +31,8 @@ pub(crate) use crate::cursor::reovim_check_visual_pos as check_visual;
 pub(crate) use crate::storage::change::reovim_change_delete_bytes as delete_bytes;
 pub(crate) use crate::storage::change::reovim_change_delete_character as delete_character;
 #[inline]
-pub(crate) unsafe fn format_option(character: i32) -> bool {
+pub(crate) fn format_option(character: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; `p_paste` and `curbuf->b_p_fo` are live.
     unsafe {
         *crate::startup::globals_retired::p_paste
             .get()
@@ -45,27 +48,19 @@ pub(crate) unsafe fn format_option(character: i32) -> bool {
 }
 
 pub(super) use crate::input::state::reovim_virtual_active as virtual_active;
-pub(super) unsafe fn adjust_cursor() {
+pub(super) fn adjust_cursor() {
+    // SAFETY: Single-threaded editor runtime; `curbuf` and `curwin->w_cursor` are live.
     unsafe {
         crate::value::marks::reovim_mark_mb_adjustpos(buffer().cast(), cursor());
     }
 }
-pub(super) unsafe fn cursor_text() -> *mut u8 {
+pub(super) fn cursor_text() -> *mut u8 {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.col` is within the current line.
     unsafe { super::arrow::current_line().add((*cursor()).col as usize) }
 }
-pub(super) unsafe fn text_length() -> i32 {
+pub(super) fn text_length() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curwin->w_cursor.lnum` is valid for `ml_length`.
     unsafe { crate::storage::memline::reovim_ml_length((*cursor()).line) - (*cursor()).col }
-}
-unsafe fn compatibility_indent(mut text: *const u8) -> bool {
-    unsafe {
-        while *text != 0 {
-            if *text == b'I' {
-                return true;
-            }
-            text = text.add(1);
-        }
-        false
-    }
 }
 fn white(character: i32) -> bool {
     matches!(character, 32 | 9)
@@ -130,12 +125,16 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
             if no_move == 0
                 && reovim_base::editor_globals::did_ai()
                 && (escape != 0
-                    || (!compatibility_indent(
-                        *crate::startup::globals_retired::p_cpo
+                    || (!core::ffi::CStr::from_ptr(
+                        (*crate::startup::globals_retired::p_cpo
                             .get()
                             .cast_const()
-                            .cast::<*const u8>(),
-                    ) && (*cursor()).line != (*end).line))
+                            .cast::<*const u8>())
+                        .cast(),
+                    )
+                    .to_bytes()
+                    .contains(&b'I')
+                        && (*cursor()).line != (*end).line))
                 && (*end).line
                     <= *buffer()
                         .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
@@ -191,9 +190,9 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
     }
 }
 
-/// # Safety
-/// Cursor services and current line storage follow the Native deletion contract.
-pub unsafe extern "C" fn reovim_del_char_after_col(limit: i32) -> bool {
+/// Delete characters after `limit` (or one character when `limit < 0`).
+pub fn reovim_del_char_after_col(limit: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; cursor services and current line storage are live.
     unsafe {
         if limit >= 0 {
             let end_column = (*cursor()).col + 1;
@@ -216,9 +215,9 @@ pub unsafe extern "C" fn reovim_del_char_after_col(limit: i32) -> bool {
     }
 }
 
-/// # Safety
-/// Selection services and input state follow the Native key dispatch contract.
-pub unsafe extern "C" fn reovim_ins_start_select(character: i32) -> bool {
+/// Start Select mode from Insert mode when `'keymodel'` includes `startsel`.
+pub fn reovim_ins_start_select(character: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; selection services and input state are live.
     unsafe {
         if !*super::retired::km_startsel() {
             return false;
@@ -239,9 +238,9 @@ pub unsafe extern "C" fn reovim_ins_start_select(character: i32) -> bool {
     }
 }
 
-/// # Safety
-/// Native restart flags and current window must be valid for insert mode.
-pub unsafe extern "C" fn reovim_ins_ctrl_o() {
+/// Handle `<C-O>` in Insert mode.
+pub fn reovim_ins_ctrl_o() {
+    // SAFETY: Single-threaded editor runtime; restart flags and current window are live.
     unsafe {
         reovim_base::editor_globals::set_restart_visual_select(0);
         let mode = *crate::input::state::state_hf::mode();
@@ -264,9 +263,9 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o() {
     }
 }
 
-/// # Safety
-/// Insert/undo state and open-line services follow the Native newline contract.
-pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
+/// Handle `<CR>` / `<NL>` in Insert mode.
+pub fn reovim_ins_eol(character: i32) -> bool {
+    // SAFETY: Single-threaded editor runtime; insert/undo state and open-line services are live.
     unsafe {
         if super::arrow::reovim_echeck_abbr(character + 256) {
             return true;
@@ -307,9 +306,9 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
     }
 }
 
-/// # Safety
-/// Replace-stack and current buffer services follow the Native virtual-replace contract.
-pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32) {
+/// Backspace one step in Replace/VReplace mode up to `limit`.
+pub fn reovim_replace_do_bs(limit: i32) {
+    // SAFETY: Single-threaded editor runtime; replace-stack and current buffer services are live.
     unsafe {
         let mode = *crate::input::state::state_hf::mode();
         let character = super::reovim_replace_pop_if_nul();
@@ -367,9 +366,9 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32) {
         }
     }
 }
-/// # Safety
-/// Cursor and replace state must be live for the Native backspace limit contract.
-pub unsafe extern "C" fn reovim_backspace_until_column(column: i32) {
+/// Backspace until cursor column reaches `column`.
+pub fn reovim_backspace_until_column(column: i32) {
+    // SAFETY: Single-threaded editor runtime; cursor and replace state are live.
     unsafe {
         while (*cursor()).col > column {
             (*cursor()).col -= 1;

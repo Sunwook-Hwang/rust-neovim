@@ -21,7 +21,8 @@ pub(crate) const KEYS: [i32; 61] = [
     -16715,
 ];
 #[inline]
-unsafe fn command() {
+fn command() {
+    // SAFETY: Single-threaded editor runtime; prompt/command callbacks and mode state are live.
     unsafe {
         crate::command::commandline::reovim_do_cmdline(
             core::ptr::null_mut(),
@@ -124,8 +125,10 @@ const K_PAGEDOWN: i64 = -100057;
 const K_KPAGEDOWN: i64 = -100058;
 const K_S_TAB: i64 = -100059;
 const K_KENTER: i64 = -100060;
-unsafe fn autocomplete(s: *mut InsertState, after_delete: bool) {
+fn autocomplete(s: &mut InsertState, after_delete: bool) {
+    // SAFETY: Single-threaded editor runtime; `s` and completion services are live.
     unsafe {
+        let s: *mut InsertState = core::ptr::from_mut(s);
         if complete::reovim_ins_compl_has_autocomplete() && !buffer::reovim_char_avail() {
             if after_delete {
                 if (*super::cursor()).col <= 0 {
@@ -149,8 +152,10 @@ unsafe fn autocomplete(s: *mut InsertState, after_delete: bool) {
         }
     }
 }
-unsafe fn normal(s: *mut InsertState) {
+fn normal(s: &mut InsertState) {
+    // SAFETY: Single-threaded editor runtime; `s` and insert text services are live.
     unsafe {
+        let s: *mut InsertState = core::ptr::from_mut(s);
         if *crate::startup::globals_retired::p_paste
             .get()
             .cast_const()
@@ -220,11 +225,13 @@ unsafe fn normal(s: *mut InsertState) {
         }
         crate::input::edit::lifecycle::auto_format(false, true);
         crate::input::edit::arrow::open_fold();
-        autocomplete(s, false);
+        autocomplete(&mut *s, false);
     }
 }
-unsafe fn popup(s: *mut InsertState) {
+fn popup(s: &mut InsertState) {
+    // SAFETY: Single-threaded editor runtime; `pum_want` and completion state are live.
     unsafe {
+        let s: *mut InsertState = core::ptr::from_mut(s);
         if (*crate::startup::globals_retired::pum_want
             .get()
             .cast::<crate::value::abi_types::PumWant>())
@@ -252,10 +259,11 @@ unsafe fn popup(s: *mut InsertState) {
         }
     }
 }
-/// # Safety
-/// Live InsertState and Native owner services follow the original insert-key branch contracts.
-pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
+/// Dispatch a single key event in Insert/Replace mode.
+pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `s` and insert services are live.
     unsafe {
+        let s: *mut InsertState = core::ptr::from_mut(s);
         let trace_t0 = crate::key_trace::enter_edit();
         let raw = (*s).character;
         let key = if raw >= 0 {
@@ -319,7 +327,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             }
             32 | K_ZERO | 0 | 1 => {
                 if raw == 32 && reovim_base::editor_globals::mod_mask() != 4 {
-                    normal(s);
+                    normal(&mut *s);
                 } else {
                     if super::text::reovim_stuff_inserted(0, 1, i32::from(raw == 1)) == 0
                         && raw != 1
@@ -335,7 +343,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                 {
                     super::controller::reovim_insert_do_complete(&*s);
                 } else {
-                    super::register::reovim_ins_reg(core::ptr::null());
+                    super::register::reovim_ins_reg();
                     crate::input::edit::lifecycle::auto_format(false, true);
                     (*s).inserted_space = 0;
                 }
@@ -344,7 +352,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             30 => super::controller::reovim_ins_ctrl_hat(),
             31 => {
                 if *super::retired::p_ari() == 0 {
-                    normal(s);
+                    normal(&mut *s);
                 } else {
                     super::controller::reovim_ins_ctrl_();
                 }
@@ -367,15 +375,11 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                 crate::input::edit::lifecycle::auto_format(false, true);
             }
             K_BS | 8 => {
-                (*s).did_backspace = super::backspace::reovim_ins_bs(
-                    raw,
-                    1,
-                    core::ptr::addr_of_mut!((*s).inserted_space),
-                    core::ptr::null(),
-                );
+                (*s).did_backspace =
+                    super::backspace::reovim_ins_bs(raw, 1, &mut (*s).inserted_space);
                 crate::input::edit::lifecycle::auto_format(false, true);
                 if (*s).did_backspace {
-                    autocomplete(s, true);
+                    autocomplete(&mut *s, true);
                 }
             }
             23 => {
@@ -388,31 +392,23 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                     (*s).count = 0;
                     return 0;
                 }
-                (*s).did_backspace = super::backspace::reovim_ins_bs(
-                    raw,
-                    2,
-                    core::ptr::addr_of_mut!((*s).inserted_space),
-                    core::ptr::null(),
-                );
+                (*s).did_backspace =
+                    super::backspace::reovim_ins_bs(raw, 2, &mut (*s).inserted_space);
                 crate::input::edit::lifecycle::auto_format(false, true);
                 if (*s).did_backspace {
-                    autocomplete(s, true);
+                    autocomplete(&mut *s, true);
                 }
             }
             21 => {
                 if complete::tail::reovim_ctrl_x_mode_function() {
                     super::controller::reovim_insert_do_complete(&*s);
                 } else {
-                    (*s).did_backspace = super::backspace::reovim_ins_bs(
-                        raw,
-                        4,
-                        core::ptr::addr_of_mut!((*s).inserted_space),
-                        core::ptr::null(),
-                    );
+                    (*s).did_backspace =
+                        super::backspace::reovim_ins_bs(raw, 4, &mut (*s).inserted_space);
                     crate::input::edit::lifecycle::auto_format(false, true);
                     (*s).inserted_space = 0;
                     if (*s).did_backspace {
-                        autocomplete(s, true);
+                        autocomplete(&mut *s, true);
                     }
                 }
             }
@@ -427,20 +423,20 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             K_IGNORE => {}
             K_PASTE_START => {
                 buffer::reovim_paste_repeat(1);
-                popup(s);
+                popup(&mut *s);
             }
             K_EVENT => {
                 crate::input::state::reovim_state_handle_k_event();
                 super::with_edit_state(|st| st.undo_sync.preserve_across_event());
-                popup(s);
+                popup(&mut *s);
             }
             K_COMMAND => {
                 command();
-                popup(s);
+                popup(&mut *s);
             }
             K_LUA => {
                 buffer::reovim_map_execute_lua(false, false);
-                popup(s);
+                popup(&mut *s);
             }
             K_HOME | K_KHOME | K_S_HOME | K_C_HOME => super::movement::reovim_ins_home(raw),
             K_END | K_KEND | K_S_END | K_C_END => super::movement::reovim_ins_end(raw),
@@ -501,7 +497,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                 } else {
                     (*s).inserted_space = 0;
                     if super::spacing::reovim_ins_tab() {
-                        normal(s);
+                        normal(&mut *s);
                     } else {
                         crate::input::edit::lifecycle::auto_format(false, true);
                     }
@@ -553,7 +549,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                 } else {
                     (*s).character = super::text::reovim_ins_digraph();
                     if (*s).character != 0 {
-                        normal(s);
+                        normal(&mut *s);
                     }
                 }
             }
@@ -562,21 +558,21 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                 if complete::tail::reovim_ctrl_x_mode_tags() {
                     super::controller::reovim_insert_do_complete(&*s);
                 } else {
-                    normal(s);
+                    normal(&mut *s);
                 }
             }
             6 => {
                 if complete::tail::reovim_ctrl_x_mode_files() {
                     super::controller::reovim_insert_do_complete(&*s);
                 } else {
-                    normal(s);
+                    normal(&mut *s);
                 }
             }
             115 | 19 => {
                 if complete::tail::reovim_ctrl_x_mode_spell() {
                     super::controller::reovim_insert_do_complete(&*s);
                 } else {
-                    normal(s);
+                    normal(&mut *s);
                 }
             }
             12 | 16 | 14 => {
@@ -586,7 +582,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                             || complete::tail::reovim_ctrl_x_mode_whole_line())
                         && !complete::reovim_compl_status_local())
                 {
-                    normal(s);
+                    normal(&mut *s);
                 } else {
                     super::controller::reovim_insert_do_complete(&*s);
                 }
@@ -594,7 +590,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
             25 | 5 => {
                 (*s).character = super::text::reovim_ins_ctrl_ey(raw);
             }
-            _ => normal(s),
+            _ => normal(&mut *s),
         }
         super::controller::reovim_insert_handle_key_post(&mut *s);
         crate::key_trace::record_edit(trace_t0);

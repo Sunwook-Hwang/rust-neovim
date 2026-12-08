@@ -14,7 +14,8 @@ pub(crate) mod edit_hf {
     pub(crate) use crate::storage::change::reovim_change_insert_bytes as insert_bytes;
     pub(crate) use crate::value::normal_mode::showcmd::reovim_add_to_showcmd as show_command;
     #[inline(always)]
-    pub(crate) unsafe fn decrement() -> i32 {
+    pub(crate) fn decrement() -> i32 {
+        // SAFETY: Single-threaded editor runtime; `curwin->w_cursor` is live.
         unsafe { crate::storage::memline::reovim_ml_decrement(cursor()) }
     }
 }
@@ -230,11 +231,20 @@ impl Drop for ComplBusyGuard {
 }
 
 macro_rules! export {
- ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Input state, buffer offsets and ownership obey the Native insert-mode contract.
- pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
- };
+    (safe $name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        pub fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Single-threaded editor runtime; insert state and buffer/window globals are live.
+            unsafe{$body}
+        }
+    };
+    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        /// # Safety
+        /// Input state, buffer offsets and ownership obey the Native insert-mode contract.
+        pub unsafe fn $name($($arg:$typ),*)->$ret{
+            // SAFETY: Caller upholds the enclosing unsafe fn and Native insert-mode contract.
+            unsafe{$body}
+        }
+    };
 }
 use crate::value::cindent::cursor;
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
@@ -242,7 +252,8 @@ use crate::value::cindent::cursor;
 pub(crate) use crate::value::mbyte::retired::pack_unicode_property;
 pub use crate::value::mbyte::retired::reovim_input_unicode_property;
 
-unsafe fn buffer() -> *mut u8 {
+fn buffer() -> *mut u8 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global buffer pointer.
     unsafe { *crate::input::state::state_hf::buffer() as *mut u8 }
 }
 
@@ -412,7 +423,7 @@ pub fn reovim_replace_pop_if_nul() -> i32 {
 pub fn reovim_replace_join(offset: i32) {
     REPLACE_STACK.with_borrow_mut(|stack| stack.join(offset));
 }
-export!(reovim_mb_replace_pop_ins,()->(),h,{
+export!(safe reovim_mb_replace_pop_ins,()->(),h,{
     let popped = REPLACE_STACK.with_borrow_mut(|stack| {
         stack.pop_last_cluster(|buf| {
             crate::value::mbyte::reovim_utf_head_off(buf.as_ptr(), buf.as_ptr().add(buf.len() - 1))
@@ -421,14 +432,14 @@ export!(reovim_mb_replace_pop_ins,()->(),h,{
     });
     edit_hf::insert_bytes(popped.as_ptr().cast_mut(), popped.len());
 });
-export!(reovim_replace_pop_ins,()->(),h,{let mode=crate::input::state::state_hf::mode().cast_mut();let old=*mode;*mode=1;while reovim_replace_pop_if_nul()>0{reovim_mb_replace_pop_ins();edit_hf::decrement();}*mode=old;});
+export!(safe reovim_replace_pop_ins,()->(),h,{let mode=crate::input::state::state_hf::mode().cast_mut();let old=*mode;*mode=1;while reovim_replace_pop_if_nul()>0{reovim_mb_replace_pop_ins();edit_hf::decrement();}*mode=old;});
 pub fn reovim_free_last_insert() {
     with_edit_state(|s| s.last_insert.clear());
 }
 pub fn reovim_get_last_insert() -> ApiString {
     with_edit_state(|s| s.last_insert.as_api_string())
 }
-export!(reovim_get_last_insert_save, () -> *mut u8, h, {
+export!(safe reovim_get_last_insert_save, () -> *mut u8, h, {
     with_edit_state(|s| {
         let Some(slice) = s.last_insert.as_slice() else {
             return ptr::null_mut();
@@ -437,7 +448,7 @@ export!(reovim_get_last_insert_save, () -> *mut u8, h, {
         crate::allocation::reovim_xmemdupz(trimmed.as_ptr().cast(), trimmed.len()).cast::<u8>()
     })
 });
-export!(reovim_set_last_insert, (character: i32) -> (), h, {
+export!(safe reovim_set_last_insert, (character: i32) -> (), h, {
     let mut stack = [0u8; BYTE_LIMIT * 3 + 5];
     let mut len = 0usize;
     if character < 32 || character == 127 {
@@ -473,11 +484,11 @@ pub fn reovim_ins_need_undo_get() -> bool {
     with_edit_state(|s| s.ins_need_undo)
 }
 export!(reovim_buf_prompt_text,(buf:*const c_void)->*mut u8,h,{let text=*buf.cast::<u8>().add(PROMPT_TEXT_OFFSET).cast::<*mut u8>();if text.is_null(){c"% ".as_ptr().cast_mut().cast()}else{text}});
-export!(reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
-export!(reovim_prompt_curpos_editable,()->bool,h,{let p=&*buffer().add(PROMPT_START_OFFSET).cast::<Position>();let c=&*cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
+export!(safe reovim_prompt_text,()->*mut u8,h,{reovim_buf_prompt_text(buffer().cast())});
+export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*buffer().add(PROMPT_START_OFFSET).cast::<Position>();let c=&*cursor();c.line>p.line||(c.line==p.line&&c.col>=p.col)});
 export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
-export!(reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&character){let text=[b'0',b'0'+(character/10) as u8,b'0'+(character%10) as u8,0];super::buffer::reovim_AppendToRedobuff(text.as_ptr());}else{super::buffer::reovim_AppendCharToRedobuff(character);}});
-export!(reovim_get_literal,(no_simplify:bool)->i32,h,{
+export!(safe reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&character){let text=[b'0',b'0'+(character/10) as u8,b'0'+(character%10) as u8,0];super::buffer::reovim_AppendToRedobuff(text.as_ptr());}else{super::buffer::reovim_AppendCharToRedobuff(character);}});
+export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
     let interrupted=crate::input::state::state_hf::interrupted().cast_mut();
     if *interrupted{return 3;}
     *crate::input::buffer::buffer_hf::no_mapping()+=1;

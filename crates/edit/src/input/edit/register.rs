@@ -5,9 +5,9 @@ use core::ptr;
 /// `kOptBoFlagRegister`.
 pub(crate) const BEEP_FLAGS: u32 = 32768;
 pub(crate) use crate::value::normal_mode::reovim_end_visual_mode as end_visual;
-/// # Safety
-/// Insert/register state and callbacks obey Native ownership, undo and reentry ordering.
-pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
+/// Handle `<C-R>` register insertion in Insert mode.
+pub fn reovim_ins_reg() {
+    // SAFETY: Single-threaded editor runtime; insert/register state and callbacks are live.
     unsafe {
         let mut redraw = false;
         let mut literal = 0;
