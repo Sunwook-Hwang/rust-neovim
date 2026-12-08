@@ -1054,17 +1054,15 @@ fn fuzzy_positions(text: &CStr, leader: &CStr) -> bool {
     })
 }
 fn grid_puts_with_attrs(mut col: i32, cells: i32, text: &CStr, limit: i32, attrs: &[i32]) {
-    // SAFETY: `text` is a valid NUL-terminated `&CStr`; `grid_host()` and display width tables are live.
-    unsafe {
-        let start = col;
-        let text_bytes = text.to_bytes();
-        let max_bytes = if limit < 0 {
-            text_bytes.len()
-        } else {
-            text_bytes.len().min(limit as usize)
-        };
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        let rightleft = pum_state(|s| s.rightleft.get());
+    let start = col;
+    let text_bytes = text.to_bytes();
+    let max_bytes = if limit < 0 {
+        text_bytes.len()
+    } else {
+        text_bytes.len().min(limit as usize)
+    };
+    let rightleft = pum_state(|s| s.rightleft.get());
+    crate::grid::controller::with_width_table(|table| {
         let mut offset = 0usize;
         while offset < max_bytes {
             let slice = &text_bytes[offset..];
@@ -1078,20 +1076,11 @@ fn grid_puts_with_attrs(mut col: i32, cells: i32, text: &CStr, limit: i32, attrs
                 .and_then(|i| attrs.get(i))
                 .copied()
                 .unwrap_or(0);
-            crate::grid::controller::abi::reovim_grid_grid_line_puts(
-                col,
-                slice.as_ptr(),
-                length as i32,
-                attr,
-            );
-            col += crate::unicode::reovim_unicode_ptr2cells(
-                slice.as_ptr(),
-                &widths,
-                crate::options::host::unicode_property(),
-            );
+            crate::grid::controller::grid_line_puts_slice(col, &slice[..length], true, attr);
+            col += crate::grid::controller::slice_ptr2cells(slice, table);
             offset += length;
         }
-    }
+    });
 }
 fn align_order() -> [i32; 3] {
     // SAFETY: `cia_flags` is a live main-thread `u32` global.
@@ -2441,42 +2430,25 @@ fn advance(bytes: &[u8]) -> usize {
     }
 }
 fn pointer_cells(text: &CStr, utf_only: bool) -> i32 {
-    let first = text.to_bytes().first().copied().unwrap_or(0);
-    // SAFETY: `text` is a valid NUL-terminated `&CStr`; `chartab()` and display width tables are live.
-    unsafe {
+    let bytes = text.to_bytes();
+    let first = bytes.first().copied().unwrap_or(0);
+    crate::grid::controller::with_width_table(|table| {
         if first < 128 {
             return if utf_only {
                 1
             } else {
-                crate::value::expression::text::chartab()
-                    .add(first as usize)
-                    .read() as i32
-                    & 7
+                i32::from(table.chartab[first as usize] & 7)
             };
         }
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(
-            text.as_ptr().cast(),
-            &widths,
-            crate::options::host::unicode_property(),
-        )
-    }
+        crate::grid::controller::slice_ptr2cells(bytes, table)
+    })
 }
 
 fn utf_string_cells(text: &CStr) -> i32 {
-    // SAFETY: `text` is a valid NUL-terminated `&CStr`; display width tables are live.
-    unsafe {
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_string_cells(
-            text.as_ptr().cast(),
-            0,
-            false,
-            &widths,
-            crate::options::host::unicode_property(),
-            crate::grapheme::utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::arabic_shaping(),
-        ) as i32
-    }
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::grid::controller::with_width_table(|table| {
+        crate::grid::controller::string_cells_slice(text.to_bytes(), table, arabic)
+    })
 }
 fn redraw() {
     use crate::grid::controller::abi as grid;

@@ -715,7 +715,7 @@ fn glyph_with_slice<T>(sc: u32, f: impl FnOnce(&[u8]) -> T) -> T {
     }
 }
 /// Borrows live display width tables as a Safe Rust `WidthTable` for the duration of `f`.
-fn with_width_table<R>(f: impl FnOnce(&crate::unicode::WidthTable<'_>) -> R) -> R {
+pub(crate) fn with_width_table<R>(f: impl FnOnce(&crate::unicode::WidthTable<'_>) -> R) -> R {
     static EMPTY_CHARTAB: [u8; 256] = [0; 256];
     // SAFETY: Main-thread width options (`chartab`, `intervals`, `count`) remain live during `f`.
     let (opts, chartab, intervals) = unsafe {
@@ -748,7 +748,7 @@ fn cluster_len_slice<const BOUNDED: bool>(bytes: &[u8], arabic: bool) -> usize {
     })
 }
 
-fn slice_ptr2cells(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> i32 {
+pub(crate) fn slice_ptr2cells(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> i32 {
     let Some(&first) = bytes.first() else {
         return 1;
     };
@@ -806,7 +806,7 @@ fn slice_ptr2cells_len(bytes: &[u8], table: &crate::unicode::WidthTable<'_>) -> 
     }
 }
 
-fn string_cells_slice(
+pub(crate) fn string_cells_slice(
     mut bytes: &[u8],
     table: &crate::unicode::WidthTable<'_>,
     arabic: bool,
@@ -1532,7 +1532,7 @@ pub unsafe extern "C" fn grid_assign_handle(g: *mut Grid) {
         }
     }
 }
-fn grid_line_puts_slice(mut col: i32, bytes: &[u8], bounded: bool, attr: i32) -> i32 {
+pub(crate) fn grid_line_puts_slice(mut col: i32, bytes: &[u8], bounded: bool, attr: i32) -> i32 {
     let arabic = crate::value::mbyte::arabic_shaping();
     let start = col;
     with_grid_line(|s| {
