@@ -926,20 +926,8 @@ pub mod host_fns {
         shortmess_flag(SHM_RO)
     }
     pub(crate) use crate::options::reovim_do_set as modeline_do_set;
-    pub(crate) use crate::options::reovim_shortmess as write_shortmessage;
-    #[inline]
-    pub(crate) unsafe fn backup_option_part(dirs: *mut *mut u8, out: *mut u8) -> usize {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe {
-            crate::options::reovim_copy_option_part(
-                dirs,
-                out,
-                1024,
-                c",".as_ptr().cast_mut().cast(),
-            )
-        }
-    }
     pub(crate) use crate::options::reovim_get_fileformat_force as write_file_format;
+    pub(crate) use crate::options::reovim_shortmess as write_shortmessage;
     #[inline]
     pub(crate) fn parse_highlights(w: reovim_base::typed_refs::LiveWindow<'_>) {
         // SAFETY: `w` is a live `win_T` on the editor main thread.

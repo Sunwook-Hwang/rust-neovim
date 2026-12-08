@@ -4322,7 +4322,13 @@ fn win_close_buffer(window: Option<LiveWindowMut<'_>>, action: i32, abort_if_las
                 *super::host::current_buf(),
             );
             w.write(win::LOCKED, true);
-            result = close_buffer(w.as_ptr(), buf_ptr, action, abort_if_last, true);
+            result = close_buffer(
+                Some(w.as_ref()),
+                reovim_base::typed_refs::LiveBufferMut::from_raw(buf_ptr),
+                action,
+                abort_if_last,
+                true,
+            );
             if win_valid_any_tab(w.as_ptr()) {
                 w.write(win::LOCKED, false);
             }
@@ -5958,8 +5964,8 @@ fn win_close_othertab(
             );
             if !buffer.is_null() {
                 decremented = close_buffer(
-                    window,
-                    buffer,
+                    LiveWindow::from_raw(window),
+                    reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
                     if free_buffer != 0 {
                         super::UNLOAD_BUFFER
                     } else {

@@ -480,19 +480,53 @@ pub(crate) fn reovim_buffer_history_view(
     }
 }
 pub use didset_window_options as reovim_buffer_didset_options;
-pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
+/// Input source for [`reovim_buffer_iconv_native`].
+pub(crate) enum IconvInput<'a> {
+    /// Reset iconv shift state (`from = NULL`).
+    Reset,
+    /// Convert from a disjoint source slice.
+    Slice(&'a [u8]),
+    /// Convert in-place from the first `len` bytes of `dst`.
+    InPlace(usize),
+}
+
+pub(crate) fn reovim_buffer_iconv_native(
     fd: *mut c_void,
-    from: *mut *const u8,
-    fromlen: *mut usize,
-    to: *mut *mut u8,
-    tolen: *mut usize,
-    incomplete: *mut bool,
-) -> usize {
-    // SAFETY: Caller passes a valid `iconv_t` descriptor and valid buffer/length/out-pointers.
+    input: IconvInput<'_>,
+    dst: &mut [u8],
+) -> (usize, usize, usize, bool) {
+    let dst_base = dst.as_mut_ptr();
+    let dst_cap = dst.len();
+    let mut to = dst_base;
+    let mut tolen = dst_cap;
+    // SAFETY: `fd` is an open `iconv_t` descriptor and `input`/`dst` describe valid byte buffers.
     unsafe {
-        let result = iconv(fd, from, fromlen, to, tolen);
-        *incomplete = *errno() == EINVAL;
-        result
+        let (result, consumed) = match input {
+            IconvInput::Reset => {
+                let res = iconv(fd, ptr::null_mut(), ptr::null_mut(), &mut to, &mut tolen);
+                (res, 0)
+            }
+            IconvInput::Slice(src) => {
+                let src_len = src.len();
+                let mut from = src.as_ptr();
+                let mut from_len = src_len;
+                let res = iconv(fd, &mut from, &mut from_len, &mut to, &mut tolen);
+                (res, src_len - from_len)
+            }
+            IconvInput::InPlace(src_len) => {
+                let clamped = src_len.min(dst_cap);
+                let mut from: *const u8 = dst_base;
+                let mut from_len = clamped;
+                let res = iconv(fd, &mut from, &mut from_len, &mut to, &mut tolen);
+                (res, clamped - from_len)
+            }
+        };
+        let written = if to.is_null() {
+            0
+        } else {
+            to.offset_from(dst_base) as usize
+        };
+        (result, consumed, written, *errno() == EINVAL)
     }
 }
 pub(crate) fn reovim_buffer_terminal_close(live_buf: &mut LiveBufferMut<'_>) {

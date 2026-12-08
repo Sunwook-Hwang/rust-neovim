@@ -347,50 +347,34 @@ fn buf_write_convert_with_iconv(
     src_in_converted: bool,
     src_len: usize,
 ) -> Option<(usize, usize)> {
-    // SAFETY: Caller provides an open `state.iconv` descriptor and valid `buffer`/`converted` slices.
-    unsafe {
-        let mut from = if src_in_converted {
-            state.converted.as_ptr()
-        } else {
-            state.buffer.as_ptr()
-        };
-        let mut from_len = src_len;
-        let conv_base = state.converted.as_mut_ptr();
-        let conv_cap = state.converted.len();
-        let mut to_len = conv_cap;
-        let mut to = conv_base;
-        let mut incomplete = false;
-        if state.first {
-            eval_retired::reovim_buffer_iconv_native(
-                state.iconv,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                &mut to,
-                &mut to_len,
-                &mut incomplete,
-            );
-            if to.is_null() {
-                to = conv_base;
-                to_len = conv_cap;
-            }
-            state.first = false;
-        }
-        if eval_retired::reovim_buffer_iconv_native(
+    let mut prefix_written = 0;
+    if state.first {
+        let (_, _, reset_written, _) = eval_retired::reovim_buffer_iconv_native(
             state.iconv,
-            &mut from,
-            &mut from_len,
-            &mut to,
-            &mut to_len,
-            &mut incomplete,
-        ) == usize::MAX
-            && !incomplete
-        {
-            state.conversion_error = 1;
-            return None;
-        }
-        let written = to.offset_from(conv_base) as usize;
-        Some((src_len - from_len, written))
+            eval_retired::IconvInput::Reset,
+            &mut state.converted,
+        );
+        prefix_written = reset_written;
+        state.first = false;
     }
+    let (result, consumed, written, incomplete) = if src_in_converted {
+        eval_retired::reovim_buffer_iconv_native(
+            state.iconv,
+            eval_retired::IconvInput::InPlace(src_len),
+            &mut state.converted[prefix_written..],
+        )
+    } else {
+        eval_retired::reovim_buffer_iconv_native(
+            state.iconv,
+            eval_retired::IconvInput::Slice(&state.buffer[..src_len]),
+            &mut state.converted[prefix_written..],
+        )
+    };
+    if result == usize::MAX && !incomplete {
+        state.conversion_error = 1;
+        return None;
+    }
+    Some((consumed, prefix_written + written))
 }
 
 fn buf_write_convert_builtin(state: &mut WriteBuffer) -> (usize, ConvertedSlice) {
@@ -597,14 +581,25 @@ fn check_mtime(
         1
     }
 }
-unsafe fn buf_get_backup_name(
-    filename: *mut u8,
-    directories: *mut *mut u8,
+fn buf_get_backup_name(
+    filename_cstr: Option<&CStr>,
+    directories: Option<&mut *mut u8>,
     no_dot: bool,
-    extension: *mut u8,
+    extension_cstr: Option<&CStr>,
 ) -> *mut u8 {
+    let Some(directories) = directories else {
+        return ptr::null_mut();
+    };
+    let filename = filename_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let extension = extension_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    // SAFETY: `filename`/`extension` are null or NUL-terminated and `directories` points into a NUL-terminated `'backupdir'` option string.
     unsafe {
-        let length = super::host::backup_option_part(directories, super::IO_BUFFER);
+        let length = crate::options::reovim_copy_option_part(
+            directories as *mut *mut u8,
+            super::IO_BUFFER,
+            1024,
+            c",".as_ptr().cast_mut().cast(),
+        );
         let end = super::IO_BUFFER.add(length);
         if **directories == 0 && !super::host::is_directory(super::IO_BUFFER) {
             let mut failed = ptr::null_mut();
@@ -647,7 +642,22 @@ unsafe fn buf_get_backup_name(
         backup
     }
 }
-export!(entry "buf_get_backup_name", buf_get_backup_name_entry, buf_get_backup_name, (filename:*mut u8,directories:*mut *mut u8,no_dot:bool,extension:*mut u8)->*mut u8);
+export!(
+    entry_custom "buf_get_backup_name",
+    buf_get_backup_name_entry,
+    (filename: *mut u8, directories: *mut *mut u8, no_dot: bool, extension: *mut u8) -> *mut u8,
+    {
+        // SAFETY: Caller passes null or NUL-terminated paths and a writable directory cursor on the main thread.
+        let (fname, dirs, ext) = unsafe {
+            (
+                (!filename.is_null()).then(|| CStr::from_ptr(filename.cast())),
+                directories.as_mut(),
+                (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
+            )
+        };
+        buf_get_backup_name(fname, dirs, no_dot, ext)
+    }
+);
 
 #[allow(clippy::too_many_arguments)]
 fn get_fileinfo(
@@ -1069,7 +1079,12 @@ fn buf_write_make_backup(
         if *copy {
             let mut allocation_error = false;
             while *directories != 0 {
-                *backup = buf_get_backup_name(filename, &mut directories, false, extension);
+                *backup = buf_get_backup_name(
+                    Some(filename_cstr),
+                    Some(&mut directories),
+                    false,
+                    (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
+                );
                 if (*backup).is_null() {
                     allocation_error = true;
                     break;
@@ -1168,7 +1183,12 @@ fn buf_write_make_backup(
                 return 0;
             }
             while *directories != 0 {
-                *backup = buf_get_backup_name(filename, &mut directories, false, extension);
+                *backup = buf_get_backup_name(
+                    Some(filename_cstr),
+                    Some(&mut directories),
+                    false,
+                    (!extension.is_null()).then(|| CStr::from_ptr(extension.cast())),
+                );
                 if !(*backup).is_null()
                     && *super::KEEP_BACKUP == 0
                     && super::host::file_exists(*backup)
@@ -1251,20 +1271,29 @@ fn write_message_append(text: &CStr) {
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn buf_write(
-    mut buffer: *mut c_void,
-    mut filename: *mut u8,
-    mut short_name: *mut u8,
+fn buf_write(
+    live_buf_arg: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
+    filename_cstr: Option<&CStr>,
+    short_name_cstr: Option<&CStr>,
     mut start: i32,
     mut end: i32,
-    args: *mut c_void,
+    live_args: Option<reovim_base::typed_refs::LiveExarg<'_>>,
     append: bool,
     force: bool,
     reset_changed: bool,
     filtering: bool,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveExarg, buf, exarg};
-    // SAFETY: Caller passes a live `buf_T*`, valid filename pointers, and optional `exarg_T*` on the main thread.
+    let Some(live_buf_init_mut) = live_buf_arg else {
+        return 0;
+    };
+    let mut buffer = live_buf_init_mut.as_ptr();
+    let mut filename: *mut u8 =
+        filename_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let mut short_name: *mut u8 =
+        short_name_cstr.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
+    let args = live_args.map_or(ptr::null_mut(), LiveExarg::as_ptr);
+    // SAFETY: `live_buf_arg`, `filename_cstr`, `short_name_cstr`, and `live_args` are validated live inputs on the main thread.
     unsafe {
         let Some(live_buf_init) = LiveBuffer::from_raw(buffer) else {
             return 0;
@@ -2350,7 +2379,46 @@ unsafe fn buf_write(
         status
     }
 }
-export!(entry "buf_write", buf_write_entry, reovim_buf_write, buf_write, (buffer:*mut c_void,filename:*mut u8,short_name:*mut u8,start:i32,end:i32,args:*mut c_void,append:bool,force:bool,reset_changed:bool,filtering:bool)->i32);
+export!(
+    entry_custom "buf_write",
+    buf_write_entry,
+    (
+        buffer: *mut c_void,
+        filename: *mut u8,
+        short_name: *mut u8,
+        start: i32,
+        end: i32,
+        args: *mut c_void,
+        append: bool,
+        force: bool,
+        reset_changed: bool,
+        filtering: bool
+    ) -> i32,
+    {
+        // SAFETY: Caller passes a live writable `buf_T*`, optional NUL-terminated paths, and optional `exarg_T*` on the main thread.
+        let (live_buf, fname, sname, live_args) = unsafe {
+            (
+                reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
+                (!filename.is_null()).then(|| CStr::from_ptr(filename.cast())),
+                (!short_name.is_null()).then(|| CStr::from_ptr(short_name.cast())),
+                reovim_base::typed_refs::LiveExarg::from_raw(args),
+            )
+        };
+        buf_write(
+            live_buf,
+            fname,
+            sname,
+            start,
+            end,
+            live_args,
+            append,
+            force,
+            reset_changed,
+            filtering,
+        )
+    }
+);
+pub use buf_write_entry as reovim_buf_write;
 
 #[cfg(test)]
 mod write_layout_tests {

@@ -548,13 +548,129 @@ macro_rules! export {
             $kernel(live_buf, start, end, builder_ref);
         }
     };
-    ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+    (live_regmatch_cstr $symbol:ident, $kernel:ident) => {
         /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        /// `regex` is null or a live writable `regmatch_T*` and `name` is null or NUL-terminated.
+        pub unsafe extern "C" fn $symbol(regex: *mut c_void, name: *mut u8, ignore_case: bool) -> *mut u8 {
+            // SAFETY: Caller guarantees `regex` is null or live and `name` is null or NUL-terminated.
+            let (mut rm, name_cstr) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveRegMatchMut::from_raw(regex),
+                    (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast())),
+                )
+            };
+            $kernel(rm.as_mut(), name_cstr, ignore_case)
+        }
+    };
+    (live_regmatch_buf $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `regex` is null or a live writable `regmatch_T*` and `buffer` is null or live `buf_T*`.
+        pub unsafe extern "C" fn $symbol(regex: *mut c_void, buffer: *mut c_void, ignore_case: bool) -> *mut u8 {
+            // SAFETY: Caller guarantees `regex` and `buffer` are null or live on the main thread.
+            let (mut rm, live_buf) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveRegMatchMut::from_raw(regex),
+                    reovim_base::typed_refs::LiveBuffer::from_raw(buffer),
+                )
+            };
+            $kernel(rm.as_mut(), live_buf, ignore_case)
+        }
+    };
+    (byte_range_pat $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `pattern..pattern_end` is a valid byte range on the editor main thread.
+        pub unsafe extern "C" fn $symbol(
+            pattern: *const u8,
+            pattern_end: *const u8,
+            unlisted: bool,
+            diffmode: bool,
+            current_tab_only: bool,
+        ) -> i32 {
+            let pat_len = (pattern_end as usize).saturating_sub(pattern as usize);
+            // SAFETY: Caller guarantees `pattern..pattern_end` is a readable byte range.
+            let pat_bytes = unsafe {
+                if pattern.is_null() || pat_len == 0 {
+                    &[]
+                } else {
+                    core::slice::from_raw_parts(pattern, pat_len)
+                }
+            };
+            $kernel(pat_bytes, unlisted, diffmode, current_tab_only)
+        }
+    };
+    (live_buf_mut_cstr_pair $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `buffer` is null or live writable and `full`/`short` are null or NUL-terminated.
+        pub unsafe extern "C" fn $symbol(
+            buffer: *mut c_void,
+            full: *mut u8,
+            short: *mut u8,
+            message: bool,
+        ) -> i32 {
+            // SAFETY: Caller guarantees `buffer` is null or live and `full`/`short` are null or NUL-terminated.
+            let (live_buf, full_cstr, short_cstr) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
+                    (!full.is_null()).then(|| core::ffi::CStr::from_ptr(full.cast())),
+                    (!short.is_null()).then(|| core::ffi::CStr::from_ptr(short.cast())),
+                )
+            };
+            $kernel(live_buf, full_cstr, short_cstr, message)
+        }
+    };
+    (do_bufdel $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `argument` is null or a valid NUL-terminated Ex argument string on the main thread.
+        pub unsafe extern "C" fn $symbol(
+            command: i32,
+            argument: *mut u8,
+            address_count: i32,
+            first_number: i32,
+            last_number: i32,
+            force: i32,
+        ) -> *mut u8 {
+            // SAFETY: Caller guarantees `argument` is null or NUL-terminated on the main thread.
+            let arg_cstr = unsafe { (!argument.is_null()).then(|| core::ffi::CStr::from_ptr(argument.cast())) };
+            $kernel(command, arg_cstr, address_count, first_number, last_number, force)
+        }
+    };
+    (live_win_buf_mut $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// `window` and `buffer` are null or live pointers on the editor main thread.
+        pub unsafe extern "C" fn $symbol(
+            window: *mut c_void,
+            buffer: *mut c_void,
+            $($arg: $ty),*
+        ) -> $ret {
+            // SAFETY: Caller guarantees `window` and `buffer` are null or live on the main thread.
+            let (live_win, live_buf) = unsafe {
+                (
+                    reovim_base::typed_refs::LiveWindow::from_raw(window),
+                    reovim_base::typed_refs::LiveBufferMut::from_raw(buffer),
+                )
+            };
+            $kernel(live_win, live_buf, $($arg),*)
+        }
+    };
+    (expand_bufnames $symbol:ident, $kernel:ident) => {
+        /// # Safety
+        /// `pattern` is null or NUL-terminated and `count_out`/`files` are null or writable.
         #[allow(non_snake_case)]
-        pub unsafe extern "C" fn $symbol($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
+        pub unsafe extern "C" fn $symbol(
+            pattern: *mut u8,
+            count_out: *mut i32,
+            files: *mut *mut *mut u8,
+            options: i32,
+        ) -> i32 {
+            // SAFETY: Caller guarantees `pattern` is null or NUL-terminated and out-pointers are null or writable.
+            let (pat_cstr, count_ref, files_ref) = unsafe {
+                (
+                    (!pattern.is_null()).then(|| core::ffi::CStr::from_ptr(pattern.cast())),
+                    count_out.as_mut(),
+                    files.as_mut(),
+                )
+            };
+            $kernel(pat_cstr, count_ref, files_ref, options)
         }
     };
     (eval $symbol:ident, $kernel:ident) => {
@@ -567,35 +683,10 @@ macro_rules! export {
             $kernel(args, &mut ret);
         }
     };
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C window entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $helper($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
-        }
-        /// # Safety
-        /// Retains Neovim's C window entry point contract.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-            unsafe { $kernel($($arg),*) }
-        }
-    };
     (entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Retains Neovim's C window entry point contract.
+        #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
@@ -2372,15 +2463,11 @@ fn make_snapshot_rec_live(src: LiveFrame<'_>) -> *mut c_void {
 /// `fr` must be null or a live `frame_T`, and `out` must be a writable `*mut c_void` slot.
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn reovim_make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
-    // SAFETY: Caller passes null or a live `frame_T` on the editor main thread.
-    let Some(src) = (unsafe { LiveFrame::from_raw(fr) }) else {
+    // SAFETY: Caller passes null or a live `frame_T` and a writable `out` slot on the editor main thread.
+    let (Some(src), Some(out_slot)) = (unsafe { (LiveFrame::from_raw(fr), out.as_mut()) }) else {
         return;
     };
-    let copy = make_snapshot_rec_live(src);
-    // SAFETY: Caller passes a valid writable `out` slot.
-    unsafe {
-        *out = copy;
-    }
+    *out_slot = make_snapshot_rec_live(src);
 }
 
 /// Recursively frees an owned snapshot `frame_T` tree in post-order.
