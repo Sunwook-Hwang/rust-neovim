@@ -1705,6 +1705,22 @@ pub mod buf {
     pub const FSYNC: FieldOffset<BufferTag, i32> = FieldOffset::new(10532);
     /// `offsetof(buf_T, flush_count)` (`int`)
     pub const FLUSH_COUNT: FieldOffset<BufferTag, i32> = FieldOffset::new(12744);
+    /// `offsetof(buf_T, b_mtime)` (`int64_t`)
+    pub const MTIME: FieldOffset<BufferTag, i64> = FieldOffset::new(328);
+    /// `offsetof(buf_T, b_mtime_ns)` (`int64_t`)
+    pub const MTIME_NS: FieldOffset<BufferTag, i64> = FieldOffset::new(336);
+    /// `offsetof(buf_T, b_mtime_read)` (`int64_t`)
+    pub const MTIME_READ: FieldOffset<BufferTag, i64> = FieldOffset::new(344);
+    /// `offsetof(buf_T, b_mtime_read_ns)` (`int64_t`)
+    pub const MTIME_READ_NS: FieldOffset<BufferTag, i64> = FieldOffset::new(352);
+    /// `offsetof(buf_T, b_orig_size)` (`uint64_t`)
+    pub const ORIG_SIZE: FieldOffset<BufferTag, u64> = FieldOffset::new(360);
+    /// `offsetof(buf_T, b_orig_mode)` (`int`)
+    pub const ORIG_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(368);
+    /// `offsetof(buf_T, b_p_fenc)` (`char *`)
+    pub const FILEENCODING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10400);
+    /// `offsetof(buf_T, b_spell)` (`bool`)
+    pub const SPELL: FieldOffset<BufferTag, bool> = FieldOffset::new(11171);
 }
 
 /// Typed `win_T` field offsets derived from the single-source-of-truth constants.
