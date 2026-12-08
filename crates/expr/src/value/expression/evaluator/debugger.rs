@@ -868,9 +868,7 @@ pub(crate) fn reovim_debug_delete(command: &ExCommand) {
     }
 }
 
-/// # Safety
-/// Entry-point bridge for the C-exported `ex_breaklist` symbol.
-pub(crate) unsafe fn reovim_debug_list() {
+pub(crate) fn reovim_debug_list() {
     let snapshot: Vec<BreakKey> = retired::with_table(BreakTable::Breakpoints, |entries| {
         entries.iter().map(|e| e.key.clone()).collect()
     });

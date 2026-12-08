@@ -565,6 +565,12 @@ macro_rules! entry {
             unsafe{$body}
         }
     };
+    (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        #[unsafe(export_name = $c)]
+        pub extern "C" fn $name($($arg:$ty),*)->$ret{
+            $body
+        }
+    };
     (internal $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Internal Rust entry point of the retired `debugger.c`.
@@ -583,7 +589,7 @@ entry!(internal "dbg_check_skipped",entry_dbg_check_skipped,(eap:*mut ExCommand)
 entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut ExCommand)->(),reovim_debug_add(&*eap));
 entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut ExCommand)->(),reovim_debug_greedy(&*eap));
 entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut ExCommand)->(),reovim_debug_delete(&*eap));
-entry!("ex_breaklist",entry_ex_breaklist,(_eap:*mut ExCommand)->(),reovim_debug_list());
+entry!(safe "ex_breaklist",entry_ex_breaklist,(_eap:*mut ExCommand)->(),reovim_debug_list());
 entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
     reovim_debug_find_breakpoint(file,fname,after));
 entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,

@@ -591,8 +591,8 @@ variable!(reovim_vars_reset_options,()->(),{
     }
 });
 
-unsafe fn list_scope_vars(scope: VarScope, first: *mut i32) {
-    // SAFETY: Caller guarantees `first` is a valid mutable `i32` pointer on the main thread.
+fn list_scope_vars(scope: VarScope, first: &mut i32) {
+    // SAFETY: `first` is a valid mutable `i32` reference on the editor main thread.
     unsafe {
         match scope {
             VarScope::Global => reovim_vars_list_global(first),
@@ -1529,7 +1529,7 @@ variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*cons
                         } else if arg == subscript && length == 2 && *name.add(1) == b':' {
                             let scope_bytes = core::slice::from_raw_parts(name, 2);
                             if let Some(scope) = VarScope::from_scope_prefix(scope_bytes) {
-                                list_scope_vars(scope, first);
+                                list_scope_vars(scope, &mut *first);
                             } else {
                                 (crate::value::typval_retired::reovim_value_string_error)(
                                     c"E738: Can't list variables for %s".as_ptr().cast(),

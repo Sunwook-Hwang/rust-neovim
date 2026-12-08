@@ -49,22 +49,22 @@ fn exestack_shrink_target(len: i32, maxlen: i32, growsize: i32) -> Option<i32> {
     (target < maxlen).then_some(target)
 }
 
-unsafe fn callback(
-    cb: *mut Callback,
+fn callback(
+    cb: &mut Callback,
     id: i32,
     hash: *mut *mut HashStack,
     list: *mut *mut ListStack,
 ) -> bool {
-    // SAFETY: `cb` is a live `Callback` on the editor main thread.
+    // SAFETY: `cb` is a live `Callback` on the editor main thread; `data.pointer` is active when `kind == 2`.
     unsafe {
-        match (*cb).kind {
+        match cb.kind {
             0 | 1 => false,
             2 => {
                 let mut tv = Value {
                     kind: PARTIAL,
                     lock: 0,
                     data: Payload {
-                        pointer: (*cb).data.pointer,
+                        pointer: cb.data.pointer,
                     },
                 };
                 reovim_gc_item(&mut tv, id, hash, list)
@@ -75,57 +75,64 @@ unsafe fn callback(
     }
 }
 
-unsafe fn set_ref_in_item_dict(
-    dict: *mut Dict,
+fn set_ref_in_item_dict(
+    dict: Option<&mut Dict>,
     id: i32,
     hash: *mut *mut HashStack,
     list: *mut *mut ListStack,
 ) -> bool {
+    let Some(dict) = dict else {
+        return false;
+    };
+    if dict.copy_id == id {
+        return false;
+    }
+    dict.copy_id = id;
     // SAFETY: `dict`, `hash`, and `list` obey the iterative GC marking contract.
     unsafe {
-        if dict.is_null() || (*dict).copy_id == id {
-            return false;
-        }
-        (*dict).copy_id = id;
         if hash.is_null() {
-            return reovim_gc_hash(ptr::addr_of_mut!((*dict).table), id, list);
+            return reovim_gc_hash(ptr::addr_of_mut!(dict.table), id, list);
         }
         let node = Box::into_raw(Box::new(HashStack {
-            table: ptr::addr_of_mut!((*dict).table),
+            table: ptr::addr_of_mut!(dict.table),
             previous: *hash,
         }));
         *hash = node;
-        let head = ptr::addr_of_mut!((*dict).watchers);
+        let head = ptr::addr_of_mut!(dict.watchers);
         let mut cur = (*head).next;
         while cur != head {
             let watcher = cur
                 .cast::<u8>()
                 .sub(core::mem::offset_of!(DictWatcher, node))
                 .cast::<DictWatcher>();
-            let _ = callback(ptr::addr_of_mut!((*watcher).callback), id, hash, list);
+            let _ = callback(&mut (*watcher).callback, id, hash, list);
             cur = (*cur).next;
         }
         false
     }
 }
 
-unsafe fn set_ref_in_item_list(
-    value: *mut List,
+fn set_ref_in_item_list(
+    value: Option<&mut List>,
     id: i32,
     hash: *mut *mut HashStack,
     list: *mut *mut ListStack,
 ) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    if value.copy_id == id {
+        return false;
+    }
+    value.copy_id = id;
+    let value_ptr = core::ptr::from_mut(value);
     // SAFETY: `value`, `hash`, and `list` obey the iterative GC marking contract.
     unsafe {
-        if value.is_null() || (*value).copy_id == id {
-            return false;
-        }
-        (*value).copy_id = id;
         if list.is_null() {
-            return reovim_gc_list(value, id, hash);
+            return reovim_gc_list(value_ptr, id, hash);
         }
         let node = Box::into_raw(Box::new(ListStack {
-            list: value,
+            list: value_ptr,
             previous: *list,
         }));
         *list = node;
@@ -133,32 +140,33 @@ unsafe fn set_ref_in_item_list(
     }
 }
 
-unsafe fn set_ref_in_item_partial(
-    partial: *mut Partial,
+fn set_ref_in_item_partial(
+    partial: Option<&mut Partial>,
     id: i32,
     hash: *mut *mut HashStack,
     list: *mut *mut ListStack,
 ) -> bool {
+    let Some(partial) = partial else {
+        return false;
+    };
+    if partial.copy_id == id {
+        return false;
+    }
+    partial.copy_id = id;
     // SAFETY: `partial` is a live `Partial` whose `argv[0..argc]` are initialized `Value`s.
     unsafe {
-        if partial.is_null() || (*partial).copy_id == id {
-            return false;
-        }
-        (*partial).copy_id = id;
         let mut abort =
-            userfunc::reovim_user_set_ref_in_func((*partial).name, (*partial).func.cast(), id);
-        if !(*partial).dict.is_null() {
+            userfunc::reovim_user_set_ref_in_func(partial.name, partial.func.cast(), id);
+        if !partial.dict.is_null() {
             let mut tv = Value {
                 kind: DICT,
                 lock: 0,
-                data: Payload {
-                    dict: (*partial).dict,
-                },
+                data: Payload { dict: partial.dict },
             };
             abort = abort || reovim_gc_item(&mut tv, id, hash, list);
         }
-        for i in 0..(*partial).argc {
-            abort = abort || reovim_gc_item((*partial).argv.add(i as usize), id, hash, list);
+        for i in 0..partial.argc {
+            abort = abort || reovim_gc_item(partial.argv.add(i as usize), id, hash, list);
         }
         abort
     }
@@ -175,10 +183,15 @@ pub(crate) unsafe fn reovim_gc_item(
     // SAFETY: `tv` points to an initialized `Value` on the editor main thread.
     unsafe {
         match (*tv).kind {
-            DICT => set_ref_in_item_dict((*tv).data.dict, id, hash, list),
-            LIST => set_ref_in_item_list((*tv).data.list, id, hash, list),
+            DICT => set_ref_in_item_dict((*tv).data.dict.as_mut(), id, hash, list),
+            LIST => set_ref_in_item_list((*tv).data.list.as_mut(), id, hash, list),
             FUNC => userfunc::reovim_user_set_ref_in_func((*tv).data.string, ptr::null_mut(), id),
-            PARTIAL => set_ref_in_item_partial((*tv).data.pointer.cast(), id, hash, list),
+            PARTIAL => set_ref_in_item_partial(
+                (*tv).data.pointer.cast::<Partial>().as_mut(),
+                id,
+                hash,
+                list,
+            ),
             _ => false,
         }
     }
@@ -372,7 +385,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
             for &offset in &BUFFER_OFFSETS[2..9] {
                 abort = abort
                     || callback(
-                        buffer.add(offset).cast(),
+                        &mut *buffer.add(offset).cast::<Callback>(),
                         id,
                         ptr::null_mut(),
                         ptr::null_mut(),
@@ -480,7 +493,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
                     ptr::null_mut(),
                 );
                 let _ = callback(
-                    channel.add(CHANNEL_OFFSETS[2]).cast(),
+                    &mut *channel.add(CHANNEL_OFFSETS[2]).cast::<Callback>(),
                     id,
                     ptr::null_mut(),
                     ptr::null_mut(),
@@ -495,7 +508,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
                 core::slice::from_raw_parts((*timers).values.cast::<*mut u8>(), timer_count);
             for &timer in slice {
                 let _ = callback(
-                    timer.add(TIMER_OFFSET).cast(),
+                    &mut *timer.add(TIMER_OFFSET).cast::<Callback>(),
                     id,
                     ptr::null_mut(),
                     ptr::null_mut(),

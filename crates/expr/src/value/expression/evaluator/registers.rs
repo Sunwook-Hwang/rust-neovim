@@ -14,11 +14,11 @@ const MBLOCK: i32 = 2;
 const MAUTO: i32 = -1;
 const RECORDED: *const i32 = reg_recorded.get().cast_const().cast();
 
-unsafe fn getreg_get_regname(args: *mut Value) -> i32 {
-    // SAFETY: Caller supplies valid builtin `args` array on the main thread.
+fn getreg_get_regname(args: &mut Value) -> i32 {
+    // SAFETY: `args` is a live `Value` and `VIM_REGISTER` slot is initialized on the main thread.
     unsafe {
         let mut buf = [0u8; 65];
-        let name = if (*args).kind != UNKNOWN {
+        let name = if args.kind != UNKNOWN {
             let p = crate::value::reovim_tv_get_string_buf_chk(args, buf.as_mut_ptr());
             if p.is_null() {
                 return 0;
@@ -51,7 +51,7 @@ pub(crate) unsafe fn reovim_f_getreg(args: *mut Value, ret: *mut Value) {
     unsafe {
         let mut expression = 0;
         let mut as_list = false;
-        let name = getreg_get_regname(args);
+        let name = getreg_get_regname(&mut *args);
         if name == 0 {
             return;
         }
@@ -87,7 +87,7 @@ pub(crate) unsafe fn reovim_f_getregtype(args: *mut Value, ret: *mut Value) {
     unsafe {
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
-        let name = getreg_get_regname(args);
+        let name = getreg_get_regname(&mut *args);
         if name == 0 {
             return;
         }
@@ -99,25 +99,30 @@ pub(crate) unsafe fn reovim_f_getregtype(args: *mut Value, ret: *mut Value) {
     }
 }
 
-unsafe fn get_yank_type(cursor: &mut *mut u8, kind: &mut i32, width: &mut i32) -> i32 {
-    // SAFETY: Caller guarantees `*cursor` points into a NUL-terminated option string.
-    unsafe {
-        let mut p = *cursor;
-        match *p {
-            b'v' | b'c' => *kind = MCHAR,
-            b'V' | b'l' => *kind = MLINE,
-            b'b' | 22 => {
-                *kind = MBLOCK;
-                if (*p.add(1)).is_ascii_digit() {
-                    p = p.add(1);
-                    *width = text::reovim_getdigits_int(&mut p, false, 0) - 1;
-                    p = p.sub(1);
+/// Pure Safe Rust parser for register yank type specs (`"v"`, `"c"`, `"V"`, `"l"`, `"b[N]"`, `"\x16[N]"`).
+/// Returns `(kind, optional_width, consumed_bytes)`.
+pub(crate) fn parse_yank_type(bytes: &[u8]) -> Option<(i32, Option<i32>, usize)> {
+    let &first = bytes.first()?;
+    match first {
+        b'v' | b'c' => Some((MCHAR, None, 1)),
+        b'V' | b'l' => Some((MLINE, None, 1)),
+        b'b' | 22 => {
+            if bytes.get(1).is_some_and(u8::is_ascii_digit) {
+                let mut val: i64 = 0;
+                let mut end = 1;
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    val = val
+                        .saturating_mul(10)
+                        .saturating_add(i64::from(bytes[end] - b'0'));
+                    end += 1;
                 }
+                let width = (val.min(i64::from(i32::MAX)) as i32).wrapping_sub(1);
+                Some((MBLOCK, Some(width), end))
+            } else {
+                Some((MBLOCK, None, 1))
             }
-            _ => return 0,
         }
-        *cursor = p;
-        1
+        _ => None,
     }
 }
 
@@ -165,7 +170,7 @@ pub fn format_regtype_bytes(kind: i32, width: i32, out: &mut [u8; 67]) -> Option
 pub(crate) unsafe fn reovim_f_getreginfo(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller passes valid `args` and `ret` typval pointers on the editor main thread.
     unsafe {
-        let mut name = getreg_get_regname(args);
+        let mut name = getreg_get_regname(&mut *args);
         if name == 0 {
             return;
         }
@@ -265,13 +270,21 @@ pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
             }
             let mut option = d.get_string_raw(c"regtype", false, regtype_buf.as_mut_ptr());
             if !option.is_null() {
-                let ok = get_yank_type(&mut option, &mut kind, &mut width);
-                if ok == 0 || *option.add(1) != 0 {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E475: Invalid value for argument %s".as_ptr().cast(),
-                        c"value".as_ptr().cast(),
-                    );
-                    return;
+                let bytes = core::ffi::CStr::from_ptr(option.cast()).to_bytes();
+                match parse_yank_type(bytes) {
+                    Some((parsed_kind, parsed_width, consumed)) if consumed == bytes.len() => {
+                        kind = parsed_kind;
+                        if let Some(w) = parsed_width {
+                            width = w;
+                        }
+                    }
+                    _ => {
+                        (crate::value::typval_retired::reovim_value_string_error)(
+                            c"E475: Invalid value for argument %s".as_ptr().cast(),
+                            c"value".as_ptr().cast(),
+                        );
+                        return;
+                    }
                 }
             }
             if name == b'"' as i8 {
@@ -296,21 +309,37 @@ pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
                 return;
             }
             let mut optionbuf = [0u8; 65];
-            let mut option =
-                crate::value::reovim_tv_get_string_buf_chk(args.add(2), optionbuf.as_mut_ptr())
-                    .cast_mut();
+            let option =
+                crate::value::reovim_tv_get_string_buf_chk(args.add(2), optionbuf.as_mut_ptr());
             if option.is_null() {
                 return;
             }
-            while *option != 0 {
-                match *option {
-                    b'a' | b'A' => append = true,
-                    b'u' | b'"' => set_unnamed = true,
+            let bytes = core::ffi::CStr::from_ptr(option.cast()).to_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'a' | b'A' => {
+                        append = true;
+                        i += 1;
+                    }
+                    b'u' | b'"' => {
+                        set_unnamed = true;
+                        i += 1;
+                    }
                     _ => {
-                        get_yank_type(&mut option, &mut kind, &mut width);
+                        if let Some((parsed_kind, parsed_width, consumed)) =
+                            parse_yank_type(&bytes[i..])
+                        {
+                            kind = parsed_kind;
+                            if let Some(w) = parsed_width {
+                                width = w;
+                            }
+                            i += consumed;
+                        } else {
+                            i += 1;
+                        }
                     }
                 }
-                option = option.add(1);
             }
         }
         if !contents.is_null() && (*contents).kind == LIST {
@@ -389,3 +418,22 @@ pub(crate) unsafe fn reovim_f_setreg(args: *mut Value, ret: *mut Value) {
 
 #[path = "registers_funcs_retired.rs"]
 pub(crate) mod registers_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{MBLOCK, MCHAR, MLINE, parse_yank_type};
+
+    #[test]
+    fn parse_yank_type_handles_char_line_and_block_widths() {
+        assert_eq!(parse_yank_type(b""), None);
+        assert_eq!(parse_yank_type(b"x"), None);
+        assert_eq!(parse_yank_type(b"v"), Some((MCHAR, None, 1)));
+        assert_eq!(parse_yank_type(b"c"), Some((MCHAR, None, 1)));
+        assert_eq!(parse_yank_type(b"V"), Some((MLINE, None, 1)));
+        assert_eq!(parse_yank_type(b"l"), Some((MLINE, None, 1)));
+        assert_eq!(parse_yank_type(b"b"), Some((MBLOCK, None, 1)));
+        assert_eq!(parse_yank_type(b"\x16"), Some((MBLOCK, None, 1)));
+        assert_eq!(parse_yank_type(b"b10"), Some((MBLOCK, Some(9), 3)));
+        assert_eq!(parse_yank_type(b"\x164a"), Some((MBLOCK, Some(3), 2)));
+    }
+}
