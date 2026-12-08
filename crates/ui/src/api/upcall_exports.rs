@@ -37,7 +37,7 @@ macro_rules! upcall_export {
         }
     };
 }
-upcall_export!(reovim_upcall_l6a_reovim_api_buffer_collect_native, (b: *mut c_void, n: usize, start: i32, idx: i32, replace: bool, a: *mut Array, state: *mut c_void, arena: *mut Arena), super::buffer::reovim_api_buffer_collect_native(b, n, start, idx, replace, a, state, arena));
+upcall_export!(reovim_upcall_l6a_reovim_api_buffer_collect_native, (b: *mut c_void, n: usize, start: i32, idx: i32, replace: bool, a: *mut Array, state: *mut c_void, arena: *mut Arena), super::buffer::collect(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b), n, start, idx, replace, a.as_mut(), state, arena));
 upcall_export!(reovim_upcall_l6a_call_script_ref, (engine: ScriptEngine, id: i32, count: i32, args: *mut Value, result: *mut Value), super::converter::call_script_ref(engine, id, count, args, result));
 upcall_export!(reovim_upcall_l6a_direct_leaf, (tv: *const Value) -> bool, super::converter::direct_leaf(&*tv));
 upcall_export!(reovim_upcall_l6a_entry_object_to_vim, (o: Object, tv: *mut Value, _err: *mut Error), { let mut o = o; super::converter::object_to_vim(&mut o, &mut *tv, false) });

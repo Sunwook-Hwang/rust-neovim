@@ -1363,21 +1363,24 @@ unsafe fn current_line() -> (i32, i64) {
     }
 }
 unsafe fn get_current_line(arena: *mut Arena, err: *mut Error) -> String {
+    // SAFETY: Caller supplies a live arena and error slot on the main thread.
     unsafe {
         let (b, l) = current_line();
-        super::buffer::reovim_api_buffer_legacy_get_line(b, l, arena, err)
+        super::buffer::legacy_get(b, l, arena, &mut *err)
     }
 }
 unsafe fn set_current_line(line: String, arena: *mut Arena, err: *mut Error) {
+    // SAFETY: Caller supplies a live arena and error slot on the main thread.
     unsafe {
         let (b, l) = current_line();
-        super::buffer::reovim_api_buffer_legacy_set_line(b, l, line, arena, err)
+        super::buffer::legacy_set(b, l, line, arena, &mut *err)
     }
 }
 unsafe fn del_current_line(arena: *mut Arena, err: *mut Error) {
+    // SAFETY: Caller supplies a live arena and error slot on the main thread.
     unsafe {
         let (b, l) = current_line();
-        super::buffer::reovim_api_buffer_legacy_del_line(b, l, arena, err)
+        super::buffer::legacy_del(b, l, arena, &mut *err)
     }
 }
 struct RuntimeCollector {
@@ -2418,10 +2421,10 @@ unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
 }
 unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) -> i64 {
     unsafe {
-        let b = super::buffer::reovim_api_buffer_ensure_loaded(id, err);
-        if b.is_null() {
+        let Some(bref) = super::buffer::ensure_loaded(id, &mut *err) else {
             return 0;
-        }
+        };
+        let b = bref.as_ptr();
         if b == *vim_hf::command_buffer() {
             helpers::set_error(err, 0, helpers::bytes(vim_hf::command_window_error()));
             return 0;
