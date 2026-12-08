@@ -434,9 +434,14 @@ fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8 {
         }
     }
 }
-pub fn reovim_autocmd_group_command(arg: *mut u8, delete: bool, _h: *const c_void) {
-    group(super::opt_cstr(arg).unwrap_or(c""), delete);
-}
+macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+/// # Safety
+/// Host and mutable Native argument/expand storage follow original command contracts.
+pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
+};}
+export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,CStr::from_ptr(text.cast()).to_bytes()));
+export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,CStr::from_ptr(text.cast()).to_bytes()));
+export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),||group(CStr::from_ptr(arg.cast()),delete));
 pub fn reovim_autocmd_command(eap: *mut c_void, arg: *mut u8, force: i32, _h: *const c_void) {
     command(eap, arg, force);
 }
@@ -448,18 +453,8 @@ pub fn reovim_autocmd_context(
 ) -> *mut u8 {
     context(xp, arg, doautocmd)
 }
-pub fn reovim_autocmd_queue_init(_h: *const c_void) {
-    // SAFETY: `DEFERRED` and `PARENT` are valid main-thread multiqueue globals initialized at startup.
-    unsafe {
-        *DEFERRED = multiqueue::reovim_multiqueue_new_child(*PARENT);
-    }
-}
-pub fn reovim_autocmd_queue_free(_h: *const c_void) {
-    // SAFETY: `DEFERRED` holds the child multiqueue allocated in `reovim_autocmd_queue_init`.
-    unsafe {
-        multiqueue::reovim_multiqueue_free(*DEFERRED);
-    }
-}
+export!(reovim_autocmd_queue_init,()->(),||{*DEFERRED=multiqueue::reovim_multiqueue_new_child(*PARENT);});
+export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*DEFERRED);});
 
 // Compile-time values that replaced `CommandHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.

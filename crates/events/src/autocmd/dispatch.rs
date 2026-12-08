@@ -83,6 +83,13 @@ fn cursorhold() -> bool {
     let real_state = unsafe { super::retired::get_real_state() };
     has_event(cursorhold_event_for_state(real_state))
 }
+macro_rules! export {
+ ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+ /// # Safety
+ /// Host points to actual editor state; input pointers follow the Native lifetime contract.
+pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ };
+}
 pub fn reovim_autocmd_has_event(event: i32) -> bool {
     has_event(event)
 }
@@ -123,33 +130,9 @@ pub fn reovim_autocmd_apply_exarg(
 ) -> bool {
     apply(event, fname, io, force, buf, eap)
 }
-fn ex_aborting() -> bool {
-    // SAFETY: Queries main-thread ex-mode abort state via the features upcall.
-    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_aborting() }
-}
-
-pub(super) fn reovim_autocmd_apply_retval(
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    buf: *mut c_void,
-    retval: *mut i32,
-) -> bool {
-    // SAFETY: Caller provides a valid `retval` pointer on the main thread.
-    let abort = unsafe { super::retired::should_abort(*retval) };
-    if abort {
-        return false;
-    }
-    let did = apply(event, fname, io, force, buf, ptr::null_mut());
-    if did && ex_aborting() {
-        // SAFETY: Caller provides a valid writable `retval` pointer on the main thread.
-        unsafe {
-            *retval = 0;
-        }
-    }
-    did
-}
+export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
+ if super::retired::should_abort(*retval){return false;}let did=apply(event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_features::reovim_upcall_feat_ex_aborting(){*retval=0;}did
+});
 pub fn reovim_autocmd_is_blocked() -> bool {
     super::retired::autocmd_blocked.load(Ordering::Relaxed) != 0
 }
@@ -188,72 +171,31 @@ pub fn reovim_autocmd_unblock() {
         }
     }
 }
-pub fn reovim_autocmd_disable_event(what: *mut u8) -> *mut u8 {
-    // SAFETY: `IGNORED` points to the live main-thread `p_ei` NUL-terminated string global.
-    let ignored = unsafe { *super::IGNORED };
-    let ignored_bytes = super::opt_cstr(ignored).map_or(&[][..], CStr::to_bytes);
-    let what_bytes = super::opt_cstr(what).map_or(&[][..], CStr::to_bytes);
-    let saved = super::execution::duplicate_bytes(ignored_bytes);
-    let new = build_disabled_eventignore(ignored_bytes, what_bytes);
-    super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
-    saved
-}
-
-pub fn reovim_autocmd_restore_event(old: *mut u8) {
-    if let Some(old_cstr) = super::opt_cstr(old) {
-        super::retired::reovim_autocmd_set_ignore(Some(old_cstr));
-        // SAFETY: `old` was allocated by `reovim_autocmd_disable_event` via `array_host`.
-        unsafe {
-            reovim_base::array_host::free(old.cast());
-        }
-    }
-}
-
-pub(super) fn reovim_autocmd_do(start: *mut u8, message: bool, did: *mut bool) -> i32 {
-    let mut arg = start;
-    let mut nothing = true;
-    // SAFETY: Caller provides a valid NUL-terminated `start` string and optional `did` out-pointer on the main thread.
-    unsafe {
-        if !did.is_null() {
-            *did = false;
-        }
-        let group = groups::reovim_autocmd_argument_group(&mut arg, ptr::null());
-        if *arg == b'*' {
-            super::retired::reovim_autocmd_dispatch_message(0, None);
-            return 0;
-        }
-        let mut fname = groups::reovim_autocmd_event_skip(arg, group != -3, ptr::null());
-        if fname.is_null() {
-            return 0;
-        }
-        while white(*fname) {
-            fname = fname.add(1);
-        }
-        while !reovim_base::text::ends_excmd_byte(*arg as i8 as i32) && !white(*arg) {
-            let (event, next) = parse_event(CStr::from_ptr(arg.cast()).to_bytes());
-            arg = arg.add(next);
-            if apply_group(
-                event,
-                fname,
-                ptr::null_mut(),
-                true,
-                group,
-                *super::CURRENT_BUFFER,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            ) {
-                nothing = false;
-            }
-        }
-        if nothing && message && !ex_aborting() {
-            super::retired::reovim_autocmd_dispatch_message(1, super::opt_cstr(start));
-        }
-        if !did.is_null() {
-            *did = !nothing;
-        }
-    }
-    i32::from(!ex_aborting())
-}
+export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
+ let ignored=*super::IGNORED;
+ let ignored_bytes=CStr::from_ptr(ignored.cast()).to_bytes();
+ let what_bytes=CStr::from_ptr(what.cast()).to_bytes();
+ let saved=super::execution::duplicate_bytes(ignored_bytes);
+ let new=build_disabled_eventignore(ignored_bytes,what_bytes);
+ super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
+ saved
+});
+export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(Some(CStr::from_ptr(old.cast())));reovim_base::array_host::free(old.cast());}});
+export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
+ let mut arg=start;let mut nothing=true;
+ if !did.is_null(){*did=false;}let group=groups::reovim_autocmd_argument_group(&mut arg,ptr::null());
+ if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,None);return 0;}
+ let mut fname=groups::reovim_autocmd_event_skip(arg,group!=-3,ptr::null());if fname.is_null(){return 0;}
+ while white(*fname){fname=fname.add(1);}
+ while !reovim_base::text::ends_excmd_byte(*arg as i8 as i32) && !white(*arg){
+  let (event,next)=parse_event(CStr::from_ptr(arg.cast()).to_bytes());
+  arg=arg.add(next);
+  if apply_group(event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
+ }
+ if nothing && message && !crate::upcalls_features::reovim_upcall_feat_ex_aborting(){super::retired::reovim_autocmd_dispatch_message(1,(!start.is_null()).then(||CStr::from_ptr(start.cast())));}
+ if !did.is_null(){*did = !nothing;}
+ if crate::upcalls_features::reovim_upcall_feat_ex_aborting(){0}else{1}
+});
 
 pub fn is_autocmd_blocked() -> bool {
     reovim_autocmd_is_blocked()

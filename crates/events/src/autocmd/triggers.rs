@@ -93,91 +93,83 @@ pub fn reovim_autocmd_resume(_argv: *mut *mut c_void, _h: *const core::ffi::c_vo
     apply(EVENTS[0], ptr::null_mut());
     retired::pending_vimresume.store(0, Ordering::Relaxed);
 }
-pub fn reovim_autocmd_suspend_resume(suspend: bool, _h: *const core::ffi::c_void) {
+macro_rules! export {
+    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
+        /// # Safety
+        /// Host and inputs follow the canonical Native state and callback lifetime contracts.
+        pub unsafe fn $name($($arg:$ty,)* _h: *const core::ffi::c_void) -> $ret {
+            // SAFETY: Caller obeys the Neovim `autocmd` trigger C ABI on the main thread.
+            unsafe { $body }
+        }
+    };
+}
+export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
     match next_suspend_action(&retired::pending_vimresume, suspend) {
         SuspendAction::RunSuspend => {
             apply(EVENTS[1], ptr::null_mut());
             retired::pending_vimresume.store(1, Ordering::Relaxed);
         }
         SuspendAction::EnqueueResume => {
-            // SAFETY: `PARENT` is the live main-loop multiqueue initialized at startup.
-            unsafe {
-                multiqueue::reovim_multiqueue_put_event(
-                    *crate::autocmd::commands::PARENT,
-                    Event {
-                        handler: Some(super::retired::vimresume_event),
-                        argv: [ptr::null_mut(); 10],
-                    },
-                );
-            }
+            multiqueue::reovim_multiqueue_put_event(
+                *crate::autocmd::commands::PARENT,
+                Event {
+                    handler: Some(super::retired::vimresume_event),
+                    argv: [ptr::null_mut(); 10],
+                },
+            );
         }
         SuspendAction::Noop => {}
     }
-}
-pub fn reovim_autocmd_ui(chanid: u64, attached: bool, _h: *const core::ffi::c_void) {
-    // SAFETY: `STARTING` is the live main-thread `starting` global.
-    if unsafe { *STARTING } == NO_SCREEN {
+});
+export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
+    if *STARTING == NO_SCREEN {
         return;
     }
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_ui_recursive) else {
         return;
     };
     let mut saved = crate::empty_saved_event();
+    let dict: *mut crate::value::Dict =
+        super::retired::get_v_event(ptr::addr_of_mut!(saved).cast()).cast();
     debug_assert!(chanid < i64::MAX as u64);
-    // SAFETY: `saved` is a stack-local `SavedEvent` frame used for `get_v_event`/`restore_v_event` on the main thread.
-    unsafe {
-        let dict: *mut crate::value::Dict =
-            super::retired::get_v_event(ptr::addr_of_mut!(saved).cast()).cast();
-        value::reovim_tv_dict_add_nr(dict, c"chan".as_ptr().cast(), 4, chanid as i64);
-        value::reovim_tv_dict_set_keys_readonly(dict);
-        apply(EVENTS[if attached { 2 } else { 3 }], current());
-        super::retired::restore_v_event(dict.cast(), ptr::addr_of_mut!(saved).cast());
-    }
-}
-pub fn reovim_autocmd_focus(gained: bool, _h: *const core::ffi::c_void) {
+
+    value::reovim_tv_dict_add_nr(dict, c"chan".as_ptr().cast(), 4, chanid as i64);
+    value::reovim_tv_dict_set_keys_readonly(dict);
+    apply(EVENTS[if attached { 2 } else { 3 }], current());
+    super::retired::restore_v_event(dict.cast(), ptr::addr_of_mut!(saved).cast());
+});
+export!(reovim_autocmd_focus,(gained:bool)->(),{
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_focus_recursive)
     else {
         return;
     };
     apply(EVENTS[if gained { 4 } else { 5 }], current());
     let last_time = retired::reovim_autocmd_focus_last_time.load(Ordering::Relaxed);
-    // SAFETY: `os_now` and `check_timestamps` are main-thread editor services.
-    unsafe {
-        if gained && last_time.wrapping_add(2000) < super::retired::os_now() {
-            super::retired::check_timestamps(1);
-            retired::reovim_autocmd_focus_last_time
-                .store(super::retired::os_now(), Ordering::Relaxed);
-        }
+    if gained && last_time.wrapping_add(2000) < super::retired::os_now() {
+        super::retired::check_timestamps(1);
+        retired::reovim_autocmd_focus_last_time.store(super::retired::os_now(), Ordering::Relaxed);
     }
-}
-pub fn reovim_autocmd_filetype(
-    buf: *mut c_void,
-    force: bool,
-    _h: *const core::ffi::c_void,
-) -> bool {
+});
+export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
     if retired::reovim_autocmd_filetype_recursive.load(Ordering::Relaxed) > 0 && !force {
         return false;
     }
+    let saved = *SECURE;
+    *SECURE = 0;
     let guard = DepthGuard::enter(&retired::reovim_autocmd_filetype_recursive);
-    // SAFETY: `SECURE` is a live main-thread global and `buf` is a valid `buf_T` pointer.
-    let ret = unsafe {
-        let saved = *SECURE;
-        *SECURE = 0;
-        *field::<bool>(buf, crate::autocmd::engine::BUFFER[1]) = true;
-        let ret = dispatch::apply(
-            EVENTS[6],
-            *field::<*mut u8>(buf, crate::autocmd::engine::BUFFER[8]),
-            *field::<*mut u8>(buf, FILENAME),
-            force || guard.depth() == 1,
-            buf,
-            ptr::null_mut(),
-        );
-        *SECURE = saved;
-        ret
-    };
+    *field::<bool>(buf, crate::autocmd::engine::BUFFER[1]) = true;
+    let ret = dispatch::apply(
+        EVENTS[6],
+        *field::<*mut u8>(buf, crate::autocmd::engine::BUFFER[8]),
+        *field::<*mut u8>(buf, FILENAME),
+        force || guard.depth() == 1,
+        buf,
+        ptr::null_mut(),
+    );
     drop(guard);
+    *SECURE = saved;
     ret
-}
+});
 crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});
 
 // Compile-time values that replaced `TriggerHost` fields (batch 21 h2). Each doc comment is the

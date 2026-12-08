@@ -325,7 +325,14 @@ fn map_delete_bytes(id: i32, name: Option<&[u8]>) {
         .map_delete(id, name);
 }
 
-use super::opt_cstr;
+fn opt_cstr<'a>(text: *const u8) -> Option<&'a CStr> {
+    if text.is_null() {
+        None
+    } else {
+        // SAFETY: Caller guarantees non-null `text` is a valid NUL-terminated C string.
+        Some(unsafe { CStr::from_ptr(text.cast()) })
+    }
+}
 
 pub fn reovim_autocmd_deleted_group(_h: *const c_void) -> *mut u8 {
     deleted()

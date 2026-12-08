@@ -123,6 +123,17 @@ pub(super) fn cleanup() {
     DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     super::retired::set_need_clean(false);
 }
+macro_rules! export {
+    ($name:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Host and editor-owned storage obey the Native autocommand lifetime contract.
+        pub unsafe fn $name($($arg:$ty,)* _h:*const core::ffi::c_void) -> $ret {
+            // SAFETY: Caller obeys the Neovim `autocmd` registry C ABI.
+            unsafe { ($body)() }
+        }
+    };
+}
+export!(reovim_autocmd_release, (ac:*mut Command) -> (),|| release(&mut *ac));
 pub fn reovim_autocmd_cleanup(_h: *const core::ffi::c_void) {
     cleanup();
 }
@@ -183,25 +194,16 @@ pub fn reovim_autocmd_delete_id(id: i64, _h: *const core::ffi::c_void) -> bool {
     }
     success
 }
-pub(super) fn reovim_autocmd_handler_string(
-    ac: *mut Command,
-    _h: *const core::ffi::c_void,
-) -> *mut u8 {
-    // SAFETY: Caller provides a valid `Command` pointer with either a live `command` C string or `callback`.
-    unsafe {
-        if (*ac).command.is_null() {
-            reovim_expr::value::expression::reovim_callback_to_string(
-                ptr::addr_of_mut!((*ac).callback),
-                ptr::null_mut(),
-            )
-        } else {
-            let length = string_len((*ac).command) + 1;
-            let result = reovim_base::array_host::alloc(length).cast::<u8>();
-            ptr::copy_nonoverlapping((*ac).command, result, length);
-            result
-        }
+export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
+    if (*ac).command.is_null() {
+        reovim_expr::value::expression::reovim_callback_to_string(ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
+    } else {
+        let length=string_len((*ac).command)+1;
+        let result=reovim_base::array_host::alloc(length).cast::<u8>();
+        ptr::copy_nonoverlapping((*ac).command,result,length);
+        result
     }
-}
+});
 pub fn reovim_autocmd_free_all(_h: *const core::ffi::c_void) {
     for event in 0..COUNT {
         with_commands(event, |commands| {

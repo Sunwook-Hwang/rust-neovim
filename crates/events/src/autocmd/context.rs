@@ -464,21 +464,16 @@ fn deferred(argv: *mut *mut c_void) {
         reovim_base::array_host::free(ev.cast());
     }
 }
+macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+ /// # Safety
+ /// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
+ #[allow(clippy::too_many_arguments)]pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+};}
 pub fn reovim_autocmd_is_window(win: *mut c_void) -> bool {
     is_window(win)
 }
-pub(super) fn reovim_autocmd_prepare(save: *mut AutoCommandSave, buf: *mut c_void) {
-    if !save.is_null() {
-        // SAFETY: Caller provides a valid writable `AutoCommandSave` frame on the main thread.
-        unsafe { prepare(&mut *save, buf) };
-    }
-}
-pub(super) fn reovim_autocmd_restore(save: *mut AutoCommandSave) {
-    if !save.is_null() {
-        // SAFETY: Caller provides a valid `AutoCommandSave` frame previously initialized by `prepare`.
-        unsafe { restore(&mut *save) };
-    }
-}
+export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(&mut *save,buf)});
+export!(reovim_autocmd_restore,(save:*mut AutoCommandSave)->(),h,{restore(&mut *save)});
 pub fn reovim_autocmd_all_buffers(eap: *mut c_void) {
     all(eap);
 }
