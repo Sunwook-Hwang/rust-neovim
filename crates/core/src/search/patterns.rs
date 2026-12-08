@@ -2655,33 +2655,6 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         submatch + 1
     }
 }
-// Existing compiled callers require a non-NULL program;counting owns its separate lazy compile path.
-#[allow(clippy::too_many_arguments)]
-unsafe fn searchit_compiled(
-    win: *mut c_void,
-    buf: *mut c_void,
-    pos: *mut crate::value::mbyte::Position,
-    end_pos: *mut crate::value::mbyte::Position,
-    dir: i32,
-    pat: *mut u8,
-    patlen: usize,
-    count: i32,
-    options: i32,
-    pat_use: i32,
-    extra: *mut SearchArgs,
-    compiled: *mut crate::regex::MultiMatch,
-) -> i32 {
-    // SAFETY: Caller passes valid buffer, window, position, pattern, and optional `compiled` match.
-    unsafe {
-        if !compiled.is_null() && (*compiled).prog.is_null() {
-            return 0;
-        }
-        searchit_impl::<false>(
-            win, buf, pos, end_pos, dir, pat, patlen, count, options, pat_use, extra, compiled,
-        )
-    }
-}
-export!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
 export!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
 
 use crate::ffi::libc_ext::strcmp;

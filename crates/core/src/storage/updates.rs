@@ -666,7 +666,7 @@ pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void) {
 }
 
 use crate::event::rpc_channel::retired::rpc_send_event;
-unsafe extern "C" fn dead_channel(channel: u64) {
+fn dead_channel(channel: u64) {
     // SAFETY: Logs static function name and formatted channel ID via main-thread logger.
     // ELOG(...) of the retired reovim_update_dead_channel (LOGLVL_ERR == 4).
     unsafe {

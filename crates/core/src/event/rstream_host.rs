@@ -25,6 +25,3 @@ pub mod rstream_hf {
         &0u8 as *const u8
     }
 }
-pub unsafe fn native_host() -> &'static Host {
-    &0
-}

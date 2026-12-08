@@ -191,7 +191,7 @@ pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
     }
 }
 
-pub(crate) unsafe extern "C" fn appname_is_valid() -> bool {
+pub(crate) fn appname_is_valid() -> bool {
     // SAFETY: `reovim_get_appname` returns a NUL-terminated static buffer.
     unsafe {
         let name = reovim_get_appname(false);

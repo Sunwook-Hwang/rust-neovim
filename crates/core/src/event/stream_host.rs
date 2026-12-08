@@ -20,6 +20,3 @@ pub const INTERNAL_DATA: usize = 352;
 pub const CLOSED: usize = 0;
 pub(crate) const WINDOWS: bool = cfg!(windows);
 pub type Host = u8;
-pub unsafe fn native_host() -> &'static Host {
-    &0
-}

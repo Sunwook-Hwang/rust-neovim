@@ -185,7 +185,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, mu
     unsafe { entry_loop_schedule_deferred(main_loop.get().cast(), event) }
 }
 
-pub(super) unsafe extern "C" fn reovim_message_has_progress() -> bool {
+pub(super) fn reovim_message_has_progress() -> bool {
     // SAFETY: Queries autocmd event registry on the main thread.
     unsafe { has_event(EVENT_PROGRESS) }
 }
@@ -242,7 +242,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
+pub(super) fn reovim_message_delay_log(ms: u64) {
     if cfg!(debug_assertions) {
         // SAFETY: Reads main-thread `nvim_testing` flag and writes debug log entry.
         unsafe {
