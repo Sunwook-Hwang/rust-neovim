@@ -65,7 +65,7 @@ fn luv_async_send(s: LuvStack) -> i32 {
     let top = s.get_top();
     // SAFETY: `handle::check_kind` validates `uv_async`; `capture_args` reads args 2..=top.
     let status = unsafe {
-        let raw = handle::check_kind(s.raw(), 1, HandleKind::Async);
+        let raw = handle::check_kind(s, 1, HandleKind::Async);
         let args = match capture_args(s.raw(), 2, top, false) {
             Ok(captured) => captured.args,
             Err((_, position)) => capture_args(s.raw(), 2, position, false)

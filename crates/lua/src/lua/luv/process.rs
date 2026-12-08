@@ -111,7 +111,7 @@ unsafe fn stdio(l: *mut State, source: i32, opts: &mut uv::SpawnOptions) {
             let desc = match lua::lua_type(l, -1) {
                 NIL => uv::Stdio::ignored(),
                 NUMBER => uv::Stdio::inherited_fd(lua::lua_tointeger(l, -1) as i32),
-                USERDATA => uv::Stdio::from_stream(i, stream::check(l, -1)),
+                USERDATA => uv::Stdio::from_stream(i, stream::check(LuvStack::from_raw(l), -1)),
                 _ => {
                     lua::luaL_argerror(
                         l,
@@ -250,7 +250,7 @@ pub(super) fn parse_signal(s: LuvStack, index: i32) -> i32 {
 fn kill_process(s: LuvStack) -> i32 {
     let sig = parse_signal(s, 2);
     // SAFETY: `handle::check_kind` validates the live process handle.
-    let status = unsafe { uv::kill_process(handle::check_kind(s.raw(), 1, KIND), sig) };
+    let status = unsafe { uv::kill_process(handle::check_kind(s, 1, KIND), sig) };
     s.push_result(status)
 }
 
@@ -262,7 +262,7 @@ fn kill(s: LuvStack) -> i32 {
 
 fn get_pid(s: LuvStack) -> i32 {
     // SAFETY: check_kind validates that the userdata contains a process handle.
-    let pid = unsafe { uv::pid(handle::check_kind(s.raw(), 1, KIND)) };
+    let pid = unsafe { uv::pid(handle::check_kind(s, 1, KIND)) };
     s.push_integer(pid as isize);
     1
 }

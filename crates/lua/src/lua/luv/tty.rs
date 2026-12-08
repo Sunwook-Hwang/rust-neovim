@@ -88,7 +88,7 @@ fn parse_tty_mode(s: LuvStack, idx: i32) -> i32 {
 fn set_mode(s: LuvStack) -> i32 {
     let mode = parse_tty_mode(s, 2);
     // SAFETY: `handle::check_kind` validates the live `uv_tty_t` handle.
-    let status = unsafe { uv::tty_set_mode(handle::check_kind(s.raw(), 1, KIND), mode) };
+    let status = unsafe { uv::tty_set_mode(handle::check_kind(s, 1, KIND), mode) };
     s.push_result(status)
 }
 
@@ -98,7 +98,7 @@ fn reset_mode(s: LuvStack) -> i32 {
 
 fn get_winsize(s: LuvStack) -> i32 {
     // SAFETY: The concrete TTY handle is validated before the native query.
-    match unsafe { uv::tty_winsize(handle::check_kind(s.raw(), 1, KIND)) } {
+    match unsafe { uv::tty_winsize(handle::check_kind(s, 1, KIND)) } {
         Ok((width, height)) => {
             s.push_integer(width as isize);
             s.push_integer(height as isize);

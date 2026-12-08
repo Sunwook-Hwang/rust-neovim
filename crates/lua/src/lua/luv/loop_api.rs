@@ -9,13 +9,13 @@ use crate::ffi::{libc_ext, libuv, luajit};
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::luv_loop;
 
-use super::{FUNCTION, LuvStack, Method, NIL, REGISTRY, RawHandle, context, handle};
+use super::{FUNCTION, LuvStack, NIL, RawHandle, SafeMethod, context, handle};
 
 const UV_RUN_DEFAULT: i32 = 0;
 const UV_RUN_ONCE: i32 = 1;
 const UV_RUN_NOWAIT: i32 = 2;
 
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"loop_close", luv_loop_close),
     (c"loop_configure", luv_loop_configure),
     (c"run", luv_run),
@@ -35,92 +35,83 @@ pub(super) const FUNCTIONS: &[Method] = &[
 
 /// Register loop and metrics module functions.
 ///
-unsafe extern "C-unwind" fn luv_loop_close(l: *mut State) -> i32 {
+fn luv_loop_close(s: LuvStack) -> i32 {
+    let l = s.raw();
     // SAFETY: `l` is a valid Lua state; `context(l)` returns its `LuvCtx`.
-    unsafe {
+    let status = unsafe {
         let ctx = context(l);
         let status = libuv::uv_loop_close((*ctx).loop_);
         if status >= 0 {
             super::set_loop(l, ptr::null_mut());
         }
-        LuvStack::from_raw(l).push_result(status)
-    }
+        status
+    };
+    s.push_result(status)
 }
 
-unsafe extern "C-unwind" fn luv_loop_configure(l: *mut State) -> i32 {
+fn luv_loop_configure(s: LuvStack) -> i32 {
     const UV_LOOP_BLOCK_SIGNAL: i32 = 0;
     const UV_METRICS_IDLE_TIME: i32 = 1;
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        let options = [
-            c"block_signal".as_ptr().cast(),
-            c"metrics_idle_time".as_ptr().cast(),
-            ptr::null(),
-        ];
-        let option = luajit::luaL_checkoption(l, 1, ptr::null(), options.as_ptr());
-        let ret = if option == UV_LOOP_BLOCK_SIGNAL {
-            if luajit::lua_isstring(l, 2) == 0 {
-                return luajit::luaL_argerror(
-                    l,
-                    2,
-                    c"block_signal option: expected signal as string or number"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            let signal = super::process::parse_signal(super::LuvStack::from_raw(l), 2);
-            libuv::uv_loop_configure((*ctx).loop_, UV_LOOP_BLOCK_SIGNAL, signal)
-        } else {
-            libuv::uv_loop_configure((*ctx).loop_, UV_METRICS_IDLE_TIME)
-        };
-        LuvStack::from_raw(l).push_result(ret)
-    }
+    let option = s.check_option(1, &[c"block_signal", c"metrics_idle_time"]);
+    let ret = if option == UV_LOOP_BLOCK_SIGNAL {
+        if !s.is_string(2) {
+            s.arg_error(
+                2,
+                c"block_signal option: expected signal as string or number",
+            );
+        }
+        let signal = super::process::parse_signal(s, 2);
+        // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
+        unsafe { libuv::uv_loop_configure((*context(s.raw())).loop_, UV_LOOP_BLOCK_SIGNAL, signal) }
+    } else {
+        // SAFETY: `s.raw()` is a live Lua state; `context` owns its `loop_`.
+        unsafe { libuv::uv_loop_configure((*context(s.raw())).loop_, UV_METRICS_IDLE_TIME) }
+    };
+    s.push_result(ret)
 }
 
-unsafe extern "C-unwind" fn luv_print_all_handles(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `uv_print_all_handles` writes to stderr.
+fn luv_print_all_handles(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state; `uv_print_all_handles` writes to stderr.
     unsafe {
-        let ctx = context(l);
+        let ctx = context(s.raw());
         libuv::uv_print_all_handles((*ctx).loop_, libc_ext::stderr);
-        0
     }
+    0
 }
 
-unsafe extern "C-unwind" fn luv_print_active_handles(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; `uv_print_active_handles` writes to stderr.
+fn luv_print_active_handles(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state; `uv_print_active_handles` writes to stderr.
     unsafe {
-        let ctx = context(l);
+        let ctx = context(s.raw());
         libuv::uv_print_active_handles((*ctx).loop_, libc_ext::stderr);
-        0
     }
+    0
 }
 
-unsafe extern "C-unwind" fn luv_run(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        let modes = [
-            c"default".as_ptr().cast(),
-            c"once".as_ptr().cast(),
-            c"nowait".as_ptr().cast(),
-            ptr::null(),
-        ];
-        let mode = luajit::luaL_checkoption(l, 1, modes[0], modes.as_ptr());
+fn luv_run(s: LuvStack) -> i32 {
+    let mode = if s.type_at(1) <= 0 {
+        UV_RUN_DEFAULT
+    } else {
+        s.check_option(1, &[c"default", c"once", c"nowait"])
+    };
+    // SAFETY: `s.raw()` is a valid Lua state; `context` owns its `loop_` and `mode`.
+    let ret = unsafe {
+        let ctx = context(s.raw());
         if (*ctx).mode != -1 {
-            luajit::lua_pushnil(l);
-            luajit::lua_pushstring(l, c"loop already running".as_ptr().cast());
+            s.push_nil();
+            s.push_cstr(c"loop already running");
             return 2;
         }
         (*ctx).mode = mode;
         let ret = luv_loop::run((*ctx).loop_, mode);
         (*ctx).mode = -1;
-        if ret < 0 {
-            return LuvStack::from_raw(l).push_error(ret);
-        }
-        luajit::lua_pushboolean(l, i32::from(ret != 0));
-        1
+        ret
+    };
+    if ret < 0 {
+        return s.push_error(ret);
     }
+    s.push_bool(ret != 0);
+    1
 }
 
 /// Pure Safe Rust formatter for `luv` event loop run modes (`"default"`, `"once"`, `"nowait"`).
@@ -133,79 +124,61 @@ pub const fn loop_mode_name(mode: i32) -> Option<&'static CStr> {
     }
 }
 
-unsafe extern "C-unwind" fn luv_loop_mode(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        match loop_mode_name((*ctx).mode) {
-            Some(s) => luajit::lua_pushstring(l, s.as_ptr().cast()),
-            None => luajit::lua_pushnil(l),
-        }
-        1
+fn luv_loop_mode(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    let mode = unsafe { (*context(s.raw())).mode };
+    match loop_mode_name(mode) {
+        Some(name) => s.push_cstr(name),
+        None => s.push_nil(),
     }
+    1
 }
 
-unsafe extern "C-unwind" fn luv_loop_alive(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        let ret = libuv::uv_loop_alive((*ctx).loop_);
-        if ret < 0 {
-            return LuvStack::from_raw(l).push_error(ret);
-        }
-        luajit::lua_pushboolean(l, i32::from(ret != 0));
-        1
+fn luv_loop_alive(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    let ret = unsafe { libuv::uv_loop_alive((*context(s.raw())).loop_) };
+    if ret < 0 {
+        return s.push_error(ret);
     }
+    s.push_bool(ret != 0);
+    1
 }
 
-unsafe extern "C-unwind" fn luv_stop(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        libuv::uv_stop((*ctx).loop_);
-        0
-    }
+fn luv_stop(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    unsafe { libuv::uv_stop((*context(s.raw())).loop_) };
+    0
 }
 
-unsafe extern "C-unwind" fn luv_backend_fd(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        let fd = libuv::uv_backend_fd((*ctx).loop_);
-        if fd < 0 {
-            luajit::lua_pushnil(l);
-        } else {
-            luajit::lua_pushinteger(l, fd as isize);
-        }
-        1
+fn luv_backend_fd(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    let fd = unsafe { libuv::uv_backend_fd((*context(s.raw())).loop_) };
+    if fd < 0 {
+        s.push_nil();
+    } else {
+        s.push_integer(fd as isize);
     }
+    1
 }
 
-unsafe extern "C-unwind" fn luv_backend_timeout(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        luajit::lua_pushinteger(l, libuv::uv_backend_timeout((*ctx).loop_) as isize);
-        1
-    }
+fn luv_backend_timeout(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    let timeout = unsafe { libuv::uv_backend_timeout((*context(s.raw())).loop_) };
+    s.push_integer(timeout as isize);
+    1
 }
 
-unsafe extern "C-unwind" fn luv_now(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        luajit::lua_pushnumber(l, libuv::uv_now((*ctx).loop_) as f64);
-        1
-    }
+fn luv_now(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    let now = unsafe { libuv::uv_now((*context(s.raw())).loop_) };
+    s.push_number(now as f64);
+    1
 }
 
-unsafe extern "C-unwind" fn luv_update_time(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        libuv::uv_update_time((*ctx).loop_);
-        0
-    }
+fn luv_update_time(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    unsafe { libuv::uv_update_time((*context(s.raw())).loop_) };
+    0
 }
 
 unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
@@ -238,28 +211,25 @@ unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
     }
 }
 
-unsafe extern "C-unwind" fn luv_walk(l: *mut State) -> i32 {
+fn luv_walk(s: LuvStack) -> i32 {
+    s.check_type(1, FUNCTION);
+    s.set_top(1);
+    s.get_registry_field(c"LUV_HANDLES");
+    let l = s.raw();
     // SAFETY: libuv calls walk_cb synchronously. The caller stack roots both
     // the function at index 1 and the handle registry table at index 2.
-    unsafe {
-        luajit::luaL_checktype(l, 1, FUNCTION);
-        luajit::lua_settop(l, 1);
-        luajit::lua_getfield(l, REGISTRY, c"LUV_HANDLES".as_ptr().cast());
-        luv_loop::walk((*context(l)).loop_, walk_cb, l.cast());
-        0
-    }
+    unsafe { luv_loop::walk((*context(l)).loop_, walk_cb, l.cast()) };
+    0
 }
 
-unsafe extern "C-unwind" fn luv_metrics_idle_time(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state.
-    unsafe {
-        let ctx = context(l);
-        luajit::lua_pushnumber(l, libuv::uv_metrics_idle_time((*ctx).loop_) as f64);
-        1
-    }
+fn luv_metrics_idle_time(s: LuvStack) -> i32 {
+    // SAFETY: `s.raw()` is a valid Lua state.
+    let idle = unsafe { libuv::uv_metrics_idle_time((*context(s.raw())).loop_) };
+    s.push_number(idle as f64);
+    1
 }
 
-unsafe extern "C-unwind" fn luv_metrics_info(l: *mut State) -> i32 {
+fn luv_metrics_info(s: LuvStack) -> i32 {
     #[repr(C)]
     struct UvMetrics {
         loop_count: u64,
@@ -274,21 +244,15 @@ unsafe extern "C-unwind" fn luv_metrics_info(l: *mut State) -> i32 {
         reserved: [core::ptr::null_mut(); 13],
     };
     // SAFETY: `UvMetrics` matches libuv's `uv_metrics_t` layout (3 u64 + 13 ptrs).
-    unsafe {
-        let ctx = context(l);
-        let ret = libuv::uv_metrics_info((*ctx).loop_, (&raw mut m).cast());
-        if ret < 0 {
-            return LuvStack::from_raw(l).push_error(ret);
-        }
-        luajit::lua_createtable(l, 0, 3);
-        luajit::lua_pushnumber(l, m.loop_count as f64);
-        luajit::lua_setfield(l, -2, c"loop_count".as_ptr().cast());
-        luajit::lua_pushnumber(l, m.events as f64);
-        luajit::lua_setfield(l, -2, c"events".as_ptr().cast());
-        luajit::lua_pushnumber(l, m.events_waiting as f64);
-        luajit::lua_setfield(l, -2, c"events_waiting".as_ptr().cast());
-        1
+    let ret = unsafe { libuv::uv_metrics_info((*context(s.raw())).loop_, (&raw mut m).cast()) };
+    if ret < 0 {
+        return s.push_error(ret);
     }
+    s.create_table(0, 3);
+    s.set_num_field(c"loop_count", m.loop_count as f64);
+    s.set_num_field(c"events", m.events as f64);
+    s.set_num_field(c"events_waiting", m.events_waiting as f64);
+    1
 }
 
 #[cfg(test)]

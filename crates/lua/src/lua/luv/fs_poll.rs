@@ -38,7 +38,7 @@ fn start(s: LuvStack) -> i32 {
     let interval = s.check_integer(3) as u32;
     // SAFETY: Lua validates the stack arguments; the path remains live through the call.
     let status = unsafe {
-        let h = handle::check_kind(s.raw(), 1, KIND);
+        let h = handle::check_kind(s, 1, KIND);
         let path = lua::luaL_checklstring(s.raw(), 2, ptr::null_mut());
         handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 4);
         uv::fs_poll_start(h, callback, path.cast(), interval)
@@ -48,14 +48,14 @@ fn start(s: LuvStack) -> i32 {
 
 fn stop(s: LuvStack) -> i32 {
     // SAFETY: check_kind returns a live filesystem poll handle or raises a Lua error.
-    let status = unsafe { uv::fs_poll_stop(handle::check_kind(s.raw(), 1, KIND)) };
+    let status = unsafe { uv::fs_poll_stop(handle::check_kind(s, 1, KIND)) };
     s.push_result(status)
 }
 
 fn getpath(s: LuvStack) -> i32 {
     let mut path = [0; uv::PATH_CAPACITY];
     // SAFETY: check_kind validates h; libuv returns the initialized byte count on success.
-    match unsafe { uv::fs_poll_path(handle::check_kind(s.raw(), 1, KIND), &mut path) } {
+    match unsafe { uv::fs_poll_path(handle::check_kind(s, 1, KIND), &mut path) } {
         Ok(len) => {
             s.push_bytes(&path[..len]);
             1

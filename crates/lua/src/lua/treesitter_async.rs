@@ -341,7 +341,7 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
         }
         let bytes = lua_gettop(state) >= 4 && lua_toboolean(state, 4) != 0;
         let async_raw = if lua_gettop(state) >= 5 && lua_type(state, 5) == LUA_TUSERDATA {
-            crate::lua::luv::raw_async_handle(state, 5) as usize
+            crate::lua::luv::raw_async_handle(lua, 5) as usize
         } else {
             0
         };

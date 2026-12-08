@@ -125,57 +125,60 @@ pub(super) unsafe fn data(h: RawHandle) -> *mut HandleData {
 }
 
 #[inline(never)]
-pub(super) unsafe fn check_member(
-    l: *mut State,
-    index: i32,
-    registry: &CStr,
-    message: &CStr,
-) -> RawHandle {
-    // SAFETY: the registration table contains the accepted concrete pointer-userdata metatables.
-    unsafe {
-        let top = lua::lua_gettop(l);
-        let absolute = resolve_stack_index(top, index);
-        if lua::lua_type(l, absolute) == 7 && lua::lua_objlen(l, absolute) == size_of::<RawHandle>()
-        {
-            lua::lua_getfield(l, REGISTRY, registry.as_ptr().cast());
-            if lua::lua_getmetatable(l, absolute) != 0 {
-                lua::lua_rawget(l, -2);
-                if lua::lua_toboolean(l, -1) != 0 {
-                    lua::lua_settop(l, top);
-                    let h = lua::lua_touserdata(l, absolute).cast::<RawHandle>().read();
+pub(super) fn check_member(s: LuvStack, index: i32, registry: &CStr, message: &CStr) -> RawHandle {
+    let top = s.get_top();
+    let absolute = resolve_stack_index(top, index);
+    if s.type_at(absolute) == 7 && s.obj_len(absolute) == size_of::<RawHandle>() {
+        s.get_registry_field(registry);
+        if s.inner().get_metatable(absolute) {
+            s.raw_get(-2);
+            if s.to_bool(-1) {
+                s.set_top(top);
+                let slot = s.inner().to_userdata(absolute).cast::<RawHandle>();
+                // SAFETY: Membership in `registry` confirms `slot` is a `RawHandle` userdata.
+                let h = unsafe {
+                    let h = slot.read();
                     if !h.is_null() && !data(h).is_null() {
-                        return h;
+                        Some(h)
+                    } else {
+                        None
                     }
+                };
+                if let Some(h) = h {
+                    return h;
                 }
             }
-            lua::lua_settop(l, top);
         }
-        lua::luaL_argerror(l, index, message.as_ptr().cast());
-        ptr::null_mut()
+        s.set_top(top);
     }
+    s.arg_error(index, message);
 }
 
-pub(super) unsafe fn check(l: *mut State, index: i32) -> RawHandle {
-    // SAFETY: membership is tested on the caller's live stack.
-    unsafe { check_member(l, index, c"uv_handle", c"Expected uv_handle userdata") }
+pub(super) fn check(s: LuvStack, index: i32) -> RawHandle {
+    check_member(s, index, c"uv_handle", c"Expected uv_handle userdata")
 }
 
 #[inline(never)]
-pub(super) unsafe fn check_kind(l: *mut State, index: i32, kind: HandleKind) -> RawHandle {
+pub(super) fn check_kind(s: LuvStack, index: i32, kind: HandleKind) -> RawHandle {
     let name = kind.metatable();
-    // SAFETY: luaL_checkudata validates the concrete metatable before we load the handle pointer.
-    unsafe {
-        let slot = lua::luaL_checkudata(l, index, name.as_ptr().cast());
-        if lua::lua_objlen(l, index) == size_of::<RawHandle>() {
-            let h = slot.cast::<RawHandle>().read();
+    let slot = s.inner().check_udata(index, name).cast::<RawHandle>();
+    if s.obj_len(index) == size_of::<RawHandle>() {
+        // SAFETY: `check_udata` validates the concrete metatable before reading `RawHandle`.
+        let h = unsafe {
+            let h = slot.read();
             if !h.is_null() && uv::kind(h) == kind as i32 && !data(h).is_null() {
-                return h;
+                Some(h)
+            } else {
+                None
             }
+        };
+        if let Some(h) = h {
+            return h;
         }
-        let msg = lua::lua_pushfstring(l, c"Expected %s_t".as_ptr().cast(), name.as_ptr());
-        lua::luaL_argerror(l, index, msg);
-        ptr::null_mut()
     }
+    let msg = std::ffi::CString::new(format!("Expected {}_t", name.to_string_lossy()))
+        .unwrap_or_else(|_| std::ffi::CString::new("Expected uv handle").unwrap());
+    s.arg_error(index, &msg);
 }
 
 #[inline(never)]
@@ -289,7 +292,7 @@ fn gc(s: LuvStack) -> i32 {
         if slot.read().is_null() {
             return 0;
         }
-        let h = check(s.raw(), 1);
+        let h = check(s, 1);
         let data = data(h);
         if (*data).reference == NOREF {
             slot.write(ptr::null_mut());
@@ -308,7 +311,7 @@ fn gc(s: LuvStack) -> i32 {
 fn tostring(s: LuvStack) -> i32 {
     // SAFETY: checked handle type has a static NUL-terminated libuv name, and %p takes the native pointer.
     unsafe {
-        let h = check(s.raw(), 1);
+        let h = check(s, 1);
         lua::lua_pushfstring(
             s.raw(),
             c"uv_%s_t: %p".as_ptr().cast(),
@@ -323,7 +326,7 @@ fn close(s: LuvStack) -> i32 {
     let has_cb = s.type_at(2) > 0;
     // SAFETY: check validates the handle; libuv retains it through close_cb using its userdata root.
     unsafe {
-        let h = check(s.raw(), 1);
+        let h = check(s, 1);
         if uv::handle_is_closing(h) != 0 {
             lua::luaL_error(s.raw(), c"handle %p is already closing".as_ptr().cast(), h);
         }
@@ -339,7 +342,7 @@ macro_rules! predicate {
     ($name:ident, $query:ident) => {
         fn $name(s: LuvStack) -> i32 {
             // SAFETY: the query receives a validated native handle and writes no Lua-owned memory.
-            let status = unsafe { uv::$query(check(s.raw(), 1)) };
+            let status = unsafe { uv::$query(check(s, 1)) };
             if status < 0 {
                 return s.push_error(status);
             }
@@ -354,13 +357,13 @@ predicate!(has_ref, has_ref);
 
 fn add_ref(s: LuvStack) -> i32 {
     // SAFETY: check validates the libuv handle before changing its loop reference.
-    unsafe { uv::add_ref(check(s.raw(), 1)) };
+    unsafe { uv::add_ref(check(s, 1)) };
     0
 }
 
 fn unref(s: LuvStack) -> i32 {
     // SAFETY: check validates the libuv handle before changing its loop reference.
-    unsafe { uv::unref_handle(check(s.raw(), 1)) };
+    unsafe { uv::unref_handle(check(s, 1)) };
     0
 }
 
@@ -372,7 +375,7 @@ fn buffer_size(s: LuvStack, send: bool) -> i32 {
     };
     let querying = is_buffer_size_query(value);
     // SAFETY: the native call writes to a local integer and uses a validated live handle.
-    let status = unsafe { uv::buffer_size(check(s.raw(), 1), send, &mut value) };
+    let status = unsafe { uv::buffer_size(check(s, 1), send, &mut value) };
     if status >= 0 && querying {
         s.push_integer(value as isize);
         1
@@ -391,7 +394,7 @@ fn recv_buffer_size(s: LuvStack) -> i32 {
 
 fn fileno(s: LuvStack) -> i32 {
     // SAFETY: a checked handle remains rooted while libuv resolves its descriptor.
-    match unsafe { uv::fileno(check(s.raw(), 1)) } {
+    match unsafe { uv::fileno(check(s, 1)) } {
         Ok(fd) => {
             s.push_integer(fd);
             1
@@ -403,7 +406,7 @@ fn fileno(s: LuvStack) -> i32 {
 fn get_type(s: LuvStack) -> i32 {
     // SAFETY: the type query returns the tag and its static libuv name for a checked handle.
     let (kind, name) = unsafe {
-        let kind = uv::kind(check(s.raw(), 1));
+        let kind = uv::kind(check(s, 1));
         let name = CStr::from_ptr(uv::kind_name(kind).cast());
         (kind, name)
     };
@@ -514,7 +517,7 @@ pub(super) fn start_simple_handle(
 ) -> i32 {
     // SAFETY: `check_kind` validates the live handle before setting its callback and starting it.
     let status = unsafe {
-        let raw = check_kind(s.raw(), 1, kind);
+        let raw = check_kind(s, 1, kind);
         set_callback(s.raw(), data(raw), CallbackSlot::Event, 2);
         start(raw, simple_event_cb)
     };
@@ -529,7 +532,7 @@ pub(super) fn run_handle_op(
 ) -> i32 {
     // SAFETY: `check_kind` validates the live handle before invoking `op`.
     let status = unsafe {
-        let raw = check_kind(s.raw(), 1, kind);
+        let raw = check_kind(s, 1, kind);
         op(raw)
     };
     s.push_result(status)

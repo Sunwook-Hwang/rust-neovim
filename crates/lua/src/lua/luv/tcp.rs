@@ -159,8 +159,7 @@ fn luv_new_tcp(s: LuvStack) -> i32 {
 fn luv_tcp_open(s: LuvStack) -> i32 {
     let sock = s.check_integer(2) as i32;
     // SAFETY: `handle::check_kind` validates `uv_tcp`.
-    let status =
-        unsafe { libuv::uv_tcp_open(handle::check_kind(s.raw(), 1, HandleKind::Tcp), sock) };
+    let status = unsafe { libuv::uv_tcp_open(handle::check_kind(s, 1, HandleKind::Tcp), sock) };
     s.push_result(status)
 }
 
@@ -169,7 +168,7 @@ fn luv_tcp_nodelay(s: LuvStack) -> i32 {
     let enable = i32::from(s.to_bool(2));
     // SAFETY: `handle::check_kind` validates `uv_tcp`.
     let status =
-        unsafe { libuv::uv_tcp_nodelay(handle::check_kind(s.raw(), 1, HandleKind::Tcp), enable) };
+        unsafe { libuv::uv_tcp_nodelay(handle::check_kind(s, 1, HandleKind::Tcp), enable) };
     s.push_result(status)
 }
 
@@ -183,11 +182,7 @@ fn luv_tcp_keepalive(s: LuvStack) -> i32 {
     };
     // SAFETY: `handle::check_kind` validates `uv_tcp`.
     let status = unsafe {
-        libuv::uv_tcp_keepalive(
-            handle::check_kind(s.raw(), 1, HandleKind::Tcp),
-            enable,
-            delay,
-        )
+        libuv::uv_tcp_keepalive(handle::check_kind(s, 1, HandleKind::Tcp), enable, delay)
     };
     s.push_result(status)
 }
@@ -197,7 +192,7 @@ fn luv_tcp_simultaneous_accepts(s: LuvStack) -> i32 {
     let enable = i32::from(s.to_bool(2));
     // SAFETY: `handle::check_kind` validates `uv_tcp`.
     let status = unsafe {
-        libuv::uv_tcp_simultaneous_accepts(handle::check_kind(s.raw(), 1, HandleKind::Tcp), enable)
+        libuv::uv_tcp_simultaneous_accepts(handle::check_kind(s, 1, HandleKind::Tcp), enable)
     };
     s.push_result(status)
 }
@@ -220,7 +215,7 @@ fn luv_tcp_bind(s: LuvStack) -> i32 {
     let mut addr = MaybeUninit::<libc::sockaddr_storage>::zeroed();
     // SAFETY: `handle::check_kind` validates `uv_tcp` and `check_address` initializes `addr`.
     let status = unsafe {
-        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        let raw = handle::check_kind(s, 1, HandleKind::Tcp);
         let host = s.check_cstr_ptr(2);
         check_address(s.raw(), host, port, addr.as_mut_ptr());
         libuv::uv_tcp_bind(raw, addr.as_ptr().cast(), flags)
@@ -233,7 +228,7 @@ fn luv_tcp_getsockname(s: LuvStack) -> i32 {
     let mut len = size_of::<libc::sockaddr_storage>() as i32;
     // SAFETY: `handle::check_kind` validates `uv_tcp` and `storage` is writable.
     unsafe {
-        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        let raw = handle::check_kind(s, 1, HandleKind::Tcp);
         let ret = libuv::uv_tcp_getsockname(raw, storage.as_mut_ptr().cast(), &mut len);
         if ret < 0 {
             return s.push_error(ret);
@@ -247,7 +242,7 @@ fn luv_tcp_getpeername(s: LuvStack) -> i32 {
     let mut len = size_of::<libc::sockaddr_storage>() as i32;
     // SAFETY: `handle::check_kind` validates `uv_tcp` and `storage` is writable.
     unsafe {
-        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        let raw = handle::check_kind(s, 1, HandleKind::Tcp);
         let ret = libuv::uv_tcp_getpeername(raw, storage.as_mut_ptr().cast(), &mut len);
         if ret < 0 {
             return s.push_error(ret);
@@ -267,7 +262,7 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
     // SAFETY: `handle::check_kind` validates `uv_tcp`; `req::alloc` roots the request.
     unsafe {
         let ctx = context(s.raw());
-        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        let raw = handle::check_kind(s, 1, HandleKind::Tcp);
         let host = s.check_cstr_ptr(2);
         check_address(s.raw(), host, port, addr.as_mut_ptr());
         let cb_ref = req::continuation(s, 4);
@@ -297,7 +292,7 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
     let has_cb = s.get_top() >= 2 && s.type_at(2) > 0;
     // SAFETY: `handle::check_kind` validates `uv_tcp`.
     let status = unsafe {
-        let raw = handle::check_kind(s.raw(), 1, HandleKind::Tcp);
+        let raw = handle::check_kind(s, 1, HandleKind::Tcp);
         if has_cb {
             handle::set_callback(s.raw(), handle::data(raw), CallbackSlot::Close, 2);
         }
@@ -308,7 +303,7 @@ fn luv_tcp_close_reset(s: LuvStack) -> i32 {
 
 fn luv_tcp_write_queue_size(s: LuvStack) -> i32 {
     // SAFETY: `stream::check` validates the live stream handle.
-    let size = unsafe { libuv::uv_stream_get_write_queue_size(stream::check(s.raw(), 1)) };
+    let size = unsafe { libuv::uv_stream_get_write_queue_size(stream::check(s, 1)) };
     s.push_integer(size as isize);
     1
 }

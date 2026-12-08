@@ -4,8 +4,8 @@
 //! `luv` module table on top of the Lua stack.
 
 use super::{
-    LuvStack, Method, SafeMethod, async_handle, check, constants, dns, idle, loop_api, misc, poll,
-    prepare, register_functions, tcp, thread, timer, udp, work, wtf8,
+    LuvStack, SafeMethod, async_handle, check, constants, dns, idle, loop_api, misc, poll, prepare,
+    tcp, thread, timer, udp, work, wtf8,
 };
 
 const STATELESS_SAFE_FUNCTIONS: &[SafeMethod] = &[
@@ -71,21 +71,6 @@ const STATELESS_SAFE_FUNCTIONS: &[SafeMethod] = &[
 ];
 
 /// Register all `f1`-owned `luv` tables, metatables, and module functions.
-///
-enum ModuleKind {
-    Plain,
-}
-
-struct ModuleSpec {
-    kind: ModuleKind,
-    functions: &'static [Method],
-}
-
-const F1_MODULES: &[ModuleSpec] = &[ModuleSpec {
-    kind: ModuleKind::Plain,
-    functions: loop_api::FUNCTIONS,
-}];
-
 const F1_SAFE_HANDLE_MODULES: &[(
     super::HandleKind,
     &[super::SafeMethod],
@@ -109,20 +94,13 @@ const F1_SAFE_HANDLE_MODULES: &[(
 ];
 
 pub(super) fn register(s: LuvStack) {
-    let l = s.raw();
     constants::push_constants_table(s);
     s.set_field(-2, c"constants");
     constants::push_errno_table(s);
     s.set_field(-2, c"errno");
 
     s.register_safe_functions(STATELESS_SAFE_FUNCTIONS);
-    for spec in F1_MODULES {
-        match spec.kind {
-            ModuleKind::Plain => {}
-        }
-        // SAFETY: `l` is live with the module table at stack top.
-        unsafe { register_functions(l, spec.functions) };
-    }
+    s.register_safe_functions(loop_api::FUNCTIONS);
     work::register(s);
     for &(kind, methods, functions) in F1_SAFE_HANDLE_MODULES {
         super::handle::register_metatable_with_safe(s, kind, &[], methods);
@@ -136,17 +114,11 @@ pub(super) fn register(s: LuvStack) {
 
 #[cfg(test)]
 mod f1_module_spec_tests {
-    use super::{F1_MODULES, F1_SAFE_HANDLE_MODULES, ModuleKind};
+    use super::{F1_SAFE_HANDLE_MODULES, loop_api};
 
     #[test]
     fn f1_module_specs_match_kind_invariants() {
-        assert_eq!(F1_MODULES.len(), 1);
+        assert!(!loop_api::FUNCTIONS.is_empty());
         assert_eq!(F1_SAFE_HANDLE_MODULES.len(), 7);
-        for spec in F1_MODULES {
-            assert!(!spec.functions.is_empty());
-            match spec.kind {
-                ModuleKind::Plain => {}
-            }
-        }
     }
 }

@@ -173,7 +173,7 @@ fn start_signal(s: LuvStack, oneshot: bool) -> i32 {
     let has_cb = s.type_at(3) > 0;
     // SAFETY: `check_kind` yields initialized watcher storage; `set_callback` roots the Lua callback.
     let status = unsafe {
-        let h = handle::check_kind(s.raw(), 1, KIND);
+        let h = handle::check_kind(s, 1, KIND);
         if has_cb {
             handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 3);
         }
@@ -192,7 +192,7 @@ fn start_oneshot(s: LuvStack) -> i32 {
 
 fn stop(s: LuvStack) -> i32 {
     // SAFETY: check_kind returns a live signal handle or raises a Lua error.
-    let status = unsafe { uv::signal_stop(handle::check_kind(s.raw(), 1, KIND)) };
+    let status = unsafe { uv::signal_stop(handle::check_kind(s, 1, KIND)) };
     s.push_result(status)
 }
 

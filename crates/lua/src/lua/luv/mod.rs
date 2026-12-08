@@ -60,12 +60,11 @@ use stack::LuvStack;
 pub(super) type RawHandle = *mut c_void;
 
 /// Validate a `uv_async` Lua userdata at `index` and return its underlying `uv_async_t` pointer.
-///
-/// # Safety
-/// Caller supplies a live Lua state with a `uv_async` userdata at `index`.
-pub(in crate::lua) unsafe fn raw_async_handle(l: *mut State, index: i32) -> *mut c_void {
-    // SAFETY: Caller supplies a valid Lua state; `handle::check_kind` validates `uv_async`.
-    unsafe { handle::check_kind(l, index, HandleKind::Async) }
+pub(in crate::lua) fn raw_async_handle(
+    lua: crate::lua::stack::LuaStack,
+    index: i32,
+) -> *mut c_void {
+    handle::check_kind(LuvStack::from_lua(lua), index, HandleKind::Async)
 }
 pub(super) type RawReq = *mut c_void;
 pub(super) type LuaRef = i32;

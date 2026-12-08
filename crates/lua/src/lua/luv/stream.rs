@@ -33,9 +33,8 @@ pub(super) fn is_valid_buffer_count(count: usize) -> bool {
     count <= i32::MAX as usize && count <= usize::MAX / size_of::<uv::Buffer>()
 }
 
-pub(super) unsafe fn check(l: *mut State, index: i32) -> RawHandle {
-    // SAFETY: handle checks the concrete metatable in the VM's stream membership table.
-    unsafe { handle::check_member(l, index, c"uv_stream", c"Expected uv_stream userdata") }
+pub(super) fn check(s: LuvStack, index: i32) -> RawHandle {
+    handle::check_member(s, index, c"uv_stream", c"Expected uv_stream userdata")
 }
 
 /// Complete a write, shutdown, or connect request on the owning loop.
@@ -65,7 +64,7 @@ fn submitted(s: LuvStack, r: RawReq, status: i32) -> i32 {
 fn shutdown(s: LuvStack) -> i32 {
     // SAFETY: Lua owns the checked stream and the new request roots its continuation.
     let (r, status) = unsafe {
-        let h = check(s.raw(), 1);
+        let h = check(s, 1);
         let cb = req::continuation(s, 2);
         let r = req::alloc(s.raw(), context(s.raw()), ReqKind::Shutdown, cb);
         (r, uv::shutdown(r, h, complete))
@@ -86,7 +85,7 @@ fn listen(s: LuvStack) -> i32 {
     let backlog = s.check_integer(2) as i32;
     // SAFETY: callback registration roots the function for the lifetime of this stream.
     let status = unsafe {
-        let h = check(s.raw(), 1);
+        let h = check(s, 1);
         handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 3);
         uv::listen(h, backlog, connection)
     };
@@ -95,7 +94,7 @@ fn listen(s: LuvStack) -> i32 {
 
 fn accept(s: LuvStack) -> i32 {
     // SAFETY: both stream arguments are checked before invoking libuv.
-    let status = unsafe { uv::accept_stream(check(s.raw(), 1), check(s.raw(), 2)) };
+    let status = unsafe { uv::accept_stream(check(s, 1), check(s, 2)) };
     s.push_result(status)
 }
 
@@ -127,7 +126,7 @@ unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_vo
 fn read_start(s: LuvStack) -> i32 {
     // SAFETY: set_callback anchors the callable and the live stream owns its registration.
     let status = unsafe {
-        let h = check(s.raw(), 1);
+        let h = check(s, 1);
         handle::set_callback(s.raw(), handle::data(h), CallbackSlot::Event, 2);
         uv::start_read(h, on_read)
     };
@@ -136,7 +135,7 @@ fn read_start(s: LuvStack) -> i32 {
 
 fn read_stop(s: LuvStack) -> i32 {
     // SAFETY: the validated stream belongs to this Lua VM.
-    let status = unsafe { uv::stop_read(check(s.raw(), 1)) };
+    let status = unsafe { uv::stop_read(check(s, 1)) };
     s.push_result(status)
 }
 
@@ -267,9 +266,9 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
     // SAFETY: both streams are checked in argument order. Buffer strings stay on the stack
     // through submission and are registry-rooted before any asynchronous operation starts.
     unsafe {
-        let h = check(s.raw(), 1);
+        let h = check(s, 1);
         let send = if transfer {
-            check(s.raw(), 3)
+            check(s, 3)
         } else {
             ptr::null_mut()
         };
@@ -311,14 +310,14 @@ fn try_write2(s: LuvStack) -> i32 {
 
 fn readable(s: LuvStack) -> i32 {
     // SAFETY: check validates the handle and Lua accepts a native boolean.
-    let is_readable = unsafe { uv::readable(check(s.raw(), 1)) != 0 };
+    let is_readable = unsafe { uv::readable(check(s, 1)) != 0 };
     s.push_bool(is_readable);
     1
 }
 
 fn writable(s: LuvStack) -> i32 {
     // SAFETY: check validates the handle and Lua accepts a native boolean.
-    let is_writable = unsafe { uv::writable(check(s.raw(), 1)) != 0 };
+    let is_writable = unsafe { uv::writable(check(s, 1)) != 0 };
     s.push_bool(is_writable);
     1
 }
@@ -327,13 +326,13 @@ fn set_blocking(s: LuvStack) -> i32 {
     s.check_type(2, 1);
     let blocking = i32::from(s.to_bool(2));
     // SAFETY: `check` validates the live stream handle on this stack.
-    let status = unsafe { uv::set_blocking(check(s.raw(), 1), blocking) };
+    let status = unsafe { uv::set_blocking(check(s, 1), blocking) };
     s.push_result(status)
 }
 
 fn queue_size(s: LuvStack) -> i32 {
     // SAFETY: the native query receives a live checked stream.
-    let pending = unsafe { uv::pending_write_bytes(check(s.raw(), 1)) };
+    let pending = unsafe { uv::pending_write_bytes(check(s, 1)) };
     s.push_integer(pending as isize);
     1
 }
