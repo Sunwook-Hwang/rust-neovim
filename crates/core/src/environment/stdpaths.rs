@@ -163,7 +163,7 @@ fn adjust_slashes_bytes(path: &mut [u8], use_forward: bool) {
     }
 }
 
-fn appname_bytes(namelike: bool) -> Vec<u8> {
+pub(crate) fn appname_bytes(namelike: bool) -> Vec<u8> {
     let mut bytes = access::getenv_bytes(c"NVIM_APPNAME").unwrap_or_else(|| b"rvim".to_vec());
     bytes.truncate(NAME_BUFF_SIZE - 1);
     if namelike {

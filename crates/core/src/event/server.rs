@@ -6,33 +6,31 @@ use crate::{
     environment::{
         access::{os_getenv, os_unsetenv, reovim_os_env_exists},
         identity::os_get_pid,
-        stdpaths::get_appname,
+        stdpaths,
     },
 };
 use core::{ffi::c_void, mem, ptr};
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 const WATCHER_SIZE: usize = 576;
 pub(crate) const WINDOWS: bool = cfg!(windows);
 pub type Host = u8;
 pub(crate) mod server_hf {
-    #[inline(always)]
-    pub(crate) fn name() -> *const u8 {
-        crate::startup::globals_retired::NameBuff
-            .get()
-            .cast_const()
-            .cast()
-    }
     #[inline(always)]
     pub(crate) fn test_log() -> *const u8 {
         c"__NVIM_TEST_LOG".as_ptr().cast()
     }
 }
 
+struct RegisteredServer {
+    watcher: *mut c_void,
+    addr: CString,
+}
+
 /// Safe Rust registry of active RPC server watchers and address sequence counter,
 /// replacing the C-ported `REOVIM_SERVER_WATCHERS` `GArray` and `REOVIM_SERVER_COUNT` global.
 #[derive(Default)]
 struct ServerRegistry {
-    watchers: Vec<*mut c_void>,
+    watchers: Vec<RegisteredServer>,
     count: u32,
 }
 
@@ -43,24 +41,27 @@ impl ServerRegistry {
         current
     }
 
-    fn first(&self) -> Option<*mut c_void> {
-        self.watchers.first().copied()
+    fn first_addr(&self) -> Option<&CStr> {
+        self.watchers.first().map(|s| s.addr.as_c_str())
     }
 
-    fn push(&mut self, watcher: *mut c_void) {
-        self.watchers.push(watcher);
+    fn push(&mut self, watcher: *mut c_void, addr: CString) {
+        self.watchers.push(RegisteredServer { watcher, addr });
     }
 
     fn swap_remove(&mut self, idx: usize) -> *mut c_void {
-        self.watchers.swap_remove(idx)
+        self.watchers.swap_remove(idx).watcher
     }
 
     fn snapshot(&self) -> Vec<*mut c_void> {
-        self.watchers.clone()
+        self.watchers.iter().map(|s| s.watcher).collect()
     }
 
     fn take_all(&mut self) -> Vec<*mut c_void> {
         core::mem::take(&mut self.watchers)
+            .into_iter()
+            .map(|s| s.watcher)
+            .collect()
     }
 }
 
@@ -78,10 +79,8 @@ fn address_ptr(w: *mut c_void) -> *const u8 {
     w.cast::<u8>().wrapping_add(socket_host::ADDRESS)
 }
 fn set_primary() {
-    let first = SERVERS.with(|s| s.borrow().first());
-    // SAFETY: Called on the main thread; first registered watcher (if any) owns a live NUL-terminated address.
-    let addr = unsafe { first.map(|w| core::ffi::CStr::from_ptr(address_ptr(w).cast())) };
-    super::libuv_proc::retired::reovim_server_primary_set(addr);
+    let first = SERVERS.with(|s| s.borrow().first_addr().map(ToOwned::to_owned));
+    super::libuv_proc::retired::reovim_server_primary_set(first.as_deref());
 }
 unsafe extern "C" fn free_native(w: *mut c_void, _data: *mut c_void) {
     // SAFETY: Invoked by `socket_watcher_close` when heap-allocated `SocketWatcher` `w` is ready to be freed.
@@ -164,23 +163,16 @@ impl ServerInitSource {
 
 fn generate_address(name: Option<&[u8]>) -> [u8; 256] {
     let count = SERVERS.with(|s| s.borrow_mut().next_count());
-    // SAFETY: Called on the main thread; runtime dir and appname are valid NUL-terminated C strings.
-    let (out, used) = unsafe {
-        let dir = if WINDOWS {
-            ptr::null_mut()
-        } else {
-            super::libuv_proc::retired::reovim_server_runtime_dir()
-        };
-        get_appname(true);
-        let dir_slice = if WINDOWS { None } else { Some(text(dir)) };
-        let name_slice = name.unwrap_or_else(|| text(server_hf::name()));
-        let formatted =
-            format_server_address(dir_slice, name_slice, os_get_pid() as u64, count, WINDOWS);
-        if !WINDOWS {
-            reovim_xfree(dir.cast());
-        }
-        formatted
-    };
+    let dir = (!WINDOWS).then(|| stdpaths::stdpaths_get_xdg_var_bytes(4).unwrap_or_default());
+    let default_name = name.is_none().then(|| stdpaths::appname_bytes(true));
+    let name_slice = name.unwrap_or_else(|| default_name.as_deref().unwrap_or(b"rvim"));
+    let (out, used) = format_server_address(
+        dir.as_deref(),
+        name_slice,
+        os_get_pid() as u64,
+        count,
+        WINDOWS,
+    );
     if used >= out.len() {
         let truncated = CStr::from_bytes_until_nul(&out)
             .map(CStr::to_bytes)
@@ -255,13 +247,13 @@ unsafe fn start(endpoint: *const u8) -> i32 {
             reovim_xfree(w);
             return result;
         }
-        let w_addr = address_ptr(w);
-        let w_addr_bytes = text(w_addr);
+        let w_addr_cstr = CStr::from_ptr(address_ptr(w).cast());
+        let w_addr_bytes = w_addr_cstr.to_bytes();
         let duplicate = SERVERS.with(|s| {
             s.borrow()
                 .watchers
                 .iter()
-                .any(|&existing| w_addr_bytes == text(address_ptr(existing)))
+                .any(|existing| w_addr_bytes == existing.addr.as_bytes())
         });
         if duplicate {
             super::libuv_proc::retired::log_server_event(
@@ -287,7 +279,7 @@ unsafe fn start(endpoint: *const u8) -> i32 {
             socket::reovim_event_socket_socket_watcher_close(w, Some(free_native));
             return result;
         }
-        SERVERS.with(|s| s.borrow_mut().push(w));
+        SERVERS.with(|s| s.borrow_mut().push(w, w_addr_cstr.to_owned()));
         if *super::libuv_proc::retired::reovim_server_primary() == 0 {
             set_primary();
         }
@@ -348,7 +340,7 @@ unsafe fn stop(endpoint: *const u8, keep: bool) -> bool {
             let pos = reg
                 .watchers
                 .iter()
-                .position(|&w| target == text(address_ptr(w)))?;
+                .position(|w| target == w.addr.as_bytes())?;
             Some(reg.swap_remove(pos))
         });
         let Some(w) = removed else {
