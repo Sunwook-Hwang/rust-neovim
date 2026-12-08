@@ -3,7 +3,9 @@ use crate::decoration::{NativeVec, SignTextAttrs, VirtChunk};
 use crate::screen::{FoldInfo, Screen};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{BufferRef, WindowRef};
+use reovim_state::typed_refs::{
+    BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, buf, win,
+};
 
 #[repr(C)]
 pub struct LineDeps {}
@@ -211,7 +213,6 @@ std::thread_local! {
 
 // Verified offsets and constants from the retired `drawline.c` host table.
 pub(crate) const BUFFER_VARIABLE_TABSTOPS: usize = 10784;
-const WINDOW_FOLD_CHARS: [usize; 4] = [332, 336, 328, 324];
 pub(crate) const CURSORLINE_FLAGS: usize = 4096;
 pub(crate) const CURSORLINE_NUMBER_FLAG: u32 = 4;
 pub(crate) const FOLD_HIGHLIGHT: i32 = 29;
@@ -226,11 +227,9 @@ pub(crate) const ABOVE_NUMBER_HIGHLIGHT: i32 = 13;
 pub(crate) const BELOW_NUMBER_HIGHLIGHT: i32 = 14;
 const CURSORLINE_HIGHLIGHT: i32 = 56;
 pub(crate) const BREAKINDENT_SHOWBREAK: usize = 4108;
-const DIFF_CHARACTER: usize = 340;
 const DELETED_HIGHLIGHT: i32 = 32;
 pub(crate) const ATTENTION_HIGHLIGHT: i32 = 4;
 pub(crate) const LIST_PRECEDES: usize = 208;
-const NUMBER_WIDTH: usize = 668;
 pub(crate) const REDRAW_STATUSCOLUMN: usize = 702;
 const MAXIMUM_STATUS_WIDTH: i32 = 47;
 const VALID_WINDOW_COLUMN: i32 = 2;
@@ -251,10 +250,10 @@ pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
 use crate::cursor::viewport::reovim_win_col_off2 as column_offset2;
 
 use crate::screen::load;
-fn window_attribute(w: WindowRef, kind: i32) -> i32 {
-    // SAFETY: `w` is a live `WindowRef` on the main thread and highlight attribute tables are initialized.
+fn window_attribute(win: LiveWindow<'_>, kind: i32) -> i32 {
+    let local = win.read(win::NS_HL_ATTR);
+    // SAFETY: Highlight attribute tables are initialized on the main editor thread and `kind` is a valid highlight index.
     unsafe {
-        let local = load::<*mut i32>(w.as_ptr(), crate::highlight::core::window_offsets()[2]);
         let attrs = if !local.is_null() && *crate::highlight::core::ns_fast() < 0 {
             local
         } else {
@@ -282,25 +281,19 @@ pub(super) unsafe fn text_cells(p: *const u8) -> i32 {
         )
     }
 }
-unsafe fn cluster_length(p: *const u8) -> i32 {
-    unsafe {
-        if *p == 0 {
-            return 0;
-        }
-        if *p < 128 && *p.add(1) < 128 {
-            return 1;
-        }
-        let grid = &*grid_host();
-        crate::grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            crate::grapheme::utf8proc_grapheme_break_stateful,
-            *grid.arabic() != 0 && *grid.bidi() == 0,
-        )
+fn cluster_length(bytes: &[u8]) -> usize {
+    match bytes {
+        [] | [0, ..] => 0,
+        [a, b, ..] if *a < 128 && *b < 128 => 1,
+        _ => crate::grapheme::cluster_len_slice::<false>(
+            bytes,
+            crate::value::mbyte::arabic_shaping(),
+            |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+        ),
     }
 }
 unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
+    // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer `p` and writable `length`.
     unsafe {
         if *p == 0 {
             *length = 0;
@@ -310,20 +303,19 @@ unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
             *length = 1;
             return ascii_cell(*p);
         }
-        let grid = &*grid_host();
         let mut first = 0;
         crate::render::decode_cluster(
             p,
             length,
             &mut first,
-            |c| !crate::grapheme::utf8proc_grapheme_break(32, c),
+            |c| !crate::utf8proc::grapheme_break(32, c),
             |a, b, state| {
                 crate::grapheme::composes(
                     a,
                     b,
                     state,
                     crate::grapheme::utf8proc_grapheme_break_stateful,
-                    *grid.arabic() != 0 && *grid.bidi() == 0,
+                    crate::value::mbyte::arabic_shaping(),
                 )
             },
             |p, n| {
@@ -336,21 +328,22 @@ unsafe fn cluster(p: *const u8, length: *mut i32, store: bool) -> u32 {
         )
     }
 }
-unsafe fn character_count(p: *const u8) -> i32 {
-    unsafe {
-        let grid = &*grid_host();
-        crate::text_unicode::reovim_text_clusters(
-            p,
-            0,
-            false,
-            crate::grapheme::utf8proc_grapheme_break_stateful,
-            *grid.arabic() != 0 && *grid.bidi() == 0,
-        )
+fn character_count(bytes: &[u8]) -> i32 {
+    let mut pos = 0;
+    let mut count = 0i32;
+    while pos < bytes.len() && bytes[pos] != 0 {
+        let step = cluster_length(&bytes[pos..]);
+        if step == 0 {
+            break;
+        }
+        pos += step;
+        count += 1;
     }
+    count
 }
 unsafe fn string_cells(p: *const u8) -> usize {
+    // SAFETY: Caller passes a valid NUL-terminated UTF-8 pointer; display width tables are live.
     unsafe {
-        let grid = &*grid_host();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
@@ -359,7 +352,7 @@ unsafe fn string_cells(p: *const u8) -> usize {
             &widths,
             crate::options::host::unicode_property(),
             crate::grapheme::utf8proc_grapheme_break_stateful,
-            *grid.arabic() != 0 && *grid.bidi() == 0,
+            crate::value::mbyte::arabic_shaping(),
         )
     }
 }
@@ -370,34 +363,39 @@ fn ascii_digit(cell: u32) -> bool {
 fn ascii_cell(c: u8) -> u32 {
     u32::from_ne_bytes([c, 0, 0, 0])
 }
-pub(crate) fn advance_color(line: &mut LineVars, column: i32) {
+fn advance_color_and_matches(line: &mut LineVars, column: i32) -> bool {
+    if line.color_columns.is_null() {
+        return false;
+    }
     // SAFETY: When non-null, `line.color_columns` points to a negative-terminated `i32` array.
     unsafe {
-        if !line.color_columns.is_null() {
-            while *line.color_columns >= 0 && column > *line.color_columns {
-                line.color_columns = line.color_columns.add(1);
-            }
-            if *line.color_columns < 0 {
-                line.color_columns = ptr::null_mut();
-            }
+        while *line.color_columns >= 0 && column > *line.color_columns {
+            line.color_columns = line.color_columns.add(1);
+        }
+        if *line.color_columns < 0 {
+            line.color_columns = ptr::null_mut();
+            false
+        } else {
+            column == *line.color_columns
         }
     }
 }
-fn cursorline_highlight(win: WindowRef, line: i32) -> bool {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        win.read(reovim_state::typed_refs::win::CURSORLINE) != 0
-            && line == win.read(reovim_state::typed_refs::win::CURSORLINE_ROW)
-            && load::<u32>(win.as_ptr(), CURSORLINE_FLAGS) & CURSORLINE_NUMBER_FLAG != 0
-    }
+pub(crate) fn advance_color(line: &mut LineVars, column: i32) {
+    let _ = advance_color_and_matches(line, column);
+}
+fn cursorline_highlight(win: LiveWindow<'_>, line: i32) -> bool {
+    win.read(win::CURSORLINE) != 0
+        && line == win.read(win::CURSORLINE_ROW)
+        && u32::from(win.read(win::CURSORLINE_FLAGS)) & CURSORLINE_NUMBER_FLAG != 0
 }
 unsafe fn put_character(
-    buffer: *mut c_void,
+    buffer: LiveBuffer<'_>,
     source: *mut *const u8,
     destination: *mut u32,
     maximum: i32,
     column: i32,
 ) -> i32 {
+    // SAFETY: Caller passes valid `source` pointer-to-UTF-8-pointer and `destination` cell slot with `maximum > 0`.
     unsafe {
         debug_assert!(*destination != 0);
         let text = *source;
@@ -412,9 +410,8 @@ unsafe fn put_character(
         if *text == b'\t' {
             cells = crate::render::reovim_tabstop_padding(
                 column,
-                reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
-                    .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                load(buffer, BUFFER_VARIABLE_TABSTOPS),
+                buffer.read(buf::TABSTOP_VALUE),
+                buffer.read(buf::TABSTOPS).cast_const(),
             )
             .min(maximum);
         }
@@ -422,9 +419,8 @@ unsafe fn put_character(
             *destination.add(cells as usize) = ascii_cell(b' ');
         }
         if *text == b'\t' {
-            for i in 0..cells {
-                *destination.add(i as usize) = ascii_cell(b' ');
-            }
+            core::slice::from_raw_parts_mut(destination, cells.max(0) as usize)
+                .fill(ascii_cell(b' '));
         } else {
             *destination = glyph;
             if cells > 1 {
@@ -435,29 +431,117 @@ unsafe fn put_character(
         cells
     }
 }
-pub(crate) fn fill_column(line: &mut LineVars, cell: u32, width: i32, attr: i32) {
+fn fill_column_with_tail(line: &mut LineVars, cell: u32, width: i32, attr: i32, tail: &[u32]) {
+    if width <= 0 {
+        return;
+    }
+    let start = line.offset as usize;
+    let len = width as usize;
     // SAFETY: `linebuf_char`/`linebuf_attr` hold at least `line.offset + width` cells during rendering.
     unsafe {
-        for _ in 0..width {
-            *retired::linebuf_char().add(line.offset as usize) = cell;
-            *retired::linebuf_attr().add(line.offset as usize) = attr;
-            line.offset += 1;
+        let chars = core::slice::from_raw_parts_mut(retired::linebuf_char().add(start), len);
+        chars.fill(cell);
+        if !tail.is_empty() && len >= tail.len() {
+            let tail_start = len - tail.len();
+            chars[tail_start..].copy_from_slice(tail);
+        }
+        core::slice::from_raw_parts_mut(retired::linebuf_attr().add(start), len).fill(attr);
+    }
+    line.offset += width;
+}
+pub(crate) fn fill_column(line: &mut LineVars, cell: u32, width: i32, attr: i32) {
+    fill_column_with_tail(line, cell, width, attr, &[]);
+}
+fn fold_separator(first: i32, i: i32, win: LiveWindow<'_>) -> u32 {
+    let fcs = win.read(win::FILL_CHAR_STATE);
+    if first == 1 {
+        fcs.characters[13]
+    } else {
+        let inner = fcs.characters[14];
+        if inner != 0 {
+            inner
+        } else if first + i <= 9 {
+            ascii_cell((b'0' as i32 + first + i) as u8)
+        } else {
+            ascii_cell(b'>')
         }
     }
 }
-fn fold_separator(first: i32, i: i32, win: WindowRef) -> u32 {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        if first == 1 {
-            load(win.as_ptr(), WINDOW_FOLD_CHARS[0])
+enum FoldTarget<'a> {
+    Output {
+        columns: &'a mut [i32],
+        chars: &'a mut [u32],
+    },
+    Linebuf {
+        offset: &'a mut i32,
+        vcol: &'a mut [i32],
+        attr_buf: &'a mut [i32],
+        char_buf: &'a mut [u32],
+    },
+}
+struct FoldFillSpec {
+    fold: FoldInfo,
+    line: i32,
+    attr: i32,
+    width: i32,
+    virtual_line: bool,
+}
+
+fn fill_foldcolumn_core(win: LiveWindow<'_>, spec: FoldFillSpec, mut target: FoldTarget<'_>) {
+    let FoldFillSpec {
+        fold,
+        line,
+        attr,
+        width,
+        virtual_line,
+    } = spec;
+    let closed = fold.level != 0 && fold.lines > 0;
+    let level = fold.level;
+    let first = (level - width - i32::from(closed) + 1).max(1);
+    let closed_column = width.min(level);
+    let fcs = win.read(win::FILL_CHAR_STATE);
+    for i in 0..width {
+        let mut symbol = if i >= level {
+            ascii_cell(b' ')
+        } else if i == closed_column - 1 && closed {
+            fcs.characters[12]
+        } else if fold.line == line && first + i >= fold.low_level {
+            fcs.characters[11]
         } else {
-            let inner = load::<u32>(win.as_ptr(), WINDOW_FOLD_CHARS[1]);
-            if inner != 0 {
-                inner
-            } else if first + i <= 9 {
-                ascii_cell((b'0' as i32 + first + i) as u8)
+            fold_separator(first, i, win)
+        };
+        if virtual_line && fold.level != 0 && fold.line == line {
+            let outer = (fold.low_level - 1).max(0);
+            let outer_first = (outer - width + 1).max(1);
+            symbol = if i >= outer {
+                ascii_cell(b' ')
             } else {
-                ascii_cell(b'>')
+                fold_separator(outer_first, i, win)
+            };
+        }
+        let column = if i >= level {
+            -1
+        } else if i == closed_column - 1 && closed {
+            -2
+        } else {
+            -3
+        };
+        match &mut target {
+            FoldTarget::Output { columns, chars } => {
+                columns[i as usize] = column;
+                chars[i as usize] = symbol;
+            }
+            FoldTarget::Linebuf {
+                offset,
+                vcol,
+                attr_buf,
+                char_buf,
+            } => {
+                let idx = **offset as usize;
+                vcol[idx] = column;
+                attr_buf[idx] = attr;
+                char_buf[idx] = symbol;
+                **offset += 1;
             }
         }
     }
@@ -474,48 +558,44 @@ pub(crate) unsafe fn reovim_fill_foldcolumn(
     output_columns: *mut i32,
     output: *mut u32,
 ) {
+    let wlen = width.max(0) as usize;
     // SAFETY: Caller passes a live window pointer and valid output buffers (or `offset` into `linebuf`).
     unsafe {
-        let win_ref = WindowRef::from_raw_unchecked(win);
-        let closed = fold.level != 0 && fold.lines > 0;
-        let level = fold.level;
-        let first = (level - width - i32::from(closed) + 1).max(1);
-        let closed_column = width.min(level);
-        for i in 0..width {
-            let mut symbol = if i >= level {
-                ascii_cell(b' ')
-            } else if i == closed_column - 1 && closed {
-                load(win, WINDOW_FOLD_CHARS[2])
-            } else if fold.line == line && first + i >= fold.low_level {
-                load(win, WINDOW_FOLD_CHARS[3])
-            } else {
-                fold_separator(first, i, win_ref)
+        let win_ref = WindowRef::from_raw_unchecked(win).as_live();
+        if !output.is_null() {
+            let columns = core::slice::from_raw_parts_mut(output_columns, wlen);
+            let chars = core::slice::from_raw_parts_mut(output, wlen);
+            let spec = FoldFillSpec {
+                fold,
+                line,
+                attr,
+                width,
+                virtual_line,
             };
-            if virtual_line && fold.level != 0 && fold.line == line {
-                let outer = (fold.low_level - 1).max(0);
-                let outer_first = (outer - width + 1).max(1);
-                symbol = if i >= outer {
-                    ascii_cell(b' ')
-                } else {
-                    fold_separator(outer_first, i, win_ref)
-                };
-            }
-            let column = if i >= level {
-                -1
-            } else if i == closed_column - 1 && closed {
-                -2
-            } else {
-                -3
+            fill_foldcolumn_core(win_ref, spec, FoldTarget::Output { columns, chars });
+        } else {
+            let off = &mut *offset;
+            let needed = (*off).max(0) as usize + wlen;
+            let vcol = core::slice::from_raw_parts_mut(retired::linebuf_vcol(), needed);
+            let attr_buf = core::slice::from_raw_parts_mut(retired::linebuf_attr(), needed);
+            let char_buf = core::slice::from_raw_parts_mut(retired::linebuf_char(), needed);
+            let spec = FoldFillSpec {
+                fold,
+                line,
+                attr,
+                width,
+                virtual_line,
             };
-            if !output.is_null() {
-                *output_columns.add(i as usize) = column;
-                *output.add(i as usize) = symbol;
-            } else {
-                *retired::linebuf_vcol().add(*offset as usize) = column;
-                *retired::linebuf_attr().add(*offset as usize) = attr;
-                *retired::linebuf_char().add(*offset as usize) = symbol;
-                *offset += 1;
-            }
+            fill_foldcolumn_core(
+                win_ref,
+                spec,
+                FoldTarget::Linebuf {
+                    offset: off,
+                    vcol,
+                    attr_buf,
+                    char_buf,
+                },
+            );
         }
     }
 }
@@ -525,58 +605,66 @@ pub(crate) fn reovim_get_extra_buf(size: usize) -> *mut u8 {
 }
 pub(crate) use advance_color as reovim_advance_color_col;
 pub(crate) fn reovim_margin_columns_win(win: WindowRef) -> (i32, i32) {
+    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        let win_ptr = win.as_ptr();
-        let offset = column_offset(win_ptr);
-        let width1 = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - offset;
-        let width2 = width1 + column_offset2(win_ptr);
-        let column = win.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
-        MARGIN_CACHE.with_borrow_mut(|cache| cache.resolve(win_ptr.addr(), column, width1, width2))
-    }
+    let (live_win, offset, offset2) = unsafe {
+        (
+            win.as_live(),
+            column_offset(win_ptr),
+            column_offset2(win_ptr),
+        )
+    };
+    let width1 = live_win.read(win::VIEW_WIDTH) - offset;
+    let width2 = width1 + offset2;
+    let column = live_win.read(win::VIRTUAL_COLUMN);
+    MARGIN_CACHE.with_borrow_mut(|cache| cache.resolve(win_ptr.addr(), column, width1, width2))
 }
-pub(crate) unsafe fn reovim_draw_col_buf(
-    win: WindowRef,
+pub(crate) fn reovim_draw_col_buf(
+    win: LiveWindow<'_>,
     line: &mut LineVars,
-    text: *const u8,
-    length: usize,
+    text: &[u8],
     attr: i32,
-    fold_columns: *const i32,
+    fold_columns: Option<&[i32]>,
     increment: bool,
 ) {
-    // SAFETY: Caller passes valid `text` of `length` bytes and optional `fold_columns` slice.
-    unsafe {
-        let mut text_pointer = text;
-        let mut fold_columns = fold_columns;
-        let view_width = win.read(reovim_state::typed_refs::win::VIEW_WIDTH);
-        let buffer = win.read(reovim_state::typed_refs::win::BUFFER).cast();
-        while text_pointer < text.add(length) && line.offset < view_width {
+    let view_width = win.read(win::VIEW_WIDTH);
+    let Some(buffer) = win.buffer() else {
+        return;
+    };
+    let mut fold_iter = fold_columns.into_iter().flatten().copied();
+    let mut pos = 0usize;
+    while pos < text.len() && line.offset < view_width {
+        let matched = increment && advance_color_and_matches(line, line.virtual_column);
+        let margin_attr = if matched {
+            window_attribute(win, MARGIN_HIGHLIGHT)
+        } else {
+            0
+        };
+        // SAFETY: `text` is a valid byte slice (NUL-terminated for `put_character`), `linebuf_*` hold `view_width` cells, and highlight tables are live.
+        unsafe {
+            let mut text_ptr = text.as_ptr().add(pos);
+            let base = text_ptr;
             let cells = put_character(
                 buffer,
-                &mut text_pointer,
+                &mut text_ptr,
                 retired::linebuf_char().add(line.offset as usize),
                 view_width - line.offset,
                 line.offset,
             );
-            let mut attr = attr;
-            if increment {
-                advance_color(line, line.virtual_column);
-                if !line.color_columns.is_null() && line.virtual_column == *line.color_columns {
-                    attr = combine(window_attribute(win, MARGIN_HIGHLIGHT), attr);
-                }
-            }
+            pos += text_ptr.offset_from(base) as usize;
+            let cell_attr = if matched {
+                combine(margin_attr, attr)
+            } else {
+                attr
+            };
             for _ in 0..cells {
-                *retired::linebuf_attr().add(line.offset as usize) = attr;
+                *retired::linebuf_attr().add(line.offset as usize) = cell_attr;
                 let column = if increment {
                     let value = line.virtual_column;
                     line.virtual_column += 1;
                     value
-                } else if !fold_columns.is_null() {
-                    let value = *fold_columns;
-                    fold_columns = fold_columns.add(1);
-                    value
                 } else {
-                    -1
+                    fold_iter.next().unwrap_or(-1)
                 };
                 *retired::linebuf_vcol().add(line.offset as usize) = column;
                 line.offset += 1;
@@ -586,29 +674,42 @@ pub(crate) unsafe fn reovim_draw_col_buf(
 }
 pub(crate) use fill_column as reovim_draw_col_fill;
 pub(crate) fn reovim_draw_foldcolumn(win: WindowRef, line: &mut LineVars) {
-    // SAFETY: `win` is a live `WindowRef` and `line.offset` points into `linebuf`.
-    unsafe {
-        let width = crate::screen::reovim_compute_foldcolumn(win, 0);
-        if width > 0 {
-            let kind = if cursorline_highlight(win, line.line) {
-                CURSOR_FOLD_HIGHLIGHT
-            } else {
-                FOLD_HIGHLIGHT
-            };
-            let attr = window_attribute(win, kind);
-            reovim_fill_foldcolumn(
-                win.as_ptr(),
-                line.fold,
-                line.line,
-                attr,
-                width,
-                line.filler_todo > 0,
-                &mut line.offset,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-        }
+    let width = crate::screen::reovim_compute_foldcolumn(win, 0);
+    if width <= 0 {
+        return;
     }
+    let needed = line.offset.max(0) as usize + width as usize;
+    // SAFETY: `win` is a live `WindowRef` and `linebuf_*` hold at least `line.offset + width` entries.
+    let (live_win, vcol, attr_buf, char_buf) = unsafe {
+        (
+            win.as_live(),
+            core::slice::from_raw_parts_mut(retired::linebuf_vcol(), needed),
+            core::slice::from_raw_parts_mut(retired::linebuf_attr(), needed),
+            core::slice::from_raw_parts_mut(retired::linebuf_char(), needed),
+        )
+    };
+    let kind = if cursorline_highlight(live_win, line.line) {
+        CURSOR_FOLD_HIGHLIGHT
+    } else {
+        FOLD_HIGHLIGHT
+    };
+    let attr = window_attribute(live_win, kind);
+    fill_foldcolumn_core(
+        live_win,
+        FoldFillSpec {
+            fold: line.fold,
+            line: line.line,
+            attr,
+            width,
+            virtual_line: line.filler_todo > 0,
+        },
+        FoldTarget::Linebuf {
+            offset: &mut line.offset,
+            vcol,
+            attr_buf,
+            char_buf,
+        },
+    );
 }
 pub(crate) fn reovim_draw_sign(
     number_column: bool,
@@ -616,40 +717,48 @@ pub(crate) fn reovim_draw_sign(
     line: &mut LineVars,
     index: i32,
 ) {
-    // SAFETY: `win` is a live `WindowRef` and `index` is within `line.sign_attributes`.
-    unsafe {
-        let sign = &line.sign_attributes[index as usize];
-        let text = sign.text;
-        let highlight = sign.highlight;
-        let kind = if cursorline_highlight(win, line.line) {
-            CURSOR_SIGN_HIGHLIGHT
+    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+    let live_win = unsafe { win.as_live() };
+    let sign = &line.sign_attributes[index as usize];
+    let text = sign.text;
+    let highlight = sign.highlight;
+    let kind = if cursorline_highlight(live_win, line.line) {
+        CURSOR_SIGN_HIGHLIGHT
+    } else {
+        SIGN_HIGHLIGHT
+    };
+    let column_attr = window_attribute(live_win, kind);
+    if text[0] != 0 && line.row == line.start_row + line.filler_lines && line.filler_todo <= 0 {
+        let width = if number_column {
+            crate::screen::reovim_number_width(win) + 1
         } else {
-            SIGN_HIGHLIGHT
+            2
         };
-        let column_attr = window_attribute(win, kind);
-        if text[0] != 0 && line.row == line.start_row + line.filler_lines && line.filler_todo <= 0 {
-            let width = if number_column {
-                crate::screen::reovim_number_width(win) + 1
-            } else {
-                2
-            };
-            let attr = if line.sign_cursorline_attribute != 0 {
+        // SAFETY: Highlight table host is live on the main editor thread.
+        let attr = unsafe {
+            let fg = if line.sign_cursorline_attribute != 0 {
                 line.sign_cursorline_attribute
             } else if highlight != 0 {
                 group_attribute(highlight)
             } else {
                 0
             };
-            let attr = combine(column_attr, attr);
-            fill_column(line, ascii_cell(b' '), width, attr);
-            let position = line.offset - 2 - i32::from(number_column);
-            debug_assert!(position >= 0);
-            *retired::linebuf_char().add(position as usize) = text[0];
-            *retired::linebuf_char().add(position as usize + 1) = text[1];
+            combine(column_attr, fg)
+        };
+        if number_column {
+            fill_column_with_tail(
+                line,
+                ascii_cell(b' '),
+                width,
+                attr,
+                &[text[0], text[1], ascii_cell(b' ')],
+            );
         } else {
-            debug_assert!(!number_column);
-            fill_column(line, ascii_cell(b' '), 2, column_attr);
+            fill_column_with_tail(line, ascii_cell(b' '), width, attr, &text);
         }
+    } else {
+        debug_assert!(!number_column);
+        fill_column(line, ascii_cell(b' '), 2, column_attr);
     }
 }
 // Shared predicate; `_host` kept for callers passing `StatusHost.lines` (`*const c_void`).
@@ -661,12 +770,8 @@ pub unsafe extern "C" fn reovim_use_cursor_line_highlight(
     _host: *const LineDeps,
 ) -> bool {
     // SAFETY: Caller passes a valid non-null window pointer.
-    unsafe {
-        cursorline_highlight(
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
-            line,
-        )
-    }
+    let live_win = unsafe { WindowRef::from_raw_unchecked(win).as_live() };
+    cursorline_highlight(live_win, line)
 }
 
 fn is_cursor_number_row(
@@ -701,11 +806,10 @@ fn select_number_highlight_kind(
     NUMBER_HIGHLIGHT
 }
 
-fn cursor_number(win: WindowRef, line: &LineVars) -> bool {
+fn cursor_number(win: LiveWindow<'_>, line: &LineVars) -> bool {
     let cursorline_active = cursorline_highlight(win, line.line);
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     let cursorline_line_flag =
-        unsafe { load::<u32>(win.as_ptr(), CURSORLINE_FLAGS) & CURSORLINE_LINE_FLAG != 0 };
+        u32::from(win.read(win::CURSORLINE_FLAGS)) & CURSORLINE_LINE_FLAG != 0;
     is_cursor_number_row(
         cursorline_active,
         line.row,
@@ -714,15 +818,15 @@ fn cursor_number(win: WindowRef, line: &LineVars) -> bool {
         cursorline_line_flag,
     )
 }
-fn number_attribute(win: WindowRef, line: &mut LineVars) -> i32 {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        let mut attr = line.sign_number_attribute;
-        if line.virtual_line_count - line.filler_todo < line.virtual_below {
-            if line.previous_number_attribute == -1 {
+fn number_attribute(win: LiveWindow<'_>, line: &mut LineVars) -> i32 {
+    let mut attr = line.sign_number_attribute;
+    if line.virtual_line_count - line.filler_todo < line.virtual_below {
+        if line.previous_number_attribute == -1 {
+            // SAFETY: `win` and its buffer are live on the main editor thread.
+            unsafe {
                 crate::decoration::reovim_decor_redraw_signs(
                     win.as_ptr(),
-                    win.read(reovim_state::typed_refs::win::BUFFER).cast(),
+                    win.read(win::BUFFER).cast(),
                     line.line - 2,
                     ptr::null_mut(),
                     ptr::null_mut(),
@@ -734,40 +838,40 @@ fn number_attribute(win: WindowRef, line: &mut LineVars) -> i32 {
                         group_attribute(line.previous_number_attribute);
                 }
             }
-            attr = line.previous_number_attribute;
         }
-        let is_cursor_num = cursor_number(win, line);
-        let relativenumber = win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0;
-        let cursor = if !is_cursor_num && relativenumber {
-            load::<i32>(win.as_ptr(), crate::value::window::host::win_cursor())
-        } else {
-            0
-        };
-        let hl_kind =
-            select_number_highlight_kind(is_cursor_num, relativenumber, line.line, cursor);
-        combine(window_attribute(win, hl_kind), attr)
+        attr = line.previous_number_attribute;
     }
+    let is_cursor_num = cursor_number(win, line);
+    let relativenumber = win.read(win::RELATIVENUMBER) != 0;
+    let cursor = if !is_cursor_num && relativenumber {
+        win.read(win::CURSOR).line
+    } else {
+        0
+    };
+    let hl_kind = select_number_highlight_kind(is_cursor_num, relativenumber, line.line, cursor);
+    let win_attr = window_attribute(win, hl_kind);
+    // SAFETY: Highlight table host is live on the main editor thread.
+    unsafe { combine(win_attr, attr) }
 }
-pub(crate) fn reovim_get_line_number_str(win: WindowRef, line: i32, buffer: &mut [u8]) {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    let (left, number, width) = unsafe {
-        let mut left = false;
-        let has_num = win.read(reovim_state::typed_refs::win::NUMBER) != 0;
-        let has_rel = win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0;
-        let number = if has_num && !has_rel {
+pub(crate) fn reovim_get_line_number_str(live_win: LiveWindow<'_>, line: i32, buffer: &mut [u8]) {
+    let mut left = false;
+    let has_num = live_win.read(win::NUMBER) != 0;
+    let has_rel = live_win.read(win::RELATIVENUMBER) != 0;
+    let number = if has_num && !has_rel {
+        line
+    } else {
+        // SAFETY: `live_win` is a live window on the main editor thread.
+        let relative =
+            unsafe { crate::cursor::reovim_get_cursor_rel_lnum(live_win.as_ptr(), line) }
+                .wrapping_abs();
+        if relative == 0 && has_num && has_rel {
+            left = true;
             line
         } else {
-            let relative =
-                crate::cursor::reovim_get_cursor_rel_lnum(win.as_ptr(), line).wrapping_abs();
-            if relative == 0 && has_num && has_rel {
-                left = true;
-                line
-            } else {
-                relative
-            }
-        };
-        (left, number, crate::screen::reovim_number_width(win))
+            relative
+        }
     };
+    let width = crate::screen::reovim_number_width(live_win.raw());
     retired::format_line_number(buffer, left, width, number);
 }
 fn cpo_contains_number_flag(cpo: Option<&[u8]>) -> bool {
@@ -789,65 +893,54 @@ fn cpo_has_number_flag() -> bool {
 
 pub(crate) fn reovim_draw_lnum_col(win: WindowRef, line: &mut LineVars) {
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        let cpo_number = cpo_has_number_flag();
-        let has_num = win.read(reovim_state::typed_refs::win::NUMBER) != 0;
-        let has_rel = win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0;
-        let skipcol = win.read(reovim_state::typed_refs::win::SKIPCOL);
-        if (has_num || has_rel)
-            && (line.row == line.start_row + line.filler_lines || !cpo_number)
-            && !((cpo_number && win.read(reovim_state::typed_refs::win::BREAKINDENT) == 0)
-                && skipcol > 0
-                && line.line == win.read(reovim_state::typed_refs::win::TOPLINE))
+    let live_win = unsafe { win.as_live() };
+    let cpo_number = cpo_has_number_flag();
+    let has_num = live_win.read(win::NUMBER) != 0;
+    let has_rel = live_win.read(win::RELATIVENUMBER) != 0;
+    let skipcol = live_win.read(win::SKIPCOL);
+    if (has_num || has_rel)
+        && (line.row == line.start_row + line.filler_lines || !cpo_number)
+        && !((cpo_number && live_win.read(win::BREAKINDENT) == 0)
+            && skipcol > 0
+            && line.line == live_win.read(win::TOPLINE))
+    {
+        if live_win.read(win::MIN_SIGN_WIDTH) == -2
+            && line.sign_attributes[0].text[0] != 0
+            && line.row == line.start_row + line.filler_lines
+            && line.filler_todo <= 0
         {
-            if load::<i32>(
-                win.as_ptr(),
-                crate::decoration::Decorations.win_min_sign_width(),
-            ) == -2
-                && line.sign_attributes[0].text[0] != 0
-                && line.row == line.start_row + line.filler_lines
-                && line.filler_todo <= 0
+            reovim_draw_sign(true, win, line, 0);
+        } else {
+            let width = crate::screen::reovim_number_width(win) + 1;
+            let attr = number_attribute(live_win, line);
+            if line.row == line.start_row + line.filler_lines
+                && (skipcol == 0 || line.row > 0 || (has_num && has_rel))
             {
-                reovim_draw_sign(true, win, line, 0);
-            } else {
-                let width = crate::screen::reovim_number_width(win) + 1;
-                let attr = number_attribute(win, line);
-                if line.row == line.start_row + line.filler_lines
-                    && (skipcol == 0 || line.row > 0 || (has_num && has_rel))
-                {
-                    let mut buffer = [0u8; 32];
-                    reovim_get_line_number_str(win, line.line, &mut buffer);
-                    if skipcol > 0 && line.start_row == 0 {
-                        for c in &mut buffer {
-                            if *c != b' ' {
-                                break;
-                            }
-                            *c = b'-';
+                let mut buffer = [0u8; 32];
+                reovim_get_line_number_str(live_win, line.line, &mut buffer);
+                if skipcol > 0 && line.start_row == 0 {
+                    for c in &mut buffer {
+                        if *c != b' ' {
+                            break;
                         }
+                        *c = b'-';
                     }
-                    if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
-                        let start = buffer
-                            .iter()
-                            .position(|&c| !matches!(c, b' ' | b'\t'))
-                            .unwrap_or(buffer.len());
-                        let length = buffer[start..]
-                            .iter()
-                            .position(|&c| c == 0 || matches!(c, b' ' | b'\t'))
-                            .unwrap_or(buffer.len() - start);
-                        buffer[start..start + length].reverse();
-                    }
-                    reovim_draw_col_buf(
-                        win,
-                        line,
-                        buffer.as_ptr(),
-                        width as usize,
-                        attr,
-                        ptr::null(),
-                        false,
-                    );
-                } else {
-                    fill_column(line, ascii_cell(b' '), width, attr);
                 }
+                if live_win.read(win::RIGHTLEFT) != 0 {
+                    let start = buffer
+                        .iter()
+                        .position(|&c| !matches!(c, b' ' | b'\t'))
+                        .unwrap_or(buffer.len());
+                    let length = buffer[start..]
+                        .iter()
+                        .position(|&c| c == 0 || matches!(c, b' ' | b'\t'))
+                        .unwrap_or(buffer.len() - start);
+                    buffer[start..start + length].reverse();
+                }
+                let text_len = (width as usize).min(buffer.len());
+                reovim_draw_col_buf(live_win, line, &buffer[..text_len], attr, None, false);
+            } else {
+                fill_column(line, ascii_cell(b' '), width, attr);
             }
         }
     }
@@ -862,34 +955,36 @@ pub(crate) fn reovim_fix_for_boguscols(line: &mut LineVars) {
 }
 pub(crate) unsafe fn reovim_get_rightmost_vcol(win: WindowRef, columns: *const i32) -> i32 {
     // SAFETY: `win` is a live `WindowRef`; when non-null, `columns` is a negative-terminated `i32` array.
-    unsafe {
-        let mut right = if win.read(reovim_state::typed_refs::win::CURSORCOLUMN) != 0 {
-            win.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
+    let (live_win, cols_slice) = unsafe {
+        let slice = if columns.is_null() {
+            &[][..]
         } else {
-            0
-        };
-        if !columns.is_null() {
             let mut len = 0usize;
             while *columns.add(len) >= 0 {
                 len += 1;
             }
-            right = max_non_negative_column(right, core::slice::from_raw_parts(columns, len));
-        }
-        right
-    }
+            core::slice::from_raw_parts(columns, len)
+        };
+        (win.as_live(), slice)
+    };
+    let right = if live_win.read(win::CURSORCOLUMN) != 0 {
+        live_win.read(win::VIRTUAL_COLUMN)
+    } else {
+        0
+    };
+    max_non_negative_column(right, cols_slice)
 }
 pub(crate) fn reovim_apply_cursorline_highlight(win: WindowRef, line: &mut LineVars) {
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+    let live_win = unsafe { win.as_live() };
+    line.cursorline_attribute = window_attribute(live_win, CURSORLINE_HIGHLIGHT);
+    // SAFETY: Highlight table, screen state, and quickfix queries run on the main editor thread.
     unsafe {
-        line.cursorline_attribute = window_attribute(win, CURSORLINE_HIGHLIGHT);
         let attrs = attribute_entry(line.cursorline_attribute);
         if attrs.rgb_fg_color == -1 && attrs.cterm_fg_color == 0 {
             line.low_priority_attribute = line.cursorline_attribute;
         } else if (*(*screen_host()).state() & 0x10) == 0
-            && crate::storage::buffer::reovim_buffer_type(
-                win.read(reovim_state::typed_refs::win::BUFFER),
-                2,
-            )
+            && crate::storage::buffer::reovim_buffer_type(live_win.read(win::BUFFER), 2)
             && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(win.as_ptr())
                 == line.line
         {
@@ -905,17 +1000,17 @@ pub(crate) fn reovim_win_line_start(win: WindowRef, line: &mut LineVars) {
     line.need_linebreak = false;
     // SAFETY: `win` is a live `WindowRef`; the three `linebuf` allocations hold at least `view_width` cells and do not alias.
     unsafe {
-        let width = win.read(reovim_state::typed_refs::win::VIEW_WIDTH).max(0) as usize;
+        let width = win.as_live().read(win::VIEW_WIDTH).max(0) as usize;
         core::slice::from_raw_parts_mut(retired::linebuf_char(), width).fill(ascii_cell(b' '));
         core::slice::from_raw_parts_mut(retired::linebuf_attr(), width).fill(0);
         core::slice::from_raw_parts_mut(retired::linebuf_vcol(), width).fill(-1);
     }
 }
 pub(crate) fn reovim_invoke_range_next(win: WindowRef, line: i32, begin: i32, offset: i32) -> i32 {
+    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     unsafe {
-        let win_ptr = win.as_ptr();
-        let buffer = win.read(reovim_state::typed_refs::win::BUFFER);
+        let buffer = win.as_live().read(win::BUFFER);
         let text = crate::value::window::eval_retired::reovim_buffer_get_line(buffer, line);
         let length =
             crate::value::window::eval_retired::reovim_buffer_get_line_len(buffer.cast(), line);
@@ -954,34 +1049,39 @@ pub(crate) fn reovim_decor_providers_setup(
     column: i32,
     win: WindowRef,
 ) -> i32 {
+    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        let win_ptr = win.as_ptr();
-        let width = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - column_offset(win_ptr);
-        let remaining = if win.read(reovim_state::typed_refs::win::WRAP) != 0 {
-            let continuation = width + column_offset2(win_ptr);
-            (if from_start { width } else { continuation }) + (rows - 1) * continuation
-        } else {
-            width
-        };
+    let (live_win, off1, off2) = unsafe {
+        let live_win = win.as_live();
+        let off1 = column_offset(win_ptr);
+        let off2 = column_offset2(win_ptr);
         crate::decoration::reovim_decor_providers_invoke_line(win_ptr, line - 1);
         crate::value::window::host::validate_virtual_column(win_ptr);
-        reovim_invoke_range_next(win, line, column, remaining + 1)
-    }
+        (live_win, off1, off2)
+    };
+    let width = live_win.read(win::VIEW_WIDTH) - off1;
+    let remaining = if live_win.read(win::WRAP) != 0 {
+        let continuation = width + off2;
+        (if from_start { width } else { continuation }) + (rows - 1) * continuation
+    } else {
+        width
+    };
+    reovim_invoke_range_next(win, line, column, remaining + 1)
 }
 pub(crate) fn reovim_handle_breakindent(win: WindowRef, line: &mut LineVars, gap_attribute: i32) {
+    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread; `linebuf_*` hold `line.offset + count` cells.
     unsafe {
-        let win_ptr = win.as_ptr();
-        if win.read(reovim_state::typed_refs::win::BREAKINDENT) != 0
+        let live_win = win.as_live();
+        if live_win.read(win::BREAKINDENT) != 0
             && (line.row > line.start_row + line.filler_lines || line.need_showbreak)
         {
             let mut attr = gap_attribute;
             if line.diff_highlight != 0 {
-                attr = combine(attr, window_attribute(win, line.diff_highlight));
+                attr = combine(attr, window_attribute(live_win, line.diff_highlight));
             }
             let text = crate::value::window::eval_retired::reovim_buffer_get_line(
-                win.read(reovim_state::typed_refs::win::BUFFER).cast(),
+                live_win.read(win::BUFFER).cast(),
                 line.line,
             );
             let mut count = crate::value::indent::reovim_get_breakindent_win(win_ptr, text);
@@ -997,7 +1097,7 @@ pub(crate) fn reovim_handle_breakindent(win: WindowRef, line: &mut LineVars, gap
                 advance_color(line, line.virtual_column);
                 let mut cell_attr = attr;
                 if !line.color_columns.is_null() && line.virtual_column == *line.color_columns {
-                    cell_attr = combine(window_attribute(win, MARGIN_HIGHLIGHT), cell_attr);
+                    cell_attr = combine(window_attribute(live_win, MARGIN_HIGHLIGHT), cell_attr);
                 }
                 *retired::linebuf_attr().add(line.offset as usize) = cell_attr;
                 *retired::linebuf_vcol().add(line.offset as usize) = line.virtual_column;
@@ -1011,10 +1111,10 @@ pub(crate) fn reovim_handle_breakindent(win: WindowRef, line: &mut LineVars, gap
                 line.to_column = line.virtual_column;
             }
         }
-        if win.read(reovim_state::typed_refs::win::SKIPCOL) > 0
+        if live_win.read(win::SKIPCOL) > 0
             && line.start_row == 0
-            && win.read(reovim_state::typed_refs::win::WRAP) != 0
-            && load::<bool>(win_ptr, BREAKINDENT_SHOWBREAK)
+            && live_win.read(win::WRAP) != 0
+            && live_win.read(win::BRIOPT_SBR)
         {
             line.need_showbreak = false;
         }
@@ -1025,42 +1125,49 @@ pub(crate) fn reovim_handle_showbreak_and_filler(
     line: &mut LineVars,
     gap_attribute: i32,
 ) {
+    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
-    unsafe {
-        let win_ptr = win.as_ptr();
-        let remaining = win.read(reovim_state::typed_refs::win::VIEW_WIDTH) - line.offset;
-        if line.filler_todo > line.filler_lines - line.virtual_line_count {
-            fill_column(line, ascii_cell(b' '), remaining, 0);
-        } else if line.filler_todo > 0 {
-            fill_column(
-                line,
-                load::<u32>(win_ptr, DIFF_CHARACTER),
-                remaining,
-                window_attribute(win, DELETED_HIGHLIGHT),
-            );
-        }
+    let (live_win, showbreak_bytes) = unsafe {
+        let live_win = win.as_live();
         let text = crate::options::reovim_get_showbreak_value(win_ptr);
-        if *text != 0 && line.need_showbreak {
+        let bytes = if text.is_null() || *text == 0 {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(text.cast()).to_bytes()
+        };
+        (live_win, bytes)
+    };
+    let remaining = live_win.read(win::VIEW_WIDTH) - line.offset;
+    if line.filler_todo > line.filler_lines - line.virtual_line_count {
+        fill_column(line, ascii_cell(b' '), remaining, 0);
+    } else if line.filler_todo > 0 {
+        let diff_ch = live_win.read(win::FILL_CHAR_STATE).characters[15];
+        let deleted_attr = window_attribute(live_win, DELETED_HIGHLIGHT);
+        fill_column(line, diff_ch, remaining, deleted_attr);
+    }
+    if !showbreak_bytes.is_empty() && line.need_showbreak {
+        let attention_attr = window_attribute(live_win, ATTENTION_HIGHLIGHT);
+        // SAFETY: Highlight table host is live on the main editor thread.
+        let attr = unsafe {
             let attr = combine(line.cursorline_attribute, gap_attribute);
-            let attr = combine(attr, window_attribute(win, ATTENTION_HIGHLIGHT));
-            let before = line.virtual_column;
-            let length = core::ffi::CStr::from_ptr(text.cast()).to_bytes().len();
-            reovim_draw_col_buf(win, line, text, length, attr, ptr::null(), true);
-            line.showbreak_column = line.virtual_column;
-            if line.from_column >= before && line.from_column < line.virtual_column {
-                line.from_column = line.virtual_column;
-            }
-            if line.to_column == before {
-                line.to_column = line.virtual_column;
-            }
+            combine(attr, attention_attr)
+        };
+        let before = line.virtual_column;
+        reovim_draw_col_buf(live_win, line, showbreak_bytes, attr, None, true);
+        line.showbreak_column = line.virtual_column;
+        if line.from_column >= before && line.from_column < line.virtual_column {
+            line.from_column = line.virtual_column;
         }
-        if win.read(reovim_state::typed_refs::win::SKIPCOL) == 0
-            || line.start_row > 0
-            || win.read(reovim_state::typed_refs::win::WRAP) == 0
-            || !load::<bool>(win_ptr, BREAKINDENT_SHOWBREAK)
-        {
-            line.need_showbreak = false;
+        if line.to_column == before {
+            line.to_column = line.virtual_column;
         }
+    }
+    if live_win.read(win::SKIPCOL) == 0
+        || line.start_row > 0
+        || live_win.read(win::WRAP) == 0
+        || !live_win.read(win::BRIOPT_SBR)
+    {
+        line.need_showbreak = false;
     }
 }
 
@@ -1146,8 +1253,9 @@ pub(crate) fn reovim_handle_inline_virtual_text(
                 if text.is_null() {
                     continue;
                 }
+                let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                let length = bytes.len();
                 line.extra_pointer = text;
-                let length = core::ffi::CStr::from_ptr(text.cast()).to_bytes().len();
                 line.extra_count = length as i32;
                 if length == 0 {
                     continue;
@@ -1155,18 +1263,20 @@ pub(crate) fn reovim_handle_inline_virtual_text(
                 line.extra_cell = 0;
                 line.final_cell = 0;
                 line.extra_attribute = attr;
-                line.attribute_count = character_count(text);
+                line.attribute_count = character_count(bytes);
                 if line.skip_cells > 0 {
                     let width = string_cells(line.extra_pointer) as i32;
                     if width > line.skip_cells {
                         let mut remaining = line.skip_cells;
+                        let mut consumed = 0usize;
                         while remaining > 0 {
                             let cells = text_cells(line.extra_pointer);
                             if cells > remaining {
                                 break;
                             }
-                            let length = cluster_length(line.extra_pointer);
+                            let length = cluster_length(&bytes[consumed..]) as i32;
                             remaining -= cells;
+                            consumed += length as usize;
                             line.extra_pointer = line.extra_pointer.add(length as usize);
                             line.extra_count -= length;
                             line.attribute_count -= 1;
@@ -1199,7 +1309,8 @@ pub(crate) fn reovim_draw_virt_text_item(
 ) -> i32 {
     // SAFETY: `buffer` is a live `BufferRef`; `text` chunks and `linebuf_*` are valid on the main thread.
     unsafe {
-        let buf_ptr = buffer.as_ptr();
+        let live_buf = buffer.as_live();
+        let mut src_bytes: &[u8] = &[];
         let mut source = c"".as_ptr().cast::<u8>();
         let mut attribute = 0;
         let mut position = 0;
@@ -1217,21 +1328,23 @@ pub(crate) fn reovim_draw_virt_text_item(
                 if source.is_null() {
                     break;
                 }
+                src_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
             }
             while skip_cells > 0 && *source != 0 {
-                let length = cluster_length(source);
+                let length = cluster_length(src_bytes);
                 let cells = if *source == b'\t' {
                     crate::render::reovim_tabstop_padding(
                         virtual_column,
-                        buffer.read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
-                        load(buf_ptr, BUFFER_VARIABLE_TABSTOPS),
+                        live_buf.read(buf::TABSTOP_VALUE),
+                        live_buf.read(buf::TABSTOPS).cast_const(),
                     )
                 } else {
                     text_cells(source)
                 };
                 skip_cells -= cells;
                 virtual_column += cells;
-                source = source.add(length as usize);
+                src_bytes = &src_bytes[length..];
+                source = source.add(length);
             }
             let mut drawing = if skip_cells < 0 {
                 c" ".as_ptr().cast::<u8>()
@@ -1267,7 +1380,7 @@ pub(crate) fn reovim_draw_virt_text_item(
                 retired::linebuf_char().add(column as usize)
             };
             let cells = put_character(
-                buf_ptr,
+                live_buf,
                 &mut drawing,
                 destination,
                 maximum - column,
@@ -1306,8 +1419,9 @@ pub(crate) fn reovim_draw_virt_text(
 ) {
     // SAFETY: `win` and `buffer` are live typed refs; `decoration_state()` is active on the main thread.
     unsafe {
+        let live_win = win.as_live();
         let state = decoration_state();
-        let maximum = win.read(reovim_state::typed_refs::win::VIEW_WIDTH);
+        let maximum = live_win.read(win::VIEW_WIDTH);
         let mut right = maximum;
         let do_eol = (*state).eol_col > -1;
         let end = (*state).current_end;
@@ -1413,17 +1527,14 @@ pub(crate) fn reovim_wlv_put_linebuf(
 ) {
     // SAFETY: `win` is a live `WindowRef`; `linebuf_*` and grid controller are active on the main thread.
     unsafe {
-        let win_ptr = win.as_ptr();
-        let view_width = win.read(reovim_state::typed_refs::win::VIEW_WIDTH);
-        let grid = win_ptr
-            .cast::<u8>()
-            .add(crate::value::window::WIN_GRIDVIEW)
-            .cast::<c_void>();
+        let live_win = win.as_live();
+        let view_width = live_win.read(win::VIEW_WIDTH);
+        let grid = live_win.field_ptr(win::GRIDVIEW).cast::<c_void>();
         let mut start = 0;
         let mut end = end_column;
         let mut clear_width = if clear_end { view_width } else { end };
         debug_assert!(flags & 1 == 0);
-        if win.read(reovim_state::typed_refs::win::RIGHTLEFT) != 0 {
+        if live_win.read(win::RIGHTLEFT) != 0 {
             crate::grid::controller::linebuf_mirror(
                 &mut start,
                 &mut end,
@@ -1433,15 +1544,12 @@ pub(crate) fn reovim_wlv_put_linebuf(
             flags |= 1;
         }
         if line.row == 0
-            && win.read(reovim_state::typed_refs::win::SKIPCOL) > 0
-            && *crate::options::reovim_get_showbreak_value(win_ptr) == 0
-            && !(win.read(reovim_state::typed_refs::win::LIST) != 0
-                && load::<u32>(win_ptr, LIST_PRECEDES) != 0)
+            && live_win.read(win::SKIPCOL) > 0
+            && *crate::options::reovim_get_showbreak_value(live_win.as_ptr()) == 0
+            && !(live_win.read(win::LIST) != 0 && live_win.read(win::LIST_CHAR_STATE).precedes != 0)
         {
             let mut offset = 0;
-            if win.read(reovim_state::typed_refs::win::NUMBER) != 0
-                && win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0
-            {
+            if live_win.read(win::NUMBER) != 0 && live_win.read(win::RELATIVENUMBER) != 0 {
                 while offset < view_width
                     && ascii_digit(*retired::linebuf_char().add(offset as usize))
                 {
@@ -1481,6 +1589,59 @@ pub(crate) fn reovim_wlv_put_linebuf(
     }
 }
 
+fn build_statuscol_str(
+    win: LiveWindow<'_>,
+    lnum: i32,
+    rel: i32,
+    virtual_line: i64,
+    buffer: &mut [u8],
+    column: &mut crate::statusline::StatusColumn,
+) -> i32 {
+    // SAFETY: Statusline variable and builder APIs run on the main editor thread with valid `buffer`.
+    unsafe {
+        crate::value::expression::evaluator::vars::reovim_vars_set_number(
+            crate::statusline::status_hf::virtual_line_variable(),
+            virtual_line,
+        );
+        crate::statusline::reovim_build_statuscol_str(
+            win.as_ptr(),
+            lnum,
+            rel,
+            buffer.as_mut_ptr(),
+            column,
+        )
+    }
+}
+
+fn transstr_range(start: *const u8, end: *const u8, translated: &mut [u8]) -> usize {
+    // SAFETY: `start..end` is a valid subslice within `buffer` and `translated` has `name_capacity()` bytes.
+    unsafe {
+        crate::value::expression::text::reovim_transstr_buf(
+            start,
+            end.offset_from(start),
+            translated.as_mut_ptr(),
+            crate::statusline::status_hf::name_capacity(),
+            true,
+        )
+    }
+}
+
+fn statuscol_highlights<'a>(
+    highlights: *const crate::statusline::HighlightRecord,
+) -> &'a [crate::statusline::HighlightRecord] {
+    if highlights.is_null() {
+        return &[];
+    }
+    // SAFETY: `highlights` is a sentinel-terminated array whose terminator has `.start.is_null()`.
+    unsafe {
+        let mut len = 0usize;
+        while !(*highlights.add(len)).start.is_null() {
+            len += 1;
+        }
+        core::slice::from_raw_parts(highlights, len)
+    }
+}
+
 pub(crate) fn reovim_draw_statuscol(
     win: WindowRef,
     line: &mut LineVars,
@@ -1488,172 +1649,132 @@ pub(crate) fn reovim_draw_statuscol(
     column_rows: i32,
     column: &mut crate::statusline::StatusColumn,
 ) {
+    let win_ptr = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef` and `column` is a valid mutable `StatusColumn` on the main thread.
-    unsafe {
-        let win_ptr = win.as_ptr();
-        let line_number =
-            line.line - i32::from(line.virtual_line_count - line.filler_todo < line.virtual_below);
-        let relative = if virtual_line == -line.filler_lines
+    let mut live_win = unsafe { win.as_live_mut() };
+    let line_number =
+        line.line - i32::from(line.virtual_line_count - line.filler_todo < line.virtual_below);
+    // SAFETY: `win` is live on the main editor thread.
+    let relative = unsafe {
+        if virtual_line == -line.filler_lines
             || virtual_line == 0
             || virtual_line == line.virtual_below - line.filler_lines
         {
             crate::cursor::reovim_get_cursor_rel_lnum(win_ptr, line_number).abs()
         } else {
             -1
-        };
-        let capacity = crate::statusline::status_hf::name_capacity();
-        let mut scratch = StatusColScratch::acquire(capacity);
-        let (buffer, translated) = scratch.buffers_mut();
-        buffer[0] = 0;
-        if win.read(reovim_state::typed_refs::win::STATUSCOL_LINE_COUNT)
-            != win.read(reovim_state::typed_refs::win::NRWIDTH_LINES)
-        {
-            let count = win.read(reovim_state::typed_refs::win::NRWIDTH_LINES);
-            *win_ptr
-                .cast::<u8>()
-                .add(crate::screen::WIN_STATUSCOL_LINE_COUNT)
-                .cast::<i32>() = count;
-            crate::value::expression::evaluator::vars::reovim_vars_set_number(
-                crate::statusline::status_hf::virtual_line_variable(),
-                0,
-            );
-            let width = crate::statusline::reovim_build_statuscol_str(
-                win_ptr,
-                count,
-                count,
-                buffer.as_mut_ptr(),
-                column,
-            );
-            if width > column.width {
-                let extra = (width - column.width).min(MAXIMUM_STATUS_WIDTH - column.width);
-                let number_width = win_ptr.cast::<u8>().add(NUMBER_WIDTH).cast::<i32>();
-                *number_width += extra;
-                *win_ptr
-                    .cast::<u8>()
-                    .add(crate::screen::WIN_NRWIDTH_WIDTH)
-                    .cast::<i32>() = *number_width;
-                if column_rows > 0 {
-                    *win_ptr.cast::<u8>().add(REDRAW_STATUSCOLUMN).cast::<bool>() = true;
-                    return;
-                }
-                column.width += extra;
-                *win_ptr
-                    .cast::<u8>()
-                    .add(crate::value::window::WIN_VALID)
-                    .cast::<i32>() &= !VALID_WINDOW_COLUMN;
+        }
+    };
+    let capacity = crate::statusline::status_hf::name_capacity();
+    let mut scratch = StatusColScratch::acquire(capacity);
+    let (buffer, translated) = scratch.buffers_mut();
+    buffer[0] = 0;
+    if live_win.read(win::STATUSCOL_LINE_COUNT) != live_win.read(win::NRWIDTH_LINES) {
+        let count = live_win.read(win::NRWIDTH_LINES);
+        live_win.write(win::STATUSCOL_LINE_COUNT, count);
+        let width = build_statuscol_str(live_win.as_ref(), count, count, 0, buffer, column);
+        if width > column.width {
+            let extra = (width - column.width).min(MAXIMUM_STATUS_WIDTH - column.width);
+            let new_nrwidth = live_win.read(win::NRWIDTH) + extra;
+            live_win.write(win::NRWIDTH, new_nrwidth);
+            live_win.write(win::NRWIDTH_WIDTH, new_nrwidth);
+            if column_rows > 0 {
+                live_win.write(win::REDR_STATUSCOL, true);
+                return;
             }
+            column.width += extra;
+            let valid = live_win.read(win::VALID) & !VALID_WINDOW_COLUMN;
+            live_win.write(win::VALID, valid);
         }
-        crate::value::expression::evaluator::vars::reovim_vars_set_number(
-            crate::statusline::status_hf::virtual_line_variable(),
-            virtual_line as i64,
-        );
-        let width = crate::statusline::reovim_build_statuscol_str(
-            win_ptr,
-            line_number,
-            relative,
-            buffer.as_mut_ptr(),
-            column,
-        );
-        let empty = *win
-            .read(reovim_state::typed_refs::win::STATUSCOLUMN)
-            .cast_const()
-            == 0;
-        if empty || (width > column.width && column.width < MAXIMUM_STATUS_WIDTH) {
-            let number_width = win_ptr.cast::<u8>().add(NUMBER_WIDTH).cast::<i32>();
-            if empty {
-                *win_ptr
-                    .cast::<u8>()
-                    .add(crate::screen::WIN_NRWIDTH_LINE_COUNT)
-                    .cast::<i32>() = 0;
-                *number_width = i32::from(
-                    win.read(reovim_state::typed_refs::win::NUMBER) != 0
-                        || win.read(reovim_state::typed_refs::win::RELATIVENUMBER) != 0,
-                ) * crate::screen::reovim_number_width(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win_ptr),
-                );
-            } else {
-                *number_width += (width - column.width).min(MAXIMUM_STATUS_WIDTH - column.width);
-                *win_ptr
-                    .cast::<u8>()
-                    .add(crate::screen::WIN_NRWIDTH_WIDTH)
-                    .cast::<i32>() = *number_width;
-            }
-            *win_ptr.cast::<u8>().add(REDRAW_STATUSCOLUMN).cast::<bool>() = true;
-            return;
+    }
+    let width = build_statuscol_str(
+        live_win.as_ref(),
+        line_number,
+        relative,
+        virtual_line as i64,
+        buffer,
+        column,
+    );
+    let empty = live_win
+        .as_ref()
+        .read_cstr_bytes(win::STATUSCOLUMN)
+        .is_empty();
+    if empty || (width > column.width && column.width < MAXIMUM_STATUS_WIDTH) {
+        if empty {
+            live_win.write(win::NRWIDTH_LINES, 0);
+            let nrwidth = i32::from(
+                live_win.read(win::NUMBER) != 0 || live_win.read(win::RELATIVENUMBER) != 0,
+            ) * crate::screen::reovim_number_width(win);
+            live_win.write(win::NRWIDTH, nrwidth);
+        } else {
+            let new_nrwidth = live_win.read(win::NRWIDTH)
+                + (width - column.width).min(MAXIMUM_STATUS_WIDTH - column.width);
+            live_win.write(win::NRWIDTH, new_nrwidth);
+            live_win.write(win::NRWIDTH_WIDTH, new_nrwidth);
         }
-        let mut pointer = buffer.as_ptr();
-        let mut fold_columns = ptr::null();
-        let length = buffer
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(buffer.len());
-        let sign_attr = window_attribute(
-            win,
-            if cursorline_highlight(win, line.line) {
-                CURSOR_SIGN_HIGHLIGHT
-            } else {
-                SIGN_HIGHLIGHT
-            },
-        );
-        let number_attr = number_attribute(win, line);
-        let mut attr = number_attr;
-        let mut record = column.highlights;
-        while !(*record).start.is_null() {
-            let count = crate::value::expression::text::reovim_transstr_buf(
-                pointer,
-                (*record).start.cast_const().offset_from(pointer),
-                translated.as_mut_ptr(),
-                crate::statusline::status_hf::name_capacity(),
-                true,
-            );
-            reovim_draw_col_buf(
-                win,
-                line,
-                translated.as_ptr(),
-                count,
-                attr,
-                fold_columns,
-                false,
-            );
-            let base = match (*record).item {
-                115 => sign_attr,
-                67 => 0,
-                _ => number_attr,
-            };
-            attr = combine(
-                base,
-                if (*record).user_highlight < 0 {
-                    group_attribute(-(*record).user_highlight)
-                } else {
-                    0
-                },
-            );
-            fold_columns = if (*record).item == 67 {
-                column.fold_columns.as_ptr()
-            } else {
-                ptr::null()
-            };
-            pointer = (*record).start;
-            record = record.add(1);
-        }
-        let count = crate::value::expression::text::reovim_transstr_buf(
-            pointer,
-            buffer.as_ptr().add(length).offset_from(pointer),
-            translated.as_mut_ptr(),
-            crate::statusline::status_hf::name_capacity(),
-            true,
-        );
+        live_win.write(win::REDR_STATUSCOL, true);
+        return;
+    }
+    let length = buffer
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(buffer.len());
+    let sign_attr = window_attribute(
+        live_win.as_ref(),
+        if cursorline_highlight(live_win.as_ref(), line.line) {
+            CURSOR_SIGN_HIGHLIGHT
+        } else {
+            SIGN_HIGHLIGHT
+        },
+    );
+    let number_attr = number_attribute(live_win.as_ref(), line);
+    let mut attr = number_attr;
+    let mut pointer = buffer.as_ptr();
+    let mut fold_columns: Option<&[i32]> = None;
+    for record in statuscol_highlights(column.highlights) {
+        let count = transstr_range(pointer, record.start.cast_const(), translated);
         reovim_draw_col_buf(
-            win,
+            live_win.as_ref(),
             line,
-            translated.as_ptr(),
-            count,
+            &translated[..count],
             attr,
             fold_columns,
             false,
         );
-        fill_column(line, ascii_cell(b' '), column.width - width, attr);
+        let base = match record.item {
+            115 => sign_attr,
+            67 => 0,
+            _ => number_attr,
+        };
+        // SAFETY: Highlight table host is live on the main editor thread.
+        attr = unsafe {
+            combine(
+                base,
+                if record.user_highlight < 0 {
+                    group_attribute(-record.user_highlight)
+                } else {
+                    0
+                },
+            )
+        };
+        fold_columns = if record.item == 67 {
+            Some(column.fold_columns.as_slice())
+        } else {
+            None
+        };
+        pointer = record.start;
     }
+    let end_ptr = buffer[..length].as_ptr_range().end;
+    let count = transstr_range(pointer, end_ptr, translated);
+    reovim_draw_col_buf(
+        live_win.as_ref(),
+        line,
+        &translated[..count],
+        attr,
+        fold_columns,
+        false,
+    );
+    fill_column(line, ascii_cell(b' '), column.width - width, attr);
 }
 
 pub fn reovim_drawline_free_all_mem() {
@@ -1666,15 +1787,16 @@ pub(crate) fn reovim_get_lcs_ext(
     ext: usize,
     insecure: u32,
 ) -> u32 {
-    // SAFETY: `win` is a live `WindowRef` on the main editor thread.
+    // SAFETY: `win` is a live `WindowRef` on the main editor thread and `wrap_flags`/`ext` are valid `win_T` `u32` offsets.
     unsafe {
-        if win.read(reovim_state::typed_refs::win::WRAP) != 0 {
+        let live_win = win.as_live();
+        if live_win.read(win::WRAP) != 0 {
             return 0;
         }
         if load::<u32>(win.as_ptr(), wrap_flags) & insecure != 0 {
             return ascii_cell(b'>');
         }
-        if win.read(reovim_state::typed_refs::win::LIST) != 0 {
+        if live_win.read(win::LIST) != 0 {
             load(win.as_ptr(), ext)
         } else {
             0

@@ -12,7 +12,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_state::typed_refs::WindowRef;
+use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
 pub mod abi;
 pub mod builtins;
 pub mod retired;
@@ -63,21 +63,6 @@ pub struct Item {
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
     retired::curwin.get().cast()
-}
-#[inline(always)]
-pub(crate) fn offsets() -> [usize; 10] {
-    [
-        retired::W_MATCH_HEAD,
-        retired::W_NEXT_MATCH_ID,
-        retired::W_BUFFER,
-        retired::W_CURSOR,
-        retired::W_TOPLINE,
-        retired::W_NS_HL_ATTR,
-        retired::W_P_LIST,
-        retired::W_P_WRAP,
-        retired::W_SKIPCOL,
-        retired::W_LEFTCOL,
-    ]
 }
 #[inline(always)]
 pub(crate) fn interrupted() -> *mut bool {
@@ -153,19 +138,18 @@ impl MatchError {
     }
 }
 
-fn field<T>(w: WindowRef, n: usize) -> *mut T {
-    // SAFETY: `w` is a live `WindowRef` and `offsets()[n]` is a verified `win_T` field offset.
-    unsafe { w.as_ptr().cast::<u8>().add(offsets()[n]).cast() }
+fn head_live(win: LiveWindow<'_>) -> *mut Item {
+    win.read(win::MATCH_HEAD).cast()
 }
 
 pub(crate) fn head(w: WindowRef) -> *mut Item {
-    // SAFETY: `w` is a live `WindowRef` and slot 0 is `w_match_head`.
-    unsafe { *field(w, 0) }
+    // SAFETY: `w` is a live `WindowRef` on the main editor thread.
+    unsafe { w.as_live() }.read(win::MATCH_HEAD).cast()
 }
 
-fn line(w: WindowRef, n: i32) -> *mut u8 {
-    // SAFETY: `w` is a live `WindowRef` with a valid `w_buffer` and `n` is a valid line number.
-    unsafe { memline::reovim_ml_get_buf(*field(w, 2), n) }
+unsafe fn line(win: LiveWindow<'_>, n: i32) -> *mut u8 {
+    // SAFETY: `win` has a valid `w_buffer` and `n` is a valid line number.
+    unsafe { memline::reovim_ml_get_buf(win.read(win::BUFFER), n) }
 }
 
 unsafe fn length(p: *const u8) -> i32 {
@@ -181,10 +165,10 @@ unsafe fn length(p: *const u8) -> i32 {
     }
 }
 
-fn window_attr(w: WindowRef, n: i32) -> i32 {
-    // SAFETY: `w` is a live `WindowRef` and `n` is a valid highlight attribute index (`HLF_*`).
+fn window_attr(win: LiveWindow<'_>, n: i32) -> i32 {
+    let attrs = win.read(win::NS_HL_ATTR);
+    // SAFETY: `win` is live and `n` is a valid highlight attribute index (`HLF_*`).
     unsafe {
-        let attrs = *field::<*mut i32>(w, 5);
         *(if !attrs.is_null() && *crate::highlight::core::ns_fast() < 0 {
             attrs
         } else {
@@ -224,7 +208,8 @@ pub(crate) fn match_delete(w: WindowRef, id: i32, report: bool) -> i32 {
     }
     // SAFETY: `w` is a live `WindowRef` whose match list nodes are exclusively owned on the main thread.
     unsafe {
-        let mut item = head(w);
+        let mut win = w.as_live_mut();
+        let mut item = head_live(win.as_ref());
         let mut previous = item;
         while !item.is_null() && (*item).id != id {
             previous = item;
@@ -237,7 +222,7 @@ pub(crate) fn match_delete(w: WindowRef, id: i32, report: bool) -> i32 {
             return -1;
         }
         if item == previous {
-            *field::<*mut Item>(w, 0) = (*item).next
+            win.write(win::MATCH_HEAD, (*item).next.cast());
         } else {
             (*previous).next = (*item).next
         }
@@ -262,14 +247,15 @@ pub(crate) fn match_delete(w: WindowRef, id: i32, report: bool) -> i32 {
 pub(crate) fn clear_matches(w: WindowRef) {
     // SAFETY: `w` is a live `WindowRef` whose match list nodes are exclusively owned on the main thread.
     unsafe {
-        while !head(w).is_null() {
-            let item = head(w);
+        let mut win = w.as_live_mut();
+        while !head_live(win.as_ref()).is_null() {
+            let item = head_live(win.as_ref());
             let next = (*item).next;
             free_program((*item).regexp.prog);
             allocation::reovim_xfree((*item).pattern.cast());
             allocation::reovim_xfree((*item).positions.cast());
             allocation::reovim_xfree(item.cast());
-            *field::<*mut Item>(w, 0) = next;
+            win.write(win::MATCH_HEAD, next.cast());
         }
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w.as_ptr(), UPD_SOME_VALID)
     }
@@ -278,7 +264,9 @@ pub(crate) fn clear_matches(w: WindowRef) {
 pub(crate) fn init_search_hl(w: WindowRef, search: &mut Search) {
     // SAFETY: `w` is a live `WindowRef` with valid `w_buffer` and match list on the main thread.
     unsafe {
-        let mut item = head(w);
+        let win = w.as_live();
+        let buffer = win.read(win::BUFFER);
+        let mut item = head_live(win);
         while !item.is_null() {
             ptr::copy_nonoverlapping(
                 ptr::addr_of!((*item).regexp),
@@ -290,17 +278,17 @@ pub(crate) fn init_search_hl(w: WindowRef, search: &mut Search) {
             } else {
                 boundary::reovim_group_syn_id2attr((*item).group)
             };
-            (*item).search.buffer = *field(w, 2);
+            (*item).search.buffer = buffer;
             (*item).search.line = 0;
             (*item).search.first = 0;
             (*item).search.deadline =
                 crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(*redraw_time(), clock());
             item = (*item).next;
         }
-        search.buffer = *field(w, 2);
+        search.buffer = buffer;
         search.line = 0;
         search.first = 0;
-        search.attr = window_attr(w, HLF_L);
+        search.attr = window_attr(win, HLF_L);
     }
 }
 
@@ -496,7 +484,9 @@ pub(crate) fn prepare_search_hl(w: WindowRef, global: &mut Search, n: i32) {
     let global: *mut Search = global;
     // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
     unsafe {
-        let mut item = head(w);
+        let win = w.as_live();
+        let topline = win.topline();
+        let mut item = head_live(win);
         let mut processed = false;
         while !item.is_null() || !processed {
             let s = if !processed {
@@ -508,7 +498,7 @@ pub(crate) fn prepare_search_hl(w: WindowRef, global: &mut Search, n: i32) {
             if !(*s).regexp.prog.is_null() && (*s).line == 0 && (*(*s).regexp.prog).flags & 4 != 0 {
                 if (*s).first == 0 {
                     (*s).first = n;
-                    while (*s).first > *field::<i32>(w, 4) {
+                    while (*s).first > topline {
                         if (folding())(w.as_ptr(), (*s).first - 1) {
                             break;
                         }
@@ -567,9 +557,8 @@ fn is_cursor_in_match(
         && (cursor_line < last_line || cursor_col < end.col)
 }
 
-pub(crate) fn check_cur_search_hl(w: WindowRef, s: &mut Search) {
-    // SAFETY: `w` is a live `WindowRef` and slot 3 is `w_cursor`.
-    let cursor = unsafe { *field::<crate::value::mbyte::Position>(w, 3) };
+fn check_cur_search_hl(win: LiveWindow<'_>, s: &mut Search) {
+    let cursor = win.read(win::CURSOR);
     s.cursor = is_cursor_in_match(
         cursor.line,
         cursor.col,
@@ -593,7 +582,8 @@ pub(crate) fn prepare_search_hl_line(
     let global: *mut Search = global;
     // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
     unsafe {
-        let mut item = head(w);
+        let win = w.as_live();
+        let mut item = head_live(win);
         let mut processed = false;
         let mut area = false;
         while !item.is_null() || !processed {
@@ -619,7 +609,7 @@ pub(crate) fn prepare_search_hl_line(
                 min,
                 if s == global { ptr::null_mut() } else { item },
             );
-            *text = line(w, n);
+            *text = line(win, n);
             if (*s).line != 0 && (*s).line <= n {
                 (*s).start = if (*s).line == n {
                     (*s).regexp.start[0].col
@@ -637,7 +627,7 @@ pub(crate) fn prepare_search_hl_line(
                     MAXCOL
                 };
                 if s == global {
-                    check_cur_search_hl(w, &mut *s)
+                    check_cur_search_hl(win, &mut *s)
                 }
                 if (*s).start == (*s).end {
                     let p = (*text).offset((*s).end as isize);
@@ -675,7 +665,8 @@ pub(crate) fn update_search_hl(
     let global: *mut Search = global;
     // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
     unsafe {
-        let mut item = head(w);
+        let win = w.as_live();
+        let mut item = head_live(win);
         let mut processed = false;
         // These calculations are pure until a search step may run external services.
         // Invalidate both caches at that boundary, even for a positional search.
@@ -701,7 +692,7 @@ pub(crate) fn update_search_hl(
                         (*s).end = next
                     }
                     if s == global && (*s).cursor {
-                        (*s).current = window_attr(w, HLF_LC);
+                        (*s).current = window_attr(win, HLF_LC);
                         if (*s).current != (*s).attr {
                             reovim_base::editor_globals::set_search_hl_has_cursor_lnum(n)
                         }
@@ -730,7 +721,7 @@ pub(crate) fn update_search_hl(
                         if s == global { ptr::null_mut() } else { item },
                     );
                     progressing = !item.is_null() && (*item).position != 0;
-                    *text = line(w, n);
+                    *text = line(win, n);
                     char_length = None;
                     conceal_group = None;
                     if (*s).line == n {
@@ -741,7 +732,7 @@ pub(crate) fn update_search_hl(
                             MAXCOL
                         };
                         if s == global {
-                            check_cur_search_hl(w, &mut *s)
+                            check_cur_search_hl(win, &mut *s)
                         }
                         if (*s).start == (*s).end {
                             let p = (*text).offset((*s).end as isize);
@@ -758,7 +749,7 @@ pub(crate) fn update_search_hl(
         }
         *from_match = false;
         let mut attr = (*global).current;
-        item = head(w);
+        item = head_live(win);
         processed = false;
         while !item.is_null() || !processed {
             let s = if !processed && (item.is_null() || (*item).priority > 0) {
@@ -776,29 +767,43 @@ pub(crate) fn update_search_hl(
                 item = (*item).next
             }
         }
-        if *(*text).offset(col as isize) == 0 && (*field::<i32>(w, 6) != 0) && !eol {
+        if *(*text).offset(col as isize) == 0 && (win.read(win::LIST) != 0) && !eol {
             attr = 0
         }
         attr
     }
 }
 
+/// Pure Safe Rust adjustment of `col` against wrap/skipcol/leftcol thresholds.
+fn prevcol_adjusted(win: LiveWindow<'_>, col: i32) -> i32 {
+    let threshold = if win.read(win::WRAP) != 0 {
+        win.skipcol()
+    } else {
+        win.leftcol()
+    };
+    if threshold > col {
+        col.wrapping_add(1)
+    } else {
+        col
+    }
+}
+
+/// Pure Safe Rust check whether `s` starts at or spans past `previous` up to `MAXCOL`.
+fn search_has_prevcol_hl(s: &Search, previous: i32) -> bool {
+    !s.positional && (previous == s.start || (previous > s.start && s.end == MAXCOL))
+}
+
 pub(crate) fn get_prevcol_hl_flag(w: WindowRef, global: &Search, col: i32) -> bool {
-    let mut previous = col;
     // SAFETY: `w` is a live `WindowRef` with valid `w_p_wrap`, `w_skipcol`, `w_leftcol`, and match list.
     unsafe {
-        if *field::<i32>(w, if *field::<i32>(w, 7) != 0 { 8 } else { 9 }) > previous {
-            previous = previous.wrapping_add(1)
-        }
-        let has = |s: &Search| {
-            !s.positional && (previous == s.start || (previous > s.start && s.end == MAXCOL))
-        };
-        if has(global) {
+        let win = w.as_live();
+        let previous = prevcol_adjusted(win, col);
+        if search_has_prevcol_hl(global, previous) {
             return true;
         }
-        let mut item = head(w);
+        let mut item = head_live(win);
         while !item.is_null() {
-            if has(&(*item).search) {
+            if search_has_prevcol_hl(&(*item).search, previous) {
                 return true;
             }
             item = (*item).next
@@ -810,7 +815,7 @@ pub(crate) fn get_prevcol_hl_flag(w: WindowRef, global: &Search, col: i32) -> bo
 pub(crate) fn get_search_match_hl(w: WindowRef, global: &Search, col: i32, attr: &mut i32) {
     // SAFETY: `w` is a live `WindowRef` with a valid match list on the main thread.
     unsafe {
-        let mut item = head(w);
+        let mut item = head_live(w.as_live());
         let mut processed = false;
         while !item.is_null() || !processed {
             let is_global = !processed && (item.is_null() || (*item).priority > 0);
@@ -851,16 +856,17 @@ pub(crate) fn match_add(
     }
     // SAFETY: `w` is a live `WindowRef` and `positions` (if non-null) is a valid Vimscript `List`.
     unsafe {
+        let mut win = w.as_live_mut();
         if id == -1 {
-            id = *field(w, 1);
-            *field::<i32>(w, 1) = id.wrapping_add(1)
+            id = win.read(win::NEXT_MATCH_ID);
+            win.write(win::NEXT_MATCH_ID, id.wrapping_add(1));
         } else {
             if !get_match(w, id).is_null() {
                 report_match_error(MatchError::IdTaken, MatchErrorArg::Number(id as i64));
                 return -1;
             }
-            if *field::<i32>(w, 1) < id.wrapping_add(100) {
-                *field(w, 1) = id.wrapping_add(100)
+            if win.read(win::NEXT_MATCH_ID) < id.wrapping_add(100) {
+                win.write(win::NEXT_MATCH_ID, id.wrapping_add(100));
             }
         }
         let group =
@@ -1020,14 +1026,14 @@ pub(crate) fn match_add(
             allocation::reovim_xfree(item.cast());
             return -1;
         }
-        let mut current = head(w);
+        let mut current = head_live(win.as_ref());
         let mut previous = current;
         while !current.is_null() && priority >= (*current).priority {
             previous = current;
             current = (*current).next
         }
         if current == previous {
-            *field(w, 0) = item
+            win.write(win::MATCH_HEAD, item.cast());
         } else {
             (*previous).next = item
         }
@@ -1080,8 +1086,44 @@ pub(crate) fn report_match_error(err: MatchError, arg: MatchErrorArg<'_>) {
 
 #[cfg(test)]
 mod matches_safe_tests {
-    use super::{MatchError, is_cursor_in_match};
-    use crate::regex::Pos;
+    use super::{MAXCOL, MatchError, Search, is_cursor_in_match, search_has_prevcol_hl};
+    use crate::regex::{MultiMatch, Pos};
+    use core::ptr;
+
+    fn dummy_search(start: i32, end: i32, positional: bool) -> Search {
+        Search {
+            regexp: MultiMatch {
+                prog: ptr::null_mut(),
+                start: [Pos {
+                    line: 0,
+                    col: start,
+                }; 10],
+                end: [Pos { line: 0, col: end }; 10],
+                ic: 0,
+                col: 0,
+                maxcol: 0,
+            },
+            buffer: ptr::null_mut(),
+            line: 1,
+            attr: 0,
+            current: 0,
+            first: 0,
+            start,
+            end,
+            positional,
+            cursor: false,
+            deadline: 0,
+        }
+    }
+
+    #[test]
+    fn search_has_prevcol_hl_checks_positional_start_and_maxcol() {
+        assert!(search_has_prevcol_hl(&dummy_search(4, 8, false), 4));
+        assert!(!search_has_prevcol_hl(&dummy_search(4, 8, false), 5));
+        assert!(search_has_prevcol_hl(&dummy_search(4, MAXCOL, false), 5));
+        assert!(!search_has_prevcol_hl(&dummy_search(4, MAXCOL, true), 4));
+        assert!(!search_has_prevcol_hl(&dummy_search(4, MAXCOL, true), 5));
+    }
 
     #[test]
     fn match_error_indices_and_classifications() {
