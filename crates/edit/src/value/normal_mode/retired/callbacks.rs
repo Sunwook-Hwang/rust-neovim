@@ -32,7 +32,21 @@ impl SearchitArgBuf {
 const _: () = {
     assert!(size_of::<SearchitArgBuf>() == SEARCHIT_ARG_SIZE);
     assert!(offset_of!(SearchitArgBuf, wrapped) == SEARCHIT_ARG_WRAPPED);
+    assert!(offset_of!(crate::value::marks::ExtendedMark, mark) == 0);
 };
+
+/// `kOptVeFlagNone | kOptVeFlagNoneU` from `reovim-options`.
+const VE_FLAG_NONE_MASK: u32 = 48;
+
+/// Pure Safe Rust resolution of effective `'virtualedit'` flags from window-local and global masks.
+const fn resolve_ve_flags(win_flags: u32, global_flags: u32) -> u32 {
+    let raw = if win_flags != 0 {
+        win_flags
+    } else {
+        global_flags
+    };
+    raw & !VE_FLAG_NONE_MASK
+}
 
 /// Unwind-safe RAII guard that increments `no_mapping` on entry and decrements it on drop.
 struct NoMappingGuard;
@@ -265,9 +279,7 @@ pub(in crate::value::normal_mode) fn show_message(msg: &CStr, hl_id: i32) -> boo
 }
 
 pub(in crate::value::normal_mode) fn fold_range(lnum: i32) -> (i32, i32) {
-    let (mut first, mut last) = (lnum, lnum);
-    hasFolding(curwin(), lnum, &mut first, &mut last);
-    (first, last)
+    reovim_features::fold::finish::closed_fold(lnum).unwrap_or((lnum, lnum))
 }
 
 pub(in crate::value::normal_mode) fn redraw_curbuf(kind: i32) {
@@ -406,8 +418,8 @@ fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
 }
 
 fn curwin_ve_flags() -> u32 {
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live window pointer.
-    unsafe { crate::cursor::retired::get_ve_flags(curwin()) }
+    let win_flags = with_curwin_mut(|w| w.read(reovim_state::typed_refs::win::VIRTUAL_FLAGS));
+    resolve_ve_flags(win_flags, read_global::<u32, _>(&globals::ve_flags))
 }
 
 fn curbuf_is_prompt() -> bool {
@@ -453,30 +465,32 @@ pub(in crate::value::normal_mode) fn show_mode() -> i32 {
     unsafe { showmode() }
 }
 pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
-    // SAFETY: Single-threaded editor runtime; `curbuf` and message state are initialized.
-    unsafe { crate::value::window::reovim_fileinfo(fullname, 0, true) }
+    // SAFETY: Single-threaded editor runtime; current buffer and message state are initialized.
+    unsafe {
+        crate::value::window::reovim_fileinfo(fullname, 0, true);
+    }
 }
 pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
-    let cur_syn = with_curwin_mut(|w| w.read(reovim_state::typed_refs::win::SYNTAX));
+    use reovim_state::typed_refs::{FieldOffset, SynBlockTag, win};
+    const SYN_SLOW_FIELD: FieldOffset<SynBlockTag, bool> = FieldOffset::new(SYN_SLOW);
+    let cur_syn = with_curwin_mut(|w| w.read(win::SYNTAX));
     // SAFETY: `cur_syn` is `curwin`'s live syntax block.
     unsafe {
         syn_stack_free_all(cur_syn.cast());
     }
     // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
-    for w in crate::value::window::host::windows_live_iter() {
-        let syn = w.read(reovim_state::typed_refs::win::SYNTAX);
-        // SAFETY: `syn` is the window's live `synblock_T` with `b_syn_slow` at `SYN_SLOW`.
-        unsafe {
-            *crate::cursor::field::<bool>(syn, SYN_SLOW) = false;
+    let mut win_opt = crate::value::window::host::firstwin_live_mut();
+    while let Some(mut w) = win_opt {
+        if let Some(mut syn) = w.linked_mut::<SynBlockTag>(win::SYNTAX) {
+            syn.write(SYN_SLOW_FIELD, false);
         }
+        win_opt = w.into_next();
     }
     redraw_curwin(UPD_CLEAR);
 }
 pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe {
-        buflist_getfile(n, 0, GETF_SETMARK_ALT, 0);
-    }
+    // SAFETY: Single-threaded editor runtime; buffer list and current window are initialized.
+    let _ = unsafe { crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0) };
 }
 pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
     // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
@@ -519,8 +533,7 @@ pub(in crate::value::normal_mode) fn buf_quickfix() -> bool {
     })
 }
 pub(in crate::value::normal_mode) fn view_result() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { qf_view_result(false) }
+    reovim_features::quickfix::navigation::reovim_qf_view(false);
 }
 pub(in crate::value::normal_mode) fn buf_prompt() -> bool {
     curbuf_is_prompt()
@@ -530,8 +543,7 @@ pub(crate) fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
     crate::input::edit::motion::reovim_cursor_down(n, upd_topline) != 0
 }
 pub(in crate::value::normal_mode) fn get_cmdline(firstc: i32, count: i32) -> *mut c_char {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { getcmdline(firstc, count, 0, true).cast() }
+    reovim_features::completion::ex_getln_retired::c_getcmdline(firstc, count, 0, true).cast()
 }
 pub(in crate::value::normal_mode) fn search(
     oap: Option<&mut crate::input::buffer::OperatorArguments>,
@@ -616,8 +628,16 @@ pub(in crate::value::normal_mode) fn jop_view() -> bool {
     (read_global::<u32, _>(&globals::jop_flags) & OPT_JOP_FLAG_VIEW) != 0
 }
 pub(in crate::value::normal_mode) fn get_mark(name: i32) -> *mut c_void {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { mark_get(curbuf(), curwin(), ptr::null_mut(), K_MARK_ALL, name).cast() }
+    if (65..=90).contains(&name) || (48..=57).contains(&name) {
+        crate::value::marks::reovim_mark_get_global(true, name).cast()
+    } else if name > 0 && name < 126 {
+        with_curbuf_mut(|b| {
+            with_curwin_mut(|w| crate::value::marks::reovim_mark_get_local(b.raw(), w.raw(), name))
+        })
+        .cast()
+    } else {
+        ptr::null_mut()
+    }
 }
 pub(in crate::value::normal_mode) fn changelist(count: i32) -> *mut c_void {
     with_curbuf_mut(|b| {
@@ -819,8 +839,8 @@ pub(in crate::value::normal_mode) fn lines_changed(lnum: i32, col: i32, lnume: i
     unsafe { changed_lines(curbuf(), lnum, col, lnume, 0, true) }
 }
 pub(in crate::value::normal_mode) fn exit_hint() {
-    // SAFETY: Single-threaded editor runtime; `anyBufIsChanged` inspects live buffer list.
-    let any_changed = unsafe { anyBufIsChanged() };
+    let any_changed = crate::value::window::host::buffers_live_iter()
+        .any(crate::value::window::host::is_buffer_changed);
     show_message(exit_hint_message(any_changed), 0);
 }
 pub(in crate::value::normal_mode) fn ex_normal_typebuf_empty() -> bool {
@@ -981,8 +1001,7 @@ pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> b
 pub(in crate::value::normal_mode) fn show_search_count() -> bool {
     // SAFETY: Single-threaded editor runtime; messaging state is initialized.
     let messaging = unsafe { crate::message::reovim_messaging() };
-    // SAFETY: Single-threaded editor runtime; `'shortmess'` option state is initialized.
-    let short = unsafe { crate::options::reovim_shortmess(SHM_SEARCHCOUNT) };
+    let short = option_has_byte(&globals::p_shm, SHM_SEARCHCOUNT);
     messaging && reovim_base::editor_globals::msg_silent() == 0 && !short
 }
 pub(in crate::value::normal_mode) fn keyword_terminal_map() {
@@ -1026,7 +1045,7 @@ mod callbacks_safe_tests {
         Pos, SEARCHIT_ARG_SIZE, SEARCHIT_ARG_WRAPPED, SearchitArgBuf, adjust_langmap_ascii,
         changelist_error_message, compute_vcols_bounds, exit_hint_message, grapheme_cluster_len,
         langmap_should_adjust, normalize_select_register, option_contains_byte, order_pos_pair,
-        vim_var_str_args,
+        resolve_ve_flags, vim_var_str_args,
     };
 
     #[test]
@@ -1172,5 +1191,10 @@ mod callbacks_safe_tests {
         let (op_ptr, op_len) = vim_var_str_args(Some(b"d"));
         assert!(!op_ptr.is_null());
         assert_eq!(op_len, 1);
+
+        assert_eq!(resolve_ve_flags(0, 0), 0);
+        assert_eq!(resolve_ve_flags(0, 48 | 4), 4);
+        assert_eq!(resolve_ve_flags(48 | 8, 4), 8);
+        assert_eq!(resolve_ve_flags(16, 8), 0);
     }
 }
