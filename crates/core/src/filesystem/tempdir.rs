@@ -1,6 +1,6 @@
 //! Per-editor private temporary directory, name counter, and directory lock.
 use super::{
-    operations::{reovim_os_mkdir, reovim_os_mkdtemp, reovim_os_rmdir},
+    operations::{mkdtemp, reovim_os_mkdir, reovim_os_rmdir},
     reovim_os_file_owned, reovim_os_getperm, reovim_os_isdir,
 };
 use crate::allocation::reovim_xmemdupz;
@@ -137,7 +137,6 @@ fn make() {
         let capacity = TEMP_FILE_PATH_MAXLEN;
         let mask = temp_mask(0o077);
         let mut tmp = vec![0u8; capacity];
-        let mut path = vec![0u8; capacity];
         let data = tmp.as_mut_ptr();
         let append_sep = |n: &mut usize| {
             if !crate::paths::native::after_separator(data, data.add(*n)) {
@@ -191,16 +190,21 @@ fn make() {
                 n -= user.len();
             }
             tmp[n..n + 7].copy_from_slice(b"XXXXXX\0");
-            let result = reovim_os_mkdtemp(data, path.as_mut_ptr(), capacity);
-            if result != 0 {
-                let data_str = CStr::from_ptr(data.cast()).to_str().unwrap_or("");
-                log(TempLogEvent::CreateFailed(result), data_str, user_str);
-                continue;
+            let template_cstr = CStr::from_bytes_until_nul(&tmp[..=n + 6]).unwrap_or(c"");
+            match mkdtemp(template_cstr) {
+                Err(result) => {
+                    let data_str = template_cstr.to_str().unwrap_or("");
+                    log(TempLogEvent::CreateFailed(result), data_str, user_str);
+                    continue;
+                }
+                Ok(created_nul) => {
+                    let created_cstr = CStr::from_bytes_until_nul(&created_nul).unwrap_or(c"");
+                    if set(created_cstr) {
+                        break;
+                    }
+                    reovim_os_rmdir(created_cstr.as_ptr().cast());
+                }
             }
-            if set(CStr::from_ptr(path.as_ptr().cast())) {
-                break;
-            }
-            reovim_os_rmdir(path.as_ptr());
         }
         temp_mask(mask);
     }
