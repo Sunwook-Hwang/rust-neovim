@@ -662,9 +662,9 @@ stdlib!(reovim_lua_std_fold,(state:*mut State)->i32,{
 });
 
 #[repr(C, align(16))]
-struct ScopeStorage([core::mem::MaybeUninit<u8>; 512]);
+struct ScopeStorage([u8; 512]);
 #[repr(C, align(16))]
-struct WindowStorage([core::mem::MaybeUninit<u8>; 4608]);
+struct WindowStorage([u8; 4608]);
 stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let mut flags = 0;
@@ -726,7 +726,7 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     if log_level >= 0 {
         reovim_base::editor_globals::set_g_min_log_level(log_level);
     }
-    let mut saved = ScopeStorage([core::mem::MaybeUninit::uninit(); 512]);
+    let mut saved = ScopeStorage([0u8; 512]);
     ptr::copy_nonoverlapping(
         command_modifiers().cast::<u8>(),
         saved.0.as_mut_ptr().cast(),
@@ -739,9 +739,9 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
         kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
-    let mut tried = ScopeStorage([core::mem::MaybeUninit::uninit(); 512]);
+    let mut tried = ScopeStorage([0u8; 512]);
     (try_enter())(tried.0.as_mut_ptr().cast());
-    let mut context = WindowStorage([core::mem::MaybeUninit::uninit(); 4608]);
+    let mut context = WindowStorage([0u8; 4608]);
     let mut status = 0;
     let mut results = 0;
     let ready = if !window.is_null() {

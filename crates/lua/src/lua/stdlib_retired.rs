@@ -41,10 +41,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
 ) -> *mut c_void {
     // SAFETY: `TryStorage` satisfies `TryState` size/alignment and `text`/`error` are caller-validated.
     unsafe {
-        let mut state = core::mem::MaybeUninit::<TryStorage>::uninit();
-        reovim_api_indirect_reovim_std_try_enter(state.as_mut_ptr().cast());
+        let mut state = TryStorage([0u8; 512]);
+        reovim_api_indirect_reovim_std_try_enter(state.0.as_mut_ptr().cast());
         let result = crate::regex::entry_vim_regcomp(text, REGCOMP_FLAGS).cast();
-        reovim_api_indirect_reovim_std_try_leave(state.as_mut_ptr().cast(), error);
+        reovim_api_indirect_reovim_std_try_leave(state.0.as_mut_ptr().cast(), error);
         result
     }
 }

@@ -1051,9 +1051,14 @@ runtime!(reovim_lua_print,(h,state:*mut State)->i32,{
     lua.get_field(GLOBALS, c"tostring");
     let mut error = ptr::null();
     let mut error_length = 0;
-    let mut message = core::mem::MaybeUninit::<crate::garray::GArray>::uninit();
-    crate::garray::reovim_ga_init(message.as_mut_ptr(), 1, 80);
-    let message = message.as_mut_ptr();
+    let mut message = crate::garray::GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 1,
+        growsize: 80,
+        data: ptr::null_mut(),
+    };
+    let message = &mut message as *mut crate::garray::GArray;
     let mut index = 1;
     while index <= count {
         lua.push_value(-1);
@@ -1088,9 +1093,9 @@ runtime!(reovim_lua_print,(h,state:*mut State)->i32,{
             String::from_utf8_lossy(core::slice::from_raw_parts(error, error_length)).into_owned()
         };
         let msg = format!("E5114: Converting print argument #{index}: {err_str}");
-        let mut buf = [0u8; crate::lua::converter::executor::retired::IOSIZE];
-        let len = crate::message::copy_bytes_to_buf(buf.as_mut_ptr(), buf.len(), msg.as_bytes());
-        lua.push_bytes(&buf[..len]);
+        let max_len = crate::lua::converter::executor::retired::IOSIZE.saturating_sub(1);
+        let bytes = msg.as_bytes();
+        lua.push_bytes(&bytes[..bytes.len().min(max_len)]);
         lua.rethrow_error();
     }
     crate::garray::reovim_ga_append(message, 0);
@@ -1228,7 +1233,7 @@ extern "C-unwind" fn rvim_load_embedded_stdlib(lua: LuaStack) -> i32 {
 }
 
 #[repr(C, align(16))]
-struct StreamStorage([core::mem::MaybeUninit<u8>; 256]);
+struct StreamStorage([u8; 256]);
 runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
     entry_trace::record_cstr("nlua_exec_file", path);
     let state = ensure_global_lstate();
@@ -1248,7 +1253,7 @@ runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
         lua.get_field(GLOBALS, c"loadfile");
         lua.push_cstr(path_cstr);
     } else {
-        let mut stream = StreamStorage([core::mem::MaybeUninit::uninit(); 256]);
+        let mut stream = StreamStorage([0u8; 256]);
         let file = stream.0.as_mut_ptr().cast();
         if entry_file_open_stdin(file) != 0 {
             return false;
@@ -1607,7 +1612,7 @@ runtime!(reovim_lua_viml_fast,(_h,name:*const u8)->bool,{
     !definition.is_null() && *definition.byte_add(crate::lua::converter::executor::retired::EVAL_FUNC_FAST).cast::<bool>()
 });
 #[repr(C, align(16))]
-struct TryStorage([core::mem::MaybeUninit<u8>; 128]);
+struct TryStorage([u8; 128]);
 runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     let lua = LuaStack::from_raw(state);
     let mut error = ApiError {
@@ -1749,7 +1754,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
             data: crate::value::Payload { number: 0 },
         };
         let saved = reovim_api_indirect_reovim_lua_context();
-        let mut tried = TryStorage([core::mem::MaybeUninit::uninit(); 128]);
+        let mut tried = TryStorage([0u8; 128]);
         reovim_api_indirect_reovim_lua_try_enter(tried.0.as_mut_ptr().cast());
         struct CallCleanup {
             tried: *mut c_void,
@@ -2055,7 +2060,7 @@ runtime!(reovim_lua_set_sctx,(_h,current:*mut crate::value::expression::evaluato
     if state.is_null() {
         return;
     }
-    let mut storage = DebugStorage([core::mem::MaybeUninit::uninit(); 512]);
+    let mut storage = DebugStorage([0u8; 512]);
     let info = storage.0.as_mut_ptr().cast::<c_void>();
     let mut level = 1;
     loop {
@@ -2246,7 +2251,7 @@ runtime!(reovim_lua_func_exists,(h,name:*const u8)->bool,{
 });
 
 #[repr(C, align(16))]
-struct DebugStorage([core::mem::MaybeUninit<u8>; 512]);
+struct DebugStorage([u8; 512]);
 const _: () = assert!(
     core::mem::size_of::<DebugStorage>()
         >= crate::lua::converter::executor::retired::LUA_DEBUG_SIZE
@@ -2262,7 +2267,7 @@ runtime!(reovim_lua_funcref_str,(h,reference:i32,arena:*mut Arena)->*mut u8,{
         if lua.type_at(-1) != 6 {
             lua.pop(1);
         } else {
-            let mut storage = DebugStorage([core::mem::MaybeUninit::uninit(); 512]);
+            let mut storage = DebugStorage([0u8; 512]);
             let info = storage.0.as_mut_ptr().cast::<c_void>();
             if lua_getinfo(state, c">S".as_ptr().cast(), info) != 0 {
                 let source = *info.byte_add(crate::lua::converter::executor::retired::LUA_DEBUG_SOURCE).cast::<*const u8>();
@@ -2370,9 +2375,13 @@ runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
     ];
     loop {
         lua.set_top(0);
-        let mut input = core::mem::MaybeUninit::<Value>::uninit();
-        retired::get_user_input(args.as_ptr(), input.as_mut_ptr(), false, false);
-        let input = input.as_mut_ptr();
+        let mut input = Value {
+            kind: 0,
+            lock: 0,
+            data: Payload { number: 0 },
+        };
+        retired::get_user_input(args.as_ptr(), &mut input, false, false);
+        let input = &mut input as *mut Value;
         if retired::ui_has(retired::UI_CMDLINE) {
             { let __buf = crate::startup::globals_retired::IObuff.get().cast::<u8>(); let __out = core::slice::from_raw_parts_mut(__buf, retired::IOSIZE); let __tb = core::ffi::CStr::from_ptr((*input).data.string.cast()).to_bytes(); retired::format_lua_debug_line_into(__out, __tb); retired::ui_ext_cmdline_block_append(0, __buf); }
         } else {

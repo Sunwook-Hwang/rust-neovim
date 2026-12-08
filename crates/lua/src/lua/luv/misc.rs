@@ -378,11 +378,20 @@ pub(super) fn luv_version(s: LuvStack) -> i32 {
     1
 }
 
+/// Format a packed libuv version `(major << 16) | (minor << 8) | patch` as `"M.m.p"`.
+pub(crate) fn format_uv_version(version: u32) -> String {
+    format!(
+        "{}.{}.{}",
+        (version >> 16) & 0xff,
+        (version >> 8) & 0xff,
+        version & 0xff
+    )
+}
+
 /// `uv.version_string() -> string`
 pub(super) fn luv_version_string(s: LuvStack) -> i32 {
-    // SAFETY: `uv_version_string` returns a static NUL-terminated C string.
-    let ver = unsafe { CStr::from_ptr(crate::ffi::libuv::uv_version_string()) };
-    s.push_cstr(ver);
+    let ver = format_uv_version(crate::ffi::libuv::uv_version());
+    s.push_bytes(ver.as_bytes());
     1
 }
 
@@ -800,8 +809,8 @@ pub(super) fn luv_setuid(s: LuvStack) -> i32 {
 #[cfg(test)]
 mod misc_safe_tests {
     use super::{
-        UvClockId, guess_handle_name, ip_family_name, os_getenv_bytes, parse_random_buflen,
-        split_ns_to_sec_nsec, system_time_to_timeval,
+        UvClockId, format_uv_version, guess_handle_name, ip_family_name, os_getenv_bytes,
+        parse_random_buflen, split_ns_to_sec_nsec, system_time_to_timeval,
     };
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, UNIX_EPOCH};
@@ -865,5 +874,13 @@ mod misc_safe_tests {
         assert_eq!(split_ns_to_sec_nsec(-1), (-1, 999_999_999));
         assert_eq!(split_ns_to_sec_nsec(-1_000_000_000), (-1, 0));
         assert_eq!(split_ns_to_sec_nsec(-1_250_000_000), (-2, 750_000_000));
+    }
+
+    #[test]
+    fn format_uv_version_matches_packed_semver() {
+        assert_eq!(format_uv_version(0x01_34_01), "1.52.1");
+        assert_eq!(format_uv_version(0x01_33_00), "1.51.0");
+        assert_eq!(format_uv_version(0x00_00_00), "0.0.0");
+        assert_eq!(format_uv_version(crate::ffi::libuv::uv_version()), "1.52.1");
     }
 }
