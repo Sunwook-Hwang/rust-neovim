@@ -68,6 +68,103 @@ fn frame_remove_live(fr: &mut LiveFrameMut<'_>) {
     }
 }
 
+/// Returns `true` when `live_tab` is `None` (current tabpage) or matches the current tabpage.
+fn is_current_or_default_tab(live_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>) -> bool {
+    match (live_tab, super::host::curtab_live()) {
+        (None, _) => true,
+        (Some(tp), Some(cur)) => tp.raw() == cur.raw(),
+        (Some(_), None) => false,
+    }
+}
+
+/// Returns the matching [`LiveFrame`] inside `node`'s subtree or sibling chain.
+fn find_frame_in_subtree<'a>(node: LiveFrame<'a>, target: FrameRef) -> Option<LiveFrame<'a>> {
+    let mut cur = Some(node);
+    while let Some(fr) = cur {
+        if fr.raw() == target {
+            return Some(fr);
+        }
+        if let Some(child) = fr.child()
+            && let Some(found) = find_frame_in_subtree(child, target)
+        {
+            return Some(found);
+        }
+        cur = fr.next();
+    }
+    None
+}
+
+/// Returns the matching [`LiveFrame`] inside `live_tab`'s frame tree (or current `topframe`).
+fn find_frame_in_tab<'a>(
+    live_tab: Option<reovim_base::typed_refs::LiveTabpage<'a>>,
+    target: FrameRef,
+) -> Option<LiveFrame<'a>> {
+    let root = if is_current_or_default_tab(live_tab) {
+        super::host::topframe_live()?
+    } else {
+        live_tab?.frame()?
+    };
+    find_frame_in_subtree(root, target)
+}
+
+/// Traverses `cur` safely via `into_linked_mut` to mutate the frame matching `target`.
+fn with_frame_mut_from<R>(
+    mut cur: reovim_base::typed_refs::LiveFrameMut<'_>,
+    target: FrameRef,
+    f: impl FnOnce(&mut reovim_base::typed_refs::LiveFrameMut<'_>) -> R,
+) -> Option<R> {
+    use reovim_base::typed_refs::frame;
+    loop {
+        if cur.raw() == target {
+            return Some(f(&mut cur));
+        }
+        if cur
+            .as_ref()
+            .child()
+            .is_some_and(|c| find_frame_in_subtree(c, target).is_some())
+        {
+            cur = cur.into_linked_mut::<FrameTag>(frame::CHILD)?;
+        } else {
+            cur = cur.into_linked_mut::<FrameTag>(frame::NEXT)?;
+        }
+    }
+}
+
+/// Safely mutates the frame matching `target` in `live_tab` (or current `topframe`).
+fn with_frame_mut_in_tab<R>(
+    live_tab: Option<reovim_base::typed_refs::LiveTabpage<'_>>,
+    target: FrameRef,
+    f: impl FnOnce(&mut reovim_base::typed_refs::LiveFrameMut<'_>) -> R,
+) -> Option<R> {
+    use reovim_base::typed_refs::tab;
+    if is_current_or_default_tab(live_tab) {
+        let top = super::host::topframe_live_mut()?;
+        return with_frame_mut_from(top, target, f);
+    }
+    let tp_raw = live_tab?.raw();
+    let mut cur_tp = super::host::firsttab_live_mut();
+    while let Some(tp) = cur_tp {
+        if tp.as_ref().raw() == tp_raw {
+            let root = tp.into_linked_mut::<FrameTag>(tab::FRAME)?;
+            return with_frame_mut_from(root, target, f);
+        }
+        cur_tp = tp.into_next();
+    }
+    None
+}
+
+/// Returns a mutable handle to `target` from the current tabpage's window list.
+fn find_curtab_win_mut<'a>(target: WindowRef) -> Option<LiveWindowMut<'a>> {
+    let mut cur = super::host::firstwin_live_mut();
+    while let Some(w) = cur {
+        if w.raw() == target {
+            return Some(w);
+        }
+        cur = w.into_next();
+    }
+    None
+}
+
 /// Opaque ABI-aligned slot types for inline/heap C arrays (`taggy_T`, `frame_T`, `aucmd_win_T`).
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
@@ -532,33 +629,38 @@ pub(super) fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i3
     if offset <= 0 {
         return;
     }
-    // SAFETY: `target` and siblings in `drag`'s frame hierarchy are live writable `frame_T`s on the main thread.
-    unsafe {
-        if let Some(mut target_mut) = LiveFrameMut::from_raw(target.as_ptr()) {
-            super::frame_new_width_live(
-                &mut target_mut,
-                target.read(frame::WIDTH) + offset,
-                left,
-                false,
-            );
+    let target_ref = target.raw();
+    let target_new_width = target.read(frame::WIDTH) + offset;
+    let mut shrink_ref = if left {
+        Some(current.raw())
+    } else {
+        current.next().map(LiveFrame::raw)
+    };
+    with_frame_mut_in_tab(None, target_ref, |target_mut| {
+        super::frame_new_width_live(target_mut, target_new_width, left, false);
+    });
+    while let Some(c_ref) = shrink_ref
+        && offset > 0
+    {
+        let Some(c) = find_frame_in_tab(None, c_ref) else {
+            break;
+        };
+        let min = frame_minimum_live::<false>(c, None);
+        let actual = c.read(frame::WIDTH);
+        let next_shrink = if left { c.prev() } else { c.next() }.map(LiveFrame::raw);
+        let (new_width, should_break) = if actual - offset <= min {
+            offset -= actual - min;
+            (min, false)
+        } else {
+            (actual - offset, true)
+        };
+        with_frame_mut_in_tab(None, c_ref, |c_mut| {
+            super::frame_new_width_live(c_mut, new_width, !left, false);
+        });
+        if should_break {
+            break;
         }
-        let mut shrink_cur = if left { Some(current) } else { current.next() };
-        while let Some(c) = shrink_cur
-            && offset > 0
-        {
-            let min = frame_minimum_live::<false>(c, None);
-            let actual = c.read(frame::WIDTH);
-            if let Some(mut c_mut) = LiveFrameMut::from_raw(c.as_ptr()) {
-                if actual - offset <= min {
-                    offset -= actual - min;
-                    super::frame_new_width_live(&mut c_mut, min, !left, false);
-                } else {
-                    super::frame_new_width_live(&mut c_mut, actual - offset, !left, false);
-                    break;
-                }
-            }
-            shrink_cur = if left { c.prev() } else { c.next() };
-        }
+        shrink_ref = next_shrink;
     }
     win_comp_pos();
     super::host::redraw_live(None);
@@ -823,100 +925,75 @@ fn set_winbar(room: bool) {
 pub extern "C" fn reovim_set_winbar(room: bool) {
     set_winbar(room);
 }
-/// Pure Safe Rust doubly-linked list insertion for `win_append`.
-/// Returns `(update_first, update_last)` indicating whether the list head/tail must point to `wp`.
-fn win_append_live(
-    mut after: Option<LiveWindowMut<'_>>,
-    mut wp: LiveWindowMut<'_>,
-    mut before: Option<LiveWindowMut<'_>>,
-) -> (bool, bool) {
+/// Safe doubly-linked list insertion for `win_append` without consuming `after` or `wp`.
+fn win_append_mut(
+    after: Option<&mut LiveWindowMut<'_>>,
+    wp: &mut LiveWindowMut<'_>,
+    mut tp: Option<&mut LiveTabpageMut<'_>>,
+) {
     let wp_ref = wp.raw();
-    wp.set_next(before.as_ref().map(LiveWindowMut::raw));
-    wp.set_prev(after.as_ref().map(LiveWindowMut::raw));
-    let update_first = match after.as_mut() {
-        Some(after_win) => {
-            after_win.set_next(Some(wp_ref));
-            false
-        }
-        None => true,
+    let before_ref = match after.as_deref() {
+        Some(a) => a.as_ref().next().map(LiveWindow::raw),
+        None => match tp.as_deref() {
+            Some(t) => t.as_ref().first_win().map(LiveWindow::raw),
+            None => super::host::firstwin_live().map(LiveWindow::raw),
+        },
     };
-    let update_last = match before.as_mut() {
-        Some(before_win) => {
-            before_win.set_prev(Some(wp_ref));
-            false
-        }
-        None => true,
-    };
-    (update_first, update_last)
+    let after_ref = after.as_deref().map(LiveWindowMut::raw);
+    wp.set_next(before_ref);
+    wp.set_prev(after_ref);
+    if let Some(after_win) = after {
+        after_win.set_next(Some(wp_ref));
+    } else if let Some(t) = tp.as_deref_mut() {
+        t.set_first_win(Some(wp_ref));
+    } else {
+        super::host::set_first_win(wp_ref.as_ptr());
+    }
+    if let Some(mut before_win) = wp.linked_mut::<WindowTag>(reovim_base::typed_refs::win::NEXT) {
+        before_win.set_prev(Some(wp_ref));
+    } else if let Some(t) = tp {
+        t.set_last_win(Some(wp_ref));
+    } else {
+        super::host::set_last_win(wp_ref.as_ptr());
+    }
 }
 
 fn win_append(
-    live_after: Option<LiveWindowMut<'_>>,
+    mut live_after: Option<LiveWindowMut<'_>>,
     live_wp: Option<LiveWindowMut<'_>>,
     mut live_tp: Option<LiveTabpageMut<'_>>,
 ) {
-    let Some(live_wp) = live_wp else {
+    let Some(mut live_wp) = live_wp else {
         return;
     };
-    let wp_ref = live_wp.raw();
-    // SAFETY: `live_after`/`live_wp`/`live_tp` are live pointers and window list globals are accessed on the main thread.
-    unsafe {
-        let before_raw = match live_after.as_ref() {
-            Some(a) => a.as_ref().next().map_or(ptr::null_mut(), |w| w.as_ptr()),
-            None => match live_tp.as_ref() {
-                Some(t) => t
-                    .as_ref()
-                    .first_win()
-                    .map_or(ptr::null_mut(), |w| w.as_ptr()),
-                None => *super::host::first_win(),
-            },
-        };
-        let live_before = LiveWindowMut::from_raw(before_raw);
-        let (update_first, update_last) = win_append_live(live_after, live_wp, live_before);
-        if update_first {
-            if let Some(t) = live_tp.as_mut() {
-                t.set_first_win(Some(wp_ref));
-            } else {
-                *super::host::first_win() = wp_ref.as_ptr();
-            }
-        }
-        if update_last {
-            if let Some(t) = live_tp.as_mut() {
-                t.set_last_win(Some(wp_ref));
-            } else {
-                *super::host::last_win() = wp_ref.as_ptr();
-            }
-        }
-    }
+    win_append_mut(live_after.as_mut(), &mut live_wp, live_tp.as_mut());
 }
 export!(live_win_append reovim_win_append, win_append);
 fn win_remove(live_wp: Option<&mut LiveWindowMut<'_>>, mut live_tp: Option<LiveTabpageMut<'_>>) {
+    use reovim_base::typed_refs::win;
     let Some(live_wp) = live_wp else {
         return;
     };
-    let prev_ref = live_wp.as_ref().prev().map(|w| w.raw());
-    let next_ref = live_wp.as_ref().next().map(|w| w.raw());
-    // SAFETY: `live_wp` and `live_tp` are live editor objects on the main thread.
-    unsafe {
-        if let Some(mut prev) = prev_ref.map(|r| r.as_live_mut()) {
-            prev.set_next(next_ref);
-        } else if let Some(t) = live_tp.as_mut() {
-            t.set_first_win(next_ref);
-        } else {
-            *super::host::first_win() = next_ref.map_or(ptr::null_mut(), WindowRef::as_ptr);
-            if let Some(mut cur_tp) = LiveTabpageMut::from_raw(*super::host::current_tab()) {
-                cur_tp.set_first_win(next_ref);
-            }
+    let prev_ref = live_wp.as_ref().prev().map(LiveWindow::raw);
+    let next_ref = live_wp.as_ref().next().map(LiveWindow::raw);
+    if let Some(mut prev) = live_wp.linked_mut::<WindowTag>(win::PREV) {
+        prev.set_next(next_ref);
+    } else if let Some(t) = live_tp.as_mut() {
+        t.set_first_win(next_ref);
+    } else {
+        super::host::set_first_win(next_ref.map_or(ptr::null_mut(), WindowRef::as_ptr));
+        if let Some(mut cur_tp) = super::host::curtab_live_mut() {
+            cur_tp.set_first_win(next_ref);
         }
-        if let Some(mut next) = next_ref.map(|r| r.as_live_mut()) {
-            next.set_prev(prev_ref);
-        } else if let Some(t) = live_tp.as_mut() {
-            t.set_last_win(prev_ref);
-        } else {
-            *super::host::last_win() = prev_ref.map_or(ptr::null_mut(), WindowRef::as_ptr);
-            if let Some(mut cur_tp) = LiveTabpageMut::from_raw(*super::host::current_tab()) {
-                cur_tp.set_last_win(prev_ref);
-            }
+    }
+    if let Some(mut next) = live_wp.linked_mut::<WindowTag>(win::NEXT) {
+        next.set_prev(prev_ref);
+    } else if let Some(t) = live_tp.as_mut() {
+        t.set_last_win(prev_ref);
+    } else {
+        super::host::set_last_win(prev_ref.map_or(ptr::null_mut(), WindowRef::as_ptr));
+        if let Some(mut cur_tp) = super::host::curtab_live_mut() {
+            cur_tp.set_last_win(prev_ref);
         }
     }
 }
@@ -1338,7 +1415,7 @@ fn winframe_remove(
     live_tab: Option<LiveTabpage<'_>>,
     unflattened: Option<&mut *mut c_void>,
 ) -> *mut c_void {
-    use reovim_base::typed_refs::{LiveFrameMut, frame, win as wf};
+    use reovim_base::typed_refs::{frame, win as wf};
     let Some(live_win) = live_win else {
         return ptr::null_mut();
     };
@@ -1352,59 +1429,56 @@ fn winframe_remove(
     if window.is_null() {
         return window;
     }
-    // SAFETY: `live_win` and `alternate` are live frame-tree nodes on the editor main thread.
-    unsafe {
-        let closed = live_win.frame().expect("win frame");
-        let parent = closed.parent().expect("frame parent");
-        let lock = retired::reovim_window_frame_lock();
-        lock.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let top_left = frame2win_live(parent).expect("parent top_left");
-        let mut row = top_left.read(wf::ROW);
-        let mut col = top_left.read(wf::COL);
-        let previous = closed.prev();
-        if live_win.read(wf::VSEP) == 0
-            && parent.read(frame::LAYOUT) == 1
-            && let Some(prev_fr) = previous
-            && let Some(mut prev_mut) = LiveFrameMut::from_raw(prev_fr.as_ptr())
-        {
-            super::frame_set_vsep_live(&mut prev_mut, false);
-        }
-        if let Some(mut closed_mut) = LiveFrameMut::from_raw(closed.as_ptr()) {
-            frame_remove_live(&mut closed_mut);
-        }
-        let next = closed.next().map_or(ptr::null_mut(), LiveFrame::as_ptr);
-        let alt_fr = LiveFrame::from_raw(alternate).expect("alternate frame");
-        if let Some(mut alt_mut) = LiveFrameMut::from_raw(alternate) {
-            if direction.as_deref() == Some(&i32::from(b'v')) {
-                super::frame_new_height_live(
-                    &mut alt_mut,
-                    alt_fr.read(frame::HEIGHT) + closed.read(frame::HEIGHT),
-                    alternate == next,
-                    false,
-                    false,
-                );
-            } else {
-                super::frame_new_width_live(
-                    &mut alt_mut,
-                    alt_fr.read(frame::WIDTH) + closed.read(frame::WIDTH),
-                    alternate == next,
-                    false,
-                );
-            }
-        }
-        if previous.is_none_or(|p| alternate != p.as_ptr())
-            && let Some(mut live_parent) = LiveFrameMut::from_raw(parent.as_ptr())
-        {
-            frame_comp_pos_live(&mut live_parent, &mut row, &mut col);
-        }
-        if let Some(out) = unflattened {
-            *out = alternate;
-        } else {
-            frame_flatten(LiveFrame::from_raw(alternate));
-        }
-        lock.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
-        window
+    let closed = live_win.frame().expect("win frame");
+    let parent = closed.parent().expect("frame parent");
+    let closed_ref = closed.raw();
+    let parent_ref = parent.raw();
+    let closed_height = closed.read(frame::HEIGHT);
+    let closed_width = closed.read(frame::WIDTH);
+    let parent_layout = parent.read(frame::LAYOUT);
+    let prev_ref = closed.prev().map(LiveFrame::raw);
+    let next_ptr = closed.next().map_or(ptr::null_mut(), LiveFrame::as_ptr);
+    let win_vsep = live_win.read(wf::VSEP);
+    let top_left = frame2win_live(parent).expect("parent top_left");
+    let mut row = top_left.read(wf::ROW);
+    let mut col = top_left.read(wf::COL);
+    let lock = retired::reovim_window_frame_lock();
+    lock.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if win_vsep == 0
+        && parent_layout == 1
+        && let Some(prev_fr_ref) = prev_ref
+    {
+        with_frame_mut_in_tab(live_tab, prev_fr_ref, |prev_mut| {
+            super::frame_set_vsep_live(prev_mut, false);
+        });
     }
+    with_frame_mut_in_tab(live_tab, closed_ref, |closed_mut| {
+        frame_remove_live(closed_mut);
+    });
+    if let Some(alt_ref) = FrameRef::from_raw(alternate) {
+        let vertical = direction.as_deref() == Some(&i32::from(b'v'));
+        with_frame_mut_in_tab(live_tab, alt_ref, |alt_mut| {
+            if vertical {
+                let h = alt_mut.read(frame::HEIGHT) + closed_height;
+                super::frame_new_height_live(alt_mut, h, alternate == next_ptr, false, false);
+            } else {
+                let w = alt_mut.read(frame::WIDTH) + closed_width;
+                super::frame_new_width_live(alt_mut, w, alternate == next_ptr, false);
+            }
+        });
+    }
+    if prev_ref.is_none_or(|p| alternate != p.as_ptr()) {
+        with_frame_mut_in_tab(live_tab, parent_ref, |live_parent| {
+            frame_comp_pos_live(live_parent, &mut row, &mut col);
+        });
+    }
+    if let Some(out) = unflattened {
+        *out = alternate;
+    } else if let Some(alt_ref) = FrameRef::from_raw(alternate) {
+        frame_flatten(find_frame_in_tab(live_tab, alt_ref));
+    }
+    lock.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+    window
 }
 export!(live_win_dir_tab reovim_winframe_remove, winframe_remove, out unflattened);
 
@@ -3326,7 +3400,7 @@ fn swap_window_field(
     second.write(offset, a);
 }
 fn win_exchange(mut count: i32) {
-    use reovim_base::typed_refs::{LiveFrameMut, win};
+    use reovim_base::typed_refs::{LiveBuffer, win};
     let Some(current_win) = super::host::curwin_live() else {
         return;
     };
@@ -3334,331 +3408,309 @@ fn win_exchange(mut count: i32) {
         super::host::move_error(0);
         return;
     }
-    let current = current_win.as_ptr();
-    // SAFETY: Exchanges `curwin` with a sibling window in the same parent frame on the main thread.
-    unsafe {
-        if super::one_window_live(current_win, None) || super::host::locked() {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
+    if super::one_window_live(current_win, None) || super::host::locked() {
+        super::host::buf_beep_flush();
+        return;
+    }
+    let Some(current_frame) = current_win.frame() else {
+        return;
+    };
+    let target_frame = if count != 0 {
+        let mut fr = current_frame.parent().and_then(LiveFrame::child);
+        while let Some(c) = fr {
+            count = count.wrapping_sub(1);
+            if count <= 0 {
+                break;
+            }
+            fr = c.next();
+        }
+        fr
+    } else {
+        current_frame.next().or_else(|| current_frame.prev())
+    };
+    let Some(frame) = target_frame else {
+        return;
+    };
+    let Some(target_win) = frame.win() else {
+        return;
+    };
+    let current_raw = current_win.raw();
+    let target_raw = target_win.raw();
+    if target_raw == current_raw {
+        return;
+    }
+    let previous_raw = current_win.prev().map(LiveWindow::raw);
+    let target_prev_raw = target_win.prev().map(LiveWindow::raw);
+    let frame_raw = frame.raw();
+    let prev_fr_raw = current_frame.prev().map(LiveFrame::raw);
+    let parent_fr_raw = frame.parent().map(LiveFrame::raw);
+    let Some(mut current_mut) = find_curtab_win_mut(current_raw) else {
+        return;
+    };
+    let Some(mut target_mut) = find_curtab_win_mut(target_raw) else {
+        return;
+    };
+    if target_prev_raw != Some(current_raw) {
+        win_remove(Some(&mut current_mut), None);
+        if let Some(mut cur_fr_mut) = current_mut.linked_mut::<FrameTag>(win::FRAME) {
+            frame_remove_live(&mut cur_fr_mut);
+        }
+        let mut after_mut = target_prev_raw.and_then(find_curtab_win_mut);
+        win_append_mut(after_mut.as_mut(), &mut current_mut, None);
+        if let Some(mut cur_fr_mut) = current_mut.linked_mut::<FrameTag>(win::FRAME) {
+            with_frame_mut_in_tab(None, frame_raw, |fr_mut| {
+                frame_insert_live(fr_mut, &mut cur_fr_mut);
+            });
+        }
+    }
+    if Some(target_raw) != previous_raw {
+        win_remove(Some(&mut target_mut), None);
+        if let Some(mut fr_mut) = target_mut.linked_mut::<FrameTag>(win::FRAME) {
+            frame_remove_live(&mut fr_mut);
+        }
+        let mut after_mut = previous_raw.and_then(find_curtab_win_mut);
+        win_append_mut(after_mut.as_mut(), &mut target_mut, None);
+        if let Some(mut fr_mut) = target_mut.linked_mut::<FrameTag>(win::FRAME) {
+            if let Some(prev_fr) = prev_fr_raw {
+                with_frame_mut_in_tab(None, prev_fr, |prev_mut| {
+                    frame_append_live(prev_mut, &mut fr_mut);
+                });
+            } else if let Some(first_child) = parent_fr_raw
+                .and_then(|p| find_frame_in_tab(None, p))
+                .and_then(LiveFrame::child)
+                .map(LiveFrame::raw)
+            {
+                with_frame_mut_in_tab(None, first_child, |first_mut| {
+                    frame_insert_live(first_mut, &mut fr_mut);
+                });
+            }
+        }
+    }
+    for offset in [win::STATUS_HEIGHT, win::VSEP, win::HSEP] {
+        swap_window_field(&mut current_mut, &mut target_mut, offset);
+    }
+    frame_fix_height_live(&mut current_mut);
+    frame_fix_width_live(&mut current_mut);
+    frame_fix_height_live(&mut target_mut);
+    frame_fix_width_live(&mut target_mut);
+    win_comp_pos();
+    if target_mut.as_ref().buffer().map(LiveBuffer::raw)
+        != super::host::curbuf_live().map(LiveBuffer::raw)
+    {
+        super::host::reset_visual_and_resel();
+    } else if super::host::visual_active_val()
+        && let Some(cur_w) = super::host::curwin_live()
+    {
+        target_mut.write(win::CURSOR, cur_w.read(win::CURSOR));
+    }
+    enter_window(Some(target_mut.as_ref()), true);
+    redraw_level_live(
+        super::host::curwin_live(),
+        crate::value::window::UPDATE_INVALID,
+    );
+}
+export!(safe reovim_win_exchange,win_exchange,(count:i32)->());
+fn win_rotate(upwards: bool, mut count: i32) {
+    use reovim_base::typed_refs::win;
+    let Some(current_win) = super::host::curwin_live() else {
+        return;
+    };
+    if current_win.is_floating() {
+        super::host::move_error(0);
+        return;
+    }
+    if count <= 0 || super::one_window_live(current_win, None) {
+        super::host::buf_beep_flush();
+        return;
+    }
+    let Some(parent_fr_raw) = current_win
+        .frame()
+        .and_then(LiveFrame::parent)
+        .map(LiveFrame::raw)
+    else {
+        return;
+    };
+    let Some(parent) = find_frame_in_tab(None, parent_fr_raw) else {
+        return;
+    };
+    let mut check_fr = parent.child();
+    while let Some(c) = check_fr {
+        if c.win().is_none() {
+            super::host::move_error(1);
             return;
         }
-        let Some(current_frame) = current_win.frame() else {
-            return;
-        };
-        let target_frame = if count != 0 {
-            let mut fr = current_frame.parent().and_then(LiveFrame::child);
-            while let Some(c) = fr {
-                count = count.wrapping_sub(1);
-                if count <= 0 {
-                    break;
-                }
-                fr = c.next();
+        check_fr = c.next();
+    }
+    let cur_fr_raw = current_win.frame().expect("cur frame").raw();
+    let mut moved_raw: Option<WindowRef> = None;
+    let mut last_raw: Option<WindowRef> = None;
+    while count != 0 {
+        count -= 1;
+        let (step_moved, step_last) = if upwards {
+            let parent = find_frame_in_tab(None, parent_fr_raw).expect("parent frame");
+            let first_fr = parent.child().expect("parent child");
+            let moved_win_raw = first_fr.win().expect("leaf win").raw();
+            let mut tail = first_fr;
+            while let Some(next_fr) = tail.next() {
+                tail = next_fr;
             }
-            fr
+            if tail.raw() == first_fr.raw() {
+                break;
+            }
+            let tail_fr_raw = tail.raw();
+            let last_win_raw = tail.win().expect("tail win").raw();
+            let mut moved_mut = find_curtab_win_mut(moved_win_raw).expect("moved win");
+            win_remove(Some(&mut moved_mut), None);
+            if let Some(mut moved_fr_mut) = moved_mut.linked_mut::<FrameTag>(win::FRAME) {
+                frame_remove_live(&mut moved_fr_mut);
+            }
+            let mut last_mut = find_curtab_win_mut(last_win_raw).expect("last win");
+            win_append_mut(Some(&mut last_mut), &mut moved_mut, None);
+            if let Some(mut moved_fr_mut) = moved_mut.linked_mut::<FrameTag>(win::FRAME) {
+                with_frame_mut_in_tab(None, tail_fr_raw, |tail_mut| {
+                    frame_append_live(tail_mut, &mut moved_fr_mut);
+                });
+            }
+            (moved_win_raw, Some(last_win_raw))
         } else {
-            current_frame.next().or_else(|| current_frame.prev())
+            let mut tail = find_frame_in_tab(None, cur_fr_raw).expect("cur frame");
+            while let Some(next_fr) = tail.next() {
+                tail = next_fr;
+            }
+            let moved_win = tail.win().expect("tail win");
+            let moved_win_raw = moved_win.raw();
+            let last_win_raw = moved_win.prev().map(LiveWindow::raw);
+            let parent = find_frame_in_tab(None, parent_fr_raw).expect("parent frame");
+            let first = parent.child().expect("parent child");
+            let first_fr_raw = first.raw();
+            let first_prev_raw = first.win().and_then(LiveWindow::prev).map(LiveWindow::raw);
+            let mut moved_mut = find_curtab_win_mut(moved_win_raw).expect("moved win");
+            win_remove(Some(&mut moved_mut), None);
+            if let Some(mut tail_mut) = moved_mut.linked_mut::<FrameTag>(win::FRAME) {
+                frame_remove_live(&mut tail_mut);
+            }
+            let mut first_prev_mut = first_prev_raw.and_then(find_curtab_win_mut);
+            win_append_mut(first_prev_mut.as_mut(), &mut moved_mut, None);
+            if let Some(mut tail_mut) = moved_mut.linked_mut::<FrameTag>(win::FRAME) {
+                with_frame_mut_in_tab(None, first_fr_raw, |first_mut| {
+                    frame_insert_live(first_mut, &mut tail_mut);
+                });
+            }
+            (moved_win_raw, last_win_raw)
         };
-        let Some(frame) = target_frame else {
-            return;
-        };
-        let Some(target_win) = frame.win() else {
-            return;
-        };
-        let window = target_win.as_ptr();
-        if window == current {
-            return;
-        }
-        let previous = current_win
-            .prev()
-            .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-        let previous_frame = current_frame.prev();
-        if target_win
-            .prev()
-            .map_or(ptr::null_mut(), LiveWindow::as_ptr)
-            != current
-        {
-            win_remove(LiveWindowMut::from_raw(current).as_mut(), None);
-            if let Some(mut cur_fr_mut) = LiveFrameMut::from_raw(current_frame.as_ptr()) {
-                frame_remove_live(&mut cur_fr_mut);
-            }
-            win_append(
-                LiveWindowMut::from_raw(
-                    target_win
-                        .prev()
-                        .map_or(ptr::null_mut(), LiveWindow::as_ptr),
-                ),
-                LiveWindowMut::from_raw(current),
-                None,
-            );
-            if let (Some(mut fr_mut), Some(mut cur_fr_mut)) = (
-                LiveFrameMut::from_raw(frame.as_ptr()),
-                LiveFrameMut::from_raw(current_frame.as_ptr()),
-            ) {
-                frame_insert_live(&mut fr_mut, &mut cur_fr_mut);
-            }
-        }
-        if window != previous {
-            win_remove(LiveWindowMut::from_raw(window).as_mut(), None);
-            if let Some(mut fr_mut) = LiveFrameMut::from_raw(frame.as_ptr()) {
-                frame_remove_live(&mut fr_mut);
-            }
-            win_append(
-                LiveWindowMut::from_raw(previous),
-                LiveWindowMut::from_raw(window),
-                None,
-            );
-            if let Some(prev_fr) = previous_frame
-                && let (Some(mut prev_mut), Some(mut fr_mut)) = (
-                    LiveFrameMut::from_raw(prev_fr.as_ptr()),
-                    LiveFrameMut::from_raw(frame.as_ptr()),
-                )
-            {
-                frame_append_live(&mut prev_mut, &mut fr_mut);
-            } else if let Some(first_child) = frame.parent().and_then(LiveFrame::child)
-                && let (Some(mut first_mut), Some(mut fr_mut)) = (
-                    LiveFrameMut::from_raw(first_child.as_ptr()),
-                    LiveFrameMut::from_raw(frame.as_ptr()),
-                )
-            {
-                frame_insert_live(&mut first_mut, &mut fr_mut);
-            }
-        }
-        if let (Some(mut cur_live), Some(mut win_live)) = (
-            LiveWindowMut::from_raw(current),
-            LiveWindowMut::from_raw(window),
+        moved_raw = Some(step_moved);
+        last_raw = step_last;
+        if let (Some(mut last_live), Some(mut moved_live)) = (
+            step_last.and_then(find_curtab_win_mut),
+            find_curtab_win_mut(step_moved),
         ) {
-            for offset in [win::STATUS_HEIGHT, win::VSEP, win::HSEP] {
-                swap_window_field(&mut cur_live, &mut win_live, offset);
-            }
+            swap_window_field(&mut last_live, &mut moved_live, win::STATUS_HEIGHT);
+            swap_window_field(&mut last_live, &mut moved_live, win::HSEP);
         }
-        if let Some(mut live_cur) = LiveWindowMut::from_raw(current) {
-            frame_fix_height_live(&mut live_cur);
-            frame_fix_width_live(&mut live_cur);
+        if let Some(mut live_moved) = find_curtab_win_mut(step_moved) {
+            frame_fix_height_live(&mut live_moved);
         }
-        if let Some(mut live_win) = LiveWindowMut::from_raw(window) {
-            frame_fix_height_live(&mut live_win);
-            frame_fix_width_live(&mut live_win);
+        if let Some(mut live_last) = step_last.and_then(find_curtab_win_mut) {
+            frame_fix_height_live(&mut live_last);
+        }
+        if let (Some(mut last_live), Some(mut moved_live)) = (
+            step_last.and_then(find_curtab_win_mut),
+            find_curtab_win_mut(step_moved),
+        ) {
+            swap_window_field(&mut last_live, &mut moved_live, win::VSEP);
+        }
+        if let Some(mut live_moved) = find_curtab_win_mut(step_moved) {
+            frame_fix_width_live(&mut live_moved);
+        }
+        if let Some(mut live_last) = step_last.and_then(find_curtab_win_mut) {
+            frame_fix_width_live(&mut live_last);
         }
         win_comp_pos();
-        if target_win.buffer().map(|b| b.raw()) != super::host::curbuf_live().map(|b| b.raw()) {
-            crate::value::window::eval_retired::reset_VIsual_and_resel();
-        } else if super::host::visual_active_val()
-            && let (Some(cur_w), Some(mut dst_w)) =
-                (super::host::curwin_live(), LiveWindowMut::from_raw(window))
+    }
+    if let Some(mut m) = moved_raw.and_then(find_curtab_win_mut) {
+        m.write(win::POS_CHANGED, true);
+    }
+    if let Some(mut l) = last_raw.and_then(find_curtab_win_mut) {
+        l.write(win::POS_CHANGED, true);
+    }
+    redraw_level_live(None, crate::value::window::UPDATE_INVALID);
+}
+export!(safe reovim_win_rotate,win_rotate,(upwards:bool,count:i32)->());
+fn win_move_after(moved_live: Option<LiveWindowMut<'_>>, after_ref: Option<LiveWindow<'_>>) {
+    use reovim_base::typed_refs::{frame as fr, win};
+    let (Some(mut moved_live), Some(after_ref)) = (moved_live, after_ref) else {
+        return;
+    };
+    let moved_raw = moved_live.raw();
+    let after_raw = after_ref.raw();
+    if moved_raw == after_raw {
+        return;
+    }
+    let Some(mut after_live) = find_curtab_win_mut(after_raw) else {
+        return;
+    };
+    if after_live.as_ref().next().map(LiveWindow::raw) != Some(moved_raw) {
+        if moved_live.as_ref().frame().and_then(LiveFrame::parent)
+            != after_live.as_ref().frame().and_then(LiveFrame::parent)
         {
-            dst_w.write(win::CURSOR, cur_w.read(win::CURSOR));
+            super::host::move_error(2);
+            return;
         }
-        enter_window(LiveWindow::from_raw(window), true);
+        let last_raw = super::host::lastwin_live().map(LiveWindow::raw);
+        if Some(moved_raw) == last_raw {
+            let prev_raw = moved_live.as_ref().prev().map(LiveWindow::raw);
+            if let Some(mut prev_live) = prev_raw.and_then(find_curtab_win_mut) {
+                swap_window_field(&mut prev_live, &mut moved_live, win::STATUS_HEIGHT);
+                swap_window_field(&mut prev_live, &mut moved_live, win::HSEP);
+                if prev_live.read(win::VSEP) == 1 {
+                    prev_live.write(win::VSEP, 0);
+                    if let Some(mut prev_fr) = prev_live.linked_mut::<FrameTag>(win::FRAME) {
+                        let w = prev_fr.read(fr::WIDTH);
+                        prev_fr.write(fr::WIDTH, w - 1);
+                    }
+                    moved_live.write(win::VSEP, 1);
+                    if let Some(mut moved_fr) = moved_live.linked_mut::<FrameTag>(win::FRAME) {
+                        let w = moved_fr.read(fr::WIDTH);
+                        moved_fr.write(fr::WIDTH, w + 1);
+                    }
+                }
+            }
+        } else if Some(after_raw) == last_raw {
+            swap_window_field(&mut moved_live, &mut after_live, win::STATUS_HEIGHT);
+            swap_window_field(&mut moved_live, &mut after_live, win::HSEP);
+            if moved_live.read(win::VSEP) == 1 {
+                after_live.write(win::VSEP, 1);
+                if let Some(mut after_fr) = after_live.linked_mut::<FrameTag>(win::FRAME) {
+                    let w = after_fr.read(fr::WIDTH);
+                    after_fr.write(fr::WIDTH, w + 1);
+                }
+                moved_live.write(win::VSEP, 0);
+                if let Some(mut moved_fr) = moved_live.linked_mut::<FrameTag>(win::FRAME) {
+                    let w = moved_fr.read(fr::WIDTH);
+                    moved_fr.write(fr::WIDTH, w - 1);
+                }
+            }
+        }
+        win_remove(Some(&mut moved_live), None);
+        if let Some(mut fr_mut) = moved_live.linked_mut::<FrameTag>(win::FRAME) {
+            frame_remove_live(&mut fr_mut);
+        }
+        win_append_mut(Some(&mut after_live), &mut moved_live, None);
+        if let (Some(mut after_fr_mut), Some(mut fr_mut)) = (
+            after_live.linked_mut::<FrameTag>(win::FRAME),
+            moved_live.linked_mut::<FrameTag>(win::FRAME),
+        ) {
+            frame_append_live(&mut after_fr_mut, &mut fr_mut);
+        }
+        win_comp_pos();
         redraw_level_live(
             super::host::curwin_live(),
             crate::value::window::UPDATE_INVALID,
         );
     }
-}
-export!(safe reovim_win_exchange,win_exchange,(count:i32)->());
-fn win_rotate(upwards: bool, mut count: i32) {
-    use reovim_base::typed_refs::{LiveFrameMut, win};
-    let Some(current_win) = super::host::curwin_live() else {
-        return;
-    };
-    if current_win.is_floating() {
-        super::host::move_error(0);
-        return;
-    }
-    // SAFETY: Rotates sibling windows inside `curwin`'s parent frame on the editor main thread.
-    unsafe {
-        if count <= 0 || super::one_window_live(current_win, None) {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
-            return;
-        }
-        let Some(parent) = current_win.frame().and_then(LiveFrame::parent) else {
-            return;
-        };
-        let mut check_fr = parent.child();
-        while let Some(c) = check_fr {
-            if c.win().is_none() {
-                super::host::move_error(1);
-                return;
-            }
-            check_fr = c.next();
-        }
-        let mut moved = ptr::null_mut();
-        let mut last = ptr::null_mut();
-        while count != 0 {
-            count -= 1;
-            if upwards {
-                let first_fr = parent.child().expect("parent child");
-                let moved_win = first_fr.win().expect("leaf win");
-                moved = moved_win.as_ptr();
-                win_remove(LiveWindowMut::from_raw(moved).as_mut(), None);
-                if let Some(mut first_mut) = LiveFrameMut::from_raw(first_fr.as_ptr()) {
-                    frame_remove_live(&mut first_mut);
-                }
-                let mut tail = first_fr;
-                while let Some(next_fr) = tail.next() {
-                    tail = next_fr;
-                }
-                last = tail.win().expect("tail win").as_ptr();
-                win_append(
-                    LiveWindowMut::from_raw(last),
-                    LiveWindowMut::from_raw(moved),
-                    None,
-                );
-                if let (Some(mut tail_mut), Some(mut moved_fr_mut)) = (
-                    LiveFrameMut::from_raw(tail.as_ptr()),
-                    LiveFrameMut::from_raw(moved_win.frame().expect("moved frame").as_ptr()),
-                ) {
-                    frame_append_live(&mut tail_mut, &mut moved_fr_mut);
-                }
-            } else {
-                let mut tail = current_win.frame().expect("cur frame");
-                while let Some(next_fr) = tail.next() {
-                    tail = next_fr;
-                }
-                let moved_win = tail.win().expect("tail win");
-                moved = moved_win.as_ptr();
-                last = moved_win.prev().map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                win_remove(LiveWindowMut::from_raw(moved).as_mut(), None);
-                if let Some(mut tail_mut) = LiveFrameMut::from_raw(tail.as_ptr()) {
-                    frame_remove_live(&mut tail_mut);
-                }
-                let first = parent.child().expect("parent child");
-                let first_prev = first
-                    .win()
-                    .and_then(LiveWindow::prev)
-                    .map_or(ptr::null_mut(), LiveWindow::as_ptr);
-                win_append(
-                    LiveWindowMut::from_raw(first_prev),
-                    LiveWindowMut::from_raw(moved),
-                    None,
-                );
-                if let (Some(mut first_mut), Some(mut tail_mut)) = (
-                    LiveFrameMut::from_raw(first.as_ptr()),
-                    LiveFrameMut::from_raw(tail.as_ptr()),
-                ) {
-                    frame_insert_live(&mut first_mut, &mut tail_mut);
-                }
-            }
-            if let (Some(mut last_live), Some(mut moved_live)) = (
-                LiveWindowMut::from_raw(last),
-                LiveWindowMut::from_raw(moved),
-            ) {
-                swap_window_field(&mut last_live, &mut moved_live, win::STATUS_HEIGHT);
-                swap_window_field(&mut last_live, &mut moved_live, win::HSEP);
-            }
-            if let Some(mut live_moved) = LiveWindowMut::from_raw(moved) {
-                frame_fix_height_live(&mut live_moved);
-            }
-            if let Some(mut live_last) = LiveWindowMut::from_raw(last) {
-                frame_fix_height_live(&mut live_last);
-            }
-            if let (Some(mut last_live), Some(mut moved_live)) = (
-                LiveWindowMut::from_raw(last),
-                LiveWindowMut::from_raw(moved),
-            ) {
-                swap_window_field(&mut last_live, &mut moved_live, win::VSEP);
-            }
-            if let Some(mut live_moved) = LiveWindowMut::from_raw(moved) {
-                frame_fix_width_live(&mut live_moved);
-            }
-            if let Some(mut live_last) = LiveWindowMut::from_raw(last) {
-                frame_fix_width_live(&mut live_last);
-            }
-            win_comp_pos();
-        }
-        if let Some(mut m) = LiveWindowMut::from_raw(moved) {
-            m.write(win::POS_CHANGED, true);
-        }
-        if let Some(mut l) = LiveWindowMut::from_raw(last) {
-            l.write(win::POS_CHANGED, true);
-        }
-        redraw_level_live(None, crate::value::window::UPDATE_INVALID);
-    }
-}
-export!(safe reovim_win_rotate,win_rotate,(upwards:bool,count:i32)->());
-fn win_move_after(moved_live: Option<LiveWindowMut<'_>>, after_ref: Option<LiveWindow<'_>>) {
-    use reovim_base::typed_refs::{LiveFrameMut, frame as fr, win};
-    let (Some(mut moved_live), Some(after_ref)) = (moved_live, after_ref) else {
-        return;
-    };
-    let moved = moved_live.as_ptr();
-    let after = after_ref.as_ptr();
-    if moved == after {
-        return;
-    }
-    // SAFETY: `moved` and `after` are distinct live `win_T` pointers on the editor main thread.
-    unsafe {
-        let Some(mut after_live) = LiveWindowMut::from_raw(after) else {
-            return;
-        };
-        if after_live.read(win::NEXT) != moved {
-            let frame_ptr = moved_live.read(win::FRAME);
-            let after_frame_ptr = after_live.read(win::FRAME);
-            if LiveFrame::from_raw(frame_ptr).and_then(LiveFrame::parent)
-                != LiveFrame::from_raw(after_frame_ptr).and_then(LiveFrame::parent)
-            {
-                super::host::move_error(2);
-                return;
-            }
-            if moved == *super::host::last_win() {
-                if let Some(mut prev_live) = LiveWindowMut::from_raw(moved_live.read(win::PREV)) {
-                    swap_window_field(&mut prev_live, &mut moved_live, win::STATUS_HEIGHT);
-                    swap_window_field(&mut prev_live, &mut moved_live, win::HSEP);
-                    if prev_live.read(win::VSEP) == 1 {
-                        prev_live.write(win::VSEP, 0);
-                        if let Some(mut prev_fr) =
-                            LiveFrameMut::from_raw(prev_live.read(win::FRAME))
-                        {
-                            let w = prev_fr.read(fr::WIDTH);
-                            prev_fr.write(fr::WIDTH, w - 1);
-                        }
-                        moved_live.write(win::VSEP, 1);
-                        if let Some(mut moved_fr) = LiveFrameMut::from_raw(frame_ptr) {
-                            let w = moved_fr.read(fr::WIDTH);
-                            moved_fr.write(fr::WIDTH, w + 1);
-                        }
-                    }
-                }
-            } else if after == *super::host::last_win() {
-                swap_window_field(&mut moved_live, &mut after_live, win::STATUS_HEIGHT);
-                swap_window_field(&mut moved_live, &mut after_live, win::HSEP);
-                if moved_live.read(win::VSEP) == 1 {
-                    after_live.write(win::VSEP, 1);
-                    if let Some(mut after_fr) = LiveFrameMut::from_raw(after_frame_ptr) {
-                        let w = after_fr.read(fr::WIDTH);
-                        after_fr.write(fr::WIDTH, w + 1);
-                    }
-                    moved_live.write(win::VSEP, 0);
-                    if let Some(mut moved_fr) = LiveFrameMut::from_raw(frame_ptr) {
-                        let w = moved_fr.read(fr::WIDTH);
-                        moved_fr.write(fr::WIDTH, w - 1);
-                    }
-                }
-            }
-            win_remove(Some(&mut moved_live), None);
-            if let Some(mut fr_mut) = LiveFrameMut::from_raw(frame_ptr) {
-                frame_remove_live(&mut fr_mut);
-            }
-            win_append(
-                LiveWindowMut::from_raw(after),
-                LiveWindowMut::from_raw(moved),
-                None,
-            );
-            if let (Some(mut after_fr_mut), Some(mut fr_mut)) = (
-                LiveFrameMut::from_raw(after_frame_ptr),
-                LiveFrameMut::from_raw(frame_ptr),
-            ) {
-                frame_append_live(&mut after_fr_mut, &mut fr_mut);
-            }
-            win_comp_pos();
-            redraw_level_live(
-                super::host::curwin_live(),
-                crate::value::window::UPDATE_INVALID,
-            );
-        }
-        moved_live.write(win::POS_CHANGED, true);
-        after_live.write(win::POS_CHANGED, true);
-        enter_window(Some(moved_live.as_ref()), false);
-    }
+    moved_live.write(win::POS_CHANGED, true);
+    after_live.write(win::POS_CHANGED, true);
+    enter_window(Some(moved_live.as_ref()), false);
 }
 export!(live_win_mut_win reovim_win_move_after,win_move_after,()->());
 pub(super) fn win_splitmove(live_win: Option<LiveWindow<'_>>, size: i32, flags: i32) -> i32 {
@@ -4929,16 +4981,14 @@ fn win_alloc_firstwin(old: Option<LiveWindow<'_>>) -> i32 {
 }
 export!(live_win reovim_win_alloc_firstwin,win_alloc_firstwin,()->i32);
 fn win_alloc_first() {
-    // SAFETY: Allocates the initial window and tabpage on editor startup on the main thread.
-    unsafe {
-        if win_alloc_firstwin(None) == 0 {
-            std::process::abort();
-        }
-        *super::host::first_tab() = alloc_tabpage();
-        *super::host::current_tab() = *super::host::first_tab();
-        if let Some(mut first_tab) = LiveTabpageMut::from_raw(*super::host::first_tab()) {
-            unuse_tabpage_live(&mut first_tab);
-        }
+    if win_alloc_firstwin(None) == 0 {
+        std::process::abort();
+    }
+    let first = alloc_tabpage();
+    super::host::set_first_tab(first);
+    super::host::set_current_tab(first);
+    if let Some(mut first_tab) = super::host::firsttab_live_mut() {
+        unuse_tabpage_live(&mut first_tab);
     }
 }
 export!(safe reovim_win_alloc_first,win_alloc_first,()->());
