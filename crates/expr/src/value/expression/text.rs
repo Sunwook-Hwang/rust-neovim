@@ -519,31 +519,30 @@ pub fn stridx_bytes(haystack: &[u8], needle: &[u8], start: Option<i64>) -> i64 {
     found.map_or(-1, |pos| (offset + pos) as i64)
 }
 
-text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
-    unsafe {
-        (*ret).data.number = -1;
-        let needle = retired::tv_get_string_chk(args.add(1));
-        let mut buf = [0u8; 65];
-        let s = value_string(args, buf.as_mut_ptr());
-        if s.is_null() || needle.is_null() {
+pub fn reovim_f_stridx(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    let Some(needle) = args.get(1).and_then(safe_tv::get_string_checked) else {
+        return;
+    };
+    let mut buf = [0u8; 65];
+    let Some(haystack) = safe_tv::get_string_buf(&args[0], &mut buf) else {
+        return;
+    };
+    let start = if let Some(arg2) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+        let (n, error) = safe_tv::get_number_checked(arg2);
+        if error {
             return;
         }
-        let start = if (*args.add(2)).kind != UNKNOWN {
-            let mut error = false;
-            let n = value_number(args.add(2), &mut error);
-            if error {
-                return;
-            }
-            Some(n)
-        } else {
-            None
-        };
-        let haystack = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        let needle = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
-        (*ret).data.number = stridx_bytes(haystack, needle, start);
-    }
-});
+        Some(n)
+    } else {
+        None
+    };
+    safe_tv::set_number(
+        ret,
+        stridx_bytes(haystack.to_bytes(), needle.to_bytes(), start),
+    );
+}
 /// Pure Safe Rust fast-path character/UTF-16 counter for ASCII-leading byte slices.
 /// Returns `None` when the slice starts with a non-ASCII byte (or second byte is non-ASCII),
 /// signaling the caller to fall back to the general scanner.
@@ -626,26 +625,25 @@ text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> ()
         (*ret).data.number = count;
     }
 });
-text!(f_strchars, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let mut skip = 0;
-        if (*args.add(1)).kind != UNKNOWN {
-            let mut error = false;
-            skip = retired::tv_get_bool_chk(args.add(1), &mut error);
-            if error {
-                return;
-            }
-            if !(0..=1).contains(&skip) {
-                (crate::value::typval_retired::reovim_value_number_error)(
-                    c"E1023: Using a Number as a Bool: %d".as_ptr().cast(),
-                    skip,
-                );
-                return;
-            }
+pub fn reovim_f_strchars(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut skip = 0;
+    if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
+        let (val, error) = safe_tv::get_bool_checked(arg1);
+        if error {
+            return;
         }
-        strchar_common(e, args, ret, skip != 0);
+        if !(0..=1).contains(&val) {
+            safe_tv::emit_number_error(c"E1023: Using a Number as a Bool: %d", val);
+            return;
+        }
+        skip = val;
     }
-});
+    // SAFETY: `args` and `ret` are live Vimscript arguments on the main editor thread.
+    unsafe {
+        reovim_strchar_common(args.as_mut_ptr(), ret, skip != 0);
+    }
+}
 text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         (*ret).data.number = -1;
@@ -701,19 +699,18 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = count;
     }
 });
-text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let s = retired::tv_get_string(args);
-        let col = if (*args.add(1)).kind != UNKNOWN {
-            value_number( args.add(1), ptr::null_mut()) as i32
-        } else {
-            0
-        };
-        (*ret).data.number = i64::from(
-            host::display_width(col, core::ffi::CStr::from_ptr(s.cast())).wrapping_sub(col),
-        );
-    }
-});
+pub fn reovim_f_strdisplaywidth(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let s = safe_tv::get_string(&args[0]);
+    let col = args
+        .get(1)
+        .filter(|v| v.kind != UNKNOWN)
+        .map_or(0, |v| safe_tv::get_number(v) as i32);
+    safe_tv::set_number(
+        ret,
+        i64::from(host::display_width(col, s).wrapping_sub(col)),
+    );
+}
 /// Pure Safe Rust bounded character or byte slicing for `strcharpart`/`strpart` fast paths.
 #[inline]
 fn bounded_slice_bytes(
@@ -907,26 +904,25 @@ pub fn strridx_bytes(haystack: &[u8], needle: &[u8], end: Option<i64>) -> i64 {
     found.map_or(-1, |pos| pos as i64)
 }
 
-text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
-    unsafe {
-        let needle = retired::tv_get_string_chk(args.add(1));
-        let mut buf = [0u8; 65];
-        let s = value_string(args, buf.as_mut_ptr());
-        (*ret).data.number = -1;
-        if needle.is_null() || s.is_null() {
-            return;
-        }
-        let end = if (*args.add(2)).kind != UNKNOWN {
-            Some(value_number(args.add(2), ptr::null_mut()))
-        } else {
-            None
-        };
-        let haystack = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        let needle = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
-        (*ret).data.number = strridx_bytes(haystack, needle, end);
-    }
-});
+pub fn reovim_f_strridx(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    let Some(needle) = args.get(1).and_then(safe_tv::get_string_checked) else {
+        return;
+    };
+    let mut buf = [0u8; 65];
+    let Some(haystack) = safe_tv::get_string_buf(&args[0], &mut buf) else {
+        return;
+    };
+    let end = args
+        .get(2)
+        .filter(|v| v.kind != UNKNOWN)
+        .map(safe_tv::get_number);
+    safe_tv::set_number(
+        ret,
+        strridx_bytes(haystack.to_bytes(), needle.to_bytes(), end),
+    );
+}
 #[inline(never)]
 fn utf16_index_bytes<const INVALID_BYTES: bool>(bytes: &[u8], mut idx: i64, charidx: bool) -> i64 {
     let mut pos = 0usize;
@@ -1033,57 +1029,60 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = i64::from(previous);
     }
 });
-text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let source = retired::tv_get_string(args);
-        let mut one = [0u8; 65];
-        let mut two = [0u8; 65];
-        let from = value_string( args.add(1), one.as_mut_ptr());
-        let to = value_string( args.add(2), two.as_mut_ptr());
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        if from.is_null() || to.is_null() {
-            return;
-        }
-        let from_len = garray::string_len(from);
-        let source_len = garray::string_len(source);
-        if source_len >= 16 && from_len == garray::string_len(to)
-            && crate::text_unicode::ascii_run(from, from_len) == from_len
-            && crate::text_unicode::ascii_run(to, from_len) == from_len
-            && crate::text_unicode::ascii_run(source, source_len) == source_len
-        {
-            let mut mapping = core::array::from_fn::<_, 128, _>(|i| i as u8);
-            for i in (0..from_len).rev() {
-                mapping[*from.add(i) as usize] = *to.add(i);
-            }
-            let result = crate::allocation::xmalloc(source_len + 1).cast::<u8>();
-            for i in 0..source_len {
-                *result.add(i) = mapping[*source.add(i) as usize];
-            }
-            *result.add(source_len) = 0;
-            (*ret).data.string = result;
-            return;
-        }
-        let source_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
-        let from_bytes = core::ffi::CStr::from_ptr(from.cast()).to_bytes();
-        let to_bytes = core::ffi::CStr::from_ptr(to.cast()).to_bytes();
-        let Some(translated) = translate_bytes(source_bytes, from_bytes, to_bytes, |s| {
-            e.step(s.as_ptr(), true)
-        }) else {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E475: Invalid argument: %s".as_ptr().cast(),
-                from,
-            );
-            return;
-        };
-        let out = crate::allocation::xmalloc(translated.len() + 1).cast::<u8>();
-        if !translated.is_empty() {
-            ptr::copy_nonoverlapping(translated.as_ptr(), out, translated.len());
-        }
-        *out.add(translated.len()) = 0;
-        (*ret).data.string = out;
+#[inline]
+fn fresh_frame() -> TextFrame {
+    TextFrame {
+        expression: ExpressionFrame {
+            variables: [
+                std::cell::Cell::new(ptr::null_mut()),
+                std::cell::Cell::new(ptr::null_mut()),
+            ],
+        },
     }
-});
+}
+
+pub fn reovim_f_tr(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let source = safe_tv::get_string(&args[0]);
+    let mut one = [0u8; 65];
+    let mut two = [0u8; 65];
+    ret.kind = STRING;
+    ret.data.string = ptr::null_mut();
+    let (Some(from), Some(to)) = (
+        args.get(1)
+            .and_then(|v| safe_tv::get_string_buf(v, &mut one)),
+        args.get(2)
+            .and_then(|v| safe_tv::get_string_buf(v, &mut two)),
+    ) else {
+        return;
+    };
+    let source_bytes = source.to_bytes();
+    let from_bytes = from.to_bytes();
+    let to_bytes = to.to_bytes();
+    if source_bytes.len() >= 16
+        && from_bytes.len() == to_bytes.len()
+        && from_bytes.is_ascii()
+        && to_bytes.is_ascii()
+        && source_bytes.is_ascii()
+    {
+        let mut mapping = core::array::from_fn::<_, 128, _>(|i| i as u8);
+        for (&f, &t) in from_bytes.iter().zip(to_bytes.iter()).rev() {
+            mapping[f as usize] = t;
+        }
+        let out: Vec<u8> = source_bytes.iter().map(|&b| mapping[b as usize]).collect();
+        safe_tv::set_string_bytes(ret, &out);
+        return;
+    }
+    let frame = fresh_frame();
+    let Some(translated) = translate_bytes(source_bytes, from_bytes, to_bytes, |s| {
+        // SAFETY: `s` is a non-empty subslice of a NUL-terminated UTF-8 string.
+        unsafe { frame.step(s.as_ptr(), true) }
+    }) else {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", from);
+        return;
+    };
+    safe_tv::set_string_bytes(ret, &translated);
+}
 
 fn split_clusters<'a>(mut s: &'a [u8], step: &impl Fn(&[u8]) -> usize) -> Vec<&'a [u8]> {
     let mut out = Vec::new();
@@ -1204,66 +1203,63 @@ fn trim_bytes<'a>(
     }
     &input[start..end]
 }
-text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let mut one = [0u8; 65];
-        let mut two = [0u8; 65];
-        let head = value_string( args, one.as_mut_ptr());
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        if head.is_null() {
-            return;
+pub fn reovim_f_trim(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut one = [0u8; 65];
+    let mut two = [0u8; 65];
+    ret.kind = STRING;
+    ret.data.string = ptr::null_mut();
+    let Some(head) = safe_tv::get_string_buf(&args[0], &mut one) else {
+        return;
+    };
+    if args.get(1).is_some_and(|v| v.kind != UNKNOWN) && !safe_tv::check_string_arg(args, 1) {
+        return;
+    }
+    let mut mask_bytes: Option<&[u8]> = None;
+    let mut dir = 0i32;
+    if let Some(arg1) = args.get(1).filter(|v| v.kind == STRING) {
+        if let Some(mask) = safe_tv::get_string_buf(arg1, &mut two)
+            && !mask.to_bytes().is_empty()
+        {
+            mask_bytes = Some(mask.to_bytes());
         }
-        if (*args.add(1)).kind != UNKNOWN && tv_check_for_string_arg(&e.expression, args, 1) == 0 {
-            return;
-        }
-        let mut mask = ptr::null();
-        let mut dir = 0;
-        if (*args.add(1)).kind == STRING {
-            mask = value_string( args.add(1), two.as_mut_ptr());
-            if *mask == 0 {
-                mask = ptr::null();
+        if let Some(arg2) = args.get(2).filter(|v| v.kind != UNKNOWN) {
+            let (n, error) = safe_tv::get_number_checked(arg2);
+            if error {
+                return;
             }
-            if (*args.add(2)).kind != UNKNOWN {
-                let mut error = false;
-                dir = value_number( args.add(2), &mut error) as i32;
-                if error {
-                    return;
-                }
-                if !(0..=2).contains(&dir) {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E475: Invalid argument: %s".as_ptr().cast(),
-                        retired::tv_get_string(args.add(2)),
-                    );
-                    return;
-                }
+            dir = n as i32;
+            if !(0..=2).contains(&dir) {
+                safe_tv::emit_string_error(
+                    c"E475: Invalid argument: %s",
+                    safe_tv::get_string(arg2),
+                );
+                return;
             }
         }
-        let Some(trim_dir) = TrimDir::from_i32(dir) else {
-            return;
-        };
-        let head_bytes = core::ffi::CStr::from_ptr(head.cast()).to_bytes();
-        let mask_bytes = if mask.is_null() {
-            None
-        } else {
-            Some(core::ffi::CStr::from_ptr(mask.cast()).to_bytes())
-        };
-        let trimmed = trim_bytes(
-            head_bytes,
+    }
+    let Some(trim_dir) = TrimDir::from_i32(dir) else {
+        return;
+    };
+    let frame = fresh_frame();
+    // SAFETY: `head` and `mask_bytes` are NUL-terminated slices; `trim_bytes` passes in-bounds subslices.
+    let trimmed = unsafe {
+        trim_bytes(
+            head.to_bytes(),
             mask_bytes,
             trim_dir,
             |s| code(s.as_ptr()),
-            |s| e.step(s.as_ptr(), true),
+            |s| frame.step(s.as_ptr(), true),
             |base, offset| {
                 crate::value::expression::evaluator::retired::hosts::utf_head_off(
                     base.as_ptr(),
                     base.as_ptr().add(offset),
                 ) as usize
             },
-        );
-        (*ret).data.string = duplicate(trimmed.as_ptr(), trimmed.len());
-    }
-});
+        )
+    };
+    safe_tv::set_string_bytes(ret, trimmed);
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ShellEscapeOptions {
     csh: bool,
@@ -1934,17 +1930,11 @@ text_export!(byteidx_common, reovim_byteidx_common, (args: *mut Value, ret: *mut
 text_export!(f_charidx, reovim_f_charidx, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_str2nr, reovim_f_str2nr, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_strgetchar, reovim_f_strgetchar, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_stridx, reovim_f_stridx, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(strchar_common, reovim_strchar_common, (args: *mut Value, ret: *mut Value, skipcc: bool) -> ());
-text_export!(f_strchars, reovim_f_strchars, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_strutf16len, reovim_f_strutf16len, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strdisplaywidth, reovim_f_strdisplaywidth, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_strcharpart, reovim_f_strcharpart, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_strpart, reovim_f_strpart, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strridx, reovim_f_strridx, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_utf16idx, reovim_f_utf16idx, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_tr, reovim_f_tr, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_trim, reovim_f_trim, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(vim_strsave_shellescape, reovim_vim_strsave_shellescape, (source: *const u8, special: bool, newline: bool) -> *mut u8);
 macro_rules! text_internal {
     ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -2239,35 +2229,46 @@ if strict {debug_assert!(valid);}else if !valid {return default;}
     }number as core::ffi::c_long}
 });
 text_internal!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
-text!(f_str2list,(e,args:*mut Value,ret:*mut Value)->(),{
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {let list=super::super::reovim_tv_list_alloc_ret(ret,-1);let mut p=retired::tv_get_string(args);
-        while *p!=0 {super::super::reovim_tv_list_append_number(list,code(p) as i64);p=p.add(char_len(p) as usize);}
+pub fn reovim_f_str2list(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut list = safe_tv::ListOut::alloc_ret(ret, -1);
+    let bytes = safe_tv::get_string(&args[0]).to_bytes();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        // SAFETY: `rest` is a non-empty subslice of a NUL-terminated UTF-8 string.
+        let (ch, step) = unsafe { (code(rest.as_ptr()), char_len(rest.as_ptr()) as usize) };
+        list.push_number(i64::from(ch));
+        rest = &rest[step.max(1).min(rest.len())..];
     }
-});
-text!(f_strlen,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).data.number=garray::string_len(retired::tv_get_string(args)) as i64;}
-});
-text!(f_strtrans,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).kind=STRING;(*ret).data.string=transstr(e,retired::tv_get_string(args),true);}
-});
-text!(f_tolower,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).kind=STRING;(*ret).data.string=strcase_save(e,retired::tv_get_string(args),false);}
-});
-text!(f_toupper,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).kind=STRING;(*ret).data.string=strcase_save(e,retired::tv_get_string(args),true);}
-});
+}
+pub fn reovim_f_strlen(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, safe_tv::get_string(&args[0]).to_bytes().len() as i64);
+}
+pub fn reovim_f_strtrans(args: &mut [Value], ret: &mut Value) {
+    let s = super::safe_tv::get_string(&args[0]);
+    ret.kind = STRING;
+    // SAFETY: `s` is a valid NUL-terminated CStr on the main editor thread.
+    ret.data.string = unsafe { reovim_transstr(s.as_ptr().cast(), true) };
+}
+pub fn reovim_f_tolower(args: &mut [Value], ret: &mut Value) {
+    let s = super::safe_tv::get_string(&args[0]);
+    ret.kind = STRING;
+    // SAFETY: `s` is a valid NUL-terminated CStr on the main editor thread.
+    ret.data.string = unsafe { reovim_strcase_save(s.as_ptr().cast(), false) };
+}
+pub fn reovim_f_toupper(args: &mut [Value], ret: &mut Value) {
+    let s = super::safe_tv::get_string(&args[0]);
+    ret.kind = STRING;
+    // SAFETY: `s` is a valid NUL-terminated CStr on the main editor thread.
+    ret.data.string = unsafe { reovim_strcase_save(s.as_ptr().cast(), true) };
+}
 text!(f_charclass,(e,args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->(),{
     unsafe {if super::tv_check_for_string_arg(&e.expression,args,0)==0 || (*args).data.string.is_null() {return;}(*ret).data.number=crate::unicode::reovim_mb_class((*args).data.string,table,property) as i64;}
 });
 text!(f_strwidth,(e,args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->(),{
     unsafe {(*ret).data.number=crate::unicode::reovim_string_cells(retired::tv_get_string(args),0,false,options,property,breaks,arabic) as i64;}
 });
-text_export!(f_str2list,reovim_f_str2list,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_strlen,reovim_f_strlen,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_strtrans,reovim_f_strtrans,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_tolower,reovim_f_tolower,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_toupper,reovim_f_toupper,(args:*mut Value,ret:*mut Value)->());
 text_export!(f_charclass,reovim_f_charclass,(args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->());
 text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->());
 

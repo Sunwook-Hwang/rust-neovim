@@ -319,6 +319,90 @@ pub(crate) fn list_codepoints_to_bytes(list_val: &Value) -> Option<Vec<u8>> {
     }
 }
 
+/// Emits a `%ld`/`%d`-formatted numeric error message on the editor main thread.
+#[inline]
+pub(crate) fn emit_number_error(fmt: &CStr, n: i64) {
+    // SAFETY: `fmt` is a valid NUL-terminated CStr on the main editor thread.
+    unsafe {
+        (crate::value::typval_retired::reovim_value_number_error)(fmt.as_ptr().cast(), n);
+    }
+}
+
+/// Converts `v` to a `&CStr` via `tv_get_string` (never fails, returns `c""` on error).
+#[inline]
+pub(crate) fn get_string(v: &Value) -> &CStr {
+    // SAFETY: `v` is a live `Value` reference; `tv_get_string` returns a live NUL-terminated string.
+    unsafe {
+        let p = crate::value::typval_retired::entry_tv_get_string(ptr::from_ref(v));
+        if p.is_null() {
+            c""
+        } else {
+            CStr::from_ptr(p.cast())
+        }
+    }
+}
+
+/// Converts `v` to a `&CStr` via `tv_get_string_chk`, returning `None` on type error.
+#[inline]
+pub(crate) fn get_string_checked(v: &Value) -> Option<&CStr> {
+    // SAFETY: `v` is a live `Value` reference; non-null return is NUL-terminated.
+    unsafe {
+        let p = crate::value::typval_retired::entry_tv_get_string_chk(ptr::from_ref(v));
+        (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
+    }
+}
+
+/// Converts `v` to a `&CStr` using caller-supplied `buf` for numeric conversions; `None` on error.
+#[inline]
+pub(crate) fn get_string_buf<'a>(v: &'a Value, buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
+    // SAFETY: `v` is a live `Value` and `buf` provides 65 writable bytes for numeric formatting.
+    unsafe {
+        let p = value_string(v, buf.as_mut_ptr());
+        (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
+    }
+}
+
+/// Converts `v` to `(bool_val, error)` via `tv_get_bool_chk`.
+#[inline]
+pub(crate) fn get_bool_checked(v: &Value) -> (i64, bool) {
+    let mut error = false;
+    // SAFETY: `v` is a live `Value` reference and `error` is a writable `bool`.
+    let n = unsafe {
+        crate::value::typval_retired::entry_tv_get_bool_chk(ptr::from_ref(v), &mut error)
+    };
+    (n, error)
+}
+
+/// Safe wrapper over `tv_check_for_string_arg` for typed `&[Value]` slices.
+#[inline]
+pub(crate) fn check_string_arg(args: &[Value], idx: usize) -> bool {
+    match args.get(idx) {
+        Some(v) => {
+            argument::<{ 1 << STRING }, false>(
+                v,
+                idx as i32,
+                c"E1174: String required for argument %d",
+            ) != 0
+        }
+        None => false,
+    }
+}
+
+/// Safe wrapper over `tv_check_for_number_arg` for typed `&[Value]` slices.
+#[inline]
+pub(crate) fn check_number_arg(args: &[Value], idx: usize) -> bool {
+    match args.get(idx) {
+        Some(v) => {
+            argument::<{ 1 << NUMBER }, false>(
+                v,
+                idx as i32,
+                c"E1210: Number required for argument %d",
+            ) != 0
+        }
+        None => false,
+    }
+}
+
 /// Safe wrapper over `tv_check_for_dict_arg` for typed `&[Value]` slices.
 #[inline]
 pub(crate) fn check_dict_arg(args: &[Value], idx: usize) -> bool {
