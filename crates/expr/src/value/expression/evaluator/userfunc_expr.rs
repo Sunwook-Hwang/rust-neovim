@@ -8,9 +8,10 @@
 
 use super::*;
 use crate::value::expression::evaluator::retired::hosts;
-use crate::value::typval_retired::{entry_tv_clear, entry_tv_copy, entry_tv_get_number_chk};
+use crate::value::typval_retired::{entry_tv_clear, entry_tv_copy};
 use core::cell::Cell;
 use core::ffi::c_void;
+use reovim_features::safe_facade::TypvalMut;
 
 pub(super) const MAX_LOCALS: usize = 16;
 const MAX_CALL_ARGS: usize = 8;
@@ -563,17 +564,6 @@ pub(super) struct EvalCtx {
 }
 
 /// # Safety
-/// `out` is writable.
-unsafe fn set_number(out: *mut Value, n: i64) {
-    // SAFETY: Caller passes a writable `out`.
-    unsafe {
-        (*out).kind = NUMBER;
-        (*out).lock = 0;
-        (*out).data.number = n;
-    }
-}
-
-/// # Safety
 /// `out` is writable; `s` is NUL-terminated.
 unsafe fn set_string(out: *mut Value, s: &[u8]) {
     // SAFETY: `p` has room for `s`, terminator included; caller passes a writable `out`.
@@ -599,16 +589,8 @@ unsafe fn undefined(name: &[u8]) {
 }
 
 /// `value_number` with its error flag; clears `v`.
-///
-/// # Safety
-/// `v` is an initialized `Value`.
-pub(super) unsafe fn take_number(v: &mut Value) -> Option<i64> {
-    let mut error = false;
-    // SAFETY: Caller passes an initialized `v`, released right after the read.
-    let n = unsafe { entry_tv_get_number_chk(v, &mut error) };
-    // SAFETY: `v` is still initialized.
-    unsafe { entry_tv_clear(v) };
-    (!error).then_some(n)
+pub(super) fn take_number(v: &mut Value) -> Option<i64> {
+    TypvalMut::from_mut(v).take_number()
 }
 
 /// Evaluates `expr` into `out`; `false` where `eval1` would return FAIL.
@@ -651,7 +633,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 false
             }),
             Expr::Int(n) => {
-                set_number(out, *n);
+                TypvalMut::from_mut(&mut *out).set_number(*n);
                 true
             }
             Expr::Str(s) => {
@@ -672,7 +654,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 true
             }
             Expr::VimVar(i) => {
-                set_number(out, vars::retired::entry_get_vim_var_nr(*i));
+                TypvalMut::from_mut(&mut *out).set_number(vars::retired::entry_get_vim_var_nr(*i));
                 true
             }
             Expr::Leader(op, rhs) => {
@@ -701,7 +683,7 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                     };
                     result = n != 0;
                 }
-                set_number(out, i64::from(result));
+                TypvalMut::from_mut(&mut *out).set_number(i64::from(result));
                 true
             }
             Expr::Arith(op, lhs, rhs) => {
@@ -759,7 +741,8 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 ok
             }
             Expr::OptIc => {
-                set_number(out, i64::from(*super::eval_host::ignorecase()));
+                TypvalMut::from_mut(&mut *out)
+                    .set_number(i64::from(*super::eval_host::ignorecase()));
                 true
             }
             Expr::Call { def, name, args } => {
@@ -809,14 +792,11 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx, expr: &Expr, out: *mut Value) -> bo
                 };
                 let found = regex_find(pat, prog, text, cmp_ic(*ic));
                 entry_tv_clear(out);
-                set_number(
-                    out,
-                    match (*kind, found) {
-                        (0, Some(start)) => start,
-                        (0, None) => -1,
-                        (kind, found) => i64::from(found.is_some() != (kind == 8)),
-                    },
-                );
+                TypvalMut::from_mut(&mut *out).set_number(match (*kind, found) {
+                    (0, Some(start)) => start,
+                    (0, None) => -1,
+                    (kind, found) => i64::from(found.is_some() != (kind == 8)),
+                });
                 true
             }
         }
@@ -943,7 +923,7 @@ unsafe fn invoke_call(
             call_func(name.as_ptr(), -1, out, argc, argv.as_mut_ptr(), &mut exec) == 1
         } else {
             // call_func's builtin branch: the result defaults to 0, then call_internal_func.
-            set_number(out, 0);
+            TypvalMut::from_mut(&mut *out).set_number(0);
             argv[n].kind = UNKNOWN;
             ((*def).function)(argv.as_mut_ptr(), out, (*def).data);
             retired::update_force_abort();

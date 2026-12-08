@@ -1,6 +1,7 @@
 //! Quickfix public mutation, window references and GC roots share Native lifetimes.
 use super::{Stack, properties, retired, setters};
 use crate::options::field;
+use crate::safe_facade::TypvalRef;
 use crate::value::{Callback, Dict, List as Values, Value};
 use core::{ffi::c_void, ptr};
 unsafe fn location(w: *mut c_void) -> *mut Stack {
@@ -119,9 +120,6 @@ unsafe fn mark_callback(cb: *mut Callback, id: i32) -> bool {
         )
     }
 }
-unsafe fn complex(v: *const Value) -> bool {
-    unsafe { (*v).kind != 1 && (*v).kind != 2 && (*v).kind != 6 }
-}
 unsafe fn mark_users(s: *mut Stack, id: i32) -> bool {
     unsafe {
         let mut abort = false;
@@ -132,7 +130,7 @@ unsafe fn mark_users(s: *mut Stack, id: i32) -> bool {
                 let mut e = l.first;
                 let mut n = 1;
                 while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
-                    if complex(&raw const (*e).user) {
+                    if TypvalRef::from_ref(&(*e).user).is_complex() {
                         abort = abort || mark_value(&raw mut (*e).user, id)
                     }
                     n += 1;
@@ -150,7 +148,7 @@ unsafe fn mark_context(s: *mut Stack, id: i32) -> bool {
         let mut index = 0;
         while index < (*s).capacity && !abort {
             let l = &mut *(*s).lists.add(index as usize);
-            if !l.context.is_null() && complex(l.context) {
+            if !l.context.is_null() && TypvalRef::from_ref(&*l.context).is_complex() {
                 abort = mark_value(l.context, id)
             }
             abort = abort || mark_callback(&raw mut l.callback, id);

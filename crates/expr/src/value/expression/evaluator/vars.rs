@@ -396,13 +396,7 @@ variable!(reovim_vars_spellword,(list:*mut List,word:*mut *const u8)->i32,{
     reovim_tv_list_find_nr(list, -1, ptr::null_mut()) as i32
 });
 
-unsafe fn number(index: i32, value: i64) {
-    unsafe {
-        let output = slot(index);
-        crate::value::typval_retired::entry_tv_clear(output);
-        (*output).data.number = value;
-    }
-}
+use self::reovim_vars_set_number as number;
 variable!(reovim_vars_init,()->(),{
     reovim_init_var_dict(super::eval_host::global_dict(), retired::var_runtime_host::global_scope(), 2);
     reovim_init_var_dict(super::eval_host::vim_dict(), retired::var_runtime_host::vim_scope(), 1);

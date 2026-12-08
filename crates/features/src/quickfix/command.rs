@@ -1,5 +1,9 @@
 //! Command selection and public value validation call canonical Quickfix owners.
-use super::{List, Stack, buffer, control, lifecycle, properties, retired};
+use super::{
+    Stack,
+    adjacent::{EntryNode, count_valid_entries, count_valid_index},
+    buffer, control, lifecycle, properties, retired,
+};
 use crate::{
     value::abi_types::Exarg,
     value::{self, Value, window},
@@ -85,30 +89,16 @@ unsafe fn size(e: *const Exarg) -> usize {
     }
 }
 unsafe fn valid_size(e: *const Exarg) -> usize {
+    // SAFETY: Caller passes a valid `Exarg`; quickfix list and `got_int` are live on the main thread.
     unsafe {
         let s = stack(e, false);
         if s.is_null() {
             return 0;
         }
-        let l = current_list(s);
-        assert!((*l).count >= 0);
-        let mut previous = 0;
-        let mut total = 0;
-        let mut eidx = 1;
-        let mut item = (*l).first;
-        while !*retired::got_int_ptr() && eidx <= (*l).count && !item.is_null() {
-            if (*item).valid != 0 {
-                if (*e).cmdidx == IDS[0] || (*e).cmdidx == IDS[1] {
-                    total += 1;
-                } else if (*item).buffer > 0 && (*item).buffer != previous {
-                    total += 1;
-                    previous = (*item).buffer;
-                }
-            }
-            eidx += 1;
-            item = (*item).next;
-        }
-        total
+        let l = &*current_list(s);
+        let first = EntryNode::list_nodes(l).first;
+        let by_file = !((*e).cmdidx == IDS[0] || (*e).cmdidx == IDS[1]);
+        count_valid_entries(first, l.count, by_file, || *retired::got_int_ptr())
     }
 }
 unsafe fn index(e: *const Exarg) -> usize {
@@ -123,36 +113,21 @@ unsafe fn index(e: *const Exarg) -> usize {
     }
 }
 unsafe fn valid_index(e: *const Exarg) -> i32 {
+    // SAFETY: Caller passes a valid `Exarg`; quickfix list is live on the main thread.
     unsafe {
         let s = stack(e, false);
         if s.is_null() {
             return 1;
         }
-        let l = current_list(s);
-        if !super::reovim_qf_list_valid(l) {
+        let l_ptr = current_list(s);
+        if !super::reovim_qf_list_valid(l_ptr) {
             return 1;
         }
-        assert!((*l).index >= 0);
-        let mut previous = 0;
-        let mut total = 0;
-        let mut i = 1usize;
-        let mut item = (*l).first;
-        // Unlike valid_size, the original index loop does not check got_int or count.
-        while i <= (*l).index as usize && !item.is_null() {
-            if (*item).valid != 0 {
-                if (*e).cmdidx == IDS[2] || (*e).cmdidx == IDS[3] {
-                    if (*item).buffer > 0 && (*item).buffer != previous {
-                        total += 1;
-                        previous = (*item).buffer;
-                    }
-                } else {
-                    total += 1;
-                }
-            }
-            i += 1;
-            item = (*item).next;
-        }
-        if total == 0 { 1 } else { total }
+        let l = &*l_ptr;
+        assert!(l.index >= 0);
+        let first = EntryNode::list_nodes(l).first;
+        let by_file = (*e).cmdidx == IDS[2] || (*e).cmdidx == IDS[3];
+        count_valid_index(first, l.index as usize, by_file)
     }
 }
 unsafe fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {

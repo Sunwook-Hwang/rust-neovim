@@ -93,6 +93,13 @@ impl<'a> TypvalRef<'a> {
         self.0.kind == UNKNOWN
     }
 
+    /// Returns `true` for container/callable/special values that may hold GC references
+    /// (everything other than `NUMBER`, `STRING`, and `FLOAT`).
+    #[inline]
+    pub const fn is_complex(&self) -> bool {
+        !matches!(self.0.kind, NUMBER | STRING | FLOAT)
+    }
+
     /// Extracts the `i64` payload when `kind == NUMBER`.
     #[inline]
     pub const fn as_number(&self) -> Option<i64> {
@@ -189,6 +196,46 @@ impl<'a> TypvalRef<'a> {
     pub fn to_cstr_or_empty(&self, buf: &mut [u8; 65]) -> *const u8 {
         self.to_cstr_ptr(buf)
             .unwrap_or_else(crate::value::host::empty)
+    }
+}
+
+/// Safe mutable view over a borrowed Vimscript `Value` (`typval_T`).
+pub struct TypvalMut<'a>(&'a mut Value);
+
+impl<'a> TypvalMut<'a> {
+    /// Wraps a safe mutable Rust reference to a `Value`.
+    #[inline]
+    pub fn from_mut(value: &'a mut Value) -> Self {
+        Self(value)
+    }
+
+    /// Reborrows as a read-only `TypvalRef`.
+    #[inline]
+    pub fn as_ref(&self) -> TypvalRef<'_> {
+        TypvalRef(self.0)
+    }
+
+    /// Overwrites the slot with an unlocked `NUMBER` value (caller must clear any prior owned payload).
+    #[inline]
+    pub fn set_number(&mut self, n: i64) {
+        self.0.kind = NUMBER;
+        self.0.lock = 0;
+        self.0.data.number = n;
+    }
+
+    /// Releases any heap payload owned by this `Value` and resets it to `UNKNOWN`.
+    #[inline]
+    pub fn clear(&mut self) {
+        // SAFETY: `self.0` is an exclusively borrowed initialized `Value`.
+        unsafe { value::typval_retired::entry_tv_clear(self.0) };
+    }
+
+    /// Coerces the value to a number via `tv_get_number_chk`, then clears it.
+    #[inline]
+    pub fn take_number(&mut self) -> Option<i64> {
+        let n = self.as_ref().get_number_checked();
+        self.clear();
+        n
     }
 }
 
@@ -474,6 +521,7 @@ mod tests {
         assert_eq!(r.as_number(), Some(42));
         assert_eq!(r.as_str_bytes(), None);
         assert!(!r.is_unknown());
+        assert!(!r.is_complex());
         assert!(!r.is_dollar_string());
 
         let dollar = b"$\0";
@@ -500,6 +548,17 @@ mod tests {
         assert_eq!(rns.as_nonnull_str_bytes(), None);
         assert_eq!(rns.as_str_bytes(), Some(b"".as_slice()));
         assert!(!rns.is_dollar_string());
+
+        let mut mutable = Value {
+            kind: UNKNOWN,
+            lock: 2,
+            data: Payload { number: 0 },
+        };
+        let mut tm = TypvalMut::from_mut(&mut mutable);
+        tm.set_number(-7);
+        assert_eq!(tm.as_ref().kind(), TypvalKind::Number);
+        assert_eq!(tm.as_ref().lock(), 0);
+        assert_eq!(tm.as_ref().as_number(), Some(-7));
     }
 
     #[test]

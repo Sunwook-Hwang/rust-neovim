@@ -1,6 +1,8 @@
 //! List initialization, copying and navigation keep live Native state boundaries.
 use super::{
-    Entry, List, Stack, flow,
+    Entry, List, Stack,
+    adjacent::EntryNode,
+    flow,
     input::{self, State},
     parser::{self, Fields},
     retired,
@@ -242,124 +244,149 @@ unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
         (**slot).current = (*source).current;
     }
 }
-unsafe fn present(list: *mut List, wanted: *mut Entry) -> bool {
-    unsafe {
-        let mut i = 1;
-        let mut e = (*list).first;
-        while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*list).count && !e.is_null() {
-            if e == wanted {
-                break;
-            }
-            i += 1;
-            e = (*e).next;
+fn present_safe(list: &List, wanted: *const Entry, interrupted: impl Fn() -> bool) -> bool {
+    let mut i = 1;
+    let mut cur = EntryNode::list_nodes(list).first;
+    while !interrupted() && i <= list.count {
+        let Some(e) = cur else {
+            break;
+        };
+        if core::ptr::eq(e.as_ptr(), wanted) {
+            break;
         }
-        i <= (*list).count
+        i += 1;
+        cur = e.next();
     }
+    i <= list.count
 }
-unsafe fn next(list: *mut List, mut e: *mut Entry, index: *mut i32, dir: i32) -> *mut Entry {
-    unsafe {
-        let mut i = *index;
-        let old = (*e).buffer;
-        loop {
-            if i == (*list).count || (*e).next.is_null() {
-                return ptr::null_mut();
-            }
-            i += 1;
-            e = (*e).next;
-            if ((*list).none_valid || (*e).valid != 0) && (dir != 3 || (*e).buffer != old) {
-                break;
-            }
+
+fn next_safe<'a>(
+    list: &'a List,
+    mut e: EntryNode<'a>,
+    index: &mut i32,
+    dir: i32,
+) -> Option<EntryNode<'a>> {
+    let mut i = *index;
+    let old = e.buffer();
+    loop {
+        if i == list.count {
+            return None;
         }
-        *index = i;
-        e
+        let next = e.next()?;
+        i += 1;
+        e = next;
+        if (list.none_valid || e.is_valid()) && (dir != 3 || e.buffer() != old) {
+            break;
+        }
     }
+    *index = i;
+    Some(e)
 }
-unsafe fn previous(list: *mut List, mut e: *mut Entry, index: *mut i32, dir: i32) -> *mut Entry {
-    unsafe {
-        let mut i = *index;
-        let old = (*e).buffer;
-        loop {
-            if i == 1 || (*e).previous.is_null() {
-                return ptr::null_mut();
-            }
-            i -= 1;
-            e = (*e).previous;
-            if ((*list).none_valid || (*e).valid != 0) && (dir != -3 || (*e).buffer != old) {
-                break;
-            }
+
+fn previous_safe<'a>(
+    list: &'a List,
+    mut e: EntryNode<'a>,
+    index: &mut i32,
+    dir: i32,
+) -> Option<EntryNode<'a>> {
+    let mut i = *index;
+    let old = e.buffer();
+    loop {
+        if i == 1 {
+            return None;
         }
-        *index = i;
-        e
+        let prev = e.prev()?;
+        i -= 1;
+        e = prev;
+        if (list.none_valid || e.is_valid()) && (dir != -3 || e.buffer() != old) {
+            break;
+        }
     }
+    *index = i;
+    Some(e)
 }
-unsafe fn nth_valid(list: *mut List, mut n: i32, dir: i32, index: *mut i32) -> *mut Entry {
-    unsafe {
-        let mut e = (*list).current;
-        let mut i = (*list).index;
-        let mut error = true;
-        while n != 0 {
-            n = n.wrapping_sub(1);
-            let old = e;
-            let old_index = i;
-            e = if dir == 1 || dir == 3 {
-                next(list, e, &mut i, dir)
-            } else {
-                previous(list, e, &mut i, dir)
-            };
-            if e.is_null() {
-                e = old;
-                i = old_index;
-                if error {
-                    crate::message::emsg(c"E553: No more items".as_ptr().cast());
-                    return ptr::null_mut();
-                }
-                break;
+
+fn nth_valid_safe<'a>(
+    list: &'a List,
+    mut n: i32,
+    dir: i32,
+    index: &mut i32,
+) -> Result<Option<EntryNode<'a>>, ()> {
+    let mut e = EntryNode::list_nodes(list).current;
+    let mut i = list.index;
+    let mut error = true;
+    while n != 0 {
+        n = n.wrapping_sub(1);
+        let old = e;
+        let old_index = i;
+        e = match e {
+            Some(node) if dir == 1 || dir == 3 => next_safe(list, node, &mut i, dir),
+            Some(node) => previous_safe(list, node, &mut i, dir),
+            None => None,
+        };
+        if e.is_none() {
+            e = old;
+            i = old_index;
+            if error {
+                return Err(());
             }
-            error = false;
+            break;
         }
-        *index = i;
-        e
+        error = false;
     }
+    *index = i;
+    Ok(e)
 }
-unsafe fn nth(list: *mut List, n: i32, index: *mut i32) -> *mut Entry {
-    unsafe {
-        let mut e = (*list).current;
-        let mut i = (*list).index;
-        let distance = n.abs_diff(i);
-        if distance > 1 {
-            if n < i && n.abs_diff(1) < distance {
-                e = (*list).first;
-                i = 1;
-            } else if n > i && n.abs_diff((*list).count) < distance {
-                e = (*list).last;
-                i = (*list).count;
-            }
+
+fn nth_safe<'a>(list: &'a List, n: i32, index: &mut i32) -> Option<EntryNode<'a>> {
+    let nodes = EntryNode::list_nodes(list);
+    let mut e = nodes.current;
+    let mut i = list.index;
+    let distance = n.abs_diff(i);
+    if distance > 1 {
+        if n < i && n.abs_diff(1) < distance {
+            e = nodes.first;
+            i = 1;
+        } else if n > i && n.abs_diff(list.count) < distance {
+            e = nodes.last;
+            i = list.count;
         }
-        while n < i && i > 1 && !(*e).previous.is_null() {
-            i -= 1;
-            e = (*e).previous;
-        }
-        while n > i && i < (*list).count && !(*e).next.is_null() {
-            i += 1;
-            e = (*e).next;
-        }
-        *index = i;
-        e
     }
-}
-unsafe fn get(list: *mut List, n: i32, dir: i32, index: *mut i32) -> *mut Entry {
-    unsafe {
-        let mut e = (*list).current;
-        let mut i = (*list).index;
-        if dir != 0 {
-            e = nth_valid(list, n, dir, &mut i);
-        } else if n != 0 {
-            e = nth(list, n, &mut i);
-        }
-        *index = i;
-        e
+    while n < i && i > 1 {
+        let Some(prev) = e.and_then(EntryNode::prev) else {
+            break;
+        };
+        i -= 1;
+        e = Some(prev);
     }
+    while n > i && i < list.count {
+        let Some(next) = e.and_then(EntryNode::next) else {
+            break;
+        };
+        i += 1;
+        e = Some(next);
+    }
+    *index = i;
+    e
 }
+
+fn get_safe<'a>(
+    list: &'a List,
+    n: i32,
+    dir: i32,
+    index: &mut i32,
+) -> Result<Option<EntryNode<'a>>, ()> {
+    let mut e = EntryNode::list_nodes(list).current;
+    let mut i = list.index;
+    if dir != 0 {
+        e = nth_valid_safe(list, n, dir, &mut i)?;
+    } else if n != 0 {
+        e = nth_safe(list, n, &mut i);
+    }
+    *index = i;
+    Ok(e)
+}
+
 macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Arguments satisfy the original Quickfix controller contract.
@@ -370,9 +397,207 @@ export!(reovim_qf_initialize,initialize,(stack:*mut Stack,index:i32,file:*const 
 export!(reovim_qf_copy_entries,copy_entries,(from:*const List,to:*mut List)->i32);
 export!(reovim_qf_copy_list,copy_list,(from:*mut List,to:*mut List)->i32);
 export!(reovim_qf_copy_stack,copy_stack,(from:*mut c_void,to:*mut c_void)->());
-export!(reovim_qf_entry_present,present,(list:*mut List,wanted:*mut Entry)->bool);
-export!(reovim_qf_next_entry,next,(list:*mut List,e:*mut Entry,index:*mut i32,dir:i32)->*mut Entry);
-export!(reovim_qf_previous_entry,previous,(list:*mut List,e:*mut Entry,index:*mut i32,dir:i32)->*mut Entry);
-export!(reovim_qf_nth_valid,nth_valid,(list:*mut List,n:i32,dir:i32,index:*mut i32)->*mut Entry);
-export!(reovim_qf_nth_entry,nth,(list:*mut List,n:i32,index:*mut i32)->*mut Entry);
-export!(reovim_qf_get_entry,get,(list:*mut List,n:i32,dir:i32,index:*mut i32)->*mut Entry);
+
+/// # Safety
+/// `list` is a live quickfix `List` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_entry_present(list: *mut List, wanted: *mut Entry) -> bool {
+    // SAFETY: Caller passes a valid `List` pointer; `got_int_ptr` is a live volatile flag.
+    unsafe {
+        present_safe(
+            &*list,
+            wanted,
+            || ptr::read_volatile(retired::got_int_ptr()),
+        )
+    }
+}
+
+/// # Safety
+/// `list`, `e`, and `index` are valid non-null pointers for the quickfix list.
+pub unsafe extern "C" fn reovim_qf_next_entry(
+    list: *mut List,
+    e: *mut Entry,
+    index: *mut i32,
+    dir: i32,
+) -> *mut Entry {
+    // SAFETY: Caller passes valid `list`, `e`, and writable `index`.
+    unsafe {
+        next_safe(&*list, EntryNode::from_ref(&*e), &mut *index, dir)
+            .map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut())
+    }
+}
+
+/// # Safety
+/// `list`, `e`, and `index` are valid non-null pointers for the quickfix list.
+pub unsafe extern "C" fn reovim_qf_previous_entry(
+    list: *mut List,
+    e: *mut Entry,
+    index: *mut i32,
+    dir: i32,
+) -> *mut Entry {
+    // SAFETY: Caller passes valid `list`, `e`, and writable `index`.
+    unsafe {
+        previous_safe(&*list, EntryNode::from_ref(&*e), &mut *index, dir)
+            .map_or(ptr::null_mut(), |n| n.as_ptr().cast_mut())
+    }
+}
+
+/// # Safety
+/// `list` and `index` are valid non-null pointers for the quickfix list.
+pub unsafe extern "C" fn reovim_qf_nth_valid(
+    list: *mut List,
+    n: i32,
+    dir: i32,
+    index: *mut i32,
+) -> *mut Entry {
+    // SAFETY: Caller passes valid `list` and writable `index`.
+    unsafe {
+        match nth_valid_safe(&*list, n, dir, &mut *index) {
+            Ok(opt) => opt.map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut()),
+            Err(()) => {
+                crate::message::emsg(c"E553: No more items".as_ptr().cast());
+                ptr::null_mut()
+            }
+        }
+    }
+}
+
+/// # Safety
+/// `list` and `index` are valid non-null pointers for the quickfix list.
+pub unsafe extern "C" fn reovim_qf_nth_entry(
+    list: *mut List,
+    n: i32,
+    index: *mut i32,
+) -> *mut Entry {
+    // SAFETY: Caller passes valid `list` and writable `index`.
+    unsafe {
+        nth_safe(&*list, n, &mut *index).map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut())
+    }
+}
+
+/// # Safety
+/// `list` and `index` are valid non-null pointers for the quickfix list.
+pub unsafe extern "C" fn reovim_qf_get_entry(
+    list: *mut List,
+    n: i32,
+    dir: i32,
+    index: *mut i32,
+) -> *mut Entry {
+    // SAFETY: Caller passes valid `list` and writable `index`.
+    unsafe {
+        match get_safe(&*list, n, dir, &mut *index) {
+            Ok(opt) => opt.map_or(ptr::null_mut(), |node| node.as_ptr().cast_mut()),
+            Err(()) => {
+                crate::message::emsg(c"E553: No more items".as_ptr().cast());
+                ptr::null_mut()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::{Callback, CallbackPayload, Payload};
+
+    fn make_entry(buffer: i32, line: i32, valid: i8) -> Entry {
+        Entry {
+            next: ptr::null_mut(),
+            previous: ptr::null_mut(),
+            line,
+            end_line: 0,
+            buffer,
+            column: 1,
+            end_column: 0,
+            number: 0,
+            module: ptr::null_mut(),
+            filename: ptr::null_mut(),
+            pattern: ptr::null_mut(),
+            text: ptr::null_mut(),
+            visual: 0,
+            cleared: 0,
+            kind: 0,
+            user: Value {
+                kind: 0,
+                lock: 0,
+                data: Payload { number: 0 },
+            },
+            valid,
+        }
+    }
+
+    fn make_list(
+        first: *mut Entry,
+        last: *mut Entry,
+        current: *mut Entry,
+        count: i32,
+        index: i32,
+    ) -> List {
+        List {
+            id: 1,
+            kind: 0,
+            first,
+            last,
+            current,
+            count,
+            index,
+            none_valid: false,
+            has_user: false,
+            title: ptr::null_mut(),
+            context: ptr::null_mut(),
+            callback: Callback {
+                data: CallbackPayload {
+                    pointer: ptr::null_mut(),
+                },
+                kind: 0,
+            },
+            directories: ptr::null_mut(),
+            directory: ptr::null_mut(),
+            files: ptr::null_mut(),
+            filename: ptr::null_mut(),
+            multiline: false,
+            ignore: false,
+            scan: false,
+            changed: 0,
+        }
+    }
+
+    #[test]
+    fn quickfix_navigation_traverses_valid_files_and_nth() {
+        let mut e1 = make_entry(1, 10, 1);
+        let mut e2 = make_entry(1, 20, 0);
+        let mut e3 = make_entry(2, 30, 1);
+        e1.next = &raw mut e2;
+        e2.previous = &raw mut e1;
+        e2.next = &raw mut e3;
+        e3.previous = &raw mut e2;
+
+        let list = make_list(&raw mut e1, &raw mut e3, &raw mut e1, 3, 1);
+        assert!(present_safe(&list, &raw const e2, || false));
+        let mut idx = 1;
+        let next = next_safe(&list, EntryNode::from_ref(&e1), &mut idx, 1).unwrap();
+        assert_eq!(next.line(), 30);
+        assert_eq!(idx, 3);
+
+        let prev = previous_safe(&list, next, &mut idx, -1).unwrap();
+        assert_eq!(prev.line(), 10);
+        assert_eq!(idx, 1);
+
+        // nth_safe jumps directly to 3rd entry
+        let mut nth_idx = 0;
+        let third = nth_safe(&list, 3, &mut nth_idx).unwrap();
+        assert_eq!(third.line(), 30);
+        assert_eq!(nth_idx, 3);
+
+        // nth_valid_safe forward 1 from e1 lands on e3; backward from e1 errors (E553)
+        let mut v_idx = 0;
+        assert_eq!(
+            nth_valid_safe(&list, 1, 1, &mut v_idx)
+                .unwrap()
+                .unwrap()
+                .line(),
+            30
+        );
+        assert_eq!(v_idx, 3);
+        assert!(nth_valid_safe(&list, 1, -1, &mut v_idx).is_err());
+    }
+}

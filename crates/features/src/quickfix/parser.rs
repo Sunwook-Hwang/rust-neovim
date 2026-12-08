@@ -31,34 +31,28 @@ pub struct Fields {
     pub user: *mut crate::value::Value,
     pub valid: bool,
 }
-unsafe fn parser_error(code: i32, c: i32) {
+fn format_parser_error(code: i32, c: u8) -> Option<Vec<u8>> {
     let (prefix, suffix): (&[u8], &[u8]) = match code {
         372 => (b"E372: Too many %", b" in format string"),
         373 => (b"E373: Unexpected %", b" in format string"),
-        374 => {
-            unsafe { crate::message::emsg(c"E374: Missing ] in format string".as_ptr().cast()) };
-            return;
-        }
+        374 => return Some(b"E374: Missing ] in format string".to_vec()),
         375 => (b"E375: Unsupported %", b" in format string"),
         376 => (b"E376: Invalid %", b" in format string prefix"),
         377 => (b"E377: Invalid %", b" in format string"),
-        378 => {
-            unsafe {
-                crate::message::emsg(c"E378: 'errorformat' contains no pattern".as_ptr().cast())
-            };
-            return;
-        }
-        _ => return,
+        378 => return Some(b"E378: 'errorformat' contains no pattern".to_vec()),
+        _ => return None,
     };
-    let mut buf = [0u8; 64];
-    let mut len = prefix.len();
-    buf[..len].copy_from_slice(prefix);
-    buf[len] = c as u8;
-    len += 1;
-    buf[len..len + suffix.len()].copy_from_slice(suffix);
-    len += suffix.len();
-    unsafe {
-        crate::message::semsg_bytes(&buf[..len]);
+    let mut out = Vec::with_capacity(prefix.len() + 1 + suffix.len());
+    out.extend_from_slice(prefix);
+    out.push(c);
+    out.extend_from_slice(suffix);
+    Some(out)
+}
+
+unsafe fn parser_error(code: i32, c: i32) {
+    if let Some(msg) = format_parser_error(code, c as u8) {
+        // SAFETY: `semsg_bytes` formats a valid byte slice on the editor main thread.
+        unsafe { crate::message::semsg_bytes(&msg) };
     }
 }
 const CODES: &[u8; 14] = b"fbnlecktmrpvso";
@@ -771,5 +765,22 @@ mod tests {
         let base = super::buffer_size(b"");
         assert!(base > 44);
         assert_eq!(super::buffer_size(b"%f:%l:%m"), base + (8 << 2));
+    }
+
+    #[test]
+    fn format_parser_error_formats_known_codes_and_ignores_unknown() {
+        assert_eq!(
+            super::format_parser_error(372, b'f'),
+            Some(b"E372: Too many %f in format string".to_vec())
+        );
+        assert_eq!(
+            super::format_parser_error(374, 0),
+            Some(b"E374: Missing ] in format string".to_vec())
+        );
+        assert_eq!(
+            super::format_parser_error(378, 0),
+            Some(b"E378: 'errorformat' contains no pattern".to_vec())
+        );
+        assert_eq!(super::format_parser_error(999, b'x'), None);
     }
 }

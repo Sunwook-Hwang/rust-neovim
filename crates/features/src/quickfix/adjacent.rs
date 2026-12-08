@@ -4,7 +4,7 @@ use crate::value::mbyte::Position;
 
 /// Safe read-only cursor over a live doubly-linked `Entry` (`qfline_T`) chain.
 #[derive(Clone, Copy)]
-struct EntryNode<'a>(&'a Entry);
+pub(super) struct EntryNode<'a>(&'a Entry);
 
 /// Head and length of a quickfix `Entry` chain.
 #[derive(Clone, Copy)]
@@ -13,9 +13,39 @@ struct EntryChain<'a> {
     count: i32,
 }
 
+/// Borrowed endpoint cursors of a live quickfix `List`.
+#[derive(Clone, Copy)]
+pub(super) struct ListNodes<'a> {
+    pub(super) first: Option<EntryNode<'a>>,
+    pub(super) last: Option<EntryNode<'a>>,
+    pub(super) current: Option<EntryNode<'a>>,
+}
+
 impl<'a> EntryNode<'a> {
     #[inline]
-    fn next(self) -> Option<Self> {
+    pub(super) const fn from_ref(entry: &'a Entry) -> Self {
+        Self(entry)
+    }
+
+    #[inline]
+    pub(super) fn list_nodes(list: &'a List) -> ListNodes<'a> {
+        // SAFETY: Non-null `first`/`last`/`current` pointers in a live `List` outlive `'a`.
+        unsafe {
+            ListNodes {
+                first: list.first.as_ref().map(Self),
+                last: list.last.as_ref().map(Self),
+                current: list.current.as_ref().map(Self),
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) const fn as_ptr(self) -> *const Entry {
+        self.0
+    }
+
+    #[inline]
+    pub(super) fn next(self) -> Option<Self> {
         if self.0.next.is_null() {
             None
         } else {
@@ -25,7 +55,7 @@ impl<'a> EntryNode<'a> {
     }
 
     #[inline]
-    fn prev(self) -> Option<Self> {
+    pub(super) fn prev(self) -> Option<Self> {
         if self.0.previous.is_null() {
             None
         } else {
@@ -35,24 +65,80 @@ impl<'a> EntryNode<'a> {
     }
 
     #[inline]
-    const fn buffer(self) -> i32 {
+    pub(super) const fn buffer(self) -> i32 {
         self.0.buffer
     }
 
     #[inline]
-    const fn line(self) -> i32 {
+    pub(super) const fn line(self) -> i32 {
         self.0.line
     }
 
     #[inline]
-    const fn column(self) -> i32 {
+    pub(super) const fn column(self) -> i32 {
         self.0.column
     }
 
     #[inline]
-    const fn is_valid(self) -> bool {
+    pub(super) const fn is_valid(self) -> bool {
         self.0.valid != 0
     }
+}
+
+/// Pure Safe Rust count of valid entries (or distinct valid buffers when `by_file` is true).
+pub(super) fn count_valid_entries(
+    first: Option<EntryNode<'_>>,
+    count: i32,
+    by_file: bool,
+    interrupted: impl Fn() -> bool,
+) -> usize {
+    assert!(count >= 0);
+    let mut previous = 0;
+    let mut total = 0usize;
+    let mut idx = 1;
+    let mut cur = first;
+    while !interrupted() && idx <= count {
+        let Some(item) = cur else {
+            break;
+        };
+        if item.is_valid() {
+            if !by_file {
+                total += 1;
+            } else if item.buffer() > 0 && item.buffer() != previous {
+                total += 1;
+                previous = item.buffer();
+            }
+        }
+        idx += 1;
+        cur = item.next();
+    }
+    total
+}
+
+/// Pure Safe Rust 1-based count of valid entries (or distinct valid buffers) up to `limit`.
+pub(super) fn count_valid_index(first: Option<EntryNode<'_>>, limit: usize, by_file: bool) -> i32 {
+    let mut previous = 0;
+    let mut total = 0i32;
+    let mut i = 1usize;
+    let mut cur = first;
+    while i <= limit {
+        let Some(item) = cur else {
+            break;
+        };
+        if item.is_valid() {
+            if by_file {
+                if item.buffer() > 0 && item.buffer() != previous {
+                    total += 1;
+                    previous = item.buffer();
+                }
+            } else {
+                total += 1;
+            }
+        }
+        i += 1;
+        cur = item.next();
+    }
+    if total == 0 { 1 } else { total }
 }
 
 #[inline]

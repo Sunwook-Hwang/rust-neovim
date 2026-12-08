@@ -25,10 +25,6 @@ pub struct Pattern {
     pub matched: Match,
 }
 use crate::ffi::libc_ext::strstr;
-#[inline]
-unsafe fn find(text: *const u8, byte: u8) -> *mut u8 {
-    unsafe { crate::text_unicode::entry_vim_strchr(text, byte as i32) }
-}
 use crate::garray::string_len as length;
 fn parse_tag_line_spans(line: &[u8]) -> Option<(usize, usize, usize)> {
     let name_end = line.iter().position(|&b| b == b'\t')?;

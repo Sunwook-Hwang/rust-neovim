@@ -82,7 +82,7 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
         if (*pattern).head_len != 0 {
             t.write_bytes(0, 1);
             (*t).name = (*s).line;
-            (*t).name_end = super::find((*s).line, b'\t');
+            (*t).name_end = crate::text_unicode::entry_vim_strchr((*s).line, i32::from(b'\t'));
             if (*t).name_end.is_null() {
                 return 2;
             }
@@ -147,7 +147,8 @@ pub(crate) unsafe fn reovim_tag_parse_candidate(
                 return 4;
             }
             (*t).filename = (*t).name_end.add(1);
-            (*t).filename_end = super::find((*t).filename, b'\t');
+            (*t).filename_end =
+                crate::text_unicode::entry_vim_strchr((*t).filename, i32::from(b'\t'));
             if (*t).filename_end.is_null() {
                 status = 0;
             } else {
