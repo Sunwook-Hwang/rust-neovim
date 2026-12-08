@@ -241,6 +241,7 @@ pub(crate) unsafe fn reovim_win_line(
         );
         text = viewport.text;
         position = viewport.position;
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
         let mut provider_end = i32::MAX;
         if preparation.providers {
             let offset = position.offset_from(text) as i32;
@@ -249,7 +250,7 @@ pub(crate) unsafe fn reovim_win_line(
                 start_column == 0,
                 n,
                 offset,
-                w,
+                win_ref,
             );
             (text, position) = reload(w, n, offset);
         }
@@ -281,7 +282,7 @@ pub(crate) unsafe fn reovim_win_line(
         if completion(w, n, current) {
             visual.area = true;
         }
-        crate::drawline::reovim_win_line_start(w, line);
+        crate::drawline::reovim_win_line_start(win_ref, &mut *line);
         let mut draw_columns = true;
         let mut left_width = 0;
         let mut column_offset = 0;
@@ -350,7 +351,7 @@ pub(crate) unsafe fn reovim_win_line(
             let mut decremented = false;
             if preparation.providers && position.offset_from(text) as i32 >= provider_end {
                 let offset = position.offset_from(text) as i32;
-                provider_end = crate::drawline::reovim_invoke_range_next(w, n, offset, 100);
+                provider_end = crate::drawline::reovim_invoke_range_next(win_ref, n, offset, 100);
                 (text, position) = reload(w, n, offset);
                 if !has_decor
                     && crate::decoration::reovim_decor_has_more_decorations(
@@ -492,24 +493,24 @@ pub(crate) unsafe fn reovim_win_line(
                     && (*line).virtual_column >= highlights.left
                     && (*line).virtual_column < highlights.right
                 {
-                    crate::drawline::reovim_apply_cursorline_highlight(w, line);
+                    crate::drawline::reovim_apply_cursorline_highlight(win_ref, &mut *line);
                 }
                 if reovim_base::editor_globals::dollar_vcol() >= 0
                     && current
                     && (*line).virtual_column
-                        >= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                            .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
+                        >= *win_ref.field(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
                 {
+                    let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
                     crate::drawline::reovim_draw_virt_text(
-                        w,
-                        buffer,
+                        win_ref,
+                        buf_ref,
                         column_offset,
-                        ptr::addr_of_mut!((*line).column),
+                        &mut (*line).column,
                         (*line).row,
                     );
                     crate::drawline::reovim_wlv_put_linebuf(
-                        w,
-                        line,
+                        win_ref,
+                        &*line,
                         (*line).column,
                         false,
                         background,
@@ -902,7 +903,7 @@ pub(crate) unsafe fn reovim_win_line(
                         && ((*line).extra_cell != 0 || *(*line).extra_pointer != 0))
                     || (inline
                         && crate::drawline::reovim_has_more_inline_virt(
-                            line,
+                            &*line,
                             position.offset_from(text),
                         )))
             {

@@ -61,7 +61,7 @@ pub(super) unsafe fn reovim_winline_prepare(
                 ptr::null_mut()
             };
         crate::drawline::reovim_advance_color_col(
-            line,
+            &mut *line,
             (*line).virtual_column - (*line).conceal_offset,
         );
     }

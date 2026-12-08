@@ -101,7 +101,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
         (*line).column -= (*line).bogus_columns;
         (*line).bogus_columns = 0;
         crate::drawline::reovim_advance_color_col(
-            line,
+            &mut *line,
             (*line).virtual_column - (*line).conceal_offset,
         );
         if has_decor {
@@ -138,7 +138,9 @@ pub(super) unsafe fn reovim_winline_eol_finish(
             || (*line).diff_highlight != 0
             || terminal
         {
-            let mut right = crate::drawline::reovim_get_rightmost_vcol(w, (*line).color_columns);
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+            let mut right =
+                crate::drawline::reovim_get_rightmost_vcol(win_ref, (*line).color_columns);
             let cuc = attribute(w, CURSORCOLUMN_ATTRIBUTE);
             let mc = attribute(w, MARGIN_HIGHLIGHT);
             if (*line).diff_highlight == DIFF_FLAGS[2] || (*line).diff_highlight == DIFF_FLAGS[1] {
@@ -158,7 +160,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
                 *retired::linebuf_char().add((*line).offset as usize) =
                     super::super::ascii_cell(b' ');
                 let column = (*line).virtual_column - (*line).conceal_offset;
-                crate::drawline::reovim_advance_color_col(line, column);
+                crate::drawline::reovim_advance_color_col(&mut *line, column);
                 let mut attr = base;
                 if highlight_cursor && column == virtual_cursor && (*line).line != (*cursor).line {
                     attr = combine(attr, cuc);
@@ -178,9 +180,11 @@ pub(super) unsafe fn reovim_winline_eol_finish(
                 }
             }
         }
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
         if fold_text.size > 0 {
             crate::drawline::reovim_draw_virt_text_item(
-                buffer,
+                buf_ref,
                 col_offset,
                 fold_text,
                 COMBINE_MODE,
@@ -190,15 +194,15 @@ pub(super) unsafe fn reovim_winline_eol_finish(
             );
         }
         crate::drawline::reovim_draw_virt_text(
-            w,
-            buffer,
+            win_ref,
+            buf_ref,
             col_offset,
-            ptr::addr_of_mut!((*line).column),
+            &mut (*line).column,
             (*line).row,
         );
         crate::drawline::reovim_wlv_put_linebuf(
-            w,
-            line,
+            win_ref,
+            &*line,
             (*line).column,
             true,
             background,

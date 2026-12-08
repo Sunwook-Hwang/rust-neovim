@@ -64,8 +64,12 @@ pub(super) unsafe fn kernel_paint(
 ) {
     unsafe {
         if line.filler_todo <= 0 && line.column == width - 1 && !foldtext {
-            let ext =
-                crate::drawline::reovim_get_lcs_ext(w, WINDOW_WRAP_FLAGS, LIST_EXT, INSECURE_WRAP);
+            let ext = crate::drawline::reovim_get_lcs_ext(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
+                WINDOW_WRAP_FLAGS,
+                LIST_EXT,
+                INSECURE_WRAP,
+            );
             if ext != 0 {
                 if has_decor && *position == 0 && eol == 0 && eol_pending {
                     crate::decoration::decor_redraw_col(

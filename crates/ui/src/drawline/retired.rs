@@ -6,13 +6,16 @@ use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
 /// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.
-pub(super) unsafe fn linebuf_char() -> *mut u32 {
+pub(super) fn linebuf_char() -> *mut u32 {
+    // SAFETY: `linebuf_char` is a live main-thread global pointer.
     unsafe { *globals::linebuf_char.get().cast_const().cast() }
 }
-pub(super) unsafe fn linebuf_attr() -> *mut i32 {
+pub(super) fn linebuf_attr() -> *mut i32 {
+    // SAFETY: `linebuf_attr` is a live main-thread global pointer.
     unsafe { *globals::linebuf_attr.get().cast_const().cast() }
 }
-pub(super) unsafe fn linebuf_vcol() -> *mut i32 {
+pub(super) fn linebuf_vcol() -> *mut i32 {
+    // SAFETY: `linebuf_vcol` is a live main-thread global pointer.
     unsafe { *globals::linebuf_vcol.get().cast_const().cast() }
 }
 pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
@@ -90,23 +93,9 @@ pub(super) fn format_line_number(out: &mut [u8], left: bool, width: i32, value: 
     out[idx] = 0;
 }
 
-/// Formats a line number into `buffer[..size]` with trailing space and NUL (`RS-004`).
-pub(super) unsafe fn reovim_line_format_number(
-    buffer: *mut u8,
-    size: usize,
-    left: bool,
-    width: i32,
-    value: i32,
-) {
-    if size == 0 || buffer.is_null() {
-        return;
-    }
-    // SAFETY: Caller passes a writable `buffer` of at least `size` bytes.
-    let slice = unsafe { core::slice::from_raw_parts_mut(buffer, size) };
-    format_line_number(slice, left, width, value);
-}
 /// `WinExtmark item = { (NS)ns, mark, row, col }; kv_push(win_extmark_arr, item);`
-pub(super) unsafe fn reovim_line_push_watched(ns: u32, mark: u32, row: i32, col: i32) {
+pub(super) fn reovim_line_push_watched(ns: u32, mark: u32, row: i32, col: i32) {
+    // SAFETY: `win_extmark_arr` is a live main-thread `NativeVec<WinExtmark>` global.
     unsafe {
         let v = globals::win_extmark_arr
             .get()

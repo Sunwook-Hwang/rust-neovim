@@ -588,12 +588,13 @@ pub(super) unsafe fn reovim_winline_finish_row(
                 draw += 1;
             }
         }
-        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-            .field(reovim_state::typed_refs::win::BUFFER);
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+        let buffer = *win_ref.field(reovim_state::typed_refs::win::BUFFER);
+        let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
         if (*state).virtual_index >= 0 {
             let text = (*virt.items.offset((*state).virtual_index as isize)).line;
             super::reovim_draw_virt_text_item(
-                buffer,
+                buf_ref,
                 if (*state).virtual_flags & LEFTCOL_FLAG != 0 {
                     0
                 } else {
@@ -604,16 +605,22 @@ pub(super) unsafe fn reovim_winline_finish_row(
                 view_width,
                 0,
                 if (*state).virtual_flags & SCROLL_FLAG != 0 {
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .field(reovim_state::typed_refs::win::LEFTCOL)
+                    *win_ref.field(reovim_state::typed_refs::win::LEFTCOL)
                 } else {
                     0
                 },
             );
         } else if (*line).filler_todo <= 0 {
-            super::reovim_draw_virt_text(w, buffer, win_offset, &mut draw, (*line).row);
+            super::reovim_draw_virt_text(win_ref, buf_ref, win_offset, &mut draw, (*line).row);
         }
-        super::reovim_wlv_put_linebuf(w, line, draw, true, bg, if wrap { WRAP_FLAG } else { 0 });
+        super::reovim_wlv_put_linebuf(
+            win_ref,
+            &*line,
+            draw,
+            true,
+            bg,
+            if wrap { WRAP_FLAG } else { 0 },
+        );
         if wrap {
             let mut row = (*line).row;
             let mut col = 0;
@@ -645,7 +652,7 @@ pub(super) unsafe fn reovim_winline_finish_row(
             (*line).row += 1;
             return true;
         }
-        super::reovim_win_line_start(w, line);
+        super::reovim_win_line_start(win_ref, &mut *line);
         (*state).draw_columns = true;
         (*state).precedes = *field::<u32>(w, LIST_OFFSETS[8]);
         if (*line).filler_todo <= 0 {
@@ -924,10 +931,13 @@ pub(super) unsafe fn reovim_winline_highlights(
                     .cast::<bool>())
         {
             (*out).cursorline_screen = wrapped && flags & CURSORLINE_SCREEN_FLAG != 0;
+            let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
             if !(*out).cursorline_screen {
-                super::reovim_apply_cursorline_highlight(w, line);
+                super::reovim_apply_cursorline_highlight(win_ref, &mut *line);
             } else {
-                super::reovim_margin_columns_win(w, &mut (*out).left, &mut (*out).right);
+                let (left, right) = super::reovim_margin_columns_win(win_ref);
+                (*out).left = left;
+                (*out).right = right;
             }
             (*out).area = true;
         }
@@ -1053,7 +1063,7 @@ pub(super) unsafe fn reovim_winline_margins(
         debug_assert!((*line).offset == 0);
         if w == *globals::cmdwin_win.get().cast_const().cast::<*mut c_void>() {
             super::reovim_draw_col_fill(
-                line,
+                &mut *line,
                 super::ascii_cell(reovim_base::editor_globals::cmdwin_type() as u8),
                 1,
                 attribute(w, ATTENTION_HIGHLIGHT),
@@ -1069,46 +1079,43 @@ pub(super) unsafe fn reovim_winline_margins(
             debug_assert!((*out).virtual_index >= 0);
             (*out).virtual_flags = (*virtual_lines.items.add((*out).virtual_index as usize)).flags;
         }
+        let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
         if (*out).virtual_index >= 0 && (*out).virtual_flags & LEFTCOL_FLAG != 0 {
             // Virtual lines that use the leftmost column skip normal margins.
         } else if (*status).draw {
             let column = (*out).position.offset_from((*out).text) as i32;
             super::reovim_draw_statuscol(
-                w,
-                line,
+                win_ref,
+                &mut *line,
                 (*line).row - start_row - (*line).filler_lines,
                 column_rows,
-                status,
+                &mut *status,
             );
             if *field::<bool>(w, REDRAW_STATUSCOLUMN) {
                 return 1;
             }
             if draw_text {
                 (*out).text = crate::storage::memline::reovim_ml_get_impl(
-                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .field(reovim_state::typed_refs::win::BUFFER),
+                    *win_ref.field(reovim_state::typed_refs::win::BUFFER),
                     (*line).line,
                     false,
                 );
                 (*out).position = (*out).text.offset(column as isize);
             }
         } else {
-            super::reovim_draw_foldcolumn(w, line);
+            super::reovim_draw_foldcolumn(win_ref, &mut *line);
             let mut index = 0;
-            while index
-                < *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::SIGN_WIDTH)
-            {
-                super::reovim_draw_sign(false, w, line, index);
+            while index < *win_ref.field(reovim_state::typed_refs::win::SIGN_WIDTH) {
+                super::reovim_draw_sign(false, win_ref, &mut *line, index);
                 index += 1;
             }
-            super::reovim_draw_lnum_col(w, line);
+            super::reovim_draw_lnum_col(win_ref, &mut *line);
         }
         (*out).column_offset = (*line).offset;
         if column_rows > 0 {
             super::reovim_wlv_put_linebuf(
-                w,
-                line,
+                win_ref,
+                &*line,
                 (*line).offset.min(view_width),
                 false,
                 background,
@@ -1149,11 +1156,11 @@ pub(super) unsafe fn reovim_winline_margins(
             decoration_attribute
         };
         if !*field::<bool>(w, BREAKINDENT_SHOWBREAK) {
-            super::reovim_handle_breakindent(w, line, gap);
+            super::reovim_handle_breakindent(win_ref, &mut *line, gap);
         }
-        super::reovim_handle_showbreak_and_filler(w, line, gap);
+        super::reovim_handle_showbreak_and_filler(win_ref, &mut *line, gap);
         if *field::<bool>(w, BREAKINDENT_SHOWBREAK) {
-            super::reovim_handle_breakindent(w, line, gap);
+            super::reovim_handle_breakindent(win_ref, &mut *line, gap);
         }
         (*line).column = (*line).offset;
         (*out).draw_columns = false;
@@ -1463,7 +1470,6 @@ pub(super) unsafe fn kernel_area(
             );
             if inline {
                 super::reovim_handle_inline_virtual_text(
-                    w,
                     line,
                     position.offset_from(text),
                     selected,
