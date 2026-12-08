@@ -3838,26 +3838,42 @@ pub unsafe fn reovim_set_buflocal_cpt_callbacks(buffer: *mut c_void) {
     compl_state(|s| *s.cached_cpt_callbacks.borrow_mut() = cached);
 }
 
-/// # Safety
-/// `args` must point to a valid `OptionSet`.
-unsafe fn set_option_callback(args: *mut crate::options::OptionSet, index: usize) -> *const u8 {
-    // SAFETY: Caller guarantees `args` is a live `OptionSet` with valid `buffer` and `new.string`.
-    let (buffer, flags, name_bytes) = unsafe {
+struct OptionSetView<'a> {
+    buffer: Option<BufferRef>,
+    flags: i32,
+    new_string: &'a [u8],
+}
+
+fn option_set_view<'a>(args: *mut crate::options::OptionSet) -> Option<OptionSetView<'a>> {
+    if args.is_null() {
+        return None;
+    }
+    // SAFETY: Caller guarantees non-null `args` is a live `OptionSet` with valid `new.string`.
+    unsafe {
         let a = &*args;
-        let Some(buffer) = BufferRef::from_raw(a.buffer) else {
-            return c"E474: Invalid argument".as_ptr().cast();
-        };
-        let bytes = cstr_bytes_opt(a.new.string.data).unwrap_or(&[]);
-        (buffer, a.flags, bytes)
+        Some(OptionSetView {
+            buffer: BufferRef::from_raw(a.buffer),
+            flags: a.flags,
+            new_string: cstr_bytes_opt(a.new.string.data).unwrap_or(&[]),
+        })
+    }
+}
+
+fn set_option_callback(args: *mut crate::options::OptionSet, index: usize) -> *const u8 {
+    let Some(view) = option_set_view(args) else {
+        return host::invalid_argument();
     };
-    let mut name_nul = Vec::with_capacity(name_bytes.len() + 1);
-    name_nul.extend_from_slice(name_bytes);
+    let Some(buffer) = view.buffer else {
+        return host::invalid_argument();
+    };
+    let mut name_nul = Vec::with_capacity(view.new_string.len() + 1);
+    name_nul.extend_from_slice(view.new_string);
     name_nul.push(0);
-    let result = if flags & 2 != 0 {
+    let result = if view.flags & 2 != 0 {
         host::set_callback_func(&name_nul, local_callback(buffer, index))
     } else {
         let res = host::set_callback_func(&name_nul, host::global_callbacks()[index]);
-        if res == 1 && flags & 1 == 0 {
+        if res == 1 && view.flags & 1 == 0 {
             copy_global_to_buflocal_cb(buffer, index);
         }
         res
@@ -3872,27 +3888,25 @@ unsafe fn set_option_callback(args: *mut crate::options::OptionSet, index: usize
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_did_set_completefunc(args: *mut crate::options::OptionSet) -> *const u8 {
-    // SAFETY: Caller guarantees `args` is a live `OptionSet`.
-    unsafe { set_option_callback(args, 0) }
+    set_option_callback(args, 0)
 }
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_did_set_omnifunc(args: *mut crate::options::OptionSet) -> *const u8 {
-    // SAFETY: Caller guarantees `args` is a live `OptionSet`.
-    unsafe { set_option_callback(args, 1) }
+    set_option_callback(args, 1)
 }
 
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet) -> *const u8 {
-    // SAFETY: Caller guarantees `args` and `args.buffer` are valid live pointers.
-    let (buffer, flags) = unsafe {
-        let Some(buffer) = BufferRef::from_raw((*args).buffer) else {
-            return host::invalid_argument();
-        };
-        (buffer, (*args).flags)
+    let Some(view) = option_set_view(args) else {
+        return host::invalid_argument();
     };
+    let Some(buffer) = view.buffer else {
+        return host::invalid_argument();
+    };
+    let flags = view.flags;
     let result = if flags & 2 != 0 {
         let local_bytes = local_function_bytes(buffer, 2);
         let mut nul = Vec::with_capacity(local_bytes.len() + 1);
@@ -3956,8 +3970,7 @@ pub unsafe fn reovim_set_cpt_callbacks(args: *mut crate::options::OptionSet) -> 
         }
         index += 1;
     }
-    // SAFETY: Caller guarantees `args` is a valid `OptionSet`.
-    let opt_flags = unsafe { (*args).flags };
+    let opt_flags = option_set_view(args).map_or(0, |v| v.flags);
     if opt_flags & 2 == 0 {
         replace_cached_cpt_callbacks(new_arr);
     }
