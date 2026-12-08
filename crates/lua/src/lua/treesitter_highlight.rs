@@ -10,9 +10,8 @@ use crate::allocation::xfree;
 use crate::ffi::{
     luajit::{
         lua_checkstack, lua_createtable, lua_getfield, lua_newuserdata, lua_pushboolean,
-        lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawgeti,
-        lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean, lua_tointeger, lua_tonumber,
-        lua_type, luaL_checkudata,
+        lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawseti,
+        lua_setmetatable, lua_toboolean, lua_tointeger, lua_tonumber, lua_type, luaL_checkudata,
     },
     treesitter::{
         Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant,
@@ -884,269 +883,278 @@ unsafe fn eval_predicates(
     }
 }
 
-unsafe fn compile_pred_step(q: *mut c_void, name: &[u8], slice: &[PredicateStep]) -> Option<Pred> {
-    // SAFETY: `q` is a live `TSQuery *` validated by `reovim_ts_query_check`.
-    unsafe {
-        let (base_name, negated) = if let Some(rest) = name.strip_prefix(b"not-") {
-            (rest, true)
-        } else {
-            (name, false)
-        };
+fn compile_pred_step<'a>(
+    name: &[u8],
+    slice: &[PredicateStep],
+    read_str: &impl Fn(u32) -> &'a [u8],
+) -> Option<Pred> {
+    let (base_name, negated) = if let Some(rest) = name.strip_prefix(b"not-") {
+        (rest, true)
+    } else {
+        (name, false)
+    };
 
-        let read_str = |value: u32| -> Box<[u8]> {
-            let mut l = 0u32;
-            let p = ts_query_string_value_for_id(q, value, &mut l);
-            Box::from(core::slice::from_raw_parts(p, l as usize))
-        };
-
-        match base_name {
-            b"eq?" | b"any-eq?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let rhs = match slice[2].kind {
-                    2 => EqRhs::Literal(read_str(slice[2].value)),
-                    1 => EqRhs::Capture(slice[2].value),
-                    _ => return None,
-                };
-                Some(Pred::Eq {
-                    capture: slice[1].value,
-                    rhs,
-                    any: base_name == b"any-eq?",
-                    negated,
-                })
+    match base_name {
+        b"eq?" | b"any-eq?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
             }
-            b"any-of?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut literals = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    literals.push(read_str(step.value));
-                }
-                literals.sort_unstable();
-                literals.dedup();
-                Some(Pred::AnyOf {
-                    capture: slice[1].value,
-                    literals,
-                    negated,
-                })
-            }
-            b"contains?" | b"any-contains?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut needles = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    needles.push(read_str(step.value));
-                }
-                Some(Pred::Contains {
-                    capture: slice[1].value,
-                    needles,
-                    any: base_name == b"any-contains?",
-                    negated,
-                })
-            }
-            b"lua-match?" | b"any-lua-match?" => {
-                if slice.len() < 3 || slice[1].kind != 1 || slice[2].kind != 2 {
-                    return None;
-                }
-                let pattern = read_str(slice[2].value);
-                if !validate_lua_pattern(&pattern) {
-                    return None;
-                }
-                Some(Pred::LuaMatch {
-                    capture: slice[1].value,
-                    pattern,
-                    any: base_name == b"any-lua-match?",
-                    negated,
-                })
-            }
-            b"has-ancestor?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut types = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    types.push(read_str(step.value));
-                }
-                Some(Pred::HasAncestor {
-                    capture: slice[1].value,
-                    types,
-                    negated,
-                })
-            }
-            b"has-parent?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut types = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    types.push(read_str(step.value));
-                }
-                Some(Pred::HasParent {
-                    capture: slice[1].value,
-                    types,
-                    negated,
-                })
-            }
-            _ => None,
+            let rhs = match slice[2].kind {
+                2 => EqRhs::Literal(Box::from(read_str(slice[2].value))),
+                1 => EqRhs::Capture(slice[2].value),
+                _ => return None,
+            };
+            Some(Pred::Eq {
+                capture: slice[1].value,
+                rhs,
+                any: base_name == b"any-eq?",
+                negated,
+            })
         }
+        b"any-of?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut literals = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                literals.push(Box::from(read_str(step.value)));
+            }
+            literals.sort_unstable();
+            literals.dedup();
+            Some(Pred::AnyOf {
+                capture: slice[1].value,
+                literals,
+                negated,
+            })
+        }
+        b"contains?" | b"any-contains?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut needles = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                needles.push(Box::from(read_str(step.value)));
+            }
+            Some(Pred::Contains {
+                capture: slice[1].value,
+                needles,
+                any: base_name == b"any-contains?",
+                negated,
+            })
+        }
+        b"lua-match?" | b"any-lua-match?" => {
+            if slice.len() < 3 || slice[1].kind != 1 || slice[2].kind != 2 {
+                return None;
+            }
+            let pattern = Box::from(read_str(slice[2].value));
+            if !validate_lua_pattern(&pattern) {
+                return None;
+            }
+            Some(Pred::LuaMatch {
+                capture: slice[1].value,
+                pattern,
+                any: base_name == b"any-lua-match?",
+                negated,
+            })
+        }
+        b"has-ancestor?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut types = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                types.push(Box::from(read_str(step.value)));
+            }
+            Some(Pred::HasAncestor {
+                capture: slice[1].value,
+                types,
+                negated,
+            })
+        }
+        b"has-parent?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut types = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                types.push(Box::from(read_str(step.value)));
+            }
+            Some(Pred::HasParent {
+                capture: slice[1].value,
+                types,
+                negated,
+            })
+        }
+        _ => None,
     }
 }
 
-unsafe fn compile_pattern(q: *mut c_void, pattern_idx: u32) -> Option<PatternPlan> {
-    // SAFETY: `q` is a live `TSQuery *` validated by `reovim_ts_query_check`.
-    unsafe {
-        let mut step_count = 0u32;
-        let steps = ts_query_predicates_for_pattern(q, pattern_idx, &mut step_count);
-        let mut plan = PatternPlan::default();
-        if step_count == 0 {
-            return Some(plan);
+fn compile_pattern_steps<'a>(
+    steps: &[PredicateStep],
+    read_str: &impl Fn(u32) -> &'a [u8],
+) -> Option<PatternPlan> {
+    let mut plan = PatternPlan::default();
+    for slice in steps.split(|step| step.kind == 0) {
+        if slice.is_empty() {
+            continue;
         }
-
-        let mut i = 0usize;
-        let total = step_count as usize;
-        while i < total {
-            let start = i;
-            while i < total && (*steps.add(i)).kind != 0 {
-                i += 1;
-            }
-            let slice = core::slice::from_raw_parts(steps.add(start), i - start);
-            // Advance past `TSQueryPredicateStepTypeDone` (kind == 0).
-            if i < total {
-                i += 1;
-            }
-            if slice.is_empty() {
-                continue;
-            }
-            // First step must be a string (kind == 2).
-            if slice[0].kind != 2 {
+        // First step must be a string (kind == 2).
+        if slice[0].kind != 2 {
+            return None;
+        }
+        let name = read_str(slice[0].value);
+        if name.ends_with(b"!") {
+            // Directive: only support `#set! priority <u16>` and `#set! @cap priority <u16>`.
+            if name != b"set!" {
                 return None;
             }
-            let mut name_len = 0u32;
-            let name_ptr = ts_query_string_value_for_id(q, slice[0].value, &mut name_len);
-            let name = core::slice::from_raw_parts(name_ptr, name_len as usize);
-
-            if name.ends_with(b"!") {
-                // Directive: only support `#set! priority <u16>` and `#set! @cap priority <u16>`.
-                if name != b"set!" {
+            if slice.len() == 3 && slice[1].kind == 2 && slice[2].kind == 2 {
+                if read_str(slice[1].value) != b"priority" {
                     return None;
                 }
-                if slice.len() == 3 && slice[1].kind == 2 && slice[2].kind == 2 {
-                    let mut klen = 0u32;
-                    let kptr = ts_query_string_value_for_id(q, slice[1].value, &mut klen);
-                    let key = core::slice::from_raw_parts(kptr, klen as usize);
-                    if key != b"priority" {
-                        return None;
-                    }
-                    let mut vlen = 0u32;
-                    let vptr = ts_query_string_value_for_id(q, slice[2].value, &mut vlen);
-                    let val = core::slice::from_raw_parts(vptr, vlen as usize);
-                    plan.pattern_priority = Some(parse_priority(val)?);
-                } else if slice.len() == 4
-                    && slice[1].kind == 1
-                    && slice[2].kind == 2
-                    && slice[3].kind == 2
+                plan.pattern_priority = Some(parse_priority(read_str(slice[2].value))?);
+            } else if slice.len() == 4
+                && slice[1].kind == 1
+                && slice[2].kind == 2
+                && slice[3].kind == 2
+            {
+                let cap = slice[1].value;
+                if read_str(slice[2].value) != b"priority" {
+                    return None;
+                }
+                let pri = parse_priority(read_str(slice[3].value))?;
+                if let Some(existing) = plan.capture_priorities.iter_mut().find(|(c, _)| *c == cap)
                 {
-                    let cap = slice[1].value;
-                    let mut klen = 0u32;
-                    let kptr = ts_query_string_value_for_id(q, slice[2].value, &mut klen);
-                    let key = core::slice::from_raw_parts(kptr, klen as usize);
-                    if key != b"priority" {
-                        return None;
-                    }
-                    let mut vlen = 0u32;
-                    let vptr = ts_query_string_value_for_id(q, slice[3].value, &mut vlen);
-                    let val = core::slice::from_raw_parts(vptr, vlen as usize);
-                    if let Some(existing) =
-                        plan.capture_priorities.iter_mut().find(|(c, _)| *c == cap)
-                    {
-                        existing.1 = parse_priority(val)?;
-                    } else {
-                        plan.capture_priorities.push((cap, parse_priority(val)?));
-                    }
+                    existing.1 = pri;
                 } else {
-                    return None;
+                    plan.capture_priorities.push((cap, pri));
                 }
-                continue;
+            } else {
+                return None;
             }
-
-            plan.predicates.push(compile_pred_step(q, name, slice)?);
+            continue;
         }
-        Some(plan)
+        plan.predicates
+            .push(compile_pred_step(name, slice, read_str)?);
+    }
+    Some(plan)
+}
+
+/// Borrowed handle to a validated `TSQuery*`, isolating raw FFI calls for query metadata.
+#[derive(Clone, Copy)]
+struct TsQueryRef(*mut c_void);
+
+impl TsQueryRef {
+    fn from_lua(lua: LuaStack, idx: i32) -> Self {
+        Self(reovim_ts_query_check(lua, idx))
+    }
+
+    fn capture_count(self) -> u32 {
+        // SAFETY: `self.0` was validated by `reovim_ts_query_check`.
+        unsafe { ts_query_capture_count(self.0) }
+    }
+
+    fn pattern_count(self) -> u32 {
+        // SAFETY: `self.0` was validated by `reovim_ts_query_check`.
+        unsafe { ts_query_pattern_count(self.0) }
+    }
+
+    fn string_value(&self, id: u32) -> &[u8] {
+        let mut len = 0u32;
+        // SAFETY: `self.0` is a live `TSQuery*` and `id` comes from its predicate step table.
+        unsafe {
+            let ptr = ts_query_string_value_for_id(self.0, id, &mut len);
+            if ptr.is_null() || len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(ptr, len as usize)
+            }
+        }
+    }
+
+    fn predicates_for_pattern(&self, p: u32) -> &[PredicateStep] {
+        let mut step_count = 0u32;
+        // SAFETY: `self.0` is a live `TSQuery*` and `p < self.pattern_count()`.
+        unsafe {
+            let ptr = ts_query_predicates_for_pattern(self.0, p, &mut step_count);
+            if ptr.is_null() || step_count == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(ptr, step_count as usize)
+            }
+        }
+    }
+
+    fn capture_name(&self, id: u32) -> &[u8] {
+        let mut len = 0u32;
+        // SAFETY: `self.0` is a live `TSQuery*` and `id < self.capture_count()`.
+        unsafe {
+            let ptr = ts_query_capture_name_for_id(self.0, id, &mut len);
+            if ptr.is_null() || len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(ptr, len as usize)
+            }
+        }
     }
 }
 
 /// `vim.rvim.ts_compile_highlight_plan(ts_query, hl_ids, spell_flags)` -> `TsHighlightPlan?`
 extern "C-unwind" fn ts_compile_highlight_plan(lua: LuaStack) -> i32 {
-    let s = lua.as_ptr();
-    // SAFETY: Lua passes `(ts_query, hl_ids_table, spell_flags_table)` on a live state.
-    unsafe {
-        let q = reovim_ts_query_check(lua, 1);
-        if lua_type(s, 2) != LUA_TTABLE || lua_type(s, 3) != LUA_TTABLE {
-            lua_pushnil(s);
-            return 1;
-        }
-        let capture_count = ts_query_capture_count(q) as usize;
-        let mut captures = Vec::with_capacity(capture_count);
-        for i in 1..=capture_count {
-            lua_rawgeti(s, 2, i as i32);
-            let hl_id = lua_tointeger(s, -1) as i32;
-            lua_settop(s, -2);
-
-            lua_rawgeti(s, 3, i as i32);
-            let spell = lua_tointeger(s, -1) as i8;
-            lua_settop(s, -2);
-
-            captures.push(CaptureMeta {
-                hl_id,
-                spell,
-                spell_pri_offset: u16::from(spell < 0),
-            });
-        }
-
-        let pattern_count = ts_query_pattern_count(q);
-        let mut patterns = Vec::with_capacity(pattern_count as usize);
-        for p in 0..pattern_count {
-            let Some(plan) = compile_pattern(q, p) else {
-                lua_pushnil(s);
-                return 1;
-            };
-            patterns.push(plan);
-        }
-
-        let boxed = Box::into_raw(Box::new(TsHighlightPlan { captures, patterns }));
-        let ud =
-            lua_newuserdata(s, size_of::<*mut TsHighlightPlan>()).cast::<*mut TsHighlightPlan>();
-        *ud = boxed;
-        lua_getfield(s, -10000, PLAN_META.as_ptr().cast());
-        lua_setmetatable(s, -2);
-        1
+    let q = TsQueryRef::from_lua(lua, 1);
+    if lua.type_at(2) != LUA_TTABLE || lua.type_at(3) != LUA_TTABLE {
+        lua.push_nil();
+        return 1;
     }
+    let capture_count = q.capture_count() as usize;
+    let pattern_count = q.pattern_count();
+    let mut captures = Vec::with_capacity(capture_count);
+    for i in 1..=capture_count {
+        lua.raw_geti(2, i as i32);
+        let hl_id = lua.to_integer(-1) as i32;
+        lua.pop(1);
+
+        lua.raw_geti(3, i as i32);
+        let spell = lua.to_integer(-1) as i8;
+        lua.pop(1);
+
+        captures.push(CaptureMeta {
+            hl_id,
+            spell,
+            spell_pri_offset: u16::from(spell < 0),
+        });
+    }
+
+    let read_str = |id: u32| q.string_value(id);
+    let mut patterns = Vec::with_capacity(pattern_count as usize);
+    for p in 0..pattern_count {
+        let Some(plan) = compile_pattern_steps(q.predicates_for_pattern(p), &read_str) else {
+            lua.push_nil();
+            return 1;
+        };
+        patterns.push(plan);
+    }
+
+    lua.push_boxed(TsHighlightPlan { captures, patterns }, PLAN_META);
+    1
 }
 
 extern "C-unwind" fn ts_hl_plan_gc(lua: LuaStack) -> i32 {
-    let ud = lua.check_udata(1, PLAN_META).cast::<*mut TsHighlightPlan>();
-    // SAFETY: `__gc` receives a `reovim_ts_hl_plan` userdata whose pointer was created via `Box::into_raw`.
-    unsafe {
-        if !(*ud).is_null() {
-            purge_ts_hl_cache_plan(*ud as usize);
-            drop(Box::from_raw(*ud));
-            *ud = ptr::null_mut();
-        }
+    if let Some(plan) = lua.take_boxed::<TsHighlightPlan>(1, PLAN_META) {
+        let plan_addr = (&*plan) as *const TsHighlightPlan as usize;
+        purge_ts_hl_cache_plan(plan_addr);
     }
     0
 }
@@ -1160,16 +1168,7 @@ extern "C-unwind" fn ts_hl_cache_invalidate(lua: LuaStack) -> i32 {
 }
 
 extern "C-unwind" fn ts_hl_cursor_gc(lua: LuaStack) -> i32 {
-    let ud = lua
-        .check_udata(1, CURSOR_META)
-        .cast::<*mut TsHighlightCursor>();
-    // SAFETY: `__gc` receives a `reovim_ts_hl_cursor` userdata whose pointer was created via `Box::into_raw`.
-    unsafe {
-        if !(*ud).is_null() {
-            drop(Box::from_raw(*ud));
-            *ud = ptr::null_mut();
-        }
-    }
+    drop(lua.take_boxed::<TsHighlightCursor>(1, CURSOR_META));
     0
 }
 
@@ -1178,15 +1177,7 @@ extern "C-unwind" fn ts_cursor_close(lua: LuaStack) -> i32 {
     if lua.type_at(1) == LUA_TNIL {
         return 0;
     }
-    let ud = lua
-        .check_udata(1, CURSOR_META)
-        .cast::<*mut TsHighlightCursor>();
-    // SAFETY: `ud` points to a valid `reovim_ts_hl_cursor` userdata pointer.
-    unsafe {
-        if !(*ud).is_null() {
-            (**ud).close();
-        }
-    }
+    let _ = lua.with_boxed_mut::<TsHighlightCursor, _>(1, CURSOR_META, TsHighlightCursor::close);
     0
 }
 
@@ -1631,181 +1622,129 @@ fn parse_i32(bytes: &[u8]) -> Option<i32> {
     core::str::from_utf8(bytes).ok()?.parse::<i32>().ok()
 }
 
-unsafe fn compile_injection_pattern(
-    q: *mut c_void,
-    pattern_idx: u32,
+fn compile_injection_pattern_steps<'a>(
+    steps: &[PredicateStep],
     captures: &[InjCaptureRole],
+    read_str: &impl Fn(u32) -> &'a [u8],
 ) -> Option<InjPatternPlan> {
-    // SAFETY: `q` is a live `TSQuery *` validated by `reovim_ts_query_check`.
-    unsafe {
-        let mut step_count = 0u32;
-        let steps = ts_query_predicates_for_pattern(q, pattern_idx, &mut step_count);
-        let mut plan = InjPatternPlan::default();
-        if step_count == 0 {
-            return Some(plan);
+    let mut plan = InjPatternPlan::default();
+    for slice in steps.split(|step| step.kind == 0) {
+        if slice.is_empty() {
+            continue;
         }
-
-        let mut i = 0usize;
-        let total = step_count as usize;
-        while i < total {
-            let start = i;
-            while i < total && (*steps.add(i)).kind != 0 {
-                i += 1;
-            }
-            let slice = core::slice::from_raw_parts(steps.add(start), i - start);
-            if i < total {
-                i += 1;
-            }
-            if slice.is_empty() {
-                continue;
-            }
-            if slice[0].kind != 2 {
-                return None;
-            }
-            let mut name_len = 0u32;
-            let name_ptr = ts_query_string_value_for_id(q, slice[0].value, &mut name_len);
-            let name = core::slice::from_raw_parts(name_ptr, name_len as usize);
-
-            if name.ends_with(b"!") {
-                match name {
-                    b"set!" => {
-                        // Only match-level `#set! key [value]` for standard injection keys.
-                        if slice.len() < 2 || slice[1].kind != 2 {
-                            return None;
-                        }
-                        let mut klen = 0u32;
-                        let kptr = ts_query_string_value_for_id(q, slice[1].value, &mut klen);
-                        let key = core::slice::from_raw_parts(kptr, klen as usize);
-                        match key {
-                            b"injection.language" => {
-                                if slice.len() != 3 || slice[2].kind != 2 {
-                                    return None;
-                                }
-                                let mut vlen = 0u32;
-                                let vptr =
-                                    ts_query_string_value_for_id(q, slice[2].value, &mut vlen);
-                                plan.injection_language = Some(Box::from(
-                                    core::slice::from_raw_parts(vptr, vlen as usize),
-                                ));
-                            }
-                            b"injection.self" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_self = true;
-                            }
-                            b"injection.parent" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_parent = true;
-                            }
-                            b"injection.combined" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_combined = true;
-                            }
-                            b"injection.include-children" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_include_children = true;
-                            }
-                            _ => return None,
-                        }
+        if slice[0].kind != 2 {
+            return None;
+        }
+        let name = read_str(slice[0].value);
+        if name.ends_with(b"!") {
+            match name {
+                b"set!" => {
+                    // Only match-level `#set! key [value]` for standard injection keys.
+                    if slice.len() < 2 || slice[1].kind != 2 {
+                        return None;
                     }
-                    b"offset!" => {
-                        if slice.len() < 2 || slice.len() > 6 || slice[1].kind != 1 {
-                            return None;
-                        }
-                        let cap = slice[1].value;
-                        // Only support `#offset!` on `@injection.content` captures; fall back if
-                        // applied to `@injection.language` or `@injection.filename`.
-                        if captures.get(cap as usize).copied() != Some(InjCaptureRole::Content) {
-                            return None;
-                        }
-                        let mut off = [0i32; 4];
-                        for (idx, step) in slice[2..].iter().enumerate() {
-                            if step.kind != 2 {
+                    match read_str(slice[1].value) {
+                        b"injection.language" => {
+                            if slice.len() != 3 || slice[2].kind != 2 {
                                 return None;
                             }
-                            let mut vlen = 0u32;
-                            let vptr = ts_query_string_value_for_id(q, step.value, &mut vlen);
-                            let val = core::slice::from_raw_parts(vptr, vlen as usize);
-                            off[idx] = parse_i32(val)?;
+                            plan.injection_language = Some(Box::from(read_str(slice[2].value)));
                         }
-                        if let Some(existing) =
-                            plan.capture_offsets.iter_mut().find(|(c, _)| *c == cap)
-                        {
-                            existing.1 = off;
-                        } else {
-                            plan.capture_offsets.push((cap, off));
+                        b"injection.self" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_self = true;
                         }
+                        b"injection.parent" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_parent = true;
+                        }
+                        b"injection.combined" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_combined = true;
+                        }
+                        b"injection.include-children" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_include_children = true;
+                        }
+                        _ => return None,
                     }
-                    _ => return None,
                 }
-                continue;
+                b"offset!" => {
+                    if slice.len() < 2 || slice.len() > 6 || slice[1].kind != 1 {
+                        return None;
+                    }
+                    let cap = slice[1].value;
+                    // Only support `#offset!` on `@injection.content` captures; fall back if
+                    // applied to `@injection.language` or `@injection.filename`.
+                    if captures.get(cap as usize).copied() != Some(InjCaptureRole::Content) {
+                        return None;
+                    }
+                    let mut off = [0i32; 4];
+                    for (idx, step) in slice[2..].iter().enumerate() {
+                        if step.kind != 2 {
+                            return None;
+                        }
+                        off[idx] = parse_i32(read_str(step.value))?;
+                    }
+                    if let Some(existing) = plan.capture_offsets.iter_mut().find(|(c, _)| *c == cap)
+                    {
+                        existing.1 = off;
+                    } else {
+                        plan.capture_offsets.push((cap, off));
+                    }
+                }
+                _ => return None,
             }
-
-            plan.predicates.push(compile_pred_step(q, name, slice)?);
+            continue;
         }
-        Some(plan)
+        plan.predicates
+            .push(compile_pred_step(name, slice, read_str)?);
     }
+    Some(plan)
 }
 
 /// `vim.rvim.ts_compile_injection_plan(ts_query)` -> `TsInjectionPlan?`
 extern "C-unwind" fn ts_compile_injection_plan(lua: LuaStack) -> i32 {
-    let s = lua.as_ptr();
-    // SAFETY: Lua passes `(ts_query)` on a live state.
-    unsafe {
-        let q = reovim_ts_query_check(lua, 1);
-        let capture_count = ts_query_capture_count(q);
-        let mut captures = Vec::with_capacity(capture_count as usize);
-        for i in 0..capture_count {
-            let mut len = 0u32;
-            let ptr = ts_query_capture_name_for_id(q, i, &mut len);
-            let name = core::slice::from_raw_parts(ptr, len as usize);
-            let role = match name {
-                b"injection.content" => InjCaptureRole::Content,
-                b"injection.language" => InjCaptureRole::Language,
-                b"injection.filename" => InjCaptureRole::Filename,
-                _ => InjCaptureRole::Ignored,
-            };
-            captures.push(role);
-        }
-
-        let pattern_count = ts_query_pattern_count(q);
-        let mut patterns = Vec::with_capacity(pattern_count as usize);
-        for p in 0..pattern_count {
-            let Some(plan) = compile_injection_pattern(q, p, &captures) else {
-                lua_pushnil(s);
-                return 1;
-            };
-            patterns.push(plan);
-        }
-
-        let ud =
-            lua_newuserdata(s, size_of::<*mut TsInjectionPlan>()).cast::<*mut TsInjectionPlan>();
-        *ud = ptr::null_mut();
-        lua_getfield(s, -10000, INJ_PLAN_META.as_ptr().cast());
-        lua_setmetatable(s, -2);
-        *ud = Box::into_raw(Box::new(TsInjectionPlan { captures, patterns }));
-        1
+    let q = TsQueryRef::from_lua(lua, 1);
+    let capture_count = q.capture_count();
+    let mut captures = Vec::with_capacity(capture_count as usize);
+    for i in 0..capture_count {
+        let role = match q.capture_name(i) {
+            b"injection.content" => InjCaptureRole::Content,
+            b"injection.language" => InjCaptureRole::Language,
+            b"injection.filename" => InjCaptureRole::Filename,
+            _ => InjCaptureRole::Ignored,
+        };
+        captures.push(role);
     }
+
+    let read_str = |id: u32| q.string_value(id);
+    let pattern_count = q.pattern_count();
+    let mut patterns = Vec::with_capacity(pattern_count as usize);
+    for p in 0..pattern_count {
+        let Some(plan) =
+            compile_injection_pattern_steps(q.predicates_for_pattern(p), &captures, &read_str)
+        else {
+            lua.push_nil();
+            return 1;
+        };
+        patterns.push(plan);
+    }
+
+    lua.push_boxed(TsInjectionPlan { captures, patterns }, INJ_PLAN_META);
+    1
 }
 
 extern "C-unwind" fn ts_inj_plan_gc(lua: LuaStack) -> i32 {
-    let ud = lua
-        .check_udata(1, INJ_PLAN_META)
-        .cast::<*mut TsInjectionPlan>();
-    // SAFETY: `__gc` receives a `reovim_ts_inj_plan` userdata created via `Box::into_raw`.
-    unsafe {
-        if !(*ud).is_null() {
-            drop(Box::from_raw(*ud));
-            *ud = ptr::null_mut();
-        }
-    }
+    drop(lua.take_boxed::<TsInjectionPlan>(1, INJ_PLAN_META));
     0
 }
 
@@ -2254,5 +2193,94 @@ mod tests {
         );
         assert_eq!(apply_range_offset(0, 0, 1, 0, [-1, 0, 0, 0]), None);
         assert_eq!(apply_range_offset(2, 5, 2, 5, [0, 1, 0, 0]), None);
+    }
+
+    #[test]
+    fn compile_pattern_steps_handles_directives_and_predicates() {
+        let strings: [&[u8]; 7] = [
+            b"set!",
+            b"priority",
+            b"120",
+            b"not-any-of?",
+            b"foo",
+            b"bar",
+            b"unknown!",
+        ];
+        let read_str = |id: u32| strings[id as usize];
+        let step = |kind, value| PredicateStep { kind, value };
+
+        let steps = [
+            step(2, 0),
+            step(2, 1),
+            step(2, 2),
+            step(0, 0),
+            step(2, 3),
+            step(1, 0),
+            step(2, 4),
+            step(2, 5),
+            step(0, 0),
+        ];
+        let plan = compile_pattern_steps(&steps, &read_str).expect("valid pattern plan");
+        assert_eq!(plan.pattern_priority, Some(120));
+        assert_eq!(plan.predicates.len(), 1);
+        match &plan.predicates[0] {
+            Pred::AnyOf {
+                capture,
+                literals,
+                negated,
+            } => {
+                assert_eq!(*capture, 0);
+                assert!(*negated);
+                assert_eq!(
+                    literals.iter().map(|b| b.as_ref()).collect::<Vec<_>>(),
+                    vec![b"bar".as_slice(), b"foo".as_slice()]
+                );
+            }
+            _ => panic!("expected AnyOf predicate"),
+        }
+
+        // Unsupported directive must bail out (None -> Lua fallback)
+        let bad = [step(2, 6), step(0, 0)];
+        assert!(compile_pattern_steps(&bad, &read_str).is_none());
+    }
+
+    #[test]
+    fn compile_injection_pattern_steps_handles_set_and_offset() {
+        let strings: [&[u8]; 7] = [
+            b"set!",
+            b"injection.language",
+            b"lua",
+            b"injection.combined",
+            b"offset!",
+            b"0",
+            b"1",
+        ];
+        let read_str = |id: u32| strings[id as usize];
+        let step = |kind, value| PredicateStep { kind, value };
+        let captures = [InjCaptureRole::Content, InjCaptureRole::Language];
+
+        let steps = [
+            step(2, 0),
+            step(2, 1),
+            step(2, 2),
+            step(0, 0),
+            step(2, 0),
+            step(2, 3),
+            step(0, 0),
+            step(2, 4),
+            step(1, 0),
+            step(2, 5),
+            step(2, 6),
+            step(0, 0),
+        ];
+        let plan = compile_injection_pattern_steps(&steps, &captures, &read_str)
+            .expect("valid injection plan");
+        assert_eq!(plan.injection_language.as_deref(), Some(b"lua".as_slice()));
+        assert!(plan.injection_combined);
+        assert_eq!(plan.capture_offsets, vec![(0, [0, 1, 0, 0])]);
+
+        // `#offset!` on a non-content capture must bail out
+        let bad_offset = [step(2, 4), step(1, 1), step(2, 5), step(0, 0)];
+        assert!(compile_injection_pattern_steps(&bad_offset, &captures, &read_str).is_none());
     }
 }

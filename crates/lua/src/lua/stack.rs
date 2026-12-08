@@ -493,6 +493,57 @@ impl LuaStack {
         unsafe { lua_touserdata(self.0, idx) }
     }
 
+    /// Allocates a Lua userdata holding a `Box<T>` pointer and attaches registry metatable `meta`.
+    /// The metatable is attached before storing the pointer so a Lua error cannot leak `val`.
+    pub(crate) fn push_boxed<T>(self, val: T, meta: &core::ffi::CStr) {
+        let ud = self
+            .new_userdata(core::mem::size_of::<*mut T>())
+            .cast::<*mut T>();
+        self.get_field(-10000, meta);
+        self.set_metatable(-2);
+        // SAFETY: `ud` was just allocated by `lua_newuserdata` with `size_of::<*mut T>()`;
+        // `get_field`/`set_metatable` cannot collect the userdata sitting on top of the stack.
+        unsafe { *ud = Box::into_raw(Box::new(val)) };
+    }
+
+    /// Takes ownership of a `Box<T>` stored in userdata `idx` (validated against `meta`),
+    /// nulling the userdata slot to prevent double-free on subsequent `__gc` or method calls.
+    pub(crate) fn take_boxed<T>(self, idx: i32, meta: &core::ffi::CStr) -> Option<Box<T>> {
+        let ud = self.check_udata(idx, meta).cast::<*mut T>();
+        // SAFETY: `check_udata` guarantees `ud` points to a userdata created by `push_boxed::<T>`
+        // with matching metatable `meta`; when non-null it owns a `Box<T>`.
+        unsafe {
+            let ptr = *ud;
+            if ptr.is_null() {
+                None
+            } else {
+                *ud = ptr::null_mut();
+                Some(Box::from_raw(ptr))
+            }
+        }
+    }
+
+    /// Borrows the `T` stored in userdata `idx` (validated against `meta`) for the duration of `f`.
+    /// Returns `None` if the userdata has already been finalized/taken.
+    pub(crate) fn with_boxed_mut<T, R>(
+        self,
+        idx: i32,
+        meta: &core::ffi::CStr,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        let ud = self.check_udata(idx, meta).cast::<*mut T>();
+        // SAFETY: `check_udata` guarantees `ud` points to a userdata created by `push_boxed::<T>`
+        // with matching metatable `meta`; when non-null the `Box<T>` is live for this call.
+        let val = unsafe {
+            let ptr = *ud;
+            if ptr.is_null() {
+                return None;
+            }
+            &mut *ptr
+        };
+        Some(f(val))
+    }
+
     #[inline]
     pub(crate) fn load_buffer(self, buf: &[u8], name: &core::ffi::CStr) -> i32 {
         // SAFETY: `self.0` is a live `lua_State*`, `buf` is valid for `buf.len()`, and `name` is NUL-terminated.

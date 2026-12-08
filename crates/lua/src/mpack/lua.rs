@@ -156,49 +156,19 @@ struct SessionState {
     unpacker: i32,
 }
 
-#[repr(C)]
-struct BoxedUdata<T> {
-    inner: *mut T,
+fn with_unpacker<R>(lua: LuaStack, index: i32, f: impl FnOnce(&mut UnpackerState) -> R) -> R {
+    lua.with_boxed_mut(index, UNPACKER_META_NAME, f)
+        .unwrap_or_else(|| lua.raise_error("mpack.Unpacker already finalized"))
 }
 
-fn push_boxed_udata<T>(lua: LuaStack, val: T, meta: &CStr) {
-    let ud = lua
-        .new_userdata(size_of::<BoxedUdata<T>>())
-        .cast::<BoxedUdata<T>>();
-    // SAFETY: `ud` was just allocated by `lua_newuserdata` with `size_of::<BoxedUdata<T>>()`.
-    unsafe { (*ud).inner = Box::into_raw(Box::new(val)) };
-    lua.get_field(LUA_REGISTRYINDEX, meta);
-    lua.set_metatable(-2);
+fn with_packer<R>(lua: LuaStack, index: i32, f: impl FnOnce(&mut PackerState) -> R) -> R {
+    lua.with_boxed_mut(index, PACKER_META_NAME, f)
+        .unwrap_or_else(|| lua.raise_error("mpack.Packer already finalized"))
 }
 
-fn take_boxed_udata<T>(lua: LuaStack, index: i32, meta: &CStr) -> Option<Box<T>> {
-    let bx = lua.check_udata(index, meta).cast::<BoxedUdata<T>>();
-    // SAFETY: `luaL_checkudata` guarantees `bx` points to a `BoxedUdata<T>`; `inner` is owned if non-null.
-    unsafe {
-        if (*bx).inner.is_null() {
-            None
-        } else {
-            let state = Box::from_raw((*bx).inner);
-            (*bx).inner = ptr::null_mut();
-            Some(state)
-        }
-    }
-}
-
-fn check_boxed_udata<T>(
-    lua: LuaStack,
-    index: i32,
-    meta: &CStr,
-    finalized_msg: &str,
-) -> &'static mut T {
-    let bx = lua.check_udata(index, meta).cast::<BoxedUdata<T>>();
-    // SAFETY: `luaL_checkudata` guarantees `bx` points to a valid `BoxedUdata<T>` userdata.
-    unsafe {
-        if (*bx).inner.is_null() {
-            lua.raise_error(finalized_msg);
-        }
-        &mut *(*bx).inner
-    }
+fn with_session<R>(lua: LuaStack, index: i32, f: impl FnOnce(&mut SessionState) -> R) -> R {
+    lua.with_boxed_mut(index, SESSION_META_NAME, f)
+        .unwrap_or_else(|| lua.raise_error("mpack.Session already finalized"))
 }
 
 fn register_metatable(lua: LuaStack, meta: &CStr, methods: &[SafeLuaLReg]) {
@@ -302,33 +272,6 @@ fn lmpack_objlen(lua: LuaStack, is_array: Option<&mut bool>) -> u32 {
         *flag = isarr && max == len;
     }
     len.min(u32::MAX as usize) as u32
-}
-
-fn check_unpacker(lua: LuaStack, index: i32) -> &'static mut UnpackerState {
-    check_boxed_udata(
-        lua,
-        index,
-        UNPACKER_META_NAME,
-        "mpack.Unpacker already finalized",
-    )
-}
-
-fn check_packer(lua: LuaStack, index: i32) -> &'static mut PackerState {
-    check_boxed_udata(
-        lua,
-        index,
-        PACKER_META_NAME,
-        "mpack.Packer already finalized",
-    )
-}
-
-fn check_session(lua: LuaStack, index: i32) -> &'static mut SessionState {
-    check_boxed_udata(
-        lua,
-        index,
-        SESSION_META_NAME,
-        "mpack.Session already finalized",
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -969,8 +912,7 @@ extern "C-unwind" fn lmpack_unpacker_new(lua: LuaStack) -> i32 {
         }
         ext = lmpack_ref(lua, reg);
     }
-    push_boxed_udata(
-        lua,
+    lua.push_boxed(
         UnpackerState {
             reader: UnpackerReader::default(),
             stack: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
@@ -990,7 +932,7 @@ extern "C-unwind" fn lmpack_unpacker_new(lua: LuaStack) -> i32 {
 }
 
 extern "C-unwind" fn lmpack_unpacker_delete(lua: LuaStack) -> i32 {
-    if let Some(state) = take_boxed_udata::<UnpackerState>(lua, 1, UNPACKER_META_NAME) {
+    if let Some(state) = lua.take_boxed::<UnpackerState>(1, UNPACKER_META_NAME) {
         if state.ext != LUA_NOREF {
             lmpack_unref(lua, state.reg, state.ext);
         }
@@ -1004,30 +946,31 @@ extern "C-unwind" fn lmpack_unpacker_unpack(lua: LuaStack) -> i32 {
     if !(2..=3).contains(&argc) {
         lua.raise_error("expecting between 2 and 3 arguments");
     }
-    let u = check_unpacker(lua, 1);
-    let input = lua.check_lstring(2);
-    let startpos = if argc == 3 { lua.check_number(3) } else { 1.0 };
-    if startpos <= 0.0 {
-        return lua.arg_error(3, c"start position must be greater than zero");
-    }
-    if (startpos as usize) as f64 != startpos {
-        return lua.arg_error(3, c"start position must be an integer");
-    }
-    let start = startpos as usize;
-    if start > input.len() {
-        return lua.arg_error(
-            3,
-            c"start position must be less than or equal to the input string length",
-        );
-    }
-    let offset = start - 1;
-    let slice = &input[offset..];
-    let (result, consumed) = unpacker_unpack_str(lua, u, slice);
-    if result == MPACK_EOF {
-        lua.push_nil();
-    }
-    lua.push_integer((offset + consumed + 1) as isize);
-    2
+    with_unpacker(lua, 1, |u| {
+        let input = lua.check_lstring(2);
+        let startpos = if argc == 3 { lua.check_number(3) } else { 1.0 };
+        if startpos <= 0.0 {
+            return lua.arg_error(3, c"start position must be greater than zero");
+        }
+        if (startpos as usize) as f64 != startpos {
+            return lua.arg_error(3, c"start position must be an integer");
+        }
+        let start = startpos as usize;
+        if start > input.len() {
+            return lua.arg_error(
+                3,
+                c"start position must be less than or equal to the input string length",
+            );
+        }
+        let offset = start - 1;
+        let slice = &input[offset..];
+        let (result, consumed) = unpacker_unpack_str(lua, u, slice);
+        if result == MPACK_EOF {
+            lua.push_nil();
+        }
+        lua.push_integer((offset + consumed + 1) as isize);
+        2
+    })
 }
 
 extern "C-unwind" fn lmpack_packer_new(lua: LuaStack) -> i32 {
@@ -1067,8 +1010,7 @@ extern "C-unwind" fn lmpack_packer_new(lua: LuaStack) -> i32 {
             lua.pop(1);
         }
     }
-    push_boxed_udata(
-        lua,
+    lua.push_boxed(
         PackerState {
             frames: Vec::with_capacity(MPACK_MAX_OBJECT_DEPTH as usize),
             max_depth: None,
@@ -1085,7 +1027,7 @@ extern "C-unwind" fn lmpack_packer_new(lua: LuaStack) -> i32 {
 }
 
 extern "C-unwind" fn lmpack_packer_delete(lua: LuaStack) -> i32 {
-    if let Some(state) = take_boxed_udata::<PackerState>(lua, 1, PACKER_META_NAME) {
+    if let Some(state) = lua.take_boxed::<PackerState>(1, PACKER_META_NAME) {
         if state.ext != LUA_NOREF {
             lmpack_unref(lua, state.reg, state.ext);
         }
@@ -1098,18 +1040,19 @@ extern "C-unwind" fn lmpack_packer_pack(lua: LuaStack) -> i32 {
     if lua.get_top() != 2 {
         lua.raise_error("expecting exactly 2 arguments");
     }
-    let p = check_packer(lua, 1);
-    if p.packing {
-        lua.raise_error(
-            "Packer instance already working. Use another Packer or mpack.encode() if you need to encode from the ext handler",
-        );
-    }
-    let mut out = Vec::with_capacity(128);
-    p.packing = true;
-    let _ = packer_unparse(lua, p, 2, &mut out);
-    p.packing = false;
-    lua.push_bytes(&out);
-    1
+    with_packer(lua, 1, |p| {
+        if p.packing {
+            lua.raise_error(
+                "Packer instance already working. Use another Packer or mpack.encode() if you need to encode from the ext handler",
+            );
+        }
+        let mut out = Vec::with_capacity(128);
+        p.packing = true;
+        let _ = packer_unparse(lua, p, 2, &mut out);
+        p.packing = false;
+        lua.push_bytes(&out);
+        1
+    })
 }
 
 extern "C-unwind" fn lmpack_session_new(lua: LuaStack) -> i32 {
@@ -1124,8 +1067,7 @@ extern "C-unwind" fn lmpack_session_new(lua: LuaStack) -> i32 {
         }
         unpacker = lmpack_ref(lua, reg);
     }
-    push_boxed_udata(
-        lua,
+    lua.push_boxed(
         SessionState {
             reg,
             session: RpcSession::new(0),
@@ -1141,7 +1083,7 @@ extern "C-unwind" fn lmpack_session_new(lua: LuaStack) -> i32 {
 }
 
 extern "C-unwind" fn lmpack_session_delete(lua: LuaStack) -> i32 {
-    if let Some(state) = take_boxed_udata::<SessionState>(lua, 1, SESSION_META_NAME) {
+    if let Some(state) = lua.take_boxed::<SessionState>(1, SESSION_META_NAME) {
         lmpack_unref(lua, state.reg, state.unpacker);
         lua.unref_registry(LUA_REGISTRYINDEX, state.reg);
     }
@@ -1153,99 +1095,100 @@ extern "C-unwind" fn lmpack_session_receive(lua: LuaStack) -> i32 {
     if !(2..=3).contains(&argc) {
         lua.raise_error("expecting between 2 and 3 arguments");
     }
-    let s = check_session(lua, 1);
-    let full = lua.check_lstring(2);
-    let startpos = if argc == 3 { lua.check_number(3) } else { 1.0 };
-    if startpos <= 0.0 {
-        return lua.arg_error(3, c"start position must be greater than zero");
-    }
-    if (startpos as usize) as f64 != startpos {
-        return lua.arg_error(3, c"start position must be an integer");
-    }
-    let start = startpos as usize;
-    if start > full.len() {
-        return lua.arg_error(
-            3,
-            c"start position must be less than or equal to the input string length",
-        );
-    }
-    let offset = start - 1;
-    let mut pos = offset;
+    with_session(lua, 1, |s| {
+        let full = lua.check_lstring(2);
+        let startpos = if argc == 3 { lua.check_number(3) } else { 1.0 };
+        if startpos <= 0.0 {
+            return lua.arg_error(3, c"start position must be greater than zero");
+        }
+        if (startpos as usize) as f64 != startpos {
+            return lua.arg_error(3, c"start position must be an integer");
+        }
+        let start = startpos as usize;
+        if start > full.len() {
+            return lua.arg_error(
+                3,
+                c"start position must be less than or equal to the input string length",
+            );
+        }
+        let offset = start - 1;
+        let mut pos = offset;
 
-    let mut rcount = 3;
-    let mut unpacker: Option<&mut UnpackerState> = None;
-    if s.unpacker != LUA_REFNIL {
-        lmpack_geti(lua, s.reg, s.unpacker);
-        unpacker = Some(check_unpacker(lua, -1));
-        rcount += 2;
-        lua.pop(1);
-    }
-
-    loop {
-        if s.unpacked_type == MPACK_EOF {
+        let mut rcount = 3;
+        let has_unpacker = s.unpacker != LUA_REFNIL;
+        if has_unpacker {
+            lmpack_geti(lua, s.reg, s.unpacker);
+            rcount += 2;
+            with_unpacker(lua, -1, |u| {
+                lua.pop(1);
+                loop {
+                    if s.unpacked_type == MPACK_EOF {
+                        let (ty, n) = s.session.receive_slice(&full[pos..], &mut s.unpacked_msg);
+                        pos += n;
+                        s.unpacked_type = ty;
+                        if s.unpacked_type == MPACK_EOF {
+                            break;
+                        }
+                    }
+                    let (res, n) = unpacker_unpack_str(lua, u, &full[pos..]);
+                    pos += n;
+                    if res == MPACK_EOF {
+                        break;
+                    }
+                    if s.method_or_error == LUA_NOREF {
+                        s.method_or_error = lmpack_ref(lua, s.reg);
+                    } else {
+                        s.args_or_result = lmpack_ref(lua, s.reg);
+                        break;
+                    }
+                }
+            });
+        } else if s.unpacked_type == MPACK_EOF {
             let (ty, n) = s.session.receive_slice(&full[pos..], &mut s.unpacked_msg);
             pos += n;
             s.unpacked_type = ty;
-            if unpacker.is_none() || s.unpacked_type == MPACK_EOF {
-                break;
-            }
         }
-        let Some(u) = unpacker.as_deref_mut() else {
-            break;
-        };
-        let (res, n) = unpacker_unpack_str(lua, u, &full[pos..]);
-        pos += n;
-        if res == MPACK_EOF {
-            break;
-        }
-        if s.method_or_error == LUA_NOREF {
-            s.method_or_error = lmpack_ref(lua, s.reg);
-        } else {
-            s.args_or_result = lmpack_ref(lua, s.reg);
-            break;
-        }
-    }
 
-    let done =
-        s.unpacked_type != MPACK_EOF && (s.args_or_result != LUA_NOREF || unpacker.is_none());
-    if !done {
-        lua.push_nil();
-        lua.push_nil();
-        if unpacker.is_some() {
+        let done = s.unpacked_type != MPACK_EOF && (s.args_or_result != LUA_NOREF || !has_unpacker);
+        if !done {
             lua.push_nil();
             lua.push_nil();
+            if has_unpacker {
+                lua.push_nil();
+                lua.push_nil();
+            }
+            lua.push_integer((pos + 1) as isize);
+            return rcount;
+        }
+
+        match s.unpacked_type {
+            MPACK_RPC_REQUEST => {
+                lua.push_cstr(c"request");
+                lua.push_number(f64::from(s.unpacked_msg.id));
+            }
+            MPACK_RPC_RESPONSE => {
+                lua.push_cstr(c"response");
+                lmpack_geti(lua, s.reg, s.unpacked_msg.data);
+            }
+            MPACK_RPC_NOTIFICATION => {
+                lua.push_cstr(c"notification");
+                lua.push_nil();
+            }
+            _ => lua.raise_error("invalid msgpack-rpc string"),
+        }
+        s.unpacked_type = MPACK_EOF;
+
+        if has_unpacker {
+            lmpack_geti(lua, s.reg, s.method_or_error);
+            lmpack_geti(lua, s.reg, s.args_or_result);
+            lmpack_unref(lua, s.reg, s.method_or_error);
+            lmpack_unref(lua, s.reg, s.args_or_result);
+            s.method_or_error = LUA_NOREF;
+            s.args_or_result = LUA_NOREF;
         }
         lua.push_integer((pos + 1) as isize);
-        return rcount;
-    }
-
-    match s.unpacked_type {
-        MPACK_RPC_REQUEST => {
-            lua.push_cstr(c"request");
-            lua.push_number(f64::from(s.unpacked_msg.id));
-        }
-        MPACK_RPC_RESPONSE => {
-            lua.push_cstr(c"response");
-            lmpack_geti(lua, s.reg, s.unpacked_msg.data);
-        }
-        MPACK_RPC_NOTIFICATION => {
-            lua.push_cstr(c"notification");
-            lua.push_nil();
-        }
-        _ => lua.raise_error("invalid msgpack-rpc string"),
-    }
-    s.unpacked_type = MPACK_EOF;
-
-    if unpacker.is_some() {
-        lmpack_geti(lua, s.reg, s.method_or_error);
-        lmpack_geti(lua, s.reg, s.args_or_result);
-        lmpack_unref(lua, s.reg, s.method_or_error);
-        lmpack_unref(lua, s.reg, s.args_or_result);
-        s.method_or_error = LUA_NOREF;
-        s.args_or_result = LUA_NOREF;
-    }
-    lua.push_integer((pos + 1) as isize);
-    rcount
+        rcount
+    })
 }
 
 extern "C-unwind" fn lmpack_session_request(lua: LuaStack) -> i32 {
@@ -1253,39 +1196,42 @@ extern "C-unwind" fn lmpack_session_request(lua: LuaStack) -> i32 {
     if !(1..=2).contains(&top) {
         lua.raise_error("expecting 1 or 2 arguments");
     }
-    let s = check_session(lua, 1);
-    let data = if lua.type_at(2) <= 0 {
-        LUA_NOREF
-    } else {
-        lmpack_ref(lua, s.reg)
-    };
-    let bytes = s.session.encode_request(data);
-    lua.push_bytes(&bytes);
-    1
+    with_session(lua, 1, |s| {
+        let data = if lua.type_at(2) <= 0 {
+            LUA_NOREF
+        } else {
+            lmpack_ref(lua, s.reg)
+        };
+        let bytes = s.session.encode_request(data);
+        lua.push_bytes(&bytes);
+        1
+    })
 }
 
 extern "C-unwind" fn lmpack_session_reply(lua: LuaStack) -> i32 {
     if lua.get_top() != 2 {
         lua.raise_error("expecting exactly 2 arguments");
     }
-    let s = check_session(lua, 1);
-    let id = lua.to_number(2);
-    if (id as usize) as f64 != id || !(0.0..=f64::from(u32::MAX)).contains(&id) {
-        return lua.arg_error(2, c"invalid request id");
-    }
-    let bytes = s.session.encode_reply(id as u32);
-    lua.push_bytes(&bytes);
-    1
+    with_session(lua, 1, |s| {
+        let id = lua.to_number(2);
+        if (id as usize) as f64 != id || !(0.0..=f64::from(u32::MAX)).contains(&id) {
+            return lua.arg_error(2, c"invalid request id");
+        }
+        let bytes = s.session.encode_reply(id as u32);
+        lua.push_bytes(&bytes);
+        1
+    })
 }
 
 extern "C-unwind" fn lmpack_session_notify(lua: LuaStack) -> i32 {
     if lua.get_top() != 1 {
         lua.raise_error("expecting exactly 1 argument");
     }
-    let s = check_session(lua, 1);
-    let bytes = s.session.encode_notify();
-    lua.push_bytes(&bytes);
-    1
+    with_session(lua, 1, |s| {
+        let bytes = s.session.encode_notify();
+        lua.push_bytes(&bytes);
+        1
+    })
 }
 
 extern "C-unwind" fn lmpack_nil_tostring(lua: LuaStack) -> i32 {

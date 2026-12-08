@@ -43,10 +43,6 @@ pub(super) const IOSIZE: usize = 1025;
 pub(super) const TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION: u32 = 13;
 pub(super) const TREE_SITTER_LANGUAGE_VERSION: u32 = 15;
 
-pub(super) fn io_buff() -> *mut u8 {
-    crate::startup::globals_retired::IObuff.get().cast()
-}
-
 pub(super) fn bump_query_count() {
     reovim_base::editor_globals::inc_tslua_query_parse_count();
 }

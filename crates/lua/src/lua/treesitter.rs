@@ -482,19 +482,27 @@ binding!(reovim_ts_node_named_descendant_for_range, (s), {
     1
 });
 
+/// Allocates a Lua userdata storing a single Tree-sitter handle pointer and attaches `meta`.
+pub(super) fn push_ts_ptr(lua: LuaStack, pointer: *const c_void, meta: TsMeta) {
+    let output = lua
+        .new_userdata(size_of::<*const c_void>())
+        .cast::<*const c_void>();
+    // SAFETY: `output` was just allocated by `lua.new_userdata` with `size_of::<*const c_void>()`.
+    unsafe { *output = pointer };
+    push_meta(lua, meta);
+    lua.set_metatable(-2);
+}
+
 /// # Safety
 /// Tree ownership transfers to a Native Lua userdata with the original metatable.
 pub unsafe extern "C-unwind" fn reovim_ts_push_tree(state: *mut State, tree: *const c_void) {
-    unsafe {
-        if tree.is_null() {
-            lua_pushnil(state);
-            return;
-        }
-        let output = lua_newuserdata(state, size_of::<*const c_void>()).cast::<*const c_void>();
-        *output = tree;
-        push_meta(LuaStack::from_raw(state), TsMeta::Tree);
-        lua_setmetatable(state, -2);
+    // SAFETY: `state` is a live `lua_State*`.
+    let lua = unsafe { LuaStack::from_raw(state) };
+    if tree.is_null() {
+        lua.push_nil();
+        return;
     }
+    push_ts_ptr(lua, tree, TsMeta::Tree);
 }
 unsafe fn tree(state: *mut State) -> *const c_void {
     // SAFETY: `check_udata` validates `TsMeta::Tree` userdata storing a `*const c_void` tree pointer.

@@ -10,7 +10,7 @@ pub struct Registration {
     pub(super) callback: crate::lua::stack::SafeLuaFn,
 }
 use crate::ffi::{
-    luajit::{lua_isstring, luaL_newmetatable, luaL_register},
+    luajit::{luaL_newmetatable, luaL_register},
     treesitter::{ts_parser_new, ts_parser_set_language, ts_query_new, ts_set_allocator},
 };
 pub fn reovim_ts_load_wasm(lua: LuaStack) -> ! {
@@ -20,56 +20,64 @@ pub extern "C-unwind" fn reovim_ts_add_object(lua: LuaStack) -> i32 {
     language::reovim_ts_add_language(lua, false)
 }
 pub extern "C-unwind" fn reovim_ts_push_parser(lua: LuaStack) -> i32 {
-    let state = lua.as_ptr();
-    // SAFETY: `state` is a live `lua_State*`; parser userdata gets its metatable after language assignment.
-    unsafe {
-        let lang = language::reovim_ts_language_check(state, 1);
-        let userdata = lua_newuserdata(state, size_of::<*mut c_void>()).cast::<*mut c_void>();
-        *userdata = ts_parser_new();
-        if !ts_parser_set_language(*userdata, lang) {
-            ts_parser_delete(*userdata);
-            let name = luaL_checklstring(state, 1, ptr::null_mut());
-            return luaL_error(state, c"Failed to load language : %s".as_ptr().cast(), name);
+    let lang = language::reovim_ts_language_check(lua, 1);
+    // SAFETY: `lang` is a valid `TSLanguage*` returned by `reovim_ts_language_check`.
+    let parser = unsafe {
+        let p = ts_parser_new();
+        if ts_parser_set_language(p, lang) {
+            p
+        } else {
+            ts_parser_delete(p);
+            ptr::null_mut()
         }
-        push_meta(LuaStack::from_raw(state), TsMeta::Parser);
-        lua_setmetatable(state, -2);
-        1
+    };
+    if parser.is_null() {
+        let name = String::from_utf8_lossy(lua.check_lstring(1)).into_owned();
+        lua.raise_error(&format!("Failed to load language : {name}"));
     }
+    push_ts_ptr(lua, parser, TsMeta::Parser);
+    1
 }
 /// # Safety
 /// Query source is retained on the Lua stack throughout parsing and error formatting.
 pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
-    let state = lua.as_ptr();
-    // SAFETY: `state` is a live `lua_State*`; query source stays rooted on the Lua stack.
-    unsafe {
-        if lua_gettop(state) < 2 || lua_isstring(state, 1) == 0 || lua_isstring(state, 2) == 0 {
-            return luaL_error(state, c"string expected".as_ptr().cast());
-        }
-        let lang = language::reovim_ts_language_check(state, 1);
-        let mut length = 0;
-        let source = lua_tolstring(state, 2, &mut length);
-        retired::bump_query_count();
-        let mut offset = 0;
-        let mut kind = 0;
-        let query = ts_query_new(lang, source, length as u32, &mut offset, &mut kind);
-        if query.is_null() {
-            // Native IOSIZE is fixed; the assertion is part of the C layout contract.
-            let mut error = [0u8; 1025];
+    if lua.get_top() < 2 || !lua.is_string(1) || !lua.is_string(2) {
+        lua.raise_error("string expected");
+    }
+    let lang = language::reovim_ts_language_check(lua, 1);
+    let source = lua.bytes_at(2);
+    retired::bump_query_count();
+    let mut offset = 0;
+    let mut kind = 0;
+    // SAFETY: `lang` is a valid `TSLanguage*`; `source` is rooted on the Lua stack for this call.
+    let query = unsafe {
+        ts_query_new(
+            lang,
+            source.as_ptr(),
+            source.len() as u32,
+            &mut offset,
+            &mut kind,
+        )
+    };
+    if query.is_null() {
+        let mut error = [0u8; 1025];
+        // SAFETY: `source` is rooted on the Lua stack; `error` has length `IOSIZE` (1025).
+        let msg = unsafe {
             reovim_ts_query_error_string(
-                source,
+                source.as_ptr(),
                 offset as i32,
                 kind,
                 error.as_mut_ptr(),
                 retired::IOSIZE,
             );
-            return luaL_error(state, c"%s".as_ptr().cast(), error.as_ptr());
-        }
-        let userdata = lua_newuserdata(state, size_of::<*mut c_void>()).cast::<*mut c_void>();
-        *userdata = query;
-        push_meta(LuaStack::from_raw(state), TsMeta::Query);
-        lua_setmetatable(state, -2);
-        1
+            CStr::from_ptr(error.as_ptr().cast())
+                .to_string_lossy()
+                .into_owned()
+        };
+        lua.raise_error(&msg);
     }
+    push_ts_ptr(lua, query, TsMeta::Query);
+    1
 }
 /// # Safety
 /// Native metatable registration arrays are terminated Lua function tables.
@@ -90,10 +98,10 @@ pub unsafe extern "C-unwind" fn reovim_ts_build_meta(
 /// # Safety
 /// Native registrations stay live and operate on the library table atop the Lua stack.
 pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
-    // SAFETY: `state` is a live `lua_State*` with the library table at stack top.
-    let lua = unsafe { LuaStack::from_raw(state) };
-    // SAFETY: `state` is live and `reovim_ts_metas` / allocator functions are static.
-    unsafe {
+    // SAFETY: `state` is a live `lua_State*` with the library table at stack top;
+    // `reovim_ts_metas` and allocator callbacks are static.
+    let lua = unsafe {
+        let lua = LuaStack::from_raw(state);
         for (idx, m) in retired::metas().iter().enumerate() {
             reovim_ts_build_meta(state, m.name, m.functions);
             lua_getfield(state, -10000, m.name);
@@ -106,7 +114,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State) {
             retired::xrealloc,
             retired::xfree,
         );
-    }
+        lua
+    };
     for r in retired::registrations() {
         lua.push_cclosure(r.callback, 0);
         lua.set_field(-2, r.name);
