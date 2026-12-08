@@ -22,7 +22,7 @@ use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
     ptr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicI32, AtomicU64, Ordering},
 };
 use reovim_base::{
     allocation,
@@ -166,9 +166,8 @@ pub unsafe fn switch_message(pat: *const u8) {
     }
 }
 #[inline]
-pub unsafe fn fold(c: i32) -> i32 {
-    // SAFETY: pure Unicode case-fold lookup.
-    unsafe { text_unicode::reovim_text_fold(c, 1024, utf8proc_decompose_char) }
+pub fn fold(c: i32) -> i32 {
+    reovim_base::utf8proc::fold_single(c)
 }
 #[inline]
 pub unsafe fn compare(a: *const u8, b: *const u8, na: usize, nb: usize) -> i32 {
@@ -222,11 +221,26 @@ pub union Location {
     pub ptr: *mut u8,
     pub pos: Pos,
 }
+impl Location {
+    const fn zeroed() -> Self {
+        Self {
+            ptr: ptr::null_mut(),
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Saved {
     pub location: Location,
     pub len: i32,
+}
+impl Saved {
+    const fn zeroed() -> Self {
+        Self {
+            location: Location::zeroed(),
+            len: 0,
+        }
+    }
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -304,6 +318,38 @@ pub struct Rex {
     pub alt_listid: i32,
     pub zgroups: i32,
 }
+impl Rex {
+    const fn zeroed() -> Self {
+        Self {
+            single: ptr::null_mut(),
+            multi: ptr::null_mut(),
+            startp: ptr::null_mut(),
+            endp: ptr::null_mut(),
+            startpos: ptr::null_mut(),
+            endpos: ptr::null_mut(),
+            win: ptr::null_mut(),
+            buf: ptr::null_mut(),
+            first: 0,
+            maxline: 0,
+            linebreak: false,
+            line_number: 0,
+            line: ptr::null_mut(),
+            input: ptr::null_mut(),
+            clear: 0,
+            clear_z: 0,
+            ic: false,
+            icombine: false,
+            nobreak: false,
+            maxcol: 0,
+            zend: 0,
+            backref: 0,
+            groups: 0,
+            listid: 0,
+            alt_listid: 0,
+            zgroups: 0,
+        }
+    }
+}
 #[repr(C)]
 pub struct SubMatch {
     pub single: *mut Match,
@@ -311,6 +357,17 @@ pub struct SubMatch {
     pub first: i32,
     pub maxline: i32,
     pub linebreak: i32,
+}
+impl SubMatch {
+    const fn zeroed() -> Self {
+        Self {
+            single: ptr::null_mut(),
+            multi: ptr::null_mut(),
+            first: 0,
+            maxline: 0,
+            linebreak: 0,
+        }
+    }
 }
 #[repr(C)]
 pub struct State {
@@ -332,6 +389,14 @@ pub struct Frag {
     pub start: *mut State,
     pub out: *mut PtrList,
 }
+impl Frag {
+    const fn zeroed() -> Self {
+        Self {
+            start: ptr::null_mut(),
+            out: ptr::null_mut(),
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MultiPos {
@@ -339,6 +404,16 @@ pub struct MultiPos {
     pub end_line: i32,
     pub start_col: i32,
     pub end_col: i32,
+}
+impl MultiPos {
+    const fn zeroed() -> Self {
+        Self {
+            start_line: 0,
+            end_line: 0,
+            start_col: 0,
+            end_col: 0,
+        }
+    }
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -352,16 +427,40 @@ pub union Positions {
     pub multi: [MultiPos; 10],
     pub single: [LinePos; 10],
 }
+impl Positions {
+    const fn zeroed() -> Self {
+        Self {
+            multi: [MultiPos::zeroed(); 10],
+        }
+    }
+}
 #[repr(C)]
 pub struct Sub {
     pub used: i32,
     pub positions: Positions,
     pub original_col: i32,
 }
+impl Sub {
+    const fn zeroed() -> Self {
+        Self {
+            used: 0,
+            positions: Positions::zeroed(),
+            original_col: 0,
+        }
+    }
+}
 #[repr(C)]
 pub struct Subs {
     pub normal: Sub,
     pub syntax: Sub,
+}
+impl Subs {
+    const fn zeroed() -> Self {
+        Self {
+            normal: Sub::zeroed(),
+            syntax: Sub::zeroed(),
+        }
+    }
 }
 #[repr(C)]
 pub struct Pim {
@@ -743,8 +842,16 @@ pub(crate) fn add_temp() -> *mut Subs {
     REOVIM_ADDSTATE_TEMP.get()
 }
 #[inline(always)]
-pub(crate) fn add_depth() -> *mut i32 {
-    REOVIM_ADDSTATE_DEPTH.get()
+pub(crate) fn add_depth_get() -> i32 {
+    REOVIM_ADDSTATE_DEPTH.load(Ordering::Relaxed)
+}
+#[inline(always)]
+pub(crate) fn add_depth_inc() -> i32 {
+    REOVIM_ADDSTATE_DEPTH.fetch_add(1, Ordering::Relaxed) + 1
+}
+#[inline(always)]
+pub(crate) fn add_depth_sub(delta: i32) {
+    REOVIM_ADDSTATE_DEPTH.fetch_sub(delta, Ordering::Relaxed);
 }
 #[inline(always)]
 pub fn ext_in() -> *mut *mut ExtMatch {
@@ -975,8 +1082,7 @@ fn find_char_in_slice(slice: &[u8], c: i32) -> Option<usize> {
         return memchr::memchr(c as u8, slice);
     }
     let mut encoded = [0u8; 7];
-    // SAFETY: `encoded` has 7 bytes, sufficient for `reovim_utf_char2bytes` (max 6 bytes + NUL).
-    let n = unsafe { unicode::reovim_utf_char2bytes(c, encoded.as_mut_ptr()) } as usize;
+    let n = unicode::char2bytes_slice(c, &mut encoded);
     memchr::memmem::find(slice, &encoded[..n])
 }
 
@@ -2124,32 +2230,19 @@ kernel!(re_num_cmp,(value:u32,p:*const u8)->i32, {
 });
 const COMPILE_SCRATCH_MAX_BYTES: usize = 256 * 1024;
 
-/// Thread-local scratch pool for NFA compilation (`post` bytecode buffer and `Frag` stack).
+/// Thread-local Safe Rust `Vec`-backed scratch pool for NFA compilation (`post` bytecode buffer
+/// and `Frag` stack). Owning `Vec`s guarantees zero leaks across early returns and eliminates
+/// manual `xmalloc`/`xrealloc`/`xfree` management.
 struct NfaCompileScratch {
-    post: (*mut i32, usize),
-    frag: (*mut Frag, usize),
+    post: Vec<i32>,
+    frag: Vec<Frag>,
 }
 
 impl NfaCompileScratch {
     const fn new() -> Self {
         Self {
-            post: (ptr::null_mut(), 0),
-            frag: (ptr::null_mut(), 0),
-        }
-    }
-}
-
-impl Drop for NfaCompileScratch {
-    fn drop(&mut self) {
-        if !self.post.0.is_null() {
-            // SAFETY: pointer was allocated via `alloc`.
-            unsafe { free(self.post.0.cast()) };
-            self.post = (ptr::null_mut(), 0);
-        }
-        if !self.frag.0.is_null() {
-            // SAFETY: pointer was allocated via `alloc`.
-            unsafe { free(self.frag.0.cast()) };
-            self.frag = (ptr::null_mut(), 0);
+            post: Vec::new(),
+            frag: Vec::new(),
         }
     }
 }
@@ -2159,90 +2252,52 @@ std::thread_local! {
         const { core::cell::RefCell::new(NfaCompileScratch::new()) };
 }
 
-pub(crate) unsafe fn take_post_buf(min_len: usize) -> (*mut i32, usize) {
-    let (ptr, cap) = NFA_COMPILE_SCRATCH.with(|cell| {
+pub(crate) fn take_post_buf(min_len: usize) -> (*mut i32, usize) {
+    NFA_COMPILE_SCRATCH.with(|cell| {
         let mut s = cell.borrow_mut();
-        let out = s.post;
-        s.post = (ptr::null_mut(), 0);
-        out
-    });
-    if !ptr.is_null() && cap >= min_len {
-        return (ptr, cap);
-    }
-    let bytes = min_len * size_of::<i32>();
-    // SAFETY: `h` is a valid `RegexHost`; `ptr` is either null or owned by `h.alloc`.
-    let new_ptr = unsafe {
-        if ptr.is_null() {
-            alloc(bytes).cast::<i32>()
-        } else {
-            reovim_regex_realloc(ptr.cast(), bytes).cast::<i32>()
+        if s.post.len() < min_len {
+            s.post.resize(min_len, 0);
         }
-    };
-    (new_ptr, min_len)
+        (s.post.as_mut_ptr(), s.post.len())
+    })
 }
 
-pub(crate) unsafe fn return_post_buf(ptr: *mut i32, cap: usize) {
-    if ptr.is_null() {
-        return;
-    }
-    if cap * size_of::<i32>() > COMPILE_SCRATCH_MAX_BYTES {
-        // SAFETY: `ptr` was allocated via `h.alloc`/`reovim_regex_realloc`.
-        unsafe { free(ptr.cast()) };
-        return;
-    }
-    let prev = NFA_COMPILE_SCRATCH.with(|cell| {
+pub(crate) fn grow_post_buf(new_len: usize) -> (*mut i32, usize) {
+    NFA_COMPILE_SCRATCH.with(|cell| {
         let mut s = cell.borrow_mut();
-        let old = s.post.0;
-        s.post = (ptr, cap);
-        old
-    });
-    if !prev.is_null() {
-        // SAFETY: `prev` was allocated via `h.alloc`/`reovim_regex_realloc`.
-        unsafe { free(prev.cast()) };
-    }
-}
-
-pub(crate) unsafe fn take_frag_stack(min_len: usize) -> (*mut Frag, usize) {
-    let (ptr, cap) = NFA_COMPILE_SCRATCH.with(|cell| {
-        let mut s = cell.borrow_mut();
-        let out = s.frag;
-        s.frag = (ptr::null_mut(), 0);
-        out
-    });
-    if !ptr.is_null() && cap >= min_len {
-        return (ptr, cap);
-    }
-    let bytes = min_len * size_of::<Frag>();
-    // SAFETY: `h` is a valid `RegexHost`; `ptr` is either null or owned by `h.alloc`.
-    let new_ptr = unsafe {
-        if ptr.is_null() {
-            alloc(bytes).cast::<Frag>()
-        } else {
-            reovim_regex_realloc(ptr.cast(), bytes).cast::<Frag>()
+        if s.post.len() < new_len {
+            s.post.resize(new_len, 0);
         }
-    };
-    (new_ptr, min_len)
+        (s.post.as_mut_ptr(), s.post.len())
+    })
 }
 
-pub(crate) unsafe fn return_frag_stack(ptr: *mut Frag, cap: usize) {
-    if ptr.is_null() {
-        return;
-    }
-    if cap * size_of::<Frag>() > COMPILE_SCRATCH_MAX_BYTES {
-        // SAFETY: `ptr` was allocated via `h.alloc`/`reovim_regex_realloc`.
-        unsafe { free(ptr.cast()) };
-        return;
-    }
-    let prev = NFA_COMPILE_SCRATCH.with(|cell| {
+pub(crate) fn return_post_buf() {
+    NFA_COMPILE_SCRATCH.with(|cell| {
         let mut s = cell.borrow_mut();
-        let old = s.frag.0;
-        s.frag = (ptr, cap);
-        old
+        if s.post.capacity() * size_of::<i32>() > COMPILE_SCRATCH_MAX_BYTES {
+            s.post = Vec::new();
+        }
     });
-    if !prev.is_null() {
-        // SAFETY: `prev` was allocated via `h.alloc`/`reovim_regex_realloc`.
-        unsafe { free(prev.cast()) };
-    }
+}
+
+pub(crate) fn take_frag_stack(min_len: usize) -> (*mut Frag, usize) {
+    NFA_COMPILE_SCRATCH.with(|cell| {
+        let mut s = cell.borrow_mut();
+        if s.frag.len() < min_len {
+            s.frag.resize(min_len, Frag::zeroed());
+        }
+        (s.frag.as_mut_ptr(), s.frag.len())
+    })
+}
+
+pub(crate) fn return_frag_stack() {
+    NFA_COMPILE_SCRATCH.with(|cell| {
+        let mut s = cell.borrow_mut();
+        if s.frag.capacity() * size_of::<Frag>() > COMPILE_SCRATCH_MAX_BYTES {
+            s.frag = Vec::new();
+        }
+    });
 }
 
 kernel!(nfa_regcomp_start,(s:*mut u8,flags:i32)->(), {
@@ -2342,9 +2397,9 @@ kernel!(realloc_post_list,()->(), {
     let start = *post_start();
     let n = (*post_end()).offset_from(start) as usize * 3 / 2;
     let offset = (*post_ptr()).offset_from(start);
-    let p = reovim_regex_realloc(start.cast(), n * size_of::<i32>()).cast::<i32>();
+    let (p, cap) = grow_post_buf(n);
     *post_ptr() = p.offset(offset);
-    *post_end() = p.add(n);
+    *post_end() = p.add(cap);
     *post_start() = p;
 });
 kernel!(#[inline] alloc_state,(c:i32,out:*mut State,out1:*mut State)->*mut State, {
@@ -2696,12 +2751,34 @@ pub unsafe extern "C" fn shape(
 pub unsafe extern "C" fn tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
     // SAFETY: Caller passes valid option string and output array pointer on the main thread.
     unsafe {
-        tabstop_set_with(
-            var,
-            array,
-            crate::upcalls::reovim_upcall_l5e_i_native_message,
-            crate::upcalls::reovim_upcall_l5e_i_native_message_arg,
-        )
+        let spec = core::ffi::CStr::from_ptr(var.cast()).to_bytes();
+        match parse_tabstop_spec_bytes(spec) {
+            Ok(None) => {
+                *array = ptr::null_mut();
+                true
+            }
+            Ok(Some(values)) => {
+                let count = values.len();
+                let buf = malloc((count + 1) * size_of::<i32>()).cast::<i32>();
+                *buf = count as i32;
+                ptr::copy_nonoverlapping(values.as_ptr(), buf.add(1), count);
+                *array = buf;
+                true
+            }
+            Err(TabstopParseError::MustBePositive) => {
+                crate::upcalls::reovim_upcall_l5e_i_native_message(
+                    c"E487: Argument must be positive".as_ptr().cast(),
+                );
+                false
+            }
+            Err(TabstopParseError::InvalidAt(offset)) => {
+                crate::spell_affix::semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[crate::spell_affix::FormatArg::Str(var.add(offset))],
+                );
+                false
+            }
+        }
     }
 }
 /// Pure Safe Rust base-10 `strtol` parser returning `(value, bytes_consumed)`.
@@ -2789,42 +2866,6 @@ pub fn parse_tabstop_spec_bytes(spec: &[u8]) -> Result<Option<Vec<i32>>, Tabstop
     Ok(Some(values))
 }
 
-unsafe fn tabstop_set_with(
-    var: *mut u8,
-    array: *mut *mut i32,
-    message: unsafe extern "C-unwind" fn(*const u8),
-    _message_arg: unsafe extern "C-unwind" fn(*const u8, *const u8),
-) -> bool {
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        let spec = core::ffi::CStr::from_ptr(var.cast()).to_bytes();
-        match parse_tabstop_spec_bytes(spec) {
-            Ok(None) => {
-                *array = ptr::null_mut();
-                true
-            }
-            Ok(Some(values)) => {
-                let count = values.len();
-                let buf = malloc((count + 1) * size_of::<i32>()).cast::<i32>();
-                *buf = count as i32;
-                ptr::copy_nonoverlapping(values.as_ptr(), buf.add(1), count);
-                *array = buf;
-                true
-            }
-            Err(TabstopParseError::MustBePositive) => {
-                message(c"E487: Argument must be positive".as_ptr().cast());
-                false
-            }
-            Err(TabstopParseError::InvalidAt(offset)) => {
-                crate::spell_affix::semsg_fmt(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(var.add(offset))],
-                );
-                false
-            }
-        }
-    }
-}
 fn tabstop_at_slice(col: i32, ts: i64, vts: &[i32], left: bool) -> i32 {
     let Some(&last) = vts.last() else {
         return ts as i32;
@@ -2993,107 +3034,85 @@ const fn tabstop_first_slice(vts: &[i32]) -> i32 {
 #[cfg(test)]
 mod indent_host_tests {
     use super::*;
-    use std::sync::{LazyLock, Mutex};
 
-    static ERRORS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+    #[test]
+    fn tabstop_spec_parser_and_slice_helpers() {
+        let parsed = parse_tabstop_spec_bytes(b"4,8,12").unwrap().unwrap();
+        assert_eq!(parsed, vec![4, 8, 12]);
+        assert_eq!(tabstop_first_slice(&parsed), 4);
+        assert_eq!(tabstop_first_slice(&[]), 8);
+        assert_eq!(tabstop_at_slice(0, 8, &parsed, false), 4);
+        assert_eq!(tabstop_at_slice(5, 8, &parsed, false), 8);
+        assert_eq!(tabstop_start_slice(6, 8, &parsed), 4);
+        assert_eq!(tabstop_fromto_slice(0, 12, 8, &parsed), (2, 0));
 
-    unsafe extern "C-unwind" fn test_msg(msg: *const u8) {
-        // SAFETY: Test callback receives NUL-terminated error strings.
-        let s = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }
-            .to_string_lossy()
-            .into_owned();
-        ERRORS.lock().unwrap().push(s);
-    }
-    unsafe extern "C-unwind" fn test_msg_arg(msg: *const u8, arg: *const u8) {
-        // SAFETY: Test callback receives NUL-terminated error strings.
-        let m = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }.to_string_lossy();
-        // SAFETY: Test callback receives NUL-terminated error strings.
-        let a = unsafe { std::ffi::CStr::from_ptr(arg.cast()) }.to_string_lossy();
-        ERRORS.lock().unwrap().push(m.replace("%s", &a));
+        type ExpectedTabstop<'a> = Result<Option<&'a [i32]>, TabstopParseError>;
+        let cases: &[(&str, ExpectedTabstop<'_>)] = &[
+            ("", Ok(None)),
+            ("0", Ok(None)),
+            ("1", Ok(Some(&[1]))),
+            ("8", Ok(Some(&[8]))),
+            ("1,2,3", Ok(Some(&[1, 2, 3]))),
+            ("9999", Ok(Some(&[9999]))),
+            ("10000", Err(TabstopParseError::InvalidAt(0))),
+            ("-1", Err(TabstopParseError::MustBePositive)),
+            ("+1", Err(TabstopParseError::InvalidAt(0))),
+            (" 1", Err(TabstopParseError::InvalidAt(0))),
+            ("a", Err(TabstopParseError::InvalidAt(0))),
+            ("1,", Err(TabstopParseError::InvalidAt(0))),
+            ("1,,2", Err(TabstopParseError::InvalidAt(2))),
+            ("1,0", Err(TabstopParseError::MustBePositive)),
+            ("0,1", Err(TabstopParseError::MustBePositive)),
+            ("1,-1", Err(TabstopParseError::MustBePositive)),
+            ("2147483648", Err(TabstopParseError::InvalidAt(0))),
+            ("4294967297", Ok(Some(&[1]))),
+            (
+                "999999999999999999999",
+                Err(TabstopParseError::InvalidAt(0)),
+            ),
+            ("1,2x", Err(TabstopParseError::InvalidAt(0))),
+        ];
+        for &(input, expected) in cases {
+            let actual = parse_tabstop_spec_bytes(input.as_bytes());
+            match (actual, expected) {
+                (Ok(None), Ok(None)) => {}
+                (Ok(Some(v)), Ok(Some(exp))) => assert_eq!(v.as_slice(), exp, "input={input:?}"),
+                (Err(e), Err(exp)) => assert_eq!(e, exp, "input={input:?}"),
+                (got, exp) => panic!("input={input:?}: got {got:?}, expected {exp:?}"),
+            }
+        }
     }
 
     #[test]
-    fn tabstop_set_uses_direct_strtol_and_atoi_without_host_callbacks() {
-        // SAFETY: Test passes valid local stack pointers for tabstop_set.
-        unsafe {
-            let mut arr: *mut i32 = ptr::null_mut();
-            let mut spec = *b"4,8,12\0";
-            assert!(tabstop_set_with(
-                spec.as_mut_ptr(),
-                &mut arr,
-                test_msg,
-                test_msg_arg
-            ));
-            assert!(!arr.is_null());
-            assert_eq!(core::slice::from_raw_parts(arr, 4), &[3, 4, 8, 12]);
-            assert_eq!(tabstop_count(arr), 3);
-            assert_eq!(reovim_tabstop_first(arr), 4);
-            assert_eq!(tabstop_at(0, 8, arr, false), 4);
-            assert_eq!(tabstop_at(5, 8, arr, false), 8);
-            assert_eq!(tabstop_start(6, 8, arr), 4);
-            let copy = tabstop_copy(arr);
-            assert!(tabstop_eq(arr, copy));
-            free(copy.cast());
-            free(arr.cast());
+    fn safe_fold_find_char_scratch_and_depth_helpers() {
+        assert_eq!(fold(b'A' as i32), b'a' as i32);
+        assert_eq!(fold(b'z' as i32), b'z' as i32);
+        assert_eq!(fold(0x00C9), 0x00E9); // É -> é
+        assert_eq!(fold(0x00DF), 0x00DF); // ß stays unchanged
+        assert_eq!(literal_fold(b'Z' as i32), b'z' as i32);
+        assert_eq!(literal_fold(0x00C9), 0x00E9);
 
-            let cases: &[(&str, bool, &str, &[i32])] = &[
-                ("", true, "", &[]),
-                ("0", true, "", &[]),
-                ("1", true, "", &[1, 1]),
-                ("8", true, "", &[1, 8]),
-                ("1,2,3", true, "", &[3, 1, 2, 3]),
-                ("9999", true, "", &[1, 9999]),
-                ("10000", false, "E475: Invalid argument: 10000", &[]),
-                ("-1", false, "E487: Argument must be positive", &[]),
-                ("+1", false, "E475: Invalid argument: +1", &[]),
-                (" 1", false, "E475: Invalid argument:  1", &[]),
-                ("a", false, "E475: Invalid argument: a", &[]),
-                ("1,", false, "E475: Invalid argument: 1,", &[]),
-                ("1,,2", false, "E475: Invalid argument: ,2", &[]),
-                ("1,0", false, "E487: Argument must be positive", &[]),
-                ("0,1", false, "E487: Argument must be positive", &[]),
-                ("1,-1", false, "E487: Argument must be positive", &[]),
-                (
-                    "2147483648",
-                    false,
-                    "E475: Invalid argument: 2147483648",
-                    &[],
-                ),
-                ("4294967297", true, "", &[1, 1]),
-                (
-                    "999999999999999999999",
-                    false,
-                    "E475: Invalid argument: 999999999999999999999",
-                    &[],
-                ),
-                ("1,2x", false, "E475: Invalid argument: 1,2x", &[]),
-            ];
-            for &(input, expected_ok, expected_err, expected_arr) in cases {
-                ERRORS.lock().unwrap().clear();
-                let mut buf = input.as_bytes().to_vec();
-                buf.push(0);
-                let mut out: *mut i32 = ptr::null_mut();
-                let ok = tabstop_set_with(buf.as_mut_ptr(), &mut out, test_msg, test_msg_arg);
-                assert_eq!(ok, expected_ok, "input={input:?}");
-                let errs = ERRORS.lock().unwrap().clone();
-                if expected_err.is_empty() {
-                    assert!(errs.is_empty(), "input={input:?} errs={errs:?}");
-                } else {
-                    assert_eq!(errs, vec![expected_err.to_string()], "input={input:?}");
-                }
-                if expected_arr.is_empty() {
-                    assert!(out.is_null(), "input={input:?}");
-                } else {
-                    assert!(!out.is_null(), "input={input:?}");
-                    assert_eq!(
-                        core::slice::from_raw_parts(out, expected_arr.len()),
-                        expected_arr,
-                        "input={input:?}"
-                    );
-                    free(out.cast());
-                }
-            }
-        }
+        assert_eq!(find_char_in_slice(b"hello", b'e' as i32), Some(1));
+        assert_eq!(find_char_in_slice("aéb".as_bytes(), 'é' as i32), Some(1));
+        assert_eq!(find_char_in_slice(b"hello", 0), None);
+
+        let (p1, cap1) = take_post_buf(64);
+        assert!(!p1.is_null());
+        assert!(cap1 >= 64);
+        let (p2, cap2) = grow_post_buf(cap1 + 32);
+        assert!(!p2.is_null());
+        assert!(cap2 >= cap1 + 32);
+        return_post_buf();
+
+        let (f1, fcap1) = take_frag_stack(32);
+        assert!(!f1.is_null());
+        assert!(fcap1 >= 32);
+        return_frag_stack();
+
+        let before = add_depth_get();
+        assert_eq!(add_depth_inc(), before + 1);
+        add_depth_sub(1);
+        assert_eq!(add_depth_get(), before);
     }
 
     #[test]
@@ -3635,13 +3654,7 @@ kernel!(skip_to_start,(c:i32,col:*mut i32)->i32, {
 });
 #[inline(always)]
 fn literal_fold(c: i32) -> i32 {
-    // ASCII folding is invariant in the pinned utf_fold implementation.
-    if (0..128).contains(&c) {
-        if (65..=90).contains(&c) { c + 32 } else { c }
-    } else {
-        // SAFETY: Pure Unicode case-folding lookup on process-lifetime host.
-        unsafe { fold(c) }
-    }
+    fold(c)
 }
 /// Ranges up to this width are checked by folding every member, as Neovim does.
 const RANGE_FOLD_SCAN_LIMIT: i64 = 256;
@@ -4761,17 +4774,14 @@ mod literal_boundary_tests {
             for byte in &mut input[len..len + 6] {
                 *byte = 0x80;
             }
-            // SAFETY: both arrays end in NUL and remain readable through each sequence.
-            unsafe {
-                if complete_literal_tail(&pattern[..len]) {
-                    let (mut a, mut b) = (pattern.as_ptr(), input.as_ptr());
-                    while *a != 0 {
-                        let (n, c) = utf8::decode_with_length(a);
-                        let (m, d) = utf8::decode_with_length(b);
-                        assert_eq!(c, d, "pattern={pattern:x?}");
-                        a = a.add(n);
-                        b = b.add(m);
-                    }
+            if complete_literal_tail(&pattern[..len]) {
+                let (mut a, mut b) = (0usize, 0usize);
+                while pattern[a] != 0 {
+                    let (n, c) = utf8::decode_with_length_slice(&pattern[a..]);
+                    let (m, d) = utf8::decode_with_length_slice(&input[b..]);
+                    assert_eq!(c, d, "pattern={pattern:x?}");
+                    a += n;
+                    b += m;
                 }
             }
         }
@@ -4998,10 +5008,8 @@ static POST_START: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static POST_END: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static POST_PTR: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static STATE_PTR: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
-// SAFETY: All-zero representation is valid for repr(C) Rex state.
-static REX: SyncCell<Rex> = SyncCell::new(unsafe { core::mem::zeroed() });
-// SAFETY: All-zero representation is valid for repr(C) SubMatch state.
-static RSM: SyncCell<SubMatch> = SyncCell::new(unsafe { core::mem::zeroed() });
+static REX: SyncCell<Rex> = SyncCell::new(Rex::zeroed());
+static RSM: SyncCell<SubMatch> = SyncCell::new(SubMatch::zeroed());
 static REGSTACK: SyncCell<GArray> = SyncCell::new(GArray {
     len: 0,
     maxlen: 0,
@@ -5023,11 +5031,8 @@ static NFA_TIME_LIMIT: SyncCell<*mut u64> = SyncCell::new(ptr::null_mut());
 static NFA_TIMED_OUT: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: SyncCell<i32> = SyncCell::new(0);
 static NFA_ENDP: SyncCell<*mut SaveExpr> = SyncCell::new(ptr::null_mut());
-static REOVIM_ADDSTATE_TEMP: SyncCell<Subs> = SyncCell::new(
-    // SAFETY: All-zero representation is valid for `#[repr(C)]` `Subs` scratch buffer.
-    unsafe { core::mem::zeroed() },
-);
-static REOVIM_ADDSTATE_DEPTH: SyncCell<i32> = SyncCell::new(0);
+static REOVIM_ADDSTATE_TEMP: SyncCell<Subs> = SyncCell::new(Subs::zeroed());
+static REOVIM_ADDSTATE_DEPTH: AtomicI32 = AtomicI32::new(0);
 static RE_EXTMATCH_IN: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
 static RE_EXTMATCH_OUT: SyncCell<*mut ExtMatch> = SyncCell::new(ptr::null_mut());
 static NFA_TIME_COUNT: SyncCell<i32> = SyncCell::new(0);
@@ -5054,8 +5059,7 @@ static BRACE_MAX: SyncCell<[i64; 10]> = SyncCell::new([0; 10]);
 static BRACE_COUNT: SyncCell<[i32; 10]> = SyncCell::new([0; 10]);
 static BL_MINVAL: SyncCell<i64> = SyncCell::new(0);
 static BL_MAXVAL: SyncCell<i64> = SyncCell::new(0);
-// SAFETY: All-zero representation is valid for repr(C) Saved lookbehind state.
-static BEHIND_POS: SyncCell<Saved> = SyncCell::new(unsafe { core::mem::zeroed() });
+static BEHIND_POS: SyncCell<Saved> = SyncCell::new(Saved::zeroed());
 
 static META_FLAGS: [u8; 128] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

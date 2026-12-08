@@ -120,12 +120,10 @@ unsafe fn match_follows(mut state: *const State, depth: i32) -> bool {
     }
 }
 
-struct Depth(*mut i32);
+struct Depth;
 impl Drop for Depth {
     fn drop(&mut self) {
-        unsafe {
-            *self.0 -= 1;
-        }
+        add_depth_sub(1);
     }
 }
 
@@ -216,12 +214,10 @@ unsafe fn register_state_thread(
 
 // Sequential epsilon states share this loop; NOPEN still registers its thread.
 // Keep logical depth occupied until the following recursive expansion returns.
-struct EpsilonDepth(*mut i32, i32);
+struct EpsilonDepth(i32);
 impl Drop for EpsilonDepth {
     fn drop(&mut self) {
-        unsafe {
-            *self.0 -= self.1;
-        }
+        add_depth_sub(self.0);
     }
 }
 #[cold]
@@ -234,17 +230,17 @@ unsafe fn addstate_epsilon(
     off_arg: i32,
 ) -> *mut Subs {
     unsafe {
-        let mut depth = EpsilonDepth(add_depth(), 0);
+        let mut depth = EpsilonDepth(0);
         loop {
-            if *add_depth() >= 4999 || subs.is_null() {
+            if add_depth_get() >= 4999 || subs.is_null() {
                 return ptr::null_mut();
             }
             let c = (*state).c;
             if !matches!(c, NFA_EMPTY | NFA_NCLOSE | NFA_NOPEN) {
                 return addstate(l, state, subs, pim, off_arg);
             }
-            *add_depth() += 1;
-            depth.1 += 1;
+            add_depth_inc();
+            depth.0 += 1;
             if c == NFA_NOPEN {
                 let (next_subs, expand) = register_state_thread(l, state, subs, pim, off_arg, c);
                 subs = next_subs;
@@ -265,9 +261,9 @@ unsafe fn addstate(
     off_arg: i32,
 ) -> *mut Subs {
     unsafe {
-        *add_depth() += 1;
-        let _depth = Depth(add_depth());
-        if *add_depth() >= 5000 || subs.is_null() {
+        let current_depth = add_depth_inc();
+        let _depth = Depth;
+        if current_depth >= 5000 || subs.is_null() {
             return ptr::null_mut();
         }
         let here = off_arg <= -10;
@@ -329,7 +325,7 @@ unsafe fn addstate(
             NFA_EMPTY | NFA_NOPEN | NFA_NCLOSE => {
                 let next = (*state).out;
                 // Classify by state semantics, never by input or chain length.
-                if *add_depth() < 4999 && matches!((*next).c, NFA_EMPTY | NFA_NCLOSE) {
+                if add_depth_get() < 4999 && matches!((*next).c, NFA_EMPTY | NFA_NCLOSE) {
                     subs = addstate_epsilon(l, next, subs, pim, off_arg);
                 } else {
                     subs = addstate(l, next, subs, pim, off_arg);
@@ -1479,13 +1475,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             (*prog).pattern = alloc(len + 1).cast();
             ptr::copy_nonoverlapping(expr, (*prog).pattern, len + 1);
         }
-        let post_start = *post_start();
-        let post_cap = if post_start.is_null() {
-            0
-        } else {
-            (*post_end()).offset_from(post_start) as usize
-        };
-        super::return_post_buf(post_start, post_cap);
+        super::return_post_buf();
         *super::post_start() = ptr::null_mut();
         *post_ptr() = ptr::null_mut();
         *post_end() = ptr::null_mut();
@@ -1607,7 +1597,7 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
             return ptr::null_mut();
         }
         let stack_need = *nstate() as usize + 1;
-        let (stack, stack_cap) = super::take_frag_stack(stack_need);
+        let (stack, _stack_cap) = super::take_frag_stack(stack_need);
         let mut stackp = stack;
         let stack_end = stack.add(stack_need);
         let result = 'build: {
@@ -1828,7 +1818,7 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
             patch(e.out, matched);
             e.start
         };
-        super::return_frag_stack(stack, stack_cap);
+        super::return_frag_stack();
         result
     }
 }
