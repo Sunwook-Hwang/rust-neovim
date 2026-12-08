@@ -85,7 +85,14 @@ pub struct ProviderOptions {
     pub present: u64,
     pub refs: [i32; 9],
 }
-use crate::startup::globals_retired::namespace_localscope;
+use crate::startup::globals_retired::{namespace_localscope, next_namespace_id};
+
+fn sync_next_namespace_id(next_id: i32) {
+    // SAFETY: `next_namespace_id` is the exported 4-byte ABI global read by LuaJIT FFI plugins.
+    unsafe {
+        ptr::write(next_namespace_id.get().cast::<u32>(), next_id as u32);
+    }
+}
 
 /// Owned Safe Rust namespace registry replacing the C `namespace_ids` `Map`
 /// and `next_namespace_id` global.
@@ -280,7 +287,12 @@ pub unsafe fn create_namespace(name: String) -> i64 {
         // SAFETY: Caller passes a valid `ApiString` with `name.size` readable bytes.
         unsafe { core::slice::from_raw_parts(name.data, name.size) }
     };
-    NAMESPACES.with(|table| table.borrow_mut().create(bytes))
+    let (id, next_id) = NAMESPACES.with(|table| {
+        let mut table = table.borrow_mut();
+        (table.create(bytes), table.next_id)
+    });
+    sync_next_namespace_id(next_id);
+    id
 }
 unsafe fn namespaces(arena: *mut Arena) -> Dict {
     NAMESPACES.with(|table| {
@@ -1514,7 +1526,12 @@ pub use create_namespace as reovim_api_create_namespace_native;
 /// # Safety
 /// Called within the editor's namespace lifecycle.
 pub unsafe extern "C" fn reovim_api_create_anonymous_namespace_native() -> i32 {
-    NAMESPACES.with(|table| table.borrow_mut().create(&[]) as i32)
+    let (id, next_id) = NAMESPACES.with(|table| {
+        let mut table = table.borrow_mut();
+        (table.create(&[]) as i32, table.next_id)
+    });
+    sync_next_namespace_id(next_id);
+    id
 }
 /// # Safety
 /// Namespace metadata and fallback string are borrowed.
