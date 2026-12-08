@@ -59,7 +59,10 @@ pub(crate) unsafe fn convert(name: *mut u8, enc: *mut u8, fd: *mut i32) -> *mut 
             }
         };
         if let Some(code) = error {
-            reovim_msg(super::retired::read_conversion_error(code), 0);
+            reovim_msg(
+                super::retired::read_conversion_error(code).as_ptr().cast(),
+                0,
+            );
             if !temp.is_null() {
                 reovim_os_remove(temp);
                 reovim_xfree(temp.cast());

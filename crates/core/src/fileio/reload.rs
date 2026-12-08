@@ -85,7 +85,10 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 || buf != *current
                 || super::read_support::move_lines(buf, backup) == 0
             {
-                retired::reload_error(0, live_buf.read(bf::FNAME).cast_const());
+                retired::reload_error(
+                    retired::ReloadError::PrepareFailed,
+                    live_buf.read(bf::FNAME).cast_const(),
+                );
                 saved = 0;
             }
         }
@@ -109,7 +112,10 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             ) != 1
             {
                 if !crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
-                    retired::reload_error(1, live_buf.read(bf::FNAME).cast_const());
+                    retired::reload_error(
+                        retired::ReloadError::ReloadFailed,
+                        live_buf.read(bf::FNAME).cast_const(),
+                    );
                 }
                 if backup_valid() && buf == *current {
                     while !empty(*current) {

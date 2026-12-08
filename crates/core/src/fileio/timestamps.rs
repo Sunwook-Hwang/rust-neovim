@@ -122,7 +122,12 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
     }
 }
 // Return the selected reload and whether an error was displayed.
-unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) -> (Reload, bool) {
+unsafe fn warning(
+    b: *mut c_void,
+    msg: retired::TimestampMsg,
+    help: Option<retired::TimestampMsg>,
+    can_reload: bool,
+) -> (Reload, bool) {
     use reovim_base::typed_refs::{LiveBuffer, buf};
     // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
@@ -131,11 +136,10 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
         });
         let name = reovim_home_replace_save(is_help, fname);
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let msg_bytes = CStr::from_ptr(retired::file_timestamp_translation(id).cast()).to_bytes();
-        let details = help.map_or(c"".as_ptr().cast(), |id| {
-            retired::file_timestamp_translation(id)
-        });
-        let details_bytes = CStr::from_ptr(details.cast()).to_bytes();
+        let msg_bytes = msg.as_cstr().to_bytes();
+        let details_cstr = help.map_or(c"", retired::TimestampMsg::as_cstr);
+        let details = details_cstr.as_ptr().cast::<u8>();
+        let details_bytes = details_cstr.to_bytes();
         let mut out = format_timestamp_warning(msg_bytes, name_bytes);
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
             crate::message::host::warning_index(),
@@ -148,9 +152,12 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
             append_warning_details(&mut out, b"\n", details_bytes);
             reload = match message::reovim_do_dialog(
                 retired::VIM_WARNING,
-                retired::file_timestamp_translation(8),
+                retired::TimestampMsg::DialogTitle.as_cstr().as_ptr().cast(),
                 out.as_ptr(),
-                retired::file_timestamp_translation(9),
+                retired::TimestampMsg::DialogButtons
+                    .as_cstr()
+                    .as_ptr()
+                    .cast(),
                 1,
                 ptr::null(),
                 1,
@@ -301,7 +308,12 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     BUSY.store(false, Ordering::Relaxed);
                     if handled {
                         if !window::reovim_bufref_valid(saved.as_mut_ptr()) {
-                            message::reovim_emsg(retired::file_timestamp_translation(10));
+                            message::reovim_emsg(
+                                retired::TimestampMsg::BufferDeleted
+                                    .as_cstr()
+                                    .as_ptr()
+                                    .cast(),
+                            );
                         }
                         match CStr::from_ptr(
                             crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(
@@ -320,11 +332,18 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         }
                     }
                     if !handled {
+                        use retired::TimestampMsg as TM;
                         match reason {
-                            Reason::Deleted if prev != -1 => warn = Some((0, None, false)),
-                            Reason::Conflict => warn = Some((1, Some(4), true)),
-                            Reason::Changed => warn = Some((2, Some(5), true)),
-                            Reason::Mode => warn = Some((3, Some(6), true)),
+                            Reason::Deleted if prev != -1 => {
+                                warn = Some((TM::NoLongerAvailable, None, false));
+                            }
+                            Reason::Conflict => {
+                                warn = Some((TM::ChangedBoth, Some(TM::HelpW12), true))
+                            }
+                            Reason::Changed => {
+                                warn = Some((TM::ChangedFile, Some(TM::HelpW11), true))
+                            }
+                            Reason::Mode => warn = Some((TM::ChangedMode, Some(TM::HelpW16), true)),
                             Reason::Time => {
                                 live_b.write(buf::MTIME_READ, *sec);
                                 live_b.write(buf::MTIME_READ_NS, *ns);
@@ -337,7 +356,7 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         } else if *flags & 0x10 != 0 && *flags & 0x20 == 0 && reovim_os_path_exists(full) {
             result = 1;
             *flags |= 0x20;
-            warn = Some((7, None, true));
+            warn = Some((retired::TimestampMsg::CreatedAfter, None, true));
         }
         if let Some((id, help, ask)) = warn {
             let (choice, error) = warning(b, id, help, ask);

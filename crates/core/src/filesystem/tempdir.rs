@@ -6,7 +6,8 @@ use super::{
 use crate::allocation::reovim_xmemdupz;
 use crate::environment::{reovim_expand_env, reovim_os_env_exists, reovim_os_get_username};
 use crate::fileio::retired::{
-    MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, temp_log as log, temp_mask, vim_tempdir_dp,
+    MAXPATHL, TEMP_CANDIDATES, TEMP_FILE_PATH_MAXLEN, TempLogEvent, temp_log as log, temp_mask,
+    vim_tempdir_dp,
 };
 use core::{cell::RefCell, ffi::CStr, ptr};
 use std::io::Write;
@@ -121,6 +122,7 @@ unsafe fn set(name: *const u8) -> bool {
 }
 
 unsafe fn make() {
+    // SAFETY: Creates the editor's private temp directory on the main thread using valid local buffers.
     unsafe {
         let mut username = [0u8; 40];
         reovim_os_get_username(username.as_mut_ptr(), username.len());
@@ -146,12 +148,12 @@ unsafe fn make() {
             let mut n = reovim_expand_env(dir, data, (capacity - 64) as i32);
             if !reovim_os_isdir(data) {
                 if CStr::from_ptr(dir.cast()) == c"$TMPDIR" {
-                    log(
-                        i32::from(reovim_os_env_exists(c"TMPDIR".as_ptr().cast(), true)),
-                        data,
-                        username.as_ptr(),
-                        0,
-                    );
+                    let event = if reovim_os_env_exists(c"TMPDIR".as_ptr().cast(), true) {
+                        TempLogEvent::TmpdirNotDir
+                    } else {
+                        TempLogEvent::TmpdirUnset
+                    };
+                    log(event, data, username.as_ptr());
                 }
                 continue;
             }
@@ -175,19 +177,19 @@ unsafe fn make() {
                 append_sep(&mut n);
             } else {
                 if !owned {
-                    log(2, data, username.as_ptr(), 0);
+                    log(TempLogEvent::RootNotOwned, data, username.as_ptr());
                 } else if !is_dir {
-                    log(3, data, username.as_ptr(), 0);
+                    log(TempLogEvent::RootNotDir, data, username.as_ptr());
                 }
                 if (perm & 0o777) != 0o700 {
-                    log(4, data, username.as_ptr(), perm);
+                    log(TempLogEvent::RootBadPerms(perm), data, username.as_ptr());
                 }
                 n -= user.len();
             }
             tmp[n..n + 7].copy_from_slice(b"XXXXXX\0");
             let result = reovim_os_mkdtemp(data, path.as_mut_ptr(), capacity);
             if result != 0 {
-                log(5, data, username.as_ptr(), result);
+                log(TempLogEvent::CreateFailed(result), data, username.as_ptr());
                 continue;
             }
             if set(path.as_ptr()) {
@@ -207,7 +209,12 @@ pub unsafe fn get() -> *mut u8 {
         if cur.is_null() || !reovim_os_isdir(cur) {
             if !cur.is_null() {
                 let count = TEMP_DIR.with(|cell| cell.borrow_mut().record_disappeared());
-                log(if count == 1 { 6 } else { 7 }, cur, ptr::null(), count);
+                let event = if count == 1 {
+                    TempLogEvent::Disappeared
+                } else {
+                    TempLogEvent::DisappearedNotice(count)
+                };
+                log(event, cur, ptr::null());
                 TEMP_DIR.with(|cell| cell.borrow_mut().clear_dir());
             }
             make();

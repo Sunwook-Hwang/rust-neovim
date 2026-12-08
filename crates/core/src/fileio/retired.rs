@@ -18,7 +18,7 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::{MaybeUninit, size_of},
+    mem::size_of,
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
@@ -157,12 +157,33 @@ pub(super) unsafe extern "C-unwind" fn read_changed_error() {
     }
 }
 
-pub(super) unsafe extern "C" fn read_conversion_error(id: i32) -> *const u8 {
-    match id {
-        0 => c"Can't find temp file for conversion".as_ptr().cast(),
-        1 => c"Conversion with 'charconvert' failed".as_ptr().cast(),
-        _ => c"can't read output of 'charconvert'".as_ptr().cast(),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ConversionError {
+    MissingTempFile,
+    ConvertFailed,
+    ReadOutputFailed,
+}
+
+impl ConversionError {
+    pub(super) const fn from_code(code: i32) -> Self {
+        match code {
+            0 => Self::MissingTempFile,
+            1 => Self::ConvertFailed,
+            _ => Self::ReadOutputFailed,
+        }
     }
+
+    pub(super) const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::MissingTempFile => c"Can't find temp file for conversion",
+            Self::ConvertFailed => c"Conversion with 'charconvert' failed",
+            Self::ReadOutputFailed => c"can't read output of 'charconvert'",
+        }
+    }
+}
+
+pub(super) fn read_conversion_error(code: i32) -> &'static CStr {
+    ConversionError::from_code(code).as_cstr()
 }
 
 pub(super) unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
@@ -224,43 +245,64 @@ pub(super) unsafe extern "C" fn file_input_translation(id: i32) -> *const u8 {
         .cast()
 }
 
-pub(super) unsafe extern "C" fn file_timestamp_translation(id: i32) -> *const u8 {
-    const MESSAGES: &[&CStr] = &[
-        c"E211: File \"%s\" no longer available",
-        c"W12: Warning: File \"%s\" has changed and the buffer was changed in Vim as well",
-        c"W11: Warning: File \"%s\" has changed since editing started",
-        c"W16: Warning: Mode of file \"%s\" has changed since editing started",
-        c"See \":help W12\" for more info.",
-        c"See \":help W11\" for more info.",
-        c"See \":help W16\" for more info.",
-        c"W13: Warning: File \"%s\" has been created after editing started",
-        c"Warning",
-        c"&OK\n&Load File\nLoad File &and Options",
-    ];
-    usize::try_from(id)
-        .ok()
-        .and_then(|idx| MESSAGES.get(idx).copied())
-        .unwrap_or(c"E246: FileChangedShell autocommand deleted buffer")
-        .as_ptr()
-        .cast()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TimestampMsg {
+    NoLongerAvailable,
+    ChangedBoth,
+    ChangedFile,
+    ChangedMode,
+    HelpW12,
+    HelpW11,
+    HelpW16,
+    CreatedAfter,
+    DialogTitle,
+    DialogButtons,
+    BufferDeleted,
 }
 
-pub(super) unsafe extern "C-unwind" fn reload_error(id: i32, name: *const u8) {
+impl TimestampMsg {
+    pub(super) const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::NoLongerAvailable => c"E211: File \"%s\" no longer available",
+            Self::ChangedBoth => {
+                c"W12: Warning: File \"%s\" has changed and the buffer was changed in Vim as well"
+            }
+            Self::ChangedFile => c"W11: Warning: File \"%s\" has changed since editing started",
+            Self::ChangedMode => {
+                c"W16: Warning: Mode of file \"%s\" has changed since editing started"
+            }
+            Self::HelpW12 => c"See \":help W12\" for more info.",
+            Self::HelpW11 => c"See \":help W11\" for more info.",
+            Self::HelpW16 => c"See \":help W16\" for more info.",
+            Self::CreatedAfter => {
+                c"W13: Warning: File \"%s\" has been created after editing started"
+            }
+            Self::DialogTitle => c"Warning",
+            Self::DialogButtons => c"&OK\n&Load File\nLoad File &and Options",
+            Self::BufferDeleted => c"E246: FileChangedShell autocommand deleted buffer",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReloadError {
+    PrepareFailed,
+    ReloadFailed,
+}
+
+impl ReloadError {
+    const fn format_cstr(self) -> &'static CStr {
+        match self {
+            Self::PrepareFailed => c"E462: Could not prepare for reloading \"%s\"",
+            Self::ReloadFailed => c"E321: Could not reload \"%s\"",
+        }
+    }
+}
+
+pub(super) unsafe fn reload_error(kind: ReloadError, name: *const u8) {
     // SAFETY: Caller passes a valid NUL-terminated `name` on the main thread.
     unsafe {
-        if id == 0 {
-            semsg_fmt(
-                c"E462: Could not prepare for reloading \"%s\""
-                    .as_ptr()
-                    .cast(),
-                &[FormatArg::Str(name)],
-            );
-        } else {
-            semsg_fmt(
-                c"E321: Could not reload \"%s\"".as_ptr().cast(),
-                &[FormatArg::Str(name)],
-            );
-        }
+        semsg_fmt(kind.format_cstr().as_ptr().cast(), &[FormatArg::Str(name)]);
     }
 }
 
@@ -301,7 +343,19 @@ const LOGLVL_DBG: i32 = 1;
 const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
 
-pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, number: i32) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TempLogEvent {
+    TmpdirUnset,
+    TmpdirNotDir,
+    RootNotOwned,
+    RootNotDir,
+    RootBadPerms(i32),
+    CreateFailed(i32),
+    Disappeared,
+    DisappearedNotice(i32),
+}
+
+pub(crate) unsafe fn temp_log(event: TempLogEvent, path: *const u8, user: *const u8) {
     // SAFETY: `path` and `user` are null or valid NUL-terminated C strings.
     unsafe {
         let p = if path.is_null() {
@@ -314,8 +368,8 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
         } else {
             CStr::from_ptr(user.cast()).to_str().unwrap_or("")
         };
-        match message {
-            0 => {
+        match event {
+            TempLogEvent::TmpdirUnset => {
                 let _ = crate::logging::log_fmt(
                     LOGLVL_DBG,
                     ptr::null(),
@@ -325,7 +379,7 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
                     format_args!("$TMPDIR is unset"),
                 );
             }
-            1 => {
+            TempLogEvent::TmpdirNotDir => {
                 let _ = crate::logging::log_fmt(
                     LOGLVL_WRN,
                     ptr::null(),
@@ -335,7 +389,7 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
                     format_args!("$TMPDIR tempdir not a directory (or does not exist): \"{p}\""),
                 );
             }
-            2 => {
+            TempLogEvent::RootNotOwned => {
                 let _ = crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
@@ -345,7 +399,7 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
                     format_args!("tempdir root not owned by current user ({u}): {p}"),
                 );
             }
-            3 => {
+            TempLogEvent::RootNotDir => {
                 let _ = crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
@@ -355,18 +409,18 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
                     format_args!("tempdir root not a directory: {p}"),
                 );
             }
-            4 => {
+            TempLogEvent::RootBadPerms(perm) => {
                 let _ = crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
-                    format_args!("tempdir root has invalid permissions ({number:o}): {p}"),
+                    format_args!("tempdir root has invalid permissions ({perm:o}): {p}"),
                 );
             }
-            5 => {
-                let err = CStr::from_ptr(UvError(number).message_ptr().cast())
+            TempLogEvent::CreateFailed(code) => {
+                let err = CStr::from_ptr(UvError(code).message_ptr().cast())
                     .to_str()
                     .unwrap_or("");
                 let _ = crate::logging::log_fmt(
@@ -378,7 +432,7 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
                     format_args!("tempdir create failed: {err}: {p}"),
                 );
             }
-            6 => {
+            TempLogEvent::Disappeared => {
                 let _ = crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
@@ -388,15 +442,14 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
                     format_args!("tempdir disappeared (antivirus or broken cleanup job?): {p}"),
                 );
             }
-            7 => {
+            TempLogEvent::DisappearedNotice(count) => {
                 let mut buf = [0u8; 96];
                 let n = crate::message::format_into_stack_buf(
                     &mut buf,
-                    format_args!("E5431: tempdir disappeared ({number} times)"),
+                    format_args!("E5431: tempdir disappeared ({count} times)"),
                 );
                 crate::message::msg_schedule_semsg_bytes(&buf[..n]);
             }
-            _ => {}
         }
     }
 }
@@ -508,11 +561,22 @@ pub fn read_dir_entries_filtered(
     Ok(entries)
 }
 
+fn stat_path(path: *const u8) -> Option<Stat> {
+    let mut st = Stat::default();
+    // SAFETY: Caller passes a valid NUL-terminated path pointer.
+    unsafe { reovim_os_fileinfo(path, &mut st) }.then_some(st)
+}
+
+fn stat_link(path: *const u8) -> Option<Stat> {
+    let mut st = Stat::default();
+    // SAFETY: Caller passes a valid NUL-terminated path pointer.
+    unsafe { reovim_os_fileinfo_link(path, &mut st) }.then_some(st)
+}
+
 pub unsafe extern "C-unwind" fn remove_recursive(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated path pointer.
     unsafe {
-        let mut st = MaybeUninit::<Stat>::zeroed();
-        if !(reovim_os_fileinfo_link(name, st.as_mut_ptr()) && is_mode_dir(st.assume_init().mode)) {
+        if !stat_link(name).is_some_and(|st| is_mode_dir(st.mode)) {
             return if reovim_os_remove(name) == 0 { 0 } else { -1 };
         }
         let base = CStr::from_ptr(name.cast()).to_bytes();
@@ -638,10 +702,7 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
     unsafe {
         #[cfg(unix)]
         {
-            let mut st = MaybeUninit::<Stat>::zeroed();
-            if reovim_os_fileinfo_link(from, st.as_mut_ptr())
-                && is_mode_symlink(st.assume_init().mode)
-            {
+            if stat_link(from).is_some_and(|st| is_mode_symlink(st.mode)) {
                 let mut link = vec![0u8; MAXPATHL + 1];
                 let n = readlink(from, link.as_mut_ptr(), MAXPATHL);
                 let Some(n) = valid_symlink_len(n, link.len()) else {
@@ -693,14 +754,11 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
             }
             use_tmp = true;
         }
-        let mut src = MaybeUninit::<Stat>::zeroed();
-        if !reovim_os_fileinfo(from, src.as_mut_ptr()) {
+        let Some(src) = stat_path(from) else {
             return -1;
-        }
-        let src = src.assume_init();
-        let mut dst = MaybeUninit::<Stat>::zeroed();
-        if reovim_os_fileinfo(to, dst.as_mut_ptr())
-            && reovim_os_fileinfo_id_equal(&raw const src, dst.as_ptr())
+        };
+        if let Some(dst) = stat_path(to)
+            && reovim_os_fileinfo_id_equal(&raw const src, &raw const dst)
         {
             use_tmp = true;
         }
@@ -708,10 +766,7 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
             let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
             for n in 0u8..10 {
                 let tmp = rename_temp_candidate(from_bytes, n);
-                let mut probe = MaybeUninit::<Stat>::zeroed();
-                if !reovim_os_fileinfo(tmp.as_ptr(), probe.as_mut_ptr())
-                    && os_rename(from, tmp.as_ptr()) != 0
-                {
+                if stat_path(tmp.as_ptr()).is_none() && os_rename(from, tmp.as_ptr()) != 0 {
                     if os_rename(tmp.as_ptr(), to) != 0 {
                         return 0;
                     }
@@ -728,8 +783,7 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
         if c_vim_copyfile(from, to) == 0 {
             return -1;
         }
-        let mut again = MaybeUninit::<Stat>::zeroed();
-        if reovim_os_fileinfo(from, again.as_mut_ptr()) {
+        if stat_path(from).is_some() {
             reovim_os_remove(from);
         }
         0
@@ -818,5 +872,38 @@ mod tests {
         assert_eq!(filtered, vec![b"alpha.txt".to_vec(), b"zebra.txt".to_vec()]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typed_fileio_messages_preserve_exact_vim_strings() {
+        assert_eq!(
+            ConversionError::from_code(0).as_cstr(),
+            c"Can't find temp file for conversion"
+        );
+        assert_eq!(
+            ConversionError::from_code(1).as_cstr(),
+            c"Conversion with 'charconvert' failed"
+        );
+        assert_eq!(
+            ConversionError::from_code(99).as_cstr(),
+            c"can't read output of 'charconvert'"
+        );
+        assert_eq!(
+            TimestampMsg::NoLongerAvailable.as_cstr(),
+            c"E211: File \"%s\" no longer available"
+        );
+        assert_eq!(TimestampMsg::DialogTitle.as_cstr(), c"Warning");
+        assert_eq!(
+            TimestampMsg::BufferDeleted.as_cstr(),
+            c"E246: FileChangedShell autocommand deleted buffer"
+        );
+        assert_eq!(
+            ReloadError::PrepareFailed.format_cstr(),
+            c"E462: Could not prepare for reloading \"%s\""
+        );
+        assert_eq!(
+            ReloadError::ReloadFailed.format_cstr(),
+            c"E321: Could not reload \"%s\""
+        );
     }
 }

@@ -51,6 +51,16 @@ fn strip_trailing_crlf(buf: &mut [u8]) {
         buf[n - 1] = 0;
     }
 }
+const fn empty_match() -> Match {
+    Match {
+        prog: ptr::null_mut(),
+        start: [ptr::null_mut(); 10],
+        end: [ptr::null_mut(); 10],
+        col: 0,
+        ic: false,
+    }
+}
+
 unsafe fn path_match(m: &mut Match, line: *mut u8, col: i32) -> bool {
     // SAFETY: `m.prog` is null or a compiled regex program and `line` is NUL-terminated.
     unsafe { !m.prog.is_null() && reovim_vim_regexec_string(m, line, col, false) }
@@ -92,9 +102,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
     unsafe {
         let mut file_line_buf = vec![0u8; LINE_SIZE];
         let file_line = file_line_buf.as_mut_ptr();
-        let mut matched: Match = core::mem::zeroed();
-        let mut include: Match = core::mem::zeroed();
-        let mut define: Match = core::mem::zeroed();
+        let mut matched = empty_match();
+        let mut include = empty_match();
+        let mut define = empty_match();
         'compile: {
             if kind != 3
                 && kind != 2
@@ -672,9 +682,31 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
     }
 }
 
+#[inline]
+pub(crate) unsafe fn split_window() -> bool {
+    // SAFETY: Called on the main thread with valid editor window state.
+    unsafe { crate::value::window::reovim_win_split(0, 0) != 0 }
+}
+pub(crate) use crate::value::window::control::valid_window;
+#[inline]
+pub(crate) unsafe fn enter_window(a0: *mut c_void) {
+    // SAFETY: Caller verified `a0` is a valid window pointer on the main thread.
+    unsafe { crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16) }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{build_path_pattern, strip_trailing_crlf};
+    use super::{build_path_pattern, empty_match, strip_trailing_crlf};
+
+    #[test]
+    fn empty_match_is_zero_initialized() {
+        let m = empty_match();
+        assert!(m.prog.is_null());
+        assert_eq!(m.col, 0);
+        assert!(!m.ic);
+        assert!(m.start.iter().all(|p| p.is_null()));
+        assert!(m.end.iter().all(|p| p.is_null()));
+    }
 
     #[test]
     fn build_path_pattern_wraps_whole_words_and_stops_at_nul() {
@@ -703,16 +735,4 @@ mod tests {
         strip_trailing_crlf(&mut empty);
         assert_eq!(&empty[..1], b"\0");
     }
-}
-
-#[inline]
-pub(crate) unsafe fn split_window() -> bool {
-    // SAFETY: Called on the main thread with valid editor window state.
-    unsafe { crate::value::window::reovim_win_split(0, 0) != 0 }
-}
-pub(crate) use crate::value::window::control::valid_window;
-#[inline]
-pub(crate) unsafe fn enter_window(a0: *mut c_void) {
-    // SAFETY: Caller verified `a0` is a valid window pointer on the main thread.
-    unsafe { crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16) }
 }
