@@ -1597,7 +1597,7 @@ fn stl_postprocess_buf_with(
 
     if maximum > 0
         && width > maximum
-        && (is_statuscolumn || width > MAXIMUM_STATUS_WIDTH)
+        && (!is_statuscolumn || width > MAXIMUM_STATUS_WIDTH)
     {
         let (item_index, trunc_ptr) =
             find_stl_truncation_item(active_items, start).unwrap_or((start, out_base));
@@ -4071,5 +4071,32 @@ mod layout_tests {
         assert_eq!(hls[0].start, pp_ptr.wrapping_add(6));
         assert_eq!(hls[0].user_highlight, 2);
         assert!(hls[1].start.is_null());
+
+        // 4. Statuscolumn does not truncate when `width > maximum` unless `width > MAXIMUM_STATUS_WIDTH`.
+        let mut stc_buf = [0u8; 32];
+        stc_buf[..13].copy_from_slice(b"JAVASCRIPT|\0\0");
+        let mut stc_items = [];
+        let mut stc_seps = [];
+        let stc_outcome = stl_postprocess_buf_with(
+            &mut stc_buf,
+            &mut stc_items,
+            StlPostprocessRecords {
+                start: 0,
+                separators: &mut stc_seps,
+                highlights: None,
+                clicks: None,
+            },
+            StlPostprocessParams {
+                output_length: 11,
+                maximum: 9,
+                fill,
+                is_statuscolumn: true,
+                table: &table,
+                arabic: false,
+            },
+        );
+        assert_eq!(stc_outcome.width, 11);
+        assert_eq!(stc_outcome.truncated_cut, None);
+        assert_eq!(&stc_buf[..12], b"JAVASCRIPT|\0");
     }
 }
