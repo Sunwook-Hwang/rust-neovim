@@ -70,11 +70,7 @@ pub(super) fn quoted(dst: &mut [u8], buffer: Option<LiveBuffer<'_>>, name: Optio
     append_cstr_bytes(dst, b"\" ");
 }
 
-pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &CStr) {
-    let prev = reovim_base::editor_globals::msg_col();
-    if reovim_base::editor_globals::msg_silent() != 0 {
-        return;
-    }
+fn with_io_buf<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
     // SAFETY: Global message I/O buffer is initialized on the main thread for `io_capacity()` bytes.
     let io_buf = unsafe {
         core::slice::from_raw_parts_mut(
@@ -82,9 +78,19 @@ pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &C
             crate::message::host::io_capacity(),
         )
     };
-    let quoted_len = io_buf.len().saturating_sub(100);
-    quoted(&mut io_buf[..quoted_len], buf, name);
-    append_cstr_bytes(io_buf, text.to_bytes());
+    f(io_buf)
+}
+
+pub(super) fn message(buf: Option<LiveBuffer<'_>>, name: Option<&CStr>, text: &CStr) {
+    let prev = reovim_base::editor_globals::msg_col();
+    if reovim_base::editor_globals::msg_silent() != 0 {
+        return;
+    }
+    with_io_buf(|io_buf| {
+        let quoted_len = io_buf.len().saturating_sub(100);
+        quoted(&mut io_buf[..quoted_len], buf, name);
+        append_cstr_bytes(io_buf, text.to_bytes());
+    });
     let scroll = reovim_base::editor_globals::msg_scroll();
     // SAFETY: Runs on the editor main thread where message and option globals are initialized.
     unsafe {
@@ -126,30 +132,15 @@ pub(super) fn format(eol: i32) -> bool {
     if !should_add_fileformat(eol, cfg!(windows)) {
         return false;
     }
-    // SAFETY: Global message I/O buffer is initialized and NUL-terminated for `io_capacity()` bytes.
-    let io_buf = unsafe {
-        core::slice::from_raw_parts_mut(
-            crate::message::host::io_buffer(),
-            crate::message::host::io_capacity(),
-        )
-    };
-    append_cstr_bytes(io_buf, fileformat_tag(eol));
+    with_io_buf(|io_buf| append_cstr_bytes(io_buf, fileformat_tag(eol)));
     true
 }
 
 pub(super) fn count(insert: i32, lines: i32, bytes: i64) {
-    // SAFETY: Called on the main thread where `'shortmess'` and the global I/O buffer are initialized.
-    let (short_l, io_buf) = unsafe {
-        (
-            reovim_shortmess(b'l'.into()),
-            core::slice::from_raw_parts_mut(
-                crate::message::host::io_buffer(),
-                crate::message::host::io_capacity(),
-            ),
-        )
-    };
+    // SAFETY: Called on the main thread where `'shortmess'` is initialized.
+    let short_l = unsafe { reovim_shortmess(b'l'.into()) };
     let summary = format_file_count_summary(insert != 0, short_l, lines, bytes);
-    append_cstr_bytes(io_buf, summary.as_bytes());
+    with_io_buf(|io_buf| append_cstr_bytes(io_buf, summary.as_bytes()));
 }
 
 #[cfg(test)]

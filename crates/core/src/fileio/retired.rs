@@ -137,7 +137,7 @@ pub(super) fn cmdmod() -> i32 {
 use crate::runtime_rs::uv::error::UvError;
 
 #[cfg(unix)]
-use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask};
+use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, umask};
 
 use reovim_storage::filesystem_buffered::errno_ptr;
 
@@ -652,9 +652,16 @@ fn is_dot_or_dotdot(name: &[u8]) -> bool {
 }
 
 #[cfg(unix)]
-fn valid_symlink_len(n: isize, buf_len: usize) -> Option<usize> {
-    let n = usize::try_from(n).ok()?;
-    (n > 0 && n < buf_len).then_some(n)
+fn copy_symlink_if_link(from: &CStr, to: &CStr) -> Option<i32> {
+    if !stat_link(from).is_some_and(|st| st.file_type().is_symlink()) {
+        return None;
+    }
+    let Ok(target) = std::fs::read_link(cstr_to_path(from)) else {
+        return Some(0);
+    };
+    Some(i32::from(
+        std::os::unix::fs::symlink(target, cstr_to_path(to)).is_ok(),
+    ))
 }
 
 fn buf_store_file_info_live(buf: &mut LiveBufferMut<'_>, file_info: &Stat) {
@@ -719,14 +726,9 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
         #[cfg(unix)]
         {
             let from_cstr = CStr::from_ptr(from.cast());
-            if stat_link(from_cstr).is_some_and(|st| st.file_type().is_symlink()) {
-                let mut link = vec![0u8; MAXPATHL + 1];
-                let n = readlink(from, link.as_mut_ptr(), MAXPATHL);
-                let Some(n) = valid_symlink_len(n, link.len()) else {
-                    return 0;
-                };
-                link[n] = 0;
-                return i32::from(symlink(link.as_ptr(), to) == 0);
+            let to_cstr = CStr::from_ptr(to.cast());
+            if let Some(res) = copy_symlink_if_link(from_cstr, to_cstr) {
+                return res;
             }
         }
         let acl = crate::filesystem::attributes::reovim_os_get_acl(from);
@@ -790,7 +792,9 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
             let from_bytes = from_cstr.to_bytes();
             for n in 0u8..10 {
                 let tmp = rename_temp_candidate(from_bytes, n);
-                let tmp_cstr = CStr::from_ptr(tmp.as_ptr().cast());
+                let Ok(tmp_cstr) = CStr::from_bytes_with_nul(&tmp) else {
+                    continue;
+                };
                 if stat_path(tmp_cstr).is_none() && os_rename(from_cstr, tmp_cstr) != 0 {
                     if os_rename(tmp_cstr, to_cstr) != 0 {
                         return 0;
@@ -836,13 +840,6 @@ mod tests {
         assert!(is_dot_or_dotdot(b".."));
         assert!(!is_dot_or_dotdot(b"..."));
         assert!(!is_dot_or_dotdot(b"a"));
-        #[cfg(unix)]
-        {
-            assert_eq!(valid_symlink_len(-1, 16), None);
-            assert_eq!(valid_symlink_len(0, 16), None);
-            assert_eq!(valid_symlink_len(16, 16), None);
-            assert_eq!(valid_symlink_len(5, 16), Some(5));
-        }
     }
 
     #[test]
