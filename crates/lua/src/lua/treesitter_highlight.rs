@@ -95,7 +95,7 @@ struct TsHighlightPlan {
 }
 
 struct TsHighlightCursor {
-    cursor: *mut c_void,
+    cursor: Option<PooledTsCursor>,
     tree_ranges: Vec<Range>,
     match_cache: HashMap<u32, bool>,
     scratch: Vec<u8>,
@@ -248,7 +248,7 @@ pub(super) fn purge_ts_hl_cache_query(query_ptr: usize) {
 impl TsHighlightCursor {
     fn new() -> Self {
         Self {
-            cursor: ptr::null_mut(),
+            cursor: None,
             tree_ranges: Vec::new(),
             match_cache: HashMap::new(),
             scratch: Vec::new(),
@@ -259,10 +259,7 @@ impl TsHighlightCursor {
     }
 
     fn close(&mut self) {
-        if !self.cursor.is_null() {
-            release_ts_cursor(self.cursor);
-            self.cursor = ptr::null_mut();
-        }
+        self.cursor = None;
         self.tree_ranges.clear();
         self.tree_ranges.shrink_to_fit();
         self.match_cache.clear();
@@ -1225,7 +1222,10 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             return 1;
         };
 
-        let tstree = *check_udata(lua, 3, TsMeta::Tree).cast::<*const c_void>();
+        let _ = check_udata(lua, 3, TsMeta::Tree);
+        let tstree = lua
+            .read_copy_userdata::<*const c_void>(3)
+            .unwrap_or(ptr::null());
         let tsquery = reovim_ts_query_check(lua, 4);
         let plan_ptr = *lua.check_udata(5, PLAN_META).cast::<*mut TsHighlightPlan>();
         if tstree.is_null() || plan_ptr.is_null() {
@@ -1380,13 +1380,15 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             .cast::<*mut TsHighlightCursor>();
 
         let mut did_exec = false;
-        if need_exec || state.cursor.is_null() {
-            if state.cursor.is_null() {
-                state.cursor = acquire_ts_cursor();
-            }
-            ts_query_cursor_set_point_range(state.cursor, range_start, root_end);
-            ts_query_cursor_set_match_limit(state.cursor, MATCH_LIMIT);
-            ts_query_cursor_exec(state.cursor, tsquery, root_node);
+        let need_acquire = state.cursor.is_none();
+        let cursor_ptr = state
+            .cursor
+            .get_or_insert_with(PooledTsCursor::acquire)
+            .as_ptr();
+        if need_exec || need_acquire {
+            ts_query_cursor_set_point_range(cursor_ptr, range_start, root_end);
+            ts_query_cursor_set_match_limit(cursor_ptr, MATCH_LIMIT);
+            ts_query_cursor_exec(cursor_ptr, tsquery, root_node);
             state.match_cache.clear();
             state.pending_row = u32::MAX;
             state.pending_spans.clear();
@@ -1436,7 +1438,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
             let mut matched = MaybeUninit::<QueryMatch>::uninit();
             let mut cap_idx_in_match = 0u32;
             if !ts_query_cursor_next_capture(
-                state.cursor,
+                cursor_ptr,
                 matched.as_mut_ptr(),
                 &mut cap_idx_in_match,
             ) {
@@ -1469,7 +1471,7 @@ extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
                             return 1;
                         };
                         if !ok {
-                            ts_query_cursor_remove_match(state.cursor, matched.id);
+                            ts_query_cursor_remove_match(cursor_ptr, matched.id);
                             let cstart = ts_node_start_point(capture.node);
                             if pos_ge(cstart, range_end) {
                                 if pos_lt(next_pos, cstart) {
@@ -1909,7 +1911,10 @@ extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
             };
         }
 
-        let tstree = *check_udata(lua, 2, TsMeta::Tree).cast::<*const c_void>();
+        let _ = check_udata(lua, 2, TsMeta::Tree);
+        let tstree = lua
+            .read_copy_userdata::<*const c_void>(2)
+            .unwrap_or(ptr::null());
         let tsquery = reovim_ts_query_check(lua, 3);
         let plan_ptr = *lua
             .check_udata(4, INJ_PLAN_META)
@@ -2352,5 +2357,40 @@ mod tests {
         // `#offset!` on a non-content capture must bail out
         let bad_offset = [step(2, 4), step(1, 1), step(2, 5), step(0, 0)];
         assert!(compile_injection_pattern_steps(&bad_offset, &captures, &read_str).is_none());
+    }
+
+    #[test]
+    fn range_offset_subslice_and_cached_span_payload_invariants() {
+        assert_eq!(
+            apply_range_offset(1, 2, 1, 10, [0, 1, 0, -1]),
+            OffsetRangeResult::Valid([1, 3, 1, 9])
+        );
+        assert_eq!(
+            apply_range_offset(1, 5, 1, 5, [0, 1, 0, -1]),
+            OffsetRangeResult::SkipOffset
+        );
+        assert_eq!(
+            apply_range_offset(0, 0, 0, 5, [-1, 0, 0, 0]),
+            OffsetRangeResult::FallbackToLua
+        );
+        assert!(contains_subslice(b"hello world", b"world"));
+        assert!(contains_subslice(b"abc", b""));
+        assert!(!contains_subslice(b"abc", b"abcd"));
+
+        let a = CachedTsSpan {
+            sr: 1,
+            sc: 0,
+            er: 1,
+            ec: 4,
+            hl_id: 7,
+            priority: 100,
+            spell: 0,
+            seq: 1,
+        };
+        let mut b = a;
+        b.seq = 99;
+        assert!(a.same_payload(&b));
+        b.hl_id = 8;
+        assert!(!a.same_payload(&b));
     }
 }

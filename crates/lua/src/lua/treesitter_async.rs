@@ -295,10 +295,12 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
     } else {
         0
     };
-    let old_tree_slot = if lua.type_at(2) == LUA_TNIL {
+    let old_tree = if lua.type_at(2) == LUA_TNIL {
         ptr::null()
     } else {
-        check_udata(lua, 2, TsMeta::Tree).cast::<*const c_void>()
+        let _ = check_udata(lua, 2, TsMeta::Tree);
+        lua.read_copy_userdata::<*const c_void>(2)
+            .unwrap_or(ptr::null())
     };
 
     // SAFETY: Called from Lua on the main editor thread; parser/tree userdata and buffer handle
@@ -318,11 +320,6 @@ extern "C-unwind" fn ts_parse_async_start(lua: LuaStack) -> i32 {
                 1
             };
         }
-        let old_tree = if old_tree_slot.is_null() {
-            ptr::null()
-        } else {
-            *old_tree_slot
-        };
 
         let mut rlen = 0u32;
         let rptr = ts_parser_included_ranges(p, &mut rlen);
