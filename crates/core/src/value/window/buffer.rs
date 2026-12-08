@@ -108,7 +108,7 @@ unsafe fn bufref_valid(reference: *mut BufferRef) -> bool {
     }
 }
 export!(reovim_bufref_valid,bufref_valid,(reference:*mut BufferRef)->bool);
-unsafe fn curbuf_reusable() -> bool {
+fn curbuf_reusable() -> bool {
     let Some(buf) = super::host::curbuf_live() else {
         return false;
     };
@@ -148,7 +148,7 @@ unsafe fn curbuf_reusable() -> bool {
         is_changed,
     )
 }
-export!(reovim_curbuf_reusable,curbuf_reusable,()->bool);
+export!(safe reovim_curbuf_reusable,curbuf_reusable,()->bool);
 fn buflist_findnr(number: i32) -> *mut c_void {
     let alt_fnum = if number == 0 {
         super::host::curwin_live().map_or(0, |w| w.read(reovim_base::typed_refs::win::ALT_FNUM))
@@ -161,7 +161,7 @@ fn buflist_findnr(number: i32) -> *mut c_void {
 pub fn reovim_buflist_findnr(number: i32) -> *mut c_void {
     buflist_findnr(number)
 }
-unsafe fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
+fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
     use reovim_base::typed_refs::{LiveBuffer, buf};
     // SAFETY: Looks up live buffer by number and formats its filename on the main thread.
     unsafe {
@@ -183,7 +183,7 @@ unsafe fn buflist_nr2name(number: i32, full: i32, help: i32) -> *mut u8 {
         )
     }
 }
-export!(reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
+export!(safe reovim_buflist_nr2name,buflist_nr2name,(number:i32,full:i32,help:i32)->*mut u8);
 /// Pure Safe Rust check whether a `wininfo` entry represents a diff window in another tabpage.
 fn wininfo_other_tab_diff_live(diff: i32, win: Option<WindowRef>) -> bool {
     diff != 0
@@ -276,7 +276,7 @@ unsafe fn buflist_name_nr(number: i32, name: *mut *mut u8, line: *mut i32) -> i3
     }
 }
 export!(reovim_buflist_name_nr,buflist_name_nr,(number:i32,name:*mut *mut u8,line:*mut i32)->i32);
-unsafe fn getaltfname(message: bool) -> *mut u8 {
+fn getaltfname(message: bool) -> *mut u8 {
     // SAFETY: Queries alternate buffer filename on the main thread.
     unsafe {
         let mut filename = ptr::null_mut();
@@ -291,8 +291,8 @@ unsafe fn getaltfname(message: bool) -> *mut u8 {
         }
     }
 }
-export!(reovim_getaltfname,getaltfname,(message:bool)->*mut u8);
-unsafe fn buflist_getfpos() {
+export!(safe reovim_getaltfname,getaltfname,(message:bool)->*mut u8);
+fn buflist_getfpos() {
     use reovim_base::typed_refs::win;
     use reovim_base::typed_refs::{LiveFMark, fmark};
     let (Some(cur_buf), Some(mut cur_win)) =
@@ -327,7 +327,7 @@ unsafe fn buflist_getfpos() {
         }
     }
 }
-export!(reovim_buflist_getfpos,buflist_getfpos,()->());
+export!(safe reovim_buflist_getfpos,buflist_getfpos,()->());
 unsafe fn buf_hide(buffer: *mut c_void) -> bool {
     // SAFETY: Caller guarantees `buffer` is null or a live `buf_T*` on the editor main thread.
     unsafe {
@@ -768,7 +768,7 @@ unsafe fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
 }
 export!(reovim_buflist_findname_exp,buflist_findname_exp,(filename:*mut u8)->*mut c_void);
 
-unsafe fn buflist_slash_adjust() {
+fn buflist_slash_adjust() {
     let mut cur = super::host::firstbuf_live();
     while let Some(buf) = cur {
         for name in [
@@ -785,7 +785,7 @@ unsafe fn buflist_slash_adjust() {
         cur = buf.next();
     }
 }
-export!(reovim_buflist_slash_adjust,buflist_slash_adjust,()->());
+export!(safe reovim_buflist_slash_adjust,buflist_slash_adjust,()->());
 unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -863,7 +863,7 @@ unsafe fn buf_clear_file(buffer: *mut c_void) {
     }
 }
 export!(reovim_buf_clear_file,buf_clear_file,(buffer:*mut c_void)->());
-unsafe fn buf_clear() {
+fn buf_clear() {
     use reovim_base::typed_refs::buf;
     // SAFETY: Clears the live current buffer on the editor main thread.
     unsafe {
@@ -880,7 +880,7 @@ unsafe fn buf_clear() {
         super::host::deleted_lines(count);
     }
 }
-export!(reovim_buf_clear,buf_clear,()->());
+export!(safe reovim_buf_clear,buf_clear,()->());
 /// Pure Safe Rust decision whether `read_buffer_into` appends a trailing `\n` for `line`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -1438,7 +1438,7 @@ unsafe fn read_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
 export!(reovim_read_buffer,read_buffer,(stdin:bool,args:*mut c_void,flags:i32)->i32);
 static MODELINE_ENTERED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
-unsafe fn do_modelines(flags: i32) {
+fn do_modelines(flags: i32) {
     use reovim_base::typed_refs::buf;
     // SAFETY: Main-thread modeline scan over `curbuf` lines.
     unsafe {
@@ -1474,7 +1474,7 @@ unsafe fn do_modelines(flags: i32) {
         MODELINE_ENTERED.store(false, core::sync::atomic::Ordering::Relaxed);
     }
 }
-export!(reovim_do_modelines,do_modelines,(flags:i32)->());
+export!(safe reovim_do_modelines,do_modelines,(flags:i32)->());
 /// Pure Safe Rust modeline marker scanner: returns the byte index immediately after the marker's `:`.
 fn find_modeline_start(text: &[u8], vim_version: i64) -> Option<usize> {
     let mut previous = None;
@@ -1578,7 +1578,7 @@ fn extract_modeline_commands(tail: &[u8]) -> Vec<Vec<u8>> {
     commands
 }
 
-unsafe fn chk_modeline(line_number: i32, flags: i32) -> i32 {
+fn chk_modeline(line_number: i32, flags: i32) -> i32 {
     // SAFETY: Reads a live `curbuf` line and executes modeline `:set` commands on the main thread.
     unsafe {
         let Some(cur_buf) = super::host::curbuf_live() else {
@@ -1616,7 +1616,7 @@ unsafe fn chk_modeline(line_number: i32, flags: i32) -> i32 {
         status
     }
 }
-export!(reovim_chk_modeline,chk_modeline,(line_number:i32,flags:i32)->i32);
+export!(safe reovim_chk_modeline,chk_modeline,(line_number:i32,flags:i32)->i32);
 fn col_print_slice(dst: &mut [u8], col: i32, virtual_col: i32) -> usize {
     if dst.is_empty() {
         return 0;
@@ -1893,7 +1893,7 @@ unsafe fn buflist_findpat(
     }
 }
 export!(reovim_buflist_findpat,buflist_findpat,(pattern:*const u8,pattern_end:*const u8,unlisted:bool,diffmode:bool,current_tab_only:bool)->i32);
-unsafe fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) -> i32 {
+fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, win};
     // SAFETY: Called on the editor main thread with valid buffer list and current window.
     unsafe {
@@ -1980,7 +1980,7 @@ unsafe fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) 
         1
     }
 }
-export!(reovim_buflist_getfile,buflist_getfile,(number:i32,line:i32,options:i32,force:i32)->i32);
+export!(safe reovim_buflist_getfile,buflist_getfile,(number:i32,line:i32,options:i32,force:i32)->i32);
 unsafe fn buf_freeall(buffer: *mut c_void, flags: i32) {
     use reovim_base::typed_refs::{LiveBufferMut, buf, win};
     // SAFETY: Caller passes a live writable `buf_T` on the main thread.
@@ -2168,7 +2168,7 @@ unsafe fn free_buffer(buffer: *mut c_void) {
     }
 }
 export!(reovim_free_buffer,free_buffer,(buffer:*mut c_void)->());
-unsafe fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
+fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, buf, win};
     // SAFETY: Called on the main thread with a live current buffer and window.
     unsafe {
@@ -2214,7 +2214,7 @@ unsafe fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
         status
     }
 }
-export!(reovim_empty_curbuf,empty_curbuf,(close_others:bool,force:i32,action:i32)->i32);
+export!(safe reovim_empty_curbuf,empty_curbuf,(close_others:bool,force:i32,action:i32)->i32);
 unsafe fn setaltfname(full: *mut u8, short: *mut u8, line: i32) -> *mut c_void {
     use reovim_base::typed_refs::{LiveBuffer, win};
     // SAFETY: Caller passes valid NUL-terminated names on the main thread.
@@ -3522,8 +3522,8 @@ unsafe fn close_buffer(
 }
 export!(reovim_close_buffer,close_buffer,(window:*mut c_void,buffer:*mut c_void,action:i32,abort_if_last:bool,ignore_abort:bool)->bool);
 
-unsafe fn maketitle() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn maketitle() {
+    // SAFETY: Formats and updates the editor window title/icon using live globals on the main thread.
     unsafe {
         if !super::host::title_redrawing() {
             reovim_base::editor_globals::set_need_maketitle(1);
@@ -3633,7 +3633,7 @@ unsafe fn maketitle() {
         }
     }
 }
-export!(reovim_maketitle,maketitle,()->());
+export!(safe reovim_maketitle,maketitle,()->());
 
 unsafe fn ex_buffer_all(args: *mut c_void) {
     use reovim_base::typed_refs::{LiveExarg, LiveWindow, buf, exarg, win};
@@ -3859,7 +3859,7 @@ fn fileinfo_append(output: &mut [u8], bytes: &[u8]) -> usize {
     output[length] = 0;
     length
 }
-unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
+fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     use reovim_base::typed_refs::{buf, win};
     // SAFETY: Called on the editor main thread with a live current buffer and window.
     unsafe {
@@ -4002,7 +4002,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         }
     }
 }
-export!(reovim_fileinfo,fileinfo,(full:i32,short_help:i32,dont_truncate:bool)->());
+export!(safe reovim_fileinfo,fileinfo,(full:i32,short_help:i32,dont_truncate:bool)->());
 
 /// Pure Safe Rust snapshot of buffer properties used by `:ls` / `:buffers`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -4246,13 +4246,7 @@ unsafe fn buflist_list(args: *mut c_void) {
 }
 export!(reovim_buflist_list,buflist_list,(args:*mut c_void)->());
 
-unsafe fn do_buffer_ext(
-    action: i32,
-    start: i32,
-    direction: i32,
-    mut count: i32,
-    flags: i32,
-) -> i32 {
+fn do_buffer_ext(action: i32, start: i32, direction: i32, mut count: i32, flags: i32) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveXfMark, buf, win, xfmark};
     // SAFETY: Executes buffer navigation/unload/delete/wipe on the editor main thread.
     unsafe {
@@ -4675,7 +4669,7 @@ unsafe fn do_buffer_ext(
         i32::from(!super::host::script_aborting())
     }
 }
-export!(reovim_do_buffer_ext,do_buffer_ext,(action:i32,start:i32,direction:i32,count:i32,flags:i32)->i32);
+export!(safe reovim_do_buffer_ext,do_buffer_ext,(action:i32,start:i32,direction:i32,count:i32,flags:i32)->i32);
 
 #[repr(C)]
 struct FuzzyBufferCompletion {

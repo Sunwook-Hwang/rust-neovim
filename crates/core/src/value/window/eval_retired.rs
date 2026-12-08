@@ -397,11 +397,10 @@ pub(crate) unsafe extern "C" fn reovim_window_send_float_position(
     // SAFETY: Caller passes live `win_T*`, `WinConfig*`, and `ScreenGrid*` pointers.
     unsafe {
         let anchor = *at::<i32>(config, crate::value::window::CONFIG_ANCHOR);
-        let anchor = cstr_as_string(
-            *(&raw const float_anchor_str)
-                .cast::<*const u8>()
-                .add(anchor as usize),
-        );
+        let anchor_ptr = *(&raw const float_anchor_str)
+            .cast::<*const u8>()
+            .add(anchor as usize);
+        let anchor = cstr_as_string(core::ffi::CStr::from_ptr(anchor_ptr.cast()));
         let grid: *mut c_void = at(p, crate::value::window::WIN_GRID);
         ui_call_win_float_pos(
             i64::from(*at::<i32>(p, super::GRID_HANDLE)),
@@ -584,7 +583,11 @@ pub unsafe extern "C" fn reovim_buffer_apply_event(
 pub(crate) unsafe extern "C" fn reovim_buffer_unregister(number: i32) {
     // SAFETY: `buffer_handles` is the main-thread global buffer handle map.
     unsafe {
-        map_del_int_ptr_t(buffer_handles.get().cast(), number, ptr::null_mut());
+        crate::foundations::map_retired::int_key::v_ptr::map_del(
+            buffer_handles.get().cast(),
+            number,
+            ptr::null_mut(),
+        );
     }
 }
 pub(crate) use aubuflocal_remove as reovim_buffer_remove_local_autocommands;
@@ -838,6 +841,7 @@ builtins! {
     f_winwidth => reovim_f_winwidth;
 }
 
+use crate::message::reovim_msg_grid_validate as msg_grid_validate;
 use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::KeyTyped;
@@ -939,17 +943,11 @@ use crate::startup::globals_retired::topframe;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
-unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void {
-    // SAFETY: Caller passes a live `Map*` and optional `key_alloc` out-pointer.
-    unsafe { crate::foundations::map_retired::int_key::v_ptr::map_del(map.cast(), key, key_alloc) }
-}
-use crate::message::reovim_msg_grid_validate as msg_grid_validate;
-unsafe fn cstr_as_string(text: *const u8) -> ApiString {
-    // SAFETY: Caller passes a valid NUL-terminated C string (or NULL).
-    let s = unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_cstr_as_string(text) };
+fn cstr_as_string(text: &core::ffi::CStr) -> ApiString {
+    let bytes = text.to_bytes();
     ApiString {
-        data: s.data,
-        size: s.size,
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len(),
     }
 }
 pub use crate::allocation::{xfree, xrealloc};
@@ -1301,5 +1299,14 @@ mod tests {
         assert_eq!(langmap_key_in_ascii_table(0), Some(0));
         assert_eq!(langmap_key_in_ascii_table(255), Some(255));
         assert_eq!(langmap_key_in_ascii_table(256), None);
+    }
+
+    #[test]
+    fn cstr_as_string_preserves_ptr_and_len() {
+        for sample in [c"", c"NW", c"NE", c"SW", c"SE"] {
+            let api = cstr_as_string(sample);
+            assert_eq!(api.size, sample.to_bytes().len());
+            assert_eq!(api.data.cast_const(), sample.as_ptr().cast());
+        }
     }
 }

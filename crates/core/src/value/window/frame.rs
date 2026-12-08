@@ -1619,9 +1619,9 @@ fn find_tabpage_move_target<'a>(
     Some((target, prev))
 }
 
-unsafe fn tabpage_move(nr: i32) {
+fn tabpage_move(nr: i32) {
     use reovim_base::typed_refs::{LiveTabpage, tab};
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Reorders live tabpages on the editor main thread.
     unsafe {
         let Some(first) = LiveTabpage::from_raw(*super::host::first_tab()) else {
             return;
@@ -1653,7 +1653,7 @@ unsafe fn tabpage_move(nr: i32) {
         reovim_base::editor_globals::set_redraw_tabline(true);
     }
 }
-export!(reovim_tabpage_move,tabpage_move,(nr:i32)->());
+export!(safe reovim_tabpage_move,tabpage_move,(nr:i32)->());
 /// Pure Safe Rust parser for `'foldcolumn'` width (`"0"`..`"9"`, `"auto"`, `"auto:N"`).
 fn parse_foldcolumn_width(bytes: &[u8], deepest_nesting: impl FnOnce() -> i32) -> i32 {
     if let Some(rest) = bytes.strip_prefix(b"auto") {
@@ -2187,7 +2187,7 @@ fn compute_fix_cursor_target(
     }
 }
 
-unsafe fn win_fix_cursor(normal: bool) {
+fn win_fix_cursor(normal: bool) {
     use reovim_base::typed_refs::win;
     let Some(mut w) = super::host::curwin_live_mut() else {
         return;
@@ -2252,8 +2252,8 @@ unsafe fn win_fix_cursor(normal: bool) {
         }
     }
 }
-export!(reovim_win_fix_cursor,win_fix_cursor,(normal:bool)->());
-unsafe fn win_fix_scroll(resize: bool) {
+export!(safe reovim_win_fix_cursor,win_fix_cursor,(normal:bool)->());
+fn win_fix_scroll(resize: bool) {
     use reovim_base::typed_refs::win;
     // SAFETY: Main-thread window scroll adjustment across the live window list.
     unsafe {
@@ -2313,7 +2313,7 @@ unsafe fn win_fix_scroll(resize: bool) {
         }
     }
 }
-export!(reovim_win_fix_scroll,win_fix_scroll,(resize:bool)->());
+export!(safe reovim_win_fix_scroll,win_fix_scroll,(resize:bool)->());
 
 fn did_set_winminheight(_args: *mut c_void) -> *const u8 {
     let mut first = true;
@@ -2418,8 +2418,8 @@ unsafe fn goto_tabpage_tp(tab: *mut c_void, enter: bool, leave: bool) {
     }
 }
 export!(reovim_goto_tabpage_tp,goto_tabpage_tp,(tab:*mut c_void,enter:bool,leave:bool)->());
-unsafe fn goto_tabpage(count: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn goto_tabpage(count: i32) {
+    // SAFETY: Navigates live tabpage list on the editor main thread.
     unsafe {
         if super::host::text_locked() {
             eval_retired::text_locked_msg();
@@ -2446,7 +2446,7 @@ unsafe fn goto_tabpage(count: i32) {
         goto_tabpage_tp(target.as_ptr(), true, true);
     }
 }
-export!(reovim_goto_tabpage,goto_tabpage,(count:i32)->());
+export!(safe reovim_goto_tabpage,goto_tabpage,(count:i32)->());
 fn goto_tabpage_lastused() -> bool {
     let Some(tp) = super::host::lastused_tab_live() else {
         return false;
@@ -3178,7 +3178,7 @@ fn may_make_initial_scroll_size_snapshot() {
 pub fn reovim_may_make_initial_scroll_size_snapshot() {
     may_make_initial_scroll_size_snapshot();
 }
-unsafe fn win_ui_flush(validate: bool) {
+fn win_ui_flush(validate: bool) {
     use reovim_base::typed_refs::{LiveTabpage, win};
     let cur_tab = super::host::curtab_live().map(LiveTabpage::raw);
     let mut tab = super::host::firsttab_live();
@@ -3210,7 +3210,7 @@ unsafe fn win_ui_flush(validate: bool) {
         super::host::message_flush();
     }
 }
-export!(reovim_win_ui_flush,win_ui_flush,(validate:bool)->());
+export!(safe reovim_win_ui_flush,win_ui_flush,(validate:bool)->());
 
 fn swap_window_field(
     first: &mut LiveWindowMut<'_>,
@@ -3222,7 +3222,7 @@ fn swap_window_field(
     first.write(offset, b);
     second.write(offset, a);
 }
-unsafe fn win_exchange(mut count: i32) {
+fn win_exchange(mut count: i32) {
     use reovim_base::typed_refs::win;
     // SAFETY: Exchanges `curwin` with a sibling window in the same parent frame on the main thread.
     unsafe {
@@ -3326,8 +3326,8 @@ unsafe fn win_exchange(mut count: i32) {
         );
     }
 }
-export!(reovim_win_exchange,win_exchange,(count:i32)->());
-unsafe fn win_rotate(upwards: bool, mut count: i32) {
+export!(safe reovim_win_exchange,win_exchange,(count:i32)->());
+fn win_rotate(upwards: bool, mut count: i32) {
     use reovim_base::typed_refs::win;
     // SAFETY: Rotates sibling windows inside `curwin`'s parent frame on the editor main thread.
     unsafe {
@@ -3431,7 +3431,7 @@ unsafe fn win_rotate(upwards: bool, mut count: i32) {
         );
     }
 }
-export!(reovim_win_rotate,win_rotate,(upwards:bool,count:i32)->());
+export!(safe reovim_win_rotate,win_rotate,(upwards:bool,count:i32)->());
 unsafe fn win_move_after(moved: *mut c_void, after: *mut c_void) {
     use reovim_base::typed_refs::{LiveFrameMut, frame as fr, win};
     // SAFETY: Caller passes two live `win_T*` pointers on the editor main thread.
@@ -3556,8 +3556,8 @@ unsafe fn win_splitmove(window: *mut c_void, size: i32, flags: i32) -> i32 {
     }
 }
 export!(reovim_win_splitmove,win_splitmove,(window:*mut c_void,size:i32,flags:i32)->i32);
-unsafe fn win_split(size: i32, mut flags: i32) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn win_split(size: i32, mut flags: i32) -> i32 {
+    // SAFETY: Splits the live current window on the editor main thread.
     unsafe {
         if crate::value::window::frame::reovim_check_split_disallowed(*super::host::current_win())
             == 0
@@ -3585,10 +3585,10 @@ unsafe fn win_split(size: i32, mut flags: i32) -> i32 {
         i32::from(!win_split_ins(size, flags, ptr::null_mut(), 0, ptr::null_mut()).is_null())
     }
 }
-export!(reovim_win_split,win_split,(size:i32,flags:i32)->i32);
-unsafe fn make_windows(mut count: i32, vertical: bool) -> i32 {
+export!(safe reovim_win_split,win_split,(size:i32,flags:i32)->i32);
+fn make_windows(mut count: i32, vertical: bool) -> i32 {
     use reovim_base::typed_refs::win;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Splits windows on the editor main thread using live editor globals.
     unsafe {
         let Some(live_win) = LiveWindow::from_raw(*super::host::current_win()) else {
             return 0;
@@ -3637,7 +3637,7 @@ unsafe fn make_windows(mut count: i32, vertical: bool) -> i32 {
         count - todo
     }
 }
-export!(reovim_make_windows,make_windows,(count:i32,vertical:bool)->i32);
+export!(safe reovim_make_windows,make_windows,(count:i32,vertical:bool)->i32);
 
 unsafe fn copy_live_string<Tag>(
     new: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
@@ -4451,9 +4451,9 @@ unsafe fn close_last_window_tabpage(
 }
 export!(reovim_close_last_window_tabpage,close_last_window_tabpage,(window:*mut c_void,free_buffer:bool,previous:*mut c_void)->bool);
 
-unsafe fn win_fix_current_dir() {
+fn win_fix_current_dir() {
     use reovim_base::typed_refs::{LiveTabpage, tab as tb, win};
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Synchronizes process working directory with live window/tabpage globals on the main thread.
     unsafe {
         let local = LiveWindow::from_raw(*super::host::current_win())
             .map_or(ptr::null_mut(), |w| w.read(win::LOCALDIR));
@@ -4520,10 +4520,10 @@ unsafe fn win_fix_current_dir() {
         }
     }
 }
-export!(reovim_win_fix_current_dir,win_fix_current_dir,()->());
-unsafe fn aucmd_window_slot(index: usize) -> *mut *mut c_void {
+export!(safe reovim_win_fix_current_dir,win_fix_current_dir,()->());
+fn aucmd_window_slot(index: usize) -> *mut *mut c_void {
     use reovim_base::typed_refs::{LiveAucmdWinMut, aucmd_win};
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: `AUCMD_ITEMS`/`AUCMD_COUNT` are live main-thread globals and `index < count` is bounds-checked below.
     unsafe {
         let items = (*super::AUCMD_ITEMS).cast::<RawAucmdWin>();
         let count = *super::AUCMD_COUNT;
@@ -4535,8 +4535,8 @@ unsafe fn aucmd_window_slot(index: usize) -> *mut *mut c_void {
             .map_or(ptr::null_mut(), |a| a.field_ptr(aucmd_win::WINDOW))
     }
 }
-unsafe fn win_free_all() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn win_free_all() {
+    // SAFETY: Tears down all live windows and tabpages on editor shutdown on the main thread.
     unsafe {
         reovim_base::editor_globals::set_cmdwin_type(0);
         *super::host::cmdwin_buffer() = ptr::null_mut();
@@ -4582,7 +4582,7 @@ unsafe fn win_free_all() {
         *super::host::current_win() = ptr::null_mut();
     }
 }
-export!(reovim_win_free_all,win_free_all,()->());
+export!(safe reovim_win_free_all,win_free_all,()->());
 
 unsafe fn merge_win_config(destination: *mut c_void, source: *mut c_void) {
     use crate::value::abi_types::Config;
@@ -4624,7 +4624,7 @@ unsafe fn clear_float_config(config: *mut c_void, free_fields: bool) {
 }
 export!(reovim_clear_float_config,clear_float_config,(config:*mut c_void,free_fields:bool)->());
 
-unsafe fn alloc_tabpage() -> *mut c_void {
+fn alloc_tabpage() -> *mut c_void {
     use reovim_base::typed_refs::{LiveTabpageMut, tab};
     static LAST_HANDLE: AtomicI32 = AtomicI32::new(0);
     // SAFETY: Main-thread allocation and registration of a new `tabpage_T`.
@@ -4644,7 +4644,7 @@ unsafe fn alloc_tabpage() -> *mut c_void {
         tp.as_ptr()
     }
 }
-export!(reovim_alloc_tabpage,alloc_tabpage,()->*mut c_void);
+export!(safe reovim_alloc_tabpage,alloc_tabpage,()->*mut c_void);
 unsafe fn win_alloc(after: *mut c_void, hidden: bool) -> *mut c_void {
     use reovim_base::typed_refs::{LiveWindowMut, win};
     // SAFETY: Main-thread allocation and initialization of a new `win_T`.
@@ -4764,8 +4764,8 @@ unsafe fn win_alloc_firstwin(old: *mut c_void) -> i32 {
     }
 }
 export!(reovim_win_alloc_firstwin,win_alloc_firstwin,(old:*mut c_void)->i32);
-unsafe fn win_alloc_first() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn win_alloc_first() {
+    // SAFETY: Allocates the initial window and tabpage on editor startup on the main thread.
     unsafe {
         if win_alloc_firstwin(ptr::null_mut()) == 0 {
             std::process::abort();
@@ -4777,7 +4777,7 @@ unsafe fn win_alloc_first() {
         }
     }
 }
-export!(reovim_win_alloc_first,win_alloc_first,()->());
+export!(safe reovim_win_alloc_first,win_alloc_first,()->());
 
 unsafe fn win_free(window: *mut c_void, tab: *mut c_void) {
     use reovim_base::typed_refs::{
@@ -5160,9 +5160,9 @@ unsafe fn win_new_tabpage(
 }
 export!(reovim_win_new_tabpage,win_new_tabpage,(after:i32,filename:*const u8,enter:bool,first:*mut *mut c_void)->*mut c_void);
 
-unsafe fn close_others(message: i32, force: i32) {
+fn close_others(message: i32, force: i32) {
     use reovim_base::typed_refs::win;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Closes non-current windows in the live tabpage on the editor main thread.
     unsafe {
         let old = *super::host::current_win();
         if LiveWindow::from_raw(old).is_some_and(|w| w.read(win::FLOATING_WIN)) {
@@ -5245,7 +5245,7 @@ unsafe fn close_others(message: i32, force: i32) {
         }
     }
 }
-export!(reovim_close_others,close_others,(message:i32,force:i32)->());
+export!(safe reovim_close_others,close_others,(message:i32,force:i32)->());
 
 /// Pure Safe Rust lookup of the initial frame to shrink/grow when `'cmdheight'` changes.
 fn find_cmdheight_resize_frame_live(cols: i32) -> Option<reovim_base::typed_refs::FrameRef> {
@@ -5274,8 +5274,8 @@ fn find_cmdheight_resize_frame_live(cols: i32) -> Option<reovim_base::typed_refs
     Some(frame.raw())
 }
 
-unsafe fn command_height() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn command_height() {
+    // SAFETY: Adjusts topframe and window heights for `cmdheight` on the editor main thread.
     unsafe {
         let mut old = super::host::curtab_live()
             .map_or(0, |tp| tp.read(reovim_base::typed_refs::tab::CH_USED))
@@ -5320,11 +5320,11 @@ unsafe fn command_height() {
         retired::reovim_window_min_ch().store(ch, core::sync::atomic::Ordering::Relaxed);
     }
 }
-export!(reovim_command_height,command_height,()->());
+export!(safe reovim_command_height,command_height,()->());
 
-unsafe fn win_alloc_aucmd_win(index: i32) {
+fn win_alloc_aucmd_win(index: i32) {
     use reovim_base::typed_refs::{LiveBufferMut, buf, win};
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Allocates or initializes an autocmd window slot on the editor main thread.
     unsafe {
         let mut cfg = crate::value::abi_types::Config {
             width: *super::host::columns(),
@@ -5353,7 +5353,7 @@ unsafe fn win_alloc_aucmd_win(index: i32) {
         }
     }
 }
-export!(reovim_win_alloc_aucmd_win,win_alloc_aucmd_win,(index:i32)->());
+export!(safe reovim_win_alloc_aucmd_win,win_alloc_aucmd_win,(index:i32)->());
 
 /// Input state for computing `win_viewport` scroll delta.
 #[derive(Debug, Clone, Copy)]
@@ -5526,9 +5526,9 @@ unsafe fn ui_ext_win_viewport(window: *mut c_void) {
 }
 export!(reovim_ui_ext_win_viewport,ui_ext_win_viewport,(window:*mut c_void)->());
 
-unsafe fn may_trigger_win_scrolled_resized() {
+fn may_trigger_win_scrolled_resized() {
     static RECURSIVE: AtomicBool = AtomicBool::new(false);
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Dispatches `WinScrolled`/`WinResized` autocmds across live windows on the main thread.
     unsafe {
         let resize =
             crate::value::window::eval_retired::reovim_window_has_event(super::EVENT_WINRESIZED);
@@ -5646,7 +5646,7 @@ unsafe fn may_trigger_win_scrolled_resized() {
         RECURSIVE.store(false, Ordering::Relaxed);
     }
 }
-export!(reovim_may_trigger_win_scrolled_resized,may_trigger_win_scrolled_resized,()->());
+export!(safe reovim_may_trigger_win_scrolled_resized,may_trigger_win_scrolled_resized,()->());
 
 unsafe fn win_set_buf(window: *mut c_void, buffer: *mut c_void, error: *mut ApiError) {
     use reovim_base::typed_refs::{LiveBuffer, buf};
@@ -7022,8 +7022,8 @@ export!(reovim_win_split_ins,win_split_ins,(size:i32,flags:i32,new:*mut c_void,d
 
 // File lookup and editing are services from the still-native buffer/path modules.
 // Window selection, splitting, binding reset and failure rollback stay in Rust.
-unsafe fn window_goto_file(command: i32, count: i32) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+fn window_goto_file(command: i32, count: i32) {
+    // SAFETY: Opens the filename under the cursor in a split window on the editor main thread.
     unsafe {
         if super::host::text_or_buffer_locked() {
             return;
@@ -7072,9 +7072,9 @@ unsafe fn window_goto_file(command: i32, count: i32) {
         crate::allocation::xfree(filename.cast());
     }
 }
-unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
+fn do_window(command: i32, mut count: i32, mut extra: i32) {
     use reovim_base::typed_refs::win;
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    // SAFETY: Dispatches `<C-w>` window commands on the editor main thread.
     unsafe {
         let count_one = if count == 0 { 1 } else { count };
         let command = if command == super::KEY_DOWN {
@@ -7522,7 +7522,7 @@ unsafe fn do_window(command: i32, mut count: i32, mut extra: i32) {
         }
     }
 }
-export!(reovim_do_window,do_window,(command:i32,count:i32,extra:i32)->());
+export!(safe reovim_do_window,do_window,(command:i32,count:i32,extra:i32)->());
 
 unsafe fn enter_window(window: *mut c_void, undo: bool) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
