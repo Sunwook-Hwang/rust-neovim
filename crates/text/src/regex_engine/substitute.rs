@@ -98,22 +98,18 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
         let mut src = source;
         let mut out = 0usize;
         if !expr.is_null() || *source == b'\\' && *source.add(1) == b'=' {
-            let slot = super::eval_result().add(nested);
             if copy {
-                if !(*slot).is_null() {
-                    let len = garray::string_len(*slot);
-                    if len < capacity as usize {
-                        ptr::copy_nonoverlapping(*slot, dest, len + 1);
-                        out += len;
-                        super::free((*slot).cast());
-                        *slot = ptr::null_mut();
-                    }
+                if let Some(bytes) =
+                    super::take_eval_sub_if(nested, |b| b.len() < capacity as usize)
+                {
+                    ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+                    *dest.add(bytes.len()) = 0;
+                    out += bytes.len();
                 }
             } else {
                 let previous = super::can_submatch_get();
                 let mut saved = core::mem::MaybeUninit::<SubMatch>::uninit();
-                super::free((*slot).cast());
-                *slot = ptr::null_mut();
+                super::clear_eval_sub(nested);
                 if previous {
                     ptr::copy_nonoverlapping(super::rsm(), saved.as_mut_ptr(), 1);
                 }
@@ -123,31 +119,31 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                 (*super::rsm()).first = (*super::rex()).first;
                 (*super::rsm()).maxline = (*super::rex()).maxline;
                 (*super::rsm()).linebreak = i32::from((*super::rex()).linebreak);
-                {
+                let mut raw = {
                     let _nesting_guard = super::SubNestingGuard::enter();
                     if !expr.is_null() {
-                        *slot = crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(
+                        crate::upcalls::reovim_upcall_l3_regex_sub_eval_expr(
                             expr,
                             (*super::rsm()).single,
-                        );
+                        )
                     } else {
-                        *slot = crate::upcalls::reovim_upcall_l4e_setting_eval(
-                            source.add(2),
-                            true,
-                            false,
-                        );
+                        crate::upcalls::reovim_upcall_l4e_setting_eval(source.add(2), true, false)
                     }
-                }
-                if !(*slot).is_null() {
-                    let len = garray::string_len(*slot);
-                    let slice = core::slice::from_raw_parts_mut(*slot, len);
+                };
+                if !raw.is_null() {
+                    let len = garray::string_len(raw);
+                    let slice = core::slice::from_raw_parts_mut(raw, len);
                     let slash = normalize_eval_sub_bytes(slice, (*super::rsm()).linebreak != 0);
                     if slash && flags & 4 != 0 {
-                        let text = super::reovim_regex_escape_backslash(*slot);
-                        super::free((*slot).cast());
-                        *slot = text;
+                        let text = super::reovim_regex_escape_backslash(raw);
+                        super::free(raw.cast());
+                        raw = text;
                     }
-                    out += garray::string_len(*slot);
+                    let final_len = garray::string_len(raw);
+                    let owned = core::slice::from_raw_parts(raw, final_len).to_vec();
+                    super::free(raw.cast());
+                    out += owned.len();
+                    super::store_eval_sub(nested, owned);
                 }
                 super::can_submatch_set(previous);
                 if previous {

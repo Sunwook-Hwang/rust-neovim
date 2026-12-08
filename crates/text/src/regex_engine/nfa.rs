@@ -968,14 +968,9 @@ unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
     }
 }
 
-unsafe fn emit(c: i32) {
-    unsafe {
-        if *post_ptr() >= *post_end() {
-            realloc_post_list();
-        }
-        **post_ptr() = c;
-        *post_ptr() = (*post_ptr()).add(1);
-    }
+#[inline]
+fn emit(c: i32) {
+    postfix_push(c);
 }
 unsafe fn nfa_regconcat() -> i32 {
     unsafe {
@@ -1018,27 +1013,27 @@ unsafe fn nfa_regconcat() -> i32 {
 }
 unsafe fn nfa_regbranch() -> i32 {
     unsafe {
-        let mut pos = (*post_ptr()).offset_from(*post_start());
+        let mut pos = postfix_len();
         if nfa_regconcat() == 0 {
             return 0;
         }
         while peekchr() == -218 {
             skipchr();
-            if pos == (*post_ptr()).offset_from(*post_start()) {
+            if pos == postfix_len() {
                 emit(NFA_EMPTY);
             }
             emit(NFA_NOPEN);
             emit(NFA_PREV_ATOM_NO_WIDTH);
-            pos = (*post_ptr()).offset_from(*post_start());
+            pos = postfix_len();
             if nfa_regconcat() == 0 {
                 return 0;
             }
-            if pos == (*post_ptr()).offset_from(*post_start()) {
+            if pos == postfix_len() {
                 emit(NFA_EMPTY);
             }
             emit(NFA_CONCAT);
         }
-        if pos == (*post_ptr()).offset_from(*post_start()) {
+        if pos == postfix_len() {
             emit(NFA_EMPTY);
         }
         1
@@ -1272,7 +1267,7 @@ unsafe fn nfa_regpiece() -> i32 {
         let mut old = core::mem::MaybeUninit::<ParseState>::uninit();
         save_parse_state(old.as_mut_ptr());
         let old = old.assume_init();
-        let start = (*post_ptr()).offset_from(*post_start());
+        let start = postfix_len();
         if nfa_regatom() == 0 {
             return 0;
         }
@@ -1345,7 +1340,7 @@ unsafe fn nfa_regpiece() -> i32 {
                 if min == 0 && max == 32767 << 16 {
                     emit(star);
                 } else if max == 0 {
-                    *post_ptr() = (*post_start()).offset(start);
+                    postfix_truncate(start);
                     emit(NFA_EMPTY);
                     return 1;
                 } else {
@@ -1357,7 +1352,7 @@ unsafe fn nfa_regpiece() -> i32 {
                     {
                         return 0;
                     }
-                    *post_ptr() = (*post_start()).offset(start);
+                    postfix_truncate(start);
                     let mut new = core::mem::MaybeUninit::<ParseState>::uninit();
                     save_parse_state(new.as_mut_ptr());
                     let new = new.assume_init();
@@ -1368,7 +1363,7 @@ unsafe fn nfa_regpiece() -> i32 {
                     };
                     for i in 0..max {
                         restore_parse_state(&old as *const ParseState as *mut ParseState);
-                        let previous = (*post_ptr()).offset_from(*post_start());
+                        let previous = postfix_len();
                         if nfa_regatom() == 0 {
                             return 0;
                         }
@@ -1401,29 +1396,26 @@ unsafe fn nfa_regpiece() -> i32 {
     }
 }
 
-unsafe fn nfa_emit_equi_class(c: i32) {
-    unsafe {
-        if let Some(chars) = equivalence::members(c, true) {
-            for &code in chars {
-                emit(code);
-                emit(NFA_CONCAT);
-            }
-        } else {
-            emit(c);
+fn nfa_emit_equi_class(c: i32) {
+    if let Some(chars) = equivalence::members(c, true) {
+        for &code in chars {
+            emit(code);
             emit(NFA_CONCAT);
         }
+    } else {
+        emit(c);
+        emit(NFA_CONCAT);
     }
 }
 
 #[inline]
-pub(super) unsafe fn re2post() -> *mut i32 {
-    unsafe {
-        if nfa_reg(0) == 0 {
-            return ptr::null_mut();
-        }
-        emit(NFA_MOPEN);
-        *post_start()
+pub(super) unsafe fn re2post() -> bool {
+    // SAFETY: Caller has initialized NFA compile state via `nfa_regcomp_start`.
+    if unsafe { nfa_reg(0) } == 0 {
+        return false;
     }
+    emit(NFA_MOPEN);
+    true
 }
 pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
     unsafe {
@@ -1433,17 +1425,18 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
         nfa_flags_set(flags);
         nfa_regcomp_start(expr, flags);
         let mut prog = ptr::null_mut::<NfaProg>();
+        let mut postfix = Vec::new();
         'compile: {
-            let postfix = re2post();
-            if postfix.is_null() {
+            if !re2post() {
                 break 'compile;
             }
-            post2nfa(postfix, *post_ptr(), 1);
+            postfix = super::postfix_take();
+            post2nfa(&postfix, 1);
             let size = offset_of!(NfaProg, state) + size_of::<State>() * nstate_get() as usize;
             prog = alloc(size).cast();
             *state_ptr() = prog.cast::<u8>().add(offset_of!(NfaProg, state)).cast();
             (*prog).in_use = false;
-            (*prog).start = post2nfa(postfix, *post_ptr(), 0);
+            (*prog).start = post2nfa(&postfix, 0);
             if (*prog).start.is_null() {
                 free(prog.cast());
                 prog = ptr::null_mut();
@@ -1474,10 +1467,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             (*prog).pattern = alloc(len + 1).cast();
             ptr::copy_nonoverlapping(expr, (*prog).pattern, len + 1);
         }
-        super::return_post_buf();
-        *super::post_start() = ptr::null_mut();
-        *post_ptr() = ptr::null_mut();
-        *post_end() = ptr::null_mut();
+        super::postfix_return(postfix);
         *state_ptr() = ptr::null_mut();
         prog.cast()
     }
@@ -1583,16 +1573,14 @@ fn count_nfa_states(postfix: &[i32]) -> i32 {
     total + 1
 }
 
-unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut State {
+unsafe fn post2nfa(postfix: &[i32], calculate: i32) -> *mut State {
     unsafe {
-        if postfix.is_null() {
+        if postfix.is_empty() {
             return ptr::null_mut();
         }
         // The size pass needs no fragment stack or state allocations.
         if calculate != 0 {
-            let len = end.offset_from(postfix).max(0) as usize;
-            let slice = core::slice::from_raw_parts(postfix, len);
-            nstate_add(count_nfa_states(slice));
+            nstate_add(count_nfa_states(postfix));
             return ptr::null_mut();
         }
         let stack_need = nstate_get() as usize + 1;
@@ -1631,7 +1619,8 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
                     )
                 };
             }
-            let mut p = postfix;
+            let mut p = postfix.as_ptr();
+            let end = p.add(postfix.len());
             while p < end {
                 let op = *p;
                 match op {
@@ -2318,7 +2307,7 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
                     if start == 0 {
                         emit(1);
                     } else {
-                        *post_ptr() = (*post_ptr()).sub(1);
+                        postfix_pop();
                     }
                     emit(last);
                     emit(NFA_RANGE);

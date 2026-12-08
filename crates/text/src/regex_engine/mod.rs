@@ -950,18 +950,6 @@ pub(crate) fn regcode() -> *mut *mut u8 {
     REGCODE.get()
 }
 #[inline(always)]
-pub(crate) fn post_start() -> *mut *mut i32 {
-    POST_START.get()
-}
-#[inline(always)]
-pub(crate) fn post_end() -> *mut *mut i32 {
-    POST_END.get()
-}
-#[inline(always)]
-pub(crate) fn post_ptr() -> *mut *mut i32 {
-    POST_PTR.get()
-}
-#[inline(always)]
 pub(crate) fn state_ptr() -> *mut *mut State {
     STATE_PTR.get()
 }
@@ -1094,9 +1082,32 @@ pub(crate) fn clear_previous_sub() {
         .unwrap_or_else(|e| e.into_inner());
     *guard = None;
 }
-#[inline(always)]
-pub(crate) fn eval_result() -> *mut *mut u8 {
-    EVAL_RESULT.get().cast()
+static EVAL_SUB_SLOTS: std::sync::Mutex<[Option<Vec<u8>>; 4]> =
+    std::sync::Mutex::new([const { None }; 4]);
+
+pub(crate) fn clear_eval_sub(nested: usize) {
+    if nested < 4 {
+        EVAL_SUB_SLOTS.lock().unwrap_or_else(|e| e.into_inner())[nested] = None;
+    }
+}
+
+pub(crate) fn store_eval_sub(nested: usize, bytes: Vec<u8>) {
+    if nested < 4 {
+        EVAL_SUB_SLOTS.lock().unwrap_or_else(|e| e.into_inner())[nested] = Some(bytes);
+    }
+}
+
+pub(crate) fn take_eval_sub_if(nested: usize, pred: impl FnOnce(&[u8]) -> bool) -> Option<Vec<u8>> {
+    if nested >= 4 {
+        return None;
+    }
+    let mut guard = EVAL_SUB_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let should_take = guard[nested].as_deref().is_some_and(pred);
+    if should_take {
+        guard[nested].take()
+    } else {
+        None
+    }
 }
 #[inline(always)]
 pub(crate) fn decomp() -> *const [i32; 3] {
@@ -2597,33 +2608,53 @@ std::thread_local! {
         const { core::cell::RefCell::new(NfaCompileScratch::new()) };
 }
 
-pub(crate) fn take_post_buf(min_len: usize) -> (*mut i32, usize) {
+pub(crate) fn postfix_init(reserve: usize) {
     NFA_COMPILE_SCRATCH.with(|cell| {
         let mut s = cell.borrow_mut();
-        if s.post.len() < min_len {
-            s.post.resize(min_len, 0);
-        }
-        (s.post.as_mut_ptr(), s.post.len())
-    })
-}
-
-pub(crate) fn grow_post_buf(new_len: usize) -> (*mut i32, usize) {
-    NFA_COMPILE_SCRATCH.with(|cell| {
-        let mut s = cell.borrow_mut();
-        if s.post.len() < new_len {
-            s.post.resize(new_len, 0);
-        }
-        (s.post.as_mut_ptr(), s.post.len())
-    })
-}
-
-pub(crate) fn return_post_buf() {
-    NFA_COMPILE_SCRATCH.with(|cell| {
-        let mut s = cell.borrow_mut();
-        if s.post.capacity() * size_of::<i32>() > COMPILE_SCRATCH_MAX_BYTES {
-            s.post = Vec::new();
+        s.post.clear();
+        if s.post.capacity() < reserve {
+            s.post.reserve(reserve);
         }
     });
+}
+
+#[inline]
+pub(crate) fn postfix_push(c: i32) {
+    NFA_COMPILE_SCRATCH.with(|cell| {
+        cell.borrow_mut().post.push(c);
+    });
+}
+
+#[inline]
+pub(crate) fn postfix_len() -> usize {
+    NFA_COMPILE_SCRATCH.with(|cell| cell.borrow().post.len())
+}
+
+#[inline]
+pub(crate) fn postfix_truncate(len: usize) {
+    NFA_COMPILE_SCRATCH.with(|cell| {
+        cell.borrow_mut().post.truncate(len);
+    });
+}
+
+#[inline]
+pub(crate) fn postfix_pop() {
+    NFA_COMPILE_SCRATCH.with(|cell| {
+        cell.borrow_mut().post.pop();
+    });
+}
+
+pub(crate) fn postfix_take() -> Vec<i32> {
+    NFA_COMPILE_SCRATCH.with(|cell| core::mem::take(&mut cell.borrow_mut().post))
+}
+
+pub(crate) fn postfix_return(mut buf: Vec<i32>) {
+    buf.clear();
+    if buf.capacity() * size_of::<i32>() <= COMPILE_SCRATCH_MAX_BYTES {
+        NFA_COMPILE_SCRATCH.with(|cell| {
+            cell.borrow_mut().post = buf;
+        });
+    }
 }
 
 pub(crate) fn take_frag_stack(min_len: usize) -> (*mut Frag, usize) {
@@ -2649,10 +2680,7 @@ kernel!(nfa_regcomp_start,(s:*mut u8,flags:i32)->(), {
     nstate_set(0);
     istate_set(0);
     let n = (garray::string_len(s) + 1) * 25 + 1000;
-    let (buf, cap) = take_post_buf(n);
-    *post_start() = buf;
-    *post_ptr() = buf;
-    *post_end() = buf.add(cap);
+    postfix_init(n);
     wants_nfa_set(false);
     (*rex()).zend = 0;
     (*rex()).backref = 0;
@@ -2737,15 +2765,6 @@ kernel!(nfa_get_match_text,(start:*mut State)->*mut u8, {
     }
     *out = 0;
     ret
-});
-kernel!(realloc_post_list,()->(), {
-    let start = *post_start();
-    let n = (*post_end()).offset_from(start) as usize * 3 / 2;
-    let offset = (*post_ptr()).offset_from(start);
-    let (p, cap) = grow_post_buf(n);
-    *post_ptr() = p.offset(offset);
-    *post_end() = p.add(cap);
-    *post_start() = p;
 });
 kernel!(#[inline] alloc_state,(c:i32,out:*mut State,out1:*mut State)->*mut State, {
     if istate_get() >= nstate_get() {
@@ -3441,13 +3460,26 @@ mod indent_host_tests {
         assert_eq!(find_char_in_slice("aéb".as_bytes(), 'é' as i32), Some(1));
         assert_eq!(find_char_in_slice(b"hello", 0), None);
 
-        let (p1, cap1) = take_post_buf(64);
-        assert!(!p1.is_null());
-        assert!(cap1 >= 64);
-        let (p2, cap2) = grow_post_buf(cap1 + 32);
-        assert!(!p2.is_null());
-        assert!(cap2 >= cap1 + 32);
-        return_post_buf();
+        postfix_init(64);
+        postfix_push(10);
+        postfix_push(20);
+        postfix_push(30);
+        assert_eq!(postfix_len(), 3);
+        postfix_pop();
+        assert_eq!(postfix_len(), 2);
+        postfix_truncate(1);
+        let taken = postfix_take();
+        assert_eq!(taken, vec![10]);
+        postfix_return(taken);
+
+        clear_eval_sub(0);
+        store_eval_sub(0, b"hello".to_vec());
+        assert_eq!(take_eval_sub_if(0, |b| b.len() < 3), None);
+        assert_eq!(
+            take_eval_sub_if(0, |b| b.len() < 10),
+            Some(b"hello".to_vec())
+        );
+        assert_eq!(take_eval_sub_if(0, |_| true), None);
 
         let (f1, fcap1) = take_frag_stack(32);
         assert!(!f1.is_null());
@@ -5339,9 +5371,6 @@ static REGPARSE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
 static REGFLAGS: AtomicU32 = AtomicU32::new(0);
 static REGSIZE: AtomicI64 = AtomicI64::new(0);
 static REGCODE: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-static POST_START: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
-static POST_END: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
-static POST_PTR: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static STATE_PTR: SyncCell<*mut State> = SyncCell::new(ptr::null_mut());
 static REX: SyncCell<Rex> = SyncCell::new(Rex::zeroed());
 static RSM: SyncCell<SubMatch> = SyncCell::new(SubMatch::zeroed());
@@ -5358,7 +5387,6 @@ static REG_STARTZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10
 static REG_ENDZP: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static REG_STARTZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
 static REG_ENDZPOS: SyncCell<[Pos; 10]> = SyncCell::new([Pos { line: 0, col: 0 }; 10]);
-static EVAL_RESULT: SyncCell<[*mut u8; 10]> = SyncCell::new([ptr::null_mut(); 10]);
 static NFA_TIME_LIMIT: SyncCell<*mut u64> = SyncCell::new(ptr::null_mut());
 static NFA_TIMED_OUT: SyncCell<*mut i32> = SyncCell::new(ptr::null_mut());
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
