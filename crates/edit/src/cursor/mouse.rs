@@ -113,9 +113,8 @@ use super::plines::next;
 unsafe fn column(w: *mut c_void, n: i32, target: i32, add: *mut i32) -> i32 {
     unsafe {
         let line = crate::storage::memline::reovim_ml_get_buf(buffer(w), n);
-        let mut scratch =
-            core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        let context = scratch.as_mut_ptr();
+        let mut scratch = crate::input::empty_character_size_context();
+        let context = &raw mut scratch;
         let typ = plines::reovim_init_charsize_arg(context, w, n, line);
         let mut ci = crate::render::char_info(line);
         let mut col = 0;
@@ -556,9 +555,8 @@ unsafe fn horizontal(left: i32) -> bool {
             (*position(w)).line = longest();
             (*position(w)).col = 0;
         }
-        let mut scratch =
-            core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        super::reovim_set_leftcol(left, scratch.as_mut_ptr().cast())
+        let mut scratch = crate::input::empty_character_size_context();
+        super::reovim_set_leftcol(left, (&raw mut scratch).cast())
     }
 }
 unsafe fn mouse_position(p: *mut Position) -> i32 {

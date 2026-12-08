@@ -47,12 +47,11 @@ pub(super) unsafe fn nv_replace(cap: *mut Command) {
             }
             let chr = crate::value::normal_mode::retired::gchar_cursor();
             if matches!(chr, 0 | 9) {
-                let mut context =
-                    core::mem::MaybeUninit::<edit::text::CharacterSizeContext>::uninit();
+                let mut context = crate::input::empty_character_size_context();
                 let col = cursor::reovim_getviscol();
                 cursor::reovim_coladvance_force(
                     if chr == 0 { col + count } else { col },
-                    context.as_mut_ptr().cast(),
+                    (&raw mut context).cast(),
                 );
                 if chr == 0 {
                     (*cursor()).col -= count;

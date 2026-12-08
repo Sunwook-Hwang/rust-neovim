@@ -104,10 +104,8 @@ pub(super) unsafe fn check_scrollbind(vertical: i32, horizontal: i32) {
                         true;
                 }
                 if sync_h {
-                    let mut context = core::mem::MaybeUninit::<
-                        crate::input::edit::text::CharacterSizeContext,
-                    >::uninit();
-                    crate::cursor::reovim_set_leftcol(left, context.as_mut_ptr().cast());
+                    let mut context = crate::input::empty_character_size_context();
+                    crate::cursor::reovim_set_leftcol(left, (&raw mut context).cast());
                 }
             }
             win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)

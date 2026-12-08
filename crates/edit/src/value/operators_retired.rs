@@ -13,7 +13,7 @@ use crate::value::{Callback, CallbackPayload, mbyte::Position};
 use core::{
     cell::UnsafeCell,
     ffi::{CStr, c_void},
-    mem::{MaybeUninit, size_of},
+    mem::size_of,
     ptr,
 };
 
@@ -515,7 +515,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
     total: *mut i32,
 ) -> *mut u8 {
     unsafe {
-        let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
+        let mut csarg = crate::input::empty_character_size_context();
         let lnum = (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::startup::globals_retired::curwin
                 .get()
@@ -524,7 +524,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
         .field(reovim_state::typed_refs::win::CURSOR))
         .line;
         let cstype = init_charsize_arg(
-            csarg.as_mut_ptr(),
+            &raw mut csarg,
             *crate::startup::globals_retired::curwin
                 .get()
                 .cast::<*mut c_void>(),
@@ -533,7 +533,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
         ) != 0;
         let mut ci = utf_ptr2_str_char_info(textstart);
         while ascii_iswhite(ci.chr.value) {
-            let incr = win_charsize(cstype, *vcol, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
+            let incr = win_charsize(cstype, *vcol, ci.ptr, ci.chr.value, &raw mut csarg).width;
             ci = utfc_next(ci);
             *total += incr;
             *vcol += incr;
@@ -548,7 +548,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
     non_white_col: *mut i32,
 ) -> *mut u8 {
     unsafe {
-        let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
+        let mut csarg = crate::input::empty_character_size_context();
         let lnum = (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::startup::globals_retired::curwin
                 .get()
@@ -557,7 +557,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
         .field(reovim_state::typed_refs::win::CURSOR))
         .line;
         let cstype = init_charsize_arg(
-            csarg.as_mut_ptr(),
+            &raw mut csarg,
             *crate::startup::globals_retired::curwin
                 .get()
                 .cast::<*mut c_void>(),
@@ -570,7 +570,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
                 *non_white_col,
                 non_white,
                 i32::from(*non_white),
-                csarg.as_mut_ptr(),
+                &raw mut csarg,
             )
             .width;
             *non_white_col += incr;
@@ -586,9 +586,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
     destination_col: i32,
 ) -> *mut u8 {
     unsafe {
-        let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
+        let mut csarg = crate::input::empty_character_size_context();
         let cstype = init_charsize_arg(
-            csarg.as_mut_ptr(),
+            &raw mut csarg,
             *crate::startup::globals_retired::curwin
                 .get()
                 .cast::<*mut c_void>(),
@@ -597,7 +597,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
         ) != 0;
         let mut ci = utf_ptr2_str_char_info(textstart);
         while *width < destination_col {
-            let incr = win_charsize(cstype, *width, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
+            let incr = win_charsize(cstype, *width, ci.ptr, ci.chr.value, &raw mut csarg).width;
             if *width + incr > destination_col {
                 break;
             }
@@ -1189,9 +1189,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
     prev_pstart: *mut *mut u8,
 ) -> *mut u8 {
     unsafe {
-        let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
+        let mut csarg = crate::input::empty_character_size_context();
         let cstype = init_charsize_arg(
-            csarg.as_mut_ptr(),
+            &raw mut csarg,
             *crate::startup::globals_retired::curwin
                 .get()
                 .cast::<*mut c_void>(),
@@ -1201,7 +1201,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
         let mut ci = utf_ptr2_str_char_info(line);
         let mut vcol = (*bdp).start_vcol;
         while vcol < target && *ci.ptr != 0 {
-            let incr = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
+            let incr = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &raw mut csarg).width;
             *incrp = incr;
             vcol += incr;
             if ascii_iswhite(ci.chr.value) {
@@ -1229,9 +1229,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
     prev_pend: *mut *mut u8,
 ) -> *mut u8 {
     unsafe {
-        let mut csarg = MaybeUninit::<CharsizeArg>::uninit();
+        let mut csarg = crate::input::empty_character_size_context();
         let cstype = init_charsize_arg(
-            csarg.as_mut_ptr(),
+            &raw mut csarg,
             *crate::startup::globals_retired::curwin
                 .get()
                 .cast::<*mut c_void>(),
@@ -1242,7 +1242,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
         let mut vcol = *vcolp;
         while vcol <= target && *ci.ptr != 0 {
             *prev_pend = ci.ptr;
-            *incrp = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, csarg.as_mut_ptr()).width;
+            *incrp = win_charsize(cstype, vcol, ci.ptr, ci.chr.value, &raw mut csarg).width;
             vcol += *incrp;
             ci = utfc_next(ci);
         }

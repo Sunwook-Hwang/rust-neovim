@@ -618,8 +618,8 @@ unsafe fn linesize(ctx: *mut Context, fast_type: bool, mut column: i32, limit: i
 #[inline(never)]
 unsafe fn tabsize(w: *mut c_void, n: i32, text: *mut u8, column: i32) -> i32 {
     unsafe {
-        let mut ctx = core::mem::MaybeUninit::<Context>::uninit();
-        let ctx = ctx.as_mut_ptr();
+        let mut ctx = crate::input::empty_character_size_context();
+        let ctx = &raw mut ctx;
         let fast_type = init(ctx, w, n, text);
         linesize(ctx, fast_type, column, i32::MAX)
     }
@@ -742,8 +742,8 @@ pub(crate) unsafe fn vcol(
     unsafe {
         let text = line(w, (*pos).line);
         let end_col = (*pos).col;
-        let mut scratch = core::mem::MaybeUninit::<Context>::uninit();
-        let ctx = scratch.as_mut_ptr();
+        let mut scratch = crate::input::empty_character_size_context();
+        let ctx = &raw mut scratch;
         let fast_type = init(ctx, w, (*pos).line, text);
         (*ctx).maximum_head = -1;
         let mut on_nul = false;
@@ -998,8 +998,8 @@ unsafe fn nofill(w: *mut c_void, n: i32, limit: bool) -> i32 {
 unsafe fn nofold_limited(w: *mut c_void, n: i32, limit_lines: Option<i32>) -> i32 {
     unsafe {
         let text = line(w, n);
-        let mut scratch = core::mem::MaybeUninit::<Context>::uninit();
-        let ctx = scratch.as_mut_ptr();
+        let mut scratch = crate::input::empty_character_size_context();
+        let ctx = &raw mut scratch;
         let fast_type = init(ctx, w, n, text);
         if *text == 0 && (*ctx).virtual_row < 0 {
             return 1;
@@ -1134,7 +1134,7 @@ export!(reovim_plines_m_win_fill,(w:*mut c_void,first:i32,last:i32)->i32,{
 export!(reovim_plines_win_col,(w:*mut c_void,n:i32,column:isize)->i32,{
     let mut column=column;let mut lines=fill(w,n);
     if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::WRAP)==0||reovim_state::typed_refs::WindowRef::from_raw_unchecked(w).read(reovim_state::typed_refs::win::VIEW_WIDTH)==0 {return lines+1;}
-    let text=line(w,n);let mut scratch=core::mem::MaybeUninit::<Context>::uninit();let ctx=scratch.as_mut_ptr();let fast_type=init(ctx,w,n,text);
+    let text=line(w,n);let mut scratch=crate::input::empty_character_size_context();let ctx=&raw mut scratch;let fast_type=init(ctx,w,n,text);
     let mut col=0;
     let mut ci = if fast_type && column > 0 {
         let line_len = crate::storage::memline::reovim_ml_get_length(buffer(w), n) as usize;

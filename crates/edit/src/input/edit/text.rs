@@ -225,7 +225,7 @@ if line_number<1||line_number>*super::buffer().add(crate::input::edit::arrow::LI
  // Character-size state is local and is unused when no column traversal occurs.
  if target>0&&*ci.ptr!=0{
  // Native init_size owns field initialization; the raw storage is never a Rust value.
- let mut context=core::mem::MaybeUninit::<CharacterSizeContext>::uninit();let raw=context.as_mut_ptr().cast();
+ let mut context=crate::input::empty_character_size_context();let raw=(&raw mut context).cast();
  let typ=crate::cursor::init_size(raw,*crate::input::buffer::buffer_hf::current_window(),line_number,line);let mut column=0;
  while column<target&&*ci.ptr!=0{
   // The fast Native path has no decoration/wrapping head for non-tab ASCII.

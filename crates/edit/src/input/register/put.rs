@@ -644,9 +644,8 @@ pub unsafe extern "C" fn reovim_do_put(
                     let old_length = length((*cursor()).line);
                     // Native init_size initializes every field read by char_size, including
                     // the iterator when inline text is present. Never form a Rust value.
-                    let mut context =
-                        core::mem::MaybeUninit::<edit::text::CharacterSizeContext>::uninit();
-                    let raw = context.as_mut_ptr().cast();
+                    let mut context = crate::input::empty_character_size_context();
+                    let raw = (&raw mut context).cast();
                     let mut info = crate::render::char_info(old);
                     let mut virtual_col = 0;
                     if col > 0 && *info.ptr != 0 {
@@ -1110,9 +1109,8 @@ pub unsafe extern "C" fn reovim_do_put(
 
 pub(crate) unsafe fn virtual_position(a0: *mut c_void, a1: *mut Position, a2: i32) -> i32 {
     unsafe {
-        let mut scratch =
-            core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        crate::cursor::reovim_getvpos(a0, a1, a2, scratch.as_mut_ptr().cast())
+        let mut scratch = crate::input::empty_character_size_context();
+        crate::cursor::reovim_getvpos(a0, a1, a2, (&raw mut scratch).cast())
     }
 }
 pub(crate) use crate::cursor::viewport::reovim_changed_cline_bef_curs as before_cursor;

@@ -274,9 +274,8 @@ unsafe fn correct_sms(w: *mut c_void) {
         {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::CURSWANT) = col;
-            let mut scratch =
-                core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-            let rc = crate::cursor::reovim_coladvance(w, col, scratch.as_mut_ptr().cast());
+            let mut scratch = crate::input::empty_character_size_context();
+            let rc = crate::cursor::reovim_coladvance(w, col, (&raw mut scratch).cast());
             *flags(w) &= !(1 | 2 | 8 | 16 | 4);
             if rc == 0
                 && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -484,9 +483,8 @@ scroll!(reovim_f_screenpos,(args:*mut crate::value::Value,ret:*mut crate::value:
 pub(crate) unsafe fn advance(w: *mut c_void, col: i32) -> i32 {
     // SAFETY: Caller supplies a valid window pointer `w`.
     unsafe {
-        let mut scratch =
-            core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        crate::cursor::reovim_coladvance(w, col, scratch.as_mut_ptr().cast())
+        let mut scratch = crate::input::empty_character_size_context();
+        crate::cursor::reovim_coladvance(w, col, (&raw mut scratch).cast())
     }
 }
 unsafe fn correct(w: *mut c_void) {

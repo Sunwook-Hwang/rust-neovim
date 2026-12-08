@@ -901,7 +901,6 @@ pub(crate) mod host {
     ) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            let _scratch = core::mem::MaybeUninit::<[u64; 128]>::uninit();
             crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(
                 items.cast(),
                 count,

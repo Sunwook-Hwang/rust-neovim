@@ -4,10 +4,7 @@
 //! `tests/display_retired_cursor_verify.py`).
 #![allow(non_upper_case_globals)]
 use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
-use core::{
-    ffi::{c_char, c_void},
-    mem::MaybeUninit,
-};
+use core::ffi::{c_char, c_void};
 
 use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
 pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
@@ -38,8 +35,8 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 /// C entry points that kept a `CharsizeArg` on their stack for the Rust kernel.
 macro_rules! scratch {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$kernel:path,($($pass:expr),*))=>{
  entry!($c,$name,($($arg:$ty),*)->$ret,{
-  let mut context=MaybeUninit::<CharacterSizeContext>::uninit();
-  $kernel($($pass,)*context.as_mut_ptr().cast())
+  let mut context=crate::input::empty_character_size_context();
+  $kernel($($pass,)*(&raw mut context).cast())
  });
 }}
 type Window = *mut c_void;

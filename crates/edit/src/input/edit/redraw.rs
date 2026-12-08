@@ -1,7 +1,26 @@
 //! Insert redraw dispatch preserves autocommand state changes and viewport-owner services.
 use super::{buffer, cursor};
 use crate::value::expression::evaluator::AutoCommandSave;
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{ffi::c_void, ptr};
+
+/// Pure Safe Rust zero-initialized `AutoCommandSave` constructor.
+const fn empty_autocmd_save() -> AutoCommandSave {
+    AutoCommandSave {
+        window_index: 0,
+        window_handle: 0,
+        new_window: 0,
+        previous_window: 0,
+        buffer: crate::value::abi_types::BufferReference {
+            buffer: ptr::null_mut(),
+            number: 0,
+            free_count: 0,
+        },
+        tab_dir: ptr::null_mut(),
+        global_dir: ptr::null_mut(),
+        visual: false,
+        prompt: 0,
+    }
+}
 /// Every former `RedrawHost` field is a constant or a direct reference now; the type stays as an
 /// address token because exports and other hosts still pass `&RedrawHost` pointers.
 /// `offsetof(buf_T,b_changed_invalid)`.
@@ -73,8 +92,8 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
                 let tick = *buffer()
                     .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                     .cast::<i64>();
-                let mut saved = MaybeUninit::<AutoCommandSave>::uninit();
-                prepare(saved.as_mut_ptr(), buffer().cast());
+                let mut saved = empty_autocmd_save();
+                prepare(&raw mut saved, buffer().cast());
                 crate::input::edit::controller::autocommands(
                     EVENTS[index + 1],
                     ptr::null_mut(),
@@ -82,7 +101,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
                     false,
                     buffer().cast(),
                 );
-                restore(saved.as_mut_ptr());
+                restore(&raw mut saved);
                 *buffer().add(TICKS[index]).cast::<i64>() = *buffer()
                     .add(crate::input::edit::controller::CHANGED_TICK_OFFSET)
                     .cast::<i64>();
@@ -137,3 +156,24 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
 }
 
 pub(crate) use crate::cursor::viewport::reovim_update_curswant as cursor_want;
+
+#[cfg(test)]
+mod tests {
+    use super::empty_autocmd_save;
+
+    #[test]
+    fn empty_autocmd_save_is_zeroed() {
+        let s = empty_autocmd_save();
+        assert_eq!(s.window_index, 0);
+        assert_eq!(s.window_handle, 0);
+        assert_eq!(s.new_window, 0);
+        assert_eq!(s.previous_window, 0);
+        assert!(s.buffer.buffer.is_null());
+        assert_eq!(s.buffer.number, 0);
+        assert_eq!(s.buffer.free_count, 0);
+        assert!(s.tab_dir.is_null());
+        assert!(s.global_dir.is_null());
+        assert!(!s.visual);
+        assert_eq!(s.prompt, 0);
+    }
+}

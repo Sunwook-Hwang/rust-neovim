@@ -9,7 +9,6 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem::MaybeUninit,
     ptr,
 };
 
@@ -355,8 +354,8 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 /// C entry points that kept a `CharsizeArg` on their stack for the Rust kernel.
 macro_rules! scratch {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$kernel:path,($($pass:expr),*))=>{
  entry!($c,$name,($($arg:$ty),*)->$ret,{
-  let mut context=MaybeUninit::<CharacterSizeContext>::uninit();
-  $kernel($($pass,)*context.as_mut_ptr().cast())
+  let mut context=crate::input::empty_character_size_context();
+  $kernel($($pass,)*(&raw mut context).cast())
  });
 }}
 type Buffer = *mut c_void;
