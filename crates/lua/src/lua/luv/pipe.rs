@@ -74,13 +74,8 @@ fn connect2(s: LuvStack) -> i32 {
     unsafe {
         let r = req::alloc(s, ReqKind::Connect, continuation);
         let status = uv::pipe_connect2(r, h, name_ptr, name_len, flags, stream::complete);
-        if status < 0 {
-            req::cleanup(s, req::detach(r));
-            s.set_top(-2);
-            return s.push_error(status);
-        }
+        req::finish_submit(s, r, status)
     }
-    1
 }
 
 fn socket_name(s: LuvStack, peer: bool) -> i32 {

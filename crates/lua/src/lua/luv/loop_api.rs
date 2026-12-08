@@ -36,8 +36,7 @@ pub(super) const FUNCTIONS: &[SafeMethod] = &[
 /// Register loop and metrics module functions.
 ///
 fn luv_loop_close(s: LuvStack) -> i32 {
-    // SAFETY: `s` wraps a valid Lua state; `context(s)` returns its `LuvCtx`.
-    let status = unsafe { libuv::uv_loop_close((*context(s)).loop_) };
+    let status = loop_mut_op(s, libuv::uv_loop_close);
     if status >= 0 {
         super::set_loop_stack(s, ptr::null_mut());
     }
@@ -127,32 +126,18 @@ fn luv_loop_mode(s: LuvStack) -> i32 {
     1
 }
 
-fn loop_i32_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
+fn loop_const_query<R>(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> R) -> R {
     // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
     unsafe { op((*context(s)).loop_) }
 }
 
-#[derive(Clone, Copy)]
-enum LoopU64Metric {
-    Now,
-    MetricsIdleTime,
-}
-
-fn loop_u64_query(s: LuvStack, metric: LoopU64Metric) -> i32 {
+fn loop_mut_op<R>(s: LuvStack, op: unsafe extern "C" fn(*mut c_void) -> R) -> R {
     // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
-    let val = unsafe {
-        let loop_ = (*context(s)).loop_;
-        match metric {
-            LoopU64Metric::Now => libuv::uv_now(loop_),
-            LoopU64Metric::MetricsIdleTime => libuv::uv_metrics_idle_time(loop_),
-        }
-    };
-    s.push_number(val as f64);
-    1
+    unsafe { op((*context(s)).loop_) }
 }
 
 fn luv_loop_alive(s: LuvStack) -> i32 {
-    let ret = loop_i32_query(s, libuv::uv_loop_alive);
+    let ret = loop_const_query(s, libuv::uv_loop_alive);
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -160,18 +145,13 @@ fn luv_loop_alive(s: LuvStack) -> i32 {
     1
 }
 
-fn loop_void_op(s: LuvStack, op: unsafe extern "C" fn(*mut c_void)) -> i32 {
-    // SAFETY: `s.raw()` is a valid Lua state with an initialized loop in its context.
-    unsafe { op((*context(s)).loop_) };
+fn luv_stop(s: LuvStack) -> i32 {
+    loop_mut_op(s, libuv::uv_stop);
     0
 }
 
-fn luv_stop(s: LuvStack) -> i32 {
-    loop_void_op(s, libuv::uv_stop)
-}
-
 fn luv_backend_fd(s: LuvStack) -> i32 {
-    let fd = loop_i32_query(s, libuv::uv_backend_fd);
+    let fd = loop_const_query(s, libuv::uv_backend_fd);
     if fd < 0 {
         s.push_nil();
     } else {
@@ -181,17 +161,19 @@ fn luv_backend_fd(s: LuvStack) -> i32 {
 }
 
 fn luv_backend_timeout(s: LuvStack) -> i32 {
-    let timeout = loop_i32_query(s, libuv::uv_backend_timeout);
+    let timeout = loop_const_query(s, libuv::uv_backend_timeout);
     s.push_integer(timeout as isize);
     1
 }
 
 fn luv_now(s: LuvStack) -> i32 {
-    loop_u64_query(s, LoopU64Metric::Now)
+    s.push_number(loop_const_query(s, libuv::uv_now) as f64);
+    1
 }
 
 fn luv_update_time(s: LuvStack) -> i32 {
-    loop_void_op(s, libuv::uv_update_time)
+    loop_mut_op(s, libuv::uv_update_time);
+    0
 }
 
 unsafe extern "C-unwind" fn walk_cb(raw: RawHandle, arg: *mut c_void) {
@@ -233,7 +215,8 @@ fn luv_walk(s: LuvStack) -> i32 {
 }
 
 fn luv_metrics_idle_time(s: LuvStack) -> i32 {
-    loop_u64_query(s, LoopU64Metric::MetricsIdleTime)
+    s.push_number(loop_mut_op(s, libuv::uv_metrics_idle_time) as f64);
+    1
 }
 
 fn luv_metrics_info(s: LuvStack) -> i32 {

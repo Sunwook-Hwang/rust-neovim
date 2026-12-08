@@ -163,6 +163,22 @@ pub(super) unsafe fn fulfill(s: LuvStack, data: &ReqData, nargs: i32) {
     }
 }
 
+/// Complete a synchronous submission: on error (`status < 0`), detach/clean up `r`,
+/// pop its userdata from the stack top, and push the `(nil, err, name)` tuple; otherwise return `1`.
+///
+/// # Safety
+/// `r` must be the top userdata created by `alloc` on `s`, and a negative `status` must mean
+/// libuv scheduled no asynchronous callback.
+pub(super) unsafe fn finish_submit(s: LuvStack, r: RawReq, status: i32) -> i32 {
+    if status < 0 {
+        // SAFETY: `r` is the top userdata and a synchronous rejection schedules no callback.
+        unsafe { cleanup(s, detach(r)) };
+        s.set_top(-2);
+        return s.push_error(status);
+    }
+    1
+}
+
 /// # Safety
 /// The caller owns `data`, which came from `alloc` in the VM for `s`. The
 /// native request will no longer expose or use this metadata or its payload.

@@ -55,25 +55,15 @@ pub(super) unsafe extern "C" fn complete_cb(raw_req: *mut c_void, status: i32) {
     unsafe { complete(raw_req, status) };
 }
 
-fn submitted(s: LuvStack, r: RawReq, status: i32) -> i32 {
-    if status < 0 {
-        // SAFETY: r is the top userdata; a synchronous rejection schedules no callback.
-        unsafe { req::cleanup(s, req::detach(r)) };
-        s.set_top(-2);
-        return s.push_error(status);
-    }
-    1
-}
-
 fn shutdown(s: LuvStack) -> i32 {
     // SAFETY: Lua owns the checked stream and the new request roots its continuation.
-    let (r, status) = unsafe {
+    unsafe {
         let h = check(s, 1);
         let cb = req::continuation(s, 2);
         let r = req::alloc(s, ReqKind::Shutdown, cb);
-        (r, uv::shutdown(r, h, complete))
-    };
-    submitted(s, r, status)
+        let status = uv::shutdown(r, h, complete);
+        req::finish_submit(s, r, status)
+    }
 }
 
 unsafe extern "C-unwind" fn connection(h: RawHandle, status: i32) {
@@ -279,11 +269,8 @@ fn write_impl(s: LuvStack, transfer: bool, immediate: bool) -> i32 {
         };
         let r = req::alloc(s, ReqKind::Write, reference);
         bufs.retain(s, &mut *req::data(r));
-        submitted(
-            s,
-            r,
-            uv::write(r, h, bufs.as_ptr(), bufs.count(), send, complete),
-        )
+        let status = uv::write(r, h, bufs.as_ptr(), bufs.count(), send, complete);
+        req::finish_submit(s, r, status)
     }
 }
 
@@ -303,10 +290,13 @@ fn try_write2(s: LuvStack) -> i32 {
     write_impl(s, true, true)
 }
 
-fn stream_bool_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
+fn query_stream_const<R>(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> R) -> R {
     // SAFETY: `check` validates the live stream handle before invoking `op`.
-    let flag = unsafe { op(check(s, 1)) != 0 };
-    s.push_bool(flag);
+    unsafe { op(check(s, 1)) }
+}
+
+fn stream_bool_query(s: LuvStack, op: unsafe extern "C" fn(*const c_void) -> i32) -> i32 {
+    s.push_bool(query_stream_const(s, op) != 0);
     1
 }
 
@@ -327,8 +317,7 @@ fn set_blocking(s: LuvStack) -> i32 {
 }
 
 pub(super) fn queue_size(s: LuvStack) -> i32 {
-    // SAFETY: the native query receives a live checked stream.
-    let pending = unsafe { uv::pending_write_bytes(check(s, 1)) };
+    let pending = query_stream_const(s, uv::pending_write_bytes);
     s.push_integer(pending as isize);
     1
 }

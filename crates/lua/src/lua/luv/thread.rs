@@ -422,8 +422,8 @@ fn push_cpumask_table(s: LuvStack, mask: &[u8]) {
 }
 
 fn luv_thread_getaffinity(s: LuvStack) -> i32 {
-    let th = match check_live_thread(s, 1) {
-        Ok(th) => th,
+    let mut tid = match check_live_thread_tid(s, 1) {
+        Ok(tid) => tid,
         Err(ret) => return ret,
     };
     let default_size = native_thread::uv_cpumask_size();
@@ -439,10 +439,9 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
         s.arg_error(2, c"cpumask size too small");
     };
     let mut mask = vec![0u8; mask_len];
-    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` handle and `mask` has `mask.len()` writable bytes.
-    let ret = unsafe {
-        native_thread::uv_thread_getaffinity(&raw mut (*th).tid, mask.as_mut_ptr(), mask.len())
-    };
+    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID and `mask` has `mask.len()` writable bytes.
+    let ret =
+        unsafe { native_thread::uv_thread_getaffinity(&mut tid, mask.as_mut_ptr(), mask.len()) };
     if ret < 0 {
         return s.push_error(ret);
     }
@@ -451,8 +450,8 @@ fn luv_thread_getaffinity(s: LuvStack) -> i32 {
 }
 
 fn luv_thread_setaffinity(s: LuvStack) -> i32 {
-    let th = match check_live_thread(s, 1) {
-        Ok(th) => th,
+    let mut tid = match check_live_thread_tid(s, 1) {
+        Ok(tid) => tid,
         Err(ret) => return ret,
     };
     s.check_type(2, 5);
@@ -478,14 +477,9 @@ fn luv_thread_setaffinity(s: LuvStack) -> i32 {
     } else {
         ptr::null_mut()
     };
-    // SAFETY: `check_live_thread` validated `th` as a live `uv_thread` handle and `mask`/`old_mask` have `mask_size` bytes.
+    // SAFETY: `check_live_thread_tid` validated `tid` as a live `uv_thread` ID and `mask`/`old_mask` have `mask_size` bytes.
     let ret = unsafe {
-        native_thread::uv_thread_setaffinity(
-            &raw mut (*th).tid,
-            mask.as_mut_ptr(),
-            old_ptr,
-            mask_size,
-        )
+        native_thread::uv_thread_setaffinity(&mut tid, mask.as_mut_ptr(), old_ptr, mask_size)
     };
     if ret < 0 {
         return s.push_error(ret);

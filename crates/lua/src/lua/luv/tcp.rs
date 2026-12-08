@@ -231,14 +231,8 @@ fn luv_tcp_connect(s: LuvStack) -> i32 {
         let raw_req = req::alloc(s, ReqKind::Connect, cb_ref);
         let ret =
             libuv::uv_tcp_connect(raw_req, raw, (&raw const addr).cast(), stream::complete_cb);
-        if ret < 0 {
-            let data = req::detach(raw_req);
-            req::cleanup(s, data);
-            s.set_top(-2);
-            return s.push_error(ret);
-        }
+        req::finish_submit(s, raw_req, ret)
     }
-    1
 }
 
 unsafe extern "C" fn tcp_close_reset_cb(raw: *mut c_void) {
