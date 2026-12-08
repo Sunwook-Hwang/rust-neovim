@@ -451,8 +451,8 @@ unsafe fn buflist_setfpos(
             pos.line = line;
             pos.col = col;
             mark.write(fmark::POSITION, pos);
-            if !window.is_null() {
-                eval_retired::reovim_buffer_history_view(info.as_ptr(), window);
+            if let Some(lw) = LiveWindow::from_raw(window) {
+                eval_retired::reovim_buffer_history_view(&mut info, lw);
             }
         }
         if let Some(live_win) = LiveWindow::from_raw(window) {
@@ -470,7 +470,7 @@ unsafe fn buflist_setfpos(
                 info.write(wininfo::OPTSET, true);
             }
         }
-        eval_retired::reovim_buffer_history_push(live_buf.as_ptr());
+        eval_retired::reovim_buffer_history_push(&mut live_buf);
         let items = live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>();
         let count = live_buf.read(buf::INFOS_SIZE);
         let infos = core::slice::from_raw_parts_mut(items, count);
@@ -967,7 +967,9 @@ fn do_autochdir() {
             && let Some(cur_buf) = super::host::curbuf_live()
         {
             let name = cur_buf.read(buf::FULL_NAME);
-            if !name.is_null() && eval_retired::reovim_buffer_chdir_file(name) == 1 {
+            if !name.is_null()
+                && eval_retired::reovim_buffer_chdir_file(CStr::from_ptr(name.cast())) == 1
+            {
                 *super::LAST_CHDIR_REASON = c"autochdir".as_ptr().cast_mut().cast();
                 eval_retired::reovim_window_shorten_names();
             }
@@ -1013,7 +1015,8 @@ unsafe fn fname_expand(_buffer: *mut c_void, full: *mut *mut u8, short: *mut *mu
         if reovim_base::typed_refs::LiveBuffer::from_raw(_buffer)
             .is_some_and(|b| b.read(reovim_base::typed_refs::buf::BINARY) == 0)
         {
-            let resolved = eval_retired::reovim_buffer_resolve_shortcut(*full);
+            let resolved =
+                eval_retired::reovim_buffer_resolve_shortcut(CStr::from_ptr((*full).cast()));
             if !resolved.is_null() {
                 ((*h.values).free)((*full).cast());
                 *full = resolved;
@@ -3228,7 +3231,7 @@ unsafe fn buflist_new(mut full: *mut u8, mut short: *mut u8, line: i32, flags: i
         ));
         let raw_info = crate::allocation::xcalloc(1, super::INFO_SIZE);
         let mut info = LiveWinInfoMut::from_raw(raw_info).expect("allocated wininfo");
-        eval_retired::reovim_buffer_history_push(live_buf.as_ptr());
+        eval_retired::reovim_buffer_history_push(&mut live_buf);
         *live_buf.read(buf::INFOS_ITEMS).cast::<*mut c_void>() = info.as_ptr();
         if live_buf.as_ptr() == *super::host::current_buf() {
             free_buffer_stuff(
@@ -4295,11 +4298,7 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                     length = pad_list_entry_to_col40(&mut io_buf[..1007], length, width, 1007);
                     let used = live_buf.read(buf::LAST_USED);
                     if eap.read_cstr_bytes(exarg::ARGUMENT).contains(&b't') && used != 0 {
-                        eval_retired::reovim_buffer_list_format_time(
-                            io_buf[length..].as_mut_ptr(),
-                            io_buf.len() - length,
-                            used,
-                        );
+                        eval_retired::reovim_buffer_list_format_time(&mut io_buf[length..], used);
                     } else {
                         let line = if is_current {
                             super::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)

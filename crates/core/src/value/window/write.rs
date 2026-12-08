@@ -1369,9 +1369,10 @@ unsafe fn buf_write(
             !(super::host::write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*super::EXITING),
         ));
         if !filtering {
+            let msg_name = if cfg!(unix) { filename } else { short_name };
             eval_retired::reovim_write_busy_message(
-                buffer,
-                if cfg!(unix) { filename } else { short_name },
+                live_buf.as_ref(),
+                CStr::from_ptr(msg_name.cast()),
             );
         }
         reovim_base::editor_globals::set_msg_scroll(0);
@@ -2140,7 +2141,11 @@ unsafe fn buf_write(
                 filename = short_name;
             }
             if !filtering {
-                eval_retired::reovim_write_quoted_name(1025, buffer, filename);
+                eval_retired::reovim_write_quoted_name(
+                    1025,
+                    live_buf.as_ref(),
+                    CStr::from_ptr(filename.cast()),
+                );
                 let mut space = false;
                 if state.conversion_error != 0 {
                     write_message_append(c" CONVERSION ERROR");
@@ -2283,10 +2288,11 @@ unsafe fn buf_write(
         drop(state);
         super::host::write_free_acl(acl);
         if error.has_message() {
+            let msg_name = if cfg!(unix) { filename } else { short_name };
             eval_retired::reovim_write_quoted_name(
                 925,
-                buffer,
-                if cfg!(unix) { filename } else { short_name },
+                live_buf.as_ref(),
+                CStr::from_ptr(msg_name.cast()),
             );
             emit_err(&error);
             status = 0;

@@ -1753,8 +1753,9 @@ unsafe fn check_window_scroll_resize(
                 window = live_win.into_linked_mut(win::NEXT);
                 continue;
             }
-            let ignored_scroll = eval_retired::reovim_window_event_ignored(win_ptr, false);
-            let size_changed = !eval_retired::reovim_window_event_ignored(win_ptr, true)
+            let ignored_scroll =
+                eval_retired::reovim_window_event_ignored(live_win.as_ref(), false);
+            let size_changed = !eval_retired::reovim_window_event_ignored(live_win.as_ref(), true)
                 && (live_win.read(win::LAST_WIDTH) != live_win.read(win::WIDTH)
                     || live_win.read(win::LAST_HEIGHT) != live_win.read(win::HEIGHT));
             if size_changed {
@@ -2140,7 +2141,7 @@ pub(super) fn win_set_inner_size_ref(live_win: &mut LiveWindowMut<'_>, valid_cur
         live_win.write(win::OUTER_WIDTH, view_width + border[1] + border[3]);
         live_win.write(win::ROW_OFFSET, border[0] + bar_height);
         live_win.write(win::COL_OFFSET, border[3]);
-        eval_retired::reovim_window_viewport_margins(window);
+        eval_retired::reovim_window_viewport_margins(live_win.as_ref());
         live_win.write(win::REDR_STATUS, true);
     }
 }
@@ -2907,7 +2908,7 @@ fn free_tabpage(live_tab: Option<LiveTabpage<'_>>) {
     // SAFETY: `live_tab` is null or a live `tabpage_T` being torn down on the editor main thread.
     unsafe {
         retired::reovim_window_delete_tab_handle(tab);
-        eval_retired::reovim_window_diff_clear(tab);
+        eval_retired::reovim_window_diff_clear(live_tab);
         for index in 0..super::SNAPSHOT_COUNT {
             clear_snapshot(tab, index);
         }
@@ -4508,36 +4509,34 @@ fn win_fix_current_dir() {
             if (*super::GLOBAL_DIR).is_null() && *cwd != 0 {
                 *super::GLOBAL_DIR = duplicate(cwd, CStr::from_ptr(cwd.cast()).count_bytes());
             }
-            let differs = eval_retired::reovim_window_path_compare(new_dir, cwd) != 0;
+            let new_dir_cstr = CStr::from_ptr(new_dir.cast());
+            let cwd_cstr = CStr::from_ptr(cwd.cast());
+            let differs = eval_retired::reovim_window_path_compare(new_dir_cstr, cwd_cstr) != 0;
             if *super::host::acd() == 0 && differs {
                 let scope = i32::from(
                     LiveWindow::from_raw(*super::host::current_win())
                         .is_none_or(|w| w.read(win::LOCALDIR).is_null()),
                 );
-                eval_retired::reovim_window_dirchanged(new_dir, scope, true);
+                eval_retired::reovim_window_dirchanged(new_dir_cstr, scope, true);
             }
-            if super::host::chdir(CStr::from_ptr(new_dir.cast())) == 0
-                && *super::host::acd() == 0
-                && differs
-            {
+            if super::host::chdir(new_dir_cstr) == 0 && *super::host::acd() == 0 && differs {
                 let scope = i32::from(
                     LiveWindow::from_raw(*super::host::current_win())
                         .is_none_or(|w| w.read(win::LOCALDIR).is_null()),
                 );
-                eval_retired::reovim_window_dirchanged(new_dir, scope, false);
+                eval_retired::reovim_window_dirchanged(new_dir_cstr, scope, false);
             }
             *super::LAST_CHDIR_REASON = ptr::null_mut();
             eval_retired::reovim_window_shorten_names();
         } else if !(*super::GLOBAL_DIR).is_null() {
-            let differs = eval_retired::reovim_window_path_compare(*super::GLOBAL_DIR, cwd) != 0;
+            let global_cstr = CStr::from_ptr((*super::GLOBAL_DIR).cast());
+            let cwd_cstr = CStr::from_ptr(cwd.cast());
+            let differs = eval_retired::reovim_window_path_compare(global_cstr, cwd_cstr) != 0;
             if *super::host::acd() == 0 && differs {
-                eval_retired::reovim_window_dirchanged(*super::GLOBAL_DIR, 2, true);
+                eval_retired::reovim_window_dirchanged(global_cstr, 2, true);
             }
-            if super::host::chdir(CStr::from_ptr((*super::GLOBAL_DIR).cast())) == 0
-                && *super::host::acd() == 0
-                && differs
-            {
-                eval_retired::reovim_window_dirchanged(*super::GLOBAL_DIR, 2, false);
+            if super::host::chdir(global_cstr) == 0 && *super::host::acd() == 0 && differs {
+                eval_retired::reovim_window_dirchanged(global_cstr, 2, false);
             }
             crate::allocation::xfree((*super::GLOBAL_DIR).cast());
             *super::GLOBAL_DIR = ptr::null_mut();
@@ -4728,7 +4727,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
         w.write(win::VIEWPORT_INVALID, true);
         w.write(win::VIEWPORT_TOPLINE, 1);
         w.write(win::NS_HL, -1);
-        eval_retired::reovim_window_init_namespace_set(w.as_ptr());
+        eval_retired::reovim_window_init_namespace_set(&mut w);
         for opt in [
             win::SCROLLOFF,
             win::ALL_SCROLLOFF,
@@ -4845,7 +4844,7 @@ fn win_free(
         super::host::clear_folds(window);
         eval_retired::reovim_window_unlink_alist(live_win.read(win::ALIST));
         crate::value::window::eval_retired::reovim_window_block(true);
-        eval_retired::reovim_window_destroy_namespace_set(window);
+        eval_retired::reovim_window_destroy_namespace_set(&mut live_win);
         for opt_field in [win::OPTIONS, win::ALL_OPTIONS] {
             super::host::clear_options(live_win.field_ptr(opt_field));
         }
@@ -6344,7 +6343,7 @@ fn ui_ext_win_position(live_win: Option<LiveWindowMut<'_>>, validate: bool) {
                 allocated.write(screen_grid::COMP_COL, live_win.read(win::COL));
                 allocated.write(screen_grid::COMP_ROW, live_win.read(win::ROW));
             }
-            eval_retired::reovim_window_send_position(window);
+            eval_retired::reovim_window_send_position(live_win.as_ref());
             return;
         }
         // UI allocation can recurse, so preserve the original config snapshot.
@@ -6455,9 +6454,18 @@ fn ui_ext_win_position(live_win: Option<LiveWindowMut<'_>>, validate: bool) {
             if let Some(live_grid) = LiveScreenGridMut::from_raw(allocated_ptr) {
                 super::host::put_grid(live_grid, comp_row, comp_col, height, width, valid);
             }
-            if super::host::multigrid() {
+            if super::host::multigrid()
+                && let (Some(live_cfg), Some(live_grid_ref)) = (
+                    LiveWinConfig::from_raw(config_ptr),
+                    LiveScreenGrid::from_raw(grid_ptr),
+                )
+            {
                 eval_retired::reovim_window_send_float_position(
-                    window, config_ptr, grid_ptr, row, col,
+                    live_win.as_ref(),
+                    live_cfg,
+                    live_grid_ref,
+                    row,
+                    col,
                 );
             }
             super::host::check_cursor_grid(allocated.read(screen_grid::HANDLE));
