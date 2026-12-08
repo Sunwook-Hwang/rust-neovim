@@ -227,6 +227,34 @@ unsafe fn scope(state: *mut State) -> *mut Dict {
         dict
     }
 }
+/// Pure Safe Rust UTF-32 / UTF-16 index counter up to byte offset `limit` in `text`.
+/// Decodes against the full `text` slice (NOT `&text[..limit]`) so a `limit` falling
+/// mid-character on a multi-byte UTF-8 sequence decodes the complete character instead of
+/// truncating it, matching Neovim's `utf_ptr2len_len` / `utflen` semantics.
+pub(super) fn utflen_prefix_slice(text: &[u8], limit: usize) -> (usize, usize) {
+    let limit = limit.min(text.len());
+    let mut i = 0usize;
+    let mut count = 0usize;
+    let mut extra = 0usize;
+    while i < limit {
+        if text[i] < 128 {
+            i += 1;
+            count += 1;
+        } else {
+            let (n, code) = crate::utf8::decode_bounded_slice(&text[i..]).unwrap_or_else(|| {
+                (
+                    crate::utf8::byte_length_slice(&text[i..]),
+                    i32::from(text[i]),
+                )
+            });
+            i += n;
+            count += 1;
+            extra += usize::from(code > 0xffff);
+        }
+    }
+    (count, count + extra)
+}
+
 pub(super) fn utfindex_safe(lua: LuaStack) -> i32 {
     let text = lua.check_lstring(1);
     let len = text.len();
@@ -241,7 +269,7 @@ pub(super) fn utfindex_safe(lua: LuaStack) -> i32 {
         }
         idx as usize
     };
-    let (points, units) = crate::text_unicode::utflen_slice(&text[..index]);
+    let (points, units) = utflen_prefix_slice(text, index);
     lua.push_integer(points as isize);
     lua.push_integer(units as isize);
     2
@@ -927,8 +955,30 @@ stdlib!(reovim_lua_std_push_error_va,(state:*mut State,format:*const u8,args:*mu
 mod stdlib_safe_tests {
     use super::{
         RegexLineRange, RegexLineRangeError, StricmpNulStep, stricmp_nul_step, utf_cp_bounds_slice,
-        validate_regex_line_range,
+        utflen_prefix_slice, validate_regex_line_range,
     };
+
+    #[test]
+    fn utflen_prefix_slice_handles_midchar_multibyte_and_embedded_nul() {
+        let emoji = "🚀a".as_bytes();
+        assert_eq!(utflen_prefix_slice(emoji, 0), (0, 0));
+        assert_eq!(utflen_prefix_slice(emoji, 1), (1, 2));
+        assert_eq!(utflen_prefix_slice(emoji, 2), (1, 2));
+        assert_eq!(utflen_prefix_slice(emoji, 3), (1, 2));
+        assert_eq!(utflen_prefix_slice(emoji, 4), (1, 2));
+        assert_eq!(utflen_prefix_slice(emoji, 5), (2, 3));
+
+        let hangul = "한a".as_bytes();
+        assert_eq!(utflen_prefix_slice(hangul, 1), (1, 1));
+        assert_eq!(utflen_prefix_slice(hangul, 2), (1, 1));
+        assert_eq!(utflen_prefix_slice(hangul, 3), (1, 1));
+        assert_eq!(utflen_prefix_slice(hangul, 4), (2, 2));
+
+        let nul_emoji = b"a\0\xF0\x9F\x9A\x80b";
+        assert_eq!(utflen_prefix_slice(nul_emoji, 3), (3, 4));
+        assert_eq!(utflen_prefix_slice(nul_emoji, 6), (3, 4));
+        assert_eq!(utflen_prefix_slice(nul_emoji, 7), (4, 5));
+    }
 
     #[test]
     fn utf_cp_bounds_slice_handles_ascii_multibyte_and_invalid_sequences() {
