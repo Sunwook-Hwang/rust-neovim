@@ -1906,12 +1906,6 @@ pub fn format_i64_into(dst: &mut [u8], number: i64) -> usize {
     len
 }
 
-#[inline]
-pub unsafe fn write_number(buf: *mut u8, number: i64) {
-    // SAFETY: Caller passes a writable `NUMBUFLEN` (>= 22) byte buffer.
-    let dst = unsafe { core::slice::from_raw_parts_mut(buf, 22) };
-    let _ = format_i64_into(dst, number);
-}
 /// Pure Safe Rust name lookup for Vimscript `BOOL` (`v:false`/`v:true`) and `SPECIAL` (`v:null`),
 /// returning the NUL-terminated static byte slice.
 #[inline]
@@ -1928,7 +1922,10 @@ kernel!(value_string, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut
     // SAFETY: output has NUMBUFLEN bytes; tables and tagged values are borrowed from C.
     unsafe {
         match (*tv).kind {
-            NUMBER => { write_number(buf, (*tv).data.number); buf }
+            NUMBER => {
+                let _ = format_i64_into(core::slice::from_raw_parts_mut(buf, 22), (*tv).data.number);
+                buf
+            }
             FLOAT => { (crate::value::typval_retired::reovim_value_format_float)(buf, (*tv).data.float); buf }
             STRING => { if (*tv).data.string.is_null() { host::empty() } else { (*tv).data.string } }
             BOOL | SPECIAL => {
