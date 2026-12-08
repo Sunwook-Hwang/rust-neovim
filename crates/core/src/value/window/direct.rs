@@ -310,11 +310,6 @@ pub mod host_fns {
     pub(crate) use crate::codec::sha256::reovim_sha256_finish as write_hash_finish;
     pub(crate) use crate::codec::sha256::reovim_sha256_start as write_hash_start;
     pub(crate) use crate::codec::sha256::reovim_sha256_update as write_hash_update;
-    #[inline]
-    pub(crate) unsafe fn write_try_malloc(size: usize) -> *mut u8 {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::allocation::reovim_verbose_try_malloc(size).cast() }
-    }
     pub(crate) use crate::text::vim_strsize as list_text_width;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version as vim_version;
     #[inline]
@@ -333,13 +328,12 @@ pub mod host_fns {
         s.as_ptr().cast_mut().cast()
     }
     #[inline]
-    pub(crate) fn write_error_message(kind: i32) -> *mut u8 {
-        let s = if kind == 0 {
-            c"is not a file or writable device"
+    pub(crate) fn write_error_message(kind: i32) -> &'static str {
+        if kind == 0 {
+            "is not a file or writable device"
         } else {
-            c"is a directory"
-        };
-        s.as_ptr().cast_mut().cast()
+            "is a directory"
+        }
     }
     #[inline]
     pub(crate) fn format_relative_position(out: &mut [u8], kind: i32, percentage: i32) -> i32 {
@@ -1266,23 +1260,21 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn write_readonly_message(cpoption: bool) -> *mut u8 {
-        let s = if cpoption {
-            c"is read-only (cannot override: \"W\" in 'cpoptions')"
+    pub(crate) fn write_readonly_message(cpoption: bool) -> &'static str {
+        if cpoption {
+            "is read-only (cannot override: \"W\" in 'cpoptions')"
         } else {
-            c"is read-only (add ! to override)"
-        };
-        s.as_ptr().cast_mut().cast()
+            "is read-only (add ! to override)"
+        }
     }
     #[inline]
-    pub(crate) fn write_error_text(kind: i32) -> *const u8 {
-        let s = match kind {
+    pub(crate) fn write_error_text(kind: i32) -> &'static CStr {
+        match kind {
             0 => c"Interrupted",
             1 => c"E667: Fsync failed: %s",
             2 => c"E513: Write error, conversion failed (make 'fenc' empty to override)",
             _ => c"E514: Write error (file system full?)",
-        };
-        s.as_ptr().cast()
+        }
     }
     #[inline]
     pub(crate) fn write_event_error(kind: i32, buftype: &str) {
@@ -1304,11 +1296,10 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn write_conversion_error_line(message: &mut [u8], line: i32) {
-        let text = format!(
+    pub(crate) fn write_conversion_error_line(line: i32) -> String {
+        format!(
             "E513: Write error, conversion failed in line {line} (make 'fenc' empty to override)"
-        );
-        copy_cstr_into(message, text.as_bytes());
+        )
     }
 
     // --- Pass-2 collapsed callbacks ---
