@@ -113,7 +113,8 @@ pub(super) const EX_LINE2: usize = 88;
 const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
 
-pub(crate) unsafe fn curbuf() -> *mut c_void {
+pub(crate) fn curbuf() -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global buffer pointer.
     unsafe {
         *crate::startup::globals_retired::curbuf
             .get()
@@ -121,7 +122,8 @@ pub(crate) unsafe fn curbuf() -> *mut c_void {
             .cast::<*mut c_void>()
     }
 }
-pub(crate) unsafe fn curwin() -> *mut c_void {
+pub(crate) fn curwin() -> *mut c_void {
+    // SAFETY: Single-threaded editor runtime; `curwin` is a live global window pointer.
     unsafe {
         *crate::startup::globals_retired::curwin
             .get()
@@ -131,6 +133,7 @@ pub(crate) unsafe fn curwin() -> *mut c_void {
 }
 
 unsafe fn buffer_field<T>(offset: usize) -> *mut T {
+    // SAFETY: Caller guarantees `offset` is a valid `buf_T` field offset of type `T`.
     unsafe { curbuf().cast::<u8>().add(offset).cast() }
 }
 
@@ -149,7 +152,8 @@ pub(crate) unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u
         crate::message::semsg_fmt(msg, &[crate::message::FormatArg::Str(arg)]);
     }
 }
-pub(crate) unsafe extern "C" fn native_tabstop() -> i32 {
+pub(crate) extern "C" fn native_tabstop() -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf->b_p_ts` is a live `i64` option.
     unsafe { *buffer_field::<i64>(B_P_TS) as i32 }
 }
 
@@ -162,7 +166,8 @@ pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
     unsafe { *b.cast::<u8>().add(B_CHANGEDTICK).cast::<i64>() }
 }
 pub(super) use get_showbreak_value as native_edit_showbreak;
-pub(super) unsafe extern "C" fn native_edit_format() -> bool {
+pub(super) extern "C" fn native_edit_format() -> bool {
+    // SAFETY: Single-threaded editor runtime; `'formatoptions'` is initialized.
     unsafe { has_format_option(FO_Q_COMS) }
 }
 pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
@@ -177,27 +182,28 @@ pub(super) unsafe extern "C" fn native_edit_option_part(
 ) -> usize {
     unsafe { copy_option_part(s, buf, n, sep.cast_mut()) }
 }
-pub(super) unsafe extern "C" fn native_edit_insecure() -> bool {
+pub(super) extern "C" fn native_edit_insecure() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curwin` is live.
     unsafe { was_set_insecurely(curwin(), OPT_INDENTEXPR, OPT_LOCAL) != 0 }
 }
-pub(super) unsafe extern "C" fn native_edit_set_lnum(n: i64) {
+pub(super) extern "C" fn native_edit_set_lnum(n: i64) {
+    // SAFETY: Single-threaded editor runtime; `v:lnum` is a valid vimvar slot.
     unsafe { set_vim_var_nr(VV_LNUM, n) }
 }
-pub(crate) unsafe extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
+pub(crate) extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
+    // SAFETY: Single-threaded editor runtime; `findmatch` accepts null start position.
     unsafe { findmatch(ptr::null_mut(), c) }
 }
-pub(super) unsafe extern "C" fn native_edit_shift(
-    left: bool,
-    round: bool,
-    amount: i32,
-    call: bool,
-) {
+pub(super) extern "C" fn native_edit_shift(left: bool, round: bool, amount: i32, call: bool) {
+    // SAFETY: Single-threaded editor runtime; current buffer and cursor are live.
     unsafe { shift_line(left, round, amount, i32::from(call)) }
 }
-pub(super) unsafe extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: i32) {
+pub(super) extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
     unsafe { extmark_splice_cols(curbuf(), line, col, old, new, EXTMARK_UNDO) }
 }
-pub(super) unsafe extern "C" fn native_edit_modifiable() -> bool {
+pub(super) extern "C" fn native_edit_modifiable() -> bool {
+    // SAFETY: Single-threaded editor runtime; `curbuf->b_p_ma` and `e_modifiable` are live.
     unsafe {
         if *buffer_field::<i32>(B_P_MA) != 0 {
             return true;
@@ -206,10 +212,11 @@ pub(super) unsafe extern "C" fn native_edit_modifiable() -> bool {
         false
     }
 }
-pub(super) unsafe extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
+pub(super) extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
     unsafe { u_savecommon(curbuf(), top, bottom, bottom, false) }
 }
-pub(super) unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
+pub(super) extern "C" fn native_edit_progress(count: i32, done: bool) {
     let text = if !done {
         format!("{count} lines to indent... ")
     } else if count == 1 {
@@ -217,6 +224,7 @@ pub(super) unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
     } else {
         format!("{count} lines indented ")
     };
+    // SAFETY: Single-threaded editor runtime; `IObuff` is large enough for the formatted message.
     unsafe {
         // snprintf(IObuff, IOSIZE, ...): the text always fits.
         let buffer = IObuff.get().cast::<u8>();
@@ -233,18 +241,22 @@ pub(super) unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
         );
     }
 }
-pub(super) unsafe extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
+pub(super) extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
+    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
     unsafe { changed_lines(curbuf(), first, 0, last, 0, true) }
 }
-pub(super) unsafe extern "C" fn native_edit_redraw_inverted() {
+pub(super) extern "C" fn native_edit_redraw_inverted() {
+    // SAFETY: Single-threaded editor runtime; current buffer redraw upcall is live.
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
 }
-pub(super) unsafe extern "C" fn native_edit_interrupted() {
+pub(super) extern "C" fn native_edit_interrupted() {
+    // SAFETY: Single-threaded editor runtime; `e_interr` is a static error string.
     unsafe {
         emsg((&raw const e_interr).cast());
     }
 }
-pub(super) unsafe extern "C" fn native_edit_redraw_invalid() {
+pub(super) extern "C" fn native_edit_redraw_invalid() {
+    // SAFETY: Single-threaded editor runtime; current buffer redraw upcall is live.
     unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
 }
 pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
@@ -274,7 +286,8 @@ pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *
 }
 use ml_get_buf_unwind as native_option_buf_line;
 use ml_get_unwind as native_option_line;
-pub(crate) unsafe extern "C-unwind" fn native_option_too_long() {
+pub(crate) extern "C-unwind" fn native_option_too_long() {
+    // SAFETY: Single-threaded editor runtime; `e_resulting_text_too_long` is a static error string.
     unsafe {
         emsg((&raw const e_resulting_text_too_long).cast());
     }
@@ -324,15 +337,18 @@ pub static reovim_indent_native_callbacks: [Callback; 32] = [
 // C entry points of the retired file.
 macro_rules! entry {
     (safe $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+        entry!(@emit [],$c,$name,($($arg:$ty),*)->$ret,$body);
     };
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
-        /// Retains the C entry point of the retired `indent.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{
+        entry!(@emit [unsafe],$c,$name,($($arg:$ty),*)->$ret,{
             // SAFETY: Caller upholds the C entry-point contract of the retired `indent.c`.
             unsafe{$body}
-        }
+        });
+    };
+    (@emit [$($uns:tt)*],$c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `indent.c`; same contract as the C function.
+        #[unsafe(export_name = $c)] pub $($uns)* extern "C" fn $name($($arg:$ty),*)->$ret{$body}
     };
 }
 /// C entry points that kept a `CharsizeArg` on their stack for the Rust kernel.

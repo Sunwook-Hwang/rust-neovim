@@ -8,7 +8,7 @@ use core::ffi::c_void;
 
 /// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
 /// in this build (`ENABLE_LIBINTL=OFF`), so it returns its argument.
-unsafe extern "C" fn reovim_input_native_translation(text: *const u8) -> *const u8 {
+extern "C" fn reovim_input_native_translation(text: *const u8) -> *const u8 {
     text
 }
 
@@ -37,12 +37,4 @@ pub use super::reovim_get_keystroke as get_keystroke;
 ///
 /// # Safety
 /// `prompt` is null or a NUL-terminated string; `mouse_used` is null or writable.
-pub unsafe extern "C" fn prompt_for_input(
-    prompt: *mut u8,
-    hl_id: i32,
-    one_key: bool,
-    mouse_used: *mut bool,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_prompt_for_input(prompt, hl_id, one_key, mouse_used) }
-}
+pub use super::reovim_prompt_for_input as prompt_for_input;

@@ -91,10 +91,12 @@ unsafe extern "C" fn input_read_cb(
 }
 
 unsafe extern "C" fn cursorhold_event(argv: *mut *mut c_void) {
+    // SAFETY: Caller upholds the multiqueue event callback contract.
     unsafe { reovim_cursorhold_event(argv) }
 }
 
 pub(super) unsafe fn reovim_os_stream_start(stream: *mut c_void) {
+    // SAFETY: Caller guarantees `stream` is a live `RStream` pointer.
     unsafe {
         crate::event::rstream::reovim_event_rstream_rstream_start(
             stream,
@@ -104,7 +106,8 @@ pub(super) unsafe fn reovim_os_stream_start(stream: *mut c_void) {
     }
 }
 
-pub(super) unsafe fn reovim_os_queue_hold() {
+pub(super) fn reovim_os_queue_hold() {
+    // SAFETY: Single-threaded editor runtime; `main_loop.events` multiqueue is live.
     unsafe {
         let events = *crate::input::state::state_hf::events();
         crate::event::multiqueue::reovim_multiqueue_put_event(

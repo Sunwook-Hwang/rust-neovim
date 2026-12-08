@@ -72,7 +72,8 @@ pub(crate) unsafe fn compose(first: *const u8, second: *const u8, state: *mut i3
     }
 }
 #[inline]
-pub(crate) unsafe fn recursive_error() {
+pub(crate) fn recursive_error() {
+    // SAFETY: Single-threaded editor runtime; recursive error string is static.
     unsafe {
         crate::message::reovim_emsg(crate::input::prompt::prompt_hf::translate(
             mr_hf::recursive_error_text(),
@@ -82,7 +83,8 @@ pub(crate) unsafe fn recursive_error() {
 pub(crate) use crate::completion::reovim_redrawcmd as redraw_command;
 pub(crate) use crate::completion::reovim_redrawcmdline as redraw_command_line;
 #[inline]
-pub(crate) unsafe fn beep() {
+pub(crate) fn beep() {
+    // SAFETY: Single-threaded editor runtime; UI beep upcall is live.
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(BEEP_FLAGS) }
 }
 
@@ -94,9 +96,8 @@ fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
 }
 
 /// Apply the language map under the same typing/mapping conditions as LANGMAP_ADJUST.
-/// # Safety
-/// Hosts borrow live native input state and language tables.
-pub unsafe fn language(character: i32, condition: bool) -> i32 {
+pub fn language(character: i32, condition: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; input state and language tables are live.
     unsafe {
         if **super::mapping::host::language_option() == 0
             || !condition
@@ -456,9 +457,9 @@ pub extern "C" fn reovim_using_script() -> i32 {
     }))
 }
 
-/// # Safety
-/// Host input state and beep service satisfy the original getchar contract.
-pub unsafe extern "C" fn reovim_beep_flush() {
+/// Flush input buffers and beep unless silent.
+pub extern "C" fn reovim_beep_flush() {
+    // SAFETY: Single-threaded editor runtime; input state and beep service are live.
     unsafe {
         if *mr_hf::error_silent() == 0 {
             buffer::reovim_flush_buffers(0);
@@ -522,7 +523,8 @@ pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as hide_mo
 pub(crate) use crate::value::normal_mode::showcmd::reovim_pop_showcmd as pop_show;
 pub(crate) use crate::value::normal_mode::showcmd::reovim_push_showcmd as push_show;
 #[inline]
-pub(crate) unsafe fn command_active() -> bool {
+pub(crate) fn command_active() -> bool {
+    // SAFETY: Single-threaded editor runtime; cmdline info pointer and offset are live.
     unsafe {
         let line = crate::completion::boundary::reovim_get_cmdline_info();
         !(*(line
@@ -537,16 +539,19 @@ pub(crate) use crate::completion::reovim_unputcmdline as unput_command;
 pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
 
 use crate::input::edit::motion::window;
-unsafe fn column() -> *mut i32 {
+fn column() -> *mut i32 {
+    // SAFETY: Single-threaded editor runtime; `curwin` is live and `COLUMN` is `w_wcol`.
     unsafe { window().add(crate::input::edit::ui::COLUMN).cast() }
 }
-unsafe fn row() -> *mut i32 {
+fn row() -> *mut i32 {
+    // SAFETY: Single-threaded editor runtime; `curwin` is live and `ROW` is `w_wrow`.
     unsafe { window().add(crate::input::edit::ui::ROW).cast() }
 }
 
 // Keep viewport/CharsizeArg primitives with their window owner, but own the
 // temporary escape-position traversal and cursor restoration in Rust.
-unsafe fn escape_position() -> (i32, i32) {
+fn escape_position() -> (i32, i32) {
+    // SAFETY: Single-threaded editor runtime; `curwin`, cursor, and line storage are live.
     unsafe {
         crate::input::edit::ui::validate_cursor(*crate::input::buffer::buffer_hf::current_window());
         let old_column = *column();
@@ -629,10 +634,9 @@ unsafe fn escape_position() -> (i32, i32) {
     }
 }
 
-/// # Safety
-/// Native input state is borrowed for the call; services may reenter and replace
-/// typeahead or the current buffer/window. Storage is re-read after those calls.
-pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
+/// Peek or consume the next key from the typeahead/mapping pipeline.
+pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
+    // SAFETY: Single-threaded editor runtime; typeahead and current buffer/window are live.
     unsafe {
         let t = crate::input::buffer::buffer_hf::type_buffer();
         if reovim_base::editor_globals::vgetc_busy() > 0

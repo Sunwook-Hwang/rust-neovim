@@ -136,12 +136,7 @@ fn enabled() -> bool {
 use crate::input::prompt::external_messages as external;
 
 fn limit() -> usize {
-    // SAFETY: Single-threaded editor runtime; `external_messages` inspects initialized UI globals.
-    if unsafe { external() } {
-        CAPACITY - 1
-    } else {
-        COLS
-    }
+    if external() { CAPACITY - 1 } else { COLS }
 }
 
 pub fn reovim_display_showcmd() {

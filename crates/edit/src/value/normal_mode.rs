@@ -73,10 +73,7 @@ use reovim_clearop as clearop;
 /// Clear the pending operator and beep.
 pub fn reovim_clearopbeep(oap: &mut OperatorArguments) {
     clearop(oap);
-    // SAFETY: Single-threaded editor runtime; `beep_flush` is always valid.
-    unsafe {
-        (crate::value::normal_mode::retired::beep_flush)();
-    }
+    (crate::value::normal_mode::retired::beep_flush)();
 }
 use reovim_clearopbeep as clearopbeep;
 
