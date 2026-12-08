@@ -602,6 +602,38 @@ pub(super) fn run_handle_op_i32(
     s.push_result(status)
 }
 
+/// Invoke a libuv handle operation taking `(i32, u32)` parameters (`tcp_keepalive`, `udp_open_ex`).
+pub(super) fn run_handle_op_i32_u32(
+    s: LuvStack,
+    kind: HandleKind,
+    a: i32,
+    b: u32,
+    op: unsafe extern "C" fn(*mut c_void, i32, u32) -> i32,
+) -> i32 {
+    // SAFETY: `check_kind` validates the live handle before invoking `op`.
+    let status = unsafe { op(check_kind(s, 1, kind), a, b) };
+    s.push_result(status)
+}
+
+/// Start a path watcher (`fs_event`, `fs_poll`) with callback at arg 4, path at arg 2, and `arg: u32`.
+pub(super) fn start_path_watcher<Cb>(
+    s: LuvStack,
+    kind: HandleKind,
+    cb: Cb,
+    arg: u32,
+    start: unsafe extern "C-unwind" fn(RawHandle, Cb, *const core::ffi::c_char, u32) -> i32,
+) -> i32 {
+    let h = check_kind(s, 1, kind);
+    let path = s.check_cstr_ptr(2);
+    // SAFETY: `check_kind` validated `h`, `path` is a NUL-terminated Lua string rooted on stack,
+    // and `set_callback` anchors the Lua callback for the lifetime of the watcher.
+    let status = unsafe {
+        set_callback(s, &mut *data(h), CallbackSlot::Event, 4);
+        start(h, cb, path.cast(), arg)
+    };
+    s.push_result(status)
+}
+
 /// Query a scalar value from a validated libuv handle (`*const c_void` ABI).
 pub(super) fn query_const<T>(
     s: LuvStack,

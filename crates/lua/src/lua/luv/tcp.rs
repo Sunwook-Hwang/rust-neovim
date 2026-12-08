@@ -167,11 +167,7 @@ fn luv_tcp_keepalive(s: LuvStack) -> i32 {
     } else {
         0
     };
-    // SAFETY: `handle::check_kind` validates `uv_tcp`.
-    let status = unsafe {
-        libuv::uv_tcp_keepalive(handle::check_kind(s, 1, HandleKind::Tcp), enable, delay)
-    };
-    s.push_result(status)
+    handle::run_handle_op_i32_u32(s, HandleKind::Tcp, enable, delay, libuv::uv_tcp_keepalive)
 }
 
 fn luv_tcp_simultaneous_accepts(s: LuvStack) -> i32 {
@@ -197,14 +193,24 @@ fn parse_tcp_bind_flags(s: LuvStack, idx: i32) -> u32 {
     flags
 }
 
-fn luv_tcp_bind(s: LuvStack) -> i32 {
+/// Shared socket bind implementation for `uv_tcp_bind` and `uv_udp_bind`.
+pub(super) fn bind_sockaddr(
+    s: LuvStack,
+    kind: HandleKind,
+    flags: u32,
+    op: unsafe extern "C" fn(*mut c_void, *const c_void, u32) -> i32,
+) -> i32 {
     let port = s.check_integer(3) as i32;
-    let flags = parse_tcp_bind_flags(s, 4);
-    let raw = handle::check_kind(s, 1, HandleKind::Tcp);
+    let raw = handle::check_kind(s, 1, kind);
     let addr = check_address(s, 2, port);
     // SAFETY: `check_kind` validated `raw` and `check_address` initialized `addr`.
-    let status = unsafe { libuv::uv_tcp_bind(raw, (&raw const addr).cast(), flags) };
+    let status = unsafe { op(raw, (&raw const addr).cast(), flags) };
     s.push_result(status)
+}
+
+fn luv_tcp_bind(s: LuvStack) -> i32 {
+    let flags = parse_tcp_bind_flags(s, 4);
+    bind_sockaddr(s, HandleKind::Tcp, flags, libuv::uv_tcp_bind)
 }
 
 fn luv_tcp_getsockname(s: LuvStack) -> i32 {

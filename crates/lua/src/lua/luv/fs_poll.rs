@@ -35,14 +35,7 @@ unsafe extern "C-unwind" fn callback(
 
 fn start(s: LuvStack) -> i32 {
     let interval = s.check_integer(3) as u32;
-    let h = handle::check_kind(s, 1, KIND);
-    let path = s.check_cstr_ptr(2);
-    // SAFETY: `check_kind` validated `h` and `path` is a NUL-terminated Lua string rooted on stack.
-    let status = unsafe {
-        handle::set_callback(s, &mut *handle::data(h), CallbackSlot::Event, 4);
-        uv::fs_poll_start(h, callback, path.cast(), interval)
-    };
-    s.push_result(status)
+    handle::start_path_watcher(s, KIND, callback as _, interval, uv::fs_poll_start)
 }
 
 fn stop(s: LuvStack) -> i32 {

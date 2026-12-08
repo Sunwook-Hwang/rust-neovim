@@ -7,7 +7,7 @@ use core::ptr;
 
 use crate::ffi::{libuv, luajit};
 
-use super::tcp::{check_address, push_sockaddr, query_sockname};
+use super::tcp::{bind_sockaddr, check_address, push_sockaddr, query_sockname};
 use super::{CallbackSlot, HandleKind, LuvStack, ReqKind, SafeMethod, handle, req, stream};
 
 const UDP_PARTIAL: u32 = 2;
@@ -239,12 +239,7 @@ fn parse_udp_open_flags(s: LuvStack, idx: i32) -> u32 {
 fn luv_udp_open(s: LuvStack) -> i32 {
     let sock = s.check_integer(2) as i32;
     let flags = parse_udp_open_flags(s, 3);
-    // SAFETY: `handle::check_kind` validates the live `uv_udp_t` handle.
-    let status = unsafe {
-        let raw = handle::check_kind(s, 1, HandleKind::Udp);
-        libuv::uv_udp_open_ex(raw, sock, flags)
-    };
-    s.push_result(status)
+    handle::run_handle_op_i32_u32(s, HandleKind::Udp, sock, flags, libuv::uv_udp_open_ex)
 }
 
 fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
@@ -267,13 +262,8 @@ fn parse_udp_bind_flags(s: LuvStack, idx: i32) -> u32 {
 }
 
 fn luv_udp_bind(s: LuvStack) -> i32 {
-    let port = s.check_integer(3) as i32;
     let flags = parse_udp_bind_flags(s, 4);
-    let raw = handle::check_kind(s, 1, HandleKind::Udp);
-    let addr = check_address(s, 2, port);
-    // SAFETY: `check_kind` validated `raw` and `check_address` initialized `addr`.
-    let status = unsafe { libuv::uv_udp_bind(raw, (&raw const addr).cast(), flags) };
-    s.push_result(status)
+    bind_sockaddr(s, HandleKind::Udp, flags, libuv::uv_udp_bind)
 }
 
 fn luv_udp_connect(s: LuvStack) -> i32 {

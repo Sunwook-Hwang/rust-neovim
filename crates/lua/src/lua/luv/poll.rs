@@ -2,7 +2,7 @@
 
 use core::ffi::{CStr, c_void};
 
-use crate::ffi::{libuv, luajit};
+use crate::ffi::libuv;
 
 use super::{CallbackSlot, HandleKind, LuvStack, SafeMethod, handle};
 
@@ -69,13 +69,9 @@ unsafe extern "C" fn poll_cb(raw: *mut c_void, status: i32, events: i32) {
         if data.is_null() {
             return;
         }
-        let l = (*(*data).ctx).state;
-        if status < 0 {
-            luajit::lua_pushstring(l, libuv::uv_err_name(status).cast());
-        } else {
-            luajit::lua_pushnil(l);
-        }
-        luajit::lua_pushstring(l, format_poll_events(events).as_ptr().cast());
+        let s = LuvStack::from_raw((*(*data).ctx).state);
+        s.push_status(status);
+        s.push_cstr(format_poll_events(events));
         handle::call_callback(data, CallbackSlot::Event, 2);
     }
 }
