@@ -307,7 +307,7 @@ fn invoke(
                 })
             && should_report
         {
-            crate::decoration_diagnostic::report(ns, name.as_ptr().cast(), error.message);
+            crate::decoration_diagnostic::report(ns, name, error.message);
         }
         clear_api_error(&mut error);
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
@@ -1398,7 +1398,7 @@ fn remove_sign(h: &Decorations, buffer: LiveBuffer<'_>, row1: i32, row2: i32, sh
     if sh.flags & 1 != 0 && sh.text[0] != 0 {
         // SAFETY: `buffer` is a live `buf_T` with valid sign metadata and signcolumn fields.
         unsafe {
-            if crate::decoration_retired::sign_meta(buffer.as_ptr()) != 0 {
+            if crate::decoration_retired::sign_meta(buffer) != 0 {
                 reovim_buf_signcols_count_range(buffer.as_ptr(), row1, row2, -1, 0);
             } else {
                 recompute_number_width(h, buffer.as_ptr(), true);
@@ -2860,7 +2860,10 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
                         {
                             count += (*vt).data.lines.size as i32;
                             if !lines.is_null() {
-                                crate::decoration_retired::splice_lines(lines, (*vt).data.lines);
+                                crate::decoration_retired::splice_lines(
+                                    &mut *lines,
+                                    (*vt).data.lines,
+                                );
                             }
                             if !below.is_null() && !above {
                                 *below += (*vt).data.lines.size as i32;
@@ -2908,10 +2911,7 @@ fn array_object(value: ApiArray) -> ApiObject {
     }
 }
 fn put(_h: &Decorations, dict: &mut ApiDict, key: &'static core::ffi::CStr, value: ApiObject) {
-    // SAFETY: `dict` is an exclusively borrowed `ApiDict` with reserved capacity and `key` is a static `CStr`.
-    unsafe {
-        crate::decoration_retired::put_dict(dict, key.as_ptr().cast(), value);
-    }
+    crate::decoration_retired::put_dict(dict, key, value);
 }
 /// # Safety
 /// Buffer and host reference native extmark storage; positions follow native line/column contracts.

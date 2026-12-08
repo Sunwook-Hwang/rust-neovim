@@ -1,7 +1,8 @@
 //! Namespace/provider caches and per-window attribute state.
 use super::*;
 use crate::decoration;
-unsafe fn provider(id: i32) -> *mut decoration::Provider {
+fn provider(id: i32) -> *mut decoration::Provider {
+    // SAFETY: Queries or creates the main-thread decoration provider for namespace `id`.
     unsafe { decoration::reovim_get_decor_provider(id, true) }
 }
 fn empty_color() -> ColorItem {

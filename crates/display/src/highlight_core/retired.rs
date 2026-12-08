@@ -43,35 +43,34 @@ pub use reovim_state::highlight::core::retired::MASKS;
 /// `reovim_hl_remote_group` and `reovim_hl_convert_definition`, ported. The three
 /// `reovim_api_indirect_*` fields named Rust `C-unwind` functions; the `C` ABI entries below
 /// call them directly.
-pub(super) unsafe extern "C" fn reovim_hl_cterm_definition(
+pub(super) fn reovim_hl_cterm_definition(
     dict: *mut KeyTerm,
     values: ApiDict,
     err: *mut ApiError,
 ) -> bool {
+    // SAFETY: Caller passes valid `KeyTerm` and `ApiError` out-pointers on the main thread.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict.cast(), values, err)
     }
 }
-pub(super) unsafe extern "C" fn reovim_hl_define(
-    id: i32,
-    rgb: HlAttrs,
-    cterm: HlAttrs,
-    info: ApiArray,
-) {
+pub(super) fn reovim_hl_define(id: i32, rgb: HlAttrs, cterm: HlAttrs, info: ApiArray) {
+    // SAFETY: Main-thread UI highlight attribute notification.
     unsafe { ui_call_hl_attr_define(i64::from(id), rgb, cterm, info) }
 }
-pub(super) unsafe extern "C" fn reovim_hl_remote_group(ui: *mut c_void, name: ApiString, id: i64) {
+pub(super) fn reovim_hl_remote_group(ui: *mut c_void, name: ApiString, id: i64) {
+    // SAFETY: Caller passes a live remote UI handle and valid `ApiString` group name.
     unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_remote_ui_hl_group_set(ui.cast(), name, id) }
 }
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_hl_dict_to_keydict as reovim_hl_convert_definition;
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute as hl_invalid_attribute;
-pub(super) unsafe extern "C" fn hl_remote_define(
+pub(super) fn hl_remote_define(
     ui: *mut c_void,
     id: i64,
     rgb: HlAttrs,
     cterm: HlAttrs,
     info: ApiArray,
 ) {
+    // SAFETY: Caller passes a live remote UI handle and initialized highlight attributes.
     unsafe {
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define(
             ui, id, rgb, cterm, info,

@@ -3197,7 +3197,7 @@ pub(crate) fn put_uname_slice(name: &[u8], id: i32) {
     });
 }
 
-pub(crate) unsafe fn reovim_highlight_source_line() -> i32 {
+pub(crate) fn reovim_highlight_source_line() -> i32 {
     // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
     unsafe {
         let es = exestack.get().cast_const();
@@ -3209,7 +3209,7 @@ pub(crate) unsafe fn reovim_highlight_source_line() -> i32 {
     }
 }
 
-pub(crate) unsafe fn reovim_highlight_sourcing_named() -> bool {
+pub(crate) fn reovim_highlight_sourcing_named() -> bool {
     // SAFETY: `exestack` is a live global grow-array with at least one entry when queried.
     unsafe {
         let es = exestack.get().cast_const();
@@ -3222,7 +3222,7 @@ pub(crate) unsafe fn reovim_highlight_sourcing_named() -> bool {
     }
 }
 
-pub(crate) unsafe fn reovim_highlight_colors_autocmd(
+pub(crate) fn reovim_highlight_colors_autocmd(
     before: bool,
     name: *mut u8,
     file: *mut u8,
@@ -3244,12 +3244,12 @@ pub(crate) unsafe fn reovim_highlight_colors_autocmd(
     }
 }
 
-pub(crate) unsafe fn reovim_highlight_source_colors(pattern: *mut u8) -> i32 {
+pub(crate) fn reovim_highlight_source_colors(pattern: *mut u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated runtime glob pattern.
     unsafe { c_source_runtime_vim_lua(pattern.cast(), DIP_START + DIP_OPT) }
 }
 
-pub(crate) unsafe fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
+pub(crate) fn reovim_highlight_group_event(name: ApiString, attribute: i32) {
     // SAFETY: Caller passes a valid `ApiString` highlight group name.
     unsafe { ui_call_hl_group_set(name, i64::from(attribute)) };
 }
@@ -3430,7 +3430,7 @@ pub(super) mod host_fns {
         HLATTRS_DICT_SIZE
     }
     #[inline(always)]
-    pub(crate) unsafe fn make_dict(
+    pub(crate) fn make_dict(
         a0: *mut crate::script::api_object::UiArena,
         a1: usize,
     ) -> crate::decoration::ApiDict {

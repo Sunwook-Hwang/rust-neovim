@@ -80,26 +80,24 @@ const K_MT_META_SIGN_TEXT: usize = 3;
 const WIN_NS_SET: usize = 48;
 
 /// `kv_pushp(v)`: grow to `capacity ? capacity << 1 : 8` when full, return the new slot.
-unsafe fn push_slot<T>(v: *mut NativeVec<T>) -> *mut T {
+fn push_slot<T>(v: &mut NativeVec<T>) -> *mut T {
+    // SAFETY: `v` is an editor-owned `NativeVec` whose `items` buffer is allocated via `xrealloc`.
     unsafe {
-        if (*v).size == (*v).capacity {
-            (*v).capacity = if (*v).capacity != 0 {
-                (*v).capacity << 1
-            } else {
-                8
-            };
-            (*v).items = xrealloc((*v).items.cast(), mem::size_of::<T>() * (*v).capacity).cast();
+        if v.size == v.capacity {
+            v.capacity = if v.capacity != 0 { v.capacity << 1 } else { 8 };
+            v.items = xrealloc(v.items.cast(), mem::size_of::<T>() * v.capacity).cast();
         }
-        let slot = (*v).items.add((*v).size);
-        (*v).size += 1;
+        let slot = v.items.add(v.size);
+        v.size += 1;
         slot
     }
 }
 /// `buf_meta_total(buf, index)`: `b_marktree` is an inline `MarkTree[1]`.
-unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
-    // SAFETY: Caller passes a live `buf_T` pointer; `buf::MARKTREE` is a verified offset.
+fn meta(buffer: reovim_base::typed_refs::LiveBuffer<'_>, index: usize) -> u32 {
+    // SAFETY: `buffer` is a live `buf_T` with an inline `MarkTree` at `buf::MARKTREE`.
     unsafe {
-        let tree = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+        let tree = buffer
+            .raw()
             .field(reovim_state::typed_refs::buf::MARKTREE)
             .cast::<crate::marktree::Tree>();
         (*tree).meta[index]
@@ -107,25 +105,34 @@ unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
 }
 
 // `static` callbacks of the retired file, ported one to one.
-pub(crate) unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
-    unsafe { push_slot(globals_retired::decor_items.get().cast()) }
+pub(crate) fn reserve_sign() -> *mut SignHighlight {
+    // SAFETY: `decor_items` is the main-thread `NativeVec<SignHighlight>` global.
+    let items = unsafe {
+        &mut *globals_retired::decor_items
+            .get()
+            .cast::<NativeVec<SignHighlight>>()
+    };
+    push_slot(items)
 }
-pub(crate) unsafe extern "C" fn sign_meta(buffer: *mut c_void) -> u32 {
-    unsafe { meta(buffer, K_MT_META_SIGN_TEXT) }
+pub(crate) fn sign_meta(buffer: reovim_base::typed_refs::LiveBuffer<'_>) -> u32 {
+    meta(buffer, K_MT_META_SIGN_TEXT)
 }
-pub(crate) unsafe extern "C" fn reserve_slot(state: *mut DecorState) -> *mut RangeSlot {
-    unsafe { push_slot(&raw mut (*state).slots) }
+pub(crate) fn reserve_slot(state: &mut DecorState) -> *mut RangeSlot {
+    push_slot(&mut state.slots)
 }
-pub(crate) unsafe extern "C" fn reserve_index(state: *mut DecorState) {
-    unsafe {
-        push_slot(&raw mut (*state).indices);
-    }
+pub(crate) fn reserve_index(state: &mut DecorState) {
+    push_slot(&mut state.indices);
 }
 pub unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
-    unsafe { meta(buffer, index as usize) }
+    // SAFETY: Caller passes a live `buf_T` pointer.
+    let Some(buf) = (unsafe { reovim_base::typed_refs::LiveBuffer::from_raw(buffer) }) else {
+        return 0;
+    };
+    meta(buf, index as usize)
 }
 /// `ns_in_win` (static inline in `api/extmark.h`).
 pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
+    // SAFETY: Caller passes a live `win_T` pointer with `w_ns_set` at `WIN_NS_SET`.
     unsafe {
         let has = |set: *mut u8| {
             crate::maps::reovim_set_has(
@@ -139,41 +146,49 @@ pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) 
             || has(window.cast::<u8>().add(WIN_NS_SET))
     }
 }
-pub(crate) unsafe extern "C" fn has_folding(window: *mut c_void, line: i32) -> bool {
+pub(crate) fn has_folding(window: *mut c_void, line: i32) -> bool {
+    // SAFETY: Caller passes a live `win_T` pointer on the main thread.
     unsafe { hasFolding(window, line, ptr::null_mut(), ptr::null_mut()) }
 }
 /// `kv_splice(*destination, lines)`.
-pub(crate) unsafe extern "C" fn splice_lines(
-    destination: *mut NativeVec<VirtLine>,
-    lines: NativeVec<VirtLine>,
-) {
+pub(crate) fn splice_lines(destination: &mut NativeVec<VirtLine>, lines: NativeVec<VirtLine>) {
+    let len = lines.size;
+    if len == 0 {
+        return;
+    }
+    // SAFETY: `destination` and `lines` are live `NativeVec<VirtLine>` buffers on the main thread.
     unsafe {
-        let v = &mut *destination;
-        let len = lines.size;
-        if len > 0 {
-            if v.capacity < v.size + len {
-                v.capacity = (v.size + len).next_power_of_two();
-                v.items = xrealloc(v.items.cast(), mem::size_of::<VirtLine>() * v.capacity).cast();
-            }
-            core::slice::from_raw_parts_mut(v.items.add(v.size), len)
-                .copy_from_slice(core::slice::from_raw_parts(lines.items, len));
-            v.size += len;
+        if destination.capacity < destination.size + len {
+            destination.capacity = (destination.size + len).next_power_of_two();
+            destination.items = xrealloc(
+                destination.items.cast(),
+                mem::size_of::<VirtLine>() * destination.capacity,
+            )
+            .cast();
         }
+        core::slice::from_raw_parts_mut(destination.items.add(destination.size), len)
+            .copy_from_slice(core::slice::from_raw_parts(lines.items, len));
+        destination.size += len;
     }
 }
 /// `PUT_C(*dict, key, value)`.
-pub(crate) unsafe extern "C" fn put_dict(dict: *mut ApiDict, key: *const u8, value: ApiObject) {
+pub(crate) fn put_dict(dict: &mut ApiDict, key: &core::ffi::CStr, value: ApiObject) {
+    // SAFETY: `dict` has capacity for at least `dict.size + 1` `ApiPair` entries.
     unsafe {
-        let slot = (*dict).items.add((*dict).size);
-        (*dict).size += 1;
+        let slot = dict.items.add(dict.size);
+        dict.size += 1;
         slot.write(ApiPair {
-            key: cstr_as_string(key),
+            key: ApiString {
+                data: key.as_ptr().cast_mut().cast(),
+                size: key.count_bytes(),
+            },
             value,
         });
     }
 }
 /// `CSTR_TO_ARENA_OBJ(arena, text)`.
 pub unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiObject {
+    // SAFETY: Caller passes a live `Arena` pointer and null or NUL-terminated `text`.
     unsafe {
         ApiObject {
             kind: 4,
@@ -186,18 +201,18 @@ pub unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiO
         }
     }
 }
-unsafe fn cstr_as_string(text: *const u8) -> ApiString {
-    unsafe {
-        if text.is_null() {
-            ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            }
-        } else {
-            ApiString {
-                data: text.cast_mut(),
-                size: core::ffi::CStr::from_ptr(text.cast()).count_bytes(),
-            }
+fn cstr_as_string(text: *const u8) -> ApiString {
+    if text.is_null() {
+        ApiString {
+            data: ptr::null_mut(),
+            size: 0,
+        }
+    } else {
+        // SAFETY: Non-null `text` is a valid NUL-terminated C string.
+        let size = unsafe { core::ffi::CStr::from_ptr(text.cast()).count_bytes() };
+        ApiString {
+            data: text.cast_mut(),
+            size,
         }
     }
 }
