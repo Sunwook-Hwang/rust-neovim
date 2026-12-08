@@ -2096,7 +2096,8 @@ unsafe fn show_pat_in_path(
                 path_numbers(count, *line_number);
             }
             print_line(line_cstr);
-            if retired::is_interrupted() || kind != 2 || !ends_with_backslash(line_cstr.to_bytes()) {
+            if retired::is_interrupted() || kind != 2 || !ends_with_backslash(line_cstr.to_bytes())
+            {
                 break;
             }
             if !file.is_null() {
@@ -3100,13 +3101,7 @@ unsafe fn do_search(
             if first_byte != 0 {
                 let previous = copied;
                 let pat_cstr = core::ffi::CStr::from_bytes_until_nul(remaining).unwrap_or(c"");
-                let p = skip_regexp_ex(
-                    pat_cstr,
-                    delimiter,
-                    magic_set(),
-                    Some(&mut copied),
-                    None,
-                );
+                let p = skip_regexp_ex(pat_cstr, delimiter, magic_set(), Some(&mut copied), None);
                 let base_ptr: *const u8 = if copied != previous {
                     let copied_with_nul =
                         core::ffi::CStr::from_ptr(copied.cast()).to_bytes_with_nul();
@@ -5065,7 +5060,8 @@ mod tests {
         assert!(!ends_with_backslash(b""));
 
         let mut err_buf = [0u8; 128];
-        let n = format_search_error_bytes(SearchErrorKind::PatternNotFound(c"needle"), &mut err_buf);
+        let n =
+            format_search_error_bytes(SearchErrorKind::PatternNotFound(c"needle"), &mut err_buf);
         assert_eq!(&err_buf[..n + 1], b"E486: Pattern not found: needle\0");
 
         let mut src = empty_multi_match();

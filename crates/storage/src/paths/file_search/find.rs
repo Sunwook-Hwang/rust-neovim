@@ -3,9 +3,7 @@ use super::{
     Context, StateCfg,
     state::{reovim_file_search_cleanup, split_stopdir_in_place},
 };
-use crate::paths::{
-    Alpha, WINDOWS, is_abs_name_bytes, separator, tail_bytes, with_url_bytes,
-};
+use crate::paths::{Alpha, WINDOWS, is_abs_name_bytes, separator, tail_bytes, with_url_bytes};
 use core::{
     ffi::CStr,
     ptr, slice,
@@ -140,9 +138,7 @@ pub unsafe fn reovim_file_search_option(
         let state = &*h.state;
         let cap = state.maxpath;
         let buf = h.namebuf;
-        if !related.is_null()
-            && with_url_bytes(CStr::from_ptr(related.cast()).to_bytes()) != 0
-        {
+        if !related.is_null() && with_url_bytes(CStr::from_ptr(related.cast()).to_bytes()) != 0 {
             related = ptr::null_mut();
         }
         if first == 1 {
@@ -164,7 +160,11 @@ pub unsafe fn reovim_file_search_option(
         let name = *file;
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
         let dotted = is_dotted_path(name_bytes, platform);
-        let direct = is_direct_path(name_bytes, is_abs_name_bytes(name_bytes, platform), platform);
+        let direct = is_direct_path(
+            name_bytes,
+            is_abs_name_bytes(name_bytes, platform),
+            platform,
+        );
         let mut result = ptr::null_mut();
         if direct {
             if first == 1 {
@@ -177,8 +177,10 @@ pub unsafe fn reovim_file_search_option(
                 } else {
                     CStr::from_ptr(related.cast()).to_bytes()
                 };
-                let use_related =
-                    dotted && flags & 16 != 0 && !related.is_null() && related_bytes.len() + size < cap;
+                let use_related = dotted
+                    && flags & 16 != 0
+                    && !related.is_null()
+                    && related_bytes.len() + size < cap;
                 let buf_slice = slice::from_raw_parts_mut(buf, cap);
                 let suffix_bytes = CStr::from_ptr(suffixes.cast()).to_bytes();
                 for relative in [true, false] {
@@ -205,8 +207,11 @@ pub unsafe fn reovim_file_search_option(
                         if suf_off >= suffix_bytes.len() {
                             break;
                         }
-                        let (part_len, consumed) =
-                            copy_option_part_bytes(&suffix_bytes[suf_off..], b",", &mut buf_slice[base..]);
+                        let (part_len, consumed) = copy_option_part_bytes(
+                            &suffix_bytes[suf_off..],
+                            b",",
+                            &mut buf_slice[base..],
+                        );
                         let skip = skip_to_option_part_offset(&suffix_bytes[suf_off + consumed..]);
                         suf_off += consumed + skip;
                         written = base + part_len;

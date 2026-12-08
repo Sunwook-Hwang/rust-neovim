@@ -123,18 +123,13 @@ pub(super) fn path_compare_inline(a: &[u8], b: &[u8], max: i32, flags: u32, ic: 
                 if c == d {
                     return 0;
                 }
-                let (slice_ref, idx, ch, sign) = if c == 0 {
-                    (b, j, d, -1)
-                } else {
-                    (a, i, c, 1)
-                };
+                let (slice_ref, idx, ch, sign) = if c == 0 { (b, j, d, -1) } else { (a, i, c, 1) };
                 if slash(ch)
                     && idx > 0
                     && !separator(i32::from(slice_ref[idx - 1] as i8), flags, false)
-                    && decode_with_length_slice(
-                        &slice_ref[idx + cluster(&slice_ref[idx..], ar)..],
-                    )
-                    .1 == 0
+                    && decode_with_length_slice(&slice_ref[idx + cluster(&slice_ref[idx..], ar)..])
+                        .1
+                        == 0
                 {
                     return 0;
                 }
@@ -423,7 +418,8 @@ mod tests {
             0
         );
         assert!(
-            fnamencmp_backslash_bytes(b"dir/abc", b"dir\\abd", 7, BACKSLASH, false, false, None) < 0
+            fnamencmp_backslash_bytes(b"dir/abc", b"dir\\abd", 7, BACKSLASH, false, false, None)
+                < 0
         );
     }
 }

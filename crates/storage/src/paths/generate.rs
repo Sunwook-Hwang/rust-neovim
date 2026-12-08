@@ -8,9 +8,7 @@ use super::retired::{
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
 use super::wildcard::{is_backtick_quoted, reovim_path_add_file, reovim_path_expand_backtick};
-use super::{
-    UNIX, is_absolute_bytes, separator, special_wild_bytes, wild_bytes,
-};
+use super::{UNIX, is_absolute_bytes, separator, special_wild_bytes, wild_bytes};
 use core::{
     ffi::CStr,
     mem::size_of,

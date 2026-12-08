@@ -62,8 +62,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_in(
         };
         let mut cwd = vec![0u8; MAXPATHL];
         os_dirname(cwd.as_mut_ptr(), MAXPATHL);
-        let cwd_bytes = CStr::from_bytes_until_nul(&cwd)
-            .map_or(&[][..], CStr::to_bytes);
+        let cwd_bytes = CStr::from_bytes_until_nul(&cwd).map_or(&[][..], CStr::to_bytes);
         let option_bytes = CStr::from_ptr(option.cast()).to_bytes();
         let file_opt = (!file.is_null()).then(|| CStr::from_ptr(file.cast()).to_bytes());
         let dirs = expand_option(
@@ -242,7 +241,10 @@ pub unsafe extern "C" fn reovim_path_guess_executable(
                 reovim_xfree(paths.cast());
                 return;
             }
-            for dir in CStr::from_ptr(paths.cast()).to_bytes().split(|&c| c == delim as u8) {
+            for dir in CStr::from_ptr(paths.cast())
+                .to_bytes()
+                .split(|&c| c == delim as u8)
+            {
                 if dir.is_empty() {
                     break;
                 }

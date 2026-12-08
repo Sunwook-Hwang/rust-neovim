@@ -44,8 +44,7 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
         let mut lambda = ptr::null_mut::<Node>();
         let mut assignment_level = 0;
         'parse: loop {
-            let concat_key =
-                wanted == 1 && stack.len() > 1 && (**stack_back(&stack, 1)).kind == 23;
+            let concat_key = wanted == 1 && stack.len() > 1 && (**stack_back(&stack, 1)).kind == 23;
             let extra = 1
                 | if flags & 2 != 0 { 16 } else { 0 }
                 | if wanted == 1
@@ -156,7 +155,9 @@ pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
                 if false {
                     let want_value = wanted == 1;
                     crate::viml::retired::reovim_viml_check(want_value == (*top).is_null());
-                    crate::viml::retired::reovim_viml_check(stack[0] == ptr::addr_of_mut!(ast.root));
+                    crate::viml::retired::reovim_viml_check(
+                        stack[0] == ptr::addr_of_mut!(ast.root),
+                    );
                     for index in 0..stack.len() - 1 {
                         let parent = *stack[index];
                         let child_link = stack[index + 1];

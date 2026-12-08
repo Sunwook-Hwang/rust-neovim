@@ -10,7 +10,9 @@ use core::ffi::c_void;
 #[inline]
 pub(super) fn reovim_text_gettext(message: &'static core::ffi::CStr) -> *const u8 {
     // SAFETY: `&'static CStr` is guaranteed to be valid and NUL-terminated for `'static`.
-    unsafe { crate::text::strings_retired::reovim_text_gettext(message.as_ptr().cast()).cast_const() }
+    unsafe {
+        crate::text::strings_retired::reovim_text_gettext(message.as_ptr().cast()).cast_const()
+    }
 }
 
 pub(super) use crate::ffi::libc_ext::stderr;

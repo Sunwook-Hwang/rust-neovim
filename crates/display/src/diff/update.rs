@@ -11,11 +11,8 @@ use super::{
 };
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 use crate::{
-    allocation::xfree,
-    autocmd::dispatch::reovim_autocmd_apply,
-    filesystem::tempdir::tempname as vim_tempname,
-    options::load,
-    value::window::reovim_buf_valid,
+    allocation::xfree, autocmd::dispatch::reovim_autocmd_apply,
+    filesystem::tempdir::tempname as vim_tempname, options::load, value::window::reovim_buf_valid,
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::LiveBuffer;
@@ -31,13 +28,15 @@ type Lines = [[i32; MAX_ANCHORS]; SLOTS];
 
 impl Update {
     fn first(&self) -> *mut *mut BlockList {
-        crate::value::window::host::curtab_live_mut()
-            .map_or(ptr::null_mut(), |t| t.field_ptr(self.files.tabs.first_field()).cast())
+        crate::value::window::host::curtab_live_mut().map_or(ptr::null_mut(), |t| {
+            t.field_ptr(self.files.tabs.first_field()).cast()
+        })
     }
 
     fn buffers(&self) -> Buffers {
-        crate::value::window::host::curtab_live()
-            .map_or([ptr::null_mut(); SLOTS], |t| t.read(self.files.tabs.buffers_field()))
+        crate::value::window::host::curtab_live().map_or([ptr::null_mut(); SLOTS], |t| {
+            t.read(self.files.tabs.buffers_field())
+        })
     }
 
     fn anchors(&self, lines: &mut Lines) -> usize {
@@ -51,7 +50,8 @@ impl Update {
             if buf.is_null() {
                 continue;
             }
-            let Some(count) = anchors::reovim_parse_diffanchors(false, buf, Some(row), self.anchors)
+            let Some(count) =
+                anchors::reovim_parse_diffanchors(false, buf, Some(row), self.anchors)
             else {
                 (self.anchors.error)(3);
                 return 0;
@@ -201,7 +201,9 @@ pub(super) fn reovim_ex_diffupdate(force: bool) {
                 xfree(name.cast());
             }
             if let Some(mut cur_win) = crate::value::window::host::curwin_live_mut() {
-                let mut valid_cursor = cur_win.as_ref().read(reovim_state::typed_refs::win::VALID_CURSOR);
+                let mut valid_cursor = cur_win
+                    .as_ref()
+                    .read(reovim_state::typed_refs::win::VALID_CURSOR);
                 valid_cursor.line = 0;
                 cur_win.write(reovim_state::typed_refs::win::VALID_CURSOR, valid_cursor);
             }

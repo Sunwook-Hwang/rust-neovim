@@ -601,7 +601,10 @@ fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
     with_mut_cstr(src, |start| {
         let mut arg = EvalArg::parsing();
         arg.flags = 1;
-        let (did, called) = (super::did_emsg(), reovim_base::editor_globals::called_emsg());
+        let (did, called) = (
+            super::did_emsg(),
+            reovim_base::editor_globals::called_emsg(),
+        );
         let mut p = start;
         // SAFETY: `start` is NUL-terminated for `reovim_eval1`, and `out` is a valid writable `Value`.
         unsafe {

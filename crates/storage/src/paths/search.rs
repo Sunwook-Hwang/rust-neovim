@@ -337,13 +337,7 @@ mod tests {
             CBytes::from_bytes(b"/proj/tests/lib.rs"),
             CBytes::from_bytes(b"/proj/src/main.rs"),
         ];
-        assert!(!is_unique_suffix(
-            c"lib.rs",
-            &entries,
-            0,
-            UNIX,
-            |a, b| a == b
-        ));
+        assert!(!is_unique_suffix(c"lib.rs", &entries, 0, UNIX, |a, b| a == b));
         assert!(is_unique_suffix(
             c"src/lib.rs",
             &entries,
@@ -351,19 +345,16 @@ mod tests {
             UNIX,
             |a, b| a == b
         ));
-        assert!(is_unique_suffix(
-            c"main.rs",
-            &entries,
-            2,
-            UNIX,
-            |a, b| a == b
-        ));
+        assert!(is_unique_suffix(c"main.rs", &entries, 2, UNIX, |a, b| a == b));
 
         let dirs = [
             CBytes::from_bytes(b"/proj"),
             CBytes::from_bytes(b"/proj/src"),
         ];
-        assert_eq!(cutoff_offset(b"/proj/src/lib.rs", &dirs, UNIX, false), Some(10));
+        assert_eq!(
+            cutoff_offset(b"/proj/src/lib.rs", &dirs, UNIX, false),
+            Some(10)
+        );
         assert_eq!(cutoff_offset(b"/other/lib.rs", &dirs, UNIX, false), None);
 
         let expanded = expand_option(

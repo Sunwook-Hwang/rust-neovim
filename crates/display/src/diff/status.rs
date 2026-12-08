@@ -59,7 +59,11 @@ pub struct DiffLine {
     pub offset: i32,
 }
 
-pub(super) fn parse_change_bounds(line: &DiffLine, change: &Change, simple: bool) -> (i32, i32, bool) {
+pub(super) fn parse_change_bounds(
+    line: &DiffLine,
+    change: &Change,
+    simple: bool,
+) -> (i32, i32, bool) {
     let slot = line.slot as usize;
     let start = if change.start_line[slot] < line.offset {
         0

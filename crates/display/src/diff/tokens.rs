@@ -9,12 +9,8 @@ use super::{
     status::Change,
 };
 use crate::{
-    linematch::File,
-    options::load,
-    storage::memline::reovim_ml_get_buf,
-    text_unicode::reovim_text_charlen,
-    unicode::char2bytes_slice,
-    utf8::decode_with_length_slice,
+    linematch::File, options::load, storage::memline::reovim_ml_get_buf,
+    text_unicode::reovim_text_charlen, unicode::char2bytes_slice, utf8::decode_with_length_slice,
     value::mbyte::retired::reovim_input_unicode_property,
 };
 use core::{
@@ -50,13 +46,17 @@ fn tokenize(
     let mut trailing = None;
     while pos < line.len() {
         let rest = &line[pos..];
-        let word =
-            flags & WORD != 0 && mb_class_slice(rest, table, |c| reovim_input_unicode_property(c)) == 2;
+        let word = flags & WORD != 0
+            && mb_class_slice(rest, table, |c| reovim_input_unicode_property(c)) == 2;
         if in_word && !word {
             bytes.push(b'\n');
         }
         let white = matches!(rest[0], b' ' | b'\t');
-        let white_len = || rest.iter().take_while(|&&b| matches!(b, b' ' | b'\t')).count();
+        let white_len = || {
+            rest.iter()
+                .take_while(|&&b| matches!(b, b' ' | b'\t'))
+                .count()
+        };
         if white && flags & ALL_SPACE != 0 {
             in_word = false;
             pos += white_len();
@@ -224,8 +224,10 @@ fn refine_words(
                 if (1..=5).contains(&gap) {
                     // SAFETY: `buffers[slot]` is a live buffer with valid 1-based line `start_line + end_line`.
                     let line_bytes = unsafe {
-                        CStr::from_ptr(reovim_ml_get_buf(buffers[slot], start_line + end_line).cast())
-                            .to_bytes()
+                        CStr::from_ptr(
+                            reovim_ml_get_buf(buffers[slot], start_line + end_line).cast(),
+                        )
+                        .to_bytes()
                     };
                     if is_only_separators(line_bytes, pos as usize, gap as usize, table)
                         && changed_bytes(&blocks[idx], maps, buffers)
@@ -309,8 +311,8 @@ pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();
             for off in 0..block.count[i] {
-                let line = CStr::from_ptr(reovim_ml_get_buf(buf, block.line[i] + off).cast())
-                    .to_bytes();
+                let line =
+                    CStr::from_ptr(reovim_ml_get_buf(buf, block.line[i] + off).cast()).to_bytes();
                 tokenize(line, off, &table, flags, arabic, bytes, map);
             }
             if i != slot {
@@ -420,7 +422,9 @@ mod tests {
 
         bytes.clear();
         map.clear();
-        tokenize(b"a  \t", 0, &chartab, END_SPACE, false, &mut bytes, &mut map);
+        tokenize(
+            b"a  \t", 0, &chartab, END_SPACE, false, &mut bytes, &mut map,
+        );
         assert_eq!(bytes, b"a\n\n");
         assert_eq!(map.len(), 2);
     }

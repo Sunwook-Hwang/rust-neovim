@@ -441,7 +441,12 @@ pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize) {
             let old_array = table.array;
             let old_slots = core::slice::from_raw_parts(old_array, old_size);
             table.smallarray.fill(HashItem::EMPTY);
-            rehash_into_slice(old_slots, &mut table.smallarray, table.used, host::removed());
+            rehash_into_slice(
+                old_slots,
+                &mut table.smallarray,
+                table.used,
+                host::removed(),
+            );
             crate::allocation::xfree(old_array.cast());
             let small_ptr = table.smallarray.as_mut_ptr();
             table.finish_resize(small_ptr, 16);
@@ -728,7 +733,14 @@ mod inline_compare_tests {
         assert!(table.is_small());
         assert_eq!(table.filled, 1);
         assert_eq!(table.changed, 1);
-        assert_eq!(table.smallarray.iter().filter(|it| it.is_removed(removed)).count(), 0);
+        assert_eq!(
+            table
+                .smallarray
+                .iter()
+                .filter(|it| it.is_removed(removed))
+                .count(),
+            0
+        );
         assert_eq!(table.smallarray[3].key, key.as_ptr());
     }
 }

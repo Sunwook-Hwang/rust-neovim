@@ -249,10 +249,7 @@ fn prepare(
             let mut n = fixed_bytes.len();
             if tail_off > 0 {
                 n = tail_off - 1;
-                if n >= 2
-                    && fixed_bytes.starts_with(b"..")
-                    && (n == 2 || fixed_bytes[2] == sep)
-                {
+                if n >= 2 && fixed_bytes.starts_with(b"..") && (n == 2 || fixed_bytes[2] == sep) {
                     return false;
                 }
                 fixed_buf.extend_from_slice(&fixed_bytes[..n]);

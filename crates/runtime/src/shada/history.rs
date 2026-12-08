@@ -527,10 +527,7 @@ pub(super) fn reovim_shada_hms_insert_whole_neovim_history(p: &mut Merger) {
         p.iter = reovim_shada_hist_iter(p.iter, p.kind, p.reading, &mut p.last);
     }
 }
-pub(super) fn reovim_shada_hms_to_he_array(
-    p: &mut Merger,
-    out: &mut [HistoryEntry],
-) -> (i32, i32) {
+pub(super) fn reovim_shada_hms_to_he_array(p: &mut Merger, out: &mut [HistoryEntry]) -> (i32, i32) {
     let mut n = 0;
     for slot_idx in p.list.ordered_indices() {
         let e = p.list.entry_mut(slot_idx);

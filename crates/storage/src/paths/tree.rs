@@ -4,7 +4,9 @@ use super::compare::reovim_path_fnamencmp;
 use super::retired::{
     DirectoryStorage, os_closedir, os_file_is_readable, os_scandir, os_scandir_next,
 };
-use super::retired::{MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort};
+use super::retired::{
+    MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort,
+};
 use super::wildcard::reovim_path_add_file_known;
 use super::{UNIX, WINDOWS, separator, wild_bytes};
 #[cfg(not(unix))]

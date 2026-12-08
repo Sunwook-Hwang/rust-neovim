@@ -68,7 +68,11 @@ pub(super) fn reovim_f_diff_hl_id(
         let cur_buf = crate::value::window::host::curbuf_live();
         let cur_tick = cur_buf.map_or(0, LiveBuffer::changedtick);
         let cur_num = cur_buf.map_or(0, LiveBuffer::number);
-        if !cached || line != c.line || cur_tick != c.tick || cur_num != c.buffer || flags != c.flags
+        if !cached
+            || line != c.line
+            || cur_tick != c.tick
+            || cur_num != c.buffer
+            || flags != c.flags
         {
             let mut status = 0;
             reovim_diff_check_with_linestatus(

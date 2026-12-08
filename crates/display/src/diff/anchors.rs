@@ -1,9 +1,6 @@
 //! Resolve each diff anchor against the buffer and window that own its address.
 use super::DiffTabs;
-use crate::{
-    options::load,
-    upcalls_l4_eval::reovim_upcall_l4e_get_address as reovim_get_address,
-};
+use crate::{options::load, upcalls_l4_eval::reovim_upcall_l4e_get_address as reovim_get_address};
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::LiveBuffer;
 use reovim_state::typed_refs::win;
@@ -69,7 +66,9 @@ pub(super) fn reovim_parse_diffanchors(
             if text.is_null() || !matches!(*text, 0 | b',') {
                 return None;
             }
-            if !check_only && (line == i32::MAX || line <= 0 || i64::from(line) > i64::from(line_count) + 1) {
+            if !check_only
+                && (line == i32::MAX || line <= 0 || i64::from(line) > i64::from(line_count) + 1)
+            {
                 (h.error)(1);
                 return None;
             }
