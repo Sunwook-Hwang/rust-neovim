@@ -3825,8 +3825,8 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     // SAFETY: Called on the editor main thread with a live current buffer and window.
     unsafe {
         let cur_buf = super::host::curbuf_live().expect("live curbuf");
-        let output = crate::allocation::xmalloc(1025).cast::<u8>();
-        let out_slice = core::slice::from_raw_parts_mut(output, 1025);
+        let mut out_buf = [0u8; 1025];
+        let out_slice = &mut out_buf[..];
         let mut length = 0;
         if full > 1 {
             length += fileinfo_append(out_slice, b"buf ");
@@ -3856,10 +3856,12 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                     ptr::null_mut()
                 },
                 name,
-                output.add(length),
+                out_slice.as_mut_ptr().add(length),
                 1025 - length,
             );
-            length += CStr::from_ptr(output.add(length).cast()).to_bytes().len();
+            length += CStr::from_ptr(out_slice.as_ptr().add(length).cast())
+                .to_bytes()
+                .len();
         }
         let dont_write = bt_dontwrite(cur_buf.as_ptr());
         length += fileinfo_append(&mut out_slice[length..], b"\"");
@@ -3939,7 +3941,7 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                 let cur_win = super::host::curwin_live().expect("live curwin");
                 let cursor = cur_win.read(win::CURSOR);
                 length += reovim_col_print(
-                    output.add(length),
+                    out_slice.as_mut_ptr().add(length),
                     1025 - length,
                     cursor.col + 1,
                     cur_win.read(win::VIRTUAL_COLUMN) + 1,
@@ -3948,24 +3950,23 @@ unsafe fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         }
         append_arg_number(
             *super::host::current_win(),
-            output.add(length),
+            out_slice.as_mut_ptr().add(length),
             1025 - length,
         );
         if dont_truncate {
             eval_retired::msg_start();
             let saved_scroll = reovim_base::editor_globals::msg_scroll();
             reovim_base::editor_globals::set_msg_scroll(1);
-            super::host::fileinfo_message(CStr::from_ptr(output.cast()));
+            super::host::fileinfo_message(CStr::from_ptr(out_slice.as_ptr().cast()));
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         } else {
-            let message = super::host::fileinfo_truncate(output);
+            let message = super::host::fileinfo_truncate(out_slice.as_mut_ptr());
             if reovim_base::editor_globals::restart_edit() != 0
                 || (*super::host::msg_scrolled() != 0 && !*super::host::message_wait_return())
             {
                 super::host::fileinfo_keep_message(message);
             }
         }
-        crate::allocation::xfree(output.cast());
     }
 }
 export!(reovim_fileinfo,fileinfo,(full:i32,short_help:i32,dont_truncate:bool)->());
