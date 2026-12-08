@@ -297,6 +297,57 @@ pub mod xfmark {
     pub const NUMBER: FieldOffset<XfMarkTag, i32> = FieldOffset::new(window::EXTENDED_MARK_NUMBER);
 }
 
+/// Marker tag for Neovim `ScreenGrid` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenGridTag;
+/// Borrowed live read-only view of a `ScreenGrid`.
+pub type LiveScreenGrid<'a> = LiveRef<'a, ScreenGridTag>;
+/// Borrowed live mutable view of a `ScreenGrid`.
+pub type LiveScreenGridMut<'a> = LiveRefMut<'a, ScreenGridTag>;
+
+/// Typed `ScreenGrid` field offsets.
+pub mod screen_grid {
+    use super::{FieldOffset, ScreenGridTag};
+    use crate::window_consts as window;
+    use core::ffi::c_void;
+
+    pub const HANDLE: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::SCREEN_HANDLE);
+    pub const CHARS: FieldOffset<ScreenGridTag, *mut c_void> =
+        FieldOffset::new(window::SCREEN_CHARS);
+    pub const COMP_ROW: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::GRID_COMP_ROW);
+    pub const COMP_COL: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::GRID_COMP_COL);
+    pub const COMP_INDEX: FieldOffset<ScreenGridTag, usize> =
+        FieldOffset::new(window::GRID_COMP_INDEX);
+    pub const ZINDEX: FieldOffset<ScreenGridTag, i32> = FieldOffset::new(window::GRID_ZINDEX);
+    pub const MOUSE: FieldOffset<ScreenGridTag, bool> = FieldOffset::new(window::SCREEN_MOUSE);
+    pub const VALID: FieldOffset<ScreenGridTag, bool> = FieldOffset::new(window::GRID_VALID);
+}
+
+/// Marker tag for Neovim `WinConfig` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WinConfigTag;
+/// Borrowed live read-only view of a `WinConfig`.
+pub type LiveWinConfig<'a> = LiveRef<'a, WinConfigTag>;
+
+/// Typed `WinConfig` field offsets.
+pub mod win_config {
+    use super::{FieldOffset, WinConfigTag};
+    use crate::window_consts as window;
+
+    pub const WINDOW: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_WINDOW);
+    pub const ROW: FieldOffset<WinConfigTag, f64> = FieldOffset::new(window::CONFIG_ROW);
+    pub const COL: FieldOffset<WinConfigTag, f64> = FieldOffset::new(window::CONFIG_COL);
+    pub const HEIGHT: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_HEIGHT);
+    pub const RELATIVE: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_RELATIVE);
+    pub const BUFPOS: FieldOffset<WinConfigTag, [i32; 2]> = FieldOffset::new(window::CONFIG_BUFPOS);
+    pub const ANCHOR: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_ANCHOR);
+    pub const ZINDEX: FieldOffset<WinConfigTag, i32> = FieldOffset::new(window::CONFIG_ZINDEX);
+    pub const EXTERNAL: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_EXTERNAL);
+    pub const FIXED: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_FIXED);
+    pub const HIDE: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_HIDE);
+    pub const MOUSE: FieldOffset<WinConfigTag, bool> = FieldOffset::new(window::CONFIG_MOUSE);
+}
+
 /// Typed `wininfo_T` field offsets.
 pub mod wininfo {
     use super::{FieldOffset, WinInfoTag};
@@ -2003,6 +2054,7 @@ pub mod win {
     pub const VIRTUAL_FLAGS: FieldOffset<WindowTag, u32> =
         FieldOffset::new(oc::WINDOW_VIRTUAL_FLAGS);
     pub const WINBAR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(oc::WINDOW_WINBAR);
+    pub const LOCALBAR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_LOCALBAR);
     pub const WINHL_NAMESPACE: FieldOffset<WindowTag, i32> =
         FieldOffset::new(oc::WINDOW_WINHL_NAMESPACE);
     pub const BAR_CLICK: FieldOffset<WindowTag, *mut c_void> =
