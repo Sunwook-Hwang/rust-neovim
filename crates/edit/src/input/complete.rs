@@ -987,6 +987,11 @@ impl NextState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct LiveMatch(NonNull<Match>);
 
+enum MatchCstrSlot {
+    Filename,
+    Display(usize),
+}
+
 impl LiveMatch {
     #[inline]
     fn from_ptr(ptr: *mut Match) -> Option<Self> {
@@ -1036,15 +1041,24 @@ impl LiveMatch {
     }
 
     #[inline]
+    fn cstr_slot<'a>(self, slot: MatchCstrSlot) -> &'a [u8] {
+        let ptr = match slot {
+            MatchCstrSlot::Filename => self.get().filename,
+            MatchCstrSlot::Display(idx) => self.get().display[idx],
+        };
+        // SAFETY: `Match::filename` and `Match::display[idx]` in `LiveMatch` are either null
+        // or NUL-terminated strings in `ByteArena` / `xmalloc`.
+        unsafe { cstr_bytes_opt(ptr).unwrap_or(&[]) }
+    }
+
+    #[inline]
     fn filename_cstr_bytes<'a>(self) -> &'a [u8] {
-        // SAFETY: `Match::filename` is NUL-terminated in `ByteArena` or null.
-        unsafe { cstr_bytes_opt(self.get().filename).unwrap_or(&[]) }
+        self.cstr_slot(MatchCstrSlot::Filename)
     }
 
     #[inline]
     fn display_bytes<'a>(self, idx: usize) -> &'a [u8] {
-        // SAFETY: `Match::display[idx]` is NUL-terminated in `ByteArena` or null.
-        unsafe { cstr_bytes_opt(self.get().display[idx]).unwrap_or(&[]) }
+        self.cstr_slot(MatchCstrSlot::Display(idx))
     }
 
     #[inline]
@@ -1152,8 +1166,6 @@ pub(crate) mod host {
         pub(super) disable_available: bool,
         pub(super) key_typed: bool,
         pub(super) first_ignored_key: i32,
-        pub(super) first_buffer: *mut c_void,
-        pub(super) first_window: *mut c_void,
     }
 
     impl ComplGlobals {
@@ -1202,8 +1214,6 @@ pub(crate) mod host {
                     disable_available: *crate::input::buffer::buffer_hf::disable_available(),
                     key_typed: *crate::input::buffer::buffer_hf::key_typed(),
                     first_ignored_key: crate::input::buffer::buffer_hf::ignored_keys()[0],
-                    first_buffer: *first_buffer(),
-                    first_window: *first_window(),
                 }
             }
         }
@@ -1441,7 +1451,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn has_changed_event() -> bool {
-        // SAFETY: Main-thread autocmd event registry is initialized.
+        // SAFETY: `reovim_autocmd_has_event` reads global autocmd tables on the editor thread.
         unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0]) }
     }
 
@@ -1481,25 +1491,39 @@ pub(crate) mod host {
         expand_wildcards_one(name, count, files, 0x02 | 0x20)
     }
 
+    /// Safe Rust NUL-termination helper using a 256-byte stack buffer with heap fallback.
+    #[inline]
+    pub(super) fn with_nul_terminated<R>(bytes: &[u8], f: impl FnOnce(&CStr) -> R) -> R {
+        let trimmed = super::nul_trimmed(bytes);
+        if trimmed.is_empty() {
+            return f(c"");
+        }
+        let mut stack = [0u8; 256];
+        if trimmed.len() < stack.len() {
+            stack[..trimmed.len()].copy_from_slice(trimmed);
+            stack[trimmed.len()] = 0;
+            let cstr = CStr::from_bytes_with_nul(&stack[..=trimmed.len()])
+                .expect("nul_trimmed guarantees no interior NUL");
+            f(cstr)
+        } else {
+            let mut heap = Vec::with_capacity(trimmed.len() + 1);
+            heap.extend_from_slice(trimmed);
+            heap.push(0);
+            let cstr = CStr::from_bytes_with_nul(&heap)
+                .expect("nul_trimmed guarantees no interior NUL");
+            f(cstr)
+        }
+    }
+
     #[inline]
     pub(crate) fn expand_files_bytes(
         pattern: &[u8],
         count: &mut i32,
         matches: &mut *mut *mut u8,
     ) -> i32 {
-        let mut stack = [0u8; 256];
-        let heap: Vec<u8>;
-        let cstr = if pattern.is_empty() {
-            c""
-        } else if pattern.len() < stack.len() {
-            stack[..pattern.len()].copy_from_slice(pattern);
-            stack[pattern.len()] = 0;
-            CStr::from_bytes_until_nul(&stack).unwrap_or(c"")
-        } else {
-            heap = [pattern, &[0]].concat();
-            CStr::from_bytes_until_nul(&heap).unwrap_or(c"")
-        };
-        expand_wildcards_one(cstr, count, matches, 0x02 | 0x01 | 0x08 | 0x20)
+        with_nul_terminated(pattern, |cstr| {
+            expand_wildcards_one(cstr, count, matches, 0x02 | 0x01 | 0x08 | 0x20)
+        })
     }
 
     #[inline]
@@ -1679,38 +1703,22 @@ pub(crate) mod host {
 
     #[inline]
     pub(crate) fn indentation() -> i32 {
-        let b = live_curbuf();
-        let ts_off = FieldOffset::<BufferTag, i64>::new(crate::value::indent::retired::B_P_TS);
-        let vts_off =
-            FieldOffset::<BufferTag, *mut i32>::new(crate::value::indent::retired::B_P_VTS_ARRAY);
-        let ts = b.read(ts_off);
-        let vts = b.read(vts_off);
-        let line = crate::cursor::reovim_get_cursor_line_ptr();
-        // SAFETY: `line` is NUL-terminated for `curwin`'s line; `ts`/`vts` come from live `curbuf`.
-        unsafe { crate::value::indent::reovim_indent_size_ts(line, ts, vts) }
+        crate::value::indent_options::get_indent()
     }
 
     #[inline]
     pub(super) fn case_insensitive_bytes(pattern: &[u8]) -> i32 {
         let g = ComplGlobals::read();
-        let mut stack = [0u8; 256];
-        let pat_cstr: Vec<u8>;
-        let ptr = if pattern.len() < stack.len() {
-            stack[..pattern.len()].copy_from_slice(pattern);
-            stack[pattern.len()] = 0;
-            stack.as_mut_ptr()
-        } else {
-            pat_cstr = [pattern, &[0]].concat();
-            pat_cstr.as_ptr().cast_mut()
-        };
-        // SAFETY: `ptr` points to a NUL-terminated copy of `pattern` and `ic`/`scs` globals are live.
-        unsafe {
-            crate::search::patterns::reovim_ignorecase_opt(
-                ptr,
-                i32::from(g.ignore_case),
-                g.smart_case,
-            )
-        }
+        with_nul_terminated(pattern, |cstr| {
+            // SAFETY: `cstr` is a valid NUL-terminated copy of `pattern` and `ic`/`scs` globals are live.
+            unsafe {
+                crate::search::patterns::reovim_ignorecase_opt(
+                    cstr.as_ptr().cast_mut().cast(),
+                    i32::from(g.ignore_case),
+                    g.smart_case,
+                )
+            }
+        })
     }
 
     #[inline]
@@ -1916,7 +1924,7 @@ pub(crate) mod host {
     pub(crate) fn completion_event(changed: bool) {
         if changed {
             let buf = curbuf().as_ptr();
-            // SAFETY: `CompleteHost` FFI call; main-thread editor state and `curbuf` are live.
+            // SAFETY: `buf` is the live current buffer pointer on the editor thread.
             unsafe {
                 crate::input::edit::controller::autocommands(
                     completion_events()[0],
@@ -2434,19 +2442,9 @@ pub(crate) mod host {
         if text_ptr.is_null() {
             return i32::MIN;
         }
-        let mut stack = [0u8; 256];
-        let heap: Vec<u8>;
-        let pat_ptr = if pattern.is_empty() {
-            c"".as_ptr().cast()
-        } else if pattern.len() < stack.len() {
-            stack[..pattern.len()].copy_from_slice(pattern);
-            stack[pattern.len()] = 0;
-            stack.as_ptr()
-        } else {
-            heap = [pattern, &[0]].concat();
-            heap.as_ptr()
-        };
-        fuzzy_string(text_ptr.cast_mut(), pat_ptr)
+        with_nul_terminated(pattern, |pat| {
+            fuzzy_string(text_ptr.cast_mut(), pat.as_ptr().cast())
+        })
     }
 
     #[inline]
@@ -2454,17 +2452,9 @@ pub(crate) mod host {
         if text.is_empty() {
             return i32::MIN;
         }
-        let mut tstack = [0u8; 256];
-        let theap: Vec<u8>;
-        let tptr = if text.len() < tstack.len() {
-            tstack[..text.len()].copy_from_slice(text);
-            tstack[text.len()] = 0;
-            tstack.as_mut_ptr()
-        } else {
-            theap = [text, &[0]].concat();
-            theap.as_ptr().cast_mut()
-        };
-        fuzzy_string_bytes(tptr, pattern)
+        with_nul_terminated(text, |t_cstr| {
+            fuzzy_string_bytes(t_cstr.as_ptr().cast(), pattern)
+        })
     }
 
     #[inline]
@@ -2522,18 +2512,14 @@ pub(crate) mod host {
         if bytes.is_empty() {
             return 0;
         }
-        let mut stack = [0u8; 128];
-        let heap: Vec<u8>;
-        let ptr = if bytes.len() < stack.len() {
-            stack[..bytes.len()].copy_from_slice(bytes);
-            stack[bytes.len()] = 0;
-            stack.as_ptr()
-        } else {
-            heap = [bytes, &[0]].concat();
-            heap.as_ptr()
-        };
-        // SAFETY: `ptr` is a valid NUL-terminated highlight group name.
-        unsafe { reovim_display::highlight_group::boundary::reovim_group_syn_name2attr(ptr) }
+        with_nul_terminated(bytes, |cstr| {
+            // SAFETY: `cstr` is a valid NUL-terminated highlight group name.
+            unsafe {
+                reovim_display::highlight_group::boundary::reovim_group_syn_name2attr(
+                    cstr.as_ptr().cast(),
+                )
+            }
+        })
     }
 
     pub(super) struct DictionaryReader(std::io::BufReader<std::fs::File>);
@@ -2612,22 +2598,17 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn spell_dump(pat: &[u8], ic: bool, direction: &mut i32) {
-        let mut stack = [0u8; 256];
-        let heap: Vec<u8>;
-        let ptr = if pat.is_empty() {
-            c"".as_ptr().cast_mut().cast()
-        } else if pat.len() < stack.len() {
-            stack[..pat.len()].copy_from_slice(pat);
-            stack[pat.len()] = 0;
-            stack.as_mut_ptr()
-        } else {
-            heap = [pat, &[0]].concat();
-            heap.as_ptr().cast_mut()
-        };
-        // SAFETY: `ptr` is NUL-terminated and `direction` is a valid mutable ref.
-        unsafe {
-            crate::spell::incoming::reovim_spell_dump_direct(ptr, i32::from(ic), direction, 0);
-        }
+        with_nul_terminated(pat, |cstr| {
+            // SAFETY: `cstr` is NUL-terminated and `direction` is a valid mutable ref.
+            unsafe {
+                crate::spell::incoming::reovim_spell_dump_direct(
+                    cstr.as_ptr().cast_mut().cast(),
+                    i32::from(ic),
+                    direction,
+                    0,
+                );
+            }
+        });
     }
 
     #[inline]
@@ -3415,14 +3396,18 @@ fn find_word_end_bytes(bytes: &[u8]) -> usize {
 }
 
 /// # Safety
-/// `text` must point to a valid NUL-terminated C string.
+/// `text` must point to a valid NUL-terminated C string (or be null).
 #[inline]
 unsafe fn cstr_offset_by(text: *mut u8, find: fn(&[u8]) -> usize) -> *mut u8 {
-    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string.
-    let bytes = unsafe { CStr::from_ptr(text.cast()).to_bytes() };
-    let offset = find(bytes);
-    // SAFETY: `find` returns an offset `<= bytes.len()`.
-    unsafe { text.add(offset) }
+    if text.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller guarantees `text` is a valid NUL-terminated C string; `find` returns `<= bytes.len()`.
+    unsafe {
+        let bytes = CStr::from_ptr(text.cast()).to_bytes();
+        let offset = find(bytes);
+        text.add(offset)
+    }
 }
 
 /// # Safety
@@ -3934,10 +3919,9 @@ pub unsafe fn reovim_did_set_thesaurusfunc(args: *mut crate::options::OptionSet)
 /// # Safety
 /// `args` must point to a valid `OptionSet`.
 pub unsafe fn reovim_set_cpt_callbacks(args: *mut crate::options::OptionSet) -> i32 {
-    if curbuf().as_ptr().is_null() {
+    let Some(mut lb) = crate::value::window::host::curbuf_live_mut() else {
         return 0;
-    }
-    let mut lb = host::live_curbuf_mut();
+    };
     clear_buffer_cpt_callbacks(&mut lb);
     let source_count = get_cpt_sources_count();
     if source_count == 0 {
@@ -4011,7 +3995,7 @@ fn get_complete_funcname_nonempty(kind: i32) -> bool {
         266 => 2,
         _ => return false,
     };
-    let local = local_function_bytes(curbuf(), index);
+    let local = host::live_curbuf().read_cstr_bytes(host::buf_func_str(index));
     if index == 2 && local.is_empty() {
         host::ComplGlobals::read().global_tsrfu_nonempty
     } else {
@@ -4025,11 +4009,10 @@ fn get_insert_callback(kind: i32) -> *mut Callback {
         13 => 1,
         _ => 2,
     };
-    let cur = curbuf();
-    if index == 2 && local_function_bytes(cur, index).is_empty() {
+    if index == 2 && host::live_curbuf().read_cstr_bytes(host::buf_func_str(index)).is_empty() {
         host::global_callbacks()[2]
     } else {
-        local_callback(cur, index)
+        host::live_curbuf_mut().field_ptr(host::buf_func_cb(index))
     }
 }
 
@@ -4802,7 +4785,7 @@ pub unsafe fn reovim_ins_compl_add_infercase(
 ) -> i32 {
     // SAFETY: Caller guarantees `text` covers `length` bytes (or is NUL-terminated when `length < 0`) and `filename` is NUL-terminated or null.
     let (text_bytes, fname_bytes) = unsafe {
-        let tb = if text.is_null() {
+        let tb = if text.is_null() || length == 0 {
             &[][..]
         } else if length < 0 {
             core::ffi::CStr::from_ptr(text.cast()).to_bytes()
@@ -5137,13 +5120,12 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> *mut c_void {
         if buffer == cur_buf.as_ptr() || !host::window_valid(scan_win) {
             compl_state(|s| s.scan_window.set(Some(cur_win)));
         }
-        let g = host::ComplGlobals::read();
         loop {
             let cur_scan = compl_state(|s| s.scan_window.get());
             let next_win = cur_scan
                 .and_then(|w| host::live_ref(w).next())
                 .map(|w| w.raw())
-                .or_else(|| WindowRef::from_raw(g.first_window));
+                .or_else(|| crate::value::window::host::windows_live_iter().next().map(|w| w.raw()));
             compl_state(|s| s.scan_window.set(next_win));
             let Some(next_win) = next_win else {
                 break;
@@ -5157,12 +5139,12 @@ fn ins_compl_next_buf(buffer: *mut c_void, flag: i32) -> *mut c_void {
         }
         return ptr::null_mut();
     }
-    let g = host::ComplGlobals::read();
     let mut cur = buffer;
     loop {
         let next = BufferRef::from_raw(cur)
             .and_then(|b| host::live_ref(b).next())
-            .map_or(g.first_buffer, |b| b.as_ptr());
+            .or_else(|| host::all_buffers().next())
+            .map_or(ptr::null_mut(), |b| b.as_ptr());
         cur = next;
         if cur == cur_buf.as_ptr() {
             break;
@@ -6433,7 +6415,10 @@ pub unsafe fn reovim_f_complete_info(
     result: *mut Value,
     _function: super::HistoryFunctionData,
 ) {
-    // SAFETY: Caller guarantees `result` points to a valid writable `Value` slot.
+    if result.is_null() {
+        return;
+    }
+    // SAFETY: Caller guarantees non-null `result` points to a valid writable `Value` slot.
     let mut r = unsafe { ValueMut::from_raw(result) };
     let Some(dict) = r.alloc_dict() else {
         return;
@@ -6570,7 +6555,10 @@ pub unsafe fn reovim_f_complete_check(
     host::set_global_i32(host::GlobalI32::RedrawDisabled, 0);
     reovim_ins_compl_check_keys(0, true);
     let stopped = compl_state(|s| s.completion_interrupted.get() || s.time_expired.get());
-    // SAFETY: Caller guarantees `result` points to a valid `Value` return slot.
+    if result.is_null() {
+        return;
+    }
+    // SAFETY: Caller guarantees non-null `result` points to a valid `Value` return slot.
     unsafe { ValueMut::from_raw(result) }.set_number(i64::from(stopped));
 }
 
@@ -8841,9 +8829,8 @@ fn get_next_default_completion(
             let filename_opt: Option<&[u8]> = if current {
                 None
             } else {
-                Some(host::live_ref(buf_ref).read_cstr_bytes(buf::SFNAME)).filter(|s| {
-                    !s.is_empty() || !host::live_ref(buf_ref).read(buf::SFNAME).is_null()
-                })
+                let lb = host::live_ref(buf_ref);
+                (!lb.read(buf::SFNAME).is_null()).then(|| lb.read_cstr_bytes(buf::SFNAME))
             };
             let handled = super::word_index::with_buffer_matches(
                 buf_ref.as_ptr(),
@@ -10599,5 +10586,22 @@ mod arena_tests {
         );
         assert_eq!(miss, None);
         assert_eq!(offset, 14);
+    }
+
+    #[test]
+    fn with_nul_terminated_handles_empty_short_interior_nul_and_heap_fallback() {
+        host::with_nul_terminated(b"", |cstr| {
+            assert_eq!(cstr.to_bytes(), b"");
+        });
+        host::with_nul_terminated(b"PreInsert", |cstr| {
+            assert_eq!(cstr.to_bytes(), b"PreInsert");
+        });
+        host::with_nul_terminated(b"abc\0def", |cstr| {
+            assert_eq!(cstr.to_bytes(), b"abc");
+        });
+        let long = vec![b'x'; 300];
+        host::with_nul_terminated(&long, |cstr| {
+            assert_eq!(cstr.to_bytes(), long.as_slice());
+        });
     }
 }
