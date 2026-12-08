@@ -160,11 +160,7 @@ pub struct Field {
     pub highlight: bool,
 }
 pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
-pub type Host = u8;
-pub(crate) mod unpacker_hf {}
-pub unsafe fn native_host() -> &'static Host {
-    &0
-}
+
 fn nil() -> Object {
     Object {
         kind: 0,
@@ -206,73 +202,266 @@ fn decode_short_token_parts(byte: u8) -> Option<(i32, u32, Value)> {
     };
     Some((kind, len, Value { low, high: 0 }))
 }
-unsafe fn unsigned(t: Token) -> u64 {
-    // SAFETY: Caller passes a numeric token whose `data.value` variant is active.
-    decode_unsigned(unsafe { t.data.value })
-}
-unsafe fn signed(t: Token) -> i64 {
-    // SAFETY: Caller passes a signed integer token whose `data.value` variant is active.
-    decode_signed(unsafe { t.data.value }, t.len)
-}
-unsafe fn boolean(t: Token) -> bool {
-    // SAFETY: Caller passes a boolean token whose `data.value` variant is active.
-    decode_boolean(unsafe { t.data.value })
-}
-unsafe fn floating(t: Token) -> f64 {
-    // SAFETY: Caller passes a float token whose `data.value` variant is active.
-    decode_floating(unsafe { t.data.value }, t.len)
-}
-// Complete one-byte tokens have no pending payload. Keep multibyte and
-// fragmented tokens in the canonical reader; no borrowed state crosses callbacks.
-#[inline]
-unsafe fn short_token(data: *mut *const u8, size: *mut usize) -> Option<Token> {
-    // SAFETY: Caller provides valid `data`/`size` cursors pointing to `*size` readable bytes.
-    unsafe {
-        if *size == 0 {
-            return None;
+
+impl Token {
+    #[inline]
+    fn scalar_value(&self) -> Option<Value> {
+        if matches!(self.kind, BOOL | UINT | SINT | FLOAT) {
+            // SAFETY: `self.kind` guarantees the `data.value` union variant is active.
+            Some(unsafe { self.data.value })
+        } else {
+            None
         }
-        let (kind, len, value) = decode_short_token_parts(**data)?;
-        *data = (*data).add(1);
-        *size -= 1;
+    }
+
+    #[inline]
+    fn as_u64(&self) -> Option<u64> {
+        (self.kind == UINT).then(|| decode_unsigned(self.scalar_value().unwrap()))
+    }
+
+    #[inline]
+    fn as_i64(&self) -> Option<i64> {
+        match self.kind {
+            UINT => Some(decode_unsigned(self.scalar_value()?) as i64),
+            SINT => Some(decode_signed(self.scalar_value()?, self.len)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn as_bool(&self) -> Option<bool> {
+        (self.kind == BOOL).then(|| decode_boolean(self.scalar_value().unwrap()))
+    }
+
+    #[inline]
+    fn as_low_i32(&self) -> Option<i32> {
+        Some(self.scalar_value()?.low as i32)
+    }
+
+    #[inline]
+    fn decode_scalar_object(&self) -> Option<Object> {
+        match self.kind {
+            NIL => Some(nil()),
+            BOOL => Some(Object {
+                kind: 1,
+                data: ApiData {
+                    boolean: decode_boolean(self.scalar_value()?),
+                },
+            }),
+            SINT => Some(Object {
+                kind: 2,
+                data: ApiData {
+                    integer: decode_signed(self.scalar_value()?, self.len),
+                },
+            }),
+            UINT => Some(Object {
+                kind: 2,
+                data: ApiData {
+                    integer: decode_unsigned(self.scalar_value()?) as i64,
+                },
+            }),
+            FLOAT => Some(Object {
+                kind: 3,
+                data: ApiData {
+                    floating: decode_floating(self.scalar_value()?, self.len),
+                },
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[inline]
+fn token_matches_kind(actual: i32, expected: i32) -> bool {
+    actual == expected || (expected == STR && actual == BIN) || (expected == SINT && actual == UINT)
+}
+
+/// Safe slice cursor over a C-ABI `(data, size)` byte stream.
+struct InputCursor<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> InputCursor<'a> {
+    #[inline]
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// Runs `f` over a live C-ABI `(data, size)` cursor pair and writes back consumed bytes.
+    ///
+    /// # Safety
+    /// `data` and `size` must be valid writable pointers, and when `*size > 0`,
+    /// `*data` must point to at least `*size` readable bytes.
+    #[inline]
+    unsafe fn with_raw<R>(
+        data: *mut *const u8,
+        size: *mut usize,
+        f: impl FnOnce(&mut InputCursor<'_>) -> R,
+    ) -> R {
+        // SAFETY: Caller guarantees `data`/`size` are valid and `*data[..*size]` is readable.
+        let (orig_len, slice) = unsafe {
+            let len = *size;
+            let slice = if len == 0 {
+                &[]
+            } else {
+                core::slice::from_raw_parts(*data, len)
+            };
+            (len, slice)
+        };
+        let mut cursor = InputCursor::new(slice);
+        let result = f(&mut cursor);
+        let consumed = orig_len - cursor.bytes.len();
+        if consumed > 0 {
+            // SAFETY: `consumed > 0` implies `orig_len > 0`, so `cursor.bytes.as_ptr()` is within `*data[..orig_len]`.
+            unsafe {
+                *data = cursor.bytes.as_ptr();
+                *size = cursor.bytes.len();
+            }
+        }
+        result
+    }
+
+    #[inline]
+    fn remaining(&self) -> usize {
+        self.bytes.len()
+    }
+
+    #[inline]
+    fn as_ptr(&self) -> *const u8 {
+        self.bytes.as_ptr()
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    #[inline]
+    fn advance(&mut self, n: usize) {
+        self.bytes = &self.bytes[n..];
+    }
+
+    // Complete one-byte tokens have no pending payload. Keep multibyte and
+    // fragmented tokens in the canonical reader; no borrowed state crosses callbacks.
+    #[inline]
+    fn take_short_token(&mut self) -> Option<Token> {
+        let byte = *self.bytes.first()?;
+        let (kind, len, value) = decode_short_token_parts(byte)?;
+        self.advance(1);
         Some(Token {
             kind,
             len,
             data: TokenData { value },
         })
     }
-}
-unsafe fn read(data: *mut *const u8, size: *mut usize, _h: &Host) -> Result<Token, i32> {
-    // SAFETY: Caller provides valid `data`/`size` cursors for `mpack_rtoken`.
-    unsafe {
-        let mut t = mem::zeroed();
-        let status = mpack_rtoken(data, size, &mut t);
+
+    #[inline]
+    fn read_token(&mut self) -> Result<Token, i32> {
+        let mut ptr = self.bytes.as_ptr();
+        let mut len = self.bytes.len();
+        // SAFETY: `ptr` and `len` describe `self.bytes` for `mpack_rtoken`.
+        let (status, t) = unsafe {
+            let mut t = mem::zeroed();
+            let status = mpack_rtoken(&mut ptr, &mut len, &mut t);
+            (status, t)
+        };
+        let consumed = self.bytes.len() - len;
+        self.advance(consumed);
         if status == 0 { Ok(t) } else { Err(status) }
     }
-}
-unsafe fn next(
-    reader: *mut Reader,
-    data: *mut *const u8,
-    size: *mut usize,
-    _h: &Host,
-) -> Result<Token, i32> {
-    // SAFETY: Caller provides a valid initialized `Reader` and `data`/`size` input cursors.
-    unsafe {
-        if (*reader).length == 0
-            && (*reader).position == 0
-            && (*reader).passthrough == 0
-            && let Some(t) = short_token(data, size)
+
+    #[inline]
+    fn next_token(&mut self, reader: &mut Reader) -> Result<Token, i32> {
+        if reader.length == 0
+            && reader.position == 0
+            && reader.passthrough == 0
+            && let Some(t) = self.take_short_token()
         {
             if t.kind > MAP {
-                (*reader).passthrough = t.len;
+                reader.passthrough = t.len;
             }
             return Ok(t);
         }
-        let mut t = mem::zeroed();
-        let status = mpack_read(reader, data, size, &mut t);
+        let mut ptr = self.bytes.as_ptr();
+        let mut len = self.bytes.len();
+        // SAFETY: `reader` is initialized and `ptr`/`len` describe `self.bytes`.
+        let (status, t) = unsafe {
+            let mut t = mem::zeroed();
+            let status = mpack_read(reader, &mut ptr, &mut len, &mut t);
+            (status, t)
+        };
+        let consumed = self.bytes.len() - len;
+        self.advance(consumed);
         if status == 0 { Ok(t) } else { Err(status) }
     }
+
+    #[inline]
+    fn read_typed(&mut self, kind: i32) -> Result<Token, i32> {
+        let t = self.read_token()?;
+        if token_matches_kind(t.kind, kind) {
+            Ok(t)
+        } else {
+            Err(2)
+        }
+    }
+
+    fn read_string(&mut self) -> String {
+        let mut probe = InputCursor::new(self.bytes);
+        if let Ok(t) = probe.read_token()
+            && matches!(t.kind, STR | BIN)
+            && probe.remaining() >= t.len as usize
+        {
+            let start = probe.as_ptr();
+            probe.advance(t.len as usize);
+            self.bytes = probe.bytes;
+            return String {
+                data: start.cast_mut(),
+                size: t.len as usize,
+            };
+        }
+        String {
+            data: ptr::null_mut(),
+            size: 0,
+        }
+    }
+
+    fn read_array_len(&mut self) -> isize {
+        match self.read_token() {
+            Ok(t) if t.kind == ARRAY => t.len as isize,
+            _ => -1,
+        }
+    }
+
+    fn read_i64(&mut self) -> Option<i64> {
+        self.read_token().ok().and_then(|t| t.as_i64())
+    }
+
+    fn read_bool_byte(&mut self) -> Option<bool> {
+        let byte = *self.bytes.first()?;
+        if byte & 0xfe != 0xc2 {
+            return None;
+        }
+        self.advance(1);
+        Some(byte & 1 != 0)
+    }
+
+    fn skip_value(&mut self) -> i32 {
+        let mut ptr = self.bytes.as_ptr();
+        let mut len = self.bytes.len();
+        // SAFETY: `mpack_parser_init` initializes the parser and its complete node storage.
+        let status = unsafe {
+            let mut storage = MaybeUninit::<Parser>::uninit();
+            let parser = storage.as_mut_ptr();
+            mpack_parser_init(parser, 0);
+            mpack_parse(parser, &mut ptr, &mut len, nop, nop)
+        };
+        let consumed = self.bytes.len() - len;
+        self.advance(consumed);
+        status
+    }
 }
-unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
+
+unsafe extern "C" fn enter(parser: *mut Parser, node: *mut Node) {
     // SAFETY: Called by `mpack_parse` with valid `parser` and active `node` stack frame.
     unsafe {
         let p = (*parser).data.pointer.cast::<Unpacker>();
@@ -309,30 +498,11 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
             }
         }
         let t = (*node).token;
+        if let Some(scalar) = t.decode_scalar_object() {
+            result.write(scalar);
+            return;
+        }
         match t.kind {
-            NIL => result.write(nil()),
-            BOOL => result.write(Object {
-                kind: 1,
-                data: ApiData {
-                    boolean: boolean(t),
-                },
-            }),
-            SINT => result.write(Object {
-                kind: 2,
-                data: ApiData { integer: signed(t) },
-            }),
-            UINT => result.write(Object {
-                kind: 2,
-                data: ApiData {
-                    integer: unsigned(t) as i64,
-                },
-            }),
-            FLOAT => result.write(Object {
-                kind: 3,
-                data: ApiData {
-                    floating: floating(t),
-                },
-            }),
             STR | BIN => {
                 let data =
                     reovim_arena_alloc(ptr::addr_of_mut!((*p).arena), t.len as usize + 1, false)
@@ -383,15 +553,20 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
                     if end < pt.len as usize {
                         return;
                     }
-                    let mut buf = (*p).extension.as_ptr();
-                    let mut size = pt.len as usize;
-                    if let Ok(ext) = read(&mut buf, &mut size, h) {
+                    let ext_bytes = core::slice::from_raw_parts(
+                        ptr::addr_of!((*p).extension).cast::<u8>(),
+                        pt.len as usize,
+                    );
+                    let mut ext_cursor = InputCursor::new(ext_bytes);
+                    if let Ok(ext) = ext_cursor.read_token()
+                        && let Some(handle_id) = ext.as_u64()
+                    {
                         let kind = pt.data.extension;
-                        if ext.kind == UINT && (0..=EXT_OBJECT_TYPE_MAX).contains(&kind) {
+                        if (0..=EXT_OBJECT_TYPE_MAX).contains(&kind) {
                             res.write(Object {
                                 kind: kind + EXT_OBJECT_TYPE_SHIFT,
                                 data: ApiData {
-                                    integer: unsigned(ext) as i64,
+                                    integer: handle_id as i64,
                                 },
                             });
                             return;
@@ -444,14 +619,8 @@ unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
         }
     }
 }
-unsafe extern "C" fn enter_native(parser: *mut Parser, node: *mut Node) {
-    // SAFETY: Called by `mpack_parse` with valid `parser` and `node` pointers.
-    unsafe {
-        enter(parser, node, &0);
-    }
-}
 unsafe extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
-unsafe fn init(p: *mut Unpacker, _h: &Host) {
+unsafe fn init(p: *mut Unpacker) {
     // SAFETY: Caller passes writable `Unpacker` storage.
     unsafe {
         mpack_parser_init(ptr::addr_of_mut!((*p).parser), 0);
@@ -469,7 +638,7 @@ unsafe fn init(p: *mut Unpacker, _h: &Host) {
         (*p).has_line = false;
     }
 }
-unsafe fn teardown(p: *mut Unpacker, _h: &Host) {
+unsafe fn teardown(p: *mut Unpacker) {
     // SAFETY: Caller passes an `Unpacker` initialized by `init`.
     unsafe {
         let memory = reovim_arena_finish(ptr::addr_of_mut!((*p).arena));
@@ -503,63 +672,100 @@ fn compact_scalar(tag: u8) -> Option<Object> {
         _ => None,
     }
 }
+
+enum CompactPlan<'a> {
+    Scalar(Object),
+    Str(&'a [u8]),
+    ScalarArray(&'a [u8]),
+}
+
+#[inline]
+fn classify_compact(bytes: &[u8]) -> Option<CompactPlan<'_>> {
+    let (&tag, rest) = bytes.split_first()?;
+    if rest.is_empty()
+        && let Some(value) = compact_scalar(tag)
+    {
+        return Some(CompactPlan::Scalar(value));
+    }
+    if (0xa0..=0xbf).contains(&tag) && rest.len() == (tag & 31) as usize {
+        return Some(CompactPlan::Str(rest));
+    }
+    if (0x90..=0x9f).contains(&tag)
+        && rest.len() == (tag & 15) as usize
+        && rest.iter().all(|&b| compact_scalar(b).is_some())
+    {
+        return Some(CompactPlan::ScalarArray(rest));
+    }
+    None
+}
+
+#[inline]
+fn unpack_status_message(status: i32, trailing: usize) -> Option<&'static core::ffi::CStr> {
+    match status {
+        3 => Some(c"object was too deep to unpack"),
+        1 => Some(c"incomplete msgpack string"),
+        2 => Some(c"invalid msgpack string"),
+        0 if trailing != 0 => Some(c"trailing data in msgpack string"),
+        _ => None,
+    }
+}
+
+#[inline]
+fn next_redraw_advance_state(state: i32, calls: i32, events: i32) -> (i32, i32) {
+    let next_calls = calls.wrapping_sub(1);
+    let next_state = if next_calls > 0 {
+        if state == 16 { 14 } else { 12 }
+    } else if events > 0 {
+        11
+    } else {
+        0
+    };
+    (next_calls, next_state)
+}
+
 #[inline(never)]
-unsafe fn compact_object(
-    data: *const u8,
-    size: usize,
-    arena: *mut Arena,
-    _h: &Host,
-) -> Option<Object> {
-    // SAFETY: Caller passes valid `data`/`size` cursors and a live `Arena`.
+unsafe fn compact_object(data: *const u8, size: usize, arena: *mut Arena) -> Option<Object> {
+    if size == 0 {
+        return None;
+    }
+    // SAFETY: Caller passes valid `data[..size]` readable bytes and a live `Arena`.
     unsafe {
-        if size == 0 {
-            return None;
-        }
-        let tag = *data;
-        if size == 1
-            && let Some(value) = compact_scalar(tag)
-        {
-            return Some(value);
-        }
-        if (0xa0..=0xbf).contains(&tag) && size == (tag & 31) as usize + 1 {
-            let len = size - 1;
-            let text = reovim_arena_alloc(arena, len + 1, false).cast::<u8>();
-            ptr::copy_nonoverlapping(data.add(1), text, len);
-            *text.add(len) = 0;
-            return Some(Object {
-                kind: 4,
-                data: ApiData {
-                    string: String {
-                        data: text,
-                        size: len,
+        let bytes = core::slice::from_raw_parts(data, size);
+        match classify_compact(bytes)? {
+            CompactPlan::Scalar(value) => Some(value),
+            CompactPlan::Str(src) => {
+                let text = reovim_arena_alloc(arena, src.len() + 1, false).cast::<u8>();
+                ptr::copy_nonoverlapping(src.as_ptr(), text, src.len());
+                *text.add(src.len()) = 0;
+                Some(Object {
+                    kind: 4,
+                    data: ApiData {
+                        string: String {
+                            data: text,
+                            size: src.len(),
+                        },
                     },
-                },
-            });
-        }
-        if (0x90..=0x9f).contains(&tag) && size == (tag & 15) as usize + 1 {
-            let count = size - 1;
-            for i in 0..count {
-                compact_scalar(*data.add(i + 1))?;
+                })
             }
-            let items =
-                reovim_arena_alloc(arena, count * mem::size_of::<Object>(), true).cast::<Object>();
-            for i in 0..count {
-                items
-                    .add(i)
-                    .write(compact_scalar(*data.add(i + 1)).unwrap());
-            }
-            return Some(Object {
-                kind: 5,
-                data: ApiData {
-                    array: Array {
-                        items,
-                        size: count,
-                        capacity: count,
+            CompactPlan::ScalarArray(tags) => {
+                let count = tags.len();
+                let items = reovim_arena_alloc(arena, count * mem::size_of::<Object>(), true)
+                    .cast::<Object>();
+                for (i, &b) in tags.iter().enumerate() {
+                    items.add(i).write(compact_scalar(b).unwrap());
+                }
+                Some(Object {
+                    kind: 5,
+                    data: ApiData {
+                        array: Array {
+                            items,
+                            size: count,
+                            capacity: count,
+                        },
                     },
-                },
-            });
+                })
+            }
         }
-        None
     }
 }
 unsafe fn unpack(
@@ -567,11 +773,10 @@ unsafe fn unpack(
     mut size: usize,
     arena: *mut Arena,
     error: *mut Error,
-    h: &Host,
 ) -> Object {
     // SAFETY: Caller passes readable `data[..size]`, live `Arena`, and writable `Error`.
     unsafe {
-        if let Some(value) = compact_object(data, size, arena, h) {
+        if let Some(value) = compact_object(data, size, arena) {
             return value;
         }
         // The mpack initializer clears its own nodes; only fields read by Object callbacks need initialization.
@@ -585,18 +790,11 @@ unsafe fn unpack(
             ptr::addr_of_mut!((*p).parser),
             &mut data,
             &mut size,
-            enter_native,
+            enter,
             nop,
         );
         ptr::copy_nonoverlapping(ptr::addr_of!((*p).arena), arena, 1);
-        let message = match status {
-            3 => Some(c"object was too deep to unpack"),
-            1 => Some(c"incomplete msgpack string"),
-            2 => Some(c"invalid msgpack string"),
-            0 if size != 0 => Some(c"trailing data in msgpack string"),
-            _ => None,
-        };
-        if let Some(m) = message {
+        if let Some(m) = unpack_status_message(status, size) {
             reovim_api_indirect_reovim_unpacker_error(
                 error,
                 K_ERROR_TYPE_EXCEPTION,
@@ -606,248 +804,227 @@ unsafe fn unpack(
         (*p).result
     }
 }
-unsafe fn header(p: *mut Unpacker, h: &Host) -> bool {
+unsafe fn header(p: *mut Unpacker) -> bool {
     // SAFETY: Caller passes an initialized `Unpacker` with valid input cursor.
     unsafe {
-        assert_eq!((*p).unpack_error.kind, K_ERROR_TYPE_NONE);
-        let mut data = (*p).data;
-        let mut size = (*p).size;
-        let reader = ptr::addr_of_mut!((*p).reader);
-        let parsed = (|| -> Result<(), i32> {
-            let t = next(reader, &mut data, &mut size, h)?;
+        let u = &mut *p;
+        assert_eq!(u.unpack_error.kind, K_ERROR_TYPE_NONE);
+        let mut data = u.data;
+        let mut size = u.size;
+        let parsed = InputCursor::with_raw(&mut data, &mut size, |cursor| -> Result<(), i32> {
+            let t = cursor.next_token(&mut u.reader)?;
             if t.kind != ARRAY || !(3..=4).contains(&t.len) {
                 return Err(0);
             }
             let count = t.len;
-            let t = next(reader, &mut data, &mut size, h)?;
-            if t.kind != UINT {
-                return Err(0);
-            }
-            let kind = unsigned(t) as u32;
+            let t = cursor.next_token(&mut u.reader)?;
+            let kind = t.as_u64().ok_or(0)? as u32;
             if if count == 3 { kind != 2 } else { kind >= 2 } {
                 return Err(0);
             }
-            (*p).kind = kind as i32;
-            (*p).request = 0;
+            u.kind = kind as i32;
+            u.request = 0;
             if kind != 2 {
-                let t = next(reader, &mut data, &mut size, h)?;
-                if t.kind != UINT {
-                    return Err(0);
-                }
-                (*p).request = unsigned(t) as u32;
+                let t = cursor.next_token(&mut u.reader)?;
+                u.request = t.as_u64().ok_or(0)? as u32;
             }
             if kind != 1 {
-                let mut t = next(reader, &mut data, &mut size, h)?;
+                let mut t = cursor.next_token(&mut u.reader)?;
                 if !matches!(t.kind, STR | BIN) || t.len > 100 {
                     return Err(0);
                 }
-                (*p).method_len = t.len as usize;
-                if (*p).method_len > 0 {
-                    t = next(reader, &mut data, &mut size, h)?;
+                u.method_len = t.len as usize;
+                if u.method_len > 0 {
+                    t = cursor.next_token(&mut u.reader)?;
                     assert_eq!(t.kind, CHUNK);
                 }
-                if (t.len as usize) < (*p).method_len {
+                if (t.len as usize) < u.method_len {
                     return Err(1);
                 }
-                (*p).handler = reovim_api_dispatch_native(
+                u.handler = reovim_api_dispatch_native(
                     if t.len == 0 {
                         c"".as_ptr().cast()
                     } else {
                         t.data.chunk
                     },
                     t.len as usize,
-                    ptr::addr_of_mut!((*p).unpack_error),
+                    &mut u.unpack_error,
                 );
             }
             Ok(())
-        })();
+        });
         match parsed {
             Ok(()) => {
-                (*p).data = data;
-                (*p).size = size;
+                u.data = data;
+                u.size = size;
                 true
             }
             Err(1) => {
-                mpack_tokbuf_init(reader);
+                mpack_tokbuf_init(&mut u.reader);
                 false
             }
             Err(_) => {
                 reovim_api_indirect_reovim_unpacker_error(
-                    ptr::addr_of_mut!((*p).unpack_error),
+                    &mut u.unpack_error,
                     K_ERROR_TYPE_VALIDATION,
                     c"failed to decode msgpack".as_ptr().cast(),
                 );
-                (*p).state = -1;
+                u.state = -1;
                 false
             }
         }
     }
 }
-// Token reads advance only the local cursor; each state commits the original checkpoints.
-unsafe fn typed(data: *mut *const u8, size: *mut usize, kind: i32, h: &Host) -> Result<Token, i32> {
-    // SAFETY: Caller passes valid `data`/`size` input cursors.
-    unsafe {
-        let t = read(data, size, h)?;
-        if t.kind == kind || (kind == STR && t.kind == BIN) || (kind == SINT && t.kind == UINT) {
-            Ok(t)
-        } else {
-            Err(2)
-        }
-    }
-}
-unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
+unsafe fn redraw(p: *mut Unpacker) -> bool {
     // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
     unsafe {
-        let mut data = (*p).data;
-        let mut size = (*p).size;
-        let g = ptr::addr_of_mut!((*p).line);
-        let parsed = (|| -> Result<(), i32> {
-            if (*p).state == 10 {
-                (*p).events = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+        let u = &mut *p;
+        let mut data = u.data;
+        let mut size = u.size;
+        let g = &mut u.line;
+        let parsed = InputCursor::with_raw(&mut data, &mut size, |cursor| -> Result<(), i32> {
+            if u.state == 10 {
+                u.events = cursor.read_typed(ARRAY)?.len as i32;
             }
-            if matches!((*p).state, 10 | 11) {
-                (*p).calls = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
-                let old = (*p).calls;
-                (*p).calls = old.wrapping_sub(1);
+            if matches!(u.state, 10 | 11) {
+                u.calls = cursor.read_typed(ARRAY)?.len as i32;
+                let old = u.calls;
+                u.calls = old.wrapping_sub(1);
                 if old == 0 {
                     return Err(2);
                 }
-                let t = typed(&mut data, &mut size, STR, h)?;
-                if t.len as usize > size {
+                let t = cursor.read_typed(STR)?;
+                let len = t.len as usize;
+                if len > cursor.remaining() {
                     return Err(1);
                 }
-                (*p).ui = ui_client_get_redraw_handler(data, t.len as usize, ptr::null_mut());
-                data = data.add(t.len as usize);
-                size -= t.len as usize;
-                (*p).events = (*p).events.wrapping_sub(1);
-                (*p).data = data;
-                (*p).size = size;
-                if !(*p)
+                u.ui = ui_client_get_redraw_handler(cursor.as_ptr(), len, ptr::null_mut());
+                cursor.advance(len);
+                u.events = u.events.wrapping_sub(1);
+                u.data = cursor.as_ptr();
+                u.size = cursor.remaining();
+                if !u
                     .ui
                     .function
                     .is_some_and(|f| is_grid_line_handler(f as *const c_void))
                 {
-                    (*p).state = 12;
+                    u.state = 12;
                     return Ok(());
                 }
-                (*p).state = 14;
-                (*p).arena = Arena {
+                u.state = 14;
+                u.arena = Arena {
                     block: ptr::null_mut(),
                     position: 0,
                     size: 0,
                 };
             }
-            if (*p).state == 14 {
-                if typed(&mut data, &mut size, ARRAY, h)?.len as i32 != 5 {
+            if u.state == 14 {
+                if cursor.read_typed(ARRAY)?.len as i32 != 5 {
                     return Err(2);
                 }
-                for i in 0..3 {
-                    (*g).args[i] = typed(&mut data, &mut size, UINT, h)?.data.value.low as i32;
+                for arg in &mut g.args {
+                    *arg = cursor.read_typed(UINT)?.as_low_i32().ok_or(2)?;
                 }
                 // Upstream casts to int and only asserts in debug builds; a count past
                 // i32::MAX can never be satisfied, so reject it as a decode error.
-                (*g).count =
-                    i32::try_from(typed(&mut data, &mut size, ARRAY, h)?.len).map_err(|_| 2)?;
-                (*g).cell = 0;
-                (*g).column = 0;
-                (*g).attr = -1;
-                (*p).data = data;
-                (*p).size = size;
-                (*p).state = 15;
+                g.count = i32::try_from(cursor.read_typed(ARRAY)?.len).map_err(|_| 2)?;
+                g.cell = 0;
+                g.column = 0;
+                g.attr = -1;
+                u.data = cursor.as_ptr();
+                u.size = cursor.remaining();
+                u.state = 15;
             }
-            if (*p).state == 15 {
-                while (*g).cell != (*g).count {
-                    assert!((*g).cell < (*g).count);
-                    let count = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+            if u.state == 15 {
+                while g.cell != g.count {
+                    assert!(g.cell < g.count);
+                    let count = cursor.read_typed(ARRAY)?.len as i32;
                     if !(1..=3).contains(&count) {
                         return Err(2);
                     }
-                    let t = typed(&mut data, &mut size, STR, h)?;
-                    if t.len as usize > size {
+                    let t = cursor.read_typed(STR)?;
+                    let len = t.len as usize;
+                    if len > cursor.remaining() {
                         return Err(1);
                     }
-                    let cell = data;
-                    let len = t.len as usize;
-                    data = data.add(len);
-                    size -= len;
+                    let cell = cursor.as_ptr();
+                    let cell_bytes = &cursor.as_slice()[..len];
+                    let is_space = cell_bytes == b" ";
+                    let is_ascii_run = cell_bytes.iter().all(|&b| (0x20..0x7f).contains(&b));
+                    cursor.advance(len);
                     if count >= 2 {
-                        (*g).attr = typed(&mut data, &mut size, SINT, h)?.data.value.low as i32;
+                        g.attr = cursor.read_typed(SINT)?.as_low_i32().ok_or(2)?;
                     }
                     let repeat = if count >= 3 {
-                        typed(&mut data, &mut size, UINT, h)?.data.value.low as i32
+                        cursor.read_typed(UINT)?.as_low_i32().ok_or(2)?
                     } else {
                         1
                     };
-                    (*g).clear = 0;
-                    if (*g).cell == (*g).count - 1 && len == 1 && *cell == b' ' && repeat > 1 {
-                        (*g).clear = repeat;
+                    g.clear = 0;
+                    if g.cell == g.count - 1 && is_space && repeat > 1 {
+                        g.clear = repeat;
                     } else if repeat == 0
                         && len >= 2
                         && reovim_upcall_l6u_cl_ascii_runs_negotiated()
                     {
                         // rvi `[text, attr, 0]` run: one printable ASCII cell per byte.
-                        let column = (*g).column as usize;
-                        if column + len > grid_line_buf_size() {
+                        let column = g.column as usize;
+                        if column + len > grid_line_buf_size() || !is_ascii_run {
                             return Err(2);
                         }
                         let bytes = core::slice::from_raw_parts(cell, len);
                         for (offset, &byte) in bytes.iter().enumerate() {
-                            if !(0x20..0x7f).contains(&byte) {
-                                return Err(2);
-                            }
                             let sc = u32::from_ne_bytes([byte, 0, 0, 0]);
                             grid_line_buf_char().add(column + offset).write(sc);
-                            grid_line_buf_attr().add(column + offset).write((*g).attr);
+                            grid_line_buf_attr().add(column + offset).write(g.attr);
                         }
-                        (*g).column += len as i32;
+                        g.column += len as i32;
                     } else {
                         let sc =
                             crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(cell, len);
                         for _ in 0..repeat {
-                            if (*g).column >= grid_line_buf_size() as i32 {
+                            if g.column >= grid_line_buf_size() as i32 {
                                 return Err(2);
                             }
-                            grid_line_buf_char().add((*g).column as usize).write(sc);
-                            grid_line_buf_attr()
-                                .add((*g).column as usize)
-                                .write((*g).attr);
-                            (*g).column += 1;
+                            grid_line_buf_char().add(g.column as usize).write(sc);
+                            grid_line_buf_attr().add(g.column as usize).write(g.attr);
+                            g.column += 1;
                         }
                     }
-                    (*p).data = data;
-                    (*p).size = size;
-                    (*g).cell += 1;
+                    u.data = cursor.as_ptr();
+                    u.size = cursor.remaining();
+                    g.cell += 1;
                 }
-                (*p).state = 16;
+                u.state = 16;
             }
-            if (*p).state == 16 {
-                (*g).wrap = boolean(typed(&mut data, &mut size, BOOL, h)?);
-                (*p).data = data;
-                (*p).size = size;
+            if u.state == 16 {
+                g.wrap = cursor.read_typed(BOOL)?.as_bool().ok_or(2)?;
+                u.data = cursor.as_ptr();
+                u.size = cursor.remaining();
                 return Ok(());
             }
-            if (*p).state == 12 {
+            if u.state == 12 {
                 return Ok(());
             }
             std::process::abort();
-        })();
+        });
         match parsed {
             Ok(()) => true,
             Err(1) => false,
             Err(_) => {
-                (*p).state = -1;
+                u.state = -1;
                 false
             }
         }
     }
 }
-unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
+unsafe fn advance(p: *mut Unpacker) -> bool {
     // SAFETY: Caller passes an initialized `Unpacker` on the main thread.
     unsafe {
         assert!((*p).state >= 0);
         (*p).has_line = false;
         if (*p).state == 0 {
-            if !header(p, h) {
+            if !header(p) {
                 return false;
             }
             if (*p).kind == 2
@@ -869,7 +1046,7 @@ unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
         }
         let mut ready = false;
         if (*p).state >= 10 && (*p).state != 13 {
-            if !redraw(p, h) {
+            if !redraw(p) {
                 return false;
             }
             if (*p).state == 16 {
@@ -891,7 +1068,7 @@ unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
                     ptr::addr_of_mut!((*p).parser),
                     ptr::addr_of_mut!((*p).data),
                     ptr::addr_of_mut!((*p).size),
-                    enter_native,
+                    enter,
                     nop,
                 );
                 if status == 1 {
@@ -916,14 +1093,10 @@ unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
                 }
                 2 => (*p).state = 0,
                 13 | 16 => {
-                    (*p).calls = (*p).calls.wrapping_sub(1);
-                    (*p).state = if (*p).calls > 0 {
-                        if (*p).state == 16 { 14 } else { 12 }
-                    } else if (*p).events > 0 {
-                        11
-                    } else {
-                        0
-                    };
+                    let (calls, state) =
+                        next_redraw_advance_state((*p).state, (*p).calls, (*p).events);
+                    (*p).calls = calls;
+                    (*p).state = state;
                 }
                 _ => std::process::abort(),
             }
@@ -931,71 +1104,37 @@ unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
         }
     }
 }
-unsafe fn string(data: *mut *const u8, size: *mut usize, h: &Host) -> String {
+unsafe fn string(data: *mut *const u8, size: *mut usize) -> String {
     // SAFETY: Caller passes valid `data`/`size` input cursors.
-    unsafe {
-        let mut cursor = *data;
-        let mut remaining = *size;
-        if let Ok(t) = read(&mut cursor, &mut remaining, h)
-            && matches!(t.kind, STR | BIN)
-            && remaining >= t.len as usize
-        {
-            *data = cursor.add(t.len as usize);
-            *size = remaining - t.len as usize;
-            return String {
-                data: cursor.cast_mut(),
-                size: t.len as usize,
-            };
-        }
-        String {
-            data: ptr::null_mut(),
-            size: 0,
-        }
-    }
+    unsafe { InputCursor::with_raw(data, size, |c| c.read_string()) }
 }
-unsafe fn array(data: *mut *const u8, size: *mut usize, h: &Host) -> isize {
+unsafe fn array(data: *mut *const u8, size: *mut usize) -> isize {
     // SAFETY: Caller passes valid `data`/`size` input cursors.
-    unsafe {
-        match read(data, size, h) {
-            Ok(t) if t.kind == ARRAY => t.len as isize,
-            _ => -1,
-        }
+    unsafe { InputCursor::with_raw(data, size, |c| c.read_array_len()) }
+}
+unsafe fn integer_token(t: Token, result: *mut i64) -> bool {
+    if let Some(value) = t.as_i64() {
+        // SAFETY: Caller passes a valid writable `result` pointer.
+        unsafe { *result = value };
+        true
+    } else {
+        false
     }
 }
-unsafe fn integer_token(t: Token, result: *mut i64, _h: &Host) -> bool {
-    // SAFETY: Caller passes a valid writable `result` pointer.
-    unsafe {
-        match t.kind {
-            UINT => {
-                *result = unsigned(t) as i64;
-                true
-            }
-            SINT => {
-                *result = signed(t);
-                true
-            }
-            _ => false,
-        }
-    }
-}
-unsafe fn integer(data: *mut *const u8, size: *mut usize, result: *mut i64, h: &Host) -> bool {
+unsafe fn integer(data: *mut *const u8, size: *mut usize, result: *mut i64) -> bool {
     // SAFETY: Caller passes valid `data`/`size` cursors and writable `result`.
     unsafe {
-        match read(data, size, h) {
-            Ok(t) => integer_token(t, result, h),
-            Err(_) => false,
+        if let Some(value) = InputCursor::with_raw(data, size, |c| c.read_i64()) {
+            *result = value;
+            true
+        } else {
+            false
         }
     }
 }
-unsafe fn skip(data: *mut *const u8, size: *mut usize, _h: &Host) -> i32 {
+unsafe fn skip(data: *mut *const u8, size: *mut usize) -> i32 {
     // SAFETY: Caller passes valid `data`/`size` input cursors.
-    unsafe {
-        // mpack_parser_init initializes the parser and its complete node storage.
-        let mut storage = MaybeUninit::<Parser>::uninit();
-        let parser = storage.as_mut_ptr();
-        mpack_parser_init(parser, 0);
-        mpack_parse(parser, data, size, nop, nop)
-    }
+    unsafe { InputCursor::with_raw(data, size, |c| c.skip_value()) }
 }
 fn capacity(mut n: usize) -> usize {
     n = n.wrapping_sub(1);
@@ -1004,34 +1143,58 @@ fn capacity(mut n: usize) -> usize {
     }
     n.wrapping_add(1)
 }
-unsafe fn append(ad: *mut Bytes, data: *const u8, len: usize, _h: &Host) {
-    // SAFETY: Caller passes valid `Bytes` builder and `data[..len]` readable bytes.
-    unsafe {
-        if len == 0 {
+
+impl Bytes {
+    fn append_bytes(&mut self, data: &[u8]) {
+        if data.is_empty() {
             return;
         }
-        let needed = (*ad).size + len;
-        if (*ad).capacity < needed {
-            (*ad).capacity = capacity(needed);
-            (*ad).items = reovim_xrealloc((*ad).items.cast(), (*ad).capacity).cast();
+        let needed = self.size + data.len();
+        // SAFETY: `self.items` is a `reovim_xrealloc`-managed buffer of `self.capacity` bytes.
+        unsafe {
+            if self.capacity < needed {
+                self.capacity = capacity(needed);
+                self.items = reovim_xrealloc(self.items.cast(), self.capacity).cast();
+            }
+            ptr::copy_nonoverlapping(data.as_ptr(), self.items.add(self.size), data.len());
         }
-        ptr::copy_nonoverlapping(data, (*ad).items.add((*ad).size), len);
-        (*ad).size += len;
+        self.size += data.len();
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        if self.size == 0 {
+            &mut []
+        } else {
+            // SAFETY: `self.items` holds `self.size` initialized writable bytes.
+            unsafe { core::slice::from_raw_parts_mut(self.items, self.size) }
+        }
+    }
+
+    fn push_additional(&mut self, data: &[u8]) {
+        if self.size == 0 {
+            self.append_bytes(&[0u8; 8]);
+        }
+        let hdr = &mut self.as_mut_slice()[..8];
+        let count = u32::from_ne_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]).wrapping_add(1);
+        let total =
+            u32::from_ne_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]).wrapping_add(data.len() as u32);
+        hdr[0..4].copy_from_slice(&count.to_ne_bytes());
+        hdr[4..8].copy_from_slice(&total.to_ne_bytes());
+        self.append_bytes(data);
     }
 }
-unsafe fn additional(ad: *mut Bytes, data: *const u8, size: usize, h: &Host) {
-    // SAFETY: Caller passes valid `Bytes` builder and `data[..size]` readable bytes.
-    unsafe {
-        if (*ad).size == 0 {
-            append(ad, [0u8; 8].as_ptr(), 8, h);
-        }
-        let header = (*ad).items.cast::<u32>();
-        header.write(header.read().wrapping_add(1));
-        header
-            .add(1)
-            .write(header.add(1).read().wrapping_add(size as u32));
-        append(ad, data, size, h);
-    }
+
+unsafe fn additional(ad: *mut Bytes, data: *const u8, size: usize) {
+    // SAFETY: Caller passes a valid `Bytes` builder and `data[..size]` readable bytes.
+    let (builder, slice) = unsafe {
+        let slice = if size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(data, size)
+        };
+        (&mut *ad, slice)
+    };
+    builder.push_additional(slice);
 }
 unsafe fn keydict(
     value: *mut c_void,
@@ -1040,122 +1203,121 @@ unsafe fn keydict(
     data: *mut *const u8,
     size: *mut usize,
     error: *mut *mut u8,
-    h: &Host,
 ) -> bool {
     // SAFETY: Caller passes valid keydict struct pointer, hash callback, input cursors, and error out-pointer.
     unsafe {
-        let count = match read(data, size, h) {
-            Ok(t) if t.kind == MAP => t.len as usize,
-            _ => {
-                *error = reovim_xstrdup(c"is not a dict".as_ptr().cast());
-                return false;
-            }
-        };
-        for _ in 0..count {
-            let begin = *data;
-            let key = string(data, size, h);
-            if key.data.is_null() {
-                *error = reovim_xstrdup(c"has key value which is not a string".as_ptr().cast());
-                return false;
-            }
-            if key.size == 0 {
-                *error = reovim_xstrdup(c"has empty key".as_ptr().cast());
-                return false;
-            }
-            let field = hash(key.data, key.size);
-            if field.is_null() {
-                if skip(data, size, h) != 0 {
+        InputCursor::with_raw(data, size, |cursor| {
+            let count = match cursor.read_token() {
+                Ok(t) if t.kind == MAP => t.len as usize,
+                _ => {
+                    *error = reovim_xstrdup(c"is not a dict".as_ptr().cast());
                     return false;
                 }
-                if !ad.is_null() {
-                    additional(ad, begin, (*data).offset_from(begin) as usize, h);
+            };
+            for _ in 0..count {
+                let begin_slice = cursor.as_slice();
+                let key = cursor.read_string();
+                if key.data.is_null() {
+                    *error = reovim_xstrdup(c"has key value which is not a string".as_ptr().cast());
+                    return false;
                 }
-                continue;
-            }
-            assert!((0..64).contains(&(*field).index));
-            let flag = 1u64 << (*field).index;
-            let mask = value.cast::<u64>();
-            if mask.read() & flag != 0 {
-                *error = reovim_xstrdup(c"duplicate key".as_ptr().cast());
-                return false;
-            }
-            mask.write(mask.read() | flag);
-            let mem = value.cast::<u8>().add((*field).offset);
-            let invalid = match (*field).kind {
-                1 => {
-                    if *size == 0 || **data & 0xfe != 0xc2 {
-                        Some(0)
-                    } else {
-                        mem.cast::<bool>().write(**data & 1 != 0);
-                        *data = (*data).add(1);
-                        *size -= 1;
-                        None
+                if key.size == 0 {
+                    *error = reovim_xstrdup(c"has empty key".as_ptr().cast());
+                    return false;
+                }
+                let field = hash(key.data, key.size);
+                if field.is_null() {
+                    if cursor.skip_value() != 0 {
+                        return false;
                     }
-                }
-                2 => {
-                    if integer(data, size, mem.cast(), h) {
-                        None
-                    } else {
-                        Some(1)
+                    if !ad.is_null() {
+                        let consumed = begin_slice.len() - cursor.remaining();
+                        (*ad).push_additional(&begin_slice[..consumed]);
                     }
+                    continue;
                 }
-                4 => {
-                    let val = string(data, size, h);
-                    if val.data.is_null() {
-                        Some(2)
-                    } else {
-                        mem.cast::<String>().write(val);
-                        None
-                    }
+                assert!((0..64).contains(&(*field).index));
+                let flag = 1u64 << (*field).index;
+                let mask = value.cast::<u64>();
+                if mask.read() & flag != 0 {
+                    *error = reovim_xstrdup(c"duplicate key".as_ptr().cast());
+                    return false;
                 }
-                -1 => {
-                    let count = array(data, size, h);
-                    if count < 0 {
-                        Some(3)
-                    } else {
-                        let a = mem.cast::<Strings>();
-                        let needed = (*a).size + count as usize;
-                        if (*a).capacity < needed {
-                            (*a).capacity = capacity(needed);
-                            (*a).items = reovim_xrealloc(
-                                (*a).items.cast(),
-                                (*a).capacity * mem::size_of::<String>(),
-                            )
-                            .cast();
+                mask.write(mask.read() | flag);
+                let mem = value.cast::<u8>().add((*field).offset);
+                let invalid = match (*field).kind {
+                    1 => match cursor.read_bool_byte() {
+                        Some(b) => {
+                            mem.cast::<bool>().write(b);
+                            None
                         }
-                        let mut bad = false;
-                        for _ in 0..count {
-                            let item = string(data, size, h);
-                            if item.data.is_null() {
-                                bad = true;
-                                break;
-                            }
-                            if (*a).size == (*a).capacity {
-                                (*a).capacity = if (*a).capacity == 0 {
-                                    8
-                                } else {
-                                    (*a).capacity * 2
-                                };
+                        None => Some(0),
+                    },
+                    2 => match cursor.read_i64() {
+                        Some(v) => {
+                            mem.cast::<i64>().write(v);
+                            None
+                        }
+                        None => Some(1),
+                    },
+                    4 => {
+                        let val = cursor.read_string();
+                        if val.data.is_null() {
+                            Some(2)
+                        } else {
+                            mem.cast::<String>().write(val);
+                            None
+                        }
+                    }
+                    -1 => {
+                        let count = cursor.read_array_len();
+                        if count < 0 {
+                            Some(3)
+                        } else {
+                            let a = mem.cast::<Strings>();
+                            let needed = (*a).size + count as usize;
+                            if (*a).capacity < needed {
+                                (*a).capacity = capacity(needed);
                                 (*a).items = reovim_xrealloc(
                                     (*a).items.cast(),
                                     (*a).capacity * mem::size_of::<String>(),
                                 )
                                 .cast();
                             }
-                            (*a).items.add((*a).size).write(item);
-                            (*a).size += 1;
+                            let mut bad = false;
+                            for _ in 0..count {
+                                let item = cursor.read_string();
+                                if item.data.is_null() {
+                                    bad = true;
+                                    break;
+                                }
+                                if (*a).size == (*a).capacity {
+                                    (*a).capacity = if (*a).capacity == 0 {
+                                        8
+                                    } else {
+                                        (*a).capacity * 2
+                                    };
+                                    (*a).items = reovim_xrealloc(
+                                        (*a).items.cast(),
+                                        (*a).capacity * mem::size_of::<String>(),
+                                    )
+                                    .cast();
+                                }
+                                (*a).items.add((*a).size).write(item);
+                                (*a).size += 1;
+                            }
+                            if bad { Some(4) } else { None }
                         }
-                        if bad { Some(4) } else { None }
                     }
+                    _ => std::process::abort(),
+                };
+                if let Some(kind) = invalid {
+                    *error = reovim_unpacker_key_error(kind, key.data, key.size);
+                    return false;
                 }
-                _ => std::process::abort(),
-            };
-            if let Some(kind) = invalid {
-                *error = reovim_unpacker_key_error(kind, key.data, key.size);
-                return false;
             }
-        }
-        true
+            true
+        })
     }
 }
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
@@ -1163,7 +1325,7 @@ macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty
  /// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
  pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{
      // SAFETY: Caller upholds the `# Safety` contract for this exported unpacker entry point.
-     unsafe{$kernel($($arg,)*&0)}
+     unsafe{$kernel($($arg),*)}
  }
 }}
 export!(reovim_unpack,unpack,(data:*const u8,size:usize,arena:*mut Arena,error:*mut Error)->Object);
@@ -1280,5 +1442,138 @@ mod tests {
             ),
             -3.75f64
         );
+    }
+
+    #[test]
+    fn token_typed_decoders_handle_scalars_and_reject_mismatched_kinds() {
+        let uint_tok = Token {
+            kind: UINT,
+            len: 4,
+            data: TokenData {
+                value: Value { low: 42, high: 0 },
+            },
+        };
+        assert_eq!(uint_tok.as_u64(), Some(42));
+        assert_eq!(uint_tok.as_i64(), Some(42));
+        assert_eq!(uint_tok.as_bool(), None);
+        assert_eq!(uint_tok.as_low_i32(), Some(42));
+        assert_eq!(uint_tok.decode_scalar_object().map(|o| o.kind), Some(2));
+
+        let sint_tok = Token {
+            kind: SINT,
+            len: 1,
+            data: TokenData {
+                value: Value { low: 0xff, high: 0 },
+            },
+        };
+        assert_eq!(sint_tok.as_u64(), None);
+        assert_eq!(sint_tok.as_i64(), Some(-1));
+
+        let bool_tok = Token {
+            kind: BOOL,
+            len: 1,
+            data: TokenData {
+                value: Value { low: 1, high: 0 },
+            },
+        };
+        assert_eq!(bool_tok.as_bool(), Some(true));
+        assert_eq!(bool_tok.as_i64(), None);
+
+        let arr_tok = Token {
+            kind: ARRAY,
+            len: 3,
+            data: TokenData {
+                value: Value { low: 0, high: 0 },
+            },
+        };
+        assert!(arr_tok.scalar_value().is_none());
+        assert!(arr_tok.decode_scalar_object().is_none());
+    }
+
+    #[test]
+    fn classify_compact_handles_scalars_fixstr_and_flat_arrays() {
+        assert!(classify_compact(&[]).is_none());
+        assert!(matches!(
+            classify_compact(&[0x7f]),
+            Some(CompactPlan::Scalar(_))
+        ));
+        assert!(matches!(
+            classify_compact(&[0xc0]),
+            Some(CompactPlan::Scalar(_))
+        ));
+        assert!(matches!(
+            classify_compact(&[0xc3]),
+            Some(CompactPlan::Scalar(_))
+        ));
+        assert!(matches!(
+            classify_compact(&[0xff]),
+            Some(CompactPlan::Scalar(_))
+        ));
+        assert!(classify_compact(&[0x7f, 0x00]).is_none());
+
+        match classify_compact(&[0xa3, b'v', b'i', b'm']) {
+            Some(CompactPlan::Str(s)) => assert_eq!(s, b"vim"),
+            _ => panic!("expected CompactPlan::Str"),
+        }
+        assert!(classify_compact(&[0xa3, b'v', b'i']).is_none());
+
+        match classify_compact(&[0x93, 0x01, 0xc3, 0xff]) {
+            Some(CompactPlan::ScalarArray(tags)) => assert_eq!(tags, &[0x01, 0xc3, 0xff]),
+            _ => panic!("expected CompactPlan::ScalarArray"),
+        }
+        // Nested array element is not a compact scalar -> falls back to mpack parser.
+        assert!(classify_compact(&[0x91, 0x90]).is_none());
+    }
+
+    #[test]
+    fn unpack_status_and_redraw_state_transitions_match_protocol() {
+        assert!(unpack_status_message(0, 0).is_none());
+        assert_eq!(
+            unpack_status_message(0, 4),
+            Some(c"trailing data in msgpack string")
+        );
+        assert_eq!(
+            unpack_status_message(1, 0),
+            Some(c"incomplete msgpack string")
+        );
+        assert_eq!(unpack_status_message(2, 0), Some(c"invalid msgpack string"));
+        assert_eq!(
+            unpack_status_message(3, 0),
+            Some(c"object was too deep to unpack")
+        );
+
+        assert_eq!(next_redraw_advance_state(16, 2, 0), (1, 14));
+        assert_eq!(next_redraw_advance_state(13, 2, 0), (1, 12));
+        assert_eq!(next_redraw_advance_state(16, 1, 3), (0, 11));
+        assert_eq!(next_redraw_advance_state(13, 1, 0), (0, 0));
+
+        assert!(token_matches_kind(BIN, STR));
+        assert!(token_matches_kind(UINT, SINT));
+        assert!(!token_matches_kind(SINT, UINT));
+        assert_eq!(capacity(1), 1);
+        assert_eq!(capacity(5), 8);
+        assert_eq!(capacity(16), 16);
+    }
+
+    #[test]
+    fn input_cursor_advances_short_tokens_and_bool_bytes_safely() {
+        let mut cursor = InputCursor::new(&[0x07, 0xc2, 0xc3, 0xff, 0xc4]);
+        assert_eq!(cursor.remaining(), 5);
+
+        let t = cursor.take_short_token().unwrap();
+        assert_eq!(t.as_u64(), Some(7));
+        assert_eq!(cursor.remaining(), 4);
+
+        assert_eq!(cursor.read_bool_byte(), Some(false));
+        assert_eq!(cursor.read_bool_byte(), Some(true));
+        assert_eq!(cursor.read_bool_byte(), None);
+
+        let neg = cursor.take_short_token().unwrap();
+        assert_eq!(neg.as_i64(), Some(-1));
+        assert_eq!(cursor.remaining(), 1);
+
+        // Multi-byte tag leaves cursor untouched for canonical reader.
+        assert!(cursor.take_short_token().is_none());
+        assert_eq!(cursor.remaining(), 1);
     }
 }
