@@ -681,47 +681,54 @@ fn cin_is_compound_init_bytes(
     cin_nocode_bytes(&bytes[i..], hash_comment)
 }
 
-/// Recognize structure or compound literal initialization.
-unsafe fn cin_is_compound_init(s: *const u8) -> bool {
-    // SAFETY: `s` is a valid NUL-terminated line and `curbuf` is initialized.
-    unsafe {
-        cin_is_compound_init_bytes(cstr_bytes(s), curbuf_hash_comment(), |b| {
-            retired::vim_isIDc(i32::from(b as i8))
-        })
+fn cin_isinit_bytes(
+    bytes: &[u8],
+    hash_comment: bool,
+    is_id: impl Fn(u8) -> bool,
+    is_compound_id: impl Fn(u8) -> bool,
+) -> bool {
+    const SKIP: [&[u8]; 4] = [b"static", b"public", b"protected", b"private"];
+
+    let mut s = &bytes[cin_skipcomment_offset(bytes, hash_comment)..];
+
+    if cin_starts_with_bytes(s, b"typedef", &is_id) {
+        let after = &s[b"typedef".len()..];
+        s = &after[cin_skipcomment_offset(after, hash_comment)..];
     }
+
+    loop {
+        let mut matched = false;
+        for word in SKIP {
+            if cin_starts_with_bytes(s, word, &is_id) {
+                let after = &s[word.len()..];
+                s = &after[cin_skipcomment_offset(after, hash_comment)..];
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            break;
+        }
+    }
+
+    if cin_starts_with_bytes(s, b"enum", &is_id) {
+        return true;
+    }
+
+    cin_is_compound_init_bytes(s, hash_comment, is_compound_id)
 }
 
 /// Recognize enumerations: "[typedef] [static|public|protected|private] enum"
 /// and structure or compound literal initialization.
 unsafe fn cin_isinit() -> bool {
+    // SAFETY: `curbuf` and cursor line are initialized.
     unsafe {
-        let skip: [&core::ffi::CStr; 4] = [c"static", c"public", c"protected", c"private"];
-
-        let mut s = cin_skipcomment(retired::get_cursor_line_ptr());
-
-        if cin_starts_with(s, c"typedef".as_ptr().cast()) != 0 {
-            s = cin_skipcomment(s.add(7));
-        }
-
-        loop {
-            let mut matched = false;
-            for word in skip {
-                if cin_starts_with(s, word.as_ptr().cast()) != 0 {
-                    s = cin_skipcomment(s.add(word.to_bytes().len()));
-                    matched = true;
-                    break;
-                }
-            }
-            if !matched {
-                break;
-            }
-        }
-
-        if cin_starts_with(s, c"enum".as_ptr().cast()) != 0 {
-            return true;
-        }
-
-        cin_is_compound_init(s)
+        cin_isinit_bytes(
+            cstr_bytes(retired::get_cursor_line_ptr()),
+            curbuf_hash_comment(),
+            |b| retired::vim_isIDc(i32::from(b)),
+            |b| retired::vim_isIDc(i32::from(b as i8)),
+        )
     }
 }
 
@@ -4839,8 +4846,8 @@ mod tests {
         cin_has_js_key_bytes, cin_is_cinword_match, cin_is_compound_init_bytes,
         cin_is_cpp_extern_c_bytes, cin_is_cpp_namespace_bytes,
         cin_is_if_for_while_before_offset_bytes, cin_isbreak_bytes, cin_iscase_bytes,
-        cin_isdefault_bytes, cin_isdo_bytes, cin_iselse_bytes, cin_isif_bytes, cin_ispreproc_bytes,
-        cin_isscopedecl_match, cin_isterminated_bytes, cin_nocode_bytes,
+        cin_isdefault_bytes, cin_isdo_bytes, cin_iselse_bytes, cin_isif_bytes, cin_isinit_bytes,
+        cin_ispreproc_bytes, cin_isscopedecl_match, cin_isterminated_bytes, cin_nocode_bytes,
         cin_skip_comment_and_string_offset, cin_skip2pos_offset, cin_skipcomment_offset,
         cin_starts_with_bytes, ends_in_backslash_bytes, find_last_paren_offset, is_c_comment_start,
         is_line_comment_start, is_pos_in_string_bytes, skip_string_offset,
@@ -5039,6 +5046,30 @@ mod tests {
             is_ascii_id
         ));
         assert!(!cin_is_compound_init_bytes(b"foo();", false, is_ascii_id));
+        assert!(cin_isinit_bytes(
+            b"typedef static enum Color {",
+            false,
+            is_ascii_id,
+            is_ascii_id
+        ));
+        assert!(cin_isinit_bytes(
+            b"  /* c */ public enum Kind {",
+            false,
+            is_ascii_id,
+            is_ascii_id
+        ));
+        assert!(cin_isinit_bytes(
+            b"static struct S s = {",
+            false,
+            is_ascii_id,
+            is_ascii_id
+        ));
+        assert!(!cin_isinit_bytes(
+            b"enumerate();",
+            false,
+            is_ascii_id,
+            is_ascii_id
+        ));
     }
 
     #[test]
