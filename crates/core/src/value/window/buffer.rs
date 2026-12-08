@@ -201,6 +201,7 @@ fn find_wininfo_live<'a>(
 ) -> Option<reovim_base::typed_refs::LiveWinInfo<'a>> {
     use reovim_base::typed_refs::{LiveWinInfo, LiveWindow, buf, wininfo};
     let live_buf = live_buf?;
+    let cur_win = super::host::curwin_live().map(LiveWindow::raw);
     // SAFETY: `live_buf` is a live `buf_T` with initialized `b_wininfo` list on the main thread.
     unsafe {
         let count = live_buf.read(buf::INFOS_SIZE);
@@ -210,7 +211,6 @@ fn find_wininfo_live<'a>(
         } else {
             core::slice::from_raw_parts(items, count)
         };
-        let cur_win = super::host::curwin_live().map(LiveWindow::raw);
         for &raw_info in infos {
             let Some(info) = LiveWinInfo::from_raw(raw_info) else {
                 continue;
@@ -336,9 +336,9 @@ fn buflist_getfpos() {
             cur_win.write(win::CURSOR, cursor);
             cur_win.write(win::SET_CURSWANT, 1);
         }
-        if super::host::jump_options_val() & super::JUMP_VIEW != 0 {
-            super::host::restore_mark_view(mark);
-        }
+    }
+    if super::host::jump_options_val() & super::JUMP_VIEW != 0 {
+        super::host::restore_mark_view(mark);
     }
 }
 export!(safe reovim_buflist_getfpos,buflist_getfpos,()->());
@@ -413,7 +413,7 @@ fn clear_wininfo(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
 export!(live_buf_mut reovim_clear_wininfo,clear_wininfo,()->());
 fn buflist_setfpos_live(
     live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
-    live_win: Option<reovim_base::typed_refs::LiveWindowMut<'_>>,
+    live_win: Option<reovim_base::typed_refs::LiveWindow<'_>>,
     mut line: i32,
     col: i32,
     copy_options: bool,
@@ -421,8 +421,7 @@ fn buflist_setfpos_live(
     use reovim_base::typed_refs::{
         LiveFMarkMut, LiveWinInfo, LiveWinInfoMut, buf, fmark, win, wininfo,
     };
-    let live_win_ref = live_win.as_ref().map(|w| w.as_ref());
-    let window = live_win_ref.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr);
+    let window = live_win.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveWindow::as_ptr);
     // SAFETY: `live_buf` and optional `live_win` are live pointers on the editor main thread.
     unsafe {
         let count = live_buf.read(buf::INFOS_SIZE);
@@ -463,19 +462,19 @@ fn buflist_setfpos_live(
             pos.line = line;
             pos.col = col;
             mark.write(fmark::POSITION, pos);
-            if let Some(lw) = live_win_ref {
+            if let Some(lw) = live_win {
                 eval_retired::reovim_buffer_history_view(&mut info, lw);
             }
         }
-        if let Some(live_win) = live_win_ref {
-            info.write(wininfo::CHANGE, live_win.read(win::CHANGELIST_INDEX));
+        if let Some(lw) = live_win {
+            info.write(wininfo::CHANGE, lw.read(win::CHANGELIST_INDEX));
             if copy_options {
                 super::host::copy_options_raw(
-                    live_win.field_ptr(win::OPTIONS),
+                    lw.field_ptr(win::OPTIONS),
                     info.field_ptr(wininfo::OPTIONS),
                 );
-                info.write(wininfo::MANUAL, live_win.read(win::FOLD_MANUAL));
-                super::host::clone_folds(live_win, win::FOLDS, &mut info, wininfo::FOLDS);
+                info.write(wininfo::MANUAL, lw.read(win::FOLD_MANUAL));
+                super::host::clone_folds(lw, win::FOLDS, &mut info, wininfo::FOLDS);
                 info.write(wininfo::OPTSET, true);
             }
         }
@@ -495,7 +494,13 @@ fn buflist_setfpos(
     copy_options: bool,
 ) {
     if let Some(mut live_buf) = live_buf {
-        buflist_setfpos_live(&mut live_buf, live_win, line, col, copy_options);
+        buflist_setfpos_live(
+            &mut live_buf,
+            live_win.as_ref().map(LiveWindowMut::as_ref),
+            line,
+            col,
+            copy_options,
+        );
     }
 }
 export!(live_buf_mut_win reovim_buflist_setfpos, buflist_setfpos, (line: i32, col: i32, copy_options: bool) -> ());
@@ -843,10 +848,7 @@ fn can_unload_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) 
     can_unload
 }
 export!(live_buf reovim_can_unload_buffer,can_unload_buffer,()->bool);
-fn buf_close_terminal(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
-    let Some(mut live_buf) = live_buf else {
-        return;
-    };
+fn buf_close_terminal_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>) {
     debug_assert!(
         !live_buf
             .read(reovim_base::typed_refs::buf::TERMINAL)
@@ -854,9 +856,14 @@ fn buf_close_terminal(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_
     );
     let locked = live_buf.read(reovim_base::typed_refs::buf::LOCKED);
     live_buf.write(reovim_base::typed_refs::buf::LOCKED, locked + 1);
-    eval_retired::reovim_buffer_terminal_close(&mut live_buf);
+    eval_retired::reovim_buffer_terminal_close(live_buf);
     let locked = live_buf.read(reovim_base::typed_refs::buf::LOCKED);
     live_buf.write(reovim_base::typed_refs::buf::LOCKED, locked - 1);
+}
+fn buf_close_terminal(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
+    if let Some(mut live_buf) = live_buf {
+        buf_close_terminal_live(&mut live_buf);
+    }
 }
 export!(live_buf_mut reovim_buf_close_terminal,buf_close_terminal,()->());
 fn buf_clear_file_live(live_buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>) {
@@ -923,14 +930,11 @@ fn encode_buffer_line_bytes(input: &[u8], output: &mut [u8], append_nl: bool) {
     }
 }
 
-fn trigger_undo_ftplugin(
-    live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
-    live_win: Option<reovim_base::typed_refs::LiveWindowMut<'_>>,
+fn trigger_undo_ftplugin_live(
+    b: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
+    w: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
 ) {
     use reovim_base::typed_refs::{buf, win};
-    let (Some(mut b), Some(mut w)) = (live_buf, live_win) else {
-        return;
-    };
     let was_locked = w.read(win::LOCKED);
     retired::reovim_window_split_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     retired::reovim_window_close_lock().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -948,6 +952,14 @@ fn trigger_undo_ftplugin(
     w.write(win::LOCKED, was_locked);
     retired::reovim_window_split_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     retired::reovim_window_close_lock().fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+}
+fn trigger_undo_ftplugin(
+    live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>,
+    live_win: Option<reovim_base::typed_refs::LiveWindowMut<'_>>,
+) {
+    if let (Some(mut b), Some(mut w)) = (live_buf, live_win) {
+        trigger_undo_ftplugin_live(&mut b, &mut w);
+    }
 }
 export!(live_buf_mut_win reovim_trigger_undo_ftplugin, trigger_undo_ftplugin, () -> ());
 fn buf_ensure_loaded(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
@@ -1417,20 +1429,20 @@ fn read_buffer(
     let Some(cur_buf) = super::host::curbuf_live() else {
         return 0;
     };
+    let silent = super::host::fileinfo_silent();
+    let mut count = cur_buf.line_count();
+    let full_ptr = if stdin {
+        ptr::null_mut()
+    } else {
+        cur_buf.read(buf::FULL_NAME)
+    };
+    let fname_ptr = if stdin {
+        ptr::null_mut()
+    } else {
+        cur_buf.read(buf::FNAME)
+    };
     // SAFETY: Main-thread read into `curbuf` via `reovim_buffer_read_file`.
     unsafe {
-        let silent = super::host::fileinfo_silent();
-        let mut count = cur_buf.line_count();
-        let full_ptr = if stdin {
-            ptr::null_mut()
-        } else {
-            cur_buf.read(buf::FULL_NAME)
-        };
-        let fname_ptr = if stdin {
-            ptr::null_mut()
-        } else {
-            cur_buf.read(buf::FNAME)
-        };
         let mut status = eval_retired::reovim_buffer_read_file(
             (!full_ptr.is_null()).then(|| CStr::from_ptr(full_ptr.cast())),
             (!fname_ptr.is_null()).then(|| CStr::from_ptr(fname_ptr.cast())),
@@ -1458,12 +1470,13 @@ fn read_buffer(
             cursor.col = 0;
             cw.write(win::CURSOR, cursor);
         }
-        if stdin {
-            let cur_ptr = *super::host::current_buf();
-            if !reovim_base::editor_globals::readonlymode() && !super::host::buffer_empty(cur_ptr) {
-                super::host::mark_buffer_changed(cur_ptr);
+        if stdin && let Some(cur_live) = super::host::curbuf_live() {
+            if !reovim_base::editor_globals::readonlymode()
+                && !super::host::is_buffer_empty(cur_live)
+            {
+                super::host::mark_buffer_changed(cur_live.as_ptr());
             } else if status != 0 {
-                super::host::unchanged_buffer_full(cur_ptr, false, true);
+                super::host::unchanged_buffer_full(cur_live.as_ptr(), false, true);
             }
             super::host::stdin_post(&mut status);
         }
@@ -1924,48 +1937,47 @@ fn buflist_findpat(
 }
 export!(byte_range_pat reovim_buflist_findpat, buflist_findpat);
 pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i32) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, win};
+    use reovim_base::typed_refs::win;
+    let Some(buf_ref) = buflist_findnr_live(number) else {
+        super::host::window_command_error(
+            i32::from(options & super::GETFILE_ALT == 0 || number != 0),
+            number,
+        );
+        return 0;
+    };
+    if Some(buf_ref) == super::host::curbuf_live() {
+        return 1;
+    }
+    if super::host::text_or_buffer_locked() {
+        return 0;
+    }
+    let buffer = buf_ref.as_ptr();
+    let mut col = 0;
+    let restore_view = line == 0;
+    let mark = restore_view.then(|| {
+        let live_mark = buflist_findfmark_live(Some(buf_ref));
+        let position = live_mark.read(reovim_base::typed_refs::fmark::POSITION);
+        line = position.line;
+        col = position.col;
+        live_mark
+    });
+    let swb = super::host::switchbuf_flags_val();
     // SAFETY: Called on the editor main thread with valid buffer list and current window.
-    unsafe {
-        let Some(buf_ref) = LiveBuffer::from_raw(buflist_findnr(number)) else {
-            super::host::window_command_error(
-                i32::from(options & super::GETFILE_ALT == 0 || number != 0),
-                number,
-            );
-            return 0;
-        };
-        let buffer = buf_ref.as_ptr();
-        if buffer == *super::host::current_buf() {
-            return 1;
-        }
-        if super::host::text_or_buffer_locked() {
-            return 0;
-        }
-        let mut mark = ptr::null_mut();
-        let mut col = 0;
-        let restore_view = line == 0;
-        if restore_view {
-            mark = buflist_findfmark(reovim_base::typed_refs::LiveBuffer::from_raw(buffer));
-            if let Some(live_mark) = reovim_base::typed_refs::LiveFMark::from_raw(mark) {
-                let position = live_mark.read(reovim_base::typed_refs::fmark::POSITION);
-                line = position.line;
-                col = position.col;
-            }
-        }
+    let success = unsafe {
         if options & super::GETFILE_SWITCH != 0
             && swbuf_goto_win_with_buf(buffer).is_null()
-            && *super::host::switchbuf_flags()
+            && swb
                 & (super::SWITCHBUF_SPLIT
                     | crate::value::window::SWITCHBUF_VSPLIT
                     | crate::value::window::SWITCHBUF_NEWTAB)
                 != 0
-            && !super::host::buffer_empty(*super::host::current_buf())
+            && super::host::curbuf_live().is_some_and(|cb| !super::host::is_buffer_empty(cb))
         {
-            if *super::host::switchbuf_flags() & crate::value::window::SWITCHBUF_NEWTAB != 0 {
+            if swb & crate::value::window::SWITCHBUF_NEWTAB != 0 {
                 super::host::new_tab_command();
             } else if win_split(
                 0,
-                if *super::host::switchbuf_flags() & crate::value::window::SWITCHBUF_VSPLIT != 0 {
+                if swb & crate::value::window::SWITCHBUF_VSPLIT != 0 {
                     crate::value::window::SPLIT_VERTICAL
                 } else {
                     0
@@ -1980,45 +1992,42 @@ pub(super) fn buflist_getfile(number: i32, mut line: i32, options: i32, force: i
             }
         }
         *super::host::redrawing_disabled() += 1;
-        let success = super::host::get_file(
+        let ok = super::host::get_file(
             buf_ref.number(),
             options & super::GETFILE_SETMARK,
             line,
             force,
         ) <= 0;
         *super::host::redrawing_disabled() -= 1;
-        if !success {
-            return 0;
-        }
-        if *super::host::start_of_line() == 0 && col != 0 {
-            if let Some(mut cur_win) = super::host::curwin_live_mut() {
-                let mut pos = cur_win.read(win::CURSOR);
-                pos.col = col;
-                cur_win.write(win::CURSOR, pos);
-            }
-            super::host::check_cursor_col(*super::host::current_win());
-            if let Some(mut cur_win) = super::host::curwin_live_mut() {
-                let mut pos = cur_win.read(win::CURSOR);
-                pos.extra = 0;
-                cur_win.write(win::CURSOR, pos);
-                cur_win.write(win::SET_CURSWANT, 1);
-            }
-        }
-        if *super::JUMP_OPTIONS & super::JUMP_VIEW != 0
-            && restore_view
-            && let Some(live_mark) = reovim_base::typed_refs::LiveFMark::from_raw(mark)
+        if ok
+            && !super::host::start_of_line_val()
+            && col != 0
+            && let Some(mut cur_win) = super::host::curwin_live_mut()
         {
-            super::host::restore_mark_view(live_mark);
+            let mut pos = cur_win.read(win::CURSOR);
+            pos.col = col;
+            cur_win.write(win::CURSOR, pos);
+            super::host::check_cursor_col(cur_win.as_ptr());
+            let mut pos = cur_win.read(win::CURSOR);
+            pos.extra = 0;
+            cur_win.write(win::CURSOR, pos);
+            cur_win.write(win::SET_CURSWANT, 1);
         }
-        1
+        ok
+    };
+    if !success {
+        return 0;
     }
+    if super::host::jump_options_val() & super::JUMP_VIEW != 0
+        && let Some(live_mark) = mark
+    {
+        super::host::restore_mark_view(live_mark);
+    }
+    1
 }
 export!(safe reovim_buflist_getfile,buflist_getfile,(number:i32,line:i32,options:i32,force:i32)->i32);
-fn buf_freeall(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, flags: i32) {
+fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, flags: i32) {
     use reovim_base::typed_refs::{buf, win};
-    let Some(mut buf_mut) = live_buf else {
-        return;
-    };
     let buffer = buf_mut.as_ptr();
     // SAFETY: `buf_mut` is a live writable `buf_T` on the editor main thread.
     unsafe {
@@ -2036,7 +2045,7 @@ fn buf_freeall(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, fla
             free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         if !buf_mut.read(buf::TERMINAL).is_null() {
-            buf_close_terminal(reovim_base::typed_refs::LiveBufferMut::from_raw(buffer));
+            buf_close_terminal_live(buf_mut);
         }
         super::host::notify_buffer_unload(buf_mut.as_ref());
         if !buf_mut.read(buf::MEMFILE).is_null()
@@ -2108,13 +2117,13 @@ fn buf_freeall(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, fla
         }
         if !buf_mut.read(buf::TERMINAL).is_null() {
             crate::value::window::eval_retired::reovim_window_block(true);
-            buf_close_terminal(reovim_base::typed_refs::LiveBufferMut::from_raw(buffer));
+            buf_close_terminal_live(buf_mut);
             crate::value::window::eval_retired::reovim_window_block(false);
         }
         let count = buf_mut.read(buf::LINES);
         super::host::close_memline(buf_mut.as_ref());
         buf_mut.write(buf::LINES, 0);
-        if bt_nofilename(buffer) && !*super::EXITING {
+        if bt_nofilename_live(buf_mut.as_ref()) && !*super::EXITING {
             super::host::adjust_cleared_marks(buf_mut.as_ref(), count);
         }
         if flags & 4 == 0 {
@@ -2123,6 +2132,11 @@ fn buf_freeall(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, fla
         super::host::clear_buffer_syntax(buf_mut.as_ref());
         let bflags = buf_mut.read(buf::FLAGS);
         buf_mut.write(buf::FLAGS, bflags & !super::READ_ERROR_FLAG);
+    }
+}
+fn buf_freeall(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>, flags: i32) {
+    if let Some(mut buf_mut) = live_buf {
+        buf_freeall_live(&mut buf_mut, flags);
     }
 }
 export!(live_buf_mut reovim_buf_freeall,buf_freeall,(flags:i32)->());
@@ -2211,14 +2225,14 @@ fn free_buffer(live_buf: Option<reovim_base::typed_refs::LiveBufferMut<'_>>) {
 export!(live_buf_mut reovim_free_buffer,free_buffer,()->());
 fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, buf, win};
+    let cur_buf = super::host::curbuf_live().expect("live curbuf");
+    let buffer = cur_buf.as_ptr();
+    if action == super::UNLOAD_BUFFER {
+        super::host::empty_buffer_error();
+        return 0;
+    }
     // SAFETY: Called on the main thread with a live current buffer and window.
-    unsafe {
-        let cur_buf = super::host::curbuf_live().expect("live curbuf");
-        let buffer = cur_buf.as_ptr();
-        if action == super::UNLOAD_BUFFER {
-            super::host::empty_buffer_error();
-            return 0;
-        }
+    let status = unsafe {
         let reference = BufferRef {
             buffer,
             number: cur_buf.number(),
@@ -2226,7 +2240,7 @@ fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
         };
         if close_others {
             let mut keep_current = true;
-            if super::host::curwin_live().is_some_and(|w| w.is_floating()) {
+            if super::host::curwin_live().is_some_and(LiveWindow::is_floating) {
                 keep_current = false;
                 let mut window = super::host::firstwin_live();
                 while let Some(w) = window
@@ -2239,11 +2253,11 @@ fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
                     window = w.next();
                 }
             }
-            close_windows(LiveBuffer::from_raw(buffer), keep_current);
+            close_windows(Some(cur_buf), keep_current);
         }
         super::host::set_jumpmark();
         let status = super::host::curwin_live().map_or(0, |cw| super::host::empty_edit(force, cw));
-        if buffer != *super::host::current_buf()
+        if super::host::curbuf_live().is_none_or(|b| b.as_ptr() != buffer)
             && bufref_valid(&reference)
             && LiveBuffer::from_raw(buffer).is_some_and(|b| b.read(buf::WINDOWS) == 0)
         {
@@ -2255,11 +2269,12 @@ fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
                 false,
             );
         }
-        if !close_others {
-            reovim_base::editor_globals::set_need_fileinfo(false);
-        }
         status
+    };
+    if !close_others {
+        reovim_base::editor_globals::set_need_fileinfo(false);
     }
+    status
 }
 export!(safe reovim_empty_curbuf,empty_curbuf,(close_others:bool,force:i32,action:i32)->i32);
 fn setaltfname(full: Option<&CStr>, short: Option<&CStr>, line: i32) -> *mut c_void {
@@ -2303,7 +2318,7 @@ fn setfname(
     short_cstr: Option<&CStr>,
     message: bool,
 ) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveTabpage, buf, win};
+    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf, win};
     let Some(mut live_buf) = live_buf else {
         return 0;
     };
@@ -2313,7 +2328,7 @@ fn setfname(
     unsafe {
         let mut id = BufferFileId::default();
         let mut valid = false;
-        if full.is_null() || *full == 0 {
+        if full_cstr.is_none_or(|s| s.to_bytes().is_empty()) {
             let previous_short = live_buf.read(buf::SFNAME);
             let previous_full = live_buf.read(buf::FULL_NAME);
             if previous_short != previous_full {
@@ -2339,7 +2354,7 @@ fn setfname(
                 && other != live_buf.as_ptr()
             {
                 let mut in_use = false;
-                let mut tab = LiveTabpage::from_raw(*super::host::first_tab());
+                let mut tab = super::host::firsttab_live();
                 while let Some(live_tab) = tab {
                     let mut window = first_win_of_tab(live_tab);
                     while let Some(live_win) = window {
@@ -2395,7 +2410,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
     let buffer = live_buf.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
     // SAFETY: `live_buf` is a live `buf_T` on the editor main thread.
     unsafe {
-        if *super::host::visual_active() && eval_retired::reovim_buffer_may_end_visual() {
+        if super::host::visual_active_val() && eval_retired::reovim_buffer_may_end_visual() {
             crate::value::window::eval_retired::end_visual_mode();
         }
         if let Some(mut cur_win) = super::host::curwin_live_mut() {
@@ -2408,7 +2423,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
         }
         if let Some(live_b) = live_buf {
             super::host::copy_buffer_options(live_b);
-            if !live_b.read(buf::HELP) {
+            if !live_b.is_help() {
                 get_winopts(Some(live_b));
             } else {
                 super::host::clear_folds(*super::host::current_win());
@@ -2476,12 +2491,12 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
         }
         if let (Some(cur_buf), Some(cur_win)) =
             (super::host::curbuf_live(), super::host::curwin_live())
-            && !cur_buf.read(buf::HELP)
+            && !cur_buf.is_help()
             && cur_win.read(win::SPELL) != 0
             && reovim_base::typed_refs::LiveSynBlock::from_raw(cur_win.read(win::SYNTAX))
                 .is_some_and(|sb| {
-                    let lang = sb.read(reovim_base::typed_refs::synblock::SPELL_LANGUAGE);
-                    !lang.is_null() && *lang != 0
+                    !sb.read_cstr_bytes(reovim_base::typed_refs::synblock::SPELL_LANGUAGE)
+                        .is_empty()
                 })
         {
             eval_retired::reovim_buffer_parse_spell_language(cur_win.as_ptr());
@@ -2508,73 +2523,69 @@ fn set_curbuf(
     use reovim_base::typed_refs::{LiveBuffer, buf, win};
     let target_live = live_buf.expect("live target buf");
     let buffer = target_live.as_ptr();
+    let unload = action == super::UNLOAD_BUFFER
+        || action == super::DELETE_BUFFER_ACTION
+        || action == super::WIPE_ACTION;
+    let old_width = super::host::curbuf_live()
+        .expect("live curbuf")
+        .read(buf::TEXTWIDTH);
+    let last_id = super::host::last_win_id_val();
+    if update_jumplist {
+        super::host::set_jumpmark();
+    }
+    if super::host::command_flags_val() & super::KEEP_ALT_FLAG == 0
+        && let (Some(mut cur_win), Some(cur_buf)) =
+            (super::host::curwin_live_mut(), super::host::curbuf_live())
+    {
+        cur_win.write(win::ALT_FNUM, cur_buf.number());
+    }
+    let cursor = super::host::curwin_live()
+        .expect("live curwin")
+        .read(win::CURSOR);
+    if let Some(mut cb) = super::host::curbuf_live_mut() {
+        buflist_setfpos_live(&mut cb, super::host::curwin_live(), cursor.line, cursor.col, true);
+    }
+    reovim_base::editor_globals::set_visual_reselect(0);
+    let prev_live = super::host::curbuf_live().expect("live curbuf");
+    let previous = prev_live.as_ptr();
+    let previous_windows = prev_live.read(buf::WINDOWS);
     // SAFETY: `target_live` is a live `buf_T` on the editor main thread.
     unsafe {
-        let unload = action == super::UNLOAD_BUFFER
-            || action == super::DELETE_BUFFER_ACTION
-            || action == super::WIPE_ACTION;
-        let old_width = super::host::curbuf_live()
-            .expect("live curbuf")
-            .read(buf::TEXTWIDTH);
-        let last_id =
-            retired::reovim_window_last_win_id().load(core::sync::atomic::Ordering::Relaxed);
-        if update_jumplist {
-            super::host::set_jumpmark();
-        }
-        if *super::COMMAND_FLAGS & super::KEEP_ALT_FLAG == 0
-            && let (Some(mut cur_win), Some(cur_buf)) =
-                (super::host::curwin_live_mut(), super::host::curbuf_live())
-        {
-            cur_win.write(win::ALT_FNUM, cur_buf.number());
-        }
-        let cursor = super::host::curwin_live()
-            .expect("live curwin")
-            .read(win::CURSOR);
-        buflist_setfpos(
-            super::host::curbuf_live_mut(),
-            super::host::curwin_live_mut(),
-            cursor.line,
-            cursor.col,
-            true,
-        );
-        reovim_base::editor_globals::set_visual_reselect(0);
-        let prev_live = super::host::curbuf_live().expect("live curbuf");
-        let previous = prev_live.as_ptr();
+        let free_count = *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count();
         let previous_ref = BufferRef {
             buffer: previous,
             number: prev_live.number(),
-            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
+            free_count,
         };
         let new_ref = BufferRef {
             buffer,
             number: target_live.number(),
-            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
+            free_count,
         };
-        let previous_windows = prev_live.read(buf::WINDOWS);
         if !crate::value::window::eval_retired::reovim_buffer_apply_event(
             super::EVENT_BUFLEAVE,
             ptr::null_mut(),
-            *super::host::current_buf(),
+            previous,
         ) || (bufref_valid(&previous_ref)
             && bufref_valid(&new_ref)
             && !super::host::script_aborting())
         {
-            if super::host::curwin_live().is_some_and(|w| w.read(win::BUFFER) == previous) {
-                super::host::reset_syntax(*super::host::current_win());
+            if let Some(cw) = super::host::curwin_live()
+                && cw.read(win::BUFFER) == previous
+            {
+                super::host::reset_syntax(cw.as_ptr());
             }
             if unload
                 || (previous_windows <= 1
-                    && last_id
-                        != retired::reovim_window_last_win_id()
-                            .load(core::sync::atomic::Ordering::Relaxed)
+                    && last_id != super::host::last_win_id_val()
                     && action == super::GOTO_BUFFER_ACTION
-                    && !buf_hide(reovim_base::typed_refs::LiveBuffer::from_raw(previous)))
+                    && !buf_hide(LiveBuffer::from_raw(previous)))
             {
                 close_windows(LiveBuffer::from_raw(previous), false);
             }
             if bufref_valid(&previous_ref) && !super::host::script_aborting() {
-                let previous_window = *super::host::current_win();
-                if previous == *super::host::current_buf()
+                let previous_window = super::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
+                if super::host::curbuf_live().is_some_and(|b| b.as_ptr() == previous)
                     && (*super::STATE & super::INSERT_MODE == 0
                         || super::host::curbuf_live().is_some_and(|b| b.read(buf::WINDOWS) <= 1))
                 {
@@ -2583,36 +2594,36 @@ fn set_curbuf(
                 let close_action = if unload {
                     action
                 } else if action == super::GOTO_BUFFER_ACTION
-                    && !buf_hide(reovim_base::typed_refs::LiveBuffer::from_raw(previous))
-                    && !crate::value::window::eval_retired::reovim_window_buffer_changed(previous)
+                    && !buf_hide(LiveBuffer::from_raw(previous))
+                    && !LiveBuffer::from_raw(previous).is_some_and(super::host::is_buffer_changed)
                 {
                     super::UNLOAD_BUFFER
                 } else {
                     0
                 };
-                let close_win = if super::host::curwin_live()
-                    .is_some_and(|w| w.read(win::BUFFER) == previous)
-                {
-                    *super::host::current_win()
-                } else {
-                    ptr::null_mut()
-                };
+                let close_win = super::host::curwin_live()
+                    .filter(|w| w.read(win::BUFFER) == previous);
                 close_buffer(
-                    LiveWindow::from_raw(close_win),
+                    close_win,
                     reovim_base::typed_refs::LiveBufferMut::from_raw(previous),
                     close_action,
                     false,
                     false,
                 );
-                if *super::host::current_win() != previous_window
-                    && tabpage_win_valid(*super::host::current_tab(), previous_window)
+                if super::host::curwin_live().is_none_or(|cw| cw.as_ptr() != previous_window)
+                    && super::host::curtab_live().is_some_and(|t| {
+                        WindowRef::from_raw(previous_window)
+                            .is_some_and(|w| tabpage_win_valid_live(t, w))
+                    })
                 {
                     *super::host::current_win() = previous_window;
                 }
             }
         }
         let valid = buf_valid(buffer);
-        if (valid && buffer != *super::host::current_buf() && !super::host::script_aborting())
+        if (valid
+            && super::host::curbuf_live().is_none_or(|b| b.as_ptr() != buffer)
+            && !super::host::script_aborting())
             || super::host::curwin_live().is_some_and(|w| w.read(win::BUFFER).is_null())
         {
             if let Some(mut cur_buf) = super::host::curbuf_live_mut()
@@ -2621,15 +2632,15 @@ fn set_curbuf(
                 let nw = cur_buf.read(buf::WINDOWS);
                 cur_buf.write(buf::WINDOWS, nw - 1);
             }
-            enter_buffer(LiveBuffer::from_raw(if valid {
-                buffer
+            enter_buffer(if valid {
+                LiveBuffer::from_raw(buffer)
             } else {
-                *super::LAST_BUFFER
-            }));
+                super::host::lastbuf_live()
+            });
             if let Some(cur_buf) = super::host::curbuf_live()
                 && old_width != cur_buf.read(buf::TEXTWIDTH)
             {
-                check_colorcolumn(None, LiveWindowMut::from_raw(*super::host::current_win()));
+                check_colorcolumn(None, super::host::curwin_live_mut());
             }
         }
         if bufref_valid(&previous_ref)
@@ -2645,11 +2656,11 @@ fn set_curbuf(
 export!(live_buf reovim_set_curbuf,set_curbuf,(action:i32,update_jumplist:bool)->());
 fn handle_swap_exists(old_buffer: Option<&BufferRef>) {
     use reovim_base::typed_refs::buf;
+    let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
+    let mut cleanup = [0usize; 16];
+    let cleanup = cleanup.as_mut_ptr().cast();
     // SAFETY: `old_buffer` is an optional valid `BufferRef` on the editor main thread.
     unsafe {
-        let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
-        let mut cleanup = [0usize; 16];
-        let cleanup = cleanup.as_mut_ptr().cast();
         if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT {
             super::host::cleanup_enter(cleanup);
             reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
@@ -2661,9 +2672,10 @@ fn handle_swap_exists(old_buffer: Option<&BufferRef>) {
                 false,
                 false,
             );
-            let buffer = if old_buffer
-                .is_none_or(|r| !bufref_valid(r) || r.buffer == *super::host::current_buf())
-            {
+            let buffer = if old_buffer.is_none_or(|r| {
+                !bufref_valid(r)
+                    || super::host::curbuf_live().is_some_and(|b| r.buffer == b.as_ptr())
+            }) {
                 crate::value::window::eval_retired::reovim_window_block(true);
                 let buffer = buflist_new(None, None, 1, super::CURRENT_LISTED_FLAGS);
                 crate::value::window::eval_retired::reovim_window_block(false);
@@ -2674,7 +2686,7 @@ fn handle_swap_exists(old_buffer: Option<&BufferRef>) {
             if !buffer.is_null() {
                 enter_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(buffer));
                 if old_width != super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH)) {
-                    check_colorcolumn(None, LiveWindowMut::from_raw(*super::host::current_win()));
+                    check_colorcolumn(None, super::host::curwin_live_mut());
                 }
             }
             super::host::cleanup_leave(cleanup);
@@ -2687,8 +2699,8 @@ fn handle_swap_exists(old_buffer: Option<&BufferRef>) {
             do_modelines(0);
             super::host::cleanup_leave(cleanup);
         }
-        reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
     }
+    reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
 }
 export!(bufref_opt reovim_handle_swap_exists, handle_swap_exists, () -> ());
 fn goto_buffer(
@@ -2701,13 +2713,13 @@ fn goto_buffer(
     let Some(eap) = eap else {
         return;
     };
+    let previous_action = reovim_base::editor_globals::swap_exists_action();
+    let command = eap.read(exarg::COMMAND_ID);
+    let skip_help = eval_retired::SKIP_HELP_COMMANDS.contains(&command);
+    let cur_buf = super::host::curbuf_live();
+    let split = eap.read_cstr_bytes(exarg::COMMAND_NAME).first() == Some(&b's');
     // SAFETY: `eap` is a live `exarg_T` on the editor main thread.
     unsafe {
-        let previous_action = reovim_base::editor_globals::swap_exists_action();
-        let command = eap.read(exarg::COMMAND_ID);
-        let skip_help =
-            core::slice::from_raw_parts(super::SKIP_HELP_COMMANDS, 6).contains(&command);
-        let cur_buf = super::host::curbuf_live();
         let reference = BufferRef {
             buffer: cur_buf.map_or(ptr::null_mut(), LiveBuffer::as_ptr),
             number: cur_buf.map_or(0, LiveBuffer::number),
@@ -2716,7 +2728,6 @@ fn goto_buffer(
         if reovim_base::editor_globals::swap_exists_action() == super::SWAP_NONE {
             reovim_base::editor_globals::set_swap_exists_action(super::SWAP_DIALOG);
         }
-        let split = *eap.read(exarg::COMMAND_NAME) == b's';
         let flags = if eap.read(exarg::COMMAND_FORCE) != 0 {
             crate::value::window::FORCE_BUFFER_FLAG
         } else {
@@ -2734,7 +2745,7 @@ fn goto_buffer(
             flags,
         );
         if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT
-            && *eap.read(exarg::COMMAND_NAME) == b's'
+            && split
         {
             let mut cleanup = [0usize; 16];
             let cleanup = cleanup.as_mut_ptr().cast();
@@ -2836,35 +2847,35 @@ fn do_bufdel(
     last_number: i32,
     force: i32,
 ) -> *mut u8 {
+    let flags = if force != 0 {
+        crate::value::window::FORCE_BUFFER_FLAG
+    } else {
+        0
+    };
+    if address_count == 0 {
+        do_buffer_ext(
+            command,
+            super::BUFFER_CURRENT_START,
+            super::BUFFER_FORWARD,
+            0,
+            flags,
+        );
+        return ptr::null_mut();
+    }
+    let arg_cstr = argument.unwrap_or(c"");
+    let mut number = if address_count == 2 {
+        if !arg_cstr.to_bytes().is_empty() {
+            return super::host::buffer_trailing_error(arg_cstr);
+        }
+        first_number
+    } else {
+        last_number
+    };
+    let mut arg_bytes = arg_cstr.to_bytes_with_nul();
+    let mut current_last = 0;
+    let mut deleted = 0;
     // SAFETY: Runs buffer deletion loop against editor globals on the editor main thread.
     unsafe {
-        let flags = if force != 0 {
-            crate::value::window::FORCE_BUFFER_FLAG
-        } else {
-            0
-        };
-        if address_count == 0 {
-            do_buffer_ext(
-                command,
-                super::BUFFER_CURRENT_START,
-                super::BUFFER_FORWARD,
-                0,
-                flags,
-            );
-            return ptr::null_mut();
-        }
-        let arg_cstr = argument.unwrap_or(c"");
-        let mut number = if address_count == 2 {
-            if !arg_cstr.to_bytes().is_empty() {
-                return super::host::buffer_trailing_error(arg_cstr);
-            }
-            first_number
-        } else {
-            last_number
-        };
-        let mut arg_bytes = arg_cstr.to_bytes_with_nul();
-        let mut current_last = 0;
-        let mut deleted = 0;
         while !*super::host::buffer_interrupt() {
             // Deleting the current buffer first could load the next one only to delete it again.
             if super::host::curbuf_live().is_some_and(|b| number == b.number()) {
@@ -2953,11 +2964,11 @@ fn open_buffer(
     mut flags: i32,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, LiveMemfileMut, buf, memfile, win};
+    let mut status = 1;
+    let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
+    let silent = super::host::fileinfo_silent();
     // SAFETY: Opens `curbuf` on the editor main thread with valid `live_args`.
     unsafe {
-        let mut status = 1;
-        let old_width = super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH));
-        let silent = super::host::fileinfo_silent();
         if let Some(mut cur_buf) = super::host::curbuf_live_mut()
             && reovim_base::editor_globals::readonlymode()
             && !cur_buf.read(buf::FULL_NAME).is_null()
@@ -2968,7 +2979,7 @@ fn open_buffer(
         if eval_retired::reovim_buffer_open_memline(*super::host::current_buf()) == 0 {
             close_buffer(None, super::host::curbuf_live_mut(), 0, false, false);
             *super::host::current_buf() = ptr::null_mut();
-            let mut buffer = LiveBuffer::from_raw(*super::host::first_buffer());
+            let mut buffer = super::host::firstbuf_live();
             while let Some(live_buf) = buffer {
                 if !live_buf.read(buf::MEMFILE).is_null() {
                     *super::host::current_buf() = live_buf.as_ptr();
@@ -2976,13 +2987,13 @@ fn open_buffer(
                 }
                 buffer = live_buf.next();
             }
-            if (*super::host::current_buf()).is_null() {
+            if super::host::curbuf_live().is_none() {
                 eval_retired::reovim_buffer_allocation_error(true);
             }
             eval_retired::reovim_buffer_allocation_error(false);
             enter_buffer(super::host::curbuf_live());
             if old_width != super::host::curbuf_live().map_or(0, |b| b.read(buf::TEXTWIDTH)) {
-                check_colorcolumn(None, LiveWindowMut::from_raw(*super::host::current_win()));
+                check_colorcolumn(None, super::host::curwin_live_mut());
             }
             return 0;
         }
@@ -3094,9 +3105,7 @@ fn open_buffer(
         }
         super::host::buffer_save_ff(*super::host::current_buf());
         if let Some(mut cur_buf) = super::host::curbuf_live_mut() {
-            let tick = (*cur_buf.field_ptr(buf::TICK_VALUE).cast::<Value>())
-                .data
-                .number;
+            let tick = cur_buf.as_ref().changedtick();
             cur_buf.write(buf::LAST_TICK, tick);
             cur_buf.write(buf::LAST_INSERT_TICK, tick);
             cur_buf.write(buf::LAST_POPUP_TICK, tick);
@@ -3181,12 +3190,12 @@ pub(super) fn buflist_new(
         {
             crate::allocation::xfree(full.cast());
             if line != 0 {
-                let win_mut = if flags & super::NO_WINDOW_CREATION_FLAG != 0 {
+                let win_opt = if flags & super::NO_WINDOW_CREATION_FLAG != 0 {
                     None
                 } else {
-                    super::host::curwin_live_mut()
+                    super::host::curwin_live()
                 };
-                buflist_setfpos_live(&mut existing, win_mut, line, 0, false);
+                buflist_setfpos_live(&mut existing, win_opt, line, 0, false);
             }
             if flags & super::NO_OPTIONS_CREATION_FLAG == 0 {
                 super::host::copy_buffer_options_flags(existing.as_ptr(), 0);
@@ -3213,18 +3222,17 @@ pub(super) fn buflist_new(
         }
         let mut buffer = ptr::null_mut();
         if flags & super::CURRENT_BUFFER_CREATION_FLAG != 0 && curbuf_reusable() {
-            let cur_buf = super::host::curbuf_live().expect("reusable curbuf");
+            let mut cur_buf = super::host::curbuf_live_mut().expect("reusable curbuf");
             buffer = cur_buf.as_ptr();
             let reference = BufferRef {
                 buffer,
-                number: cur_buf.number(),
+                number: cur_buf.as_ref().number(),
                 free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
             };
-            trigger_undo_ftplugin(
-                LiveBufferMut::from_raw(buffer),
-                LiveWindowMut::from_raw(*super::host::current_win()),
-            );
-            buf_freeall(LiveBufferMut::from_raw(buffer), 3);
+            if let Some(mut cw) = super::host::curwin_live_mut() {
+                trigger_undo_ftplugin_live(&mut cur_buf, &mut cw);
+            }
+            buf_freeall_live(&mut cur_buf, 3);
             if super::host::script_aborting() {
                 crate::allocation::xfree(full.cast());
                 return ptr::null_mut();
@@ -3417,37 +3425,39 @@ fn close_buffer(
     abort_if_last: bool,
     ignore_abort: bool,
 ) -> bool {
-    use reovim_base::typed_refs::{
-        LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, buf, win,
-    };
+    use reovim_base::typed_refs::{LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, buf, win};
     let Some(mut live_buf) = live_buf else {
         return false;
     };
     let window = live_win_arg.map_or(ptr::null_mut(), LiveWindow::as_ptr);
+    let was_current_window =
+        super::host::curwin_live().is_some_and(|w| w.read(win::BUFFER) == live_buf.as_ptr());
+    let has_terminal = !live_buf.read(buf::TERMINAL).is_null();
+    let bufhidden_first = live_buf
+        .read_cstr_bytes(buf::HIDDEN)
+        .first()
+        .copied()
+        .unwrap_or(0);
+    let (unload, mut delete, wipe) =
+        resolve_close_buffer_actions(action, has_terminal, bufhidden_first);
+    if (delete || wipe) && !can_unload_buffer(Some(live_buf.as_ref())) {
+        return false;
+    }
     // SAFETY: `live_buf` and optional `live_win_arg` are live pointers on the editor main thread.
     unsafe {
-        let was_current_window =
-            super::host::curwin_live().is_some_and(|w| w.read(win::BUFFER) == live_buf.as_ptr());
         let original_window = *super::host::current_win();
         let original_tab = *super::host::current_tab();
         crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_check_current();
-        let has_terminal = !live_buf.read(buf::TERMINAL).is_null();
-        let bufhidden_first = *live_buf.read(buf::HIDDEN);
-        let (unload, mut delete, wipe) =
-            resolve_close_buffer_actions(action, has_terminal, bufhidden_first);
-        if (delete || wipe) && !can_unload_buffer(Some(live_buf.as_ref())) {
-            return false;
-        }
-        if let Some(live_win) = LiveWindow::from_raw(window)
-            && win_valid_any_tab(window)
+        if let Some(live_win) = live_win_arg
+            && win_valid_any_tab(live_win.as_ptr())
         {
             if live_buf.read(buf::WINDOWS) == 1 {
-                super::host::buffer_set_last_cursor(window);
+                super::host::buffer_set_last_cursor(live_win.as_ptr());
             }
             let cursor = live_win.read(win::CURSOR);
             buflist_setfpos_live(
                 &mut live_buf,
-                LiveWindowMut::from_raw(window),
+                Some(live_win),
                 if cursor.line == 1 { 0 } else { cursor.line },
                 cursor.col,
                 true,
@@ -3472,7 +3482,7 @@ fn close_buffer(
             }
             live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) - 1);
             live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) - 1);
-            if abort_if_last && !window.is_null() && one_window(window, ptr::null_mut()) {
+            if abort_if_last && live_win_arg.is_some_and(|w| one_window_live(w, None)) {
                 super::host::buffer_autocommand_abort();
                 return false;
             }
@@ -3490,7 +3500,7 @@ fn close_buffer(
                 }
                 live_buf.write(buf::LOCKED, live_buf.read(buf::LOCKED) - 1);
                 live_buf.write(buf::SPLIT_LOCK, live_buf.read(buf::SPLIT_LOCK) - 1);
-                if abort_if_last && !window.is_null() && one_window(window, ptr::null_mut()) {
+                if abort_if_last && live_win_arg.is_some_and(|w| one_window_live(w, None)) {
                     super::host::buffer_autocommand_abort();
                     return false;
                 }
@@ -3500,7 +3510,7 @@ fn close_buffer(
             }
         }
         if was_current_window
-            && *super::host::current_win() != original_window
+            && super::host::curwin_live().is_none_or(|cw| cw.as_ptr() != original_window)
             && win_valid_any_tab(original_window)
         {
             crate::value::window::eval_retired::reovim_window_block(true);
@@ -3520,26 +3530,30 @@ fn close_buffer(
         if live_buf.read(buf::FULL_NAME).is_null() {
             delete = true;
         }
-        let was_current_buffer = live_buf.as_ptr() == *super::host::current_buf();
+        let was_current_buffer =
+            super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr());
         if was_current_buffer
-            && *super::host::visual_active()
+            && super::host::visual_active_val()
             && eval_retired::reovim_buffer_may_end_visual()
         {
             crate::value::window::eval_retired::end_visual_mode();
         }
         live_buf.write(buf::WINDOWS, original_windows);
-        buf_freeall(
-            LiveBufferMut::from_raw(live_buf.as_ptr()),
+        buf_freeall_live(
+            &mut live_buf,
             i32::from(delete) + 2 * i32::from(wipe) + 8 * i32::from(ignore_abort),
         );
         if !bufref_valid(&reference) || (!ignore_abort && super::host::script_aborting()) {
             return false;
         }
-        if live_buf.as_ptr() == *super::host::current_buf() && !was_current_buffer {
+        if super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr())
+            && !was_current_buffer
+        {
             return false;
         }
-        let clear_window_buffer = LiveWindow::from_raw(window)
-            .is_some_and(|w| win_valid_any_tab(window) && w.read(win::BUFFER) == live_buf.as_ptr());
+        let clear_window_buffer = live_win_arg.is_some_and(|w| {
+            win_valid_any_tab(w.as_ptr()) && w.read(win::BUFFER) == live_buf.as_ptr()
+        });
         let cur_windows = live_buf.read(buf::WINDOWS);
         if original_windows > 0 && cur_windows > 0 {
             live_buf.write(buf::WINDOWS, cur_windows - 1);
@@ -3554,7 +3568,7 @@ fn close_buffer(
                 w.write(win::BUFFER, ptr::null_mut());
             }
             let buf_nr = live_buf.read(buf::NUMBER);
-            let mut tab = LiveTabpage::from_raw(*super::host::first_tab());
+            let mut tab = super::host::firsttab_live();
             while let Some(live_tab) = tab {
                 let mut other_window = first_win_of_tab(live_tab);
                 while let Some(ow) = other_window {
@@ -3608,13 +3622,14 @@ fn close_buffer(
 export!(live_win_buf_mut reovim_close_buffer, close_buffer, (action: i32, abort_if_last: bool, ignore_abort: bool) -> bool);
 
 fn maketitle() {
+    // SAFETY: Queries screen redrawing state via L6 screen upcall on the main thread.
+    if !unsafe { super::host::title_redrawing() } {
+        reovim_base::editor_globals::set_need_maketitle(1);
+        return;
+    }
+    reovim_base::editor_globals::set_need_maketitle(0);
     // SAFETY: Formats and updates the editor window title/icon using live globals on the main thread.
-    unsafe {
-        if !super::host::title_redrawing() {
-            reovim_base::editor_globals::set_need_maketitle(1);
-            return;
-        }
-        reovim_base::editor_globals::set_need_maketitle(0);
+    let must_set = unsafe {
         let previous_title =
             crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title_value(false);
         let previous_icon =
@@ -3627,28 +3642,26 @@ fn maketitle() {
             return;
         }
         let mut buffer = [0u8; 1025];
-        let output = buffer.as_mut_ptr();
         let mut title = ptr::null_mut();
         if *super::TITLE_ENABLED != 0 {
             let width = if *super::TITLE_LENGTH > 0 {
-                ((*super::TITLE_LENGTH * i64::from(*super::host::columns()) / 100) as i32).max(10)
+                ((*super::TITLE_LENGTH * i64::from(super::host::columns_val()) / 100) as i32).max(10)
             } else {
                 0
             };
             let format = *super::TITLE_FORMAT;
-            let output_slice = core::slice::from_raw_parts_mut(output, 1025);
             if *format != 0 {
                 if reovim_base::editor_globals::stl_syntax() & super::STATUSLINE_IN_TITLE != 0 {
                     if let Some(cur_win) = super::host::curwin_live() {
                         super::host::build_title(
                             cur_win,
-                            output_slice,
+                            &mut buffer,
                             CStr::from_ptr(format.cast()),
                             false,
                             width,
                         );
                     }
-                    title = output;
+                    title = buffer.as_mut_ptr();
                 } else {
                     title = format;
                 }
@@ -3656,28 +3669,27 @@ fn maketitle() {
                 if let Some(cur_win) = super::host::curwin_live() {
                     super::host::build_title(
                         cur_win,
-                        output_slice,
+                        &mut buffer,
                         c"%t%( %M%)%( (%{expand('%:p:~:h')})%)%a - Nvim",
                         false,
                         width,
                     );
                 }
-                title = output;
+                title = buffer.as_mut_ptr();
             }
         }
         let title_cstr = (!title.is_null()).then(|| CStr::from_ptr(title.cast()));
         let mut must_set = value_change(title_cstr, previous_title.as_mut());
         let mut icon = ptr::null_mut();
         if *super::ICON_ENABLED != 0 {
-            icon = output;
+            icon = buffer.as_mut_ptr();
             let format = *super::ICON_FORMAT;
             if *format != 0 {
                 if reovim_base::editor_globals::stl_syntax() & super::STATUSLINE_IN_ICON != 0 {
                     if let Some(cur_win) = super::host::curwin_live() {
-                        let output_slice = core::slice::from_raw_parts_mut(output, 1025);
                         super::host::build_title(
                             cur_win,
-                            output_slice,
+                            &mut buffer,
                             CStr::from_ptr(format.cast()),
                             true,
                             0,
@@ -3708,37 +3720,41 @@ fn maketitle() {
                 } else {
                     name_bytes
                 };
-                core::slice::from_raw_parts_mut(output, tail_bytes.len())
-                    .copy_from_slice(tail_bytes);
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(output, 1025);
+                buffer[..tail_bytes.len()].copy_from_slice(tail_bytes);
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(
+                    buffer.as_mut_ptr(),
+                    1025,
+                );
             }
         }
         let icon_cstr = (!icon.is_null()).then(|| CStr::from_ptr(icon.cast()));
         must_set |= value_change(icon_cstr, previous_icon.as_mut());
-        if must_set {
-            super::host::reset_title();
-        }
+        must_set
+    };
+    if must_set {
+        // SAFETY: Resets the terminal/window title via L2 storage upcall on the main thread.
+        unsafe { super::host::reset_title() };
     }
 }
 export!(safe reovim_maketitle,maketitle,()->());
 
 fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
-    use reovim_base::typed_refs::{LiveWindow, buf, exarg, win};
+    use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, exarg, win};
     let Some(eap) = eap else {
         return;
     };
+    let mut split_status = 1;
+    let mut open_windows = 0;
+    let had_tab = super::host::tab_modifier_val();
+    let count = if eap.read(exarg::ADDRESS_COUNT) == 0 {
+        9999
+    } else {
+        eap.read(exarg::LAST_LINE)
+    };
+    let command = eap.read(exarg::COMMAND_ID);
+    let all = command != super::UNHIDE_COMMAND && command != super::SPLIT_UNHIDE_COMMAND;
     // SAFETY: `eap` is a live `exarg_T` on the editor main thread.
     unsafe {
-        let mut split_status = 1;
-        let mut open_windows = 0;
-        let had_tab = *super::host::tab_modifier();
-        let count = if eap.read(exarg::ADDRESS_COUNT) == 0 {
-            9999
-        } else {
-            eap.read(exarg::LAST_LINE)
-        };
-        let command = eap.read(exarg::COMMAND_ID);
-        let all = command != super::UNHIDE_COMMAND && command != super::SPLIT_UNHIDE_COMMAND;
         crate::value::window::eval_retired::reset_VIsual_and_resel();
         super::host::set_jumpmark();
         if had_tab > 0 {
@@ -3748,20 +3764,17 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             let mut next_tab = super::host::curtab_live()
                 .and_then(|t| t.next())
                 .map_or(ptr::null_mut(), |t| t.as_ptr());
-            let mut window = if LiveWindow::from_raw(*super::host::last_win())
-                .is_some_and(LiveWindow::is_floating)
-            {
-                *super::host::last_win()
-            } else {
-                *super::host::first_win()
-            };
+            let mut window = super::host::lastwin_live()
+                .filter(|w| w.is_floating())
+                .or_else(super::host::firstwin_live)
+                .map_or(ptr::null_mut(), LiveWindow::as_ptr);
             while let Some(live_win) = LiveWindow::from_raw(window) {
                 let mut next_window = if live_win.is_floating() {
                     let previous = live_win.prev();
                     if previous.is_some_and(LiveWindow::is_floating) {
                         previous.map_or(ptr::null_mut(), LiveWindow::as_ptr)
                     } else {
-                        *super::host::first_win()
+                        super::host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
                     }
                 } else {
                     match live_win.next() {
@@ -3778,33 +3791,31 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                         live_win.read(win::HEIGHT)
                             + live_win.read(win::HSEP)
                             + live_win.read(win::STATUS_HEIGHT),
-                    ) < i64::from(*super::host::rows())
-                        - *super::host::command_height()
+                    ) < i64::from(super::host::rows_val())
+                        - super::host::command_height_val()
                         - i64::from(tabline_height())
                         - i64::from(global_stl_height())
                 } else {
-                    live_win.read(win::WIDTH) != *super::host::columns()
+                    live_win.read(win::WIDTH) != super::host::columns_val()
                 };
                 if (live_buf.read(buf::WINDOWS) > 1
                     || live_win.is_floating()
                     || incomplete
-                    || (had_tab > 0 && window != *super::host::first_win()))
-                    && *super::host::first_win() != *super::host::last_win()
+                    || (had_tab > 0 && super::host::firstwin_live() != Some(live_win)))
+                    && super::host::firstwin_live() != super::host::lastwin_live()
                     && !live_win.read(win::LOCKED)
                     && live_buf.read(buf::LOCKED) <= 0
-                    && !crate::value::window::eval_retired::reovim_window_aucmd(window)
+                    && !super::host::is_window_aucmd(live_win)
                 {
                     if win_close(Some(live_win), false, false) == 0 {
                         break;
                     }
-                    next_window = if LiveWindow::from_raw(*super::host::last_win())
-                        .is_some_and(LiveWindow::is_floating)
-                    {
-                        *super::host::last_win()
-                    } else {
-                        *super::host::first_win()
-                    };
-                    next_tab = *super::host::first_tab();
+                    next_window = super::host::lastwin_live()
+                        .filter(|w| w.is_floating())
+                        .or_else(super::host::firstwin_live)
+                        .map_or(ptr::null_mut(), LiveWindow::as_ptr);
+                    next_tab =
+                        super::host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
                     open_windows = 0;
                 } else {
                     open_windows += 1;
@@ -3822,7 +3833,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
         }
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         win_enter_ext(
-            LiveWindow::from_raw(lastwin_nofloating(ptr::null_mut())),
+            lastwin_nofloating_live(None),
             crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD,
         );
         reovim_base::editor_globals::add_autocmd_no_leave(1);
@@ -3836,7 +3847,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             }
             let window = if had_tab != 0 {
                 if live_buf.read(buf::WINDOWS) > 0 {
-                    *super::host::last_win()
+                    super::host::lastwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
                 } else {
                     ptr::null_mut()
                 }
@@ -3877,7 +3888,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                 set_curbuf(
                     Some(live_buf),
                     super::GOTO_BUFFER_ACTION,
-                    *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG == 0,
+                    super::host::jump_options_val() & super::JUMP_CLEAN_FLAG == 0,
                 );
                 if !bufref_valid(&reference) {
                     reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
@@ -3905,8 +3916,10 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             if super::host::script_aborting() {
                 break;
             }
-            if had_tab > 0 && i64::from(tabpage_index(ptr::null_mut())) <= *super::host::tab_max() {
-                *super::host::tab_modifier() = 9999;
+            if had_tab > 0
+                && i64::from(tabpage_index(ptr::null_mut())) <= super::host::tab_max_val()
+            {
+                super::host::set_tab_modifier(9999);
             }
             buffer = live_buf.next();
         }
@@ -3916,26 +3929,23 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             crate::value::window::ENTER_AUTOCMD | crate::value::window::LEAVE_AUTOCMD,
         );
         reovim_base::editor_globals::add_autocmd_no_leave(-1);
-        let mut window = LiveWindow::from_raw(*super::host::last_win());
+        let mut window = super::host::lastwin_live();
         while open_windows > count
             && let Some(live_win) = window
         {
             let buf_ptr = live_win.read(win::BUFFER);
-            let close = (buf_hide(reovim_base::typed_refs::LiveBuffer::from_raw(buf_ptr))
-                || !crate::value::window::eval_retired::reovim_window_buffer_changed(buf_ptr)
+            let win_buf = LiveBuffer::from_raw(buf_ptr);
+            let close = (buf_hide(win_buf)
+                || !win_buf.is_some_and(super::host::is_buffer_changed)
                 || eval_retired::reovim_buffer_autowrite(buf_ptr) == 1)
-                && !crate::value::window::eval_retired::reovim_window_aucmd(live_win.as_ptr());
-            if !tabpage_win_valid(*super::host::current_tab(), live_win.as_ptr()) {
-                window = LiveWindow::from_raw(*super::host::last_win());
+                && !super::host::is_window_aucmd(live_win);
+            if !super::host::curtab_live().is_some_and(|t| tabpage_win_valid_live(t, live_win.raw()))
+            {
+                window = super::host::lastwin_live();
             } else if close {
-                let win_buf = live_win.read(win::BUFFER);
-                win_close(
-                    Some(live_win),
-                    !buf_hide(reovim_base::typed_refs::LiveBuffer::from_raw(win_buf)),
-                    false,
-                );
+                win_close(Some(live_win), !buf_hide(live_win.buffer()), false);
                 open_windows -= 1;
-                window = LiveWindow::from_raw(*super::host::last_win());
+                window = super::host::lastwin_live();
             } else {
                 window = live_win.prev();
                 if window.is_none() {
@@ -3959,20 +3969,20 @@ fn fileinfo_append(output: &mut [u8], bytes: &[u8]) -> usize {
 }
 fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     use reovim_base::typed_refs::{buf, win};
+    let cur_buf = super::host::curbuf_live().expect("live curbuf");
+    let mut out_buf = [0u8; 1025];
+    let out_slice = &mut out_buf[..];
+    let mut length = 0;
+    if full > 1 {
+        length += fileinfo_append(out_slice, b"buf ");
+        let number = WindowDecimal::new(i64::from(cur_buf.number()));
+        length += fileinfo_append(&mut out_slice[length..], number.digits());
+        length += fileinfo_append(&mut out_slice[length..], b": ");
+    }
+    out_slice[length] = b'"';
+    length += 1;
     // SAFETY: Called on the editor main thread with a live current buffer and window.
     unsafe {
-        let cur_buf = super::host::curbuf_live().expect("live curbuf");
-        let mut out_buf = [0u8; 1025];
-        let out_slice = &mut out_buf[..];
-        let mut length = 0;
-        if full > 1 {
-            length += fileinfo_append(out_slice, b"buf ");
-            let number = WindowDecimal::new(i64::from(cur_buf.number()));
-            length += fileinfo_append(&mut out_slice[length..], number.digits());
-            length += fileinfo_append(&mut out_slice[length..], b": ");
-        }
-        out_slice[length] = b'"';
-        length += 1;
         let name = buf_spname(Some(cur_buf));
         if !name.is_null() {
             length += fileinfo_append(
@@ -3991,14 +4001,12 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                 (!name.is_null()).then(|| CStr::from_ptr(name.cast())),
                 &mut out_slice[length..],
             );
-            length += CStr::from_ptr(out_slice[length..].as_ptr().cast())
-                .to_bytes()
-                .len();
+            length += CStr::from_bytes_until_nul(&out_slice[length..])
+                .map_or(0, |s| s.to_bytes().len());
         }
         let dont_write = bt_dontwrite_live(cur_buf);
         length += fileinfo_append(&mut out_slice[length..], b"\"");
-        let is_changed =
-            crate::value::window::eval_retired::reovim_window_buffer_changed(cur_buf.as_ptr());
+        let is_changed = super::host::is_buffer_changed(cur_buf);
         let modified = if is_changed {
             if super::host::shortmessage_modified() {
                 c" [+]".as_ptr().cast()
@@ -4070,12 +4078,11 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
                 super::host::validate_virtual_column(cur_win.as_ptr());
                 let cur_win = super::host::curwin_live().expect("live curwin");
                 let cursor = cur_win.read(win::CURSOR);
-                length += reovim_col_print(
-                    out_slice[length..].as_mut_ptr(),
-                    1025 - length,
+                length += col_print_slice(
+                    &mut out_slice[length..],
                     cursor.col + 1,
                     cur_win.read(win::VIRTUAL_COLUMN) + 1,
-                ) as usize;
+                );
             }
         }
         append_arg_number(super::host::curwin_live(), &mut out_slice[length..1025]);
@@ -4083,10 +4090,12 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             eval_retired::msg_start();
             let saved_scroll = reovim_base::editor_globals::msg_scroll();
             reovim_base::editor_globals::set_msg_scroll(1);
-            super::host::fileinfo_message(CStr::from_ptr(out_slice.as_ptr().cast()));
+            if let Ok(cstr) = CStr::from_bytes_until_nul(out_slice) {
+                super::host::fileinfo_message(cstr);
+            }
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
-        } else {
-            let message = super::host::fileinfo_truncate(CStr::from_ptr(out_slice.as_ptr().cast()));
+        } else if let Ok(cstr) = CStr::from_bytes_until_nul(out_slice) {
+            let message = super::host::fileinfo_truncate(cstr);
             if (reovim_base::editor_globals::restart_edit() != 0
                 || (*super::host::msg_scrolled() != 0 && !*super::host::message_wait_return()))
                 && !message.is_null()
@@ -4211,28 +4220,29 @@ fn pad_list_entry_to_col40(
 }
 
 fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
-    use reovim_base::typed_refs::{LiveBuffer, LiveFMark, buf, exarg, fmark, win};
+    use reovim_base::typed_refs::{LiveBuffer, buf, exarg, fmark, win};
     let Some(eap) = eap else {
         return;
     };
+    super::host::list_message_kind();
+    let time_order = eap.read_cstr_bytes(exarg::ARGUMENT).contains(&b't');
+    let mut sorted = Vec::new();
+    let mut buffer = if time_order {
+        let mut cur = super::host::firstbuf_live();
+        while let Some(live_buf) = cur {
+            sorted.push(live_buf);
+            cur = live_buf.next();
+        }
+        super::host::sort_buffer_list(&mut sorted);
+        sorted
+            .first()
+            .copied()
+            .map_or(ptr::null_mut(), LiveBuffer::as_ptr)
+    } else {
+        super::host::firstbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
+    };
     // SAFETY: `eap` is a live `exarg_T` on the editor main thread.
     unsafe {
-        super::host::list_message_kind();
-        let time_order = eap.read_cstr_bytes(exarg::ARGUMENT).contains(&b't');
-        let mut sorted = Vec::new();
-        let mut buffer = *super::host::first_buffer();
-        if time_order {
-            let mut cur = super::host::firstbuf_live();
-            while let Some(live_buf) = cur {
-                sorted.push(live_buf);
-                cur = live_buf.next();
-            }
-            super::host::sort_buffer_list(&mut sorted);
-            buffer = sorted
-                .first()
-                .copied()
-                .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
-        }
         let mut index = 0;
         while let Some(live_buf) = LiveBuffer::from_raw(buffer)
             && !*super::host::buffer_interrupt()
@@ -4244,10 +4254,10 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
             let terminal = (!term_ptr.is_null()).then(|| {
                 crate::value::window::eval_retired::reovim_buffer_terminal_running(term_ptr)
             });
-            let is_current = buffer == *super::host::current_buf();
+            let is_current = super::host::curbuf_live().is_some_and(|cb| cb == live_buf);
             let alt_fnum = super::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM));
             let is_alternate = alt_fnum == live_buf.number();
-            let changed = crate::value::window::eval_retired::reovim_window_buffer_changed(buffer);
+            let changed = super::host::is_buffer_changed(live_buf);
             let state = BufListEntryState::from_live_buffer(
                 live_buf,
                 is_current,
@@ -4313,8 +4323,9 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                         let line = if is_current {
                             super::host::curwin_live().map_or(0, |w| w.read(win::CURSOR).line)
                         } else {
-                            LiveFMark::from_raw(buflist_findfmark(Some(live_buf)))
-                                .map_or(0, |m| m.read(fmark::POSITION).line)
+                            buflist_findfmark_live(Some(live_buf))
+                                .read(fmark::POSITION)
+                                .line
                         };
                         super::host::list_format_line(&mut io_buf[length..], i64::from(line));
                     }
@@ -4343,36 +4354,38 @@ pub(super) fn do_buffer_ext(
     mut count: i32,
     flags: i32,
 ) -> i32 {
-    use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveXfMark, buf, win, xfmark};
+    use reovim_base::typed_refs::{LiveBuffer, LiveXfMark, buf, win, xfmark};
+    let mut update_jumplist = true;
+    let unload = action == super::UNLOAD_BUFFER_ACTION
+        || action == super::DELETE_BUFFER_ACTION
+        || action == super::WIPE_ACTION;
+    let mut buffer = if start == super::BUFFER_FIRST_START {
+        super::host::firstbuf_live()
+    } else if start == super::BUFFER_LAST_START {
+        super::host::lastbuf_live()
+    } else {
+        super::host::curbuf_live()
+    }
+    .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+    let mut fallback: *mut c_void;
     // SAFETY: Executes buffer navigation/unload/delete/wipe on the editor main thread.
     unsafe {
-        let mut update_jumplist = true;
-        let unload = action == super::UNLOAD_BUFFER_ACTION
-            || action == super::DELETE_BUFFER_ACTION
-            || action == super::WIPE_ACTION;
-        let mut buffer = if start == super::BUFFER_FIRST_START {
-            *super::host::first_buffer()
-        } else if start == super::BUFFER_LAST_START {
-            *super::LAST_BUFFER
-        } else {
-            *super::host::current_buf()
-        };
-        let mut fallback: *mut c_void;
         if start == super::BUFFER_MODIFIED_START {
             while count > 0 {
                 count -= 1;
                 loop {
                     buffer = LiveBuffer::from_raw(buffer)
                         .and_then(LiveBuffer::next)
-                        .map_or(*super::host::first_buffer(), LiveBuffer::as_ptr);
-                    if buffer == *super::host::current_buf()
-                        || crate::value::window::eval_retired::reovim_window_buffer_changed(buffer)
+                        .or_else(super::host::firstbuf_live)
+                        .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
+                    if super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == buffer)
+                        || LiveBuffer::from_raw(buffer).is_some_and(super::host::is_buffer_changed)
                     {
                         break;
                     }
                 }
             }
-            if !crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
+            if !LiveBuffer::from_raw(buffer).is_some_and(super::host::is_buffer_changed) {
                 super::host::switch_buffer_error(0, 0, 0, "");
                 return 0;
             }
@@ -4403,13 +4416,13 @@ pub(super) fn do_buffer_ext(
                 if direction == super::BUFFER_FORWARD {
                     buffer = LiveBuffer::from_raw(buffer)
                         .and_then(LiveBuffer::next)
-                        .map_or(*super::host::first_buffer(), LiveBuffer::as_ptr);
+                        .or_else(super::host::firstbuf_live)
+                        .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
                 } else {
                     buffer = LiveBuffer::from_raw(buffer)
-                        .and_then(|b| {
-                            b.read_linked::<reovim_base::typed_refs::BufferTag>(buf::PREV)
-                        })
-                        .map_or(*super::LAST_BUFFER, LiveBuffer::as_ptr);
+                        .and_then(LiveBuffer::prev)
+                        .or_else(super::host::lastbuf_live)
+                        .map_or(ptr::null_mut(), LiveBuffer::as_ptr);
                 }
                 if unload
                     || LiveBuffer::from_raw(buffer).is_some_and(|b| {
@@ -4451,7 +4464,7 @@ pub(super) fn do_buffer_ext(
         };
         let force = flags & crate::value::window::FORCE_BUFFER_FLAG != 0;
         if action == super::GOTO_BUFFER_ACTION
-            && buffer != *super::host::current_buf()
+            && Some(target_buf) != super::host::curbuf_live()
             && !check_can_set_curbuf_forceit(i32::from(force))
         {
             return 0;
@@ -4463,7 +4476,7 @@ pub(super) fn do_buffer_ext(
             return 0;
         }
         if unload {
-            if !can_unload_buffer(reovim_base::typed_refs::LiveBuffer::from_raw(buffer)) {
+            if !can_unload_buffer(Some(target_buf)) {
                 return 0;
             }
             let reference = BufferRef {
@@ -4477,15 +4490,14 @@ pub(super) fn do_buffer_ext(
             {
                 return 0;
             }
-            if !force && crate::value::window::eval_retired::reovim_window_buffer_changed(buffer) {
-                if (*super::CONFIRM != 0 || *super::COMMAND_FLAGS & super::CONFIRM_FLAG != 0)
+            if !force && super::host::is_buffer_changed(target_buf) {
+                if (*super::CONFIRM != 0 || super::host::command_flags_val() & super::CONFIRM_FLAG != 0)
                     && *super::WRITE_ENABLED != 0
                 {
-                    if let Some(live_b) = LiveBuffer::from_raw(buffer) {
-                        super::host::dialog_changed(live_b);
-                    }
+                    super::host::dialog_changed(target_buf);
                     if !bufref_valid(&reference)
-                        || crate::value::window::eval_retired::reovim_window_buffer_changed(buffer)
+                        || LiveBuffer::from_raw(buffer)
+                            .is_some_and(super::host::is_buffer_changed)
                     {
                         return 0;
                     }
@@ -4499,7 +4511,7 @@ pub(super) fn do_buffer_ext(
                 && !terminal.is_null()
                 && crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal)
             {
-                if *super::CONFIRM != 0 || *super::COMMAND_FLAGS & super::CONFIRM_FLAG != 0 {
+                if *super::CONFIRM != 0 || super::host::command_flags_val() & super::CONFIRM_FLAG != 0 {
                     if !super::host::close_terminal_dialog(buffer) {
                         return 0;
                     }
@@ -4511,7 +4523,7 @@ pub(super) fn do_buffer_ext(
                 }
             }
             let number = target_buf.number();
-            if buffer == *super::host::current_buf() && *super::host::visual_active() {
+            if Some(target_buf) == super::host::curbuf_live() && super::host::visual_active_val() {
                 crate::value::window::eval_retired::end_visual_mode();
             }
             let mut listed = super::host::firstbuf_live();
@@ -4521,37 +4533,37 @@ pub(super) fn do_buffer_ext(
                 }
                 listed = cand.next();
             }
-            if listed.is_none() && buffer == *super::host::current_buf() {
+            if listed.is_none() && Some(target_buf) == super::host::curbuf_live() {
                 return empty_curbuf(
                     true,
                     flags & crate::value::window::FORCE_BUFFER_FLAG,
                     action,
                 );
             }
-            while buffer == *super::host::current_buf()
+            while super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == buffer)
                 && super::host::curwin_live().is_some_and(|cw| {
                     !cw.read(win::LOCKED)
                         && cw.buffer().is_some_and(|b| b.read(buf::LOCKED) <= 0)
-                        && (crate::value::window::eval_retired::reovim_window_aucmd(
-                            *super::host::last_win(),
-                        ) || !(one_window(cw.as_ptr(), ptr::null_mut())
-                            && LiveTabpage::from_raw(*super::host::first_tab())
-                                .is_none_or(|t| t.next().is_none())))
+                        && (super::host::lastwin_live().is_some_and(super::host::is_window_aucmd)
+                            || !(one_window_live(cw, None)
+                                && super::host::firsttab_live().is_none_or(|t| t.next().is_none())))
                 })
             {
                 if win_close(super::host::curwin_live(), false, false) == 0 {
                     break;
                 }
             }
-            if buffer != *super::host::current_buf() {
-                if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
+            if super::host::curbuf_live().is_none_or(|cb| cb.as_ptr() != buffer) {
+                if super::host::jump_options_val() & super::JUMP_CLEAN_FLAG != 0
+                    && let Some(cw) = super::host::curwin_live()
+                {
                     crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(
-                        *super::host::current_win(),
+                        cw.as_ptr(),
                         number,
                     );
                 }
                 close_windows(LiveBuffer::from_raw(buffer), false);
-                if buffer != *super::host::current_buf()
+                if super::host::curbuf_live().is_none_or(|cb| cb.as_ptr() != buffer)
                     && bufref_valid(&reference)
                     && LiveBuffer::from_raw(buffer).is_some_and(|b| b.read(buf::WINDOWS) <= 0)
                 {
@@ -4575,9 +4587,11 @@ pub(super) fn do_buffer_ext(
             {
                 buffer = (*preferred).buffer;
             } else if super::host::curwin_live().is_some_and(|w| w.read(win::JUMPLIST_LEN) > 0) {
-                if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
+                if super::host::jump_options_val() & super::JUMP_CLEAN_FLAG != 0
+                    && let Some(cw) = super::host::curwin_live()
+                {
                     crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(
-                        *super::host::current_win(),
+                        cw.as_ptr(),
                         number,
                     );
                 }
@@ -4586,7 +4600,8 @@ pub(super) fn do_buffer_ext(
                 {
                     let mut index = cw.read(win::JUMPLIST_IDX);
                     let jl_len = cw.read(win::JUMPLIST_LEN);
-                    if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
+                    let jump_clean = super::host::jump_options_val() & super::JUMP_CLEAN_FLAG != 0;
+                    if jump_clean {
                         if index == jl_len {
                             index = jl_len - 1;
                             cw.write(win::JUMPLIST_IDX, index);
@@ -4602,16 +4617,14 @@ pub(super) fn do_buffer_ext(
                         cw.field_ptr(win::JUMPLIST).cast::<RawXfMark>(),
                         jl_len as usize,
                     );
-                    while *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0
-                        || index != cw.read(win::JUMPLIST_IDX)
-                    {
+                    while jump_clean || index != cw.read(win::JUMPLIST_IDX) {
                         let fnum = LiveXfMark::from_raw(
                             ptr::from_ref(&jumplist[index as usize]).cast_mut().cast(),
                         )
                         .map_or(0, |m| m.read(xfmark::NUMBER));
                         buffer = buflist_findnr(fnum);
                         if let Some(cand) = LiveBuffer::from_raw(buffer) {
-                            if buffer == *super::host::current_buf()
+                            if Some(cand) == super::host::curbuf_live()
                                 || cand.read(buf::LISTED) == 0
                                 || super::host::buffer_type_live(cand, false)
                                 || cand.read(buf::SPLIT_LOCK) != 0
@@ -4625,7 +4638,7 @@ pub(super) fn do_buffer_ext(
                             }
                         }
                         if !buffer.is_null() {
-                            if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
+                            if jump_clean {
                                 cw.write(win::JUMPLIST_IDX, index);
                                 update_jumplist = false;
                             }
@@ -4653,9 +4666,7 @@ pub(super) fn do_buffer_ext(
                         if !forward {
                             break;
                         }
-                        cand = super::host::curbuf_live().and_then(|b| {
-                            b.read_linked::<reovim_base::typed_refs::BufferTag>(buf::PREV)
-                        });
+                        cand = super::host::curbuf_live().and_then(LiveBuffer::prev);
                         forward = false;
                         continue;
                     };
@@ -4675,7 +4686,7 @@ pub(super) fn do_buffer_ext(
                     cand = if forward {
                         live_cand.next()
                     } else {
-                        live_cand.read_linked::<reovim_base::typed_refs::BufferTag>(buf::PREV)
+                        live_cand.prev()
                     };
                 }
             }
@@ -4686,7 +4697,7 @@ pub(super) fn do_buffer_ext(
                 let mut candidate = super::host::firstbuf_live();
                 while let Some(cand) = candidate {
                     if cand.read(buf::LISTED) != 0
-                        && cand.as_ptr() != *super::host::current_buf()
+                        && Some(cand) != super::host::curbuf_live()
                         && !super::host::buffer_type_live(cand, false)
                         && cand.read(buf::SPLIT_LOCK) == 0
                     {
@@ -4698,15 +4709,11 @@ pub(super) fn do_buffer_ext(
             }
             if buffer.is_null() {
                 let cur_buf = super::host::curbuf_live();
-                let next_or_prev = cur_buf.and_then(|b| {
-                    b.next()
-                        .or_else(|| b.read_linked::<reovim_base::typed_refs::BufferTag>(buf::PREV))
-                });
+                let next_or_prev = cur_buf.and_then(|b| b.next().or_else(|| b.prev()));
                 buffer = next_or_prev.map_or(ptr::null_mut(), LiveBuffer::as_ptr);
                 if next_or_prev.is_some_and(|b| {
                     super::host::buffer_type_live(b, false)
-                        || (b.as_ptr() != *super::host::current_buf()
-                            && b.read(buf::SPLIT_LOCK) != 0)
+                        || (Some(b) != super::host::curbuf_live() && b.read(buf::SPLIT_LOCK) != 0)
                 }) {
                     buffer = ptr::null_mut();
                 }
@@ -4722,20 +4729,20 @@ pub(super) fn do_buffer_ext(
         if action == super::SPLIT_BUFFER_ACTION && !swbuf_goto_win_with_buf(buffer).is_null() {
             return 1;
         }
-        if buffer != *super::host::current_buf() && chosen_buf.read(buf::SPLIT_LOCK) != 0 {
+        if Some(chosen_buf) != super::host::curbuf_live() && chosen_buf.read(buf::SPLIT_LOCK) != 0 {
             super::host::switch_buffer_error(7, 0, 0, "");
             return 0;
         }
         if action == super::SPLIT_BUFFER_ACTION && win_split(0, 0) == 0 {
             return 0;
         }
-        if buffer == *super::host::current_buf() {
+        if Some(chosen_buf) == super::host::curbuf_live() {
             return 1;
         }
         if action == super::GOTO_BUFFER_ACTION
-            && !super::host::can_abandon(*super::host::current_buf(), force)
+            && super::host::curbuf_live().is_some_and(|cb| !super::host::can_abandon(cb.as_ptr(), force))
         {
-            if (*super::CONFIRM != 0 || *super::COMMAND_FLAGS & super::CONFIRM_FLAG != 0)
+            if (*super::CONFIRM != 0 || super::host::command_flags_val() & super::CONFIRM_FLAG != 0)
                 && *super::WRITE_ENABLED != 0
             {
                 let reference = BufferRef {
@@ -4750,18 +4757,16 @@ pub(super) fn do_buffer_ext(
                     return 0;
                 }
             }
-            if crate::value::window::eval_retired::reovim_window_buffer_changed(
-                *super::host::current_buf(),
-            ) {
+            if super::host::curbuf_live().is_some_and(super::host::is_buffer_changed) {
                 let running = super::host::curbuf_live().is_some_and(|cur| {
-                    !cur.read(buf::TERMINAL).is_null()
-                        && super::host::job_running(cur.read(buf::CHANNEL) as u64)
+                    cur.terminal_channel()
+                        .is_some_and(|ch| super::host::job_running(ch))
                 });
                 super::host::modified_buffer_error(running, None);
                 return 0;
             }
         }
-        set_curbuf(LiveBuffer::from_raw(buffer), action, update_jumplist);
+        set_curbuf(Some(chosen_buf), action, update_jumplist);
         if action == super::SPLIT_BUFFER_ACTION
             && let Some(mut cw) = super::host::curwin_live_mut()
         {
