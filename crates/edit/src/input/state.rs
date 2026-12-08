@@ -3,7 +3,7 @@ use crate::value::expression::evaluator::parser::{reovim_get_v_event, reovim_res
 use crate::value::{reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly};
 use core::ffi::{CStr, c_void};
 use core::ptr;
-use reovim_state::typed_refs::WindowRef;
+use reovim_state::typed_refs::{BufferRef, WindowRef, buf};
 #[repr(C)]
 pub struct VimState {
     pub check: Option<unsafe extern "C" fn(*mut VimState) -> i32>,
@@ -22,6 +22,49 @@ pub(crate) const VIRTUAL_ALL: u32 = 4;
 pub(crate) const VIRTUAL_BLOCK: u32 = 5;
 pub(crate) const VIRTUAL_INSERT: u32 = 6;
 pub(crate) use crate::foundations::state_retired::state_hf;
+
+/// Snapshot of initialized main-thread runtime flags and handles read via `state_hf`.
+#[derive(Clone, Copy)]
+struct StateGlobals {
+    mode: i32,
+    wait_return: bool,
+    interrupted: bool,
+    virtual_operation: i32,
+    visual_active: bool,
+    visual_select: bool,
+    finish_operation: bool,
+    typeahead_length: i32,
+    typeahead_change: i32,
+    is_terminal_buf: bool,
+    buffer: *mut c_void,
+    events: *mut c_void,
+}
+
+impl StateGlobals {
+    #[inline]
+    fn read() -> Self {
+        // SAFETY: Single-threaded editor runtime; `state_hf` scalar globals and `curbuf` are live.
+        unsafe {
+            let buffer = *state_hf::buffer();
+            let is_terminal_buf = BufferRef::from_raw(buffer)
+                .is_some_and(|b| !b.as_live().read(buf::TERMINAL).is_null());
+            Self {
+                mode: *state_hf::mode(),
+                wait_return: *state_hf::wait_return(),
+                interrupted: *state_hf::interrupted(),
+                virtual_operation: *state_hf::virtual_operation(),
+                visual_active: *state_hf::visual_active(),
+                visual_select: *state_hf::visual_select(),
+                finish_operation: *state_hf::finish_operation(),
+                typeahead_length: *state_hf::typeahead_length(),
+                typeahead_change: *state_hf::typeahead_change(),
+                is_terminal_buf,
+                buffer,
+                events: *state_hf::events(),
+            }
+        }
+    }
+}
 
 #[inline]
 pub(crate) fn main_queue_empty() -> bool {
@@ -61,118 +104,178 @@ pub(crate) fn command_one_key() -> bool {
 }
 pub(crate) use crate::completion::boundary::reovim_cmdline_overstrike as command_overstrike;
 
-pub fn reovim_state_enter(state: &mut VimState) {
+#[inline]
+fn run_state_check(state: &mut VimState) -> i32 {
+    let Some(callback) = state.check else {
+        return 1;
+    };
     let state_ptr = &raw mut *state;
-    // SAFETY: Single-threaded editor runtime; `state` and editor globals are initialized.
+    // SAFETY: `state` is a valid mutable `VimState` whose `check` callback follows the VimState contract.
+    unsafe { callback(state_ptr) }
+}
+
+#[inline]
+fn run_state_execute(state: &mut VimState, key: i32) -> i32 {
+    let execute = state.execute;
+    let state_ptr = &raw mut *state;
+    // SAFETY: `state` is a valid mutable `VimState` whose `execute` callback follows the VimState contract.
+    unsafe { execute(state_ptr, key) }
+}
+
+#[inline]
+fn redraw_and_flush_screen() {
+    // SAFETY: Single-threaded editor runtime; screen/cursor upcalls are live.
     unsafe {
-        'check: loop {
-            let check = if let Some(callback) = (*state_ptr).check {
-                callback(state_ptr)
-            } else {
-                1
-            };
-            if check == 0 {
-                break;
-            }
-            if check == -1 {
-                continue;
-            }
-            loop {
-                let key = loop {
-                    if super::buffer::reovim_vpeekc() != 0 || *state_hf::typeahead_length() > 0 {
-                        break super::buffer::reovim_safe_vgetc();
-                    }
-                    if !main_queue_empty() {
-                        flush();
-                        break EVENT_KEY;
-                    }
-                    if reovim_base::editor_globals::must_redraw() != 0
-                        && !*state_hf::wait_return()
-                        && *state_hf::mode() & 0x08 == 0
-                    {
-                        update_screen();
-                        set_cursor();
-                    }
-                    flush();
-                    super::os::reovim_input_get(
-                        ptr::null_mut(),
-                        0,
-                        -1,
-                        *state_hf::typeahead_change(),
-                        *state_hf::events(),
-                    );
-                    if super::os::reovim_input_available() == 0 && !main_queue_empty() {
-                        break EVENT_KEY;
-                    }
-                };
-                if key == EVENT_KEY {
-                    super::buffer::reovim_check_end_reg_executing(true);
-                    super::buffer::reovim_may_sync_undo();
-                }
-                log_key(key);
-                let result = ((*state_ptr).execute)(state_ptr, key);
-                if result == 0 {
-                    break 'check;
-                }
-                if result != -1 {
-                    continue 'check;
-                }
-            }
-        }
+        update_screen();
+        set_cursor();
     }
 }
-pub fn reovim_state_handle_k_event() {
-    // SAFETY: Single-threaded editor runtime; `main_loop.events` and interrupt flags are live.
+
+#[inline]
+fn flush_ui() {
+    // SAFETY: Single-threaded editor runtime; UI flush upcall is live.
+    unsafe { flush() }
+}
+
+#[inline]
+fn wait_for_input(typeahead_change: i32, events: *mut c_void) {
+    // SAFETY: Single-threaded editor runtime; `events` multiqueue pointer is live.
     unsafe {
+        super::os::reovim_input_get(ptr::null_mut(), 0, -1, typeahead_change, events);
+    }
+}
+
+pub fn reovim_state_enter(state: &mut VimState) {
+    'check: loop {
+        let check = run_state_check(state);
+        if check == 0 {
+            break;
+        }
+        if check == -1 {
+            continue;
+        }
         loop {
-            let mut event = main_queue_get();
-            if let Some(handler) = event.handler {
-                handler(event.arguments.as_mut_ptr());
+            let key = loop {
+                let globals = StateGlobals::read();
+                if super::buffer::reovim_vpeekc() != 0 || globals.typeahead_length > 0 {
+                    break super::buffer::reovim_safe_vgetc();
+                }
+                if !main_queue_empty() {
+                    flush_ui();
+                    break EVENT_KEY;
+                }
+                if reovim_base::editor_globals::must_redraw() != 0
+                    && !globals.wait_return
+                    && globals.mode & 0x08 == 0
+                {
+                    redraw_and_flush_screen();
+                }
+                flush_ui();
+                wait_for_input(globals.typeahead_change, globals.events);
+                if super::os::reovim_input_available() == 0 && !main_queue_empty() {
+                    break EVENT_KEY;
+                }
+            };
+            if key == EVENT_KEY {
+                super::buffer::reovim_check_end_reg_executing(true);
+                super::buffer::reovim_may_sync_undo();
             }
-            if main_queue_empty() {
-                return;
+            log_key(key);
+            let result = run_state_execute(state, key);
+            if result == 0 {
+                break 'check;
             }
-            super::os::reovim_os_breakcheck();
-            if super::os::reovim_input_available() != 0 || *state_hf::interrupted() {
-                return;
+            if result != -1 {
+                continue 'check;
             }
         }
     }
 }
+
+#[inline]
+fn dispatch_event(event: &mut Event) {
+    if let Some(handler) = event.handler {
+        // SAFETY: `event` was dequeued from the main event queue with valid handler arguments.
+        unsafe { handler(event.arguments.as_mut_ptr()) }
+    }
+}
+
+pub fn reovim_state_handle_k_event() {
+    loop {
+        let mut event = main_queue_get();
+        dispatch_event(&mut event);
+        if main_queue_empty() {
+            return;
+        }
+        super::os::reovim_os_breakcheck();
+        if super::os::reovim_input_available() != 0 || StateGlobals::read().interrupted {
+            return;
+        }
+    }
+}
+
+const fn is_virtual_active(
+    virtual_operation: i32,
+    mode: i32,
+    flags: u32,
+    visual_active: bool,
+    visual_mode: i32,
+) -> bool {
+    if virtual_operation != -1 {
+        return virtual_operation != 0;
+    }
+    if mode & 0x80 != 0 {
+        return true;
+    }
+    flags == VIRTUAL_ALL
+        || (flags & VIRTUAL_BLOCK != 0 && visual_active && visual_mode == 22)
+        || (flags & VIRTUAL_INSERT != 0 && mode & 0x10 != 0)
+}
+
 pub fn reovim_virtual_active(window: WindowRef) -> bool {
-    // SAFETY: `WindowRef` carries a live `win_T` pointer; state globals are initialized.
-    unsafe {
-        if *state_hf::virtual_operation() != -1 {
-            return *state_hf::virtual_operation() != 0;
-        }
-        if *state_hf::mode() & 0x80 != 0 {
-            return true;
-        }
-        let flags = virtual_flags(window.as_ptr());
-        flags == VIRTUAL_ALL
-            || (flags & VIRTUAL_BLOCK != 0
-                && *state_hf::visual_active()
-                && reovim_base::editor_globals::visual_mode() == 22)
-            || (flags & VIRTUAL_INSERT != 0 && *state_hf::mode() & 0x10 != 0)
+    let globals = StateGlobals::read();
+    if globals.virtual_operation != -1 {
+        return globals.virtual_operation != 0;
     }
+    if globals.mode & 0x80 != 0 {
+        return true;
+    }
+    // SAFETY: `WindowRef` carries a live `win_T` pointer on the main editor thread.
+    let flags = unsafe { virtual_flags(window.as_ptr()) };
+    is_virtual_active(
+        globals.virtual_operation,
+        globals.mode,
+        flags,
+        globals.visual_active,
+        reovim_base::editor_globals::visual_mode(),
+    )
 }
-pub fn reovim_get_real_state() -> i32 {
-    // SAFETY: Single-threaded editor runtime; mode and visual globals are initialized.
-    unsafe {
-        if *state_hf::mode() & 1 != 0 {
-            if *state_hf::visual_active() {
-                return if *state_hf::visual_select() {
-                    0x40
-                } else {
-                    0x02
-                };
-            }
-            if *state_hf::finish_operation() {
-                return 0x04;
-            }
+
+const fn compute_real_state(
+    mode: i32,
+    visual_active: bool,
+    visual_select: bool,
+    finish_operation: bool,
+) -> i32 {
+    if mode & 1 != 0 {
+        if visual_active {
+            return if visual_select { 0x40 } else { 0x02 };
         }
-        *state_hf::mode()
+        if finish_operation {
+            return 0x04;
+        }
     }
+    mode
+}
+
+pub fn reovim_get_real_state() -> i32 {
+    let globals = StateGlobals::read();
+    compute_real_state(
+        globals.mode,
+        globals.visual_active,
+        globals.visual_select,
+        globals.finish_operation,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -265,30 +368,25 @@ fn format_mode_bytes(out: &mut [u8; 4], input: ModeFormatInput) -> usize {
 }
 
 fn current_mode_bytes() -> ([u8; 4], usize) {
-    // SAFETY: Single-threaded editor runtime; mode, buffer, and completion globals are initialized.
-    let input = unsafe {
-        let mode = *state_hf::mode();
-        ModeFormatInput {
-            mode,
-            cmd_one_key: mode & 0x08 != 0 && command_one_key(),
-            ins_compl_active: mode & 0x10 != 0 && super::complete::tail::reovim_ins_compl_active(),
-            ctrl_x_not_defined: mode & 0x10 != 0
-                && super::complete::tail::reovim_ctrl_x_mode_not_defined_yet(),
-            exmode_active: reovim_base::editor_globals::exmode_active(),
-            cmd_overstrike: mode & 0x08 != 0 && command_overstrike(),
-            visual_active: *state_hf::visual_active(),
-            visual_select: *state_hf::visual_select(),
-            visual_mode: reovim_base::editor_globals::visual_mode(),
-            restart_visual_select: reovim_base::editor_globals::restart_visual_select(),
-            finish_operation: *state_hf::finish_operation(),
-            motion_force: reovim_base::editor_globals::motion_force(),
-            is_terminal_buf: !reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                *state_hf::buffer(),
-            )
-            .read(reovim_state::typed_refs::buf::TERMINAL)
-            .is_null(),
-            restart_edit: reovim_base::editor_globals::restart_edit(),
-        }
+    let globals = StateGlobals::read();
+    let mode = globals.mode;
+    let input = ModeFormatInput {
+        mode,
+        cmd_one_key: mode & 0x08 != 0 && command_one_key(),
+        ins_compl_active: mode & 0x10 != 0 && super::complete::tail::reovim_ins_compl_active(),
+        ctrl_x_not_defined: mode & 0x10 != 0
+            && super::complete::tail::reovim_ctrl_x_mode_not_defined_yet(),
+        exmode_active: reovim_base::editor_globals::exmode_active(),
+        // SAFETY: Single-threaded editor runtime; cmdline state is live.
+        cmd_overstrike: mode & 0x08 != 0 && unsafe { command_overstrike() },
+        visual_active: globals.visual_active,
+        visual_select: globals.visual_select,
+        visual_mode: reovim_base::editor_globals::visual_mode(),
+        restart_visual_select: reovim_base::editor_globals::restart_visual_select(),
+        finish_operation: globals.finish_operation,
+        motion_force: reovim_base::editor_globals::motion_force(),
+        is_terminal_buf: globals.is_terminal_buf,
+        restart_edit: reovim_base::editor_globals::restart_edit(),
     };
     let mut out = [0u8; 4];
     let len = format_mode_bytes(&mut out, input);
@@ -304,19 +402,27 @@ pub unsafe fn reovim_get_mode(buffer: *mut u8) {
         ptr::copy_nonoverlapping(out.as_ptr(), buffer, len + 1);
     }
 }
-pub fn reovim_may_trigger_modechanged() {
-    // SAFETY: Single-threaded editor runtime; autocommand and `v:event` globals are live.
+
+fn build_modechanged_pattern(previous: &[u8], current: &[u8]) -> [u8; 8] {
+    let mut pattern = [0u8; 8];
+    let prev_len = previous.len().min(3);
+    let cur_len = current.len().min(3);
+    pattern[..prev_len].copy_from_slice(&previous[..prev_len]);
+    pattern[prev_len] = b':';
+    pattern[prev_len + 1..prev_len + 1 + cur_len].copy_from_slice(&current[..cur_len]);
+    pattern
+}
+
+fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize, buffer: *mut c_void) {
+    let current = &mode[..len];
+    let mut saved = crate::input::empty_saved_event();
+    // SAFETY: Single-threaded editor runtime; `previous_mode`, `v:event`, and `curbuf` are live.
     unsafe {
-        if !has_event(MODE_CHANGED_EVENT) || *state_hf::interrupted() {
-            return;
-        }
-        let (mode, len) = current_mode_bytes();
-        let current = &mode[..len];
         let previous = CStr::from_ptr(state_hf::previous_mode().cast()).to_bytes();
         if current == previous {
             return;
         }
-        let mut saved = crate::input::empty_saved_event();
+        let mut pattern = build_modechanged_pattern(previous, current);
         let event = reovim_get_v_event(&mut saved);
         reovim_tv_dict_add_str_len(event, c"new_mode".as_ptr().cast(), 8, mode.as_ptr(), -1);
         reovim_tv_dict_add_str_len(
@@ -327,31 +433,46 @@ pub fn reovim_may_trigger_modechanged() {
             -1,
         );
         reovim_tv_dict_set_keys_readonly(event);
-        let mut pattern = [0u8; 8];
-        let prev_len = previous.len().min(3);
-        pattern[..prev_len].copy_from_slice(&previous[..prev_len]);
-        pattern[prev_len] = b':';
-        pattern[prev_len + 1..prev_len + 1 + len].copy_from_slice(current);
         apply_event(
             MODE_CHANGED_EVENT,
             pattern.as_mut_ptr(),
             ptr::null_mut(),
             false,
-            *state_hf::buffer(),
+            buffer,
         );
         ptr::copy_nonoverlapping(mode.as_ptr(), state_hf::previous_mode(), len + 1);
         reovim_restore_v_event(event, &mut saved);
     }
 }
-fn safe_now() -> bool {
-    // SAFETY: Single-threaded editor runtime; typeahead/script/busy globals are live.
-    unsafe {
-        super::buffer::reovim_stuff_empty()
-            && *state_hf::typeahead_length() == 0
-            && super::reader::reovim_using_script() == 0
-            && reovim_base::editor_globals::global_busy() == 0
-            && !reovim_base::editor_globals::debug_mode()
+
+pub fn reovim_may_trigger_modechanged() {
+    let globals = StateGlobals::read();
+    // SAFETY: Single-threaded editor runtime; autocmd event table is live.
+    if !unsafe { has_event(MODE_CHANGED_EVENT) } || globals.interrupted {
+        return;
     }
+    let (mode, len) = current_mode_bytes();
+    dispatch_modechanged_if_changed(&mode, len, globals.buffer);
+}
+
+const fn is_safe_now(
+    stuff_empty: bool,
+    typeahead_len: i32,
+    using_script: i32,
+    global_busy: i32,
+    debug_mode: bool,
+) -> bool {
+    stuff_empty && typeahead_len == 0 && using_script == 0 && global_busy == 0 && !debug_mode
+}
+
+fn safe_now(typeahead_length: i32) -> bool {
+    is_safe_now(
+        super::buffer::reovim_stuff_empty(),
+        typeahead_length,
+        super::reader::reovim_using_script(),
+        reovim_base::editor_globals::global_busy(),
+        reovim_base::editor_globals::debug_mode(),
+    )
 }
 thread_local! {
     static WAS_SAFE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
@@ -366,19 +487,20 @@ fn set_was_safe(value: bool) {
 }
 
 pub fn reovim_may_trigger_safestate(safe: bool) {
-    let is_safe = safe && safe_now();
+    let globals = StateGlobals::read();
+    let is_safe = safe && safe_now(globals.typeahead_length);
     if is_was_safe() != is_safe {
         crate::foundations::state_retired::reovim_state_native_log_safe_transition(is_safe);
     }
     if is_safe {
-        // SAFETY: Single-threaded editor runtime; `curbuf` is live for SafeState autocmd.
+        // SAFETY: Single-threaded editor runtime; `globals.buffer` is the live current buffer.
         unsafe {
             apply_event(
                 SAFE_STATE_EVENT,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                *state_hf::buffer(),
+                globals.buffer,
             );
         }
     }
@@ -412,7 +534,11 @@ pub use reovim_state_handle_k_event as state_handle_k_event;
 
 #[cfg(test)]
 mod tests {
-    use super::{ModeFormatInput, format_mode_bytes, is_was_safe, set_was_safe};
+    use super::{
+        ModeFormatInput, VIRTUAL_ALL, VIRTUAL_BLOCK, VIRTUAL_INSERT, build_modechanged_pattern,
+        compute_real_state, format_mode_bytes, is_safe_now, is_virtual_active, is_was_safe,
+        set_was_safe,
+    };
 
     fn base_input() -> ModeFormatInput {
         ModeFormatInput {
@@ -482,5 +608,31 @@ mod tests {
         more.mode = 0x3000;
         let n = format_mode_bytes(&mut out, more);
         assert_eq!(&out[..n], b"rm");
+    }
+
+    #[test]
+    fn state_predicates_and_modechanged_pattern_cover_edge_cases() {
+        assert!(is_virtual_active(1, 0, 0, false, 0));
+        assert!(!is_virtual_active(0, 0x80, VIRTUAL_ALL, true, 22));
+        assert!(is_virtual_active(-1, 0x80, 0, false, 0));
+        assert!(is_virtual_active(-1, 1, VIRTUAL_ALL, false, 0));
+        assert!(is_virtual_active(-1, 1, VIRTUAL_BLOCK, true, 22));
+        assert!(!is_virtual_active(-1, 1, VIRTUAL_BLOCK, true, b'v' as i32));
+        assert!(is_virtual_active(-1, 0x10, VIRTUAL_INSERT, false, 0));
+
+        assert_eq!(compute_real_state(1, true, false, false), 0x02);
+        assert_eq!(compute_real_state(1, true, true, false), 0x40);
+        assert_eq!(compute_real_state(1, false, false, true), 0x04);
+        assert_eq!(compute_real_state(0x10, true, false, true), 0x10);
+
+        assert!(is_safe_now(true, 0, 0, 0, false));
+        assert!(!is_safe_now(false, 0, 0, 0, false));
+        assert!(!is_safe_now(true, 1, 0, 0, false));
+        assert!(!is_safe_now(true, 0, 1, 0, false));
+        assert!(!is_safe_now(true, 0, 0, 1, false));
+        assert!(!is_safe_now(true, 0, 0, 0, true));
+
+        assert_eq!(&build_modechanged_pattern(b"n", b"ic"), b"n:ic\0\0\0\0");
+        assert_eq!(&build_modechanged_pattern(b"noV", b"Rv"), b"noV:Rv\0\0");
     }
 }

@@ -26,7 +26,7 @@ pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
     entry_vim_regfree as vim_regfree,
 };
-use crate::startup::globals_retired::{IObuff, e_interr, e_modifiable, e_resulting_text_too_long};
+use crate::startup::globals_retired::{e_interr, e_modifiable, e_resulting_text_too_long};
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
 use crate::storage::change::retired::{changed_lines, get_leader_len};
 pub(crate) use crate::storage::memline::native::{
@@ -117,27 +117,10 @@ const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
 
 pub(crate) fn curbuf() -> *mut c_void {
-    // SAFETY: Single-threaded editor runtime; `curbuf` is a live global buffer pointer.
-    unsafe {
-        *crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr())
 }
 pub(crate) fn curwin() -> *mut c_void {
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live global window pointer.
-    unsafe {
-        *crate::startup::globals_retired::curwin
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
-}
-
-fn buffer_field<T>(offset: usize) -> *mut T {
-    // SAFETY: Single-threaded editor runtime; `offset` is a valid `buf_T` field offset of type `T`.
-    unsafe { curbuf().cast::<u8>().add(offset).cast() }
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 
 // Static C callbacks of the retired file, ported. `reovim_indent_native_callbacks` lists
@@ -146,24 +129,21 @@ fn buffer_field<T>(offset: usize) -> *mut T {
 
 // reovim_indent_host
 pub(crate) unsafe extern "C" fn native_message(msg: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated error message string on the main thread.
     unsafe {
         emsg(msg);
     }
 }
 pub(crate) unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
+    // SAFETY: Caller passes valid NUL-terminated format and argument strings on the main thread.
     unsafe {
         crate::message::semsg_fmt(msg, &[crate::message::FormatArg::Str(arg)]);
     }
 }
 pub(crate) extern "C" fn native_tabstop() -> i32 {
-    const BUF_TABSTOP: reovim_state::typed_refs::FieldOffset<
-        reovim_state::typed_refs::BufferTag,
-        i64,
-    > = reovim_state::typed_refs::FieldOffset::new(B_P_TS);
-    // SAFETY: Single-threaded editor runtime; `curbuf` is live.
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf()).read(BUF_TABSTOP) as i32
-    }
+    crate::value::window::host::curbuf_live().map_or(0, |b| {
+        b.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) as i32
+    })
 }
 
 // reovim_indent_edit_host
@@ -183,6 +163,7 @@ pub(super) extern "C" fn native_edit_format() -> bool {
     has_format_option(FO_Q_COMS)
 }
 pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
+    // SAFETY: Caller supplies a valid NUL-terminated line string `s`.
     unsafe { get_leader_len(s, ptr::null_mut(), false, true) }
 }
 pub(super) use tv_get_lnum as native_edit_lnum;
@@ -192,6 +173,7 @@ pub(super) unsafe extern "C" fn native_edit_option_part(
     n: usize,
     sep: *const u8,
 ) -> usize {
+    // SAFETY: Caller supplies valid option cursor, output buffer of `n` bytes, and separator C string.
     unsafe { copy_option_part(s, buf, n, sep.cast_mut()) }
 }
 pub(super) extern "C" fn native_edit_insecure() -> bool {
@@ -214,39 +196,44 @@ pub(super) extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: 
     unsafe { extmark_splice_cols(curbuf(), line, col, old, new, EXTMARK_UNDO) }
 }
 pub(super) extern "C" fn native_edit_modifiable() -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf` and `e_modifiable` are live.
-    unsafe {
-        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
-            .read(reovim_state::typed_refs::buf::MODIFIABLE)
-            != 0
-        {
-            return true;
-        }
-        emsg((&raw const e_modifiable).cast());
-        false
+    if crate::value::window::host::curbuf_live()
+        .is_some_and(|b| b.read(reovim_state::typed_refs::buf::MODIFIABLE) != 0)
+    {
+        return true;
     }
+    // SAFETY: Single-threaded editor runtime; `e_modifiable` is a static error string.
+    unsafe {
+        emsg((&raw const e_modifiable).cast());
+    }
+    false
 }
 pub(super) extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
     // SAFETY: Single-threaded editor runtime; `curbuf` is live.
     unsafe { u_savecommon(curbuf(), top, bottom, bottom, false) }
 }
-pub(super) extern "C" fn native_edit_progress(count: i32, done: bool) {
-    let text = if !done {
-        format!("{count} lines to indent... ")
+
+/// Formats the indent progress text into a NUL-terminated stack buffer and returns byte length.
+fn format_indent_progress_into<const N: usize>(out: &mut [u8; N], count: i32, done: bool) -> usize {
+    let args = if !done {
+        format_args!("{count} lines to indent... ")
     } else if count == 1 {
-        format!("{count} line indented ")
+        format_args!("{count} line indented ")
     } else {
-        format!("{count} lines indented ")
+        format_args!("{count} lines indented ")
     };
-    // SAFETY: Single-threaded editor runtime; `IObuff` is large enough for the formatted message.
+    let n = crate::message::format_into_stack_buf(out, args);
+    out[n] = 0;
+    n
+}
+
+pub(super) extern "C" fn native_edit_progress(count: i32, done: bool) {
+    let mut buffer = [0u8; 64];
+    let _ = format_indent_progress_into(&mut buffer, count, done);
+    let status: &CStr = if done { c"success" } else { c"running" };
+    // SAFETY: `buffer`, `c"indent"`, and `status` are valid NUL-terminated strings for `msg_progress`.
     unsafe {
-        // snprintf(IObuff, IOSIZE, ...): the text always fits.
-        let buffer = IObuff.get().cast::<u8>();
-        ptr::copy_nonoverlapping(text.as_ptr(), buffer, text.len());
-        *buffer.add(text.len()) = 0;
-        let status: &CStr = if done { c"success" } else { c"running" };
         msg_progress(
-            buffer,
+            buffer.as_mut_ptr(),
             c"indent".as_ptr().cast(),
             status.as_ptr().cast(),
             0,
@@ -274,6 +261,8 @@ pub(super) extern "C" fn native_edit_redraw_invalid() {
     unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
 }
 pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
+    // SAFETY: `s` is null or a valid NUL-terminated `'vartabstop'` option string and
+    // `OPT_VARTABSTOP`/`OPT_LOCAL` are valid local buffer option parameters.
     unsafe {
         let size = if s.is_null() {
             0
@@ -427,3 +416,24 @@ entry!("f_indent",entry_f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_voi
     super::reovim_f_indent(args,ret,data));
 entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
     super::reovim_f_lispindent(args,ret,data));
+
+#[cfg(test)]
+mod indent_retired_safe_tests {
+    use super::format_indent_progress_into;
+
+    #[test]
+    fn format_indent_progress_matches_singular_plural_and_pending_messages() {
+        let mut buf = [0xAAu8; 64];
+        let n1 = format_indent_progress_into(&mut buf, 5, false);
+        assert_eq!(&buf[..n1], b"5 lines to indent... ");
+        assert_eq!(buf[n1], 0);
+
+        let n2 = format_indent_progress_into(&mut buf, 1, true);
+        assert_eq!(&buf[..n2], b"1 line indented ");
+        assert_eq!(buf[n2], 0);
+
+        let n3 = format_indent_progress_into(&mut buf, 3, true);
+        assert_eq!(&buf[..n3], b"3 lines indented ");
+        assert_eq!(buf[n3], 0);
+    }
+}
