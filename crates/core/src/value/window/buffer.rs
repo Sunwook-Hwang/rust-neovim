@@ -106,35 +106,37 @@ unsafe fn bufref_valid(reference: *mut BufferRef) -> bool {
 }
 export!(reovim_bufref_valid,bufref_valid,(reference:*mut BufferRef)->bool);
 unsafe fn curbuf_reusable() -> bool {
-    // SAFETY: Reads current buffer fields on the main thread.
-    unsafe {
-        let Some(buf) = BufHandle::from_raw(*super::host::current_buf()) else {
-            return false;
-        };
-        let ptr = buf.as_ptr();
-        let has_full_name = !load::<*mut c_void>(ptr, crate::value::window::BUFFER_FULL_NAME).is_null();
-        let window_count = load::<i32>(ptr, crate::value::window::BUF_WINDOWS);
-        let has_terminal = !load::<*mut c_void>(ptr, crate::value::window::BUF_TERMINAL).is_null();
-        if !should_reuse_buffer(has_full_name, window_count, has_terminal, true, false, false) {
-            return false;
-        }
-        let empty_or_unloaded = load::<*mut c_void>(ptr, crate::value::window::BUFFER_MEMFILE)
-            .is_null()
-            || super::host::buffer_empty(ptr);
-        if !empty_or_unloaded {
-            return false;
-        }
-        let is_special_bt = super::host::buffer_type(ptr, false);
-        let is_changed = crate::value::window::eval_retired::reovim_window_buffer_changed(ptr);
-        should_reuse_buffer(
-            has_full_name,
-            window_count,
-            has_terminal,
-            empty_or_unloaded,
-            is_special_bt,
-            is_changed,
-        )
+    let Some(buf) = super::host::curbuf_live() else {
+        return false;
+    };
+    let ptr = buf.as_ptr();
+    let has_full_name = !buf.read(reovim_base::typed_refs::buf::FULL_NAME).is_null();
+    let window_count = buf.read(reovim_base::typed_refs::buf::WINDOWS);
+    let has_terminal = !buf.read(reovim_base::typed_refs::buf::TERMINAL).is_null();
+    if !should_reuse_buffer(has_full_name, window_count, has_terminal, true, false, false) {
+        return false;
     }
+    let unloaded = buf.read(reovim_base::typed_refs::buf::MEMFILE).is_null();
+    // SAFETY: `ptr` is the live `curbuf` obtained from `curbuf_live()` on the main thread.
+    let (empty_or_unloaded, is_special_bt, is_changed) = unsafe {
+        let empty = unloaded || super::host::buffer_empty(ptr);
+        if !empty {
+            return false;
+        }
+        (
+            empty,
+            super::host::buffer_type(ptr, false),
+            crate::value::window::eval_retired::reovim_window_buffer_changed(ptr),
+        )
+    };
+    should_reuse_buffer(
+        has_full_name,
+        window_count,
+        has_terminal,
+        empty_or_unloaded,
+        is_special_bt,
+        is_changed,
+    )
 }
 export!(reovim_curbuf_reusable,curbuf_reusable,()->bool);
 fn buflist_findnr(number: i32) -> *mut c_void {
@@ -706,38 +708,45 @@ unsafe fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
 export!(reovim_buflist_findname_exp,buflist_findname_exp,(filename:*mut u8)->*mut c_void);
 
 unsafe fn buflist_slash_adjust() {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe {
-        for buffer in reovim_base::typed_refs::BufferIter::from_raw(*super::host::first_buffer()) {
-            for offset in [crate::value::window::BUFFER_FULL_NAME, crate::value::window::BUF_SFNAME] {
-                let name = load::<*mut u8>(buffer.as_ptr(), offset);
-                if !name.is_null() {
+    let mut cur = super::host::firstbuf_live();
+    while let Some(buf) = cur {
+        for name in [
+            buf.read(reovim_base::typed_refs::buf::FULL_NAME),
+            buf.read(reovim_base::typed_refs::buf::SFNAME),
+        ] {
+            if !name.is_null() {
+                // SAFETY: `name` is a live NUL-terminated buffer filename owned by `buf`.
+                unsafe {
                     super::host::slash_adjust(name);
                 }
             }
         }
+        cur = buf.next();
     }
 }
 export!(reovim_buflist_slash_adjust,buflist_slash_adjust,()->());
 unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let target_buf = BufHandle::from_raw(buffer);
-        let mut can_unload = load::<i32>(buffer, crate::value::window::BUFFER_LOCKED) == 0;
+        let Some(live_buf) = reovim_base::typed_refs::LiveBuffer::from_raw(buffer) else {
+            return true;
+        };
+        let target_buf = Some(live_buf.raw());
+        let mut can_unload = live_buf.read(reovim_base::typed_refs::buf::LOCKED) == 0;
         if can_unload
             && reovim_base::editor_globals::updating_screen()
-            && reovim_base::typed_refs::WindowIter::from_raw(*super::host::first_win())
+            && super::host::windows_iter()
                 .any(|w| w.as_live().buffer().map(|b| b.raw()) == target_buf)
         {
             can_unload = false;
         }
-        if can_unload && load::<bool>(buffer, crate::value::window::BUFFER_SAVING) {
+        if can_unload && live_buf.read(reovim_base::typed_refs::buf::SAVING) {
             can_unload = false;
         }
         if !can_unload {
-            let mut name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
+            let mut name = live_buf.read(reovim_base::typed_refs::buf::FNAME);
             if name.is_null() {
-                name = load(buffer, crate::value::window::BUFFER_FULL_NAME);
+                name = live_buf.read(reovim_base::typed_refs::buf::FULL_NAME);
             }
             let name_str = if name.is_null() {
                 "[No Name]"
