@@ -8,6 +8,8 @@
 )]
 
 use super::{BlockDef, reovim_did_set_operatorfunc};
+use crate::cursor::mouse::control::Command;
+use crate::input::buffer::OperatorArguments;
 use crate::options::OptionSet;
 use crate::value::{Callback, CallbackPayload, mbyte::Position};
 use core::{
@@ -16,6 +18,7 @@ use core::{
     mem::size_of,
     ptr,
 };
+use reovim_state::typed_refs::{BufferTag, FieldOffset, buf, win};
 
 use crate::cursor::CharSize;
 use crate::input::edit::text::CharacterSizeContext as CharsizeArg;
@@ -69,8 +72,6 @@ use crate::cursor::plines::retired::entry_charsize_fast as charsize_fast;
 use crate::cursor::plines::retired::entry_charsize_regular as charsize_regular;
 use crate::cursor::plines::retired::entry_getvcol as getvcol;
 use crate::cursor::plines::retired::entry_getvcols as getvcols;
-use crate::cursor::plines::retired::entry_getvvcol as getvvcol;
-use crate::cursor::plines::retired::entry_init_charsize_arg as init_charsize_arg;
 use crate::cursor::plines::retired::entry_linetabsize_col as linetabsize_col;
 use crate::cursor::retired::entry_check_cursor as check_cursor;
 use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
@@ -86,7 +87,6 @@ pub(crate) use crate::cursor::retired::entry_getviscol as getviscol;
 pub(crate) use crate::cursor::retired::entry_getviscol2 as getviscol2;
 use crate::cursor::retired::entry_getvpos as getvpos;
 pub(crate) use crate::cursor::retired::entry_inc_cursor as inc_cursor;
-use crate::cursor::viewport::retired::entry_validate_virtcol as validate_virtcol;
 use crate::fold::retired::entry_deleteFold as deleteFold;
 use crate::fold::retired::entry_foldCreate as foldCreate;
 pub(crate) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
@@ -94,12 +94,10 @@ use crate::fold::retired::entry_hasFolding as hasFolding;
 use crate::fold::retired::entry_opFoldRange as opFoldRange;
 pub(crate) use crate::foundations::memory_retired::xfree;
 use crate::foundations::memory_retired::xmalloc;
-use crate::input::buffer::retired::AppendNumberToRedobuff;
 use crate::input::buffer::retired::AppendToRedobuff;
 use crate::input::buffer::retired::AppendToRedobuffLit;
 use crate::input::buffer::retired::AppendToRedobuffSpec;
 use crate::input::buffer::retired::CancelRedo;
-use crate::input::buffer::retired::ResetRedobuff;
 pub(crate) use crate::input::buffer::retired::beep_flush;
 pub(crate) use crate::input::buffer::retired::stuffReadbuff;
 pub(crate) use crate::input::buffer::retired::stuffcharReadbuff;
@@ -126,7 +124,6 @@ pub(crate) use crate::message::retired::msg::msgmore;
 pub(crate) use crate::options::option_retired::c_get_equalprg as get_equalprg;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
-use crate::storage::buffer_retired::col_print;
 pub(crate) use crate::storage::change::retired::appended_lines_mark;
 pub(crate) use crate::storage::change::retired::changed_bytes;
 use crate::storage::change::retired::changed_lines;
@@ -154,7 +151,6 @@ use crate::storage::memline::native::ml_replace_len;
 use crate::storage::undo::retired::entry_u_clearline as u_clearline;
 pub(crate) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(crate) use crate::storage::undo::retired::entry_u_save_cursor as u_save_cursor;
-use crate::text_unicode::entry_vim_strchr as vim_strchr;
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
@@ -189,11 +185,8 @@ pub(crate) use crate::value::mbyte::retired::utf_char2cells;
 use crate::value::mbyte::retired::utf_char2len;
 use crate::value::mbyte::retired::utf_eat_space;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
-use crate::value::mbyte::retired::utf_ptr2CharInfo_impl;
 pub(crate) use crate::value::mbyte::retired::utf_ptr2char;
 pub(crate) use crate::value::mbyte::retired::utf_ptr2len;
-use crate::value::mbyte::retired::utf8len_tab;
-use crate::value::mbyte::retired::utfc_next_impl;
 pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
 pub(crate) use crate::value::normal_mode::retired::entry_clearop as clearop;
 pub(crate) use crate::value::normal_mode::retired::entry_clearopbeep as clearopbeep;
@@ -221,6 +214,11 @@ const BUF_ML_LINE_TEXTLEN: usize = 44;
 const BUF_VISUAL_END: usize = 1436;
 const BUF_VISUAL_MODE: usize = 1448;
 const BUF_VISUAL_MODE_EVAL: usize = 1456;
+const BUF_VISUAL_POS: FieldOffset<BufferTag, Position> = FieldOffset::new(1424);
+const BUF_VISUAL_MODE_FIELD: FieldOffset<BufferTag, i32> = FieldOffset::new(BUF_VISUAL_MODE);
+const BUF_VISUAL_MODE_EVAL_FIELD: FieldOffset<BufferTag, i32> =
+    FieldOffset::new(BUF_VISUAL_MODE_EVAL);
+const _: () = assert!(BUF_VISUAL_POS.offset() == buf::VISUAL.offset());
 const BUF_OP_START: usize = 7704;
 const BUF_OP_START_ORIG: usize = 7716;
 const BUF_OP_END: usize = 7728;
@@ -236,7 +234,6 @@ const OP_TYPE: usize = 0;
 const OP_REGNAME: usize = 4;
 const OP_MOTION_TYPE: usize = 8;
 const OP_MOTION_FORCE: usize = 12;
-const OP_USE_REG_ONE: usize = 16;
 const OP_INCLUSIVE: usize = 17;
 const OP_END_ADJUSTED: usize = 18;
 const OP_START: usize = 20;
@@ -256,7 +253,6 @@ const CAP_COUNT0: usize = 64;
 const CAP_COUNT1: usize = 68;
 const CAP_ARG: usize = 72;
 const CAP_RETVAL: usize = 76;
-const CAP_SEARCHBUF: usize = 80;
 
 const CMOD_FLAGS: usize = 0;
 const CMOD_LOCKMARKS: i32 = 2048;
@@ -300,21 +296,13 @@ const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
 }
 
-use crate::cursor::field;
-
 #[inline]
 fn ascii_iswhite(c: i32) -> bool {
     c == b' ' as i32 || c == b'\t' as i32
 }
 
 #[inline]
-fn win_charsize(
-    cstype: bool,
-    vcol: i32,
-    p: &core::ffi::CStr,
-    chr: i32,
-    csarg: &mut CharsizeArg,
-) -> CharSize {
+fn win_charsize(cstype: bool, vcol: i32, p: &CStr, chr: i32, csarg: &mut CharsizeArg) -> CharSize {
     // SAFETY: `p` is NUL-terminated and `csarg` is a valid mutable `CharsizeArg`.
     unsafe {
         if cstype {
@@ -325,55 +313,52 @@ fn win_charsize(
     }
 }
 
-#[inline]
-fn utf_ptr2_str_char_info(p: &core::ffi::CStr) -> StrCharInfo {
-    let ptr = p.as_ptr().cast_mut().cast::<u8>();
-    let first = p.to_bytes().first().copied().unwrap_or(0);
+/// Pure Safe Rust initial grapheme-cluster `StrCharInfo` decoder over a NUL-terminated line slice.
+fn decode_cstr_char_info(bytes: &[u8], ptr: *mut u8) -> StrCharInfo {
+    const CORRECTIONS: [u32; 7] = [
+        1 << 31,
+        1 << 31,
+        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
+        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
+    ];
+    let first = bytes.first().copied().unwrap_or(0);
     if first < 0x80 {
-        StrCharInfo {
+        return StrCharInfo {
             ptr,
             chr: CharInfo {
                 value: i32::from(first),
                 len: 1,
             },
+        };
+    }
+    let len = crate::utf8::lead_length(first);
+    let check_count = len.max(2);
+    let mut code = u32::from(first);
+    let value = if let Some(seq) = bytes.get(1..check_count)
+        && seq.iter().all(|&b| b & 0xc0 == 0x80)
+    {
+        for &b in seq {
+            code = (code << 6).wrapping_add(u32::from(b));
         }
+        code.wrapping_add(CORRECTIONS[len]) as i32
     } else {
-        // SAFETY: `p` is NUL-terminated and `first >= 0x80` indexes the 256-entry `utf8len_tab`.
-        unsafe {
-            let mut len = i32::from(utf8len_tab[first as usize]);
-            let code_point = utf_ptr2CharInfo_impl(ptr, len as usize);
-            if code_point < 0 {
-                len = 1;
-            }
-            StrCharInfo {
-                ptr,
-                chr: CharInfo {
-                    value: code_point,
-                    len,
-                },
-            }
-        }
+        -1
+    };
+    StrCharInfo {
+        ptr,
+        chr: CharInfo {
+            value,
+            len: if value < 0 { 1 } else { len as i32 },
+        },
     }
 }
 
 #[inline]
-fn utfc_next(cur: StrCharInfo) -> StrCharInfo {
-    // SAFETY: `cur` holds a live grapheme cursor within a NUL-terminated UTF-8 line.
-    unsafe {
-        let next = cur.ptr.offset(cur.chr.len as isize);
-        let first = *next;
-        if first < 0x80 {
-            StrCharInfo {
-                ptr: next,
-                chr: CharInfo {
-                    value: i32::from(first),
-                    len: 1,
-                },
-            }
-        } else {
-            utfc_next_impl(cur)
-        }
-    }
+fn utf_ptr2_str_char_info(p: &CStr) -> StrCharInfo {
+    decode_cstr_char_info(p.to_bytes(), p.as_ptr().cast_mut().cast::<u8>())
 }
 
 // File-scope statics previously owned by `ops.c`.
@@ -434,27 +419,17 @@ pub(super) fn opfunc_cb_ptr() -> *mut Callback {
 /// Unwind-safe RAII guard that saves and restores `virtual_op` and `finish_op`
 /// across `'operatorfunc'` callback invocation.
 struct OpfuncCallGuard {
-    virtual_op_ptr: *mut i32,
-    finish_op_ptr: *mut bool,
     saved_virtual_op: i32,
     saved_finish_op: bool,
 }
 
 impl OpfuncCallGuard {
     fn enter() -> Self {
-        let virtual_op_ptr = virtual_op();
-        let finish_op_ptr = finish_op();
-        // SAFETY: Main-thread access to initialized operator globals.
-        let (saved_virtual_op, saved_finish_op) = unsafe {
-            let v = *virtual_op_ptr;
-            *virtual_op_ptr = K_NONE;
-            let f = *finish_op_ptr;
-            *finish_op_ptr = false;
-            (v, f)
-        };
+        let saved_virtual_op =
+            super::swap_global(&crate::startup::globals_retired::virtual_op, K_NONE);
+        let saved_finish_op =
+            super::swap_global(&crate::startup::globals_retired::finish_op, false);
         Self {
-            virtual_op_ptr,
-            finish_op_ptr,
             saved_virtual_op,
             saved_finish_op,
         }
@@ -463,28 +438,41 @@ impl OpfuncCallGuard {
 
 impl Drop for OpfuncCallGuard {
     fn drop(&mut self) {
-        // SAFETY: Same initialized main-thread globals acquired in `OpfuncCallGuard::enter`.
-        unsafe {
-            *self.virtual_op_ptr = self.saved_virtual_op;
-            *self.finish_op_ptr = self.saved_finish_op;
-        }
+        super::write_global(
+            &crate::startup::globals_retired::virtual_op,
+            self.saved_virtual_op,
+        );
+        super::write_global(
+            &crate::startup::globals_retired::finish_op,
+            self.saved_finish_op,
+        );
     }
 }
 
 // Static callbacks previously owned by `ops.c`.
 
-pub(crate) fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32) {
+fn format_shift_message_into(
+    buf: &mut [u8; 96],
+    line_count: i32,
+    right: bool,
+    amount: i32,
+) -> usize {
     let op = if right { ">" } else { "<" };
     let lines_word = if line_count == 1 { "line" } else { "lines" };
     let times_word = if amount == 1 { "time" } else { "times" };
-    let mut buf = [0u8; 96];
-    let n = crate::message::format_into_stack_buf(
-        &mut buf,
+    crate::message::format_into_stack_buf(
+        buf,
         format_args!(
             "{} {lines_word} {op}ed {amount} {times_word}",
             i64::from(line_count)
         ),
-    );
+    )
+}
+
+pub(crate) fn reovim_ops_shift_message(line_count: i32, right: bool, amount: i32) {
+    let mut buf = [0u8; 96];
+    let n = format_shift_message_into(&mut buf, line_count, right, amount);
+    // SAFETY: Main-thread message subsystem is initialized; `IObuff` has `IOSIZE` writable bytes.
     unsafe {
         crate::message::copy_bytes_to_buf(
             crate::startup::globals_retired::IObuff.get().cast::<u8>(),
@@ -512,34 +500,23 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_right(
     vcol: *mut i32,
     total: *mut i32,
 ) -> *mut u8 {
+    let mut csarg = crate::input::empty_character_size_context();
+    let win = super::curwin_live();
+    let lnum = win.read(win::CURSOR).line;
+    let cstype = crate::cursor::plines::init(&mut csarg, win.raw(), lnum, textstart);
+    // SAFETY: Caller supplies a NUL-terminated `textstart` and valid mutable `vcol`/`total` pointers.
     unsafe {
-        let mut csarg = crate::input::empty_character_size_context();
-        let lnum = (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::win::CURSOR))
-        .line;
-        let cstype = init_charsize_arg(
-            &raw mut csarg,
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            textstart,
-        ) != 0;
-        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(textstart.cast()));
+        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
         while ascii_iswhite(ci.chr.value) {
             let incr = win_charsize(
                 cstype,
                 *vcol,
-                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                CStr::from_ptr(ci.ptr.cast()),
                 ci.chr.value,
                 &mut csarg,
             )
             .width;
-            ci = utfc_next(ci);
+            ci = crate::cursor::plines::next(ci);
             *total += incr;
             *vcol += incr;
         }
@@ -552,28 +529,17 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_white_left(
     mut non_white: *mut u8,
     non_white_col: *mut i32,
 ) -> *mut u8 {
+    let mut csarg = crate::input::empty_character_size_context();
+    let win = super::curwin_live();
+    let lnum = win.read(win::CURSOR).line;
+    let cstype = crate::cursor::plines::init(&mut csarg, win.raw(), lnum, textstart);
+    // SAFETY: Caller supplies NUL-terminated `textstart`/`non_white` and a valid mutable `non_white_col`.
     unsafe {
-        let mut csarg = crate::input::empty_character_size_context();
-        let lnum = (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::win::CURSOR))
-        .line;
-        let cstype = init_charsize_arg(
-            &raw mut csarg,
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            textstart,
-        ) != 0;
         while ascii_iswhite(i32::from(*non_white)) {
             let incr = win_charsize(
                 cstype,
                 *non_white_col,
-                core::ffi::CStr::from_ptr(non_white.cast()),
+                CStr::from_ptr(non_white.cast()),
                 i32::from(*non_white),
                 &mut csarg,
             )
@@ -590,22 +556,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
     width: *mut i32,
     destination_col: i32,
 ) -> *mut u8 {
+    let mut csarg = crate::input::empty_character_size_context();
+    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live().raw(), 0, textstart);
+    // SAFETY: Caller supplies a NUL-terminated `textstart` and valid mutable `width` pointer.
     unsafe {
-        let mut csarg = crate::input::empty_character_size_context();
-        let cstype = init_charsize_arg(
-            &raw mut csarg,
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            0,
-            textstart,
-        ) != 0;
-        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(textstart.cast()));
+        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(textstart.cast()));
         while *width < destination_col {
             let incr = win_charsize(
                 cstype,
                 *width,
-                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                CStr::from_ptr(ci.ptr.cast()),
                 ci.chr.value,
                 &mut csarg,
             )
@@ -614,25 +574,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_verbatim_end(
                 break;
             }
             *width += incr;
-            ci = utfc_next(ci);
+            ci = crate::cursor::plines::next(ci);
         }
         ci.ptr
     }
 }
 
 pub(crate) fn reovim_ops_splice_cols(row: i32, col: i32, old_col: i32, new_col: i32) {
+    let curbuf_ptr = super::curbuf_live().as_ptr();
+    // SAFETY: `curbuf` is a live buffer on the main editor thread.
     unsafe {
-        extmark_splice_cols(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            row,
-            col,
-            old_col,
-            new_col,
-            K_EXTMARK_UNDO,
-        )
-    };
+        extmark_splice_cols(curbuf_ptr, row, col, old_col, new_col, K_EXTMARK_UNDO);
+    }
 }
 
 pub(crate) use ml_get as reovim_ops_line;
@@ -642,18 +595,11 @@ pub(crate) use ml_get_pos_len as reovim_ops_pos_len;
 pub(crate) use ml_get_pos as reovim_ops_pos_ptr;
 
 pub(crate) fn reovim_ops_changed_lines_col(lnum: i32, col: i32, lnume: i32) {
+    let curbuf_ptr = super::curbuf_live().as_ptr();
+    // SAFETY: `curbuf` is a live buffer on the main editor thread.
     unsafe {
-        changed_lines(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            col,
-            lnume,
-            0,
-            true,
-        )
-    };
+        changed_lines(curbuf_ptr, lnum, col, lnume, 0, true);
+    }
 }
 
 pub(crate) use utf_ptr2len as reovim_ops_char_len;
@@ -663,148 +609,93 @@ pub(crate) fn reovim_ops_is_lua_key(c: i32) -> bool {
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void) {
+    // SAFETY: Caller passes a valid `Command` (`cmdarg_T*`) pointer on the main editor thread.
     unsafe {
-        let cmdchar = *field::<i32>(p, CAP_CMDCHAR);
+        let cap = &*p.cast::<Command>();
+        let cmdchar = cap.character;
         if cmdchar == i32::from(b'/') || cmdchar == i32::from(b'?') {
-            if vim_strchr(
-                *crate::startup::globals_retired::p_cpo
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>(),
-                CPO_REDO,
-            )
-            .is_null()
-            {
-                AppendToRedobuffLit(*field::<*const u8>(p, CAP_SEARCHBUF), -1);
+            if !super::cpo_has(CPO_REDO as u8) {
+                AppendToRedobuffLit(cap.search, -1);
             }
             AppendToRedobuff(s(c"\n"));
         } else if cmdchar == i32::from(b':') || cmdchar == K_COMMAND {
-            if (*crate::startup::globals_retired::repeat_cmdline
-                .get()
-                .cast::<*mut u8>())
-            .is_null()
-            {
-                ResetRedobuff();
+            let cmdline = super::swap_global(
+                &crate::startup::globals_retired::repeat_cmdline,
+                ptr::null_mut::<u8>(),
+            );
+            if cmdline.is_null() {
+                crate::input::buffer::reovim_ResetRedobuff();
             } else {
                 if cmdchar == i32::from(b':') {
-                    AppendToRedobuffLit(
-                        *crate::startup::globals_retired::repeat_cmdline
-                            .get()
-                            .cast::<*mut u8>(),
-                        -1,
-                    );
+                    AppendToRedobuffLit(cmdline, -1);
                 } else {
-                    AppendToRedobuffSpec(
-                        *crate::startup::globals_retired::repeat_cmdline
-                            .get()
-                            .cast::<*mut u8>(),
-                    );
+                    AppendToRedobuffSpec(cmdline);
                 }
                 AppendToRedobuff(s(c"\n"));
-                xfree(
-                    (*crate::startup::globals_retired::repeat_cmdline
-                        .get()
-                        .cast::<*mut u8>())
-                    .cast(),
-                );
-                *crate::startup::globals_retired::repeat_cmdline
-                    .get()
-                    .cast::<*mut u8>() = ptr::null_mut();
+                xfree(cmdline.cast());
             }
         } else if cmdchar == K_LUA {
-            AppendNumberToRedobuff(
-                *crate::startup::globals_retired::repeat_luaref
-                    .get()
-                    .cast_const()
-                    .cast::<i32>(),
-            );
+            let luaref =
+                super::read_global::<i32, _>(&crate::startup::globals_retired::repeat_luaref);
+            crate::input::buffer::reovim_AppendNumberToRedobuff(luaref);
             AppendToRedobuff(s(c"\n"));
         }
     }
 }
 
 pub(crate) fn reovim_ops_save_visual_for_gv() {
-    unsafe {
-        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::VISUAL)
-        .cast::<Position>() = *crate::startup::globals_retired::VIsual
-            .get()
-            .cast::<Position>();
-        *field::<Position>(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            BUF_VISUAL_END,
-        ) = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::win::CURSOR);
-        *field::<i32>(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            BUF_VISUAL_MODE,
-        ) = reovim_base::editor_globals::visual_mode();
-        restore_visual_mode();
-        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::VISUAL_CURSWANT) =
-            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<*mut c_void>(),
-            )
-            .field(reovim_state::typed_refs::win::CURSWANT);
-        *field::<i32>(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-            BUF_VISUAL_MODE_EVAL,
-        ) = reovim_base::editor_globals::visual_mode();
+    let visual_pos: Position = super::read_global(&crate::startup::globals_retired::VIsual);
+    let win = super::curwin_live();
+    let cursor = win.read(win::CURSOR);
+    let curswant = win.read(win::CURSWANT);
+    {
+        let mut buf = super::curbuf_live_mut();
+        buf.write(BUF_VISUAL_POS, visual_pos);
+        buf.write(super::BUF_VISUAL_END, cursor);
+        buf.write(
+            BUF_VISUAL_MODE_FIELD,
+            reovim_base::editor_globals::visual_mode(),
+        );
+    }
+    restore_visual_mode();
+    {
+        let mut buf = super::curbuf_live_mut();
+        buf.write(buf::VISUAL_CURSWANT, curswant);
+        buf.write(
+            BUF_VISUAL_MODE_EVAL_FIELD,
+            reovim_base::editor_globals::visual_mode(),
+        );
+    }
+}
+
+fn select_reindent_getter(
+    lisp: bool,
+    use_expr_for_lisp: bool,
+    has_indentexpr: bool,
+) -> unsafe extern "C" fn() -> i32 {
+    if lisp {
+        if use_expr_for_lisp {
+            get_expr_indent
+        } else {
+            get_lisp_indent
+        }
+    } else if has_indentexpr {
+        get_expr_indent
+    } else {
+        get_c_indent
     }
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_op_reindent_internal(oap: *mut c_void) {
+    let buf = super::curbuf_live();
+    let getter = select_reindent_getter(
+        buf.read(buf::LISP) != 0,
+        use_indentexpr_for_lisp(),
+        !buf.read_cstr_bytes(buf::INDENTEXPR).is_empty(),
+    );
+    // SAFETY: Caller passes a valid `oparg_T*` and `getter` matches the C indent callback ABI.
     unsafe {
-        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::LISP)
-            != 0
-        {
-            if use_indentexpr_for_lisp() {
-                op_reindent(oap, get_expr_indent);
-            } else {
-                op_reindent(oap, get_lisp_indent);
-            }
-            return;
-        }
-        let inde = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::INDENTEXPR)
-        .cast::<*const u8>();
-        op_reindent(
-            oap,
-            if *inde != 0 {
-                get_expr_indent
-            } else {
-                get_c_indent
-            },
-        );
+        op_reindent(oap, getter);
     }
 }
 
@@ -817,8 +708,10 @@ pub(crate) use clearopbeep as reovim_ops_clearopbeep;
 pub(crate) use clearop as reovim_ops_clearop;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) -> bool {
+    // SAFETY: Caller passes a valid `OperatorArguments` (`oparg_T*`) on the main editor thread.
     unsafe {
-        let regname = *field::<i32>(p, OP_REGNAME);
+        let oap = &*p.cast::<OperatorArguments>();
+        let regname = oap.register;
         if regname != i32::from(b'_') {
             let mut reg = ptr::null_mut();
             let mut did_yank = false;
@@ -832,16 +725,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_delete_yank(p: *mut c_void) ->
                 op_yank_reg(p.cast(), false, reg, append);
                 did_yank = true;
             }
-            let motion_type = *field::<i32>(p, OP_MOTION_TYPE);
-            let line_count = *field::<i32>(p, OP_LINE_COUNT);
-            let use_reg_one = *field::<bool>(p, OP_USE_REG_ONE);
-            if motion_type == K_MT_LINE_WISE || line_count > 1 || use_reg_one {
+            if oap.motion == K_MT_LINE_WISE || oap.line_count > 1 || oap.use_register_one {
                 shift_delete_registers(append);
                 reg = get_y_register(1);
                 op_yank_reg(p.cast(), false, reg, false);
                 did_yank = true;
             }
-            if regname == 0 && motion_type != K_MT_LINE_WISE && line_count == 1 {
+            if regname == 0 && oap.motion != K_MT_LINE_WISE && oap.line_count == 1 {
                 reg = get_yank_register(i32::from(b'-'), YREG_YANK);
                 op_yank_reg(p.cast(), false, reg, false);
                 did_yank = true;
@@ -868,11 +758,11 @@ pub(crate) fn reovim_ops_extmark_splice(
     new_col: i32,
     new_byte: i64,
 ) {
+    let curbuf_ptr = super::curbuf_live().as_ptr();
+    // SAFETY: `curbuf` is a live buffer on the main editor thread.
     unsafe {
         extmark_splice(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
+            curbuf_ptr,
             start_row,
             start_col,
             old_row,
@@ -888,50 +778,208 @@ pub(crate) fn reovim_ops_extmark_splice(
 
 pub(crate) use update_screen as reovim_ops_update_screen;
 
+/// Unwind-safe RAII guard that temporarily clears `'showbreak'` globally and on `curwin`.
+struct ShowbreakGuard {
+    saved_global_sbr: *mut u8,
+    saved_win_sbr: *mut u8,
+}
+
+impl ShowbreakGuard {
+    fn enter() -> Self {
+        let empty =
+            super::read_global::<*mut u8, _>(&crate::startup::globals_retired::empty_string_option);
+        let saved_global_sbr = super::swap_global(&crate::startup::globals_retired::p_sbr, empty);
+        let mut win = super::curwin_live_mut();
+        let saved_win_sbr = win.as_ref().read(win::SHOWBREAK);
+        win.write(win::SHOWBREAK, empty);
+        Self {
+            saved_global_sbr,
+            saved_win_sbr,
+        }
+    }
+}
+
+impl Drop for ShowbreakGuard {
+    fn drop(&mut self) {
+        super::write_global(
+            &crate::startup::globals_retired::p_sbr,
+            self.saved_global_sbr,
+        );
+        super::curwin_live_mut().write(win::SHOWBREAK, self.saved_win_sbr);
+    }
+}
+
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_getvcols_no_showbreak(
     min_pos: *mut Position,
     max_pos: *mut Position,
     left: *mut i32,
     right: *mut i32,
 ) {
+    let _guard = ShowbreakGuard::enter();
+    let curwin_ptr = super::curwin_live().as_ptr();
+    // SAFETY: Caller supplies valid `Position` and column output pointers; `curwin` is live.
     unsafe {
-        let saved_sbr = *crate::startup::globals_retired::p_sbr
-            .get()
-            .cast::<*mut u8>();
-        let w_sbr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::win::SHOWBREAK);
-        let saved_w_sbr = *w_sbr;
-        *crate::startup::globals_retired::p_sbr
-            .get()
-            .cast::<*mut u8>() = *crate::startup::globals_retired::empty_string_option
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        *w_sbr = *crate::startup::globals_retired::empty_string_option
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        getvcols(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            min_pos,
-            max_pos,
-            left,
-            right,
-        );
-        *crate::startup::globals_retired::p_sbr
-            .get()
-            .cast::<*mut u8>() = saved_sbr;
-        *w_sbr = saved_w_sbr;
+        getvcols(curwin_ptr, min_pos, max_pos, left, right);
     }
 }
 
 pub(crate) use bomb_size as reovim_ops_bomb_size;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PosInfoCounts {
+    word_cursor: i64,
+    word_total: i64,
+    char_cursor: i64,
+    char_total: i64,
+    byte_cursor: i64,
+    byte_total: i64,
+    bom: i64,
+}
+
+impl PosInfoCounts {
+    fn from_array(counts: &[i64; 7]) -> Self {
+        Self {
+            word_cursor: counts[0],
+            word_total: counts[1],
+            char_cursor: counts[2],
+            char_total: counts[3],
+            byte_cursor: counts[4],
+            byte_total: counts[5],
+            bom: counts[6],
+        }
+    }
+
+    fn is_single_byte_text(&self) -> bool {
+        self.char_cursor == self.byte_cursor && self.char_total == self.byte_total
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PosInfoMode {
+    Visual {
+        cols: Option<i64>,
+        selected_lines: i32,
+    },
+    Normal {
+        col: i32,
+        virtcol: i32,
+        line: i32,
+        line_len: i32,
+        tabsize: i32,
+    },
+}
+
+fn format_col_pair(col: i32, virtcol: i32) -> String {
+    if col == virtcol {
+        format!("{col}")
+    } else {
+        format!("{col}-{virtcol}")
+    }
+}
+
+fn format_pos_info_message(
+    mode: PosInfoMode,
+    ml_line_count: i32,
+    counts: &PosInfoCounts,
+) -> String {
+    let mut msg = match mode {
+        PosInfoMode::Visual {
+            cols,
+            selected_lines,
+        } => {
+            let cols_prefix = match cols {
+                Some(c) => format!("{c} Cols; "),
+                None => String::new(),
+            };
+            if counts.is_single_byte_text() {
+                format!(
+                    "Selected {cols_prefix}{} of {} Lines; {} of {} Words; {} of {} Bytes",
+                    i64::from(selected_lines),
+                    i64::from(ml_line_count),
+                    counts.word_cursor,
+                    counts.word_total,
+                    counts.byte_cursor,
+                    counts.byte_total,
+                )
+            } else {
+                format!(
+                    "Selected {cols_prefix}{} of {} Lines; {} of {} Words; {} of {} Chars; {} of {} Bytes",
+                    i64::from(selected_lines),
+                    i64::from(ml_line_count),
+                    counts.word_cursor,
+                    counts.word_total,
+                    counts.char_cursor,
+                    counts.char_total,
+                    counts.byte_cursor,
+                    counts.byte_total,
+                )
+            }
+        }
+        PosInfoMode::Normal {
+            col,
+            virtcol,
+            line,
+            line_len,
+            tabsize,
+        } => {
+            let b1 = format_col_pair(col, virtcol);
+            let b2 = format_col_pair(line_len, tabsize);
+            if counts.is_single_byte_text() {
+                format!(
+                    "Col {b1} of {b2}; Line {} of {}; Word {} of {}; Byte {} of {}",
+                    i64::from(line),
+                    i64::from(ml_line_count),
+                    counts.word_cursor,
+                    counts.word_total,
+                    counts.byte_cursor,
+                    counts.byte_total,
+                )
+            } else {
+                format!(
+                    "Col {b1} of {b2}; Line {} of {}; Word {} of {}; Char {} of {}; Byte {} of {}",
+                    i64::from(line),
+                    i64::from(ml_line_count),
+                    counts.word_cursor,
+                    counts.word_total,
+                    counts.char_cursor,
+                    counts.char_total,
+                    counts.byte_cursor,
+                    counts.byte_total,
+                )
+            }
+        }
+    };
+    if counts.bom > 0 {
+        let mut bom_buf = [0u8; 64];
+        let n = crate::message::format_into_stack_buf(
+            &mut bom_buf,
+            format_args!("(+{} for BOM)", counts.bom),
+        );
+        if let Ok(suffix) = core::str::from_utf8(&bom_buf[..n]) {
+            msg.push_str(suffix);
+        }
+    }
+    msg
+}
+
+/// Unwind-safe RAII guard that temporarily clears `'shortmess'` during `g<C-G>` display.
+struct ShortmessGuard {
+    saved_p_shm: *mut u8,
+}
+
+impl ShortmessGuard {
+    fn clear() -> Self {
+        let saved_p_shm =
+            super::swap_global(&crate::startup::globals_retired::p_shm, s(c"").cast_mut());
+        Self { saved_p_shm }
+    }
+}
+
+impl Drop for ShortmessGuard {
+    fn drop(&mut self) {
+        super::write_global(&crate::startup::globals_retired::p_shm, self.saved_p_shm);
+    }
+}
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
     l_visual_active: bool,
@@ -942,144 +990,52 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
     line_count_selected: i32,
     counts: *const i64,
 ) {
+    let ml_line_count = super::curbuf_live().line_count();
+    // SAFETY: Caller passes a 7-element `counts` array, valid `min_pos`/`max_pos`/`oap`, and live editor globals.
     unsafe {
-        let mut buf1 = [0u8; 50];
-        let mut buf2 = [0u8; 40];
-        let word_count_cursor = *counts;
-        let word_count = *counts.add(1);
-        let char_count_cursor = *counts.add(2);
-        let char_count = *counts.add(3);
-        let byte_count_cursor = *counts.add(4);
-        let byte_count = *counts.add(5);
-        let bom_count = *counts.add(6);
-        let ml_line_count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast::<*mut c_void>(),
-        )
-        .field(reovim_state::typed_refs::buf::LINES);
-
-        if l_visual_active {
-            if l_visual_mode == CTRL_V
-                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::startup::globals_retired::curwin
-                        .get()
-                        .cast::<*mut c_void>(),
-                )
-                .field(reovim_state::typed_refs::win::CURSWANT)
-                    < MAXCOL
-            {
-                getvcols(
-                    *crate::startup::globals_retired::curwin
-                        .get()
-                        .cast::<*mut c_void>(),
-                    min_pos,
-                    max_pos,
-                    &raw mut (*min_pos).col,
-                    &raw mut (*max_pos).col,
-                );
-                let start_vcol = *field::<i32>(oap, OP_START_VCOL);
-                let end_vcol = *field::<i32>(oap, OP_END_VCOL);
-                let cols = i64::from(end_vcol) + 1 - i64::from(start_vcol);
-                let mut col_buf = [0u8; 64];
-                let n = crate::message::format_into_stack_buf(
-                    &mut col_buf,
-                    format_args!("{cols} Cols; "),
-                );
-                crate::message::copy_bytes_to_buf(buf1.as_mut_ptr(), buf1.len(), &col_buf[..n]);
-            } else {
-                buf1[0] = 0;
+        let parsed_counts = PosInfoCounts::from_array(&*counts.cast::<[i64; 7]>());
+        let mode = if l_visual_active {
+            let cols =
+                if l_visual_mode == CTRL_V && super::curwin_live().read(win::CURSWANT) < MAXCOL {
+                    getvcols(
+                        super::curwin_live().as_ptr(),
+                        min_pos,
+                        max_pos,
+                        &raw mut (*min_pos).col,
+                        &raw mut (*max_pos).col,
+                    );
+                    let oap_ref = &*oap.cast::<OperatorArguments>();
+                    Some(i64::from(oap_ref.end_column) + 1 - i64::from(oap_ref.start_column))
+                } else {
+                    None
+                };
+            PosInfoMode::Visual {
+                cols,
+                selected_lines: line_count_selected,
             }
-            let b1 = CStr::from_ptr(buf1.as_ptr().cast()).to_string_lossy();
-            let msg = if char_count_cursor == byte_count_cursor && char_count == byte_count {
-                format!(
-                    "Selected {b1}{} of {} Lines; {word_count_cursor} of {word_count} Words; {byte_count_cursor} of {byte_count} Bytes",
-                    i64::from(line_count_selected),
-                    i64::from(ml_line_count),
-                )
-            } else {
-                format!(
-                    "Selected {b1}{} of {} Lines; {word_count_cursor} of {word_count} Words; {char_count_cursor} of {char_count} Chars; {byte_count_cursor} of {byte_count} Bytes",
-                    i64::from(line_count_selected),
-                    i64::from(ml_line_count),
-                )
-            };
-            crate::message::copy_bytes_to_buf(
-                crate::startup::globals_retired::IObuff.get().cast::<u8>(),
-                IOSIZE,
-                msg.as_bytes(),
-            );
         } else {
-            let p = get_cursor_line_ptr();
-            validate_virtcol(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<*mut c_void>(),
-            );
-            let cur = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<*mut c_void>(),
-            )
-            .field(reovim_state::typed_refs::win::CURSOR);
-            let virtcol = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast::<*mut c_void>(),
-            )
-            .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
-            col_print(buf1.as_mut_ptr(), buf1.len(), cur.col + 1, virtcol + 1);
-            col_print(
-                buf2.as_mut_ptr(),
-                buf2.len(),
-                get_cursor_line_len(),
-                linetabsize_col(0, p),
-            );
-            let b1 = CStr::from_ptr(buf1.as_ptr().cast()).to_string_lossy();
-            let b2 = CStr::from_ptr(buf2.as_ptr().cast()).to_string_lossy();
-            let msg = if char_count_cursor == byte_count_cursor && char_count == byte_count {
-                format!(
-                    "Col {b1} of {b2}; Line {} of {}; Word {word_count_cursor} of {word_count}; Byte {byte_count_cursor} of {byte_count}",
-                    i64::from(cur.line),
-                    i64::from(ml_line_count),
-                )
-            } else {
-                format!(
-                    "Col {b1} of {b2}; Line {} of {}; Word {word_count_cursor} of {word_count}; Char {char_count_cursor} of {char_count}; Byte {byte_count_cursor} of {byte_count}",
-                    i64::from(cur.line),
-                    i64::from(ml_line_count),
-                )
-            };
-            crate::message::copy_bytes_to_buf(
-                crate::startup::globals_retired::IObuff.get().cast::<u8>(),
-                IOSIZE,
-                msg.as_bytes(),
-            );
-        }
-        if bom_count > 0 {
-            let mut bom_buf = [0u8; 64];
-            let n = crate::message::format_into_stack_buf(
-                &mut bom_buf,
-                format_args!("(+{bom_count} for BOM)"),
-            );
-            crate::message::append_bytes_to_buf(
-                crate::startup::globals_retired::IObuff.get().cast::<u8>(),
-                IOSIZE,
-                &bom_buf[..n],
-            );
-        }
-        let p = *crate::startup::globals_retired::p_shm
-            .get()
-            .cast::<*mut u8>();
-        *crate::startup::globals_retired::p_shm
-            .get()
-            .cast::<*mut u8>() = s(c"").cast_mut();
-        if *crate::startup::globals_retired::p_ch
-            .get()
-            .cast_const()
-            .cast::<i64>()
-            < 1
-        {
+            let p = crate::cursor::reovim_get_cursor_line_ptr();
+            let win = super::curwin_live();
+            crate::cursor::viewport::validate_vcol(win.raw());
+            let win = super::curwin_live();
+            let cur = win.read(win::CURSOR);
+            let virtcol = win.read(win::VIRTUAL_COLUMN);
+            PosInfoMode::Normal {
+                col: cur.col + 1,
+                virtcol: virtcol + 1,
+                line: cur.line,
+                line_len: crate::cursor::reovim_get_cursor_line_len(),
+                tabsize: linetabsize_col(0, p),
+            }
+        };
+        let msg_text = format_pos_info_message(mode, ml_line_count, &parsed_counts);
+        crate::message::copy_bytes_to_buf(
+            crate::startup::globals_retired::IObuff.get().cast::<u8>(),
+            IOSIZE,
+            msg_text.as_bytes(),
+        );
+        let _shm_guard = ShortmessGuard::clear();
+        if super::read_global::<i64, _>(&crate::startup::globals_retired::p_ch) < 1 {
             msg_start();
             reovim_base::editor_globals::set_msg_scroll(1);
         }
@@ -1090,10 +1046,23 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_message(
                 .cast::<u8>(),
             0,
         );
-        *crate::startup::globals_retired::p_shm
-            .get()
-            .cast::<*mut u8>() = p;
     }
+}
+
+fn pos_info_dict_entries(l_visual_active: bool, counts: &[i64; 6]) -> [(&'static CStr, i64); 6] {
+    let (bytes_key, chars_key, words_key) = if l_visual_active {
+        (c"visual_bytes", c"visual_chars", c"visual_words")
+    } else {
+        (c"cursor_bytes", c"cursor_chars", c"cursor_words")
+    };
+    [
+        (c"words", counts[0]),
+        (c"chars", counts[1]),
+        (c"bytes", counts[2]),
+        (bytes_key, counts[3]),
+        (chars_key, counts[4]),
+        (words_key, counts[5]),
+    ]
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_dict(
@@ -1101,41 +1070,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_pos_info_dict(
     l_visual_active: bool,
     counts: *const i64,
 ) {
+    // SAFETY: Caller passes a valid `dict_T*` and a 6-element `counts` array.
     unsafe {
-        tv_dict_add_nr(d.cast(), s(c"words"), 5, *counts);
-        tv_dict_add_nr(d.cast(), s(c"chars"), 5, *counts.add(1));
-        tv_dict_add_nr(d.cast(), s(c"bytes"), 5, *counts.add(2));
-        tv_dict_add_nr(
-            d.cast(),
-            if l_visual_active {
-                s(c"visual_bytes")
-            } else {
-                s(c"cursor_bytes")
-            },
-            12,
-            *counts.add(3),
-        );
-        tv_dict_add_nr(
-            d.cast(),
-            if l_visual_active {
-                s(c"visual_chars")
-            } else {
-                s(c"cursor_chars")
-            },
-            12,
-            *counts.add(4),
-        );
-        tv_dict_add_nr(
-            d.cast(),
-            if l_visual_active {
-                s(c"visual_words")
-            } else {
-                s(c"cursor_words")
-            },
-            12,
-            *counts.add(5),
-        );
+        let entries = pos_info_dict_entries(l_visual_active, &*counts.cast::<[i64; 6]>());
+        for (key, value) in entries {
+            tv_dict_add_nr(d.cast(), s(key), key.to_bytes().len(), value);
+        }
     }
+}
+
+fn str2nr_flags(do_bin: bool, do_oct: bool, do_hex: bool) -> i32 {
+    (if do_bin { STR2NR_BIN } else { 0 })
+        | (if do_oct { STR2NR_OCT } else { 0 })
+        | (if do_hex { STR2NR_HEX } else { 0 })
 }
 
 pub(crate) unsafe extern "C-unwind" fn reovim_ops_str2nr(
@@ -1149,11 +1096,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_str2nr(
     maxlen: i32,
     overflow: *mut bool,
 ) {
+    let mut n = 0u64;
+    let what = str2nr_flags(do_bin, do_oct, do_hex);
+    // SAFETY: Caller supplies a valid NUL-terminated `start` string and writable out-pointers.
     unsafe {
-        let mut n = 0u64;
-        let what = (if do_bin { STR2NR_BIN } else { 0 })
-            + (if do_oct { STR2NR_OCT } else { 0 })
-            + (if do_hex { STR2NR_HEX } else { 0 });
         vim_str2nr(
             start,
             prep,
@@ -1191,23 +1137,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
     incrp: *mut i32,
     prev_pstart: *mut *mut u8,
 ) -> *mut u8 {
+    let mut csarg = crate::input::empty_character_size_context();
+    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live().raw(), lnum, line);
+    // SAFETY: Caller supplies a NUL-terminated `line` and valid mutable `bdp`/`incrp`/`prev_pstart` pointers.
     unsafe {
-        let mut csarg = crate::input::empty_character_size_context();
-        let cstype = init_charsize_arg(
-            &raw mut csarg,
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            line,
-        ) != 0;
-        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(line.cast()));
-        let mut vcol = (*bdp).start_vcol;
+        let bd = &mut *bdp;
+        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(line.cast()));
+        let mut vcol = bd.start_vcol;
         while vcol < target && *ci.ptr != 0 {
             let incr = win_charsize(
                 cstype,
                 vcol,
-                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                CStr::from_ptr(ci.ptr.cast()),
                 ci.chr.value,
                 &mut csarg,
             )
@@ -1215,16 +1156,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_start(
             *incrp = incr;
             vcol += incr;
             if ascii_iswhite(ci.chr.value) {
-                (*bdp).pre_whitesp += incr;
-                (*bdp).pre_whitesp_c += 1;
+                bd.pre_whitesp += incr;
+                bd.pre_whitesp_c += 1;
             } else {
-                (*bdp).pre_whitesp = 0;
-                (*bdp).pre_whitesp_c = 0;
+                bd.pre_whitesp = 0;
+                bd.pre_whitesp_c = 0;
             }
             *prev_pstart = ci.ptr;
-            ci = utfc_next(ci);
+            ci = crate::cursor::plines::next(ci);
         }
-        (*bdp).start_vcol = vcol;
+        bd.start_vcol = vcol;
         ci.ptr
     }
 }
@@ -1238,59 +1179,54 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_block_scan_end(
     incrp: *mut i32,
     prev_pend: *mut *mut u8,
 ) -> *mut u8 {
+    let mut csarg = crate::input::empty_character_size_context();
+    let cstype = crate::cursor::plines::init(&mut csarg, super::curwin_live().raw(), lnum, line);
+    // SAFETY: Caller supplies NUL-terminated `line`/`pend` and valid mutable out-pointers.
     unsafe {
-        let mut csarg = crate::input::empty_character_size_context();
-        let cstype = init_charsize_arg(
-            &raw mut csarg,
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            lnum,
-            line,
-        ) != 0;
-        let mut ci = utf_ptr2_str_char_info(core::ffi::CStr::from_ptr(pend.cast()));
+        let mut ci = utf_ptr2_str_char_info(CStr::from_ptr(pend.cast()));
         let mut vcol = *vcolp;
         while vcol <= target && *ci.ptr != 0 {
             *prev_pend = ci.ptr;
             *incrp = win_charsize(
                 cstype,
                 vcol,
-                core::ffi::CStr::from_ptr(ci.ptr.cast()),
+                CStr::from_ptr(ci.ptr.cast()),
                 ci.chr.value,
                 &mut csarg,
             )
             .width;
             vcol += *incrp;
-            ci = utfc_next(ci);
+            ci = crate::cursor::plines::next(ci);
         }
         *vcolp = vcol;
         ci.ptr
     }
 }
 
+fn opfunc_motion_label(motion_type: i32) -> &'static CStr {
+    match motion_type {
+        0 => c"char",
+        1 => c"line",
+        _ => c"block",
+    }
+}
+
 pub(crate) fn reovim_ops_opfunc_call(motion_type: i32) {
+    let label = opfunc_motion_label(motion_type);
+    let mut argv = [
+        Typval {
+            v_type: VAR_STRING,
+            v_lock: 0,
+            vval: TypvalPayload {
+                v_string: s(label).cast_mut(),
+            },
+        },
+        Typval::default(),
+    ];
+    let _guard = OpfuncCallGuard::enter();
+    let mut rettv = Typval::default();
+    // SAFETY: Main-thread `'operatorfunc'` callback invocation with initialized `Typval` args and return slot.
     unsafe {
-        let label = match motion_type {
-            0 => s(c"char"),
-            1 => s(c"line"),
-            _ => s(c"block"),
-        };
-        let mut argv = [
-            Typval {
-                v_type: VAR_STRING,
-                v_lock: 0,
-                vval: TypvalPayload {
-                    v_string: label.cast_mut(),
-                },
-            },
-            Typval {
-                v_type: VAR_UNKNOWN,
-                v_lock: 0,
-                vval: TypvalPayload { _raw: 0 },
-            },
-        ];
-        let _guard = OpfuncCallGuard::enter();
-        let mut rettv = Typval::default();
         if callback_call(
             opfunc_cb_ptr().cast(),
             1,
@@ -1307,17 +1243,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_vvcol(
     start: *mut i32,
     end: *mut i32,
 ) {
+    let win = super::curwin_live().raw();
+    // SAFETY: Caller supplies a valid `Position` pointer and optional mutable `start`/`end` pointers.
     unsafe {
-        getvvcol(
-            *crate::startup::globals_retired::curwin
-                .get()
-                .cast::<*mut c_void>(),
-            pos,
-            start,
-            ptr::null_mut(),
-            end,
-        )
-    };
+        crate::cursor::plines::vvcol(win, &mut *pos, start.as_mut(), None, end.as_mut());
+    }
 }
 
 pub(crate) use stuffnumReadbuff as reovim_ops_stuffnum;
@@ -1755,9 +1685,12 @@ pub(super) fn encode_ve_state(f: u32) -> u32 {
 #[cfg(test)]
 mod operators_retired_safe_tests {
     use super::{
-        K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, empty_opfunc_callback,
-        encode_ve_state, opfunc_cb_ptr, reovim_ops_alpha_upper, reovim_ops_is_command_key,
-        reovim_ops_is_lua_key,
+        K_COMMAND, K_LUA, K_OPT_VE_FLAG_ALL, K_OPT_VE_FLAG_ONEMORE, PosInfoCounts, PosInfoMode,
+        STR2NR_BIN, STR2NR_HEX, STR2NR_OCT, decode_cstr_char_info, empty_opfunc_callback,
+        encode_ve_state, format_col_pair, format_pos_info_message, format_shift_message_into,
+        get_c_indent, get_expr_indent, get_lisp_indent, opfunc_cb_ptr, opfunc_motion_label,
+        pos_info_dict_entries, reovim_ops_alpha_upper, reovim_ops_is_command_key,
+        reovim_ops_is_lua_key, select_reindent_getter, str2nr_flags, utf_ptr2_str_char_info,
     };
 
     #[test]
@@ -1801,5 +1734,136 @@ mod operators_retired_safe_tests {
         assert_eq!(reovim_ops_alpha_upper(i32::from(b'5')), -1);
         assert_eq!(reovim_ops_alpha_upper(-1), -1);
         assert_eq!(reovim_ops_alpha_upper(0x100), -1);
+    }
+
+    #[test]
+    fn decode_cstr_char_info_handles_ascii_multibyte_and_invalid_sequences() {
+        let ascii = utf_ptr2_str_char_info(c"abc");
+        assert_eq!(ascii.chr.value, i32::from(b'a'));
+        assert_eq!(ascii.chr.len, 1);
+
+        let empty = utf_ptr2_str_char_info(c"");
+        assert_eq!(empty.chr.value, 0);
+        assert_eq!(empty.chr.len, 1);
+
+        let utf8 = utf_ptr2_str_char_info(c"한글");
+        assert_eq!(utf8.chr.value, 0xD55C);
+        assert_eq!(utf8.chr.len, 3);
+
+        let mut dummy = 0u8;
+        let ptr = &raw mut dummy;
+        let truncated = decode_cstr_char_info(b"\xea\xb0", ptr);
+        assert_eq!(truncated.ptr, ptr);
+        assert_eq!(truncated.chr.value, -1);
+        assert_eq!(truncated.chr.len, 1);
+
+        let orphan_cont = decode_cstr_char_info(b"\x80\x80", ptr);
+        assert!(orphan_cont.chr.value < 0);
+        assert_eq!(orphan_cont.chr.len, 1);
+    }
+
+    #[test]
+    fn format_shift_message_handles_singular_plural_and_direction() {
+        let mut buf = [0u8; 96];
+        let n1 = format_shift_message_into(&mut buf, 1, true, 1);
+        assert_eq!(&buf[..n1], b"1 line >ed 1 time");
+
+        let n2 = format_shift_message_into(&mut buf, 5, false, 2);
+        assert_eq!(&buf[..n2], b"5 lines <ed 2 times");
+    }
+
+    #[test]
+    fn select_reindent_getter_dispatches_lisp_expr_and_c_modes() {
+        assert!(core::ptr::fn_addr_eq(
+            select_reindent_getter(true, true, false),
+            get_expr_indent as unsafe extern "C" fn() -> i32
+        ));
+        assert!(core::ptr::fn_addr_eq(
+            select_reindent_getter(true, false, true),
+            get_lisp_indent as unsafe extern "C" fn() -> i32
+        ));
+        assert!(core::ptr::fn_addr_eq(
+            select_reindent_getter(false, false, true),
+            get_expr_indent as unsafe extern "C" fn() -> i32
+        ));
+        assert!(core::ptr::fn_addr_eq(
+            select_reindent_getter(false, true, false),
+            get_c_indent as unsafe extern "C" fn() -> i32
+        ));
+    }
+
+    #[test]
+    fn format_pos_info_message_formats_visual_normal_and_bom() {
+        let ascii_counts = PosInfoCounts::from_array(&[2, 10, 8, 40, 8, 40, 0]);
+        assert_eq!(
+            format_pos_info_message(
+                PosInfoMode::Visual {
+                    cols: Some(4),
+                    selected_lines: 3,
+                },
+                20,
+                &ascii_counts,
+            ),
+            "Selected 4 Cols; 3 of 20 Lines; 2 of 10 Words; 8 of 40 Bytes"
+        );
+
+        let utf8_counts = PosInfoCounts::from_array(&[1, 5, 3, 10, 5, 16, 3]);
+        assert_eq!(
+            format_pos_info_message(
+                PosInfoMode::Normal {
+                    col: 2,
+                    virtcol: 5,
+                    line: 4,
+                    line_len: 10,
+                    tabsize: 10,
+                },
+                12,
+                &utf8_counts,
+            ),
+            "Col 2-5 of 10; Line 4 of 12; Word 1 of 5; Char 3 of 10; Byte 5 of 16(+3 for BOM)"
+        );
+        assert_eq!(format_col_pair(4, 4), "4");
+        assert_eq!(format_col_pair(4, 8), "4-8");
+    }
+
+    #[test]
+    fn pos_info_dict_entries_switches_keys_for_visual_and_normal() {
+        let counts = [1, 2, 3, 4, 5, 6];
+        let visual = pos_info_dict_entries(true, &counts);
+        assert_eq!(
+            visual,
+            [
+                (c"words", 1),
+                (c"chars", 2),
+                (c"bytes", 3),
+                (c"visual_bytes", 4),
+                (c"visual_chars", 5),
+                (c"visual_words", 6),
+            ]
+        );
+        let normal = pos_info_dict_entries(false, &counts);
+        assert_eq!(
+            normal[3..],
+            [
+                (c"cursor_bytes", 4),
+                (c"cursor_chars", 5),
+                (c"cursor_words", 6),
+            ]
+        );
+    }
+
+    #[test]
+    fn str2nr_flags_and_opfunc_motion_label_map_inputs() {
+        assert_eq!(str2nr_flags(false, false, false), 0);
+        assert_eq!(str2nr_flags(true, false, true), STR2NR_BIN | STR2NR_HEX);
+        assert_eq!(
+            str2nr_flags(true, true, true),
+            STR2NR_BIN | STR2NR_OCT | STR2NR_HEX
+        );
+
+        assert_eq!(opfunc_motion_label(0), c"char");
+        assert_eq!(opfunc_motion_label(1), c"line");
+        assert_eq!(opfunc_motion_label(2), c"block");
+        assert_eq!(opfunc_motion_label(99), c"block");
     }
 }
