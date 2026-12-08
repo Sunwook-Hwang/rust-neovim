@@ -1979,6 +1979,8 @@ pub mod buf {
     pub const DELETED_CODEPOINTS: FieldOffset<BufferTag, usize> = FieldOffset::new(12728);
     /// `offsetof(buf_T, deleted_codeunits)` (`size_t`)
     pub const DELETED_CODEUNITS: FieldOffset<BufferTag, usize> = FieldOffset::new(12736);
+    /// `offsetof(buf_T, b_p_bomb)` (`int`)
+    pub const BOMB: FieldOffset<BufferTag, i32> = FieldOffset::new(10140);
     /// `offsetof(buf_T, b_p_def)` (`char *`)
     pub const DEFINE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10456);
     /// `offsetof(buf_T, b_p_inc)` (`char *`)
@@ -3402,6 +3404,7 @@ mod tests {
         assert_aligned(buf::DELETED_BYTES2);
         assert_aligned(buf::DELETED_CODEPOINTS);
         assert_aligned(buf::DELETED_CODEUNITS);
+        assert_aligned(buf::BOMB);
         assert_aligned(buf::DEFINE);
         assert_aligned(buf::INCLUDE);
         assert_aligned(buf::FLUSH_COUNT);

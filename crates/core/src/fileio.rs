@@ -127,30 +127,17 @@ extern "C" fn reovim_fileio_time_differs(
     ns != mtime_ns || sec.abs_diff(mtime) > slop
 }
 
-unsafe extern "C" fn reovim_fileio_store_metadata(
-    sec: *mut i64,
-    ns: *mut i64,
-    size: *mut u64,
-    mode: *mut i32,
+/// Pure Safe Rust metadata writer storing file mtime, size, and mode onto a live buffer.
+pub(super) fn store_buffer_metadata(
+    buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     time: i64,
     nsec: i64,
     length: u64,
     permissions: u64,
 ) {
-    // SAFETY: Caller provides valid writable out-pointers for `sec`, `ns`, `size`, and `mode`.
-    unsafe {
-        *sec = time;
-        *ns = nsec;
-        *size = length;
-        *mode = permissions as i32;
-    }
-}
-
-unsafe extern "C" fn reovim_fileio_adjust_write_line(line: *mut i32, offset: i32) {
-    // SAFETY: Caller provides a valid writable `line` pointer.
-    unsafe {
-        if *line != 0 {
-            *line += offset;
-        }
-    }
+    use reovim_base::typed_refs::buf as bf;
+    buf.write(bf::MTIME, time);
+    buf.write(bf::MTIME_NS, nsec);
+    buf.write(bf::ORIG_SIZE, length);
+    buf.write(bf::ORIG_MODE, permissions as i32);
 }

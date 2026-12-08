@@ -434,38 +434,39 @@ unsafe fn show_utf8() {
     }
 }
 unsafe fn mb_check_adjust_col(window: *mut c_void) {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
+    use reovim_base::typed_refs::{LiveWindowMut, win};
+    // SAFETY: Caller passes a live writable `win_T*` on the editor main thread.
     unsafe {
-        let cursor = window
-            .cast::<u8>()
-            .add(retired::mbyte_hf::window_cursor())
-            .cast::<Position>();
-        let old = (*cursor).col;
+        let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
+            return;
+        };
+        let mut cursor = live_win.read(win::CURSOR);
+        let old = cursor.col;
         if old == 0 {
             return;
         }
-        let buffer = *window
-            .cast::<u8>()
-            .add(retired::mbyte_hf::window_buffer())
-            .cast::<*mut c_void>();
-        let line = retired::mbyte_hf::get_line(buffer, (*cursor).line);
+        let Some(live_buf) = live_win.as_ref().buffer() else {
+            return;
+        };
+        let line = retired::mbyte_hf::get_line(live_buf.as_ptr(), cursor.line);
         let len = garray::string_len(line) as i32;
         if len == 0 || old < 0 {
-            (*cursor).col = 0;
+            cursor.col = 0;
         } else {
             if old > len {
-                (*cursor).col = len - 1;
+                cursor.col = len - 1;
             }
-            (*cursor).col -= utf_head_off(line, line.offset((*cursor).col as isize));
+            cursor.col -= utf_head_off(line, line.offset(cursor.col as isize));
         }
-        let p = line.offset((*cursor).col as isize);
-        if (*cursor).extra == 1
+        let p = line.offset(cursor.col as isize);
+        if cursor.extra == 1
             && *p != 9
             && retired::mbyte_hf::print(utf8::reovim_utf_ptr2char(p))
             && retired::mbyte_hf::cells(p) > 1
         {
-            (*cursor).extra = 0;
+            cursor.extra = 0;
         }
+        live_win.write(win::CURSOR, cursor);
     }
 }
 export!(reovim_enc_canon_props, enc_canon_props, (name: *const u8) -> i32);
@@ -931,7 +932,7 @@ fn find_illegal_utf8_offset(bytes: &[u8]) -> Option<usize> {
 }
 
 unsafe fn utf_find_illegal() {
-    use reovim_base::typed_refs::win;
+    use reovim_base::typed_refs::{buf, win};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
@@ -947,11 +948,7 @@ unsafe fn utf_find_illegal() {
             fd: ptr::null_mut(),
             fail: false,
         };
-        let encoding = *curbuf
-            .as_ptr()
-            .cast::<u8>()
-            .add(retired::mbyte_hf::buffer_encoding())
-            .cast::<*mut u8>();
+        let encoding = curbuf.read(buf::FILEENCODING);
         if enc_canon_props(encoding) & 1 != 0 {
             let p_enc = *crate::startup::globals_retired::p_enc
                 .get()

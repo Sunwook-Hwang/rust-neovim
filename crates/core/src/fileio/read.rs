@@ -249,16 +249,7 @@ impl Reader {
             if self.i.newfile() && !self.i.stdin() && !self.i.buffer() && !self.i.fifo() {
                 reovim_os_fileinfo(name, &mut info);
                 let (sec, ns) = info.modified_time();
-                super::reovim_fileio_store_metadata(
-                    live_b.field_ptr(buf::MTIME),
-                    live_b.field_ptr(buf::MTIME_NS),
-                    live_b.field_ptr(buf::ORIG_SIZE),
-                    live_b.field_ptr(buf::ORIG_MODE),
-                    sec,
-                    ns,
-                    info.size,
-                    info.mode,
-                );
+                super::store_buffer_metadata(&mut live_b, sec, ns, info.size, info.mode);
                 live_b.write(buf::MTIME_READ, sec);
                 live_b.write(buf::MTIME_READ_NS, ns);
                 #[cfg(unix)]

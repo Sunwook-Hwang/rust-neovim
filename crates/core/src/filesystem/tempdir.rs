@@ -89,10 +89,13 @@ unsafe fn open_dir() {
     }
     // SAFETY: `vim_tempdir_dp` is main-thread module state and `dir_ptr` is NUL-terminated.
     unsafe {
-        if (*vim_tempdir_dp.get()).is_null() {
+        if vim_tempdir_dp
+            .load(core::sync::atomic::Ordering::Relaxed)
+            .is_null()
+        {
             let dir = crate::ffi::libc_ext::opendir(dir_ptr);
             if !dir.is_null() {
-                *vim_tempdir_dp.get() = dir;
+                vim_tempdir_dp.store(dir, core::sync::atomic::Ordering::Relaxed);
                 crate::fileio::retired::temp_lock(dir);
             }
         }

@@ -12,10 +12,9 @@ use crate::{
         reovim_utfc_ptrlen2schar_direct,
     },
     text_unicode::{
-        reovim_text_allow_break, reovim_text_bom_size, reovim_text_break_after,
-        reovim_text_break_before, reovim_text_charlen, reovim_text_cluster_adv,
-        reovim_text_clusters, reovim_text_copy_char, reovim_text_mb_unescape,
-        reovim_text_utf_compare,
+        bom_size_bytes, reovim_text_allow_break, reovim_text_break_after, reovim_text_break_before,
+        reovim_text_charlen, reovim_text_cluster_adv, reovim_text_clusters, reovim_text_copy_char,
+        reovim_text_mb_unescape, reovim_text_utf_compare,
     },
     unicode::{
         CellInterval, WidthOptions, reovim_mb_class, reovim_string_cells, reovim_unicode_ptr2cells,
@@ -32,7 +31,7 @@ use core::{
     ptr,
 };
 use reovim_base::SyncCell;
-use reovim_base::typed_refs::{BufferRef, WindowRef};
+use reovim_base::typed_refs::{buf, win};
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::nl_langinfo;
@@ -50,14 +49,6 @@ pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     // SAFETY: Caller passes a valid UTF-8 byte slice `(buf, len)` for screen-char interning.
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
 }
-
-const WIN_W_BUFFER: usize = 8;
-const WIN_W_CURSOR: usize = 136;
-const BUF_B_ML_LINE_COUNT: usize = 8;
-const BUF_B_CHARTAB: usize = 5592;
-const BUF_B_P_BIN: usize = 10136;
-const BUF_B_P_BOMB: usize = 10140;
-const BUF_B_P_FENC: usize = 10400;
 
 const K_SPECIAL: i32 = 128;
 const KS_SPECIAL: i32 = 254;
@@ -531,22 +522,6 @@ pub mod mbyte_hf {
         crate::utf8proc::tolower(a0)
     }
     #[inline(always)]
-    pub fn current_win() -> *const *mut c_void {
-        (crate::startup::globals_retired::curwin
-            .get()
-            .cast_const()
-            .cast::<*mut u8>())
-        .cast()
-    }
-    #[inline(always)]
-    pub fn window_cursor() -> usize {
-        WIN_W_CURSOR
-    }
-    #[inline(always)]
-    pub fn window_buffer() -> usize {
-        WIN_W_BUFFER
-    }
-    #[inline(always)]
     pub fn iconv_status() -> i32 {
         REOVIM_ICONV_STATUS.load(core::sync::atomic::Ordering::Relaxed)
     }
@@ -558,50 +533,31 @@ pub mod mbyte_hf {
     pub fn errnos() -> *const i32 {
         REOVIM_ICONV_ERRNOS.as_ptr()
     }
-    #[inline(always)]
-    pub fn buffer_encoding() -> usize {
-        BUF_B_P_FENC
-    }
-    #[inline(always)]
-    pub fn buffer_lines() -> usize {
-        BUF_B_ML_LINE_COUNT
-    }
 }
 
 pub use super::reovim_enc_canon_props as enc_canon_props;
 
-pub unsafe extern "C" fn bomb_size() -> i32 {
-    // SAFETY: `curbuf` is an initialized `buf_T*` on the main thread with valid option fields.
-    unsafe {
-        let Some(buf_ref) = BufferRef::from_raw(
-            *crate::startup::globals_retired::curbuf
-                .get()
-                .cast_const()
-                .cast::<*mut c_void>(),
-        ) else {
-            return 0;
-        };
-        let buf = buf_ref.as_ptr().cast::<u8>();
-        let fenc = *buf.add(BUF_B_P_FENC).cast::<*const u8>();
-        let bomb = *buf.add(BUF_B_P_BOMB).cast::<i32>() != 0;
-        let bin = *buf.add(BUF_B_P_BIN).cast::<i32>() != 0;
-        reovim_text_bom_size(fenc, bomb, bin)
+pub extern "C" fn bomb_size() -> i32 {
+    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+        return 0;
+    };
+    let bomb = live_buf.read(buf::BOMB) != 0;
+    let bin = live_buf.read(buf::BINARY) != 0;
+    if !bomb || bin {
+        return 0;
     }
+    bom_size_bytes(live_buf.read_cstr_bytes(buf::FILEENCODING), bomb, bin)
 }
 
 pub use crate::text_unicode::reovim_text_remove_bom as remove_bom;
 
 pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
+    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+        return 0;
+    };
+    let chartab = live_buf.field_ptr(buf::CHARTAB).cast::<u64>();
     // SAFETY: `curbuf` is initialized and `p` points to a valid UTF-8 byte sequence.
-    unsafe {
-        let chartab = (*crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut u8>())
-        .add(BUF_B_CHARTAB)
-        .cast::<u64>();
-        reovim_mb_class(p, chartab, reovim_unicode_property)
-    }
+    unsafe { reovim_mb_class(p, chartab, reovim_unicode_property) }
 }
 
 pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> i32 {
@@ -886,16 +842,12 @@ pub extern "C" fn utf_printable(c: i32) -> bool {
 }
 
 pub unsafe extern "C" fn utf_class(c: i32) -> i32 {
+    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+        return 0;
+    };
+    let chartab = live_buf.field_ptr(buf::CHARTAB).cast::<u64>();
     // SAFETY: `curbuf` is initialized on the main thread and has a valid `b_chartab` table.
-    unsafe {
-        let chartab = (*crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut u8>())
-        .add(BUF_B_CHARTAB)
-        .cast::<u64>();
-        reovim_utf_class(c, chartab, reovim_unicode_property)
-    }
+    unsafe { reovim_utf_class(c, chartab, reovim_unicode_property) }
 }
 
 pub unsafe extern "C" fn utf_class_tab(c: i32, chartab: *const u64) -> i32 {
@@ -987,29 +939,15 @@ pub use super::reovim_utf_find_illegal as utf_find_illegal;
 pub use crate::text_unicode::reovim_text_valid as utf_valid_string;
 
 pub unsafe extern "C" fn mb_adjust_cursor() {
+    let (Some(win_ref), Some(buf_ref)) = (
+        crate::value::window::host::curwin_live(),
+        crate::value::window::host::curbuf_live(),
+    ) else {
+        return;
+    };
+    let cursor = win_ref.field_ptr(win::CURSOR).cast::<Position>();
     // SAFETY: `curwin` and `curbuf` are initialized on the main thread.
     unsafe {
-        let (Some(win_ref), Some(buf_ref)) = (
-            WindowRef::from_raw(
-                *crate::startup::globals_retired::curwin
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>(),
-            ),
-            BufferRef::from_raw(
-                *crate::startup::globals_retired::curbuf
-                    .get()
-                    .cast_const()
-                    .cast::<*mut c_void>(),
-            ),
-        ) else {
-            return;
-        };
-        let cursor = win_ref
-            .as_ptr()
-            .cast::<u8>()
-            .add(WIN_W_CURSOR)
-            .cast::<Position>();
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos(buf_ref.as_ptr(), cursor);
     }
 }
@@ -1125,14 +1063,12 @@ pub unsafe extern "C" fn f_getcellwidths(argvars: *mut Value, rettv: *mut Value,
 }
 
 pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let chartab = live_buf.field_ptr(buf::CHARTAB).cast::<u64>();
     // SAFETY: `curbuf` is initialized and Vimscript builtin ABI passes valid `argvars`/`rettv`.
     unsafe {
-        let chartab = (*crate::startup::globals_retired::curbuf
-            .get()
-            .cast_const()
-            .cast::<*mut u8>())
-        .add(BUF_B_CHARTAB)
-        .cast::<u64>();
         reovim_upcall_l4e_t_f_charclass(
             argvars.cast(),
             rettv.cast(),

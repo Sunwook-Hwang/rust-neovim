@@ -20,9 +20,9 @@ use core::{
     ffi::{CStr, c_void},
     mem::{MaybeUninit, size_of},
     ptr,
+    sync::atomic::{AtomicPtr, Ordering},
 };
-use reovim_base::SyncCell;
-use reovim_base::typed_refs::BufferRef;
+use reovim_base::typed_refs::{BufferRef, LiveBufferMut, buf};
 
 #[cfg(target_os = "macos")]
 pub(crate) const MAXPATHL: usize = 1024;
@@ -113,7 +113,7 @@ pub(crate) const TEMP_CANDIDATES: [*const u8; 5] = [
 ];
 
 #[allow(non_upper_case_globals)]
-pub static vim_tempdir_dp: SyncCell<*mut c_void> = SyncCell::new(ptr::null_mut());
+pub static vim_tempdir_dp: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 #[inline]
 pub(super) fn msg_listdo_overwrite() -> i32 {
@@ -550,30 +550,18 @@ fn valid_symlink_len(n: isize, buf_len: usize) -> Option<usize> {
     (n > 0 && n < buf_len).then_some(n)
 }
 
-unsafe fn buf_store_file_info_ref(buf: BufferRef, file_info: &Stat) {
+fn buf_store_file_info_live(buf: &mut LiveBufferMut<'_>, file_info: &Stat) {
     let (sec, nsec) = file_info.modified_time();
-    let ptr = buf.as_ptr();
-    // SAFETY: `buf` is a live `buf_T` with pinned metadata field offsets.
-    unsafe {
-        super::reovim_fileio_store_metadata(
-            ptr.byte_add(crate::value::window::BUFFER_MODIFIED_SECONDS)
-                .cast(),
-            ptr.byte_add(crate::value::window::BUFFER_MODIFIED_NANOSECONDS)
-                .cast(),
-            ptr.byte_add(crate::value::window::READ_MTIME_NS + 8).cast(),
-            ptr.byte_add(crate::value::window::READ_MTIME_NS + 16)
-                .cast(),
-            sec,
-            nsec,
-            file_info.size,
-            file_info.mode,
-        );
-    }
+    super::store_buffer_metadata(buf, sec, nsec, file_info.size, file_info.mode);
 }
 
 pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
-    // SAFETY: Caller passes valid non-null `buf` and `file_info` pointers.
-    unsafe { buf_store_file_info_ref(BufferRef::from_raw_unchecked(buf), &*file_info) }
+    // SAFETY: Caller passes valid non-null `buf` and `file_info` pointers on the main thread.
+    unsafe {
+        if let Some(mut live_buf) = LiveBufferMut::from_raw(buf) {
+            buf_store_file_info_live(&mut live_buf, &*file_info);
+        }
+    }
 }
 pub use super::timestamps::check as c_check_timestamps;
 pub use patterns::translate as c_file_pat_to_reg_pat;
@@ -693,9 +681,11 @@ pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
     // SAFETY: `vim_tempdir_dp` is owned by this module and `dir` is NUL-terminated.
     unsafe {
         #[cfg(unix)]
-        if !(*vim_tempdir_dp.get()).is_null() {
-            closedir(*vim_tempdir_dp.get());
-            *vim_tempdir_dp.get() = ptr::null_mut();
+        {
+            let dp = vim_tempdir_dp.swap(ptr::null_mut(), Ordering::Relaxed);
+            if !dp.is_null() {
+                closedir(dp);
+            }
         }
         remove_recursive(dir.as_ptr());
     }
@@ -772,16 +762,12 @@ pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usi
         )
     }
 }
-pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
-    // SAFETY: Called on the main thread with a valid current buffer pointer.
-    unsafe {
-        let curbuf = *crate::value::window::host::current_buf();
-        super::reovim_fileio_adjust_write_line(
-            curbuf
-                .byte_add(crate::value::window::BUFFER_NOEOL_LINE)
-                .cast(),
-            offset,
-        );
+pub extern "C" fn c_write_lnum_adjust(offset: i32) {
+    if let Some(mut curbuf) = crate::value::window::host::curbuf_live_mut() {
+        let line = curbuf.read(buf::NOEOL_LINE);
+        if line != 0 {
+            curbuf.write(buf::NOEOL_LINE, line + offset);
+        }
     }
 }
 

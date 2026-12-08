@@ -429,7 +429,7 @@ pub unsafe fn reovim_text_remove_bom(p: *mut u8) {
 }
 
 #[inline]
-fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
+pub fn bom_size_bytes(encoding: &[u8], bom: bool, binary: bool) -> i32 {
     if !bom || binary {
         return 0;
     }

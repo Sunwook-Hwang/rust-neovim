@@ -1,5 +1,5 @@
 //! Buffer timestamp checks, FileChangedShell handling and reload decisions.
-use super::{reload, reovim_fileio_store_metadata, reovim_fileio_time_differs, retired};
+use super::{reload, reovim_fileio_time_differs, retired, store_buffer_metadata};
 use crate::{
     allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
@@ -241,11 +241,11 @@ pub unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             result = 1;
             if exists {
                 let (time, nsec) = stat.modified_time();
-                reovim_fileio_store_metadata(sec, ns, size, mode, time, nsec, stat.size, stat.mode);
+                store_buffer_metadata(&mut live_b, time, nsec, stat.size, stat.mode);
             } else {
-                *sec = -1;
-                *size = 0;
-                *mode = 0;
+                live_b.write(buf::MTIME, -1);
+                live_b.write(buf::ORIG_SIZE, 0);
+                live_b.write(buf::ORIG_MODE, 0);
             }
             let name = live_b.read(buf::FNAME);
             let auto = live_b.read(buf::AUTOREAD);
