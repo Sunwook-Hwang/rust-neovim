@@ -483,14 +483,6 @@ fn event(
         1
     }
 }
-macro_rules! export {
-    ($symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
-        /// Host, terminated strings and editor-owned storage follow Native registration contracts.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $symbol($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{($body)()}}
-    };
-}
 pub(super) struct RegisterArgs {
     pub(super) id: i64,
     pub(super) event: i32,
@@ -554,23 +546,46 @@ pub(super) fn reovim_autocmd_delete_event(group: i32, event_number: i32, text: *
         group,
     )
 }
-export!(reovim_autocmd_remove_buffer,(buffer:*mut c_void)->(),|| {
-
-    let mut active=*ACTIVE;
-    while !active.is_null() {if (*active).buffer==*field::<i32>(buffer,super::BUFFER_NUMBER){(*active).buffer=0;}active=(*active).next;}
-    for e in 0..crate::autocmd::registry::COUNT {
-        let commands=crate::autocmd::registry::COMMANDS.add(e as usize);let mut i=0;
-        while i<(*commands).size {
-            let ac=(*commands).items.add(i);let pat=(*ac).pattern;
-            if !pat.is_null() && (*pat).buffer==*field::<i32>(buffer,super::BUFFER_NUMBER) {
-                registry::release(&mut *ac);
-                if *VERBOSE>=6 {super::retired::verbose_enter();crate::message::smsg_fmt(0,c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),&[crate::message::FormatArg::Str((*super::NAMES.add(e as usize)).name),crate::message::FormatArg::Signed(i64::from(*field::<i32>(buffer,super::BUFFER_NUMBER)))]);super::retired::verbose_leave();}
+pub fn reovim_autocmd_remove_buffer(buffer: *mut c_void, _h: *const c_void) {
+    // SAFETY: Caller passes a valid `buf_T` pointer on the main thread while `ACTIVE` and `COMMANDS` are live.
+    unsafe {
+        let mut active = *ACTIVE;
+        let bnum = *field::<i32>(buffer, super::BUFFER_NUMBER);
+        while !active.is_null() {
+            if (*active).buffer == bnum {
+                (*active).buffer = 0;
             }
-            i+=1;
+            active = (*active).next;
+        }
+        for e in 0..crate::autocmd::registry::COUNT {
+            let commands = crate::autocmd::registry::COMMANDS.add(e as usize);
+            let mut i = 0;
+            while i < (*commands).size {
+                let ac = (*commands).items.add(i);
+                let pat = (*ac).pattern;
+                if !pat.is_null() && (*pat).buffer == bnum {
+                    registry::release(&mut *ac);
+                    if *VERBOSE >= 6 {
+                        super::retired::verbose_enter();
+                        crate::message::smsg_fmt(
+                            0,
+                            c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),
+                            &[
+                                crate::message::FormatArg::Str(
+                                    (*super::NAMES.add(e as usize)).name,
+                                ),
+                                crate::message::FormatArg::Signed(i64::from(bnum)),
+                            ],
+                        );
+                        super::retired::verbose_leave();
+                    }
+                }
+                i += 1;
+            }
         }
     }
     registry::cleanup();
-});
+}
 crate::foundations::layout!(
     reovim_autocmd_registration_layout,
     ActiveCommand {

@@ -588,16 +588,16 @@ fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
         result
     }
 }
-macro_rules! export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Host/editor states and input pointers follow Native active autocommand lifetime rules.
-pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{$body}}
- };
+pub fn reovim_autocmd_getnext(
+    _c: i32,
+    cookie: *mut c_void,
+    _indent: i32,
+    _concat: bool,
+    _h: *const c_void,
+) -> *mut u8 {
+    // SAFETY: Caller passes a valid mutable `ActiveCommand` cookie pointer on the main thread.
+    unsafe { getnext(&mut *cookie.cast()) }
 }
-export!(reovim_autocmd_next,(apc:*mut ActiveCommand)->(),{next(&mut *apc)});
-export!(reovim_autocmd_callback,(ac:*const Command,apc:*const ActiveCommand)->bool,{callback(&callback_snapshot(&*ac),&*apc)});
-export!(reovim_autocmd_getnext,(_c:i32,cookie:*mut c_void,_indent:i32,_concat:bool)->*mut u8,{getnext(&mut *cookie.cast())});
 pub fn reovim_autocmd_has_match(
     event: i32,
     short: *mut u8,
@@ -606,11 +606,42 @@ pub fn reovim_autocmd_has_match(
 ) -> bool {
     has(event, short, buf)
 }
-export!(reovim_autocmd_termresponse,(sequence:ApiString)->(),{
- let mut pair=ApiPair{key:ApiString{data:c"sequence".as_ptr().cast_mut().cast(),size:8},value:ApiObject{kind:4,data:ApiData{string:sequence}}};
- let mut data=ApiObject{kind:6,data:ApiData{dict:ApiDict{size:1,capacity:1,items:&mut pair}}};
- super::retired::apply_autocmds_group(RESPONSE_EVENT,ptr::null_mut(),ptr::null_mut(),true,-3,ptr::null_mut(),ptr::null_mut(),&mut data);super::retired::termresponse_changed.store(true, core::sync::atomic::Ordering::Relaxed);
-});
+pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
+    let mut pair = ApiPair {
+        key: ApiString {
+            data: c"sequence".as_ptr().cast_mut().cast(),
+            size: 8,
+        },
+        value: ApiObject {
+            kind: 4,
+            data: ApiData { string: sequence },
+        },
+    };
+    let mut data = ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: ApiDict {
+                size: 1,
+                capacity: 1,
+                items: &mut pair,
+            },
+        },
+    };
+    // SAFETY: `data` points to a stack-local dict valid for the synchronous `apply_autocmds_group` call.
+    unsafe {
+        super::retired::apply_autocmds_group(
+            RESPONSE_EVENT,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            true,
+            -3,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut data,
+        );
+    }
+    super::retired::termresponse_changed.store(true, core::sync::atomic::Ordering::Relaxed);
+}
 
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
