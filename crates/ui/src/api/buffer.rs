@@ -894,10 +894,12 @@ unsafe fn set_text(
         let line_slice = core::slice::from_raw_parts_mut(lines, n);
         line_slice[0] = first;
         let mut new_byte = first_item.size as isize;
-        for (slot, rep) in line_slice[1..n - 1].iter_mut().zip(&rep_items[1..n - 1]) {
-            let item = rep.data.string;
-            *slot = copy_line(arena, item);
-            new_byte += item.size as isize + 1;
+        if n > 2 {
+            for (slot, rep) in line_slice[1..n - 1].iter_mut().zip(&rep_items[1..n - 1]) {
+                let item = rep.data.string;
+                *slot = copy_line(arena, item);
+                new_byte += item.size as isize + 1;
+            }
         }
         if n > 1 {
             line_slice[n - 1] = last;
