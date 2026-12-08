@@ -141,47 +141,36 @@ fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_navigation_ids[i]
 }
-fn window_number(mut n: i32) -> *mut c_void {
-    // SAFETY: Main-thread window list is initialized.
-    unsafe {
-        let mut p = *super::ranges::first_window();
-        loop {
-            n -= 1;
-            let next_w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .read(reovim_state::typed_refs::win::NEXT);
-            if n <= 0 || next_w.is_null() {
-                break;
-            }
-            p = next_w;
+fn window_number(n: i32) -> *mut c_void {
+    let mut last = ptr::null_mut();
+    let mut remaining = n;
+    for w in crate::value::window::host::windows_live_iter() {
+        last = w.as_ptr();
+        remaining -= 1;
+        if remaining <= 0 {
+            break;
         }
-        p
     }
+    last
 }
 fn selected(e: &Exarg) -> *mut c_void {
-    // SAFETY: Main-thread `curwin`/`firstwin`/`lastwin` globals are initialized.
-    unsafe {
-        if e.addr_count == 0 {
-            return *super::ranges::window();
-        }
-        let mut p = *super::ranges::first_window();
-        let mut n = 0;
-        while !p.is_null() {
-            n += 1;
-            if n == e.line2 {
-                return p;
-            }
-            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                .read(reovim_state::typed_refs::win::NEXT);
-        }
-        *self::last_window()
+    if e.addr_count == 0 {
+        return crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
     }
+    if let Some(idx) = usize::try_from(e.line2).ok().and_then(|n| n.checked_sub(1))
+        && let Some(w) = crate::value::window::host::windows_live_iter().nth(idx)
+    {
+        return w.as_ptr();
+    }
+    crate::value::window::host::lastwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 fn last_tab() -> i32 {
     reovim_cmd_current_tab(ptr::null())
 }
 fn current_tab() -> i32 {
-    // SAFETY: Main-thread `curtab` global is initialized.
-    unsafe { reovim_cmd_current_tab(*super::ranges::tab()) }
+    reovim_cmd_current_tab(
+        crate::value::window::host::curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr()),
+    )
 }
 pub(crate) extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
