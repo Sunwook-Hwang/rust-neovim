@@ -2561,7 +2561,12 @@ fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option
                             push_current_state(index);
                             with_rt_mut(|rt| {
                                 let last = rt.current_state.len() - 1;
-                                update_si_attr_in(&mut rt.current_state, patterns, last, syn_id_attr);
+                                update_si_attr_in(
+                                    &mut rt.current_state,
+                                    patterns,
+                                    last,
+                                    syn_id_attr,
+                                );
                             });
                             break;
                         }
@@ -2669,7 +2674,12 @@ fn syn_sync(window: LiveWindow<'_>, mut start_line: i32, last_valid_lnum: Option
                         with_patterns(key, |patterns| {
                             with_rt_mut(|rt| {
                                 let last = rt.current_state.len() - 1;
-                                update_si_attr_in(&mut rt.current_state, patterns, last, syn_id_attr);
+                                update_si_attr_in(
+                                    &mut rt.current_state,
+                                    patterns,
+                                    last,
+                                    syn_id_attr,
+                                );
                             });
                         });
                     }
@@ -4138,12 +4148,7 @@ fn put_pattern(name: &core::ffi::CStr, delimiter: i32, pat: &SynPattern, hl_id: 
         syn_hf::putchar(i32::from(b' '));
     }
 }
-fn find_endpos(
-    mut index: i32,
-    start: &Pos,
-    out: EndPosTarget<'_>,
-    start_ext: *mut ExtMatch,
-) {
+fn find_endpos(mut index: i32, start: &Pos, out: EndPosTarget<'_>, start_ext: *mut ExtMatch) {
     let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
     let key = block_key(syn_block);
     if index < 0 {
@@ -5354,12 +5359,7 @@ fn classify_id_list_token(token: &[u8]) -> IdListToken<'_> {
     }
 }
 
-fn get_id_list(
-    arg: &mut *mut u8,
-    keylen: i32,
-    list: &mut Option<IdList>,
-    skip: bool,
-) -> i32 {
+fn get_id_list(arg: &mut *mut u8, keylen: i32, list: &mut Option<IdList>, skip: bool) -> i32 {
     // SAFETY: Caller passes valid `*arg` cursor on the main editor thread.
     unsafe {
         let mut p = ptr::null_mut();
@@ -5791,9 +5791,7 @@ fn syn_cmd_keyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                             raw_kw,
                             |tail| syn_hf::advance_slice(tail) as usize,
                             |kw| {
-                                add_keyword(
-                                    block, kw, id, opt.flags, contained, next, conceal,
-                                );
+                                add_keyword(block, kw, id, opt.flags, contained, next, conceal);
                             },
                         );
                         match res {

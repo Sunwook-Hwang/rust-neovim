@@ -1172,8 +1172,8 @@ fn set_current_window(id: i32, err: &mut Error) {
     let win_buf = win
         .read_linked::<BufferTag>(win::BUFFER)
         .map(reovim_state::typed_refs::LiveBuffer::as_ptr);
-    let cur_buf = crate::value::window::host::curbuf_live()
-        .map(reovim_state::typed_refs::LiveBuffer::as_ptr);
+    let cur_buf =
+        crate::value::window::host::curbuf_live().map(reovim_state::typed_refs::LiveBuffer::as_ptr);
     let win_ptr = win.as_ptr();
     let tab = window::reovim_win_find_tabpage(win_ptr);
     let mut saved = helpers::TryState::default();

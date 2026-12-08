@@ -7,7 +7,10 @@ use crate::{
     decoration::ApiError,
     garray::string_len,
 };
-use core::{ffi::{CStr, c_void}, mem, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
 use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf, win};
 #[inline(always)]
 fn ids() -> *const i32 {
@@ -552,11 +555,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg) {
     };
     // SAFETY: `help_win` is a live `win_T` and `e` is a live `Exarg*` on the editor main thread.
     unsafe {
-        crate::value::window::frame::direct::win_close(
-            help_win.as_ptr(),
-            false,
-            (*e).forceit != 0,
-        );
+        crate::value::window::frame::direct::win_close(help_win.as_ptr(), false, (*e).forceit != 0);
     }
 }
 /// Split a `:help` command argument at `\n`, `\r`, or an unescaped `|` (returning the byte
@@ -700,7 +699,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                 })
                 .flatten();
             if let Some(target_win) = target
-                && target_win.buffer().is_some_and(|b| b.read(buf::WINDOWS) > 0)
+                && target_win
+                    .buffer()
+                    .is_some_and(|b| b.read(buf::WINDOWS) > 0)
             {
                 crate::command::ex_docmd_retired::win_enter(target_win.as_ptr(), true);
             } else {
@@ -1217,10 +1218,7 @@ mod tests {
 
         // Keep `@en` when another language variant shares the same base.
         let mixed: &[&[u8]] = &[b"foo@en", b"foo@ja", b"bar@en"];
-        assert_eq!(
-            cleanup_help_tag_lengths(mixed, Some(*b"ja")),
-            vec![6, 3, 3]
-        );
+        assert_eq!(cleanup_help_tag_lengths(mixed, Some(*b"ja")), vec![6, 3, 3]);
     }
 
     #[test]
