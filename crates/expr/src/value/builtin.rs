@@ -166,19 +166,6 @@ pub(crate) fn reovim_builtin_state(args: &mut [Value], ret: &mut Value) {
     }
 }
 
-fn dict_add_cstr(dict: &mut DictMut<'_>, key: &[u8], value: &CStr) {
-    // SAFETY: `dict` is a live `DictMut`, `key` is a valid byte slice, and `value` is a NUL-terminated CStr.
-    unsafe {
-        reovim_tv_dict_add_str_len(
-            dict.as_ptr(),
-            key.as_ptr(),
-            key.len(),
-            value.as_ptr().cast(),
-            -1,
-        );
-    }
-}
-
 pub(crate) fn reovim_builtin_getcharsearch(ret: &mut Value) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut dict) = ret_val.alloc_dict() else {
@@ -202,7 +189,7 @@ pub(crate) fn reovim_builtin_getcharsearch(ret: &mut Value) {
             ),
         )
     };
-    dict_add_cstr(&mut dict, b"char", ch);
+    safe_tv::dict_add_cstr(&mut dict, b"char", ch);
     dict.add_number(b"forward", forward);
     dict.add_number(b"until", until);
 }
@@ -414,7 +401,7 @@ fn append_mark_dict(
     if let Some((bufnr, filename)) = jump {
         dict.add_number(b"bufnr", i64::from(bufnr));
         if let Some(filename) = filename {
-            dict_add_cstr(&mut dict, b"filename", filename);
+            safe_tv::dict_add_cstr(&mut dict, b"filename", filename);
         }
     }
     list.append_dict(dict);

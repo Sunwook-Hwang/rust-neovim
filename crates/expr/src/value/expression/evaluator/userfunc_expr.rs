@@ -632,8 +632,7 @@ fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
 }
 
 fn eval_vim_var(var: VimVarKind) -> i64 {
-    // SAFETY: `VimVarKind` restricts indices to valid scalar `v:` entries on the main thread.
-    unsafe { vars::retired::entry_get_vim_var_nr(var as i32) }
+    vars::vim_var_number(var as i32)
 }
 
 fn eval_leader(op: u8, out: &mut Value) -> bool {

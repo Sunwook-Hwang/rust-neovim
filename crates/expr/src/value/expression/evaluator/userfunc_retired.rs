@@ -108,8 +108,7 @@ thread_local! {
 }
 
 pub(crate) fn reovim_user_testing() -> bool {
-    // SAFETY: Reads `v:testing` on the editor main thread.
-    unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
+    super::super::vars::vim_var_number(VV_TESTING) != 0
 }
 
 #[inline]

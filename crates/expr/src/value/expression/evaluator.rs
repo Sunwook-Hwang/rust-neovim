@@ -628,20 +628,6 @@ fn as_list_ref(v: &Value) -> Option<ListRef<'_>> {
 }
 
 #[inline]
-fn dict_add_bytes(dict: &mut DictMut<'_>, key: &[u8], val: &[u8]) {
-    // SAFETY: `dict` is a live `DictMut` and `key`/`val` are valid byte slices.
-    unsafe {
-        dict_add_str_len(
-            dict.as_ptr(),
-            key.as_ptr(),
-            key.len(),
-            val.as_ptr(),
-            val.len() as i32,
-        );
-    }
-}
-
-#[inline]
 fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
     let Some(&first) = bytes_with_nul.first() else {
         return 0;
@@ -5816,7 +5802,7 @@ fn get_matches_in_str(
         let key: &[u8] = if buffer { b"lnum" } else { b"idx" };
         dict.add_number(key, i64::from(index));
         dict.add_number(b"byteidx", m_start as i64);
-        dict_add_bytes(&mut dict, b"text", &bytes[m_start..m_end]);
+        safe_tv::dict_add_bytes(&mut dict, b"text", &bytes[m_start..m_end]);
         if submatches {
             dict.add_new_list(b"submatches", 9, |list| {
                 for cap in &caps[1..10] {

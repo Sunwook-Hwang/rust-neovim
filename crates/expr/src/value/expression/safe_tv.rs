@@ -757,3 +757,24 @@ pub(crate) fn for_each_dict(v: &Value, mut visit: impl FnMut(&CStr, &Value) -> b
         });
     }
 }
+
+/// Adds a string entry (`key -> val`) to a live mutable Vimscript dictionary.
+#[inline]
+pub(crate) fn dict_add_bytes(dict: &mut crate::value::DictMut<'_>, key: &[u8], val: &[u8]) {
+    // SAFETY: `dict` is a live `DictMut` and `key`/`val` are valid byte slices.
+    unsafe {
+        crate::value::reovim_tv_dict_add_str_len(
+            dict.as_ptr(),
+            key.as_ptr(),
+            key.len(),
+            val.as_ptr(),
+            val.len() as i32,
+        );
+    }
+}
+
+/// Adds a NUL-terminated C string entry (`key -> val`) to a live mutable Vimscript dictionary.
+#[inline]
+pub(crate) fn dict_add_cstr(dict: &mut crate::value::DictMut<'_>, key: &[u8], val: &CStr) {
+    dict_add_bytes(dict, key, val.to_bytes());
+}

@@ -535,9 +535,23 @@ variable!(reovim_vars_get_name,(index:i32)->*mut u8,{
 pub unsafe extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
     slot(index)
 }
-variable!(reovim_vars_get_number,(index:i32)->i64,{
-    (*slot(index)).data.number
-});
+/// Reads the numeric value of a `v:` variable by bounds-checked table index.
+#[inline]
+pub(crate) fn vim_var_number(index: i32) -> i64 {
+    let Ok(idx) = usize::try_from(index) else {
+        return 0;
+    };
+    if idx >= retired::VIMVAR_COUNT {
+        return 0;
+    }
+    // SAFETY: `idx < retired::VIMVAR_COUNT`, so `slot(index)` points to a live `VimVar` `Value`.
+    unsafe { (*slot(index)).data.number }
+}
+/// # Safety
+/// Native variable index is valid for the pinned evaluator.
+pub unsafe extern "C" fn reovim_vars_get_number(index: i32) -> i64 {
+    vim_var_number(index)
+}
 variable!(reovim_vars_get_list,(index:i32)->*mut List,{
     (*slot(index)).data.list
 });
