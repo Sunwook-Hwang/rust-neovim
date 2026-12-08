@@ -176,7 +176,7 @@ syn_upcall!(safe reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::
 syn_upcall!(safe reovim_upcall_l6u_syn_get_sub_char, () -> i32, crate::syntax::reovim_syn_get_sub_char());
 syn_upcall!(reovim_upcall_l6u_syn_present, (w: *mut c_void) -> bool, crate::syntax::entry_syntax_present(w));
 syn_upcall!(reovim_upcall_l6u_syn_get_syntax_name, (xp: *mut c_void, idx: i32) -> *mut u8, crate::syntax::entry_get_syntax_name(xp, idx));
-syn_upcall!(reovim_upcall_l6u_syn_get_syntime_arg, (xp: *mut c_void, idx: i32) -> *mut u8, crate::syntax::entry_get_syntime_arg(xp, idx));
+syn_upcall!(safe reovim_upcall_l6u_syn_get_syntime_arg, (xp: *mut c_void, idx: i32) -> *mut u8, crate::syntax::reovim_get_syntime_arg(xp, idx));
 syn_upcall!(
     safe reovim_upcall_l6u_syn_maybe_enable,
     (),
