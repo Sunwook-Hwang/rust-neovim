@@ -300,9 +300,27 @@ pub(super) enum PathPrepareAction {
 }
 
 pub(super) fn emit_path_ui(event: PathUiEvent<'_>) {
+    match event {
+        PathUiEvent::ErrMatchOnCurrentLine => {
+            let _ = crate::message::emsg_cstr(c"E387: Match is on current line");
+            return;
+        }
+        PathUiEvent::ErrNoDefinition => {
+            let _ = crate::message::emsg_cstr(c"E388: Couldn't find definition");
+            return;
+        }
+        PathUiEvent::ErrNoPattern => {
+            let _ = crate::message::emsg_cstr(c"E389: Couldn't find pattern");
+            return;
+        }
+        _ => {}
+    }
     // SAFETY: Runs on the editor main thread; all string payloads in `PathUiEvent` are valid `&CStr`.
     unsafe {
         match event {
+            PathUiEvent::MsgEnd => {
+                let _ = crate::message::reovim_msg_end();
+            }
             PathUiEvent::IncludedFilesHeader => {
                 crate::message::reovim_msg_puts_title(c"--- Included files ".as_ptr().cast())
             }
@@ -349,24 +367,15 @@ pub(super) fn emit_path_ui(event: PathUiEvent<'_>) {
                 );
                 crate::message::reovim_verbose_leave();
             }
-            PathUiEvent::ErrMatchOnCurrentLine => {
-                crate::message::emsg(c"E387: Match is on current line".as_ptr().cast());
-            }
             PathUiEvent::AllIncludedFound => {
                 crate::message::reovim_msg(c"All included files were found".as_ptr().cast(), 0);
             }
             PathUiEvent::NoIncludedFiles => {
                 crate::message::reovim_msg(c"No included files".as_ptr().cast(), 0);
             }
-            PathUiEvent::ErrNoDefinition => {
-                crate::message::emsg(c"E388: Couldn't find definition".as_ptr().cast());
-            }
-            PathUiEvent::ErrNoPattern => {
-                crate::message::emsg(c"E389: Couldn't find pattern".as_ptr().cast());
-            }
-            PathUiEvent::MsgEnd => {
-                crate::message::reovim_msg_end();
-            }
+            PathUiEvent::ErrMatchOnCurrentLine
+            | PathUiEvent::ErrNoDefinition
+            | PathUiEvent::ErrNoPattern => unreachable!(),
         }
     }
 }
@@ -590,12 +599,7 @@ pub(super) fn clear_last_char_bytes() {
     lastc_bytes.with_borrow_mut(|buf| buf.fill(0));
 }
 pub(super) fn set_last_char_from_code(c: i32) -> i32 {
-    let mut tmp = [0u8; 33];
-    // SAFETY: `tmp` is a 33-byte writable stack buffer (exceeds UTF-8 max length).
-    let len = unsafe { crate::unicode::reovim_utf_char2bytes(c, tmp.as_mut_ptr()) };
-    let n = len.max(0) as usize;
-    set_last_char_bytes(&tmp[..n.min(tmp.len())]);
-    len
+    lastc_bytes.with_borrow_mut(|buf| crate::unicode::char2bytes_slice(c, buf) as i32)
 }
 pub(super) fn with_last_char_bytes<R>(len: usize, f: impl FnOnce(&[u8]) -> R) -> R {
     lastc_bytes.with_borrow(|buf| f(&buf[..len.min(buf.len())]))
@@ -945,3 +949,105 @@ pub unsafe extern "C" fn f_searchcount(argvars: *mut Value, rettv: *mut Value, _
 /// # Safety
 /// Retains the C entry point of the retired `search.c`; same contract as the C function.
 pub use super::reovim_find_pattern_in_path as entry_find_pattern_in_path;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_char_utf8_encoding_and_slice_round_trip() {
+        let saved: [u8; 33] = lastc_bytes.with_borrow(|buf| *buf);
+
+        clear_last_char_bytes();
+        with_last_char_bytes(4, |bytes| assert_eq!(bytes, &[0, 0, 0, 0]));
+
+        let ascii_len = set_last_char_from_code(i32::from(b'a'));
+        assert_eq!(ascii_len, 1);
+        with_last_char_bytes(1, |bytes| assert_eq!(bytes, b"a"));
+
+        let utf_len = set_last_char_from_code('한' as i32);
+        assert_eq!(utf_len, 3);
+        with_last_char_bytes(utf_len as usize, |bytes| {
+            assert_eq!(bytes, "한".as_bytes());
+        });
+
+        let emoji_len = set_last_char_from_code('🦀' as i32);
+        assert_eq!(emoji_len, 4);
+        with_last_char_bytes(emoji_len as usize, |bytes| {
+            assert_eq!(bytes, "🦀".as_bytes());
+        });
+
+        set_last_char_bytes(b"xy");
+        with_last_char_bytes(2, |bytes| assert_eq!(bytes, b"xy"));
+        set_last_char_bytes(b"");
+        with_last_char_bytes(2, |bytes| assert_eq!(bytes, &[0, 0]));
+
+        lastc_bytes.with_borrow_mut(|buf| *buf = saved);
+    }
+
+    #[test]
+    fn stat_cache_entry_pattern_matching_and_update() {
+        let mut entry = StatCacheEntry {
+            cache: SearchStatCache {
+                last: Position {
+                    line: 0,
+                    col: 0,
+                    extra: 0,
+                },
+                stat: SearchStat::default(),
+                changedtick: 0,
+                pattern: ptr::null_mut(),
+                pattern_len: 0,
+                buffer: ptr::null_mut(),
+            },
+            owned_pattern: None,
+        };
+        assert!(!entry.pattern_matches(b"foo"));
+        assert!(!entry.pattern_matches(b""));
+
+        entry.set_pattern(b"foo.*bar");
+        assert_eq!(entry.cache.pattern_len, 8);
+        assert!(entry.pattern_matches(b"foo.*bar"));
+        assert!(!entry.pattern_matches(b"foo"));
+    }
+
+    #[test]
+    fn saved_pattern_slot_and_last_pattern_round_trip() {
+        let prev_search = take_saved_pattern_slot(PatternSlot::Search);
+        let prev_last = take_saved_last_pattern();
+
+        let saved = SavedPattern {
+            pattern: Some(b"needle".to_vec().into_boxed_slice()),
+            magic: true,
+            no_scs: true,
+            timestamp: 42,
+            offset: Offset {
+                dir: b'?',
+                line: true,
+                end: false,
+                amount: 3,
+            },
+            additional: ptr::null_mut(),
+        };
+        set_saved_pattern_slot(PatternSlot::Search, saved);
+        let restored = take_saved_pattern_slot(PatternSlot::Search);
+        assert_eq!(restored.pattern.as_deref(), Some(b"needle".as_slice()));
+        assert!(restored.magic);
+        assert!(restored.no_scs);
+        assert_eq!(restored.timestamp, 42);
+        assert_eq!(restored.offset.dir, b'?');
+        assert_eq!(restored.offset.amount, 3);
+        assert!(take_saved_pattern_slot(PatternSlot::Search).pattern.is_none());
+
+        set_saved_last_pattern(SavedPattern {
+            pattern: Some(b"last".to_vec().into_boxed_slice()),
+            ..SavedPattern::EMPTY
+        });
+        let restored_last = take_saved_last_pattern();
+        assert_eq!(restored_last.pattern.as_deref(), Some(b"last".as_slice()));
+        assert!(take_saved_last_pattern().pattern.is_none());
+
+        set_saved_pattern_slot(PatternSlot::Search, prev_search);
+        set_saved_last_pattern(prev_last);
+    }
+}
