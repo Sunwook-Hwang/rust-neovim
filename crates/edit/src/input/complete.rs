@@ -1349,6 +1349,11 @@ pub(crate) mod host {
     }
 
     #[inline]
+    pub(super) fn buf_cpt() -> FieldOffset<BufferTag, *mut u8> {
+        FieldOffset::new(complete_option_offset())
+    }
+
+    #[inline]
     pub(super) fn buf_scanned() -> FieldOffset<BufferTag, bool> {
         FieldOffset::new(buffer_scan_offsets()[1])
     }
@@ -3412,7 +3417,7 @@ fn ins_compl_make_cyclic() -> i32 {
 }
 
 fn get_cpt_sources_count() -> i32 {
-    let source = host::live_curbuf().read_cstr_bytes(buf::COMPLETE);
+    let source = host::live_curbuf().read_cstr_bytes(host::buf_cpt());
     if source.is_empty() {
         return 0;
     }
@@ -3832,7 +3837,9 @@ pub unsafe fn reovim_set_cpt_callbacks(args: *mut crate::options::OptionSet) -> 
     let new_arr = host::xcalloc_callbacks_slice(source_count as usize);
     lb.write(host::buf_cpt_cbs(), new_arr.as_mut_ptr());
     lb.write(host::buf_cpt_cb_count(), new_arr.len() as i32);
-    let source_bytes = host::live_curbuf().read_cstr_bytes(buf::COMPLETE).to_vec();
+    let source_bytes = host::live_curbuf()
+        .read_cstr_bytes(host::buf_cpt())
+        .to_vec();
     let mut pos = 0usize;
     let mut index = 0usize;
     let mut text = [0u8; 512];
@@ -4746,7 +4753,9 @@ fn setup_cpt_sources() {
         return;
     }
     let mut sources = vec![Source::default(); count as usize];
-    let source_bytes = host::live_curbuf().read_cstr_bytes(buf::COMPLETE).to_vec();
+    let source_bytes = host::live_curbuf()
+        .read_cstr_bytes(host::buf_cpt())
+        .to_vec();
     let mut pos = 0usize;
     let mut index = 0usize;
     let mut text = [0u8; 512];
@@ -4796,7 +4805,9 @@ fn get_callback_if_cpt_func(bytes: &[u8], index: i32) -> *mut Callback {
 }
 
 fn prepare_cpt_compl_funcs() {
-    let original = host::live_curbuf().read_cstr_bytes(buf::COMPLETE).to_vec();
+    let original = host::live_curbuf()
+        .read_cstr_bytes(host::buf_cpt())
+        .to_vec();
     let text_buf = strip_caret_numbers_nul(&original);
     let bytes = &text_buf[..text_buf.len().saturating_sub(1)];
     let mut pos = 0usize;
@@ -5691,11 +5702,11 @@ fn compl_line_matches(expected: &[u8]) -> bool {
 fn cpt_only_builtin_word_sources() -> bool {
     let cur = curbuf();
     let lb = host::live_ref(cur);
-    let source = lb.read(buf::COMPLETE);
+    let source = lb.read(host::buf_cpt());
     if source.is_null() {
         return false;
     }
-    let cpt = lb.read_cstr_bytes(buf::COMPLETE);
+    let cpt = lb.read_cstr_bytes(host::buf_cpt());
     let g = host::ComplGlobals::read();
     let has_tagfunc = !lb.read_cstr_bytes(host::buf_tagfunc()).is_empty() || g.global_tfu_nonempty;
     let has_thesaurusfunc = !local_function_bytes(cur, 2).is_empty() || g.global_tsrfu_nonempty;
@@ -6945,7 +6956,9 @@ fn get_cpt_func_completion_matches(callback: *mut Callback) {
 }
 fn cpt_compl_refresh() {
     ins_compl_make_linear();
-    let original = host::live_curbuf().read_cstr_bytes(buf::COMPLETE).to_vec();
+    let original = host::live_curbuf()
+        .read_cstr_bytes(host::buf_cpt())
+        .to_vec();
     let source_buf = strip_caret_numbers_nul(&original);
     let source_bytes = &source_buf[..source_buf.len().saturating_sub(1)];
     compl_state(|s| s.source_index.set(0));
@@ -9005,7 +9018,9 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
         let src_bytes = if compl_state(|s| s.continuation.get()) & 32 != 0 {
             b".".to_vec()
         } else {
-            host::live_curbuf().read_cstr_bytes(buf::COMPLETE).to_vec()
+            host::live_curbuf()
+                .read_cstr_bytes(host::buf_cpt())
+                .to_vec()
         };
         let mut stripped = strip_caret_numbers_nul(&src_bytes);
         stripped.pop();
