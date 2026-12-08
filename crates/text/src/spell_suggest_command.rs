@@ -1,7 +1,7 @@
 //! The `z=` command: find the bad word under the cursor, list the suggestions, let the user
 //! pick one and replace the word.
 use crate::spell_characters::{self as characters, OFF_B_P_SPL, OFF_W_P_SPELL};
-use crate::spell_dictionary::{repl_from, repl_to};
+use crate::spell_dictionary;
 use crate::spell_language as language;
 use crate::spell_navigation as navigation;
 use crate::spell_suggest_drive::{self as suggest_drive, sps_limit};
@@ -314,21 +314,17 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                 let stp = *sug.ga.data.cast::<Suggest>().add(selected as usize - 1);
                 let word = bytes(stp.word);
                 let after = sug.badptr.add(stp.orglen as usize);
-                allocation::xfree((*repl_from.get()).cast());
-                *repl_from.get() = ptr::null_mut();
-                allocation::xfree((*repl_to.get()).cast());
-                *repl_to.get() = ptr::null_mut();
+                spell_dictionary::clear_repl_pair();
                 if sug.badlen > stp.orglen {
                     let rest = bytes(after);
                     let rest = &rest[..rest.len().min((sug.badlen - stp.orglen) as usize)];
                     let mut to = [word, rest].concat();
                     to.truncate(IOSIZE - 1);
-                    to.push(0);
-                    *repl_from.get() = allocation::xmemdupz(sug.badptr.cast(), sug.badlen as usize);
-                    *repl_to.get() = allocation::xstrdup(to.as_ptr());
+                    let bad_slice = core::slice::from_raw_parts(sug.badptr, sug.badlen as usize);
+                    spell_dictionary::set_repl_pair(bad_slice, &to);
                 } else {
-                    *repl_from.get() = allocation::xmemdupz(sug.badptr.cast(), stp.orglen as usize);
-                    *repl_to.get() = allocation::xstrdup(stp.word);
+                    let bad_slice = core::slice::from_raw_parts(sug.badptr, stp.orglen as usize);
+                    spell_dictionary::set_repl_pair(bad_slice, word);
                 }
 
                 let line_len = bytes(line).len();

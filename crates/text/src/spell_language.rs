@@ -4,7 +4,7 @@ use crate::upcalls::reovim_upcall_l3_same_file_nonunix as same_file_nonunix;
 use crate::{
     regex_types::Prog,
     spell_characters::{self as characters, OFF_B_CJK, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
-    spell_dictionary::{self as dictionary, OFF_W_NEXT, first_lang, int_wordlist},
+    spell_dictionary::{self as dictionary, OFF_W_NEXT},
     spell_file_read,
     spell_models::{Language, Slang},
     upcalls::{
@@ -313,7 +313,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 } else {
                     dont_use_region = true;
                 }
-                let mut language = *first_lang.get();
+                let mut language = dictionary::first_lang_get();
                 while !language.is_null() {
                     let matched = if filename {
                         same_file(name, (*language).sl_fname)
@@ -351,7 +351,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         }
                     }
                 }
-                language = *first_lang.get();
+                language = dictionary::first_lang_get();
                 while !language.is_null() {
                     let matched = if filename {
                         same_file(name, (*language).sl_fname)
@@ -409,7 +409,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 let current_round = round;
                 round += 1;
                 if current_round == 0 {
-                    if (*int_wordlist.get()).is_null() {
+                    if dictionary::int_wordlist_get().is_null() {
                         continue;
                     }
                     dictionary::reovim_spell_dictionary_wordlist_name(file);
@@ -429,7 +429,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                         continue;
                     }
                 }
-                let mut language = *first_lang.get();
+                let mut language = dictionary::first_lang_get();
                 while !language.is_null() {
                     if same_file(file, (*language).sl_fname) {
                         break;

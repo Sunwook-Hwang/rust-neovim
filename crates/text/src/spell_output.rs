@@ -2,8 +2,7 @@
 use crate::{
     regex_types::Position,
     spell_characters::{self as characters, OFF_B_LANGP},
-    spell_dictionary::{self as dictionary, repl_from, repl_to},
-    spell_language as language,
+    spell_dictionary as dictionary, spell_language as language,
     spell_models::{Language, Slang},
     upcalls::{
         reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
@@ -528,29 +527,27 @@ unsafe fn replace() {
         let saved = *cursor();
         let wrap = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>() != 0;
         let mut previous = 0;
-        let from = *repl_from.get();
-        let to = *repl_to.get();
-        if from.is_null() || to.is_null() {
+        let Some((from_buf, to_buf)) = dictionary::clone_repl_pair() else {
             emsg(c"E752: No previous spell replacement".as_ptr().cast());
             return;
-        }
-        let fromlen = text::length(from);
-        let tolen = text::length(to);
+        };
+        let from_bytes = &from_buf[..from_buf.len() - 1];
+        let to_bytes = &to_buf[..to_buf.len() - 1];
+        let fromlen = from_bytes.len();
+        let tolen = to_bytes.len();
         let difference = tolen as i64 - fromlen as i64;
-        let pattern = allocation::reovim_xmalloc(fromlen + 7).cast::<u8>();
-        language::join(
-            pattern,
-            fromlen + 7,
-            &[c"\\V\\<".as_ptr().cast(), from, c"\\>".as_ptr().cast()],
-        );
-        let length = text::length(pattern);
+        let mut pattern_buf = Vec::with_capacity(fromlen + 7);
+        pattern_buf.extend_from_slice(b"\\V\\<");
+        pattern_buf.extend_from_slice(from_bytes);
+        pattern_buf.extend_from_slice(b"\\>\0");
+        let length = pattern_buf.len() - 1;
         *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>() = 0;
         reovim_base::editor_globals::set_sub_nsubs(0);
         reovim_base::editor_globals::set_sub_nlines(0);
         (*cursor()).line = 0;
         loop {
             if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
-                || do_search(pattern, length) == 0
+                || do_search(pattern_buf.as_mut_ptr(), length) == 0
                 || !undo_save_cursor()
             {
                 break;
@@ -559,7 +556,7 @@ unsafe fn replace() {
             if difference <= 0
                 || !crate::spell_lookup::cstr_prefix_eq(
                     core::ffi::CStr::from_ptr(old.add((*cursor()).col as usize).cast()).to_bytes(),
-                    core::ffi::CStr::from_ptr((*repl_to.get()).cast()).to_bytes(),
+                    to_bytes,
                     tolen,
                 )
             {
@@ -568,7 +565,7 @@ unsafe fn replace() {
                 let new = allocation::reovim_xmalloc(size + 1).cast::<u8>();
                 let col = (*cursor()).col as usize;
                 ptr::copy_nonoverlapping(old, new, col);
-                ptr::copy_nonoverlapping(*repl_to.get(), new.add(col), tolen + 1);
+                ptr::copy_nonoverlapping(to_buf.as_ptr(), new.add(col), tolen + 1);
                 let suffix = old.add((*cursor()).col as usize + fromlen);
                 ptr::copy_nonoverlapping(
                     suffix,
@@ -592,11 +589,10 @@ unsafe fn replace() {
         }
         *crate::upcalls::reovim_upcall_l2_undo_global_ptr(30).cast::<i32>() = i32::from(wrap);
         *cursor() = saved;
-        allocation::reovim_xfree(pattern.cast());
         if reovim_base::editor_globals::sub_nsubs() == 0 {
             crate::spell_affix::semsg_fmt(
                 c"E753: Not found: %s".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Str(*repl_from.get())],
+                &[crate::spell_affix::FormatArg::Str(from_buf.as_ptr())],
             );
         } else {
             sub_message(false);

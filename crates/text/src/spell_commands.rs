@@ -2,7 +2,7 @@
 //! and reloading a spell file after it changed.
 use crate::spell_affix::{self as affix, strlen};
 use crate::spell_builder as builder;
-use crate::spell_dictionary::{self as dictionary, first_lang};
+use crate::spell_dictionary as dictionary;
 use crate::spell_file_read as file_read;
 use crate::spell_language::{reovim_spell_language_parse_direct, same_file};
 use crate::spell_wordlist as wordlist;
@@ -77,7 +77,7 @@ pub fn parse_mkspellmem(input: &[u8]) -> Option<MkspellMemLimits> {
 pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
     unsafe {
         let mut didit = false;
-        let mut slang = *first_lang.get();
+        let mut slang = dictionary::first_lang_get();
         while !slang.is_null() {
             if same_file(fname, (*slang).sl_fname) {
                 dictionary::reovim_spell_dictionary_clear(slang);

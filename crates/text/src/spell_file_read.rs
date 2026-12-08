@@ -2,7 +2,7 @@
 use crate::{
     regex_types::Prog,
     spell_characters::{self as characters, Table, did_set_spelltab, spelltab},
-    spell_dictionary::{self as dictionary, first_lang},
+    spell_dictionary as dictionary,
     spell_models::{FromTo, SalItem, Slang},
     upcalls::{
         reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l2_undo_global_ptr,
@@ -1150,8 +1150,8 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
         };
         if ok {
             if old.is_null() && !lang.is_null() {
-                (*p).sl_next = *first_lang.get();
-                *first_lang.get() = p;
+                (*p).sl_next = dictionary::first_lang_get();
+                dictionary::first_lang_set(p);
             }
         } else {
             if !lang.is_null() {

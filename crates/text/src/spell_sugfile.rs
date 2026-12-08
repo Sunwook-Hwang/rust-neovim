@@ -2,7 +2,7 @@
 //! word-number table. Everything lives in Native-visible structures.
 use crate::spell_affix::strlen;
 use crate::spell_dictionary as dictionary;
-use crate::spell_dictionary::first_lang;
+use crate::spell_dictionary;
 use crate::spell_file_read as file_read;
 use crate::spell_language::same_file;
 use crate::spell_models::Slang;
@@ -210,7 +210,7 @@ pub unsafe fn make(spin: *mut c_void, wfname: *const u8) {
         // Use the loaded language when there is one, otherwise read the .spl file back to
         // get the compressed tree of case-folded words.
         let mut free_slang = false;
-        let mut slang = *first_lang.get();
+        let mut slang = spell_dictionary::first_lang_get();
         while !slang.is_null() {
             if same_file(wfname, (*slang).sl_fname) {
                 break;

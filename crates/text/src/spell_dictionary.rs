@@ -15,8 +15,8 @@ use crate::{
         reovim_upcall_l3_regex_free_program as regex_free_program,
     },
 };
+use core::sync::atomic::{AtomicPtr, Ordering};
 use core::{ffi::c_void, mem, ptr};
-use reovim_base::SyncCell;
 use reovim_base::allocation;
 use reovim_base::{
     garray::{self, GArray},
@@ -24,20 +24,74 @@ use reovim_base::{
     hash::reovim_hash_hash,
     hashtab, render, text,
 };
+use std::sync::Mutex;
 
 const BUF_SIZE: usize = 12752;
 
 #[allow(non_upper_case_globals)]
-pub static first_lang: SyncCell<*mut Slang> = SyncCell::new(ptr::null_mut());
+pub static first_lang: AtomicPtr<Slang> = AtomicPtr::new(ptr::null_mut());
 
 #[allow(non_upper_case_globals)]
-pub static int_wordlist: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub static int_wordlist: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
 
 #[allow(non_upper_case_globals)]
-pub static repl_from: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub static repl_from: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 #[allow(non_upper_case_globals)]
-pub static repl_to: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
+pub static repl_to: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+#[inline]
+pub(crate) fn first_lang_get() -> *mut Slang {
+    first_lang.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn first_lang_set(p: *mut Slang) {
+    first_lang.store(p, Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn int_wordlist_get() -> *mut u8 {
+    int_wordlist.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(crate) fn int_wordlist_set(p: *mut u8) {
+    int_wordlist.store(p, Ordering::Relaxed);
+}
+
+#[inline]
+pub(crate) fn int_wordlist_take() -> *mut u8 {
+    int_wordlist.swap(ptr::null_mut(), Ordering::Relaxed)
+}
+
+/// Store the last spell replacement pair (`from`, `to`) as NUL-terminated Safe Rust buffers.
+pub(crate) fn set_repl_pair(from: &[u8], to: &[u8]) {
+    let mut from_buf = Vec::with_capacity(from.len() + 1);
+    from_buf.extend_from_slice(from);
+    from_buf.push(0);
+    let mut to_buf = Vec::with_capacity(to.len() + 1);
+    to_buf.extend_from_slice(to);
+    to_buf.push(0);
+    *repl_from.lock().unwrap_or_else(|e| e.into_inner()) = Some(from_buf);
+    *repl_to.lock().unwrap_or_else(|e| e.into_inner()) = Some(to_buf);
+}
+
+/// Clear the stored spell replacement pair.
+pub(crate) fn clear_repl_pair() {
+    *repl_from.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *repl_to.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Clone the stored spell replacement pair (both NUL-terminated) if both are set.
+pub(crate) fn clone_repl_pair() -> Option<(Vec<u8>, Vec<u8>)> {
+    let from = repl_from
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
+    let to = repl_to.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    Some((from, to))
+}
 
 const OFF_B_SPELL: usize = 11171;
 const OFF_B_P_SWF: usize = 10672;
@@ -549,37 +603,58 @@ unsafe fn open_buffer() -> *mut c_void {
         b
     }
 }
+/// Pure Safe Rust formatter for `<base>.<encoding>.spl\0`, truncated to fit `out`.
+pub(crate) fn format_wordlist_filename(base: &[u8], encoding: &[u8], out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let limit = out.len() - 1;
+    let mut used = 0usize;
+    for part in [base, b".", encoding, b".spl"] {
+        let n = part.len().min(limit - used);
+        out[used..used + n].copy_from_slice(&part[..n]);
+        used += n;
+    }
+    out[used] = 0;
+    used
+}
+
 unsafe fn wordlist_filename(out: *mut u8) {
+    // SAFETY: Caller supplies a 4096-byte writable buffer and valid NUL-terminated wordlist/encoding pointers.
     unsafe {
-        let pieces = [
-            *int_wordlist.get(),
-            c".".as_ptr().cast_mut().cast(),
-            characters::encoding(),
-            c".spl".as_ptr().cast_mut().cast(),
-        ];
-        let mut used = 0;
-        for part in pieces {
-            let size = text::length(part);
-            let n = size.min(4095 - used);
-            ptr::copy_nonoverlapping(part, out.add(used), n);
-            used += n;
-        }
-        *out.add(used) = 0;
+        let base_ptr = int_wordlist_get();
+        let base = if base_ptr.is_null() {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(base_ptr.cast()).to_bytes()
+        };
+        let enc_ptr = characters::encoding();
+        let enc = if enc_ptr.is_null() {
+            &[][..]
+        } else {
+            core::ffi::CStr::from_ptr(enc_ptr.cast()).to_bytes()
+        };
+        let dst = core::slice::from_raw_parts_mut(out, 4096);
+        let _ = format_wordlist_filename(base, enc, dst);
     }
 }
 unsafe fn delete_wordlist() {
+    // SAFETY: `int_wordlist` holds an `xmalloc`-allocated NUL-terminated path or null.
     unsafe {
-        if (*int_wordlist.get()).is_null() {
+        let wl = int_wordlist_get();
+        if wl.is_null() {
             return;
         }
         let mut file = [0; 4096];
-        os_remove(*int_wordlist.get());
+        os_remove(wl);
         wordlist_filename(file.as_mut_ptr());
         os_remove(file.as_ptr());
-        free_slot(int_wordlist.get());
+        let old = int_wordlist_take();
+        allocation::xfree(old.cast());
     }
 }
 unsafe fn free_all() {
+    // SAFETY: Traverses live buffer list and loaded `first_lang` chain during dictionary teardown.
     unsafe {
         let mut b =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(22).cast::<*mut core::ffi::c_void>();
@@ -587,14 +662,13 @@ unsafe fn free_all() {
             garray::ga_clear(field(b, OFF_BUF_LANGP));
             b = *field(b, OFF_B_NEXT);
         }
-        while !(*first_lang.get()).is_null() {
-            let p = *first_lang.get();
-            *first_lang.get() = (*p).sl_next;
+        while !first_lang_get().is_null() {
+            let p = first_lang_get();
+            first_lang_set((*p).sl_next);
             free(p);
         }
         delete_wordlist();
-        free_slot(repl_to.get());
-        free_slot(repl_from.get());
+        clear_repl_pair();
     }
 }
 unsafe fn reload() {
@@ -743,5 +817,23 @@ mod spell_safe_helper_tests {
         assert_eq!(super::longest_syllable_prefix_len(b"chrome", &syls), 3);
         assert_eq!(super::longest_syllable_prefix_len(b"chat", &syls), 2);
         assert_eq!(super::longest_syllable_prefix_len(b"dog", &syls), 0);
+
+        let mut fname = [0xAAu8; 32];
+        let n = super::format_wordlist_filename(b"/tmp/wl", b"utf-8", &mut fname);
+        assert_eq!(&fname[..n], b"/tmp/wl.utf-8.spl");
+        assert_eq!(fname[n], 0);
+        let mut small = [0xAAu8; 8];
+        let ns = super::format_wordlist_filename(b"/tmp/wl", b"utf-8", &mut small);
+        assert_eq!(&small[..ns], b"/tmp/wl");
+        assert_eq!(small[ns], 0);
+
+        super::clear_repl_pair();
+        assert!(super::clone_repl_pair().is_none());
+        super::set_repl_pair(b"teh", b"the");
+        let (from, to) = super::clone_repl_pair().expect("repl pair set");
+        assert_eq!(from, b"teh\0");
+        assert_eq!(to, b"the\0");
+        super::clear_repl_pair();
+        assert!(super::clone_repl_pair().is_none());
     }
 }

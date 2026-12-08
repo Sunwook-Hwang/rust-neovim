@@ -2,7 +2,7 @@
 //! `:spellgood` and friends), and choosing the default 'spellfile' name.
 use crate::spell_builder as builder;
 use crate::spell_characters::{OFF_B_LANGP, OFF_B_P_SPL};
-use crate::spell_dictionary::{OFF_BUF_LANGP, int_wordlist};
+use crate::spell_dictionary::{self as dictionary, OFF_BUF_LANGP};
 use crate::upcalls::{
     reovim_upcall_l3_directory_exists as directory_exists,
     reovim_upcall_l3_get_xdg_home as get_xdg_home, reovim_upcall_l3_os_fopen as os_fopen,
@@ -142,13 +142,14 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         let mut fname: *mut u8;
         if idx == 0 {
             // use internal wordlist
-            if (*int_wordlist.get()).is_null() {
-                *int_wordlist.get() = tempname();
-                if (*int_wordlist.get()).is_null() {
+            if dictionary::int_wordlist_get().is_null() {
+                let tmp = tempname();
+                if tmp.is_null() {
                     return;
                 }
+                dictionary::int_wordlist_set(tmp);
             }
-            fname = *int_wordlist.get();
+            fname = dictionary::int_wordlist_get();
         } else {
             // If 'spellfile' isn't set figure out a good default value.
             if *get_spellfile() == 0 {
