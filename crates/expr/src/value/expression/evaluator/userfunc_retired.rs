@@ -101,7 +101,7 @@ thread_local! {
         })
     };
     static FUNCARGS: core::cell::UnsafeCell<GArray> =
-        const { core::cell::UnsafeCell::new(crate::value::expression::empty_byte_garray(0)) };
+        const { core::cell::UnsafeCell::new(crate::value::expression::empty_zeroed_garray()) };
     static CURRENT_FUNCCAL: core::cell::UnsafeCell<*mut Call> =
         const { core::cell::UnsafeCell::new(ptr::null_mut()) };
     static FUNCCAL_STACK: core::cell::UnsafeCell<*mut SavedCall> =

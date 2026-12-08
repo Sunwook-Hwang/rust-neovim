@@ -152,7 +152,7 @@ thread_local! {
     static REDIR_VARNAME: core::cell::UnsafeCell<*mut u8> =
         const { core::cell::UnsafeCell::new(ptr::null_mut()) };
     static REDIR_GA: core::cell::UnsafeCell<GArray> =
-        const { core::cell::UnsafeCell::new(crate::value::expression::empty_byte_garray(0)) };
+        const { core::cell::UnsafeCell::new(crate::value::expression::empty_zeroed_garray()) };
 }
 
 pub(super) const VIMVAR_COUNT: usize = 107;

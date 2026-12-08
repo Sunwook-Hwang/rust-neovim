@@ -3498,7 +3498,7 @@ pub(super) const fn empty_callback_reader() -> crate::value::abi_types::Callback
     crate::value::abi_types::CallbackReader {
         callback: empty_callback(),
         dict: ptr::null_mut(),
-        buffer: crate::value::expression::empty_byte_garray(0),
+        buffer: crate::value::expression::empty_zeroed_garray(),
         eof: false,
         buffered: false,
         forward_error: false,

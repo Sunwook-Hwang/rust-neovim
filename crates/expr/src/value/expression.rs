@@ -34,6 +34,19 @@ pub(crate) const fn empty_value() -> Value {
     Value::from_scalar(crate::value::ScalarSnapshot::Unknown, 0)
 }
 
+/// Safe `const` zeroed `GArray` (`itemsize = 0`, `growsize = 0`, `data = null`) for
+/// lazily-initialized growarrays that check `itemsize == 0` before calling `ga_init`.
+#[inline]
+pub(crate) const fn empty_zeroed_garray() -> GArray {
+    GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 0,
+        growsize: 0,
+        data: ptr::null_mut(),
+    }
+}
+
 /// Safe `const` byte `GArray` (replaces `MaybeUninit::<GArray>::uninit()` + `reovim_ga_init`).
 #[inline]
 pub(crate) const fn empty_byte_garray(growsize: i32) -> GArray {
@@ -3323,5 +3336,24 @@ mod safe_helper_tests {
         assert!(is_valid_dict_extend_action(b"force"));
         assert!(is_valid_dict_extend_action(b"error"));
         assert!(!is_valid_dict_extend_action(b"other"));
+    }
+
+    #[test]
+    fn empty_zeroed_garray_preserves_zero_itemsize_for_lazy_init() {
+        let zeroed = super::empty_zeroed_garray();
+        assert_eq!(zeroed.len, 0);
+        assert_eq!(zeroed.maxlen, 0);
+        assert_eq!(zeroed.itemsize, 0);
+        assert_eq!(zeroed.growsize, 0);
+        assert!(zeroed.data.is_null());
+
+        let byte_ga = super::empty_byte_garray(80);
+        assert_eq!(byte_ga.itemsize, 1);
+        assert_eq!(byte_ga.growsize, 80);
+        assert!(byte_ga.data.is_null());
+
+        let cb_reader = super::evaluator::empty_callback_reader();
+        assert_eq!(cb_reader.buffer.itemsize, 0);
+        assert_eq!(cb_reader.buffer.growsize, 0);
     }
 }
