@@ -58,6 +58,37 @@ type SafeMethod = (&'static CStr, SafeLuaFn);
 use stack::LuvStack;
 pub(super) type RawHandle = *mut c_void;
 
+/// 16-byte aligned zeroed heap storage for opaque libuv handles and requests.
+///
+/// Backed by `Vec<Aligned16>` rather than `Box<[Aligned16]>` so moving ownership into
+/// `HandleData`/`WorkPayload`/`ThreadNotify` does not retag or invalidate the raw pointer
+/// already handed to libuv.
+#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+struct Aligned16([u8; 16]);
+
+pub(super) struct OwnedUvStorage(Vec<Aligned16>);
+
+impl OwnedUvStorage {
+    /// Allocates at least `byte_len` zero-initialized bytes with 16-byte alignment.
+    #[inline]
+    pub(super) fn new_zeroed(byte_len: usize) -> Self {
+        let chunks = byte_len.div_ceil(16).max(1);
+        Self(vec![Aligned16([0u8; 16]); chunks])
+    }
+
+    /// Returns a stable raw mutable pointer to the underlying 16-byte aligned storage.
+    #[inline]
+    pub(super) fn as_mut_ptr(&mut self) -> *mut c_void {
+        self.0.as_mut_ptr().cast()
+    }
+
+    #[cfg(test)]
+    pub(super) fn byte_len(&self) -> usize {
+        self.0.len() * 16
+    }
+}
+
 /// Validate a `uv_async` Lua userdata at `index` and return its underlying `uv_async_t` pointer.
 pub(in crate::lua) fn raw_async_handle(
     lua: crate::lua::stack::LuaStack,
@@ -317,6 +348,26 @@ fn result_stack(s: LuvStack, status: i32) -> i32 {
     }
     s.push_integer(status as isize);
     1
+}
+
+#[cfg(test)]
+mod owned_uv_storage_safe_tests {
+    use super::OwnedUvStorage;
+
+    #[test]
+    fn owned_uv_storage_is_16_byte_aligned_and_stable_across_move() {
+        let mut s0 = OwnedUvStorage::new_zeroed(0);
+        assert_eq!(s0.byte_len(), 16);
+        assert_eq!(s0.as_mut_ptr().addr() % 16, 0);
+
+        let mut s1 = OwnedUvStorage::new_zeroed(97);
+        assert_eq!(s1.byte_len(), 112);
+        let ptr_before = s1.as_mut_ptr();
+        assert_eq!(ptr_before.addr() % 16, 0);
+        let mut moved = s1;
+        assert_eq!(moved.as_mut_ptr(), ptr_before);
+        assert_eq!(moved.byte_len(), 112);
+    }
 }
 
 #[cfg(test)]

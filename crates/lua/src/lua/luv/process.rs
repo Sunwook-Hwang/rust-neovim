@@ -251,9 +251,10 @@ fn spawn(s: LuvStack) -> i32 {
     // The handle has its metatable, callback and registry root before `uv::spawn`.
     let pid_or_err: Result<isize, i32> = unsafe {
         let ctx = context(s);
-        let process = handle::alloc(s, KIND);
+        let mut storage = handle::alloc(s, KIND);
+        let process = storage.as_mut_ptr();
         uv::prepare(process);
-        let data = handle::setup(s, ctx, process, KIND);
+        let data = handle::setup(s, ctx, storage, KIND);
         if has_cb {
             handle::set_callback(s, &mut *data, CallbackSlot::Event, 3);
         }

@@ -574,12 +574,14 @@ pub(super) fn luv_setgid(s: LuvStack) -> i32 {
     set_posix_id(s, gid, libc::setgid, "Error setting GID")
 }
 
+#[derive(Default)]
 #[repr(C)]
 struct UvTimeval {
     tv_sec: libc::c_long,
     tv_usec: libc::c_long,
 }
 
+#[derive(Default)]
 #[repr(C)]
 struct UvRusage {
     ru_utime: UvTimeval,
@@ -629,23 +631,14 @@ fn push_rusage_table(s: LuvStack, r: &UvRusage) {
 }
 
 fn rusage_query(s: LuvStack, op: unsafe fn(*mut core::ffi::c_void) -> i32) -> i32 {
-    let mut rusage = core::mem::MaybeUninit::<UvRusage>::zeroed();
-    // SAFETY: `UvRusage` matches libuv's `uv_rusage_t` ABI; initialized on success.
-    let res = unsafe {
-        let ret = op(rusage.as_mut_ptr().cast());
-        if ret < 0 {
-            Err(ret)
-        } else {
-            Ok(rusage.assume_init())
-        }
-    };
-    match res {
-        Ok(r) => {
-            push_rusage_table(s, &r);
-            1
-        }
-        Err(ret) => s.push_uv_error(ret, None),
+    let mut rusage = UvRusage::default();
+    // SAFETY: `UvRusage` matches libuv's `uv_rusage_t` ABI and is initialized to zeroes.
+    let ret = unsafe { op((&raw mut rusage).cast()) };
+    if ret < 0 {
+        return s.push_uv_error(ret, None);
     }
+    push_rusage_table(s, &rusage);
+    1
 }
 
 /// `uv.getrusage() -> table | (nil, err, name)`

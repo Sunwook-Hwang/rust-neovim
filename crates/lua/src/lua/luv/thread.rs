@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use core::ptr;
 use std::sync::{Condvar, Mutex};
 
-use crate::ffi::{libc_ext, libuv};
+use crate::ffi::libuv;
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::native::thread as native_thread;
 
@@ -13,7 +13,7 @@ use super::thread_arg::{
     ThreadArg, capture_args, clear_pushed_userdata, push_args, raise_arg_error, release_parent_refs,
 };
 use super::work::dump_lua_function;
-use super::{HandleKind, LuaRef, LuvStack, NOREF, REGISTRY, SafeMethod, context};
+use super::{HandleKind, LuaRef, LuvStack, NOREF, OwnedUvStorage, REGISTRY, SafeMethod, context};
 
 const THREAD_MT: &core::ffi::CStr = c"uv_thread";
 const SEM_MT: &core::ffi::CStr = c"uv_sem";
@@ -122,6 +122,7 @@ struct ThreadNotify {
     owner_l: *mut State,
     thread_ref: LuaRef,
     parent_refs: Vec<LuaRef>,
+    _storage: OwnedUvStorage,
 }
 
 // SAFETY: Only the owner loop accesses the Lua userdata and its registry refs.
@@ -139,7 +140,7 @@ pub(super) fn is_notification(raw: *mut c_void) -> bool {
 }
 
 unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
-    // SAFETY: `raw` was allocated by `libc_ext::malloc` in `luv_new_thread` and runs on `owner_l`'s loop.
+    // SAFETY: `raw` is backed by `ThreadNotify::_storage` from `luv_new_thread` and runs on `owner_l`'s loop.
     unsafe {
         let entry = {
             let mut notifications = NOTIFICATIONS
@@ -150,9 +151,8 @@ unsafe extern "C" fn thread_notify_close_cb(raw: *mut c_void) {
                 .position(|entry| entry.handle == raw.addr());
             found.map(|index| notifications.swap_remove(index))
         };
-        libc_ext::free(raw);
         if let Some(n) = entry {
-            if (*n.thread).tid != 0 {
+            if !n.thread.is_null() && (*n.thread).tid != 0 {
                 native_thread::uv_thread_join(&raw mut (*n.thread).tid);
                 (*n.thread).tid = 0;
             }
@@ -285,14 +285,11 @@ fn luv_new_thread(s: LuvStack) -> i32 {
         };
         let ctx = context(s);
         let thread = new_thread_userdata(s, 0);
-        let notify_raw = libc_ext::malloc(libuv::uv_handle_size(HandleKind::Async as i32));
-        if notify_raw.is_null() {
-            release_parent_refs(s, &captured.parent_refs);
-            return s.push_error(-libc::ENOMEM);
-        }
+        let mut notify_storage =
+            OwnedUvStorage::new_zeroed(libuv::uv_handle_size(HandleKind::Async as i32));
+        let notify_raw = notify_storage.as_mut_ptr();
         let init_rc = libuv::uv_async_init((*ctx).loop_, notify_raw, thread_exit_cb);
         if init_rc < 0 {
-            libc_ext::free(notify_raw);
             release_parent_refs(s, &captured.parent_refs);
             return s.push_error(init_rc);
         }
@@ -313,6 +310,17 @@ fn luv_new_thread(s: LuvStack) -> i32 {
         if status < 0 {
             drop(Box::from_raw(args));
             release_parent_refs(s, &captured.parent_refs);
+            NOTIFICATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(ThreadNotify {
+                    handle: notify_raw.addr(),
+                    thread: ptr::null_mut(),
+                    owner_l: (*ctx).state,
+                    thread_ref: NOREF,
+                    parent_refs: Vec::new(),
+                    _storage: notify_storage,
+                });
             libuv::uv_close(notify_raw, Some(thread_notify_close_cb));
             return s.push_error(status);
         }
@@ -328,6 +336,7 @@ fn luv_new_thread(s: LuvStack) -> i32 {
                 owner_l: (*ctx).state,
                 thread_ref,
                 parent_refs: captured.parent_refs,
+                _storage: notify_storage,
             });
     }
     1

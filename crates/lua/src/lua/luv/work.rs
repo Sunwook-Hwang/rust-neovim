@@ -4,14 +4,14 @@ use super::posix as libc;
 use core::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use crate::ffi::{libc_ext, libuv};
+use crate::ffi::libuv;
 use crate::lua::converter::State;
 
 use super::thread_arg::{
     ThreadArg, capture_args, clear_pushed_userdata, push_args, raise_arg_error, release_parent_refs,
 };
 use super::{
-    FUNCTION, LuaRef, LuvStack, NOREF, REGISTRY, ReqKind, SafeMethod, context,
+    FUNCTION, LuaRef, LuvStack, NOREF, OwnedUvStorage, REGISTRY, ReqKind, SafeMethod, context,
     hooks::{NO_EXIT, WorkerVm},
 };
 
@@ -114,6 +114,7 @@ struct WorkPayload {
     rets: Vec<ThreadArg>,
     owner_ctx: *mut super::LuvCtx,
     work_ctx_ref: LuaRef,
+    _req_storage: OwnedUvStorage,
 }
 
 // SAFETY: `owner_ctx` is only dereferenced on the owning event-loop thread in `after_work_cb`.
@@ -220,10 +221,9 @@ unsafe extern "C" fn work_worker_cb(raw_req: *mut c_void) {
 }
 
 unsafe extern "C" fn after_work_cb(raw_req: *mut c_void, _status: i32) {
-    // SAFETY: Called on the owning event-loop thread; `Box<WorkPayload>` and `raw_req` are freed here.
+    // SAFETY: Called on the owning event-loop thread; `Box<WorkPayload>` owns `_req_storage` and frees both on drop.
     unsafe {
         let payload_ptr = libuv::uv_req_get_data(raw_req).cast::<WorkPayload>();
-        libc_ext::free(raw_req);
         if payload_ptr.is_null() {
             return;
         }
@@ -261,14 +261,11 @@ fn luv_queue_work(s: LuvStack) -> i32 {
         release_parent_refs(s, &captured.parent_refs);
         return s.push_error(-libc::EINVAL);
     };
-    // SAFETY: `s` is a live Lua state; `uv_queue_work` owns `raw_req` + `payload` until `after_work_cb`.
+    // SAFETY: `s` is a live Lua state; `uv_queue_work` owns `payload` (and its `_req_storage`) until `after_work_cb`.
     unsafe {
         let ctx = context(s);
-        let raw_req = libc_ext::malloc(libuv::uv_req_size(ReqKind::Work as i32));
-        if raw_req.is_null() {
-            release_parent_refs(s, &captured.parent_refs);
-            return s.push_error(-libc::ENOMEM);
-        }
+        let mut req_storage = OwnedUvStorage::new_zeroed(libuv::uv_req_size(ReqKind::Work as i32));
+        let raw_req = req_storage.as_mut_ptr();
         s.push_value(1);
         let work_ctx_ref = s.ref_registry();
         let payload = Box::into_raw(Box::new(WorkPayload {
@@ -280,6 +277,7 @@ fn luv_queue_work(s: LuvStack) -> i32 {
             rets: Vec::new(),
             owner_ctx: ctx,
             work_ctx_ref,
+            _req_storage: req_storage,
         }));
         libuv::uv_req_set_data(raw_req, payload.cast());
         let ret = libuv::uv_queue_work((*ctx).loop_, raw_req, work_worker_cb, after_work_cb);
@@ -289,7 +287,6 @@ fn luv_queue_work(s: LuvStack) -> i32 {
             if reclaimed.work_ctx_ref != NOREF {
                 s.inner().unref_registry(REGISTRY, reclaimed.work_ctx_ref);
             }
-            libc_ext::free(raw_req);
             return s.push_error(ret);
         }
         s.push_bool(true);

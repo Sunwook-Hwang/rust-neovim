@@ -1,9 +1,9 @@
 //! Lua userdata and callback references for libuv handles.
 
 use super::{
-    CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, REFNIL, RawHandle, SafeMethod,
+    CallbackSlot, HandleKind, LuaRef, LuvCtx, LuvStack, NOREF, OwnedUvStorage, REFNIL, RawHandle,
+    SafeMethod,
 };
-use crate::ffi::libc_ext as mem;
 use crate::runtime_rs::uv::luv_handle as uv;
 use core::{
     ffi::{CStr, c_void},
@@ -28,6 +28,8 @@ pub(super) struct HandleData {
     pub(super) extra: HandleExtra,
     // Lua can invoke __gc while the registry still owns the userdata.
     rooted_userdata: LuaRef,
+    // Dropped last after all handle refs/extras are released.
+    _storage: OwnedUvStorage,
 }
 
 impl HandleKind {
@@ -68,19 +70,15 @@ pub(super) fn is_buffer_size_query(value: i32) -> bool {
 }
 
 #[inline(never)]
-pub(super) unsafe fn alloc(s: LuvStack, kind: HandleKind) -> RawHandle {
-    // SAFETY: `uv::handle_size` returns the exact libuv struct size for `kind`.
-    let h = unsafe { mem::malloc(uv::handle_size(kind as i32)) };
-    if h.is_null() {
-        s.raise_error("out of memory");
-    }
+pub(super) fn alloc(s: LuvStack, kind: HandleKind) -> OwnedUvStorage {
+    let mut storage = OwnedUvStorage::new_zeroed(uv::handle_size(kind as i32));
+    let h = storage.as_mut_ptr();
     s.inner().push_copy_userdata(h);
-    h
+    storage
 }
 
-fn discard_uninitialized(s: LuvStack, h: RawHandle) {
-    // SAFETY: alloc left the matching unregistered userdata on top, with no libuv ownership.
-    unsafe { mem::free(h) };
+fn discard_uninitialized(s: LuvStack, storage: OwnedUvStorage) {
+    drop(storage);
     s.pop(1);
 }
 
@@ -88,9 +86,10 @@ fn discard_uninitialized(s: LuvStack, h: RawHandle) {
 pub(super) unsafe fn setup(
     s: LuvStack,
     ctx: *mut LuvCtx,
-    h: RawHandle,
+    mut storage: OwnedUvStorage,
     kind: HandleKind,
 ) -> *mut HandleData {
+    let h = storage.as_mut_ptr();
     s.get_registry_field(kind.metatable());
     s.set_metatable(-2);
     s.push_value(-1);
@@ -101,6 +100,7 @@ pub(super) unsafe fn setup(
         ctx,
         extra: HandleExtra::None,
         rooted_userdata: reference,
+        _storage: storage,
     }));
     // SAFETY: caller passes alloc's handle and matching top userdata; `data` is an owned `Box<HandleData>`.
     unsafe { uv::set_handle_data(h, data.cast()) };
@@ -264,7 +264,6 @@ unsafe extern "C-unwind" fn free_handle(h: RawHandle) {
             s.pop(1);
             drop(owned);
         }
-        mem::free(h);
     }
 }
 
@@ -457,13 +456,14 @@ where
     // SAFETY: `s.raw()` is a live Lua state; `alloc` creates userdata and `setup` roots it on success.
     unsafe {
         let ctx = super::context(s);
-        let raw = alloc(s, kind);
+        let mut storage = alloc(s, kind);
+        let raw = storage.as_mut_ptr();
         let ret = init((*ctx).loop_, raw);
         if ret < 0 {
-            discard_uninitialized(s, raw);
+            discard_uninitialized(s, storage);
             return s.push_error(ret);
         }
-        let d = setup(s, ctx, raw, kind);
+        let d = setup(s, ctx, storage, kind);
         configure(&mut *d);
     }
     1
