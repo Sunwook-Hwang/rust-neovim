@@ -169,6 +169,159 @@ pub(super) unsafe fn reovim_ui_enqueue_refresh(
 
 // SAFETY: the table is immutable; its pointers name process-lifetime objects and callbacks.
 
+/// Distinct re-entrancy slots for the 25 non-reentrant `ui_call_*` event dispatchers,
+/// replacing 25 non-unwind-safe `SyncCell<bool>` statics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum UiEventSlot {
+    Restart = 0,
+    GridDestroy = 1,
+    WinPos = 2,
+    WinFloatPos = 3,
+    WinExternalPos = 4,
+    WinHide = 5,
+    WinClose = 6,
+    WinExtmark = 7,
+    PopupmenuShow = 8,
+    PopupmenuHide = 9,
+    PopupmenuSelect = 10,
+    TablineUpdate = 11,
+    CmdlineShow = 12,
+    CmdlinePos = 13,
+    CmdlineSpecialChar = 14,
+    CmdlineHide = 15,
+    CmdlineBlockShow = 16,
+    CmdlineBlockAppend = 17,
+    CmdlineBlockHide = 18,
+    MsgShow = 19,
+    MsgClear = 20,
+    MsgShowcmd = 21,
+    MsgShowmode = 22,
+    MsgRuler = 23,
+    MsgHistoryShow = 24,
+}
+
+std::thread_local! {
+    static UI_EVENT_ENTERED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Unwind-safe RAII re-entrancy guard for `ui_call_*` event dispatchers.
+struct UiEventReentryGuard {
+    bit: u32,
+}
+
+impl UiEventReentryGuard {
+    fn try_enter(slot: UiEventSlot) -> Option<Self> {
+        let bit = 1u32 << (slot as u8);
+        UI_EVENT_ENTERED.with(|mask| {
+            let cur = mask.get();
+            if cur & bit != 0 {
+                None
+            } else {
+                mask.set(cur | bit);
+                Some(Self { bit })
+            }
+        })
+    }
+}
+
+impl Drop for UiEventReentryGuard {
+    fn drop(&mut self) {
+        UI_EVENT_ENTERED.with(|mask| mask.set(mask.get() & !self.bit));
+    }
+}
+
+#[inline]
+const fn api_bool(boolean: bool) -> ApiObject {
+    ApiObject {
+        kind: 1,
+        data: ApiData { boolean },
+    }
+}
+
+#[inline]
+const fn api_int(integer: i64) -> ApiObject {
+    ApiObject {
+        kind: 2,
+        data: ApiData { integer },
+    }
+}
+
+#[inline]
+const fn api_float(floating: f64) -> ApiObject {
+    ApiObject {
+        kind: 3,
+        data: ApiData { floating },
+    }
+}
+
+#[inline]
+const fn api_str(string: ApiString) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData { string },
+    }
+}
+
+#[inline]
+const fn api_array(array: ApiArray) -> ApiObject {
+    ApiObject {
+        kind: 5,
+        data: ApiData { array },
+    }
+}
+
+#[inline]
+const fn api_buf(handle: i32) -> ApiObject {
+    ApiObject {
+        kind: 8,
+        data: ApiData {
+            integer: handle as i64,
+        },
+    }
+}
+
+#[inline]
+const fn api_win(handle: i32) -> ApiObject {
+    ApiObject {
+        kind: 9,
+        data: ApiData {
+            integer: handle as i64,
+        },
+    }
+}
+
+#[inline]
+const fn api_tab(handle: i32) -> ApiObject {
+    ApiObject {
+        kind: 10,
+        data: ApiData {
+            integer: handle as i64,
+        },
+    }
+}
+
+/// Dispatches a non-reentrant UI event with `items` to `ui_call_event`.
+///
+/// # Safety
+/// Every `ApiObject` in `items` must satisfy `reovim_ui_call_event`'s validity requirements.
+unsafe fn dispatch_ui_event(slot: UiEventSlot, name: &core::ffi::CStr, items: &mut [ApiObject]) {
+    let Some(_guard) = UiEventReentryGuard::try_enter(slot) else {
+        return;
+    };
+    let args = ApiArray {
+        size: items.len(),
+        capacity: items.len(),
+        items: if items.is_empty() {
+            ptr::null_mut()
+        } else {
+            items.as_mut_ptr()
+        },
+    };
+    // SAFETY: Caller guarantees `items` holds valid `ApiObject` values for `ui_call_event`.
+    unsafe { ui_call_event(name.as_ptr().cast_mut().cast(), args) };
+}
+
 // 74 generated `ui_call_*` / `ui_composed_call_*` dispatchers from `ui_events_call.generated.h`.
 pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {
     unsafe {
@@ -351,28 +504,9 @@ pub unsafe extern "C" fn ui_call_flush() {
 }
 
 pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: listen_addr,
-            },
-        }];
-        ui_call_event(
-            c"restart".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_str(listen_addr)];
+    // SAFETY: Caller upholds the `ui_call_restart` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::Restart, c"restart", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_suspend() {
@@ -723,26 +857,9 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
 }
 
 pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: grid },
-        }];
-        ui_call_event(
-            c"grid_destroy".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_int(grid)];
+    // SAFETY: Caller upholds the `ui_call_grid_destroy` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::GridDestroy, c"grid_destroy", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_raw_line(
@@ -834,50 +951,16 @@ pub unsafe extern "C" fn ui_call_win_pos(
     width: i64,
     height: i64,
 ) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 6] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: startrow },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: startcol },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: width },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: height },
-            },
-        ];
-        ui_call_event(
-            c"win_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 6,
-                capacity: 6,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [
+        api_int(grid),
+        api_win(win),
+        api_int(startrow),
+        api_int(startcol),
+        api_int(width),
+        api_int(height),
+    ];
+    // SAFETY: Caller upholds the `ui_call_win_pos` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::WinPos, c"win_pos", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_win_float_pos(
@@ -893,159 +976,39 @@ pub unsafe extern "C" fn ui_call_win_float_pos(
     screen_row: i64,
     screen_col: i64,
 ) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 11] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: anchor },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: anchor_grid,
-                },
-            },
-            ApiObject {
-                kind: 3,
-                data: ApiData {
-                    floating: anchor_row,
-                },
-            },
-            ApiObject {
-                kind: 3,
-                data: ApiData {
-                    floating: anchor_col,
-                },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData {
-                    boolean: mouse_enabled,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: zindex },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: compindex },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: screen_row,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: screen_col,
-                },
-            },
-        ];
-        ui_call_event(
-            c"win_float_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 11,
-                capacity: 11,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [
+        api_int(grid),
+        api_win(win),
+        api_str(anchor),
+        api_int(anchor_grid),
+        api_float(anchor_row),
+        api_float(anchor_col),
+        api_bool(mouse_enabled),
+        api_int(zindex),
+        api_int(compindex),
+        api_int(screen_row),
+        api_int(screen_col),
+    ];
+    // SAFETY: Caller upholds the `ui_call_win_float_pos` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::WinFloatPos, c"win_float_pos", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-        ];
-        ui_call_event(
-            c"win_external_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_int(grid), api_win(win)];
+    // SAFETY: Caller upholds the `ui_call_win_external_pos` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::WinExternalPos, c"win_external_pos", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_win_hide(grid: i64) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: grid },
-        }];
-        ui_call_event(
-            c"win_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_int(grid)];
+    // SAFETY: Caller upholds the `ui_call_win_hide` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::WinHide, c"win_hide", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: grid },
-        }];
-        ui_call_event(
-            c"win_close".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_int(grid)];
+    // SAFETY: Caller upholds the `ui_call_win_close` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::WinClose, c"win_close", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_msg_set_pos(
@@ -1144,50 +1107,16 @@ pub unsafe extern "C" fn ui_call_win_extmark(
     row: i64,
     col: i64,
 ) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 6] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: ns_id },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: mark_id },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: row },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: col },
-            },
-        ];
-        ui_call_event(
-            c"win_extmark".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 6,
-                capacity: 6,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [
+        api_int(grid),
+        api_win(win),
+        api_int(ns_id),
+        api_int(mark_id),
+        api_int(row),
+        api_int(col),
+    ];
+    // SAFETY: Caller upholds the `ui_call_win_extmark` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::WinExtmark, c"win_extmark", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_show(
@@ -1197,85 +1126,31 @@ pub unsafe extern "C" fn ui_call_popupmenu_show(
     col: i64,
     grid: i64,
 ) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 5] = [
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: items },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: selected },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: row },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: col },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-        ];
-        ui_call_event(
-            c"popupmenu_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 5,
-                capacity: 5,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [
+        api_array(items),
+        api_int(selected),
+        api_int(row),
+        api_int(col),
+        api_int(grid),
+    ];
+    // SAFETY: Caller upholds the `ui_call_popupmenu_show` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::PopupmenuShow, c"popupmenu_show", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_hide() {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        ui_call_event(
-            c"popupmenu_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    // SAFETY: Caller upholds the `ui_call_popupmenu_hide` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::PopupmenuHide, c"popupmenu_hide", &mut []) }
 }
 
 pub unsafe extern "C" fn ui_call_popupmenu_select(selected: i64) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
+    let mut items = [api_int(selected)];
+    // SAFETY: Caller upholds the `ui_call_popupmenu_select` C-ABI contract for `ui_call_event`.
     unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: selected },
-        }];
-        ui_call_event(
-            c"popupmenu_select".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
+        dispatch_ui_event(
+            UiEventSlot::PopupmenuSelect,
+            c"popupmenu_select",
+            &mut items,
+        )
     }
 }
 
@@ -1285,44 +1160,14 @@ pub unsafe extern "C" fn ui_call_tabline_update(
     current_buffer: i32,
     buffers: ApiArray,
 ) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 4] = [
-            ApiObject {
-                kind: 10,
-                data: ApiData {
-                    integer: current as i64,
-                },
-            },
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: tabs },
-            },
-            ApiObject {
-                kind: 8,
-                data: ApiData {
-                    integer: current_buffer as i64,
-                },
-            },
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: buffers },
-            },
-        ];
-        ui_call_event(
-            c"tabline_update".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 4,
-                capacity: 4,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [
+        api_tab(current),
+        api_array(tabs),
+        api_buf(current_buffer),
+        api_array(buffers),
+    ];
+    // SAFETY: Caller upholds the `ui_call_tabline_update` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::TablineUpdate, c"tabline_update", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_show(
@@ -1334,207 +1179,75 @@ pub unsafe extern "C" fn ui_call_cmdline_show(
     level: i64,
     hl_id: i64,
 ) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 7] = [
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: content },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: pos },
-            },
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: firstc },
-            },
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: prompt },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: indent },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: hl_id },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 7,
-                capacity: 7,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [
+        api_array(content),
+        api_int(pos),
+        api_str(firstc),
+        api_str(prompt),
+        api_int(indent),
+        api_int(level),
+        api_int(hl_id),
+    ];
+    // SAFETY: Caller upholds the `ui_call_cmdline_show` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::CmdlineShow, c"cmdline_show", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: pos },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_int(pos), api_int(level)];
+    // SAFETY: Caller upholds the `ui_call_cmdline_pos` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::CmdlinePos, c"cmdline_pos", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
+    let mut items = [api_str(c), api_bool(shift), api_int(level)];
+    // SAFETY: Caller upholds the `ui_call_cmdline_special_char` C-ABI contract for `ui_call_event`.
     unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 3] = [
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: c },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: shift },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_special_char".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 3,
-                capacity: 3,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
+        dispatch_ui_event(
+            UiEventSlot::CmdlineSpecialChar,
+            c"cmdline_special_char",
+            &mut items,
+        )
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_hide(level: i64, abort: bool) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: abort },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_int(level), api_bool(abort)];
+    // SAFETY: Caller upholds the `ui_call_cmdline_hide` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::CmdlineHide, c"cmdline_hide", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_show(lines: ApiArray) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
+    let mut items = [api_array(lines)];
+    // SAFETY: Caller upholds the `ui_call_cmdline_block_show` C-ABI contract for `ui_call_event`.
     unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: lines },
-        }];
-        ui_call_event(
-            c"cmdline_block_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
+        dispatch_ui_event(
+            UiEventSlot::CmdlineBlockShow,
+            c"cmdline_block_show",
+            &mut items,
+        )
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_append(lines: ApiArray) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
+    let mut items = [api_array(lines)];
+    // SAFETY: Caller upholds the `ui_call_cmdline_block_append` C-ABI contract for `ui_call_event`.
     unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: lines },
-        }];
-        ui_call_event(
-            c"cmdline_block_append".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
+        dispatch_ui_event(
+            UiEventSlot::CmdlineBlockAppend,
+            c"cmdline_block_append",
+            &mut items,
+        )
     }
 }
 
 pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
+    // SAFETY: Caller upholds the `ui_call_cmdline_block_hide` C-ABI contract for `ui_call_event`.
     unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        ui_call_event(
-            c"cmdline_block_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        *ENTERED.get() = false;
+        dispatch_ui_event(
+            UiEventSlot::CmdlineBlockHide,
+            c"cmdline_block_hide",
+            &mut [],
+        )
     }
 }
 
@@ -1547,168 +1260,46 @@ pub unsafe extern "C" fn ui_call_msg_show(
     id: ApiObject,
     trigger: ApiString,
 ) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 7] = [
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: kind },
-            },
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: content },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData {
-                    boolean: replace_last,
-                },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: history },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: append },
-            },
-            id,
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: trigger },
-            },
-        ];
-        ui_call_event(
-            c"msg_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 7,
-                capacity: 7,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [
+        api_str(kind),
+        api_array(content),
+        api_bool(replace_last),
+        api_bool(history),
+        api_bool(append),
+        id,
+        api_str(trigger),
+    ];
+    // SAFETY: Caller upholds the `ui_call_msg_show` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::MsgShow, c"msg_show", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_msg_clear() {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        ui_call_event(
-            c"msg_clear".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    // SAFETY: Caller upholds the `ui_call_msg_clear` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::MsgClear, c"msg_clear", &mut []) }
 }
 
 pub unsafe extern "C" fn ui_call_msg_showcmd(content: ApiArray) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: content },
-        }];
-        ui_call_event(
-            c"msg_showcmd".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_array(content)];
+    // SAFETY: Caller upholds the `ui_call_msg_showcmd` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::MsgShowcmd, c"msg_showcmd", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_msg_showmode(content: ApiArray) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: content },
-        }];
-        ui_call_event(
-            c"msg_showmode".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_array(content)];
+    // SAFETY: Caller upholds the `ui_call_msg_showmode` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::MsgShowmode, c"msg_showmode", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_msg_ruler(content: ApiArray) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: content },
-        }];
-        ui_call_event(
-            c"msg_ruler".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_array(content)];
+    // SAFETY: Caller upholds the `ui_call_msg_ruler` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::MsgRuler, c"msg_ruler", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool) {
-    static ENTERED: SyncCell<bool> = SyncCell::new(false);
-    unsafe {
-        if *ENTERED.get() {
-            return;
-        }
-        *ENTERED.get() = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: entries },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: prev_cmd },
-            },
-        ];
-        ui_call_event(
-            c"msg_history_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        *ENTERED.get() = false;
-    }
+    let mut items = [api_array(entries), api_bool(prev_cmd)];
+    // SAFETY: Caller upholds the `ui_call_msg_history_show` C-ABI contract for `ui_call_event`.
+    unsafe { dispatch_ui_event(UiEventSlot::MsgHistoryShow, c"msg_history_show", &mut items) }
 }
 
 pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
@@ -1726,5 +1317,66 @@ pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
         if any_call {
             reovim_ui_log(c"error_exit".as_ptr().cast());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_event_reentry_guard_blocks_same_slot_allows_other_slots_and_releases_on_drop() {
+        let g_restart = UiEventReentryGuard::try_enter(UiEventSlot::Restart)
+            .expect("initial Restart entry succeeds");
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::Restart).is_none());
+
+        let g_msg = UiEventReentryGuard::try_enter(UiEventSlot::MsgShow)
+            .expect("independent MsgShow slot succeeds while Restart is active");
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::MsgShow).is_none());
+
+        drop(g_restart);
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::Restart).is_some());
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::MsgShow).is_none());
+
+        drop(g_msg);
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::MsgShow).is_some());
+    }
+
+    #[test]
+    fn ui_event_reentry_guard_releases_slot_on_panic_unwind() {
+        let res = std::panic::catch_unwind(|| {
+            let _guard = UiEventReentryGuard::try_enter(UiEventSlot::WinFloatPos)
+                .expect("WinFloatPos entry succeeds");
+            panic!("simulated callback unwind");
+        });
+        assert!(res.is_err());
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::WinFloatPos).is_some());
+    }
+
+    #[test]
+    fn api_object_constructors_set_expected_kind_tags() {
+        assert_eq!(api_bool(true).kind, 1);
+        assert_eq!(api_int(42).kind, 2);
+        assert_eq!(api_float(1.5).kind, 3);
+        assert_eq!(
+            api_str(ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            })
+            .kind,
+            4
+        );
+        assert_eq!(
+            api_array(ApiArray {
+                items: ptr::null_mut(),
+                size: 0,
+                capacity: 0,
+            })
+            .kind,
+            5
+        );
+        assert_eq!(api_buf(7).kind, 8);
+        assert_eq!(api_win(1000).kind, 9);
+        assert_eq!(api_tab(1).kind, 10);
     }
 }
