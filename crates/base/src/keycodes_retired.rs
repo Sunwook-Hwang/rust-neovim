@@ -1197,12 +1197,12 @@ pub(crate) mod host {
         })
     }
     #[inline(always)]
-    pub(crate) unsafe fn print(c: i32) -> bool {
+    pub(crate) fn print(c: i32) -> bool {
         // SAFETY: `vim_isprintc` is an exported C/Rust upcall accepting any `i32`.
         unsafe { vim_isprintc(c) }
     }
     #[inline(always)]
-    pub(crate) unsafe fn transchar(c: i32) -> *const u8 {
+    pub(crate) fn transchar(c: i32) -> *const u8 {
         // SAFETY: link-time upcall into `reovim-core` `transchar`.
         unsafe { crate::upcalls::reovim_upcall_l4e_t_transchar(c).cast_const() }
     }
@@ -1211,8 +1211,8 @@ pub(crate) mod host {
         utf_composinglike
     }
     #[inline(always)]
-    pub(crate) unsafe fn malloc(size: usize) -> *mut c_void {
-        // SAFETY: caller upholds Neovim `xmalloc` contract.
+    pub(crate) fn malloc(size: usize) -> *mut c_void {
+        // SAFETY: Allocates from the editor's live global allocator.
         unsafe { crate::allocation::xmalloc(size) }
     }
     #[inline(always)]

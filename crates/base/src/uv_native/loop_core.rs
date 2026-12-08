@@ -548,7 +548,7 @@ impl NativeLoop {
         -1
     }
 
-    unsafe fn run_timers(&mut self) {
+    fn run_timers(&mut self) {
         // SAFETY: Runs on the owning loop thread.
         unsafe {
             // Snapshot the timer counter on entry so `timeout == 0` timers started/restarted
@@ -612,7 +612,7 @@ impl NativeLoop {
         }
     }
 
-    unsafe fn run_completions(&mut self) {
+    fn run_completions(&mut self) {
         // SAFETY: Runs on the owning loop thread.
         unsafe {
             let drained: Vec<Completion> = {
@@ -633,7 +633,7 @@ impl NativeLoop {
         }
     }
 
-    unsafe fn run_asyncs(&mut self) {
+    fn run_asyncs(&mut self) {
         // SAFETY: Runs on the owning loop thread; snapshot handles before invoking callbacks.
         unsafe {
             let snapshot: Vec<*mut c_void> = self.inner().asyncs.clone();
@@ -649,7 +649,7 @@ impl NativeLoop {
         }
     }
 
-    unsafe fn run_simple_list(list: Vec<*mut c_void>) {
+    fn run_simple_list(list: Vec<*mut c_void>) {
         // SAFETY: Runs on the owning loop thread.
         unsafe {
             for ptr in list {
@@ -664,7 +664,7 @@ impl NativeLoop {
         }
     }
 
-    unsafe fn run_closing(&mut self) {
+    fn run_closing(&mut self) {
         // SAFETY: Runs on the owning loop thread.
         unsafe {
             let closing = core::mem::take(&mut self.inner_mut().closing);

@@ -15,16 +15,16 @@ struct UvLib {
 
 use crate::ffi::libc_ext::{dlclose, dlerror, dlopen, dlsym, strdup};
 
-unsafe fn set_dlerror(lib: *mut UvLib) -> i32 {
-    // SAFETY: Caller provides a live `UvLib`; `dlerror` returns NULL or a NUL-terminated message.
+fn set_dlerror(lib: &mut UvLib) -> i32 {
+    // SAFETY: `lib` is an exclusively borrowed `UvLib`; `dlerror` returns NULL or a NUL-terminated message.
     unsafe {
-        if !(*lib).errmsg.is_null() {
-            libc_ext::free((*lib).errmsg.cast());
-            (*lib).errmsg = ptr::null_mut();
+        if !lib.errmsg.is_null() {
+            libc_ext::free(lib.errmsg.cast());
+            lib.errmsg = ptr::null_mut();
         }
         let msg = dlerror();
         if !msg.is_null() {
-            (*lib).errmsg = strdup(msg);
+            lib.errmsg = strdup(msg);
             -1
         } else {
             0
@@ -37,11 +37,11 @@ unsafe fn set_dlerror(lib: *mut UvLib) -> i32 {
 pub unsafe fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32 {
     // SAFETY: Caller supplies a valid NUL-terminated path and `UvLib` storage.
     unsafe {
-        let lib = lib.cast::<UvLib>();
+        let lib = &mut *lib.cast::<UvLib>();
         let _ = dlerror();
-        (*lib).errmsg = ptr::null_mut();
-        (*lib).handle = dlopen(filename.cast(), RTLD_LAZY);
-        if !(*lib).handle.is_null() {
+        lib.errmsg = ptr::null_mut();
+        lib.handle = dlopen(filename.cast(), RTLD_LAZY);
+        if !lib.handle.is_null() {
             0
         } else {
             set_dlerror(lib)
@@ -71,9 +71,9 @@ pub unsafe fn uv_dlclose(lib: *mut c_void) {
 pub unsafe fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr_out: *mut *mut c_void) -> i32 {
     // SAFETY: Caller guarantees `lib`, `name`, and `ptr_out` are valid.
     unsafe {
-        let lib = lib.cast::<UvLib>();
+        let lib = &mut *lib.cast::<UvLib>();
         let _ = dlerror();
-        *ptr_out = dlsym((*lib).handle, name.cast());
+        *ptr_out = dlsym(lib.handle, name.cast());
         set_dlerror(lib)
     }
 }

@@ -137,13 +137,13 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub unsafe fn release_scrollback(force: bool) {
+    pub fn release_scrollback(force: bool) {
         // SAFETY: Caller invokes OOM recovery on the main editor thread.
         unsafe { crate::upcalls::clear_sb_text(force) }
     }
 
     #[inline(always)]
-    pub unsafe fn release_memfiles() -> bool {
+    pub fn release_memfiles() -> bool {
         // SAFETY: Caller invokes OOM recovery on the main editor thread.
         unsafe { crate::upcalls::mf_release_all() }
     }
@@ -155,9 +155,8 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub unsafe fn report(size: usize) {
-        // SAFETY: Caller invokes OOM reporting on the main editor thread.
-        unsafe { crate::foundations::memory_retired::reovim_allocation_report(size) }
+    pub fn report(size: usize) {
+        crate::foundations::memory_retired::reovim_allocation_report(size)
     }
 
     #[inline(always)]
@@ -183,7 +182,7 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub unsafe fn mark_outofmem_reported() -> bool {
+    pub fn mark_outofmem_reported() -> bool {
         // SAFETY: main-thread Neovim OOM reporting globals (`did_outofmem_msg`, `emsg_silent`).
         unsafe {
             if crate::editor_globals::did_outofmem_msg() {
@@ -320,14 +319,14 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn release_scrollback(force: bool) {
+    pub(crate) fn release_scrollback(force: bool) {
         if is_mock() {
             super::tests::mock_release_scrollback(force);
         }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn release_memfiles() -> bool {
+    pub(crate) fn release_memfiles() -> bool {
         if is_mock() {
             super::tests::mock_release_memfiles()
         } else {
@@ -344,7 +343,7 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn report(_size: usize) {}
+    pub(crate) fn report(_size: usize) {}
 
     #[inline(always)]
     pub(crate) fn out_of_memory() -> *const u8 {
@@ -367,7 +366,7 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn mark_outofmem_reported() -> bool {
+    pub(crate) fn mark_outofmem_reported() -> bool {
         let state = state();
         if state.reported.swap(true, Ordering::AcqRel) {
             return false;
@@ -395,7 +394,7 @@ pub mod ops {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn inc_allocated() {
+    pub(crate) fn inc_allocated() {
         state().allocated.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -538,27 +537,22 @@ pub unsafe fn reovim_arena_free_reuse_blks() {
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_try_to_free_memory() {
-    // SAFETY: caller upholds `host` validity.
-    unsafe {
-        if !ops::try_enter_free() {
-            return;
-        }
-        ops::release_scrollback(true);
-        ops::release_memfiles();
-        reovim_arena_free_reuse_blks();
-        ops::leave_free();
+    if !ops::try_enter_free() {
+        return;
     }
+    ops::release_scrollback(true);
+    ops::release_memfiles();
+    // SAFETY: Caller upholds allocator teardown invariants on the main thread.
+    unsafe { reovim_arena_free_reuse_blks() };
+    ops::leave_free();
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe fn reovim_do_outofmem_msg(size: usize) {
-    // SAFETY: caller upholds `host` validity.
-    unsafe {
-        if !ops::mark_outofmem_reported() {
-            return;
-        }
-        ops::report(size);
+    if !ops::mark_outofmem_reported() {
+        return;
     }
+    ops::report(size);
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
@@ -875,29 +869,29 @@ pub unsafe fn reovim_arena_alloc(arena: *mut Arena, size: usize, align: bool) ->
             (*arena).position = placement.next_position;
             return result.cast();
         }
-        arena_alloc_slow(arena, size, align)
+        arena_alloc_slow(&mut *arena, size, align)
     }
 }
 
 // Keep malloc recovery code out of the small normal arena path.
 #[inline(never)]
-unsafe fn arena_malloc(size: usize) -> *mut c_void {
-    // SAFETY: Caller supplies a live `AllocationHost`.
+fn arena_malloc(size: usize) -> *mut c_void {
+    // SAFETY: Allocates from the editor's live global allocator.
     unsafe { reovim_xmalloc(size) }
 }
 
 #[cold]
 #[inline(never)]
-unsafe fn arena_alloc_slow(arena: *mut Arena, size: usize, align: bool) -> *mut c_void {
-    // SAFETY: Caller supplies a valid non-null `Arena` and live `AllocationHost`.
+fn arena_alloc_slow(arena: &mut Arena, size: usize, align: bool) -> *mut c_void {
+    // SAFETY: `arena` is an exclusively borrowed live `Arena` backed by the editor allocator.
     unsafe {
-        if (*arena).block.is_null() {
+        if arena.block.is_null() {
             reovim_arena_alloc_block(arena);
         }
-        match plan_slow_arena_alloc((*arena).position, (*arena).size, size, align) {
+        match plan_slow_arena_alloc(arena.position, arena.size, size, align) {
             SlowAllocPlan::CurrentBlock(placement) => {
-                let result = (*arena).block.add(placement.offset);
-                (*arena).position = placement.next_position;
+                let result = arena.block.add(placement.offset);
+                arena.position = placement.next_position;
                 result.cast()
             }
             SlowAllocPlan::Oversize {
@@ -906,7 +900,7 @@ unsafe fn arena_alloc_slow(arena: *mut Arena, size: usize, align: bool) -> *mut 
             } => {
                 ops::inc_allocated();
                 let allocation = reovim_xmalloc(total_bytes).cast::<u8>();
-                let current = (*arena).block.cast::<Block>();
+                let current = arena.block.cast::<Block>();
                 let block = allocation.cast::<Block>();
                 (*block).previous = (*current).previous;
                 (*current).previous = block;
@@ -914,8 +908,8 @@ unsafe fn arena_alloc_slow(arena: *mut Arena, size: usize, align: bool) -> *mut 
             }
             SlowAllocPlan::NewBlock(placement) => {
                 reovim_arena_alloc_block(arena);
-                let result = (*arena).block.add(placement.offset);
-                (*arena).position = placement.next_position;
+                let result = arena.block.add(placement.offset);
+                arena.position = placement.next_position;
                 result.cast()
             }
         }

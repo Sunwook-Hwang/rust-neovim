@@ -105,7 +105,7 @@ fn format_oom_report(size: usize, report: &mut [u8; 96]) -> usize {
 /// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
 /// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
 #[cfg(not(test))]
-pub(crate) unsafe fn reovim_allocation_report(size: usize) {
+pub(crate) fn reovim_allocation_report(size: usize) {
     let mut report = [0u8; 96];
     let _ = format_oom_report(size, &mut report);
     // SAFETY: `report` holds the NUL-terminated message and `emsg` copies synchronously.

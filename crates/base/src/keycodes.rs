@@ -365,18 +365,12 @@ pub unsafe fn reovim_get_special_key_name(c: i32, mods: i32) -> *mut u8 {
     // SAFETY: `out` points to this thread's 33-byte `KEY_OUTPUT` buffer; host callbacks obey their contracts.
     unsafe {
         let buf = &mut *out.cast::<[u8; 33]>();
-        format_special_key_name(
-            c,
-            mods,
-            buf,
-            |ch| retired::host::print(ch),
-            |ch, dst| {
-                let text = retired::host::transchar(ch);
-                let len = garray::string_len(text);
-                dst[..len].copy_from_slice(core::slice::from_raw_parts(text, len));
-                len
-            },
-        );
+        format_special_key_name(c, mods, buf, retired::host::print, |ch, dst| {
+            let text = retired::host::transchar(ch);
+            let len = garray::string_len(text);
+            dst[..len].copy_from_slice(core::slice::from_raw_parts(text, len));
+            len
+        });
     }
     out
 }
