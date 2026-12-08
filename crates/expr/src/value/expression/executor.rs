@@ -1,56 +1,49 @@
 //! Augmented assignment stays in Rust through numeric and container operations.
 use super::*;
+fn try_assign_null_container(a: &mut Value, b: &Value, kind: i32) -> Option<i32> {
+    if safe_tv::is_null_container(b, kind) {
+        return Some(1);
+    }
+    if safe_tv::is_null_container(a, kind) {
+        let lock = a.lock;
+        safe_tv::copy_temporary(b, a);
+        a.lock = lock;
+        return Some(1);
+    }
+    None
+}
+
 fn tv_op_blob(a: &mut Value, b: &Value, op: u8) -> i32 {
     if op != b'+' || b.kind != BLOB {
         return 0;
     }
-    // SAFETY: `a` and `b` have `BLOB` kind, so `data.blob` is the active union member.
-    unsafe {
-        let src = b.data.blob;
-        if src.is_null() {
-            return 1;
-        }
-        let dest = a.data.blob;
-        if dest.is_null() {
-            a.data.blob = src;
-            (*src).refs += 1;
-            return 1;
-        }
-        let n = (*src).array.len;
-        if n > 0 {
-            garray::grow(&raw mut (*dest).array, n);
-            ptr::copy(
-                (*src).array.data.cast::<u8>(),
-                (*dest)
-                    .array
-                    .data
-                    .cast::<u8>()
-                    .add((*dest).array.len as usize),
-                n as usize,
-            );
-            (*dest).array.len += n;
-        }
-        1
+    if let Some(done) = try_assign_null_container(a, b, BLOB) {
+        return done;
     }
+    // Snapshot source bytes first in case `a` and `b` alias the same underlying `Blob`.
+    let src_bytes = safe_tv::blob_bytes(b).to_vec();
+    safe_tv::with_blob_mut(a, |dest| {
+        for byte in src_bytes {
+            let len = dest.array.len.max(0) as usize;
+            safe_tv::blob_insert_byte_at(dest, len, byte);
+        }
+    });
+    1
 }
+
 fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
     if op != b'+' || b.kind != LIST {
         return 0;
     }
-    // SAFETY: `a` and `b` have `LIST` kind, so `data.list` is the active union member.
-    unsafe {
-        let src = b.data.list;
-        if src.is_null() {
-            return 1;
-        }
-        if a.data.list.is_null() {
-            a.data.list = src;
-            (*src).refs += 1;
-        } else {
-            list_extend(a.data.list, src, ptr::null_mut());
-        }
-        1
+    if let Some(done) = try_assign_null_container(a, b, LIST) {
+        return done;
     }
+    // Bound iteration by the initial length so self-extension (`a += a`) terminates cleanly.
+    let count = safe_tv::list_ref(b).map_or(0, |l| l.len.max(0) as usize);
+    for item in safe_tv::ListIter::from_val(b).take(count) {
+        safe_tv::list_insert_at(a, item, None);
+    }
+    1
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NumericOp {
@@ -157,9 +150,7 @@ fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
     }
     1
 }
-expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (_e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
-    // SAFETY: FFI caller passes distinct live `a` (mutable LHS) and `b` (RHS) plus NUL-terminated `op`.
-    let (a, b, op_cstr) = unsafe { (&mut *a, &*b, core::ffi::CStr::from_ptr(op.cast())) };
+fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
     let op_byte = op_cstr.to_bytes().first().copied().unwrap_or(0);
     if matches!(b.kind, FUNC | DICT) || (matches!(b.kind, BOOL | SPECIAL) && op_byte == b'.') {
         safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);
@@ -177,11 +168,20 @@ expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (_e, a: *mut Va
         safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);
     }
     result
+}
+
+expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (_e, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
+    // SAFETY: FFI caller passes distinct live `a` (mutable LHS) and `b` (RHS) plus NUL-terminated `op`.
+    let (a, b, op_cstr) = unsafe { (&mut *a, &*b, core::ffi::CStr::from_ptr(op.cast())) };
+    mod_op_value(a, b, op_cstr)
 });
 
 #[cfg(test)]
 mod numeric_op_tests {
-    use super::{NumericOp, apply_float_op, apply_int_op};
+    use super::{
+        BLOB, LIST, NUMBER, NumericOp, ScalarSnapshot, Value, apply_float_op, apply_int_op,
+        tv_op_blob, tv_op_list,
+    };
 
     #[test]
     fn numeric_op_handles_int_and_float_arithmetic() {
@@ -198,5 +198,24 @@ mod numeric_op_tests {
         assert_eq!(apply_float_op(2.5, 1.5, Some(NumericOp::Add)), Some(4.0));
         assert_eq!(apply_float_op(2.5, 1.5, Some(NumericOp::Mod)), None);
         assert_eq!(apply_float_op(2.5, 1.5, None), Some(2.5));
+    }
+
+    #[test]
+    fn blob_and_list_ops_handle_null_containers_and_invalid_ops() {
+        let mut null_blob_a = Value::from_scalar(ScalarSnapshot::NullContainer(BLOB), 0);
+        let null_blob_b = Value::from_scalar(ScalarSnapshot::NullContainer(BLOB), 0);
+        let num = Value::from_scalar(ScalarSnapshot::Number(1), 0);
+        assert_eq!(tv_op_blob(&mut null_blob_a, &null_blob_b, b'+'), 1);
+        assert_eq!(tv_op_blob(&mut null_blob_a, &null_blob_b, b'-'), 0);
+        assert_eq!(tv_op_blob(&mut null_blob_a, &num, b'+'), 0);
+
+        let mut null_list_a = Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0);
+        let null_list_b = Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0);
+        assert_eq!(tv_op_list(&mut null_list_a, &null_list_b, b'+'), 1);
+        assert_eq!(tv_op_list(&mut null_list_a, &null_list_b, b'-'), 0);
+        assert_eq!(tv_op_list(&mut null_list_a, &num, b'+'), 0);
+        assert_eq!(null_list_a.kind, LIST);
+        assert_eq!(null_blob_a.kind, BLOB);
+        assert_eq!(num.kind, NUMBER);
     }
 }
