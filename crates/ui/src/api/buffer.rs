@@ -49,7 +49,7 @@ use core::{
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use reovim_state::typed_refs::{
-    BufferRef, TabpageRef, WindowRef, buf as buf_fields, tab as tab_fields, win as win_fields,
+    BufferRef, LiveBuffer, LiveTabpage, LiveWindow, WindowRef, buf as buf_fields, win as win_fields,
 };
 
 #[repr(C)]
@@ -111,36 +111,54 @@ impl DeleteOptions {
     }
 }
 use super::helpers::{
-    reovim_api_find_buffer_by_handle as find, set_exception as error, set_out_of_range as range,
-    set_validation as invalid,
+    set_exception as error, set_out_of_range as range, set_validation as invalid,
 };
-use crate::screen::{field, load as read};
-fn loaded(b: BufferRef) -> bool {
-    // SAFETY: `b` is a live buffer reference on the main thread.
-    unsafe { !b.read(buf_fields::MEMFILE).is_null() }
+use crate::screen::load as read;
+
+fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
+    let first = if crate::value::window::host::curtab_live()
+        .is_some_and(|ct| ct.as_ptr() == tab.as_ptr())
+    {
+        crate::value::window::host::firstwin_live()
+    } else {
+        tab.first_win()
+    };
+    core::iter::successors(first, |w| w.next())
 }
-pub(crate) fn ensure_loaded(id: i32, e: &mut Error) -> Option<BufferRef> {
-    // SAFETY: Buffer handle lookup and load check run on the main thread.
-    unsafe {
-        let b = BufferRef::from_raw(find(id, e))?;
-        if !loaded(b) && !window::reovim_buf_ensure_loaded(b.as_ptr()) {
+
+fn for_each_window_for_buf(b: LiveBuffer<'_>, mut f: impl FnMut(LiveWindow<'_>)) {
+    for tab in crate::value::window::host::tabpages_live_iter() {
+        for win in tab_windows_live(tab) {
+            if win.buffer().is_some_and(|wb| wb.as_ptr() == b.as_ptr()) {
+                f(win);
+            }
+        }
+    }
+}
+
+fn ensure_loaded_live<'a>(id: i32, e: &mut Error) -> Option<LiveBuffer<'a>> {
+    let b = helpers::find_buffer_live(id, e)?;
+    if !b.is_loaded() {
+        // SAFETY: `b` is a live buffer on the main thread.
+        let loaded = unsafe { window::reovim_buf_ensure_loaded(b.as_ptr()) };
+        if !loaded {
             error(e, b"Failed to load buffer");
             return None;
         }
-        Some(b)
     }
+    Some(b)
+}
+pub(crate) fn ensure_loaded(id: i32, e: &mut Error) -> Option<BufferRef> {
+    ensure_loaded_live(id, e).map(LiveBuffer::raw)
 }
 fn count(id: i32, e: &mut Error) -> i64 {
-    // SAFETY: Buffer handle lookup and line-count field read run on the main thread.
-    unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return 0;
-        };
-        if !loaded(b) {
-            0
-        } else {
-            b.read(buf_fields::LINES) as i64
-        }
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return 0;
+    };
+    if !b.is_loaded() {
+        0
+    } else {
+        b.line_count() as i64
     }
 }
 fn attach(c: u64, id: i32, send: bool, opts: Option<&mut AttachOptions>, e: &mut Error) -> bool {
@@ -159,16 +177,17 @@ fn attach(c: u64, id: i32, send: bool, opts: Option<&mut AttachOptions>, e: &mut
     if local && let Some(opts) = opts {
         opts.apply_to(&mut cb);
     }
-    // SAFETY: Buffer lookup and update registration run on the main thread.
+    let b = helpers::find_buffer_live(id, e);
+    // SAFETY: Update registration and callback cleanup run on the main thread.
     unsafe {
-        let b = find(id, e);
-        let attached = !b.is_null()
-            && updates::reovim_update_register(
-                b,
+        let attached = b.is_some_and(|buf| {
+            updates::reovim_update_register(
+                buf.as_ptr(),
                 if local { LUA_BUF_ATTACH_CHANNEL } else { c },
                 cb,
                 send,
-            );
+            )
+        });
         if !attached && local {
             updates::reovim_update_free_callback(cb);
         }
@@ -176,14 +195,12 @@ fn attach(c: u64, id: i32, send: bool, opts: Option<&mut AttachOptions>, e: &mut
     }
 }
 fn detach(c: u64, id: i32, e: &mut Error) -> bool {
-    // SAFETY: Buffer lookup and update unregistration run on the main thread.
-    unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return false;
-        };
-        updates::reovim_update_unregister(b.as_ptr(), c);
-        true
-    }
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return false;
+    };
+    // SAFETY: `b` is a live buffer on the main thread.
+    unsafe { updates::reovim_update_unregister(b.as_ptr(), c) };
+    true
 }
 fn init_lines(state: *mut c_void, a: Option<&mut Array>, size: usize, arena: *mut Arena) {
     // SAFETY: Caller supplies either a live Lua state or a live arena and array slot.
@@ -341,24 +358,21 @@ pub fn lines_range(
     strict: bool,
     e: &mut Error,
 ) -> Option<(BufferRef, i32, usize)> {
-    // SAFETY: Buffer handle lookup and index normalization run on the main thread.
-    unsafe {
-        let b = BufferRef::from_raw(find(id, e))?;
-        if !loaded(b) {
-            return None;
-        }
-        let mut oob = false;
-        let start = helpers::normalize(b, start, true, &mut oob);
-        let end = helpers::normalize(b, end, true, &mut oob);
-        if strict && oob {
-            invalid(e, b"Index out of bounds");
-            return None;
-        }
-        if start >= end {
-            return None;
-        }
-        Some((b, start as i32, (end - start) as usize))
+    let b = helpers::find_buffer_live(id, e)?;
+    if !b.is_loaded() {
+        return None;
     }
+    let mut oob = false;
+    let start = helpers::normalize(b.raw(), start, true, &mut oob);
+    let end = helpers::normalize(b.raw(), end, true, &mut oob);
+    if strict && oob {
+        invalid(e, b"Index out of bounds");
+        return None;
+    }
+    if start >= end {
+        return None;
+    }
+    Some((b.raw(), start as i32, (end - start) as usize))
 }
 pub(crate) fn get_lines(
     c: u64,
@@ -401,96 +415,93 @@ fn get_text(
     e: &mut Error,
 ) -> Array {
     let mut out = helpers::empty_array();
-    // SAFETY: Buffer lookup, index normalization, and text extraction run on the main thread.
-    unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return out;
-        };
-        if !loaded(b) {
-            return out;
-        }
-        let mut oob = false;
-        let sr = helpers::normalize(b, sr, false, &mut oob);
-        let er = helpers::normalize(b, er, false, &mut oob);
-        if oob {
-            invalid(e, b"Index out of bounds");
-            return out;
-        }
-        if sr > er {
-            invalid(e, b"'start' is higher than 'end'");
-            return out;
-        }
-        let size = (er - sr + 1) as usize;
-        let replace = c != (1u64 << 63);
-        init_lines(state, Some(&mut out), size, arena);
-        if sr == er {
-            let line = helpers::text(b, sr, sc, ec, e);
-            if e.kind != -1 {
-                return helpers::empty_array();
-            }
-            push_line(
-                state,
-                Some(&mut out),
-                line.data,
-                line.size,
-                0,
-                replace,
-                arena,
-            );
-            return out;
-        }
-        let first = helpers::text(
-            b,
-            sr,
-            sc,
-            crate::api::helpers::helpers_hf::max_column() - 1,
-            e,
-        );
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return out;
+    };
+    if !b.is_loaded() {
+        return out;
+    }
+    let mut oob = false;
+    let sr = helpers::normalize(b.raw(), sr, false, &mut oob);
+    let er = helpers::normalize(b.raw(), er, false, &mut oob);
+    if oob {
+        invalid(e, b"Index out of bounds");
+        return out;
+    }
+    if sr > er {
+        invalid(e, b"'start' is higher than 'end'");
+        return out;
+    }
+    let size = (er - sr + 1) as usize;
+    let replace = c != (1u64 << 63);
+    init_lines(state, Some(&mut out), size, arena);
+    if sr == er {
+        let line = helpers::text(b.raw(), sr, sc, ec, e);
         if e.kind != -1 {
             return helpers::empty_array();
         }
         push_line(
             state,
             Some(&mut out),
-            first.data,
-            first.size,
+            line.data,
+            line.size,
             0,
             replace,
             arena,
         );
-        if size > 2 {
-            collect(
-                b,
-                size - 2,
-                sr as i32 + 1,
-                1,
-                replace,
-                Some(&mut out),
-                state,
-                arena,
-            );
-        }
-        let last = helpers::text(b, er, 0, ec, e);
-        if e.kind != -1 {
-            return helpers::empty_array();
-        }
-        push_line(
-            state,
-            Some(&mut out),
-            last.data,
-            last.size,
-            size as i32 - 1,
+        return out;
+    }
+    let first = helpers::text(
+        b.raw(),
+        sr,
+        sc,
+        crate::api::helpers::helpers_hf::max_column() - 1,
+        e,
+    );
+    if e.kind != -1 {
+        return helpers::empty_array();
+    }
+    push_line(
+        state,
+        Some(&mut out),
+        first.data,
+        first.size,
+        0,
+        replace,
+        arena,
+    );
+    if size > 2 {
+        collect(
+            b.raw(),
+            size - 2,
+            sr as i32 + 1,
+            1,
             replace,
+            Some(&mut out),
+            state,
             arena,
         );
-        out
     }
+    let last = helpers::text(b.raw(), er, 0, ec, e);
+    if e.kind != -1 {
+        return helpers::empty_array();
+    }
+    push_line(
+        state,
+        Some(&mut out),
+        last.data,
+        last.size,
+        size as i32 - 1,
+        replace,
+        arena,
+    );
+    out
 }
 fn fix_cursor(win: WindowRef, lo: i32, hi: i32, extra: i32) {
     let raw_win = win.as_ptr();
     // SAFETY: `win` is a live window on the main thread.
     unsafe {
-        let p = field::<Position>(raw_win, crate::value::window::host::win_cursor());
+        let p = win.field(win_fields::CURSOR);
         if (*p).line >= lo {
             if (*p).line >= hi {
                 (*p).line += extra;
@@ -572,7 +583,7 @@ fn fix_columns(win: WindowRef, sr: i32, sc: i32, er: i32, ec: i32, new_rows: i32
     let raw_win = win.as_ptr();
     // SAFETY: `win` is a live window on the main thread with a valid buffer and cursor slot.
     unsafe {
-        let mode = if raw_win == *crate::value::window::host::current_win()
+        let mode = if crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win)
             && *crate::startup::globals_retired::State
                 .get()
                 .cast_const()
@@ -585,7 +596,7 @@ fn fix_columns(win: WindowRef, sr: i32, sc: i32, er: i32, ec: i32, new_rows: i32
             1
         };
         let buf = BufferRef::from_raw_unchecked(win.read(win_fields::BUFFER));
-        let cursor_pos = &mut *field::<Position>(raw_win, crate::value::window::host::win_cursor());
+        let cursor_pos = &mut *win.field(win_fields::CURSOR);
         fix_position(buf, cursor_pos, sr, sc, er, ec, new_rows, new_cols, mode);
         cursor::reovim_check_cursor_col(raw_win);
         cursor::viewport::reovim_changed_cline_bef_curs(raw_win);
@@ -666,26 +677,26 @@ pub(crate) fn set_lines(
     arena: *mut Arena,
     e: &mut Error,
 ) {
-    let Some(b) = ensure_loaded(id, e) else {
+    let Some(b) = ensure_loaded_live(id, e) else {
         return;
     };
+    let mut oob = false;
+    let start = helpers::normalize(b.raw(), start, true, &mut oob);
+    let end = helpers::normalize(b.raw(), end, true, &mut oob);
+    if strict && oob {
+        invalid(e, b"Index out of bounds");
+        return;
+    }
+    if start > end {
+        invalid(e, b"'start' is higher than 'end'");
+        return;
+    }
+    if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
+        return;
+    }
     let raw_b = b.as_ptr();
     // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
     unsafe {
-        let mut oob = false;
-        let start = helpers::normalize(b, start, true, &mut oob);
-        let end = helpers::normalize(b, end, true, &mut oob);
-        if strict && oob {
-            invalid(e, b"Index out of bounds");
-            return;
-        }
-        if start > end {
-            invalid(e, b"'start' is higher than 'end'");
-            return;
-        }
-        if !helpers::check_strings(replacement, b"replacement string", c != (1u64 << 63), e) {
-            return;
-        }
         let n = replacement.size;
         let line_slice: &mut [*mut u8] = if n == 0 {
             &mut []
@@ -702,13 +713,14 @@ pub(crate) fn set_lines(
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
         // get_region_bytecount follows modifiable and undo checks in the Native flow.
-        if b.read(buf_fields::MODIFIABLE) == 0 {
+        if b.modifiable() == 0 {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(raw_b, start as i32 - 1, end as i32) == 0 {
             error(e, b"Failed to save undo information");
         } else {
             let deleted = get_region_bytecount(raw_b, start as i32, end as i32, 0, 0);
-            if let Some((extra, inserted)) = mutate_after_undo::<true>(b, start, end, line_slice, e)
+            if let Some((extra, inserted)) =
+                mutate_after_undo::<true>(b.raw(), start, end, line_slice, e)
             {
                 value::marks::reovim_mark_adjust_buf(
                     raw_b,
@@ -731,7 +743,8 @@ pub(crate) fn set_lines(
                     .get()
                     .cast_const()
                     .cast::<bool>()
-                    && raw_b == *crate::value::window::host::current_buf()
+                    && crate::value::window::host::curbuf_live()
+                        .is_some_and(|cb| cb.raw() == b.raw())
                     && (*visual).line >= start as i32
                 {
                     if (*visual).line >= end as i32 {
@@ -752,24 +765,9 @@ pub(crate) fn set_lines(
                     1i32,
                 );
                 change::views::reovim_change_lines(raw_b, start as i32, 0, end as i32, extra, true);
-                let mut tab = TabpageRef::from_raw(*crate::value::window::host::first_tab());
-                while let Some(tref) = tab {
-                    // The active tab's window list lives in firstwin, not tp_firstwin.
-                    let mut win = WindowRef::from_raw(
-                        if tref.as_ptr() == *crate::value::window::host::current_tab() {
-                            *crate::value::window::host::first_win()
-                        } else {
-                            tref.read(tab_fields::FIRST)
-                        },
-                    );
-                    while let Some(wref) = win {
-                        if wref.read(win_fields::BUFFER) == raw_b {
-                            fix_cursor(wref, start as i32, end as i32, extra);
-                        }
-                        win = WindowRef::from_raw(wref.read(win_fields::NEXT).cast());
-                    }
-                    tab = TabpageRef::from_raw(tref.read(tab_fields::NEXT).cast());
-                }
+                for_each_window_for_buf(b, |win| {
+                    fix_cursor(win.raw(), start as i32, end as i32, extra);
+                });
             }
         }
         helpers::try_leave(&saved, e);
@@ -802,23 +800,23 @@ fn set_text(
             items: &mut scratch,
         };
     }
-    let Some(b) = ensure_loaded(id, e) else {
+    let Some(b) = ensure_loaded_live(id, e) else {
         return;
     };
+    let mut oob = false;
+    let sr = helpers::normalize(b.raw(), sr, false, &mut oob);
+    if oob {
+        range(e, c"start_row");
+        return;
+    }
+    let er = helpers::normalize(b.raw(), er, false, &mut oob);
+    if oob {
+        range(e, c"end_row");
+        return;
+    }
     let raw_b = b.as_ptr();
     // SAFETY: `b` is a live loaded buffer on the main thread; `replacement` and `arena` are caller-owned.
     unsafe {
-        let mut oob = false;
-        let sr = helpers::normalize(b, sr, false, &mut oob);
-        if oob {
-            range(e, c"start_row");
-            return;
-        }
-        let er = helpers::normalize(b, er, false, &mut oob);
-        if oob {
-            range(e, c"end_row");
-            return;
-        }
         // Another line lookup can release its cache: copy before the next lookup.
         let text = memline::reovim_ml_get_buf(raw_b, sr as i32);
         let slen = memline::reovim_ml_get_length(raw_b, sr as i32);
@@ -919,11 +917,13 @@ fn set_text(
         }
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
-        if b.read(buf_fields::MODIFIABLE) == 0 {
+        if b.modifiable() == 0 {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(raw_b, sr as i32 - 1, er as i32 + 1) == 0 {
             error(e, b"Failed to save undo information");
-        } else if let Some((extra, _)) = mutate_after_undo::<false>(b, sr, er + 1, line_slice, e) {
+        } else if let Some((extra, _)) =
+            mutate_after_undo::<false>(b.raw(), sr, er + 1, line_slice, e)
+        {
             let extent = (ec - if er == sr { sc } else { 0 }) as i32;
             value::marks::reovim_mark_adjust_buf(
                 raw_b,
@@ -939,14 +939,14 @@ fn set_text(
                 .get()
                 .cast_const()
                 .cast::<bool>()
-                && raw_b == *crate::value::window::host::current_buf()
+                && crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw())
                 && reovim_base::editor_globals::visual_mode() != 22
             {
                 let visual = &mut *crate::startup::globals_retired::VIsual
                     .get()
                     .cast::<crate::value::mbyte::Position>();
                 fix_position(
-                    b,
+                    b.raw(),
                     visual,
                     sr as i32,
                     sc as i32,
@@ -978,57 +978,39 @@ fn set_text(
                 extra,
                 true,
             );
-            let mut tab = TabpageRef::from_raw(*crate::value::window::host::first_tab());
-            while let Some(tref) = tab {
-                // The active tab's window list lives in firstwin, not tp_firstwin.
-                let mut win = WindowRef::from_raw(
-                    if tref.as_ptr() == *crate::value::window::host::current_tab() {
-                        *crate::value::window::host::first_win()
-                    } else {
-                        tref.read(tab_fields::FIRST)
-                    },
-                );
-                while let Some(wref) = win {
-                    if wref.read(win_fields::BUFFER) == raw_b {
-                        let pos = read::<Position>(
-                            wref.as_ptr(),
-                            crate::value::window::host::win_cursor(),
-                        );
-                        if pos.line >= sr as i32 && pos.line <= er as i32 {
-                            fix_columns(
-                                wref,
-                                sr as i32,
-                                sc as i32,
-                                er as i32,
-                                ec as i32,
-                                n as i32,
-                                last_item.size as i32,
-                            );
-                        } else {
-                            fix_cursor(wref, sr as i32, er as i32, extra);
-                        }
-                    }
-                    win = WindowRef::from_raw(wref.read(win_fields::NEXT).cast());
+            for_each_window_for_buf(b, |win| {
+                let pos = win.read(win_fields::CURSOR);
+                if pos.line >= sr as i32 && pos.line <= er as i32 {
+                    fix_columns(
+                        win.raw(),
+                        sr as i32,
+                        sc as i32,
+                        er as i32,
+                        ec as i32,
+                        n as i32,
+                        last_item.size as i32,
+                    );
+                } else {
+                    fix_cursor(win.raw(), sr as i32, er as i32, extra);
                 }
-                tab = TabpageRef::from_raw(tref.read(tab_fields::NEXT).cast());
-            }
+            });
         }
         helpers::try_leave(&saved, e);
     }
 }
 fn offset(id: i32, index: i64, e: &mut Error) -> i64 {
-    // SAFETY: Buffer lookup, line-count check, and memline offset query run on the main thread.
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return 0;
+    };
+    if !b.is_loaded() {
+        return -1;
+    }
+    if index < 0 || index > b.line_count() as i64 {
+        invalid(e, b"Index out of bounds");
+        return 0;
+    }
+    // SAFETY: `b` is a live loaded buffer and `index` is within `0..=line_count`.
     unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return 0;
-        };
-        if !loaded(b) {
-            return -1;
-        }
-        if index < 0 || index > b.read(buf_fields::LINES) as i64 {
-            invalid(e, b"Index out of bounds");
-            return 0;
-        }
         memline::reovim_ml_find_offset(b.as_ptr(), index as i32 + 1, ptr::null_mut(), true) as i64
     }
 }
@@ -1038,76 +1020,65 @@ pub fn try_get_var(id: i32, name: String, arena: Option<&mut Arena>) -> Option<O
         kind: -1,
         message: ptr::null_mut(),
     };
+    let Some(b) = helpers::find_buffer_live(id, &mut err) else {
+        helpers::clear_error_ref(&mut err);
+        return None;
+    };
     let arena_ptr = arena.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: Buffer lookup and buffer-vars dictionary read run on the main thread.
-    unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, &mut err)) else {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return None;
-        };
-        helpers::try_dict_get_value(b.read(buf_fields::VARS).cast(), name, arena_ptr)
-    }
+    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread, and `arena_ptr` is null or caller-owned.
+    unsafe { helpers::try_dict_get_value(b.read(buf_fields::VARS).cast(), name, arena_ptr) }
 }
 
 fn get_var(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Object {
-    // SAFETY: Buffer lookup and buffer-vars dictionary read run on the main thread.
-    unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return helpers::nil();
-        };
-        helpers::dict_get(b.read(buf_fields::VARS).cast(), name, arena, e)
-    }
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return helpers::nil();
+    };
+    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread.
+    unsafe { helpers::dict_get(b.read(buf_fields::VARS).cast(), name, arena, e) }
 }
 fn set_var(id: i32, name: String, value: Object, e: &mut Error) {
-    // SAFETY: Buffer lookup and buffer-vars dictionary write run on the main thread.
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return;
+    };
+    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread.
     unsafe {
-        if let Some(b) = BufferRef::from_raw(find(id, e)) {
-            helpers::dict_set(
-                b.read(buf_fields::VARS).cast(),
-                name,
-                value,
-                false,
-                false,
-                ptr::null_mut(),
-                e,
-            );
-        }
+        helpers::dict_set(
+            b.read(buf_fields::VARS).cast(),
+            name,
+            value,
+            false,
+            false,
+            ptr::null_mut(),
+            e,
+        );
     }
 }
 fn del_var(id: i32, name: String, e: &mut Error) {
-    // SAFETY: Buffer lookup and buffer-vars dictionary delete run on the main thread.
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return;
+    };
+    // SAFETY: `b` is a live buffer whose `VARS` dict is live on the main thread.
     unsafe {
-        if let Some(b) = BufferRef::from_raw(find(id, e)) {
-            helpers::dict_set(
-                b.read(buf_fields::VARS).cast(),
-                name,
-                helpers::nil(),
-                true,
-                false,
-                ptr::null_mut(),
-                e,
-            );
-        }
+        helpers::dict_set(
+            b.read(buf_fields::VARS).cast(),
+            name,
+            helpers::nil(),
+            true,
+            false,
+            ptr::null_mut(),
+            e,
+        );
     }
 }
 fn tick(id: i32, e: &mut Error) -> i64 {
-    // SAFETY: Buffer lookup and changedtick field read run on the main thread.
-    unsafe {
-        let b = find(id, e);
-        if b.is_null() { -1 } else { read(b, 224usize) }
-    }
+    helpers::find_buffer_live(id, e).map_or(-1, LiveBuffer::changedtick)
 }
 fn get_keymap(id: i32, mode: String, arena: *mut Arena, e: &mut Error) -> Array {
-    // SAFETY: Buffer lookup and keymap array query run on the main thread.
-    unsafe {
-        let b = find(id, e);
-        if b.is_null() {
-            return helpers::empty_array();
-        }
-        mapping::reovim_keymap_array(mode, b, arena.cast())
-    }
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return helpers::empty_array();
+    };
+    // SAFETY: `b` is a live buffer and `arena` is null or valid writable on the main thread.
+    unsafe { mapping::reovim_keymap_array(mode, b.as_ptr(), arena.cast()) }
 }
 fn set_keymap(
     c: u64,
@@ -1140,45 +1111,49 @@ fn del_keymap(c: u64, id: i32, mode: String, lhs: String, e: &mut Error) {
     }
 }
 fn name(id: i32, e: &mut Error) -> String {
-    // SAFETY: Buffer lookup and filename field read run on the main thread.
-    unsafe {
-        let b = find(id, e);
-        if b.is_null() {
-            return helpers::empty_string();
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return helpers::empty_string();
+    };
+    let ptr = b.read(buf_fields::FULL_NAME);
+    if ptr.is_null() {
+        helpers::empty_string()
+    } else {
+        String {
+            data: ptr,
+            size: b.read_cstr_bytes(buf_fields::FULL_NAME).len(),
         }
-        let name = read::<*mut u8>(b, 160usize);
-        helpers::reovim_api_cstr_as_string(name)
     }
 }
 fn set_name(id: i32, name: String, e: &mut Error, scratch: &mut AcoSave) {
-    // SAFETY: Buffer lookup, temporary autocmd buffer switch, and rename run on the main thread.
-    unsafe {
-        let b = find(id, e);
-        if b.is_null() {
-            return;
-        }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        let is_current = b == *crate::value::window::host::current_buf();
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return;
+    };
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    let is_current =
+        crate::value::window::host::curbuf_live().is_some_and(|cb| cb.raw() == b.raw());
+    // SAFETY: Temporary autocmd buffer switch, `acd`/`redrawing_disabled` state, and rename run on the main thread.
+    let ret = unsafe {
         let acd = *crate::value::window::host::acd();
         if !is_current {
             *crate::value::window::host::redrawing_disabled() += 1;
             *crate::value::window::host::acd().cast_mut() = 0;
         }
-        aucmd_prepbuf(ptr::from_mut(scratch).cast(), b);
+        aucmd_prepbuf(ptr::from_mut(scratch).cast(), b.as_ptr());
         let ret = write_commands::reovim_write_rename(name.data);
         aucmd_restbuf(ptr::from_mut(scratch).cast());
         if !is_current {
             *crate::value::window::host::redrawing_disabled() -= 1;
             *crate::value::window::host::acd().cast_mut() = acd;
         }
-        helpers::try_leave(&saved, e);
-        if e.kind != -1 {
-            return;
-        }
-        if ret == 0 {
-            error(e, b"Failed to rename buffer");
-        }
+        ret
+    };
+    helpers::try_leave(&saved, e);
+    if e.kind != -1 {
+        return;
+    }
+    if ret == 0 {
+        error(e, b"Failed to rename buffer");
     }
 }
 fn is_loaded(id: i32) -> bool {
@@ -1186,44 +1161,31 @@ fn is_loaded(id: i32) -> bool {
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: Buffer lookup and stub error cleanup run on the main thread.
-    unsafe {
-        let b = BufferRef::from_raw(find(id, &mut stub));
-        helpers::clear_error_ref(&mut stub);
-        b.is_some_and(loaded)
-    }
+    let b = helpers::find_buffer_live(id, &mut stub);
+    helpers::clear_error_ref(&mut stub);
+    b.is_some_and(LiveBuffer::is_loaded)
 }
 fn is_valid(id: i32) -> bool {
     let mut stub = Error {
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: Buffer lookup and stub error cleanup run on the main thread.
-    unsafe {
-        let b = find(id, &mut stub);
-        helpers::clear_error_ref(&mut stub);
-        !b.is_null()
-    }
+    let b = helpers::find_buffer_live(id, &mut stub);
+    helpers::clear_error_ref(&mut stub);
+    b.is_some()
 }
 fn delete(id: i32, opts: &DeleteOptions, e: &mut Error) {
-    // SAFETY: Buffer lookup and buffer unload/wipeout run on the main thread.
-    unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return;
-        };
-        if e.kind != -1 {
-            return;
-        }
-        let result = window::reovim_do_buffer_ext(
-            opts.action(),
-            1i32,
-            1,
-            b.read(buf_fields::NUMBER),
-            opts.flags(),
-        );
-        if result == 0 {
-            error(e, b"Failed to unload buffer.");
-        }
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return;
+    };
+    if e.kind != -1 {
+        return;
+    }
+    // SAFETY: `b` is a live buffer on the main thread.
+    let result =
+        unsafe { window::reovim_do_buffer_ext(opts.action(), 1i32, 1, b.number(), opts.flags()) };
+    if result == 0 {
+        error(e, b"Failed to unload buffer.");
     }
 }
 fn mark_name(name: String, e: &mut Error) -> bool {
@@ -1259,33 +1221,31 @@ fn find_mark(b: BufferRef, name: String, e: &mut Error) -> *mut value::marks::Ma
     }
 }
 fn del_mark(id: i32, name: String, e: &mut Error) -> bool {
-    // SAFETY: Buffer/mark lookups and mark clearing run on the main thread.
-    unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return false;
-        };
-        if !mark_name(name, e) {
-            return false;
-        }
-        let m = find_mark(b, name, e);
-        if m.is_null() {
-            return false;
-        }
-        if (*m).position.line != 0 && (*m).number == b.read(buf_fields::NUMBER) {
-            helpers::mark(Some(b), name, 0, 0, e)
-        } else {
-            false
-        }
-    }
-}
-fn set_mark(id: i32, name: String, line: i64, col: i64, _opts: *const u8, e: &mut Error) -> bool {
-    let Some(b) = ensure_loaded(id, e) else {
+    let Some(b) = helpers::find_buffer_live(id, e) else {
         return false;
     };
     if !mark_name(name, e) {
         return false;
     }
-    helpers::mark(Some(b), name, line, col, e)
+    let m = find_mark(b.raw(), name, e);
+    if m.is_null() {
+        return false;
+    }
+    // SAFETY: `m` is a non-null `Mark` returned by `find_mark` on the main thread.
+    if unsafe { (*m).position.line != 0 && (*m).number == b.number() } {
+        helpers::mark(Some(b.raw()), name, 0, 0, e)
+    } else {
+        false
+    }
+}
+fn set_mark(id: i32, name: String, line: i64, col: i64, _opts: *const u8, e: &mut Error) -> bool {
+    let Some(b) = ensure_loaded_live(id, e) else {
+        return false;
+    };
+    if !mark_name(name, e) {
+        return false;
+    }
+    helpers::mark(Some(b.raw()), name, line, col, e)
 }
 fn integer(n: i64) -> Object {
     Object {
@@ -1294,19 +1254,19 @@ fn integer(n: i64) -> Object {
     }
 }
 fn get_mark(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Array {
-    // SAFETY: Buffer/mark lookups and arena array allocation run on the main thread.
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return helpers::empty_array();
+    };
+    if !mark_name(name, e) {
+        return helpers::empty_array();
+    }
+    let m = find_mark(b.raw(), name, e);
+    if m.is_null() {
+        return helpers::empty_array();
+    }
+    // SAFETY: `m` is a non-null `Mark`, and `arena` is null or valid writable on the main thread.
     unsafe {
-        let Some(b) = BufferRef::from_raw(find(id, e)) else {
-            return helpers::empty_array();
-        };
-        if !mark_name(name, e) {
-            return helpers::empty_array();
-        }
-        let m = find_mark(b, name, e);
-        if m.is_null() {
-            return helpers::empty_array();
-        }
-        let (line, col) = if (*m).number == b.read(buf_fields::NUMBER) {
+        let (line, col) = if (*m).number == b.number() {
             ((*m).position.line, (*m).position.col)
         } else {
             (0, 0)
@@ -1320,15 +1280,14 @@ fn get_mark(id: i32, name: String, arena: *mut Arena, e: &mut Error) -> Array {
     }
 }
 fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut AcoSave) -> Object {
-    // SAFETY: Buffer lookup, temporary autocmd buffer switch, and Lua ref call run on the main thread.
-    unsafe {
-        let b = find(id, e);
-        if b.is_null() {
-            return helpers::nil();
-        }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        aucmd_prepbuf(ptr::from_mut(scratch).cast(), b);
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return helpers::nil();
+    };
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: Temporary autocmd buffer switch and Lua ref call run on the main thread.
+    let out = unsafe {
+        aucmd_prepbuf(ptr::from_mut(scratch).cast(), b.as_ptr());
         let out = executor::reovim_lua_call_ref(
             fun,
             ptr::null(),
@@ -1338,9 +1297,10 @@ fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut AcoSave) -> Object {
             ptr::from_mut(e).cast(),
         );
         aucmd_restbuf(ptr::from_mut(scratch).cast());
-        helpers::try_leave(&saved, e);
         out
-    }
+    };
+    helpers::try_leave(&saved, e);
+    out
 }
 fn put(d: &mut Dict, key: &CStr, value: Object) {
     // SAFETY: `d` was arena-allocated with sufficient capacity for every `put` in `stats`.
@@ -1356,19 +1316,26 @@ fn put(d: &mut Dict, key: &CStr, value: Object) {
     }
 }
 fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
-    // SAFETY: Buffer lookup, memline/undo field reads, and arena dict allocation run on the main thread.
+    let Some(b) = helpers::find_buffer_live(id, e) else {
+        return helpers::empty_dict();
+    };
+    let raw_b = b.as_ptr();
+    let flush_count = b.read(buf_fields::FLUSH_COUNT);
+    let dirty_bytes = b.read(buf_fields::DELETED_BYTES);
+    let dirty_bytes2 = b.read(buf_fields::DELETED_BYTES2);
+    let old = b.read(buf_fields::U_CURHEAD);
+    let u = if old.is_null() {
+        b.read(buf_fields::U_NEWHEAD)
+    } else {
+        old
+    };
+    // SAFETY: `b` is a live buffer on the main thread and `arena` is null or valid writable.
     unsafe {
-        let b = find(id, e);
-        if b.is_null() {
-            return helpers::empty_dict();
-        }
         let mut out = helpers::reovim_api_arena_dict(arena, 7);
-        put(
-            &mut out,
-            c"flush_count",
-            integer(read::<i32>(b, 12744usize) as i64),
-        );
-        let l = field::<memline::Lines>(b, crate::storage::memline::LINES_OFFSET);
+        put(&mut out, c"flush_count", integer(flush_count as i64));
+        let l = b
+            .raw()
+            .raw_field::<memline::Lines>(crate::storage::memline::LINES_OFFSET);
         put(&mut out, c"current_lnum", integer((*l).number as i64));
         put(
             &mut out,
@@ -1380,27 +1347,13 @@ fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
                 },
             },
         );
-        put(
-            &mut out,
-            c"dirty_bytes",
-            integer(read::<isize>(b, 12712usize) as i64),
-        );
-        put(
-            &mut out,
-            c"dirty_bytes2",
-            integer(read::<isize>(b, 12720usize) as i64),
-        );
+        put(&mut out, c"dirty_bytes", integer(dirty_bytes as i64));
+        put(&mut out, c"dirty_bytes2", integer(dirty_bytes2 as i64));
         put(
             &mut out,
             c"virt_blocks",
-            integer(crate::storage::change::retired::metadata(b, 1i32) as i64),
+            integer(crate::storage::change::retired::metadata(raw_b, 1i32) as i64),
         );
-        let old = read::<*mut c_void>(b, 7768usize);
-        let u = if old.is_null() {
-            read::<*mut c_void>(b, 7760usize)
-        } else {
-            old
-        };
         if !u.is_null() {
             put(
                 &mut out,
@@ -1583,14 +1536,12 @@ pub fn buf_call<T>(
                     kind: -1,
                     message: ptr::null_mut(),
                 };
-                // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
+                // SAFETY: `scratch` was initialized via `aucmd_prepbuf` before constructing this guard.
                 unsafe {
                     aucmd_restbuf((&raw mut self.scratch).cast());
-                    helpers::try_leave(&self.saved, &mut ignore_err);
-                    if ignore_err.kind != -1 {
-                        helpers::api_clear_error(&mut ignore_err);
-                    }
                 }
+                helpers::try_leave(&self.saved, &mut ignore_err);
+                helpers::clear_error_ref(&mut ignore_err);
             }
         }
     }
@@ -1599,31 +1550,29 @@ pub fn buf_call<T>(
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: `find` validates the buffer handle and sets `err` on failure.
-    let b = unsafe { find(buf, &mut err) };
-    if b.is_null() {
+    let Some(b) = helpers::find_buffer_live(buf, &mut err) else {
         return Err(api_error_message(&mut err));
-    }
+    };
 
     let mut guard = BufCallGuard {
         scratch: AcoSave::new(),
         saved: helpers::TryState::default(),
         restored: false,
     };
-    // SAFETY: `saved` and `scratch` are exclusively owned on stack; `b` is a live buffer.
+    helpers::try_enter(&mut guard.saved);
+    // SAFETY: `scratch` is exclusively owned on stack and `b` is a live buffer.
     unsafe {
-        helpers::try_enter(&mut guard.saved);
-        aucmd_prepbuf((&raw mut guard.scratch).cast(), b);
+        aucmd_prepbuf((&raw mut guard.scratch).cast(), b.as_ptr());
     }
 
     let result = f();
 
     guard.restored = true;
-    // SAFETY: Mirrors `call()` restoration order (`aucmd_restbuf` then `reovim_api_try_leave`).
+    // SAFETY: Mirrors `call()` restoration order (`aucmd_restbuf` then `try_leave`).
     unsafe {
         aucmd_restbuf((&raw mut guard.scratch).cast());
-        helpers::try_leave(&guard.saved, &mut err);
     }
+    helpers::try_leave(&guard.saved, &mut err);
 
     match result {
         Ok(val) => {
@@ -1634,10 +1583,7 @@ pub fn buf_call<T>(
             }
         }
         Err(e) => {
-            if err.kind != -1 {
-                // SAFETY: `err` is caller-owned.
-                unsafe { helpers::api_clear_error(&mut err) };
-            }
+            helpers::clear_error_ref(&mut err);
             Err(e)
         }
     }

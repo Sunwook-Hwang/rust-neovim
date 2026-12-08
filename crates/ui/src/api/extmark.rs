@@ -16,7 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_state::typed_refs::{TabpageRef, WindowRef, tab as tab_fields, win as win_fields};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow};
 use std::collections::{HashMap, HashSet};
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -307,8 +307,7 @@ fn validate_namespace(ns: i64, err: &mut Error) -> bool {
     if valid(ns as u32) {
         true
     } else {
-        // SAFETY: `err` is caller-owned on the main thread.
-        unsafe { helpers::invalid(err, c"ns_id".as_ptr().cast(), ptr::null(), ns, false) };
+        helpers::set_invalid_num(err, c"ns_id", ns);
         false
     }
 }
@@ -511,14 +510,16 @@ fn mark_to_array(mark: Pair, id: bool, details: bool, hl_name: bool, arena: *mut
     }
 }
 fn get_one(buf: i32, ns: i64, id: i64, opts: &GetOne, arena: *mut Arena, err: &mut Error) -> Array {
-    // SAFETY: Buffer lookup and extmark query run on the main thread.
+    let Some(b) = helpers::find_buffer_live(buf, err) else {
+        return helpers::empty_array();
+    };
+    if !validate_namespace(ns, err) {
+        return helpers::empty_array();
+    }
+    let hl_name = opts.present & [1u64 << 1, 1 << 2][ONE_HL_NAME] == 0 || opts.hl_name;
+    // SAFETY: `b` is a live buffer on the main thread and `arena` is caller-owned.
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
-        if b.is_null() || !validate_namespace(ns, err) {
-            return helpers::empty_array();
-        }
-        let hl_name = opts.present & [1u64 << 1, 1 << 2][ONE_HL_NAME] == 0 || opts.hl_name;
-        let mark = marks::extmark_from_id(b, ns as u32, id as u32);
+        let mark = marks::extmark_from_id(b.as_ptr(), ns as u32, id as u32);
         if mark.start.pos.row < 0 {
             return helpers::empty_array();
         }
@@ -526,7 +527,7 @@ fn get_one(buf: i32, ns: i64, id: i64, opts: &GetOne, arena: *mut Arena, err: &m
     }
 }
 fn get_index(
-    b: *mut c_void,
+    b: LiveBuffer<'_>,
     ns: i64,
     obj: Object,
     row: &mut i32,
@@ -549,18 +550,12 @@ fn get_index(
                     return true;
                 }
                 if id < 0 {
-                    helpers::invalid(err, c"mark id".as_ptr().cast(), ptr::null(), id, false);
+                    helpers::set_invalid_num(err, c"mark id", id);
                     return false;
                 }
-                let m = marks::extmark_from_id(b, ns as u32, id as u32);
+                let m = marks::extmark_from_id(b.as_ptr(), ns as u32, id as u32);
                 if m.start.pos.row < 0 {
-                    helpers::invalid(
-                        err,
-                        c"mark id (not found)".as_ptr().cast(),
-                        ptr::null(),
-                        id,
-                        false,
-                    );
+                    helpers::set_invalid_num(err, c"mark id (not found)", id);
                     return false;
                 }
                 *row = m.start.pos.row;
@@ -570,12 +565,7 @@ fn get_index(
             5 => {
                 let p = obj.data.array;
                 if p.size != 2 || (*p.items).kind != 2 || (*p.items.add(1)).kind != 2 {
-                    helpers::expected(
-                        err,
-                        c"mark position".as_ptr().cast(),
-                        c"2 Integer items".as_ptr().cast(),
-                        ptr::null(),
-                    );
+                    helpers::expect_cstr_bytes(err, c"mark position", b"2 Integer items", None);
                     return false;
                 }
                 let r = (*p.items).data.integer;
@@ -593,11 +583,11 @@ fn get_index(
                 true
             }
             _ => {
-                helpers::expected(
+                helpers::expect_cstr_bytes(
                     err,
-                    c"mark position".as_ptr().cast(),
-                    c"mark id Integer or 2-item Array".as_ptr().cast(),
-                    ptr::null(),
+                    c"mark position",
+                    b"mark id Integer or 2-item Array",
+                    None,
                 );
                 false
             }
@@ -614,14 +604,27 @@ fn get_many(
     err: &mut Error,
 ) -> Array {
     let empty = helpers::empty_array();
+    let Some(b) = helpers::find_buffer_live(buf, err) else {
+        return empty;
+    };
+    if ns != -1 && !validate_namespace(ns, err) {
+        return empty;
+    }
+    let hl_name = opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_HL_NAME] == 0
+        || opts.hl_name;
+    let mut limit = if opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_LIMIT] != 0 {
+        opts.limit
+    } else {
+        -1
+    };
+    if limit == 0 {
+        return empty;
+    }
+    if limit < 0 {
+        limit = i64::MAX;
+    }
     // SAFETY: Buffer lookup, extmark range query, and arena array allocation run on the main thread.
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
-        if b.is_null() || (ns != -1 && !validate_namespace(ns, err)) {
-            return empty;
-        }
-        let hl_name = opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_HL_NAME] == 0
-            || opts.hl_name;
         let mut filter = 1;
         if opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_FILTER] != 0 {
             filter = match helpers::bytes(opts.filter.data) {
@@ -640,18 +643,6 @@ fn get_many(
                 }
             };
         }
-        let mut limit =
-            if opts.present & [1u64 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1][MANY_LIMIT] != 0 {
-                opts.limit
-            } else {
-                -1
-            };
-        if limit == 0 {
-            return empty;
-        }
-        if limit < 0 {
-            limit = i64::MAX;
-        }
         let (mut lr, mut lc, mut ur, mut uc) = (0, 0, 0, 0);
         if !get_index(b, ns, start, &mut lr, &mut lc, err)
             || !get_index(b, ns, end, &mut ur, &mut uc, err)
@@ -669,7 +660,7 @@ fn get_many(
             mem::swap(&mut lc, &mut uc);
         }
         let marks = marks::extmark_get(
-            b,
+            b.as_ptr(),
             ns as u32,
             lr,
             lc,
@@ -680,33 +671,24 @@ fn get_many(
             opts.overlap,
             backwards,
         );
-        let mut out = helpers::arena_array(arena, marks.size.min(rv_limit));
+        let mark_items = if marks.size == 0 || marks.items.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(marks.items, marks.size)
+        };
+        let mut out = helpers::arena_array(arena, mark_items.len().min(rv_limit));
         if reverse && !backwards {
-            let mut i = (marks.size as i32).wrapping_sub(1);
-            while i >= 0 && out.size < rv_limit {
+            for &mark in mark_items.iter().rev().take(rv_limit) {
                 add(
                     &mut out,
-                    array(mark_to_array(
-                        *marks.items.add(i as usize),
-                        true,
-                        opts.details,
-                        hl_name,
-                        arena,
-                    )),
+                    array(mark_to_array(mark, true, opts.details, hl_name, arena)),
                 );
-                i -= 1;
             }
         } else {
-            for i in 0..marks.size {
+            for &mark in mark_items {
                 add(
                     &mut out,
-                    array(mark_to_array(
-                        *marks.items.add(i),
-                        true,
-                        opts.details,
-                        hl_name,
-                        arena,
-                    )),
+                    array(mark_to_array(mark, true, opts.details, hl_name, arena)),
                 );
             }
         }
@@ -715,37 +697,30 @@ fn get_many(
     }
 }
 fn del(buf: i32, ns: i64, id: i64, err: &mut Error) -> bool {
-    // SAFETY: Buffer lookup and extmark deletion run on the main thread.
-    unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
-        if b.is_null() || !validate_namespace(ns, err) {
-            return false;
-        }
-        marks::extmark_del_id(b, ns as u32, id as u32)
+    let Some(b) = helpers::find_buffer_live(buf, err) else {
+        return false;
+    };
+    if !validate_namespace(ns, err) {
+        return false;
     }
+    // SAFETY: `b` is a live buffer on the main thread.
+    unsafe { marks::extmark_del_id(b.as_ptr(), ns as u32, id as u32) }
 }
 pub(crate) fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: &mut Error) {
-    // SAFETY: Buffer lookup and extmark range clear run on the main thread.
+    let Some(b) = helpers::find_buffer_live(buf, err) else {
+        return;
+    };
+    if start < 0 || start >= crate::api::helpers::helpers_hf::max_line() {
+        helpers::set_out_of_range(err, c"line number");
+        return;
+    }
+    if end < 0 || end > crate::api::helpers::helpers_hf::max_line() {
+        end = crate::api::helpers::helpers_hf::max_line();
+    }
+    // SAFETY: `b` is a live buffer and extmark range clear runs on the main thread.
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
-        if b.is_null() {
-            return;
-        }
-        if start < 0 || start >= crate::api::helpers::helpers_hf::max_line() {
-            helpers::invalid(
-                err,
-                c"line number".as_ptr().cast(),
-                c"out of range".as_ptr().cast(),
-                0,
-                false,
-            );
-            return;
-        }
-        if end < 0 || end > crate::api::helpers::helpers_hf::max_line() {
-            end = crate::api::helpers::helpers_hf::max_line();
-        }
         marks::extmark_clear(
-            b,
+            b.as_ptr(),
             if ns < 0 { 0 } else { ns as u32 },
             start as i32,
             0,
@@ -867,41 +842,37 @@ pub(crate) fn parse_text(
     }
 }
 fn debug(buf: i32, keys: bool, dot: bool, err: &mut Error) -> String {
-    // SAFETY: Buffer lookup and marktree inspection run on the main thread.
+    let Some(b) = helpers::find_buffer_live(buf, err) else {
+        return helpers::empty_string();
+    };
+    // SAFETY: `b` is a live buffer and marktree inspection runs on the main thread.
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
-        if b.is_null() {
-            return helpers::empty_string();
-        }
-        let tree = field::<marktree::Tree>(b, crate::decoration::Decorations.buf_marktree());
+        let tree =
+            field::<marktree::Tree>(b.as_ptr(), crate::decoration::Decorations.buf_marktree());
         marktree::inspection::mt_inspect(tree, keys, dot)
     }
 }
-fn each_window(mut visit: impl FnMut(WindowRef)) {
-    // SAFETY: Tabpage and window linked-list traversal runs on the main thread.
-    unsafe {
-        let mut tab = TabpageRef::from_raw(*crate::value::window::host::first_tab());
-        while let Some(tref) = tab {
-            let mut win = WindowRef::from_raw(
-                if tref.as_ptr() == *crate::value::window::host::current_tab() {
-                    *crate::value::window::host::first_win()
-                } else {
-                    *tref.field(tab_fields::FIRST)
-                },
-            );
-            while let Some(wref) = win {
-                visit(wref);
-                win = WindowRef::from_raw(*wref.field(win_fields::NEXT));
-            }
-            tab = TabpageRef::from_raw(*tref.field(tab_fields::NEXT));
+fn each_window(mut visit: impl FnMut(LiveWindow<'_>)) {
+    let curtab = crate::value::window::host::curtab_live();
+    for tab in crate::value::window::host::tabpages_live_iter() {
+        let mut win = if curtab == Some(tab) {
+            crate::value::window::host::firstwin_live()
+        } else {
+            tab.first_win()
+        };
+        while let Some(w) = win {
+            visit(w);
+            win = w.next();
         }
     }
 }
-fn buffer_has_namespace(win: WindowRef, ns: u32) -> bool {
-    // SAFETY: `win` is a live window whose buffer holds an initialized extmark namespace map.
+fn buffer_has_namespace(win: LiveWindow<'_>, ns: u32) -> bool {
+    let Some(buf) = win.buffer() else {
+        return false;
+    };
+    // SAFETY: `buf` is a live buffer whose extmark namespace map is initialized on the main thread.
     unsafe {
-        let buf = *win.field(win_fields::BUFFER);
-        let map = field::<Map>(buf, crate::extmark::NAMESPACE);
+        let map = field::<Map>(buf.as_ptr(), crate::extmark::NAMESPACE);
         !maps::reovim_map_ref(map, ptr::addr_of!(ns).cast(), 4, 0, 4, ptr::null_mut()).is_null()
     }
 }
@@ -919,11 +890,10 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
             let mut windows = HashSet::with_capacity(opts.wins.size);
             for i in 0..opts.wins.size {
                 let id = (*opts.wins.items.add(i)).data.integer as i32;
-                let win = helpers::reovim_api_find_window_by_handle(id, err);
-                if win.is_null() {
+                let Some(win) = helpers::find_window_live(id, err) else {
                     return;
-                }
-                windows.insert(win as usize);
+                };
+                windows.insert(win.as_ptr() as usize);
             }
             each_window(|win| {
                 let raw_win = win.as_ptr();
@@ -986,7 +956,7 @@ fn ns_get(ns: i64, arena: *mut Arena, err: &mut Error) -> NamespaceOptions {
         let mut wins = helpers::arena_array(arena, count);
         each_window(|win| {
             if has(field::<Set>(win.as_ptr(), 48usize), ns as u32) {
-                add(&mut wins, integer(*win.field(win_fields::HANDLE) as i64));
+                add(&mut wins, integer(win.handle() as i64));
             }
         });
         opts.wins = wins;
@@ -994,16 +964,7 @@ fn ns_get(ns: i64, arena: *mut Arena, err: &mut Error) -> NamespaceOptions {
     opts
 }
 fn range(err: &mut Error, name: &CStr) -> bool {
-    // SAFETY: `err` is caller-owned on the main thread.
-    unsafe {
-        helpers::invalid(
-            err,
-            name.as_ptr().cast(),
-            c"out of range".as_ptr().cast(),
-            0,
-            false,
-        );
-    }
+    helpers::set_out_of_range(err, name);
     false
 }
 fn inline_highlight() -> decoration::InlineHighlight {
@@ -1049,21 +1010,19 @@ fn set_mark(
         let mut has_hl = false;
         let mut multiple = false;
         let result = (|| -> Result<u32, ()> {
-            let b = helpers::reovim_api_find_buffer_by_handle(buf, err);
-            if b.is_null() || !validate_namespace(ns, err) {
+            let Some(b) = helpers::find_buffer_live(buf, err) else {
+                return Err(());
+            };
+            if !validate_namespace(ns, err) {
                 return Err(());
             }
+            let b_ptr = b.as_ptr();
             let o = opts;
             let has = |n: usize| o.present & SET_BITS[n] != 0;
             let mut id = 0;
             if has(SET_ID) {
                 if o.id <= 0 {
-                    helpers::expected(
-                        err,
-                        c"id".as_ptr().cast(),
-                        c"positive Integer".as_ptr().cast(),
-                        ptr::null(),
-                    );
+                    helpers::expect_cstr_bytes(err, c"id", b"positive Integer", None);
                     return Err(());
                 }
                 id = o.id as u32;
@@ -1079,8 +1038,7 @@ fn set_mark(
                 alias = true;
             }
             let strict = !has(SET_STRICT) || o.strict;
-            let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .field(reovim_state::typed_refs::buf::LINES) as i64;
+            let count = b.line_count() as i64;
             if has(SET_END_ROW) || alias {
                 let val = o.end_row;
                 if val < 0 || (val > count && strict) {
@@ -1344,7 +1302,7 @@ fn set_mark(
                 len = if o.ephemeral {
                     crate::api::helpers::helpers_hf::max_column() as i32
                 } else {
-                    crate::storage::memline::reovim_ml_get_length(b, line as i32 + 1)
+                    crate::storage::memline::reovim_ml_get_length(b_ptr, line as i32 + 1)
                 };
             }
             if col == -1 {
@@ -1364,7 +1322,7 @@ fn set_mark(
                     len = if o.ephemeral {
                         crate::api::helpers::helpers_hf::max_column() as i32
                     } else {
-                        crate::storage::memline::reovim_ml_get_length(b, line2 + 1)
+                        crate::storage::memline::reovim_ml_get_length(b_ptr, line2 + 1)
                     };
                 } else if line2 as i64 == count {
                     len = 0;
@@ -1386,12 +1344,7 @@ fn set_mark(
                 .get()
                 .cast::<decoration::DecorState>();
             let win = (*state).window;
-            if o.ephemeral
-                && !win.is_null()
-                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .field(reovim_state::typed_refs::win::BUFFER)
-                    == b
-            {
+            if o.ephemeral && LiveWindow::from_raw(win).is_some_and(|w| w.buffer() == Some(b)) {
                 let r = line as i32;
                 let c = col as i32;
                 if line2 == -1 {
@@ -1502,7 +1455,7 @@ fn set_mark(
                     decor_flags |= 1 << 8;
                 }
                 marks::extmark_set(
-                    b,
+                    b_ptr,
                     ns as u32,
                     &mut id,
                     line as i32,
@@ -1670,37 +1623,38 @@ pub fn set_diag_location_extmarks(
     items: &[(i32, i32, Option<i32>, Option<i32>)],
     out_ids: &mut Vec<u32>,
 ) -> bool {
-    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    if b.is_none() || !validate_namespace(ns, &mut err) {
+        helpers::clear_error_ref(&mut err);
+        return false;
+    }
+    let Some(b) = b else {
+        return false;
+    };
+    let count = b.line_count();
+    if count <= 0 {
+        return false;
+    }
+    let b_ptr = b.as_ptr();
+    let last_row = count - 1;
+    // SAFETY: `b` is a live buffer on the main editor thread and `err` is caller-owned.
     unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if b.is_null() || !validate_namespace(ns, &mut err) {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return false;
-        }
-        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::LINES);
-        if count <= 0 {
-            return false;
-        }
-        let last_row = count - 1;
         // Pass 1: resolve and validate all coordinates before mutating the marktree or ID counter.
         let mut resolved = Vec::with_capacity(items.len());
         for &(lnum, col_in, end_lnum_in, end_col_in) in items {
             let row = lnum.clamp(0, last_row);
-            let row_len = crate::storage::memline::reovim_ml_get_length(b, row + 1);
+            let row_len = crate::storage::memline::reovim_ml_get_length(b_ptr, row + 1);
             let col = col_in.min(row_len - 1).max(0);
 
             let mut end_row = end_lnum_in.unwrap_or(row).clamp(0, last_row);
             let end_row_len = if end_row == row {
                 row_len
             } else {
-                crate::storage::memline::reovim_ml_get_length(b, end_row + 1)
+                crate::storage::memline::reovim_ml_get_length(b_ptr, end_row + 1)
             };
             let mut end_col = end_col_in.unwrap_or(col).min(end_row_len).max(0);
 
@@ -1713,7 +1667,7 @@ pub fn set_diag_location_extmarks(
                 if end_row < 0 {
                     return false;
                 }
-                end_col = crate::storage::memline::reovim_ml_get_length(b, end_row + 1);
+                end_col = crate::storage::memline::reovim_ml_get_length(b_ptr, end_row + 1);
             }
 
             if end_row < row || (end_row == row && end_col < col) {
@@ -1734,7 +1688,7 @@ pub fn set_diag_location_extmarks(
         for (row, col, end_row, end_col) in resolved {
             let mut id = 0u32;
             marks::extmark_set(
-                b,
+                b_ptr,
                 ns as u32,
                 &mut id,
                 row,
@@ -1750,7 +1704,7 @@ pub fn set_diag_location_extmarks(
                 (&raw mut err).cast(),
             );
             if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
+                helpers::clear_error_ref(&mut err);
                 return false;
             }
             out_ids.push(id);
@@ -1867,80 +1821,64 @@ pub fn resolve_diag_location_extmarks(
     extmark_ids: &[u32],
     out: &mut Vec<Option<LiveDiagPos>>,
 ) -> bool {
-    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
-    unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if b.is_null() || !validate_namespace(location_ns, &mut err) {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return false;
-        }
-        out.clear();
-        out.reserve(extmark_ids.len());
-        let ns_u32 = location_ns as u32;
-        for &id in extmark_ids {
-            if id == 0 {
-                out.push(None);
-                continue;
-            }
-            let mark = marks::extmark_from_id(b, ns_u32, id);
-            if mark.start.pos.row < 0 {
-                out.push(None);
-                continue;
-            }
-            let collapsed = mark.start.flags & marktree::INVALID != 0;
-            let row = mark.start.pos.row;
-            let col = mark.start.pos.col;
-            let (end_row, end_col) = if mark.start.flags & marktree::PAIRED != 0 {
-                (mark.end.row, mark.end.col)
-            } else {
-                (row, col)
-            };
-            out.push(Some(LiveDiagPos {
-                lnum: row,
-                col,
-                end_lnum: end_row,
-                end_col,
-                collapsed,
-            }));
-        }
-        true
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    if b.is_none() || !validate_namespace(location_ns, &mut err) {
+        helpers::clear_error_ref(&mut err);
+        return false;
     }
+    let Some(b) = b else {
+        return false;
+    };
+    let b_ptr = b.as_ptr();
+    out.clear();
+    out.reserve(extmark_ids.len());
+    let ns_u32 = location_ns as u32;
+    for &id in extmark_ids {
+        if id == 0 {
+            out.push(None);
+            continue;
+        }
+        // SAFETY: `b` is a live buffer on the main editor thread.
+        let mark = unsafe { marks::extmark_from_id(b_ptr, ns_u32, id) };
+        if mark.start.pos.row < 0 {
+            out.push(None);
+            continue;
+        }
+        let collapsed = mark.start.flags & marktree::INVALID != 0;
+        let row = mark.start.pos.row;
+        let col = mark.start.pos.col;
+        let (end_row, end_col) = if mark.start.flags & marktree::PAIRED != 0 {
+            (mark.end.row, mark.end.col)
+        } else {
+            (row, col)
+        };
+        out.push(Some(LiveDiagPos {
+            lnum: row,
+            col,
+            end_lnum: end_row,
+            end_col,
+            collapsed,
+        }));
+    }
+    true
 }
 
 /// Returns the line count of `buf` if it exists and is loaded, or `None` otherwise.
 ///
 /// Must be called on the main editor thread with live Neovim state.
 pub fn buf_loaded_line_count(buf: i32) -> Option<i32> {
-    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
-    unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if err.kind != -1 {
-            helpers::api_clear_error(&mut err);
-            return None;
-        }
-        if b.is_null() {
-            return None;
-        }
-        let memfile = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::MEMFILE);
-        if memfile.is_null() {
-            return None;
-        }
-        Some(
-            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .field(reovim_state::typed_refs::buf::LINES),
-        )
-    }
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    helpers::clear_error_ref(&mut err);
+    let b = b?;
+    b.is_loaded().then(|| b.line_count())
 }
 
 /// Converts LSP `(start_line, start_char, end_line, end_char)` ranges into byte columns
@@ -1955,39 +1893,34 @@ pub fn resolve_lsp_ranges(
     ranges: &[(i32, i32, i32, i32)],
     out_cols: &mut Vec<(i32, i32)>,
 ) -> bool {
-    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
-    unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if err.kind != -1 {
-            helpers::api_clear_error(&mut err);
-            return false;
-        }
-        if b.is_null() {
-            return false;
-        }
-        let memfile = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::MEMFILE);
-        if memfile.is_null() {
-            return false;
-        }
-        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::LINES);
-        out_cols.clear();
-        out_cols.reserve(ranges.len());
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    helpers::clear_error_ref(&mut err);
+    let Some(b) = b else {
+        return false;
+    };
+    if !b.is_loaded() {
+        return false;
+    }
+    let count = b.line_count();
+    let b_ptr = b.as_ptr();
+    out_cols.clear();
+    out_cols.reserve(ranges.len());
 
+    // SAFETY: `b` is a live, loaded buffer on the main editor thread.
+    unsafe {
         let get_line_bytes = |lnum: i32| -> &[u8] {
             if lnum < 0 || lnum >= count {
                 &[]
             } else {
-                let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
+                let len = crate::storage::memline::reovim_ml_get_length(b_ptr, lnum + 1);
                 if len <= 0 {
                     &[]
                 } else {
-                    let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1);
+                    let ptr = crate::storage::memline::reovim_ml_get_buf(b_ptr, lnum + 1);
                     if ptr.is_null() {
                         &[]
                     } else {
@@ -2013,24 +1946,21 @@ pub fn resolve_lsp_ranges(
 }
 
 fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
-    // SAFETY: Caller passes a live main-thread Error and valid UTF-8 highlight group name.
-    unsafe {
-        let obj = Object {
-            kind: 4,
-            data: ApiData {
-                string: String {
-                    data: name.as_ptr().cast_mut(),
-                    size: name.len(),
-                },
+    let obj = Object {
+        kind: 4,
+        data: ApiData {
+            string: String {
+                data: name.as_ptr().cast_mut(),
+                size: name.len(),
             },
-        };
-        let id = helpers::hl_id(obj, b"hl_group", err);
-        if err.kind != -1 {
-            helpers::api_clear_error(err);
-            return None;
-        }
-        Some(id)
+        },
+    };
+    let id = helpers::hl_id(obj, b"hl_group", err);
+    if err.kind != -1 {
+        helpers::clear_error_ref(err);
+        return None;
     }
+    Some(id)
 }
 
 /// Decodes LSP delta-encoded semantic tokens and applies all highlight extmarks directly
@@ -2054,29 +1984,28 @@ pub fn apply_semantic_tokens_batch(
     botline: i32,
     is_line_marked: Option<&dyn Fn(i32) -> bool>,
 ) -> bool {
-    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    if b.is_none() || !validate_namespace(ns, &mut err) {
+        helpers::clear_error_ref(&mut err);
+        return false;
+    }
+    let Some(b) = b else {
+        return false;
+    };
+    if !b.is_loaded() {
+        return false;
+    }
+    let count = b.line_count();
+    if count <= 0 {
+        return false;
+    }
+    let b_ptr = b.as_ptr();
+    // SAFETY: `b` is a live, loaded buffer on the main editor thread.
     unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if b.is_null() || !validate_namespace(ns, &mut err) {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return false;
-        }
-        let memfile = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::MEMFILE);
-        if memfile.is_null() {
-            return false;
-        }
-        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::LINES);
-        if count <= 0 {
-            return false;
-        }
         let num_types = token_types.len();
         let num_mods = token_modifiers.len();
 
@@ -2123,11 +2052,11 @@ pub fn apply_semantic_tokens_batch(
                 if lnum < 0 || lnum >= count {
                     &[]
                 } else {
-                    let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
+                    let len = crate::storage::memline::reovim_ml_get_length(b_ptr, lnum + 1);
                     if len <= 0 {
                         &[]
                     } else {
-                        let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1);
+                        let ptr = crate::storage::memline::reovim_ml_get_buf(b_ptr, lnum + 1);
                         if ptr.is_null() {
                             &[]
                         } else {
@@ -2168,7 +2097,7 @@ pub fn apply_semantic_tokens_batch(
             }
             let row = line.min(count);
             let row_len = if row < count {
-                crate::storage::memline::reovim_ml_get_length(b, row + 1)
+                crate::storage::memline::reovim_ml_get_length(b_ptr, row + 1)
             } else {
                 0
             };
@@ -2178,7 +2107,7 @@ pub fn apply_semantic_tokens_batch(
                 if erow == row {
                     row_len
                 } else {
-                    crate::storage::memline::reovim_ml_get_length(b, erow + 1)
+                    crate::storage::memline::reovim_ml_get_length(b_ptr, erow + 1)
                 }
             } else {
                 0
@@ -2200,7 +2129,7 @@ pub fn apply_semantic_tokens_batch(
                 let decor_flags = if hl_id > 0 { 1u16 << 8 } else { 0u16 };
                 let mut id = 0u32;
                 marks::extmark_set(
-                    b,
+                    b_ptr,
                     ns as u32,
                     &mut id,
                     row,
@@ -2216,7 +2145,7 @@ pub fn apply_semantic_tokens_batch(
                     (err as *mut Error).cast(),
                 );
                 if err.kind != -1 {
-                    helpers::api_clear_error(err);
+                    helpers::clear_error_ref(err);
                     return false;
                 }
                 true
@@ -2294,33 +2223,26 @@ pub fn apply_semantic_tokens_batch(
 /// # Safety
 /// Must be called on the main editor thread with live Neovim state.
 pub unsafe fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void, i32)> {
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    if b.is_none() || !validate_namespace(ns, &mut err) {
+        helpers::clear_error_ref(&mut err);
+        return None;
+    }
+    let b = b?;
     // SAFETY: Caller runs on the main editor thread with live host/buffer/decor state.
     unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if b.is_null() || !validate_namespace(ns, &mut err) {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return None;
-        }
         let state = crate::startup::globals_retired::decor_state
             .get()
             .cast::<decoration::DecorState>();
         let win = (*state).window;
-        if win.is_null()
-            || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .field(reovim_state::typed_refs::win::BUFFER)
-                != b
-        {
+        if !LiveWindow::from_raw(win).is_some_and(|w| w.buffer() == Some(b)) {
             return None;
         }
-        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::LINES);
-        Some((b, count))
+        Some((b.as_ptr(), b.line_count()))
     }
 }
 
@@ -2425,32 +2347,34 @@ pub fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
 ///
 /// Must be called on the main editor thread with live Neovim state.
 pub fn clear_diag_ns_range(buf: i32, ns: i64, start_row: i32, end_row: i32) -> bool {
-    unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if b.is_null() || !validate_namespace(ns, &mut err) {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return false;
-        }
-        let max_l = crate::api::helpers::helpers_hf::max_line() as i32;
-        let max_c = crate::api::helpers::helpers_hf::max_column() as i32;
-        let lo = start_row.max(0);
-        let hi = if end_row < 0 || end_row >= max_l {
-            max_l - 1
-        } else {
-            end_row
-        };
-        if hi < lo {
-            return true;
-        }
-        marks::extmark_clear(b, ns as u32, lo, 0, hi, max_c);
-        true
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    if b.is_none() || !validate_namespace(ns, &mut err) {
+        helpers::clear_error_ref(&mut err);
+        return false;
     }
+    let Some(b) = b else {
+        return false;
+    };
+    let max_l = crate::api::helpers::helpers_hf::max_line() as i32;
+    let max_c = crate::api::helpers::helpers_hf::max_column() as i32;
+    let lo = start_row.max(0);
+    let hi = if end_row < 0 || end_row >= max_l {
+        max_l - 1
+    } else {
+        end_row
+    };
+    if hi < lo {
+        return true;
+    }
+    // SAFETY: `b` is a live buffer and `ns`/`lo`/`hi` are validated on the main editor thread.
+    unsafe {
+        marks::extmark_clear(b.as_ptr(), ns as u32, lo, 0, hi, max_c);
+    }
+    true
 }
 
 /// Batch-apply diagnostic `underline` and/or `signs` extmarks directly into `marktree`.
@@ -2466,44 +2390,38 @@ pub fn apply_diag_show_batch(
     ul: Option<&DiagUnderlineSpec>,
     signs: Option<&DiagSignSpec>,
 ) -> bool {
+    if items.is_empty() || (ul.is_none() && signs.is_none()) {
+        return true;
+    }
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    let b = helpers::find_buffer_live(buf, &mut err);
+    let Some(b) = b else {
+        helpers::clear_error_ref(&mut err);
+        return false;
+    };
+    if let Some(u) = ul
+        && !validate_namespace(u.ns, &mut err)
+    {
+        helpers::clear_error_ref(&mut err);
+        return false;
+    }
+    if let Some(s) = signs
+        && !validate_namespace(s.ns, &mut err)
+    {
+        helpers::clear_error_ref(&mut err);
+        return false;
+    }
+    let count = b.line_count();
+    if count <= 0 {
+        return false;
+    }
+    let b_ptr = b.as_ptr();
+    let last_row = count - 1;
+    // SAFETY: `b` is a live buffer on the main editor thread and `err` is caller-owned.
     unsafe {
-        if items.is_empty() || (ul.is_none() && signs.is_none()) {
-            return true;
-        }
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if b.is_null() {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return false;
-        }
-        if let Some(u) = ul
-            && !validate_namespace(u.ns, &mut err)
-        {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return false;
-        }
-        if let Some(s) = signs
-            && !validate_namespace(s.ns, &mut err)
-        {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return false;
-        }
-        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-            .field(reovim_state::typed_refs::buf::LINES);
-        if count <= 0 {
-            return false;
-        }
-        let last_row = count - 1;
-
         // Pre-initialize per-severity DecorSignHighlight templates once for the batch.
         let mut sign_templates: [Option<crate::decoration::SignHighlight>; 5] =
             [None, None, None, None, None];
@@ -2561,11 +2479,12 @@ pub fn apply_diag_show_batch(
                 if lnum != end_lnum {
                     return false;
                 }
-                let line_ptr = crate::storage::memline::reovim_ml_get_impl(b, lnum + 1, false);
-                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
+                let line_ptr = crate::storage::memline::reovim_ml_get_impl(b_ptr, lnum + 1, false);
+                let line_len = crate::storage::memline::reovim_ml_get_length(b_ptr, lnum + 1);
                 if line_ptr.is_null() || line_len <= 0 {
                     return false;
                 }
+                let line_bytes = core::slice::from_raw_parts(line_ptr, line_len as usize);
                 let col_clamped = item.col.max(0);
                 let start_col = col_clamped.min(line_len - 1);
                 let end_col = item.end_col.max(0);
@@ -2576,8 +2495,8 @@ pub fn apply_diag_show_batch(
                 {
                     return false;
                 }
-                if *line_ptr.add(start_col as usize) >= 128
-                    || (end_col < line_len && *line_ptr.add(end_col as usize) >= 128)
+                if line_bytes[start_col as usize] >= 128
+                    || (end_col < line_len && line_bytes[end_col as usize] >= 128)
                 {
                     return false;
                 }
@@ -2597,7 +2516,7 @@ pub fn apply_diag_show_batch(
             if let Some(uc) = ul
                 && (uc.sev_mask & bit) != 0
             {
-                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1);
+                let line_len = crate::storage::memline::reovim_ml_get_length(b_ptr, lnum + 1);
                 let start_col = item.col.max(0).min(line_len - 1);
                 let end_col = item.end_col.max(0);
                 let prio = uc.priorities[sev_idx];
@@ -2614,7 +2533,7 @@ pub fn apply_diag_show_batch(
                     };
                     let mut id = 0u32;
                     marks::extmark_set(
-                        b,
+                        b_ptr,
                         uc.ns as u32,
                         &mut id,
                         lnum,
@@ -2630,7 +2549,7 @@ pub fn apply_diag_show_batch(
                         (err as *mut Error).cast(),
                     );
                     if err.kind != -1 {
-                        helpers::api_clear_error(err);
+                        helpers::clear_error_ref(err);
                         return false;
                     }
                     true
@@ -2670,7 +2589,7 @@ pub fn apply_diag_show_batch(
                 };
                 let mut id = 0u32;
                 marks::extmark_set(
-                    b,
+                    b_ptr,
                     sc.ns as u32,
                     &mut id,
                     lnum,
@@ -2686,7 +2605,7 @@ pub fn apply_diag_show_batch(
                     (&raw mut err).cast(),
                 );
                 if err.kind != -1 {
-                    helpers::api_clear_error(&mut err);
+                    helpers::clear_error_ref(&mut err);
                     return false;
                 }
             }

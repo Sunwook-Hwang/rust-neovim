@@ -20,7 +20,9 @@ use core::{
     ffi::{CStr, VaList, c_void},
     mem, ptr,
 };
-use reovim_state::typed_refs::{BufferRef, WindowRef};
+use reovim_state::typed_refs::{
+    BufferRef, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, WindowRef,
+};
 #[repr(C)]
 pub struct TryState {
     pub exception: *mut c_void,
@@ -72,9 +74,7 @@ pub struct Builder {
     pub array: Array,
     pub initial: [Object; 16],
 }
-// `buf_T` / `except_T` field offsets and API constants.
-const B_ML_LINE_COUNT: usize = reovim_base::typed_refs::buf::LINES.offset();
-const B_HANDLE: usize = 0;
+// `except_T` field offsets and API constants.
 /// `HLF_E` (highlight_defs.h).
 const HLF_E: i32 = 6;
 const EXCEPT_THROW_NAME: usize = 24;
@@ -212,6 +212,7 @@ pub(crate) fn empty_array() -> Array {
     }
 }
 pub(crate) unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
+    // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
 /// Pure Safe Rust slice truncation at the first NUL byte.
@@ -220,15 +221,6 @@ pub(crate) fn truncate_at_nul(bytes: &[u8]) -> &[u8] {
         Some(idx) => &bytes[..idx],
         None => bytes,
     }
-}
-
-unsafe fn bounded<'a>(p: *const u8, n: usize) -> &'a [u8] {
-    if n == 0 {
-        return &[];
-    }
-    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
-    let all = unsafe { core::slice::from_raw_parts(p, n) };
-    truncate_at_nul(all)
 }
 pub(crate) fn take_error_message(err: &mut Error, fallback: &str) -> std::string::String {
     let msg = if !err.message.is_null() {
@@ -283,6 +275,27 @@ pub(crate) fn set_required(err: &mut Error, name: &CStr) {
 pub(crate) fn set_conflict(err: &mut Error, name: &CStr, other: &CStr) {
     let out = format_conflict_error(name.to_bytes(), other.to_bytes());
     set_error(err, 1, &out);
+}
+pub(crate) fn invalid_cstr(err: &mut Error, key: &CStr, text: Option<&[u8]>, n: i64, quote: bool) {
+    set_invalid_bytes(err, key.to_bytes(), text, n, quote);
+}
+pub(crate) fn expect_kind(err: &mut Error, name: &[u8], want: ApiObjectKind, actual_kind: i32) {
+    let actual = ApiObjectKind::from_raw(actual_kind)
+        .unwrap_or_else(|| std::process::abort())
+        .type_name()
+        .to_bytes();
+    set_expected_bytes(err, name, want.type_name().to_bytes(), Some(actual));
+}
+pub(crate) fn expect_cstr_kind(
+    err: &mut Error,
+    name: &CStr,
+    want: ApiObjectKind,
+    actual_kind: i32,
+) {
+    expect_kind(err, name.to_bytes(), want, actual_kind);
+}
+pub(crate) fn expect_cstr_bytes(err: &mut Error, name: &CStr, want: &[u8], actual: Option<&[u8]>) {
+    set_expected_bytes(err, name.to_bytes(), want, actual);
 }
 pub(crate) unsafe fn invalid_str(err: &mut Error, key: &CStr, text: *const u8, n: i64) {
     // SAFETY: Caller supplies null or a valid NUL-terminated `text` pointer.
@@ -626,7 +639,7 @@ fn format_mark_error(deleting: bool, mark_char: u8) -> Vec<u8> {
 }
 
 pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut Error) -> bool {
-    let items = if arr.size == 0 {
+    let items = if arr.size == 0 || arr.items.is_null() {
         &[]
     } else {
         // SAFETY: `arr.items` has `arr.size` initialized `Object`s.
@@ -639,7 +652,7 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
         }
         // SAFETY: `check_string_item_kind` verified `item.kind == ApiObjectKind::String`.
         let s = unsafe { item.data.string };
-        let s_bytes = if s.size == 0 {
+        let s_bytes = if s.size == 0 || s.data.is_null() {
             &[]
         } else {
             // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`.
@@ -703,6 +716,7 @@ pub unsafe fn arena_dict(arena: *mut Arena, n: usize) -> Dict {
     }
 }
 pub(crate) unsafe fn arena_string(arena: *mut Arena, s: String) -> String {
+    // SAFETY: Caller supplies null or valid writable `Arena` and valid `ApiString`.
     unsafe {
         if s.size == 0 {
             String {
@@ -722,6 +736,7 @@ pub(crate) unsafe fn arena_string(arena: *mut Arena, s: String) -> String {
     }
 }
 pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
+    // SAFETY: Caller supplies valid `ApiString` and null or valid writable `Arena`.
     unsafe {
         if s.data.is_null() {
             empty_string()
@@ -741,15 +756,6 @@ fn cbuf_slice(bytes: &[u8]) -> String {
         size: bytes.len(),
     }
 }
-unsafe fn cbuf(p: *const u8, n: usize) -> String {
-    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
-    unsafe {
-        String {
-            data: allocation::reovim_xmemdupz(p.cast(), n).cast(),
-            size: n,
-        }
-    }
-}
 pub(crate) unsafe fn cstr(p: *const u8) -> String {
     if p.is_null() {
         empty_string()
@@ -763,13 +769,12 @@ pub(crate) unsafe fn string_cstr(s: String) -> *mut u8 {
     unsafe { allocation::reovim_xstrndup(s.data, s.size) }
 }
 pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
-    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
-    unsafe {
-        String {
-            data: p,
-            size: bounded(p, n).len(),
-        }
+    if n == 0 || p.is_null() {
+        return empty_string();
     }
+    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
+    let size = truncate_at_nul(unsafe { core::slice::from_raw_parts(p, n) }).len();
+    String { data: p, size }
 }
 fn take_builder(arena: Option<&mut Arena>, b: &mut Builder) -> Array {
     let arena: *mut Arena = arena.map_or(ptr::null_mut(), core::ptr::from_mut);
@@ -850,7 +855,7 @@ pub unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
         let mut inline = [(0usize, 0usize); 16];
         let mut overflow = Vec::new();
         let mut count = 0;
-        let input = if s.size == 0 {
+        let input = if s.size == 0 || s.data.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(s.data, s.size)
@@ -876,13 +881,14 @@ pub unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
         if !spans.is_empty() {
             let dst = core::slice::from_raw_parts_mut(out.items, spans.len());
             for (slot, &(start, n)) in dst.iter_mut().zip(spans.iter()) {
-                let text = if start == s.size {
+                let text = if start == input.len() {
                     empty_string()
                 } else {
+                    let slice = &input[start..start + n];
                     arena_string(
                         arena,
                         String {
-                            data: s.data.add(start),
+                            data: slice.as_ptr().cast_mut(),
                             size: n,
                         },
                     )
@@ -900,7 +906,7 @@ pub unsafe fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
 }
 pub(crate) fn normalize(buf: BufferRef, index: i64, end: bool, oob: &mut bool) -> i64 {
     // SAFETY: `buf` is a live `buf_T` pointer.
-    let count = unsafe { buf.as_ptr().byte_add(B_ML_LINE_COUNT).cast::<i32>().read() } as i64;
+    let count = unsafe { buf.line_count() } as i64;
     let (lnum, is_oob) = normalize_line_index(count, index, end);
     if is_oob {
         *oob = true;
@@ -1153,19 +1159,25 @@ fn key_error(err: &mut Error, key: &[u8], lua_only: bool) {
 pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mut Error) -> bool {
     // SAFETY: `ret` points to a keydict struct matching `hash`'s `Key` descriptors, and `d` has `d.size` initialized pairs.
     unsafe {
-        let pairs = if d.size == 0 {
+        let pairs = if d.size == 0 || d.items.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(d.items, d.size)
         };
         for pair in pairs {
             let key = pair.key;
+            let key_bytes = truncate_at_nul(if key.size == 0 || key.data.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(key.data, key.size)
+            });
             let field = hash(key.data, key.size);
             if field.is_null() {
-                key_error(err, bounded(key.data, key.size), false);
+                key_error(err, key_bytes, false);
                 return false;
             }
             let f = &*field;
+            let field_name = bytes(f.name);
             if f.optional >= 0 {
                 *ret.cast::<u64>() |= 1u64 << f.optional;
             }
@@ -1179,7 +1191,7 @@ pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mu
                         let id = if v_kind == Some(ApiObjectKind::Nil) {
                             0
                         } else {
-                            hl_id(v, bytes(key.data), err)
+                            hl_id(v, key_bytes, err)
                         };
                         if err.kind != -1 {
                             return false;
@@ -1187,7 +1199,7 @@ pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mu
                         mem.cast::<i64>().write(id as i64);
                     } else {
                         if v_kind != Some(ApiObjectKind::Integer) {
-                            expected(err, f.name, typename(2), typename(v.kind));
+                            expect_kind(err, field_name, ApiObjectKind::Integer, v.kind);
                             return false;
                         }
                         mem.cast::<i64>().write(v.data.integer);
@@ -1198,14 +1210,14 @@ pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mu
                         mem.cast::<f64>().write(v.data.integer as f64);
                     } else {
                         if v_kind != Some(ApiObjectKind::Float) {
-                            expected(err, f.name, typename(3), typename(v.kind));
+                            expect_kind(err, field_name, ApiObjectKind::Float, v.kind);
                             return false;
                         }
                         mem.cast::<f64>().write(v.data.floating);
                     }
                 }
                 Some(ApiObjectKind::Boolean) => {
-                    let b = bool_object(v, bytes(f.name), false, err);
+                    let b = bool_object(v, field_name, false, err);
                     mem.cast::<bool>().write(b);
                     if err.kind != -1 {
                         return false;
@@ -1213,14 +1225,14 @@ pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mu
                 }
                 Some(ApiObjectKind::String) => {
                     if v_kind != Some(ApiObjectKind::String) {
-                        expected(err, f.name, typename(4), typename(v.kind));
+                        expect_kind(err, field_name, ApiObjectKind::String, v.kind);
                         return false;
                     }
                     mem.cast::<String>().write(v.data.string);
                 }
                 Some(ApiObjectKind::Array) => {
                     if v_kind != Some(ApiObjectKind::Array) {
-                        expected(err, f.name, typename(5), typename(v.kind));
+                        expect_kind(err, field_name, ApiObjectKind::Array, v.kind);
                         return false;
                     }
                     mem.cast::<Array>().write(v.data.array);
@@ -1231,19 +1243,23 @@ pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mu
                     } else if v_kind == Some(ApiObjectKind::Dict) {
                         mem.cast::<Dict>().write(v.data.dict);
                     } else {
-                        expected(err, f.name, typename(6), typename(v.kind));
+                        expect_kind(err, field_name, ApiObjectKind::Dict, v.kind);
                         return false;
                     }
                 }
-                Some(ApiObjectKind::Buffer | ApiObjectKind::Window | ApiObjectKind::Tabpage) => {
+                Some(
+                    expected_kind @ (ApiObjectKind::Buffer
+                    | ApiObjectKind::Window
+                    | ApiObjectKind::Tabpage),
+                ) => {
                     if v_kind != Some(ApiObjectKind::Integer) && v.kind != f.kind {
-                        expected(err, f.name, typename(f.kind), typename(v.kind));
+                        expect_kind(err, field_name, expected_kind, v.kind);
                         return false;
                     }
                     mem.cast::<i32>().write(v.data.integer as i32);
                 }
                 Some(ApiObjectKind::LuaRef) => {
-                    key_error(err, bounded(key.data, key.size), true);
+                    key_error(err, key_bytes, true);
                     return false;
                 }
                 _ => std::process::abort(),
@@ -1419,21 +1435,41 @@ pub unsafe fn find_buffer(handle: i32) -> *mut c_void {
 }
 
 fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
-    let (current, handles) = match kind {
-        HandleKind::Buffer => (helpers_hf::current_buffer(), helpers_hf::buffer_handles()),
-        HandleKind::Window => (helpers_hf::current_window(), helpers_hf::window_handles()),
-        HandleKind::Tabpage => (helpers_hf::current_tab(), helpers_hf::tabpage_handles()),
-    };
     if id == 0 {
-        // SAFETY: Global current buffer/window/tabpage pointer is live on the main thread.
-        return unsafe { *current };
+        return match kind {
+            HandleKind::Buffer => crate::value::window::host::curbuf_live()
+                .map_or(ptr::null_mut(), LiveBuffer::as_ptr),
+            HandleKind::Window => crate::value::window::host::curwin_live()
+                .map_or(ptr::null_mut(), LiveWindow::as_ptr),
+            HandleKind::Tabpage => crate::value::window::host::curtab_live()
+                .map_or(ptr::null_mut(), LiveTabpage::as_ptr),
+        };
     }
+    let handles = match kind {
+        HandleKind::Buffer => helpers_hf::buffer_handles(),
+        HandleKind::Window => helpers_hf::window_handles(),
+        HandleKind::Tabpage => helpers_hf::tabpage_handles(),
+    };
     // SAFETY: Global handle map is live on the main thread.
     let p = unsafe { maps::pmap_get_int(handles, id) };
     if p.is_null() {
         set_invalid_num(err, kind.error_label(), id as i64);
     }
     p
+}
+fn find_live<'a, Tag>(id: i32, kind: HandleKind, err: &mut Error) -> Option<LiveRef<'a, Tag>> {
+    let p = handle(id, kind, err);
+    // SAFETY: `handle` returns null or a live native struct pointer matching `kind` on the main thread.
+    unsafe { LiveRef::from_raw(p) }
+}
+pub(crate) fn find_buffer_live<'a>(id: i32, err: &mut Error) -> Option<LiveBuffer<'a>> {
+    find_live(id, HandleKind::Buffer, err)
+}
+pub(crate) fn find_window_live<'a>(id: i32, err: &mut Error) -> Option<LiveWindow<'a>> {
+    find_live(id, HandleKind::Window, err)
+}
+pub(crate) fn find_tab_live<'a>(id: i32, err: &mut Error) -> Option<LiveTabpage<'a>> {
+    find_live(id, HandleKind::Tabpage, err)
 }
 /// Non-erroring dictionary variable lookup (zero allocations on miss).
 ///
@@ -1666,7 +1702,7 @@ impl Drop for OwnedMessageChunks {
 pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Message {
     // SAFETY: `chunks.items` has `chunks.size` initialized `Object`s.
     unsafe {
-        let items = if chunks.size == 0 {
+        let items = if chunks.size == 0 || chunks.items.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(chunks.items, chunks.size)
@@ -1674,12 +1710,7 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
         let mut out = OwnedMessageChunks(Vec::with_capacity(items.len()));
         for &item in items {
             if ApiObjectKind::from_raw(item.kind) != Some(ApiObjectKind::Array) {
-                expected(
-                    err,
-                    c"chunk".as_ptr().cast(),
-                    typename(5),
-                    typename(item.kind),
-                );
+                expect_cstr_kind(err, c"chunk", ApiObjectKind::Array, item.kind);
                 return Message {
                     size: 0,
                     capacity: 0,
@@ -1687,7 +1718,7 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
                 };
             }
             let a = item.data.array;
-            let parts = if a.size == 0 {
+            let parts = if a.size == 0 || a.items.is_null() {
                 &[]
             } else {
                 core::slice::from_raw_parts(a.items, a.size)
@@ -1738,16 +1769,18 @@ pub(crate) fn mark(
     col: i64,
     err: &mut Error,
 ) -> bool {
-    if name.data.is_null() {
+    if name.data.is_null() || name.size == 0 {
         return false;
     }
     // SAFETY: `buf` or `curbuf` is a live `buf_T`, and `name.data` has at least 1 byte.
     unsafe {
-        let buf_ptr = match buf {
-            Some(b) => b.as_ptr(),
-            None => *helpers_hf::current_buffer(),
+        let Some(live_buf) = (match buf {
+            Some(b) => LiveBuffer::from_raw(b.as_ptr()),
+            None => crate::value::window::host::curbuf_live(),
+        }) else {
+            return false;
         };
-        let buf_lines = buf_ptr.byte_add(B_ML_LINE_COUNT).cast::<i32>().read() as i64;
+        let buf_lines = live_buf.line_count() as i64;
         let (deleting, line, col) =
             match validate_mark_coords(line, col, helpers_hf::max_column(), buf_lines) {
                 Ok(coords) => coords,
@@ -1765,7 +1798,7 @@ pub(crate) fn mark(
         let ok = crate::value::marks::reovim_setmark_pos(
             mark_char as i32,
             &mut position,
-            buf_ptr.byte_add(B_HANDLE).cast::<i32>().read(),
+            live_buf.number(),
             ptr::null_mut(),
         ) != 0;
         if !ok {
@@ -1809,21 +1842,15 @@ fn next_script_context(
 }
 
 pub(crate) fn stl(win: Option<WindowRef>, bar: bool, id: i32) -> *const u8 {
-    // SAFETY: Current window global and highlight group table are live.
-    unsafe {
-        let win_ptr = win.map_or(ptr::null_mut(), WindowRef::as_ptr);
-        if !win_ptr.is_null() && !bar && id > 0 {
-            crate::highlight_group::boundary::reovim_group_syn_id2name(id)
-        } else {
-            default_statusline_hl_name(
-                !win_ptr.is_null(),
-                win_ptr == *helpers_hf::current_window(),
-                bar,
-            )
-            .as_ptr()
-            .cast()
-        }
+    if win.is_some() && !bar && id > 0 {
+        // SAFETY: Highlight group table is live on the main thread.
+        return unsafe { crate::highlight_group::boundary::reovim_group_syn_id2name(id) };
     }
+    let is_current = win.is_some()
+        && crate::value::window::host::curwin_live().is_some_and(|cw| Some(cw.raw()) == win);
+    default_statusline_hl_name(win.is_some(), is_current, bar)
+        .as_ptr()
+        .cast()
 }
 pub(crate) fn sctx(id: u64) -> ScriptContext {
     // SAFETY: Global `current_sctx` is live on the main thread.
@@ -1965,7 +1992,15 @@ entry_export!(body "dict_set_var", entry_dict_set_var, (d: *mut VimDict, key: St
     unsafe { dict_set(d, key, o, del, retval, arena, &mut *err) }
 });
 entry_export!("cstr_to_string",entry_cstr_to_string,cstr,(p:*const u8)->String);
-entry_export!("cbuf_to_string",entry_cbuf_to_string,cbuf,(p:*const u8,n:usize)->String);
+entry_export!(body "cbuf_to_string", entry_cbuf_to_string, (p: *const u8, n: usize) -> String, {
+    let slice = if n == 0 || p.is_null() {
+        &[]
+    } else {
+        // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
+        unsafe { core::slice::from_raw_parts(p, n) }
+    };
+    cbuf_slice(slice)
+});
 entry_export!("string_to_array",entry_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
 entry_export!("arena_array",entry_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
 entry_export!("arena_dict",entry_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);

@@ -909,13 +909,7 @@ fn raw_line(
             if end < clear {
                 cursor(ui, row, end);
                 highlight_set(ui, clear_attr as i32);
-                if clear_attr == 0
-                    && clear
-                        == *crate::startup::globals_retired::Columns
-                            .get()
-                            .cast_const()
-                            .cast::<i32>() as i64
-                {
+                if clear_attr == 0 && clear == crate::value::window::host::columns_val() as i64 {
                     push(ui, c"eol_clear".as_ptr().cast(), helpers::empty_array());
                 } else {
                     for _ in end..clear {
@@ -1088,7 +1082,6 @@ fn lookup(id: u64, e: Option<&mut ApiError>) -> *mut RemoteUi {
         && let Some(e) = e
     {
         let text = format!("UI not attached to channel: {}", id as i64);
-        // SAFETY: `e` is a valid writable `ApiError` reference.
         helpers::set_error(e, 0, text.as_bytes());
     }
     ui
@@ -1149,6 +1142,19 @@ fn wait() {
         }
     }
 }
+const UI_EXT_NAMES: [&[u8]; 10] = [
+    b"ext_cmdline",
+    b"ext_popupmenu",
+    b"ext_tabline",
+    b"ext_wildmenu",
+    b"ext_messages",
+    b"ext_linegrid",
+    b"ext_multigrid",
+    b"ext_hlstate",
+    b"ext_termcolors",
+    b"_debug_float",
+];
+
 fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mut ApiError) {
     // SAFETY: `name.data` is a NUL-terminated API string; UI option/extension updates run on the main thread.
     unsafe {
@@ -1201,21 +1207,10 @@ fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mu
             }
             b"stdin_fd" => {
                 if value.data.integer < 0 {
-                    helpers::invalid(
-                        e,
-                        c"stdin_fd".as_ptr().cast(),
-                        ptr::null(),
-                        value.data.integer,
-                        true,
-                    );
+                    helpers::invalid_cstr(e, c"stdin_fd", None, value.data.integer, true);
                     return;
                 }
-                if *crate::startup::globals_retired::starting
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    != NO_SCREEN
-                {
+                if crate::value::window::host::starting_val() != NO_SCREEN {
                     helpers::set_error(e, 1, b"stdin_fd can only be used with first attached UI");
                     return;
                 }
@@ -1239,17 +1234,8 @@ fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mu
             _ => {}
         }
         let legacy = key == b"popupmenu_external";
-        for i in 0..10 {
-            if CStr::from_ptr(
-                (*(&raw const crate::startup::globals_retired::ui_ext_names)
-                    .cast::<*const u8>()
-                    .add(i))
-                .cast(),
-            )
-            .to_bytes()
-                == key
-                || (i == 1 && legacy)
-            {
+        for (i, &ext_name) in UI_EXT_NAMES.iter().enumerate() {
+            if ext_name == key || (i == 1 && legacy) {
                 if value.kind != 1 {
                     helpers::expected(
                         e,
@@ -1274,25 +1260,25 @@ fn set_option(ui: &mut RemoteUi, init: bool, name: String, value: Object, e: &mu
                 return;
             }
         }
-        helpers::invalid(e, c"UI option".as_ptr().cast(), name.data, 0, true);
+        helpers::invalid_cstr(e, c"UI option", Some(key), 0, true);
     }
 }
 fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
+    if !lookup(id, None).is_null() {
+        let text = format!("UI already attached to channel: {}", id as i64);
+        helpers::set_error(e, 0, text.as_bytes());
+        return;
+    }
+    if !crate::ui::reovim_ui_can_attach_more() {
+        helpers::set_error(e, 0, b"Maximum UI count reached");
+        return;
+    }
+    if width <= 0 || height <= 0 {
+        helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
+        return;
+    }
     // SAFETY: Remote UI allocation, option parsing, and channel attachment run on the main thread.
     unsafe {
-        if !lookup(id, None).is_null() {
-            let text = format!("UI already attached to channel: {}", id as i64);
-            helpers::set_error(e, 0, text.as_bytes());
-            return;
-        }
-        if !crate::ui::reovim_ui_can_attach_more() {
-            helpers::set_error(e, 0, b"Maximum UI count reached");
-            return;
-        }
-        if width <= 0 || height <= 0 {
-            helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
-            return;
-        }
         let ui_ptr = allocation::reovim_xcalloc(1, mem::size_of::<RemoteUi>()).cast::<RemoteUi>();
         let ui = &mut *ui_ptr;
         ui.channel = id;
@@ -1399,16 +1385,16 @@ fn resize(id: u64, width: i64, height: i64, e: &mut ApiError) {
     if ui_ptr.is_null() {
         return;
     }
+    if width <= 0 || height <= 0 {
+        helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
+        return;
+    }
     // SAFETY: `ui_ptr` is a live attached `RemoteUi` on the main thread.
     unsafe {
-        if width <= 0 || height <= 0 {
-            helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
-            return;
-        }
         (*ui_ptr).width = width as i32;
         (*ui_ptr).height = height as i32;
-        crate::ui::reovim_ui_refresh();
     }
+    crate::ui::reovim_ui_refresh();
 }
 fn option(id: u64, name: String, value: Object, e: &mut ApiError) {
     let ui_ptr = lookup(id, Some(e));
@@ -1433,13 +1419,13 @@ fn popup_height(id: u64, height: i64, e: &mut ApiError) {
     if ui_ptr.is_null() {
         return;
     }
+    if height <= 0 {
+        helpers::set_error(e, 1, b"Expected pum height > 0");
+        return;
+    }
     // SAFETY: `ui_ptr` is a live attached `RemoteUi` on the main thread.
     unsafe {
         let ui = &mut *ui_ptr;
-        if height <= 0 {
-            helpers::set_error(e, 1, b"Expected pum height > 0");
-            return;
-        }
         if !ui.extensions[1] {
             helpers::set_error(e, 1, b"UI must support the ext_popupmenu option");
             return;

@@ -38,7 +38,6 @@ fn array(a: Array) -> Object {
     }
 }
 use super::helpers::set_validation as fail;
-use crate::screen::load as fields;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VarScope {
     Buffer,
@@ -72,13 +71,15 @@ impl OptionScope {
     }
 }
 
-fn invalid(e: &mut Error, key: &CStr, text: *const u8, n: i64, is_string: bool) {
-    // SAFETY: `key` is a valid C string and `text` is either null or a valid NUL-terminated string.
-    unsafe { helpers::invalid(e, key.as_ptr().cast(), text, n, is_string) }
+fn invalid(e: &mut Error, key: &CStr, text: Option<&[u8]>, n: i64, is_string: bool) {
+    helpers::invalid_cstr(e, key, text, n, is_string);
 }
-fn expect(e: &mut Error, key: &CStr, want: *const u8, kind: i32) {
-    // SAFETY: `key` and `want` are valid NUL-terminated C strings.
-    unsafe { helpers::expected(e, key.as_ptr().cast(), want, helpers::typename(kind)) }
+fn expect(e: &mut Error, key: &CStr, want: &[u8], kind: i32) {
+    let actual = helpers::ApiObjectKind::from_raw(kind)
+        .unwrap_or_else(|| std::process::abort())
+        .type_name()
+        .to_bytes();
+    helpers::expect_cstr_bytes(e, key, want, Some(actual));
 }
 fn add(a: &mut Array, o: Object) {
     assert!(!a.items.is_null() && a.size < a.capacity);
@@ -88,8 +89,6 @@ fn add(a: &mut Array, o: Object) {
         a.size += 1;
     }
 }
-use super::helpers::reovim_api_find_buffer_by_handle as buffer;
-use super::helpers::reovim_api_find_window_by_handle as window;
 fn exec(id: u64, src: String, output: bool, e: &mut Error) -> String {
     vimscript::exec_impl(id, src, &vimscript::ExecOptions { output }, e)
 }
@@ -101,15 +100,7 @@ fn lua(code: String, args: Array, a: *mut Arena, e: &mut Error) -> Object {
     unsafe { executor::reovim_lua_exec(code, ptr::null(), args, 0, a, e) }
 }
 fn number(id: i32, e: &mut Error) -> i64 {
-    // SAFETY: Buffer handle lookup and field read run on the main thread.
-    unsafe {
-        let b = buffer(id, e);
-        if b.is_null() {
-            0
-        } else {
-            i64::from(fields::<i32>(b, crate::api::helpers::BUFFER_HANDLE))
-        }
-    }
+    helpers::find_buffer_live(id, e).map_or(0, |b| i64::from(b.number()))
 }
 fn src2ns(source: &mut i64) -> u32 {
     if *source == 0 {
@@ -134,30 +125,29 @@ fn highlight(
     mut end: i64,
     e: &mut Error,
 ) -> i64 {
-    // SAFETY: Buffer lookup, highlight group lookup, and `extmark_set` run on the main thread.
+    let Some(buf) = helpers::find_buffer_live(b, e) else {
+        return 0;
+    };
+    if line < 0 || line >= crate::api::helpers::helpers_hf::max_line() {
+        invalid(e, c"line number", Some(b"out of range"), 0, false);
+        return 0;
+    }
+    if start < 0 || start > crate::api::helpers::helpers_hf::max_column() {
+        invalid(e, c"column", Some(b"out of range"), 0, false);
+        return 0;
+    }
+    if end < 0 || end > crate::api::helpers::helpers_hf::max_column() {
+        end = crate::api::helpers::helpers_hf::max_column();
+    }
+    let namespace = src2ns(&mut ns);
+    if line >= buf.line_count() as i64 {
+        return ns;
+    }
+    if name.size == 0 {
+        return ns;
+    }
+    // SAFETY: `buf` is a live `buf_T`, `name` is a valid `ApiString`, and `extmark_set` runs on the main thread.
     unsafe {
-        let buf = buffer(b, e);
-        if buf.is_null() {
-            return 0;
-        }
-        if line < 0 || line >= crate::api::helpers::helpers_hf::max_line() {
-            invalid(e, c"line number", c"out of range".as_ptr().cast(), 0, false);
-            return 0;
-        }
-        if start < 0 || start > crate::api::helpers::helpers_hf::max_column() {
-            invalid(e, c"column", c"out of range".as_ptr().cast(), 0, false);
-            return 0;
-        }
-        if end < 0 || end > crate::api::helpers::helpers_hf::max_column() {
-            end = crate::api::helpers::helpers_hf::max_column();
-        }
-        let namespace = src2ns(&mut ns);
-        if line >= fields::<i32>(buf, crate::api::helpers::BUFFER_LINES) as i64 {
-            return ns;
-        }
-        if name.size == 0 {
-            return ns;
-        }
         let group = highlight_group::reovim_syn_check_group(name.data, name.size);
         let mut end_line = line as i32;
         if end == crate::api::helpers::helpers_hf::max_column() {
@@ -176,7 +166,7 @@ fn highlight(
             },
         };
         crate::extmark::extmark_set(
-            buf,
+            buf.as_ptr(),
             namespace,
             ptr::null_mut(),
             line as i32,
@@ -202,23 +192,23 @@ fn virtual_text(
     _o: *const u8,
     e: &mut Error,
 ) -> i64 {
-    // SAFETY: Buffer lookup, virt-text parsing, and `extmark_set` run on the main thread.
+    let Some(buf) = helpers::find_buffer_live(b, e) else {
+        return 0;
+    };
+    if line < 0 || line >= crate::api::helpers::helpers_hf::max_line() {
+        fail(e, b"Line number outside range");
+        return 0;
+    }
+    let ns = src2ns(&mut source);
+    let mut width = 0;
+    let text = extmark::parse_text(chunks, e, Some(&mut width));
+    if e.kind != -1 {
+        return 0;
+    }
+    // SAFETY: `buf` is a live `buf_T`, virt-text allocation and `extmark_set` run on the main thread.
     unsafe {
-        let buf = buffer(b, e);
-        if buf.is_null() {
-            return 0;
-        }
-        if line < 0 || line >= crate::api::helpers::helpers_hf::max_line() {
-            fail(e, b"Line number outside range");
-            return 0;
-        }
-        let ns = src2ns(&mut source);
-        let mut width = 0;
-        let text = extmark::parse_text(chunks, e, Some(&mut width));
-        if e.kind != -1 {
-            return 0;
-        }
-        let existing = decoration::reovim_decor_find_virttext(buf, line as i32, ns as u64);
+        let buf_ptr = buf.as_ptr();
+        let existing = decoration::reovim_decor_find_virttext(buf_ptr, line as i32, ns as u64);
         if !existing.is_null() {
             decoration::reovim_clear_virttext(ptr::addr_of_mut!((*existing).data.text));
             (*existing).data.text = text;
@@ -238,7 +228,7 @@ fn virtual_text(
             },
         };
         crate::extmark::extmark_set(
-            buf,
+            buf_ptr,
             ns,
             ptr::null_mut(),
             line as i32,
@@ -265,7 +255,7 @@ fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
             items: ptr::null_mut(),
         };
         if highlight_group::boundary::reovim_group_syn_get_final_id(id as i32) == 0 {
-            invalid(e, c"highlight id", ptr::null(), id, false);
+            invalid(e, c"highlight id", None, id, false);
             return empty;
         }
         let attr = highlight_group::boundary::reovim_group_syn_id2attr(id as i32);
@@ -274,12 +264,15 @@ fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
 }
 fn hl_name(name: String, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
     // SAFETY: `name.data` is NUL-terminated and highlight lookup runs on the main thread.
-    let id = unsafe {
-        let length = CStr::from_ptr(name.data.cast()).count_bytes();
-        highlight_group::reovim_syn_name2id_len(name.data, length)
+    let (id, name_bytes) = unsafe {
+        let c_name = CStr::from_ptr(name.data.cast());
+        (
+            highlight_group::reovim_syn_name2id_len(name.data, c_name.count_bytes()),
+            c_name.to_bytes(),
+        )
     };
     if id == 0 {
-        invalid(e, c"highlight name", name.data, 0, true);
+        invalid(e, c"highlight name", Some(name_bytes), 0, true);
         return Dict {
             size: 0,
             capacity: 0,
@@ -348,31 +341,22 @@ fn vars(
     a: *mut Arena,
     e: &mut Error,
 ) -> Object {
-    // SAFETY: Handle lookups, dict field loads, and `dict_set_var` run on the main thread.
+    use reovim_state::typed_refs::{buf, tab, win};
+    let scoped_dict = match scope {
+        VarScope::Buffer => helpers::find_buffer_live(id, e).map(|p| p.read(buf::VARS)),
+        VarScope::Window => helpers::find_window_live(id, e).map(|p| p.read(win::VARS)),
+        VarScope::Tabpage => helpers::find_tab_live(id, e).map(|p| p.read(tab::VARS)),
+        VarScope::Global => Some(ptr::null_mut()),
+    };
+    let Some(raw_dict) = scoped_dict else {
+        return NIL;
+    };
+    // SAFETY: `raw_dict` (or `global_dict` for `Global`) is a live `VimDict`, `name` is valid, and `a` is caller-owned.
     unsafe {
-        let d = match scope {
-            VarScope::Buffer => {
-                let p = buffer(id, e);
-                if p.is_null() {
-                    return NIL;
-                }
-                fields::<*mut VimDict>(p, crate::value::window::BUFFER_VARS)
-            }
-            VarScope::Window => {
-                let p = window(id, e);
-                if p.is_null() {
-                    return NIL;
-                }
-                fields::<*mut VimDict>(p, crate::value::window::WIN_VARS)
-            }
-            VarScope::Tabpage => {
-                let p = helpers::reovim_api_find_tab_by_handle(id, e);
-                if p.is_null() {
-                    return NIL;
-                }
-                fields::<*mut VimDict>(p, crate::value::window::TAB_VARS)
-            }
-            VarScope::Global => crate::value::expression::evaluator::eval_host::global_dict(),
+        let d = if matches!(scope, VarScope::Global) {
+            crate::value::expression::evaluator::eval_host::global_dict()
+        } else {
+            raw_dict.cast::<VimDict>()
         };
         helpers::dict_set(d, name, value, delete, true, a, e)
     }
@@ -397,7 +381,15 @@ fn global_del_var(name: String, a: *mut Arena, e: &mut Error) -> Object {
     vars(VarScope::Global, 0, name, NIL, true, a, e)
 }
 fn option_info(name: String, a: *mut Arena, e: &mut Error) -> Dict {
-    // SAFETY: `current_buffer`/`current_window` and `reovim_get_vimoption` run on the main thread.
+    let curbuf = crate::value::window::host::curbuf_live().map_or(
+        ptr::null_mut(),
+        reovim_state::typed_refs::LiveBuffer::as_ptr,
+    );
+    let curwin = crate::value::window::host::curwin_live().map_or(
+        ptr::null_mut(),
+        reovim_state::typed_refs::LiveWindow::as_ptr,
+    );
+    // SAFETY: `curbuf`/`curwin` and `reovim_get_vimoption` run on the main thread.
     unsafe {
         options::reovim_get_vimoption(
             options::OptionString {
@@ -405,8 +397,8 @@ fn option_info(name: String, a: *mut Arena, e: &mut Error) -> Dict {
                 size: name.size,
             },
             1,
-            *crate::api::helpers::helpers_hf::current_buffer(),
-            *crate::api::helpers::helpers_hf::current_window(),
+            curbuf,
+            curwin,
             a.cast(),
             e,
         )
@@ -414,14 +406,15 @@ fn option_info(name: String, a: *mut Arena, e: &mut Error) -> Dict {
 }
 fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error) -> Object {
     if name.size == 0 {
-        invalid(e, c"option name", c"<empty>".as_ptr().cast(), 0, true);
+        invalid(e, c"option name", Some(b"<empty>"), 0, true);
         return NIL;
     }
     // SAFETY: `name.data` is NUL-terminated and option lookups run on the main thread.
     unsafe {
+        let name_bytes = CStr::from_ptr(name.data.cast()).to_bytes();
         let idx = options::lookup::reovim_find_option(name.data);
         if idx == -1 {
-            invalid(e, c"option name", name.data, 0, true);
+            invalid(e, c"option name", Some(name_bytes), 0, true);
             return NIL;
         }
         let mut value = options::OptionValue {
@@ -436,7 +429,7 @@ fn get_option(from: *mut c_void, scope: OptionScope, name: String, e: &mut Error
             }
         }
         if value.kind == -1 {
-            invalid(e, c"option name", name.data, 0, true);
+            invalid(e, c"option name", Some(name_bytes), 0, true);
             return NIL;
         }
         options::reovim_optval_as_object(value)
@@ -451,25 +444,21 @@ fn set_option(
     e: &mut Error,
 ) {
     if name.size == 0 {
-        invalid(e, c"option name", c"<empty>".as_ptr().cast(), 0, true);
+        invalid(e, c"option name", Some(b"<empty>"), 0, true);
         return;
     }
     // SAFETY: `name.data` is NUL-terminated and option mutation runs on the main thread.
     unsafe {
+        let name_bytes = CStr::from_ptr(name.data.cast()).to_bytes();
         let idx = options::lookup::reovim_find_option(name.data);
         if idx == -1 {
-            invalid(e, c"option name", name.data, 0, true);
+            invalid(e, c"option name", Some(name_bytes), 0, true);
             return;
         }
         let mut invalid_type = false;
         let value_ = options::reovim_object_as_optval(value, &mut invalid_type);
         if invalid_type {
-            expect(
-                e,
-                c"value",
-                c"valid option type".as_ptr().cast(),
-                value.kind,
-            );
+            expect(e, c"value", b"valid option type", value.kind);
             return;
         }
         let flags = scope.set_flags(options::reovim_option_has_scope(idx, 0));
@@ -485,21 +474,16 @@ fn global_set_option(id: u64, name: String, value: Object, e: &mut Error) {
     set_option(id, ptr::null_mut(), OptionScope::Global, name, value, e)
 }
 macro_rules! local_options {
-    ($get:ident,$set:ident,$find:ident,$scope:expr) => {
+    ($get:ident,$set:ident,$find:path,$scope:expr) => {
         fn $get(id: i32, name: String, e: &mut Error) -> Object {
-            // SAFETY: Handle lookup runs on the main thread.
-            let p = unsafe { $find(id, e) };
-            if p.is_null() {
-                NIL
-            } else {
-                get_option(p, $scope, name, e)
+            match $find(id, e) {
+                Some(p) => get_option(p.as_ptr(), $scope, name, e),
+                None => NIL,
             }
         }
         fn $set(c: u64, id: i32, name: String, value: Object, e: &mut Error) {
-            // SAFETY: Handle lookup runs on the main thread.
-            let p = unsafe { $find(id, e) };
-            if !p.is_null() {
-                set_option(c, p, $scope, name, value, e);
+            if let Some(p) = $find(id, e) {
+                set_option(c, p.as_ptr(), $scope, name, value, e);
             }
         }
     };
@@ -507,13 +491,13 @@ macro_rules! local_options {
 local_options!(
     buffer_get_option,
     buffer_set_option,
-    buffer,
+    helpers::find_buffer_live,
     OptionScope::Buffer
 );
 local_options!(
     window_get_option,
     window_set_option,
-    window,
+    helpers::find_window_live,
     OptionScope::Window
 );
 fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
@@ -535,18 +519,18 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
         for (i, &item) in call_items.iter().enumerate() {
             failed_idx = i;
             if item.kind != 5 {
-                expect(e, c"'calls' item", helpers::typename(5), item.kind);
+                helpers::expect_cstr_kind(
+                    e,
+                    c"'calls' item",
+                    helpers::ApiObjectKind::Array,
+                    item.kind,
+                );
                 malformed = true;
                 break;
             }
             let call = item.data.array;
             if call.size != 2 {
-                helpers::expected(
-                    e,
-                    c"'calls' item".as_ptr().cast(),
-                    c"2-item Array".as_ptr().cast(),
-                    ptr::null(),
-                );
+                helpers::expect_cstr_bytes(e, c"'calls' item", b"2-item Array", None);
                 malformed = true;
                 break;
             }
@@ -554,12 +538,17 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
             let name = pair[0];
             let args = pair[1];
             if name.kind != 4 {
-                expect(e, c"name", helpers::typename(4), name.kind);
+                helpers::expect_cstr_kind(e, c"name", helpers::ApiObjectKind::String, name.kind);
                 malformed = true;
                 break;
             }
             if args.kind != 5 {
-                expect(e, c"call args", helpers::typename(5), args.kind);
+                helpers::expect_cstr_kind(
+                    e,
+                    c"call args",
+                    helpers::ApiObjectKind::Array,
+                    args.kind,
+                );
                 malformed = true;
                 break;
             }

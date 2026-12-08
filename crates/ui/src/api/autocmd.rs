@@ -103,15 +103,11 @@ const GET_BITS: [u64; 6] = [
 ];
 const GROUP_CLEAR: u64 = super::keydict_masks::create_augroup::BIT_CLEAR;
 fn expect(e: &mut Error, key: &CStr, want: &CStr, kind: i32) {
-    // SAFETY: `key`/`want` are valid `&CStr`s, and `typename` returns a static C string.
-    unsafe {
-        helpers::expected(
-            e,
-            key.as_ptr().cast(),
-            want.as_ptr().cast(),
-            helpers::typename(kind),
-        )
-    }
+    let actual = helpers::ApiObjectKind::from_raw(kind)
+        .unwrap_or_else(|| std::process::abort())
+        .type_name()
+        .to_bytes();
+    helpers::expect_cstr_bytes(e, key, want.to_bytes(), Some(actual));
 }
 
 use super::helpers::{invalid_str as invalid, set_exception as fail};
@@ -291,28 +287,22 @@ fn event(v: Object, e: &mut Error) -> i32 {
 }
 
 fn local_pattern(a: Option<&mut Arena>, buf: i32, e: &mut Error) -> Object {
+    let Some(b) = helpers::find_buffer_live(buf, e) else {
+        return helpers::nil();
+    };
+    let mut text = [0u8; 25];
+    let size = format_buflocal_pattern(b.number(), &mut text);
     let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `a` is a valid arena pointer (or null) and `e` is a live `Error` on the main thread.
-    unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, e);
-        if e.kind != -1 {
-            return helpers::nil();
-        }
-        let id = ptr::read(
-            b.cast::<u8>()
-                .add(crate::api::helpers::BUFFER_HANDLE)
-                .cast::<i32>(),
-        );
-        let mut text = [0u8; 25];
-        let size = format_buflocal_pattern(id, &mut text);
-        obj_string(helpers::arena_string(
+    // SAFETY: `a` is a valid arena pointer (or null) and `text[..size]` is valid for `size` bytes.
+    obj_string(unsafe {
+        helpers::arena_string(
             a,
             String {
                 data: text.as_mut_ptr(),
                 size,
             },
-        ))
-    }
+        )
+    })
 }
 
 fn patterns(
@@ -405,12 +395,12 @@ unsafe fn clear_one(event: i32, pat: *const u8, group: i32, e: &mut Error) -> bo
 }
 
 fn del(id: i64, e: &mut Error) {
+    if id <= 0 {
+        helpers::set_invalid_num(e, c"autocmd id", id);
+        return;
+    }
     // SAFETY: `e` is a live `Error` and autocmd tables are initialized on the main editor thread.
     unsafe {
-        if id <= 0 {
-            invalid(e, c"autocmd id", ptr::null(), id);
-            return;
-        }
         if !autocmd_delete_id(id) {
             fail(e, b"Failed to delete autocmd");
         }
@@ -492,11 +482,17 @@ fn create(
                     7 => {
                         let reference = o.callback.data.lua_ref;
                         if reference == LUA_NOREF {
-                            invalid(e, c"callback", c"<no value>".as_ptr().cast(), 0);
+                            helpers::invalid_cstr(e, c"callback", Some(b"<no value>"), 0, true);
                             break 'create;
                         }
                         if !executor::reovim_lua_ref_is_function(reference) {
-                            invalid(e, c"callback", c"<not a function>".as_ptr().cast(), 0);
+                            helpers::invalid_cstr(
+                                e,
+                                c"callback",
+                                Some(b"<not a function>"),
+                                0,
+                                true,
+                            );
                             break 'create;
                         }
                         callback.kind = 3;
@@ -509,7 +505,13 @@ fn create(
                         let Some((engine, id)) =
                             crate::script::api_object::script_ref_parts(&o.callback)
                         else {
-                            invalid(e, c"callback", c"<not a function>".as_ptr().cast(), 0);
+                            helpers::invalid_cstr(
+                                e,
+                                c"callback",
+                                Some(b"<not a function>"),
+                                0,
+                                true,
+                            );
                             break 'create;
                         };
                         callback.kind = engine.callback_kind();
@@ -675,7 +677,8 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
         let has = |n: usize| o.present & EXEC_BITS[n] != 0;
         let has_buf = has(0) || has(1);
         let buf = if has(1) { o.buf } else { o.buffer };
-        let mut b = *crate::api::helpers::helpers_hf::current_buffer();
+        let mut b =
+            crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |live| live.as_ptr());
         if has(0) && has(1) {
             conflict(e, c"buf", c"buffer");
             return;
@@ -685,10 +688,10 @@ fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error
                 conflict(e, c"pattern", c"buf");
                 return;
             }
-            b = helpers::reovim_api_find_buffer_by_handle(buf, e);
-            if e.kind != -1 {
+            let Some(live) = helpers::find_buffer_live(buf, e) else {
                 return;
-            }
+            };
+            b = live.as_ptr();
         }
         let pats = patterns(o.pattern, has_buf, buf, Some(c""), a.as_mut(), e);
         if e.kind != -1 {
@@ -801,12 +804,7 @@ fn get(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Array {
                         }
                     }
                     _ => {
-                        helpers::expected(
-                            e,
-                            c"event".as_ptr().cast(),
-                            c"String or Array".as_ptr().cast(),
-                            ptr::null(),
-                        );
+                        helpers::expect_cstr_bytes(e, c"event", b"String or Array", None);
                         break 'query;
                     }
                 }
@@ -1075,20 +1073,17 @@ pub fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let b = helpers::reovim_api_find_buffer_by_handle(buf, &mut err);
-        if err.kind != -1 || b.is_null() {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
+        let Some(b) = helpers::find_buffer_live(buf, &mut err) else {
+            helpers::clear_error_ref(&mut err);
             return false;
-        }
+        };
         let _ = apply_autocmds_group_direct(
             diag_ev,
             ptr::null_mut(),
             ptr::null_mut(),
             true,
             AUGROUP_ALL,
-            b,
+            b.as_ptr(),
             ptr::null_mut(),
             ptr::null_mut(),
         );
@@ -1108,19 +1103,7 @@ fn take_error(e: &mut Error) -> Result<(), std::string::String> {
     if e.kind == -1 {
         return Ok(());
     }
-    // SAFETY: a set API error owns a NUL-terminated message or null.
-    let message = unsafe {
-        if e.message.is_null() {
-            std::string::String::from("API call failed")
-        } else {
-            CStr::from_ptr(e.message.cast())
-                .to_string_lossy()
-                .into_owned()
-        }
-    };
-    // SAFETY: `e` is a live error record.
-    unsafe { helpers::api_clear_error(e) };
-    Err(message)
+    Err(helpers::take_error_message(e, "API call failed"))
 }
 
 /// Channel id of internal (Lua/Rust) API calls.
@@ -1207,22 +1190,15 @@ pub fn create_autocmd(
         ));
     }
     let mut e = no_error();
-    // SAFETY: Every object lives in `arena` for the call; `create` takes over `o.callback` or we release any remaining ref here.
-    unsafe {
-        let id = create(
-            LUA_INTERNAL_CALL,
-            ev,
-            &mut o,
-            arena.as_mut_ptr().as_mut(),
-            &mut e,
-        );
-        if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o.callback)
-            && !(engine == crate::script::ScriptEngine::Lua && id == LUA_NOREF)
-        {
-            crate::script::free_ref(engine, id);
-        }
-        take_error(&mut e).map(|()| id)
+    // SAFETY: `arena` outlives the `create` call.
+    let arena_ref = unsafe { arena.as_mut_ptr().as_mut() };
+    let id = create(LUA_INTERNAL_CALL, ev, &mut o, arena_ref, &mut e);
+    if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o.callback)
+        && !(engine == crate::script::ScriptEngine::Lua && id == LUA_NOREF)
+    {
+        crate::script::free_ref(engine, id);
     }
+    take_error(&mut e).map(|()| id)
 }
 
 /// Safe `nvim_create_augroup(name, {clear = clear})`.

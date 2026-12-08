@@ -198,29 +198,45 @@ impl Drop for AutocmdBlockGuard {
     }
 }
 use super::helpers::{
-    reovim_api_find_tab_by_handle as tab, reovim_api_find_window_by_handle as win,
     set_exception as error, set_out_of_range as range, set_validation as invalid,
 };
-use crate::screen::{field, load as read};
+use reovim_state::typed_refs::{
+    LiveBuffer, LiveTabpage, LiveWindow, TabpageRef, WindowRef, tab as tab_fields,
+    win as win_fields,
+};
+
+fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
+    let first = if crate::value::window::host::curtab_live()
+        .is_some_and(|ct| ct.as_ptr() == tab.as_ptr())
+    {
+        crate::value::window::host::firstwin_live()
+    } else {
+        tab.first_win()
+    };
+    core::iter::successors(first, |w| w.next())
+}
+
+fn find_win_tabpage_live<'a>(win: LiveWindow<'_>) -> Option<LiveTabpage<'a>> {
+    crate::value::window::host::tabpages_live_iter()
+        .find(|&tp| tab_windows_live(tp).any(|w| w.raw() == win.raw()))
+}
+
+fn tabpage_has_win_live(tab: LiveTabpage<'_>, target: WindowRef) -> bool {
+    window::reovim_valid_tabpage(tab.as_ptr())
+        && tab_windows_live(tab).any(|win| win.raw() == target)
+}
+
 /// Re-evaluate expression fold levels without resetting manually opened folds.
 pub fn update_folds(id: i32, last: i32) {
     let mut err = Error {
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: Called on the editor main thread, with window lookup before fold evaluation.
-    unsafe {
-        let window = win(id, &raw mut err);
-        if !window.is_null() {
-            reovim_features::reovim_upcall_feat_fold_update(window, 1, last);
-        }
-        helpers::clear_error_ref(&mut err);
+    if let Some(w) = helpers::find_window_live(id, &mut err) {
+        reovim_features::reovim_upcall_feat_fold_update(w.as_ptr(), 1, last);
     }
+    helpers::clear_error_ref(&mut err);
 }
-
-use reovim_state::typed_refs::{
-    BufferRef, TabpageRef, WindowRef, buf as buf_fields, tab as tab_fields, win as win_fields,
-};
 
 fn number(n: i64) -> Object {
     Object {
@@ -229,46 +245,38 @@ fn number(n: i64) -> Object {
     }
 }
 fn get_buf(id: i32, e: &mut Error) -> i32 {
-    // SAFETY: Window lookup and buffer-number field read run on the main thread.
-    unsafe {
-        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
-            return 0;
-        };
-        BufferRef::from_raw_unchecked(wref.read(win_fields::BUFFER)).read(buf_fields::NUMBER)
-    }
+    helpers::find_window_live(id, e)
+        .and_then(LiveWindow::buffer)
+        .map_or(0, LiveBuffer::number)
 }
 
 fn set_buf(id: i32, bid: i32, e: &mut Error) {
-    // SAFETY: Window/buffer handle lookups and `reovim_win_set_buf` run on the main thread.
-    unsafe {
-        let p = win(id, e);
-        let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
-        if p.is_null() || b.is_null() {
-            return;
-        }
-        if p == *crate::value::window::host::command_win()
-            || p == *crate::value::window::host::cmdwin_old_win()
-            || b == *crate::value::window::host::cmdwin_buffer()
-        {
-            error(
-                e,
-                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
-            );
-            return;
-        }
-        window::reovim_win_set_buf(p, b, ptr::from_mut(e).cast());
+    let p = helpers::find_window_live(id, e);
+    let b = helpers::find_buffer_live(bid, e);
+    let (Some(p), Some(b)) = (p, b) else {
+        return;
+    };
+    if p.as_ptr() == crate::value::window::host::command_win_ptr()
+        || p.as_ptr() == crate::value::window::host::cmdwin_old_win_ptr()
+        || b.as_ptr() == crate::value::window::host::cmdwin_buffer_ptr()
+    {
+        error(
+            e,
+            helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
+        );
+        return;
     }
+    // SAFETY: `p` and `b` are live window and buffer handles on the main thread.
+    unsafe { window::reovim_win_set_buf(p.as_ptr(), b.as_ptr(), ptr::from_mut(e).cast()) };
 }
 fn get_cursor(id: i32, a: *mut Arena, e: &mut Error) -> Array {
-    // SAFETY: Window lookup and arena array allocation run on the main thread.
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::empty_array();
+    };
+    let pos = w.read(win_fields::CURSOR);
+    // SAFETY: `a` is null or a valid writable `Arena` on the main thread.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            helpers::empty_array()
-        } else {
-            let pos = read::<Position>(p, crate::value::window::host::win_cursor());
-            helpers::arena_array_from_slice(a, &[number(pos.line as i64), number(pos.col as i64)])
-        }
+        helpers::arena_array_from_slice(a, &[number(pos.line as i64), number(pos.col as i64)])
     }
 }
 /// `nvim_win_get_cursor` for Rust callers: (1-based line, byte column).
@@ -278,39 +286,26 @@ pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: main-thread lookup; `e` is local and cleared below.
-    unsafe {
-        let p = win(id, &mut e);
-        if p.is_null() {
-            let message = if e.message.is_null() {
-                std::string::String::from("Invalid window id")
-            } else {
-                core::ffi::CStr::from_ptr(e.message.cast())
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            helpers::clear_error_ref(&mut e);
-            return Err(message);
-        }
-        let pos = read::<Position>(p, crate::value::window::host::win_cursor());
-        Ok((pos.line as i64, pos.col as i64))
-    }
+    let Some(w) = helpers::find_window_live(id, &mut e) else {
+        return Err(helpers::take_error_message(&mut e, "Invalid window id"));
+    };
+    let pos = w.read(win_fields::CURSOR);
+    Ok((pos.line as i64, pos.col as i64))
 }
 fn set_cursor(id: i32, pos: Array, e: &mut Error) {
-    // SAFETY: Window lookup, cursor validation, and temporary window switch run on the main thread.
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return;
+    };
+    let p = w.as_ptr();
+    let max_line = w.buffer().map_or(0, LiveBuffer::line_count) as i64;
+    let max_col = crate::api::helpers::helpers_hf::max_column();
+    // SAFETY: `pos.items` has `pos.size` initialized `Object`s when non-null; cursor updates and switch run on the main thread.
     unsafe {
-        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
-            return;
-        };
-        let p = wref.as_ptr();
         let items = if pos.items.is_null() || pos.size == 0 {
             &[]
         } else {
             core::slice::from_raw_parts(pos.items, pos.size)
         };
-        let max_line = BufferRef::from_raw_unchecked(wref.read(win_fields::BUFFER))
-            .read(buf_fields::LINES) as i64;
-        let max_col = crate::api::helpers::helpers_hf::max_column();
         let (row, col) = match parse_and_validate_cursor_pos(items, max_line, max_col) {
             Ok(coords) => coords,
             Err(CursorPosError::InvalidShape) => {
@@ -331,51 +326,47 @@ fn set_cursor(id: i32, pos: Array, e: &mut Error) {
                 return;
             }
         };
-        *field::<Position>(p, crate::value::window::host::win_cursor()) = Position {
+        *w.raw().field(win_fields::CURSOR) = Position {
             line: row,
             col,
             extra: 0,
         };
         cursor::reovim_check_cursor_col(p);
-        *wref.field(win_fields::SET_CURSWANT) = 1;
+        *w.raw().field(win_fields::SET_CURSWANT) = 1;
         let mut saved = mem::MaybeUninit::<window::SwitchWin>::uninit();
         window::reovim_switch_win(saved.as_mut_ptr(), p, ptr::null_mut(), true);
         cursor::viewport::scroll::reovim_update_topline(*crate::value::window::host::current_win());
         cursor::viewport::reovim_validate_cursor(*crate::value::window::host::current_win());
         window::reovim_restore_win(saved.as_mut_ptr(), true);
         screen::reovim_redraw_later(p, 10i32);
-        *wref.field(win_fields::REDR_STATUS) = true;
+        *w.raw().field(win_fields::REDR_STATUS) = true;
     }
 }
 fn dimension<const HEIGHT: bool>(id: i32, e: &mut Error) -> i64 {
-    // SAFETY: Window handle lookup and dimension field read run on the main thread.
-    unsafe {
-        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
-            return 0;
-        };
-        if HEIGHT {
-            wref.read(win_fields::HEIGHT) as i64
-        } else {
-            wref.read(win_fields::WIDTH) as i64
-        }
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return 0;
+    };
+    if HEIGHT {
+        w.height() as i64
+    } else {
+        w.width() as i64
     }
 }
 fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: &mut Error) {
-    // SAFETY: Window lookup and resize run inside `try_enter`/`try_leave` on the main thread.
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return;
+    };
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `w` is a live window on the main thread inside a try block.
     unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            return;
-        }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
         if HEIGHT {
-            window::reovim_win_setheight_win(n as i32, p)
+            window::reovim_win_setheight_win(n as i32, w.as_ptr())
         } else {
-            window::reovim_win_setwidth_win(n as i32, p)
+            window::reovim_win_setwidth_win(n as i32, w.as_ptr())
         }
-        helpers::try_leave(&saved, e);
     }
+    helpers::try_leave(&saved, e);
 }
 fn get_height(id: i32, e: &mut Error) -> i64 {
     dimension::<true>(id, e)
@@ -390,21 +381,11 @@ fn set_width(id: i32, n: i64, e: &mut Error) {
     set_dimension::<false>(id, n, e)
 }
 fn vars<const TAB: bool>(id: i32, e: &mut Error) -> *mut crate::value::Dict {
-    // SAFETY: Tabpage/window handle lookup and vars dict load run on the main thread.
-    unsafe {
-        let p = if TAB { tab(id, e) } else { win(id, e) };
-        if p.is_null() {
-            ptr::null_mut()
-        } else {
-            read(
-                p,
-                if TAB {
-                    crate::value::window::TAB_VARS
-                } else {
-                    crate::value::window::WIN_VARS
-                },
-            )
-        }
+    if TAB {
+        helpers::find_tab_live(id, e).map_or(ptr::null_mut(), |t| t.read(tab_fields::VARS).cast())
+    } else {
+        helpers::find_window_live(id, e)
+            .map_or(ptr::null_mut(), |w| w.read(win_fields::VARS).cast())
     }
 }
 fn get_var<const TAB: bool>(id: i32, n: String, a: *mut Arena, e: &mut Error) -> Object {
@@ -431,10 +412,7 @@ pub fn try_win_get_var(id: i32, n: String, a: Option<&mut Arena>) -> Option<Obje
     };
     let d = vars::<false>(id, &mut err);
     if d.is_null() {
-        if err.kind != -1 {
-            // SAFETY: `err` is a local `Error` initialized above and populated by `vars`.
-            unsafe { helpers::api_clear_error(&mut err) };
-        }
+        helpers::clear_error_ref(&mut err);
         return None;
     }
     let arena = a.map_or(ptr::null_mut(), ptr::from_mut);
@@ -452,120 +430,111 @@ fn win_del_var(id: i32, n: String, e: &mut Error) {
     set_var::<false, true>(id, n, helpers::nil(), e)
 }
 fn get_position(id: i32, a: *mut Arena, e: &mut Error) -> Array {
-    // SAFETY: Window lookup, position field reads, and arena array allocation run on the main thread.
-    unsafe {
-        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
-            return helpers::empty_array();
-        };
-        helpers::arena_array_from_slice(
-            a,
-            &[
-                number(wref.read(win_fields::ROW) as i64),
-                number(wref.read(win_fields::COL) as i64),
-            ],
-        )
-    }
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::empty_array();
+    };
+    // SAFETY: `a` is null or a valid writable `Arena` on the main thread.
+    unsafe { helpers::arena_array_from_slice(a, &[number(w.row() as i64), number(w.col() as i64)]) }
 }
 fn get_tabpage(id: i32, e: &mut Error) -> i32 {
-    // SAFETY: Window lookup and tabpage handle read run on the main thread.
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            0
-        } else {
-            TabpageRef::from_raw_unchecked(window::reovim_win_find_tabpage(p))
-                .read(tab_fields::HANDLE)
-        }
-    }
+    helpers::find_window_live(id, e)
+        .and_then(find_win_tabpage_live)
+        .map_or(0, LiveTabpage::handle)
 }
 fn get_number(id: i32, e: &mut Error) -> i64 {
-    // SAFETY: Window lookup and tabwin query run on the main thread.
-    unsafe {
-        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
-            return 0;
-        };
-        let mut t = 0;
-        let mut n = 0;
-        window::reovim_win_get_tabwin(wref.read(win_fields::HANDLE), &mut t, &mut n);
-        n as i64
-    }
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return 0;
+    };
+    let mut t = 0;
+    let mut n = 0;
+    // SAFETY: `w.handle()` is a valid window handle on the main thread.
+    unsafe { window::reovim_win_get_tabwin(w.handle(), &mut t, &mut n) };
+    n as i64
 }
 fn valid<const TAB: bool>(id: i32) -> bool {
     let mut e = Error {
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: Handle lookup and local error cleanup run on the main thread.
-    unsafe {
-        let p = if TAB {
-            tab(id, &mut e)
-        } else {
-            win(id, &mut e)
-        };
-        helpers::clear_error_ref(&mut e);
-        !p.is_null()
-    }
+    let found = if TAB {
+        helpers::find_tab_live(id, &mut e).is_some()
+    } else {
+        helpers::find_window_live(id, &mut e).is_some()
+    };
+    helpers::clear_error_ref(&mut e);
+    found
 }
 fn is_valid(id: i32) -> bool {
     valid::<false>(id)
 }
 fn hide(id: i32, e: &mut Error) {
-    // SAFETY: Window lookup and close/hide operations run on the main thread.
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, ptr::from_mut(e).cast()) {
-            return;
-        }
-        let t = window::reovim_win_find_tabpage(p);
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        if crate::value::window::eval_retired::reovim_window_aucmd(p) {
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return;
+    };
+    // SAFETY: `w` is a live window on the main thread.
+    let can_close =
+        unsafe { window::reovim_can_close_in_cmdwin(w.as_ptr(), ptr::from_mut(e).cast()) };
+    if !can_close {
+        return;
+    }
+    let t = find_win_tabpage_live(w);
+    let t_ptr = t.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
+    let is_curtab = crate::value::window::host::curtab_live()
+        .is_some_and(|ct| t.is_some_and(|tp| ct.as_ptr() == tp.as_ptr()));
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    if crate::value::window::host::is_window_aucmd(w) {
+        // SAFETY: `reovim_editing_error_text` returns a valid error message pointer for `error`.
+        unsafe {
             crate::command::ex_docmd_retired::filename_native::error(
                 crate::command::ex_docmd_retired::reovim_editing_error_text(3),
             );
-        } else if t == *crate::value::window::host::current_tab() {
-            window::reovim_win_close(p, false, false);
-        } else {
-            window::reovim_win_close_othertab(p, 0, t, false);
         }
-        helpers::try_leave(&saved, e);
+    } else if is_curtab {
+        // SAFETY: `w` is a live window in the current tabpage on the main thread.
+        unsafe { window::reovim_win_close(w.as_ptr(), false, false) };
+    } else {
+        // SAFETY: `w` is a live window in inactive tabpage `t_ptr` on the main thread.
+        unsafe { window::reovim_win_close_othertab(w.as_ptr(), 0, t_ptr, false) };
     }
+    helpers::try_leave(&saved, e);
 }
 fn close(id: i32, force: bool, e: &mut Error) {
-    // SAFETY: Window lookup and close operations run on the main thread.
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() || !window::reovim_can_close_in_cmdwin(p, ptr::from_mut(e).cast()) {
-            return;
-        }
-        let t = window::reovim_win_find_tabpage(p);
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        editing::reovim_ex_window_close(
-            i32::from(force),
-            p,
-            if t == *crate::value::window::host::current_tab() {
-                ptr::null_mut()
-            } else {
-                t
-            },
-        );
-        helpers::try_leave(&saved, e);
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return;
+    };
+    // SAFETY: `w` is a live window on the main thread.
+    let can_close =
+        unsafe { window::reovim_can_close_in_cmdwin(w.as_ptr(), ptr::from_mut(e).cast()) };
+    if !can_close {
+        return;
     }
+    let t = find_win_tabpage_live(w);
+    let is_curtab = crate::value::window::host::curtab_live()
+        .is_some_and(|ct| t.is_some_and(|tp| ct.as_ptr() == tp.as_ptr()));
+    let t_arg = if is_curtab {
+        ptr::null_mut()
+    } else {
+        t.map_or(ptr::null_mut(), LiveTabpage::as_ptr)
+    };
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `w` and `t_arg` are valid on the main thread inside a try block.
+    unsafe { editing::reovim_ex_window_close(i32::from(force), w.as_ptr(), t_arg) };
+    helpers::try_leave(&saved, e);
 }
 fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut WinExecute) -> Object {
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::nil();
+    };
+    let t_ptr = find_win_tabpage_live(w).map_or(ptr::null_mut(), LiveTabpage::as_ptr);
     let scratch_ptr: *mut c_void = ptr::from_mut(scratch).cast();
-    // SAFETY: `scratch` has `win_execute_T` layout and lives across the synchronous call.
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            return helpers::nil();
-        }
-        let t = window::reovim_win_find_tabpage(p);
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `scratch` has `win_execute_T` layout and lives across the synchronous call on the main thread.
+    let result = unsafe {
         let mut result = helpers::nil();
-        if window::reovim_win_execute_before(scratch_ptr, p, t) {
+        if window::reovim_win_execute_before(scratch_ptr, w.as_ptr(), t_ptr) {
             result = executor::reovim_lua_call_ref(
                 fun,
                 ptr::null(),
@@ -576,24 +545,24 @@ fn call(id: i32, fun: i32, e: &mut Error, scratch: &mut WinExecute) -> Object {
             );
         }
         window::reovim_win_execute_after(scratch_ptr);
-        helpers::try_leave(&saved, e);
         result
-    }
+    };
+    helpers::try_leave(&saved, e);
+    result
 }
 fn set_hl_ns(id: i32, ns: i64, e: &mut Error) {
-    // SAFETY: Window lookup and highlight namespace mutation run on the main thread.
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return;
+    };
+    if ns < -1 {
+        helpers::set_invalid_bytes(e, b"namespace", Some(b""), 0, false);
+        return;
+    }
+    // SAFETY: `w` is a live window on the main thread; highlight namespace fields and redraw scheduling run on main thread.
     unsafe {
-        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
-            return;
-        };
-        let p = wref.as_ptr();
-        if ns < -1 {
-            helpers::set_invalid_bytes(e, b"namespace", Some(b""), 0, false);
-            return;
-        }
-        *wref.field(win_fields::HIGHLIGHT_NAMESPACE) = ns as i32;
-        *field::<i32>(p, 100usize) = 1;
-        screen::reovim_redraw_later(p, 40i32);
+        *w.raw().field(win_fields::HIGHLIGHT_NAMESPACE) = ns as i32;
+        *w.raw().field(win_fields::HIGHLIGHT_UPDATE) = 1;
+        screen::reovim_redraw_later(w.as_ptr(), 40i32);
     }
 }
 fn put(d: &mut Dict, key: &CStr, value: Object) {
@@ -611,117 +580,109 @@ fn put(d: &mut Dict, key: &CStr, value: Object) {
     }
 }
 fn text_height(id: i32, o: &HeightOptions, a: *mut Arena, e: &mut Error) -> Dict {
-    // SAFETY: Window lookup, line count, and arena dict population run on the main thread.
-    unsafe {
-        let mut r = helpers::reovim_api_arena_dict(a, 4);
-        let Some(wref) = WindowRef::from_raw(win(id, e)) else {
-            return r;
-        };
-        let p = wref.as_ptr();
-        let b = wref.read(win_fields::BUFFER).cast();
-        let bref = BufferRef::from_raw_unchecked(b);
-        let count = bref.read(buf_fields::LINES);
-        let mut start = 1;
-        let mut end = count;
-        let mut oob = false;
-        if o.has_start_row() {
-            start = helpers::normalize(bref, o.start_row, false, &mut oob) as i32;
-        }
-        if o.has_end_row() {
-            end = helpers::normalize(bref, o.end_row, false, &mut oob) as i32;
-        }
-        let max_col = crate::api::helpers::helpers_hf::max_column();
-        let validated = match validate_height_options(o, start, end, oob, max_col) {
-            Ok(v) => v,
-            Err(HeightOptionError::LineOutOfBounds) => {
-                invalid(e, b"Line index out of bounds");
-                return r;
-            }
-            Err(HeightOptionError::StartHigherThanEnd) => {
-                invalid(e, b"'start_row' is higher than 'end_row'");
-                return r;
-            }
-            Err(HeightOptionError::StartVcolWithoutStartRow) => {
-                invalid(e, b"'start_vcol' specified without 'start_row'");
-                return r;
-            }
-            Err(HeightOptionError::StartVcolOutOfRange) => {
-                range(e, c"start_vcol");
-                return r;
-            }
-            Err(HeightOptionError::EndVcolWithoutEndRow) => {
-                invalid(e, b"'end_vcol' specified without 'end_row'");
-                return r;
-            }
-            Err(HeightOptionError::EndVcolOutOfRange) => {
-                range(e, c"end_vcol");
-                return r;
-            }
-            Err(HeightOptionError::MaxHeightOutOfRange) => {
-                range(e, c"max_height");
-                return r;
-            }
-            Err(HeightOptionError::StartVcolHigherThanEndVcol) => {
-                invalid(e, b"'start_vcol' is higher than 'end_vcol'");
-                return r;
-            }
-        };
-        let sc = validated.start_vcol;
-        let mut ec = validated.end_vcol;
-        let max = validated.max_height;
-        let mut fill = 0;
-        let mut all =
-            cursor::plines::reovim_win_text_height(p, start, sc, &mut end, &mut ec, &mut fill, max);
-        if !o.has_end_row() {
-            let extra = cursor::plines::reovim_win_get_fill(p, count + 1) as i64;
-            fill += extra;
-            all += extra;
-        }
-        put(&mut r, c"all", number(all));
-        put(&mut r, c"fill", number(fill));
-        put(&mut r, c"end_row", number(end as i64 - 1));
-        put(&mut r, c"end_vcol", number(ec));
-        r
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::empty_dict();
+    };
+    let Some(b) = w.buffer() else {
+        return helpers::empty_dict();
+    };
+    let count = b.line_count();
+    let mut start = 1;
+    let mut end = count;
+    let mut oob = false;
+    if o.has_start_row() {
+        start = helpers::normalize(b.raw(), o.start_row, false, &mut oob) as i32;
     }
-}
-fn first(tref: TabpageRef) -> *mut c_void {
-    // SAFETY: `tref` is a live `TabpageRef` on the main thread.
-    unsafe {
-        if tref.as_ptr() == *crate::value::window::host::current_tab() {
-            *crate::value::window::host::first_win()
+    if o.has_end_row() {
+        end = helpers::normalize(b.raw(), o.end_row, false, &mut oob) as i32;
+    }
+    let max_col = crate::api::helpers::helpers_hf::max_column();
+    let validated = match validate_height_options(o, start, end, oob, max_col) {
+        Ok(v) => v,
+        Err(HeightOptionError::LineOutOfBounds) => {
+            invalid(e, b"Line index out of bounds");
+            return helpers::empty_dict();
+        }
+        Err(HeightOptionError::StartHigherThanEnd) => {
+            invalid(e, b"'start_row' is higher than 'end_row'");
+            return helpers::empty_dict();
+        }
+        Err(HeightOptionError::StartVcolWithoutStartRow) => {
+            invalid(e, b"'start_vcol' specified without 'start_row'");
+            return helpers::empty_dict();
+        }
+        Err(HeightOptionError::StartVcolOutOfRange) => {
+            range(e, c"start_vcol");
+            return helpers::empty_dict();
+        }
+        Err(HeightOptionError::EndVcolWithoutEndRow) => {
+            invalid(e, b"'end_vcol' specified without 'end_row'");
+            return helpers::empty_dict();
+        }
+        Err(HeightOptionError::EndVcolOutOfRange) => {
+            range(e, c"end_vcol");
+            return helpers::empty_dict();
+        }
+        Err(HeightOptionError::MaxHeightOutOfRange) => {
+            range(e, c"max_height");
+            return helpers::empty_dict();
+        }
+        Err(HeightOptionError::StartVcolHigherThanEndVcol) => {
+            invalid(e, b"'start_vcol' is higher than 'end_vcol'");
+            return helpers::empty_dict();
+        }
+    };
+    let sc = validated.start_vcol;
+    let mut ec = validated.end_vcol;
+    let max = validated.max_height;
+    let mut fill = 0;
+    // SAFETY: `a` is null or a valid writable `Arena`, `w` is a live window, and `start`/`end`/`ec`/`fill` are valid.
+    let (mut r, mut all, fill_extra) = unsafe {
+        let r = helpers::reovim_api_arena_dict(a, 4);
+        let all = cursor::plines::reovim_win_text_height(
+            w.as_ptr(),
+            start,
+            sc,
+            &mut end,
+            &mut ec,
+            &mut fill,
+            max,
+        );
+        let fill_extra = if !o.has_end_row() {
+            cursor::plines::reovim_win_get_fill(w.as_ptr(), count + 1) as i64
         } else {
-            tref.read(tab_fields::FIRST).cast()
-        }
-    }
+            0
+        };
+        (r, all, fill_extra)
+    };
+    fill += fill_extra;
+    all += fill_extra;
+    put(&mut r, c"all", number(all));
+    put(&mut r, c"fill", number(fill));
+    put(&mut r, c"end_row", number(end as i64 - 1));
+    put(&mut r, c"end_vcol", number(ec));
+    r
 }
 fn list_wins(id: i32, a: *mut Arena, e: &mut Error) -> Array {
-    // SAFETY: Tabpage lookup and window list traversal run on the main thread.
+    let Some(t) = helpers::find_tab_live(id, e) else {
+        return helpers::empty_array();
+    };
+    if !window::reovim_valid_tabpage(t.as_ptr()) {
+        return helpers::empty_array();
+    }
+    let n = tab_windows_live(t).count();
+    // SAFETY: `a` is null or valid writable on the main thread; `r.items` has capacity `n`.
     unsafe {
-        let Some(tref) = TabpageRef::from_raw(tab(id, e)) else {
-            return helpers::empty_array();
-        };
-        if !window::reovim_valid_tabpage(tref.as_ptr()) {
-            return helpers::empty_array();
-        }
-        let mut p = first(tref);
-        let mut n = 0;
-        while let Some(wref) = WindowRef::from_raw(p) {
-            n += 1;
-            p = wref.read(win_fields::NEXT).cast();
-        }
         let mut r = helpers::arena_array(a, n);
         if n > 0 {
             let slots = core::slice::from_raw_parts_mut(r.items, n);
-            p = first(tref);
-            for slot in slots {
-                let wref = WindowRef::from_raw_unchecked(p);
+            for (slot, w) in slots.iter_mut().zip(tab_windows_live(t)) {
                 *slot = Object {
                     kind: WINDOW_KIND,
                     data: ApiData {
-                        integer: wref.read(win_fields::HANDLE) as i64,
+                        integer: w.handle() as i64,
                     },
                 };
-                p = wref.read(win_fields::NEXT).cast();
             }
             r.size = n;
         }
@@ -738,115 +699,96 @@ fn tab_del_var(id: i32, n: String, e: &mut Error) {
     set_var::<true, true>(id, n, helpers::nil(), e)
 }
 fn tab_get_win(id: i32, e: &mut Error) -> i32 {
-    // SAFETY: Tabpage lookup and window chain traversal run on the main thread.
-    unsafe {
-        let Some(tref) = TabpageRef::from_raw(tab(id, e)) else {
-            return 0;
-        };
-        let t = tref.as_ptr();
-        if !window::reovim_valid_tabpage(t) {
-            return 0;
-        }
-        if t == *crate::value::window::host::current_tab() {
-            return WindowRef::from_raw_unchecked(*crate::value::window::host::current_win())
-                .read(win_fields::HANDLE);
-        }
-        let current = tref.read(tab_fields::CURRENT);
-        let mut p = first(tref);
-        while let Some(wref) = WindowRef::from_raw(p) {
-            if p == current {
-                return wref.read(win_fields::HANDLE);
-            }
-            p = wref.read(win_fields::NEXT).cast();
-        }
-        abort()
+    let Some(t) = helpers::find_tab_live(id, e) else {
+        return 0;
+    };
+    if !window::reovim_valid_tabpage(t.as_ptr()) {
+        return 0;
     }
+    if crate::value::window::host::curtab_live().is_some_and(|ct| ct.as_ptr() == t.as_ptr()) {
+        return crate::value::window::host::curwin_live().map_or(0, LiveWindow::handle);
+    }
+    if let Some(current) = t.current_win()
+        && let Some(found) = tab_windows_live(t).find(|w| w.raw() == current.raw())
+    {
+        return found.handle();
+    }
+    std::process::abort()
 }
-use crate::ffi::libc_ext::abort;
 fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
-    // SAFETY: Tabpage/window handle lookups and current-window updates run on the main thread.
-    unsafe {
-        let Some(tref) = TabpageRef::from_raw(tab(id, e)) else {
-            return;
-        };
-        let t = tref.as_ptr();
-        let p = win(wid, e);
-        if p.is_null() {
-            return;
-        }
-        if !window::reovim_tabpage_win_valid(t, p) {
-            let message = format!(
-                "Window does not belong to tabpage {}",
-                tref.read(tab_fields::HANDLE)
-            );
-            error(e, message.as_bytes());
-            return;
-        }
-        if t == *crate::value::window::host::current_tab() {
-            let mut saved = helpers::TryState::default();
-            helpers::try_enter(&mut saved);
-            window::reovim_win_goto(p);
-            helpers::try_leave(&saved, e);
-        } else if tref.read(tab_fields::CURRENT) != p {
-            *tref.field(tab_fields::PREV) = tref.read(tab_fields::CURRENT).cast();
-            *tref.field(tab_fields::CURRENT) = p;
+    let Some(t) = helpers::find_tab_live(id, e) else {
+        return;
+    };
+    let Some(w) = helpers::find_window_live(wid, e) else {
+        return;
+    };
+    if !tabpage_has_win_live(t, w.raw()) {
+        let message = format!("Window does not belong to tabpage {}", t.handle());
+        error(e, message.as_bytes());
+        return;
+    }
+    if crate::value::window::host::curtab_live().is_some_and(|ct| ct.as_ptr() == t.as_ptr()) {
+        let mut saved = helpers::TryState::default();
+        helpers::try_enter(&mut saved);
+        // SAFETY: `w` is a live window in the current tabpage inside a try block.
+        unsafe { window::reovim_win_goto(w.as_ptr()) };
+        helpers::try_leave(&saved, e);
+    } else if t.current_win().is_none_or(|cw| cw.raw() != w.raw()) {
+        // SAFETY: `t` is a live inactive tabpage and `w` is validated to belong to `t`.
+        unsafe {
+            *t.raw().field(tab_fields::PREV) = t.read(tab_fields::CURRENT);
+            *t.raw().field(tab_fields::CURRENT) = w.as_ptr();
         }
     }
 }
 fn tab_number(id: i32, e: &mut Error) -> i64 {
-    // SAFETY: Tabpage lookup and index query run on the main thread.
-    unsafe {
-        let t = tab(id, e);
-        if t.is_null() {
-            0
-        } else {
-            window::reovim_tabpage_index(t) as i64
-        }
-    }
+    helpers::find_tab_live(id, e).map_or(0, |t| window::reovim_tabpage_index(t.as_ptr()) as i64)
 }
 fn tab_valid(id: i32) -> bool {
     valid::<true>(id)
 }
 fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
-    // SAFETY: Buffer lookup and tabpage creation run on the main thread.
+    let Some(b) = helpers::find_buffer_live(bid, e) else {
+        return 0;
+    };
+    if (reovim_base::editor_globals::cmdwin_type() != 0 && enter)
+        || b.as_ptr() == crate::value::window::host::cmdwin_buffer_ptr()
+    {
+        error(
+            e,
+            helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
+        );
+        return 0;
+    }
+    let after = opts.after_index();
+    let mut p = ptr::null_mut();
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `reovim_win_new_tabpage` runs on the main thread inside a try block.
+    let t = unsafe {
+        window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p)
+    };
+    helpers::try_leave(&saved, e);
+    let Some(tref) = TabpageRef::from_raw(t) else {
+        if e.kind == -1 {
+            error(e, b"Failed to create new tabpage")
+        }
+        return 0;
+    };
+    if !window::reovim_valid_tabpage(t) {
+        helpers::clear_error_ref(e);
+        error(e, b"Tabpage was closed immediately");
+        return 0;
+    }
+    // SAFETY: `t` is a valid tabpage, `p` was initialized by `reovim_win_new_tabpage`, and `b` is a live buffer.
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(bid, e);
-        if b.is_null() {
-            return 0;
-        }
-        if (reovim_base::editor_globals::cmdwin_type() != 0 && enter)
-            || b == *crate::value::window::host::cmdwin_buffer()
-        {
-            error(
-                e,
-                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
-            );
-            return 0;
-        }
-        let after = opts.after_index();
-        let mut p = ptr::null_mut();
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        let t = window::reovim_win_new_tabpage(after.wrapping_add(1), ptr::null(), enter, &mut p);
-        helpers::try_leave(&saved, e);
-        let Some(tref) = TabpageRef::from_raw(t) else {
-            if e.kind == -1 {
-                error(e, b"Failed to create new tabpage")
-            }
-            return 0;
-        };
-        if !window::reovim_valid_tabpage(t) {
-            helpers::clear_error_ref(e);
-            error(e, b"Tabpage was closed immediately");
-            return 0;
-        }
         if window::reovim_tabpage_win_valid(t, p)
-            && WindowRef::from_raw_unchecked(p).read(win_fields::BUFFER) != b
+            && WindowRef::from_raw_unchecked(p).read(win_fields::BUFFER) != b.as_ptr()
         {
-            let block = *crate::value::window::host::current_win() != p;
+            let block = crate::value::window::host::curwin_live().is_none_or(|cw| cw.as_ptr() != p);
             {
                 let _autocmd_guard = AutocmdBlockGuard::enter(block);
-                window::reovim_win_set_buf(p, b, ptr::from_mut(e).cast());
+                window::reovim_win_set_buf(p, b.as_ptr(), ptr::from_mut(e).cast());
             }
             if !window::reovim_valid_tabpage(t) {
                 helpers::clear_error_ref(e);
@@ -978,14 +920,12 @@ pub fn win_call<T>(
                     kind: -1,
                     message: ptr::null_mut(),
                 };
-                // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
+                // SAFETY: `scratch` was initialized via `reovim_win_execute_before` before constructing this guard.
                 unsafe {
                     window::reovim_win_execute_after((&raw mut self.scratch).cast());
-                    helpers::try_leave(&self.saved, &mut ignore_err);
-                    if ignore_err.kind != -1 {
-                        helpers::api_clear_error(&mut ignore_err);
-                    }
                 }
+                helpers::try_leave(&self.saved, &mut ignore_err);
+                helpers::clear_error_ref(&mut ignore_err);
             }
         }
     }
@@ -994,23 +934,20 @@ pub fn win_call<T>(
         kind: -1,
         message: ptr::null_mut(),
     };
-    // SAFETY: `win` validates the window handle and sets `err` on failure.
-    let p = unsafe { win(win_id, &mut err) };
-    if p.is_null() {
+    let Some(w) = helpers::find_window_live(win_id, &mut err) else {
         return Err(api_error_message(&mut err));
-    }
-    // SAFETY: `p` is a live window pointer.
-    let t = window::reovim_win_find_tabpage(p);
+    };
+    let t = find_win_tabpage_live(w).map_or(ptr::null_mut(), LiveTabpage::as_ptr);
 
     let mut guard = WinCallGuard {
         scratch: WinExecute::new(),
         saved: helpers::TryState::default(),
         restored: false,
     };
-    // SAFETY: `saved` and `scratch` are exclusively owned on stack; `p` and `t` are live.
+    helpers::try_enter(&mut guard.saved);
+    // SAFETY: `scratch` is exclusively owned on stack; `w` and `t` are live on the main thread.
     let entered = unsafe {
-        helpers::try_enter(&mut guard.saved);
-        window::reovim_win_execute_before((&raw mut guard.scratch).cast(), p, t)
+        window::reovim_win_execute_before((&raw mut guard.scratch).cast(), w.as_ptr(), t)
     };
 
     let result = if entered { Some(f()) } else { None };
@@ -1019,8 +956,8 @@ pub fn win_call<T>(
     // SAFETY: Mirrors `call()` restoration order (`reovim_win_execute_after` then `try_leave`).
     unsafe {
         window::reovim_win_execute_after((&raw mut guard.scratch).cast());
-        helpers::try_leave(&guard.saved, &mut err);
     }
+    helpers::try_leave(&guard.saved, &mut err);
 
     match result {
         Some(Ok(val)) => {
@@ -1031,10 +968,7 @@ pub fn win_call<T>(
             }
         }
         Some(Err(e)) => {
-            if err.kind != -1 {
-                // SAFETY: `err` is caller-owned.
-                unsafe { helpers::api_clear_error(&mut err) };
-            }
+            helpers::clear_error_ref(&mut err);
             Err(e)
         }
         None => Err(if err.kind != -1 {

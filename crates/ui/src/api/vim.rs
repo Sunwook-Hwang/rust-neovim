@@ -32,6 +32,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_state::typed_refs::{BufferTag, LiveTabpage, LiveWindow, buf, win};
 
 #[repr(C)]
 pub struct ContextOptions {
@@ -213,6 +214,7 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn key_allocate() -> crate::text::Alloc {
+        // SAFETY: `xmalloc` matches `crate::text::Alloc`'s `unsafe extern "C" fn(usize) -> *mut c_void` ABI.
         (unsafe {
             mem::transmute::<unsafe extern "C" fn(usize) -> *mut c_void, crate::text::Alloc>(
                 xmalloc,
@@ -320,6 +322,7 @@ pub fn try_get_var(name: String, arena: Option<&mut Arena>) -> Option<Object> {
         }
         // Only try autoload when the name contains `#` (autoload global variable).
         if name.size > 0
+            && !name.data.is_null()
             && core::slice::from_raw_parts(name.data, name.size).contains(&b'#')
             && script_autoload(name.data, name.size, false)
             && !crate::ex_eval::reovim_aborting()
@@ -360,13 +363,11 @@ fn get_var(name: String, arena: *mut Arena, err: &mut Error) -> Object {
 }
 fn missing_var(name: String, err: &mut Error) -> Object {
     let mut message = b"Key not found: ".to_vec();
-    // SAFETY: `name.data` is null or a valid NUL-terminated string.
-    let key_bytes = unsafe {
-        if name.data.is_null() {
-            b"(null)"
-        } else {
-            helpers::bytes(name.data)
-        }
+    let key_bytes = if name.data.is_null() {
+        b"(null)"
+    } else {
+        // SAFETY: `name.data` is a valid NUL-terminated string.
+        unsafe { helpers::bytes(name.data) }
     };
     message.extend_from_slice(key_bytes);
     validation(err, &message);
@@ -426,147 +427,87 @@ fn set_vvar(name: String, o: Object, err: &mut Error) {
     }
 }
 fn list_buffers(arena: *mut Arena) -> Array {
-    // SAFETY: Buffer list globals are live on the main thread and `arena` is null or valid.
-    unsafe {
-        let mut n = 0;
-        let mut b = *crate::value::window::host::first_buffer();
-        while !b.is_null() {
-            n += 1;
-            b = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .read(reovim_state::typed_refs::buf::NEXT)
-                .cast();
-        }
-        let mut out = helpers::arena_array(arena, n);
-        b = *crate::value::window::host::first_buffer();
-        while !b.is_null() {
+    let n = crate::value::window::host::buffers_live_iter().count();
+    // SAFETY: `arena` is null or valid writable on the main thread.
+    let mut out = unsafe { helpers::arena_array(arena, n) };
+    for b in crate::value::window::host::buffers_live_iter() {
+        // SAFETY: `out` was pre-allocated with capacity `n` for all live buffers.
+        unsafe {
             append(
                 &mut out,
                 Object {
                     kind: 8,
                     data: ApiData {
-                        integer: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                            .read(reovim_state::typed_refs::buf::NUMBER)
-                            as i64,
+                        integer: b.number() as i64,
                     },
                 },
             );
-            b = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .read(reovim_state::typed_refs::buf::NEXT)
-                .cast();
         }
-        out
+    }
+    out
+}
+fn first_window<'a>(tab: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
+    if crate::value::window::host::curtab_live().is_some_and(|ct| ct.as_ptr() == tab.as_ptr()) {
+        crate::value::window::host::firstwin_live()
+    } else {
+        tab.first_win()
     }
 }
-fn first_window(tab: reovim_state::typed_refs::TabpageRef) -> *mut c_void {
-    // SAFETY: Current tab/first window globals and `tab` are live on the main thread.
-    unsafe {
-        if tab.as_ptr() == *crate::value::window::host::current_tab() {
-            *crate::value::window::host::first_win()
-        } else {
-            tab.read(reovim_state::typed_refs::tab::FIRST).cast()
-        }
-    }
+fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
+    core::iter::successors(first_window(tab), |w| w.next())
 }
 fn list_windows(arena: *mut Arena) -> Array {
-    // SAFETY: Tabpage/window list globals are live on the main thread and `arena` is null or valid.
-    unsafe {
-        let mut n = 0;
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let tref = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab);
-            let mut win = first_window(tref);
-            while !win.is_null() {
-                n += 1;
-                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::NEXT)
-                    .cast();
-            }
-            tab = tref.read(reovim_state::typed_refs::tab::NEXT).cast();
-        }
-        let mut out = helpers::arena_array(arena, n);
-        tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let tref = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab);
-            let mut win = first_window(tref);
-            while !win.is_null() {
+    let n: usize = crate::value::window::host::tabpages_live_iter()
+        .map(|t| tab_windows_live(t).count())
+        .sum();
+    // SAFETY: `arena` is null or valid writable on the main thread.
+    let mut out = unsafe { helpers::arena_array(arena, n) };
+    for t in crate::value::window::host::tabpages_live_iter() {
+        for w in tab_windows_live(t) {
+            // SAFETY: `out` was pre-allocated with capacity `n` for all live windows.
+            unsafe {
                 append(
                     &mut out,
                     Object {
                         kind: 9,
                         data: ApiData {
-                            integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                                .read(reovim_state::typed_refs::win::HANDLE)
-                                as i64,
+                            integer: w.handle() as i64,
                         },
                     },
                 );
-                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::NEXT)
-                    .cast();
             }
-            tab = tref.read(reovim_state::typed_refs::tab::NEXT).cast();
         }
-        out
     }
+    out
 }
 fn list_tabs(arena: *mut Arena) -> Array {
-    // SAFETY: Tabpage list globals are live on the main thread and `arena` is null or valid.
-    unsafe {
-        let mut n = 0;
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            n += 1;
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
-        }
-        let mut out = helpers::arena_array(arena, n);
-        tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
+    let n = crate::value::window::host::tabpages_live_iter().count();
+    // SAFETY: `arena` is null or valid writable on the main thread.
+    let mut out = unsafe { helpers::arena_array(arena, n) };
+    for t in crate::value::window::host::tabpages_live_iter() {
+        // SAFETY: `out` was pre-allocated with capacity `n` for all live tabpages.
+        unsafe {
             append(
                 &mut out,
                 Object {
                     kind: 10,
                     data: ApiData {
-                        integer: reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                            .read(reovim_state::typed_refs::tab::HANDLE)
-                            as i64,
+                        integer: t.handle() as i64,
                     },
                 },
             );
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT)
-                .cast();
         }
-        out
     }
+    out
 }
 fn get_current_buffer() -> i32 {
-    // SAFETY: `curbuf` global is always non-null on the main editor thread.
-    unsafe {
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
-        )
-        .read(reovim_state::typed_refs::buf::NUMBER)
-    }
+    crate::value::window::host::curbuf_live().map_or(0, |b| b.number())
 }
 fn get_current_window() -> i32 {
-    // SAFETY: `curwin` global is always non-null on the main editor thread.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-            *crate::value::window::host::current_win(),
-        )
-        .read(reovim_state::typed_refs::win::HANDLE)
-    }
+    crate::value::window::host::curwin_live().map_or(0, |w| w.handle())
 }
 fn get_current_tab() -> i32 {
-    // SAFETY: `curtab` global is always non-null on the main editor thread.
-    unsafe {
-        reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
-            *crate::value::window::host::current_tab(),
-        )
-        .read(reovim_state::typed_refs::tab::HANDLE)
-    }
+    crate::value::window::host::curtab_live().map_or(0, |t| t.handle())
 }
 fn parse_context_type_flag(name: &[u8]) -> Option<i32> {
     match name {
@@ -593,7 +534,7 @@ fn get_context(opts: &ContextOptions, arena: *mut Arena, err: &mut Error) -> Dic
         } else {
             0
         };
-        let items = if types.size == 0 {
+        let items = if types.size == 0 || types.items.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(types.items, types.size)
@@ -604,11 +545,12 @@ fn get_context(opts: &ContextOptions, arena: *mut Arena, err: &mut Error) -> Dic
             }
             let s = o.data.string;
             if s.data.is_null() {
-                helpers::invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
+                helpers::invalid_cstr(err, c"type", None, 0, true);
                 return helpers::empty_dict();
             }
-            let Some(bit) = parse_context_type_flag(helpers::bytes(s.data)) else {
-                helpers::invalid(err, c"type".as_ptr().cast(), s.data, 0, true);
+            let s_bytes = helpers::bytes(s.data);
+            let Some(bit) = parse_context_type_flag(s_bytes) else {
+                helpers::invalid_cstr(err, c"type", Some(s_bytes), 0, true);
                 return helpers::empty_dict();
             };
             flags |= bit;
@@ -658,14 +600,15 @@ pub(crate) fn current_mode() -> std::string::String {
     std::string::String::from_utf8_lossy(&text[..len]).into_owned()
 }
 fn api_info(id: u64, arena: *mut Arena) -> Array {
-    // SAFETY: `arena` is null or valid writable; `helpers::metadata_cached` returns static metadata.
+    assert!(id <= i64::MAX as u64);
+    // SAFETY: `arena` is null or valid writable on the main thread; `out` has capacity 2.
+    let mut out = unsafe { helpers::arena_array(arena, 2) };
+    // SAFETY: `out` was allocated with capacity 2.
     unsafe {
-        let mut out = helpers::arena_array(arena, 2);
-        assert!(id <= i64::MAX as u64);
         append(&mut out, integer(id as i64));
         append(&mut out, helpers::metadata_cached());
-        out
     }
+    out
 }
 fn client_info(
     id: u64,
@@ -929,15 +872,15 @@ fn set_highlight(
     opts: &mut hlcore::dictionary::KeyHighlight,
     err: &mut Error,
 ) {
+    if opts.present & vim_hf::hl_url_bit() != 0 {
+        validation(err, b"Invalid key: 'url'");
+        return;
+    }
     // SAFETY: Highlight definition runs on the main thread with valid `name` and `opts`.
     unsafe {
         let hl = highlight_group::reovim_syn_check_group(name.data, name.size);
         if hl == 0 {
             helpers::invalid(err, c"highlight name".as_ptr().cast(), name.data, 0, true);
-            return;
-        }
-        if opts.present & vim_hf::hl_url_bit() != 0 {
-            validation(err, b"Invalid key: 'url'");
             return;
         }
         let mut link = -1;
@@ -960,16 +903,8 @@ fn set_highlight(
 }
 fn get_highlight_ns(opts: &NamespaceOptions, err: &mut Error) -> i64 {
     if opts.present & vim_hf::ns_win_bit() != 0 {
-        // SAFETY: Window handle lookup and field read run on the main thread.
-        unsafe {
-            let win = helpers::reovim_api_find_window_by_handle(opts.win, err);
-            if win.is_null() {
-                0
-            } else {
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::HIGHLIGHT_NAMESPACE) as i64
-            }
-        }
+        helpers::find_window_live(opts.win, err)
+            .map_or(0, |w| w.read(win::HIGHLIGHT_NAMESPACE) as i64)
     } else {
         reovim_base::editor_globals::ns_hl_global() as i64
     }
@@ -1126,9 +1061,9 @@ pub(crate) fn feedkeys(keys: String, mode: String, escape: bool) {
     }
 }
 fn input(id: u64, keys: String) -> i64 {
-    // SAFETY: Caller passes a valid channel id and `ApiString`.
+    crate::key_trace::on_enqueue();
+    // SAFETY: Main-thread editor runtime is live; `id` and `keys` are valid API values.
     unsafe {
-        crate::key_trace::on_enqueue();
         crate::api::ui::may_trigger_vim_suspend_resume(false);
         os::reovim_input_enqueue(id, keys) as i64
     }
@@ -1262,69 +1197,56 @@ fn strwidth(text: String, err: &mut Error) -> i64 {
     }
 }
 fn set_current_buffer(id: i32, err: &mut Error) {
-    // SAFETY: Buffer handle lookup and switch run on the main thread.
+    let Some(b) = helpers::find_buffer_live(id, err) else {
+        return;
+    };
+    let num = b.number();
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `num` is a valid buffer number on the main thread.
     unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(id, err);
-        if b.is_null() {
-            return;
-        }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        window::reovim_do_buffer_ext(
-            BUFFER_ACTION,
-            BUFFER_FIRST,
-            1,
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
-                .read(reovim_state::typed_refs::buf::NUMBER),
-            0,
-        );
-        helpers::try_leave(&saved, err);
+        window::reovim_do_buffer_ext(BUFFER_ACTION, BUFFER_FIRST, 1, num, 0);
     }
+    helpers::try_leave(&saved, err);
 }
 fn set_current_window(id: i32, err: &mut Error) {
-    // SAFETY: Window handle lookup and focus switch run on the main thread.
+    let Some(win) = helpers::find_window_live(id, err) else {
+        return;
+    };
+    let win_buf = win.read(win::BUFFER);
+    let cur_buf = crate::value::window::host::curbuf_live().map_or(
+        ptr::null_mut(),
+        reovim_state::typed_refs::LiveBuffer::as_ptr,
+    );
+    let win_ptr = win.as_ptr();
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `win_ptr` is a live `win_T` on the main thread.
     unsafe {
-        let win = helpers::reovim_api_find_window_by_handle(id, err);
-        if win.is_null() {
-            return;
-        }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::BUFFER)
-            != *crate::value::window::host::current_buf()
-        {
+        if win_buf != cur_buf {
             // This is the existing input owner service, not the original API body.
             crate::value::window::eval_retired::reset_VIsual_and_resel();
         }
-        let tab = window::reovim_win_find_tabpage(win);
-        window::reovim_goto_tabpage_win(tab, win);
-        helpers::try_leave(&saved, err);
+        let tab = window::reovim_win_find_tabpage(win_ptr);
+        window::reovim_goto_tabpage_win(tab, win_ptr);
     }
+    helpers::try_leave(&saved, err);
 }
 fn set_current_tab(id: i32, err: &mut Error) {
-    // SAFETY: Tabpage handle lookup and switch run on the main thread.
+    let Some(tab) = helpers::find_tab_live(id, err) else {
+        return;
+    };
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
+    // SAFETY: `tab` is a live `tabpage_T` on the main thread.
     unsafe {
-        let tab = helpers::reovim_api_find_tab_by_handle(id, err);
-        if tab.is_null() {
-            return;
-        }
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
-        window::reovim_goto_tabpage_tp(tab, true, true);
-        helpers::try_leave(&saved, err);
+        window::reovim_goto_tabpage_tp(tab.as_ptr(), true, true);
     }
+    helpers::try_leave(&saved, err);
 }
 fn current_line() -> (i32, i64) {
-    // SAFETY: `curwin` is always non-null on the main editor thread.
-    let line = unsafe {
-        read::<crate::value::mbyte::Position>(
-            *crate::value::window::host::current_win(),
-            crate::value::window::host::win_cursor(),
-        )
-        .line as i64
-            - 1
-    };
+    let line = crate::value::window::host::curwin_live()
+        .map_or(0, |w| w.read(win::CURSOR).line as i64 - 1);
     (get_current_buffer(), line)
 }
 fn get_current_line(arena: *mut Arena, err: &mut Error) -> String {
@@ -1404,11 +1326,11 @@ pub unsafe fn for_each_runtime_path(
     ctx: *mut c_void,
     err: *mut Error,
 ) {
+    let flags = vim_hf::runtime_flags()[0] | vim_hf::runtime_flags()[1];
+    let mut saved = helpers::TryState::default();
+    helpers::try_enter(&mut saved);
     // SAFETY: Caller passes valid callback, context, and ApiError pointer on the main thread.
     unsafe {
-        let flags = vim_hf::runtime_flags()[0] | vim_hf::runtime_flags()[1];
-        let mut saved = helpers::TryState::default();
-        helpers::try_enter(&mut saved);
         crate::runtime::reovim_do_in_runtimepath(
             c"".as_ptr().cast_mut().cast(),
             flags,
@@ -1550,22 +1472,33 @@ fn unpack(text: String, arena: *mut Arena, err: &mut Error) -> Object {
     // SAFETY: `text.data` is valid for `text.size` bytes and `arena` is null or valid.
     unsafe { crate::event::unpacker::reovim_unpack(text.data, text.size, arena, err) }
 }
+fn validate_mark_name(bytes: &[u8]) -> Result<(), &'static CStr> {
+    if bytes.len() != 1 {
+        return Err(c"mark name (must be a single char)");
+    }
+    if !bytes[0].is_ascii_uppercase() && !bytes[0].is_ascii_digit() {
+        return Err(c"mark name (must be file/uppercase)");
+    }
+    Ok(())
+}
 fn valid_mark(name: String, err: &mut Error) -> bool {
-    // SAFETY: `name.data` is valid for `name.size` bytes per `ApiString` contract.
-    unsafe {
-        let reason = if name.size != 1 {
-            Some(c"mark name (must be a single char)")
-        } else if !(*name.data).is_ascii_uppercase() && !(*name.data).is_ascii_digit() {
-            Some(c"mark name (must be file/uppercase)")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            helpers::invalid(err, reason.as_ptr().cast(), name.data, 0, true);
-            false
-        } else {
-            true
-        }
+    let bytes = if name.data.is_null() || name.size == 0 {
+        &[]
+    } else {
+        // SAFETY: `name.data` is valid for `name.size` bytes per `ApiString` contract.
+        unsafe { core::slice::from_raw_parts(name.data, name.size) }
+    };
+    if let Err(reason) = validate_mark_name(bytes) {
+        helpers::invalid_cstr(
+            err,
+            reason,
+            (!name.data.is_null()).then_some(bytes),
+            0,
+            true,
+        );
+        false
+    } else {
+        true
     }
 }
 fn del_mark(name: String, err: &mut Error) -> bool {
@@ -1627,10 +1560,8 @@ pub(crate) fn paste(
     unsafe {
         match with_paste_stream_state(|st| st.begin_phase(phase)) {
             PasteBeginAction::StartStream => {
-                let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    *crate::value::window::host::current_buf(),
-                )
-                .read(reovim_state::typed_refs::buf::TERMINAL);
+                let term = crate::value::window::host::curbuf_live()
+                    .map_or(ptr::null_mut(), |b| b.read(buf::TERMINAL));
                 if !term.is_null() {
                     crate::terminal::retired::c_terminal_set_streamed_paste(term, true);
                 }
@@ -1662,10 +1593,8 @@ pub(crate) fn paste(
         let accepted = err.kind == -1 && !(rv.kind == 1 && !rv.data.boolean);
         let plan = with_paste_stream_state(|st| st.finish_phase(phase, accepted));
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
-        let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-            *crate::value::window::host::current_buf(),
-        )
-        .read(reovim_state::typed_refs::buf::TERMINAL);
+        let term = crate::value::window::host::curbuf_live()
+            .map_or(ptr::null_mut(), |b| b.read(buf::TERMINAL));
         if plan.clear_streamed_paste && !term.is_null() {
             crate::terminal::retired::c_terminal_set_streamed_paste(term, false);
         }
@@ -1703,7 +1632,7 @@ fn put_text(
             helpers::invalid(err, c"type".as_ptr().cast(), type_.data, 0, true);
             return;
         }
-        if lines.size == 0 {
+        if lines.size == 0 || lines.items.is_null() {
             return;
         }
         reg.lines =
@@ -1714,12 +1643,7 @@ fn put_text(
         let dst_lines = core::slice::from_raw_parts_mut(reg.lines, lines.size);
         for (dst, &o) in dst_lines.iter_mut().zip(src_lines.iter()) {
             if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
-                helpers::expected(
-                    err,
-                    c"line".as_ptr().cast(),
-                    helpers::typename(4),
-                    helpers::typename(o.kind),
-                );
+                helpers::expect_cstr_kind(err, c"line", helpers::ApiObjectKind::String, o.kind);
                 return;
             }
             let line = helpers::reovim_api_copy_string(o.data.string, arena);
@@ -1856,11 +1780,11 @@ fn echo_valid(opts: &EchoOptions, kind: *const u8, progress: bool, err: &mut Err
         ) {
             match err_kind {
                 EchoValidationError::ConflictWithKind(message) => validation(err, &message),
-                EchoValidationError::InvalidStatus => helpers::expected(
+                EchoValidationError::InvalidStatus => helpers::expect_cstr_bytes(
                     err,
-                    c"status".as_ptr().cast(),
-                    c"success|failed|running|cancel".as_ptr().cast(),
-                    opts.status.data,
+                    c"status",
+                    b"success|failed|running|cancel",
+                    status_slice,
                 ),
                 EchoValidationError::PercentOutOfRange => {
                     helpers::set_out_of_range(err, c"percent")
@@ -1963,20 +1887,11 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
     }
 }
 
-fn redraw_status(
-    wref: reovim_state::typed_refs::WindowRef,
-    opts: &RedrawOptions,
-    flush: &mut bool,
-) {
+fn redraw_status(wref: LiveWindow<'_>, opts: &RedrawOptions, flush: &mut bool) {
     let win = wref.as_ptr();
     // SAFETY: `wref` is a live `win_T` on the main thread.
     unsafe {
-        if opts.statuscolumn
-            && *wref
-                .read(reovim_state::typed_refs::win::STATUSCOLUMN)
-                .cast_const()
-                != 0
-        {
+        if opts.statuscolumn && *wref.read(win::STATUSCOLUMN).cast_const() != 0 {
             win.byte_add(crate::screen::WIN_NRWIDTH_LINE_COUNT)
                 .cast::<i32>()
                 .write(0);
@@ -1987,7 +1902,7 @@ fn redraw_status(
             .cast::<crate::grid::controller::View>();
         let row = (*view).row;
         crate::grid::controller::abi::reovim_grid_win_grid_alloc(win);
-        if wref.read(reovim_state::typed_refs::win::LINES_VALID) == 0 || (*view).row != row {
+        if wref.read(win::LINES_VALID) == 0 || (*view).row != row {
             *flush = true;
         }
         if opts.statusline || opts.winbar {
@@ -2019,47 +1934,49 @@ fn clamp_redraw_range(begin_raw: i64, end_raw: i64, line_count: i32) -> (i32, i3
 }
 
 fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
+    let present = opts.present;
+    let win = if present & vim_hf::redraw_bits()[0] != 0 {
+        let Some(w) = helpers::find_window_live(opts.win, err) else {
+            return;
+        };
+        Some(w)
+    } else {
+        None
+    };
+    let buf = if present & vim_hf::redraw_bits()[1] != 0 {
+        if win.is_some() {
+            validation(err, b"cannot use both 'buf' and 'win'");
+            return;
+        }
+        let Some(b) = helpers::find_buffer_live(opts.buf, err) else {
+            return;
+        };
+        Some(b)
+    } else {
+        None
+    };
+    if present.count_ones() <= u32::from(win.is_some()) + u32::from(buf.is_some()) {
+        validation(err, b"at least one action required");
+        return;
+    }
     // SAFETY: Screen/window/buffer redraw globals run on the main thread.
     unsafe {
         let s = &*vim_hf::screen();
-        let present = opts.present;
-        let mut win = ptr::null_mut();
-        let mut buf = ptr::null_mut();
-        if present & vim_hf::redraw_bits()[0] != 0 {
-            win = helpers::reovim_api_find_window_by_handle(opts.win, err);
-            if err.kind != -1 {
-                return;
-            }
-        }
-        if present & vim_hf::redraw_bits()[1] != 0 {
-            if !win.is_null() {
-                validation(err, b"cannot use both 'buf' and 'win'");
-                return;
-            }
-            buf = helpers::reovim_api_find_buffer_by_handle(opts.buf, err);
-            if err.kind != -1 {
-                return;
-            }
-        }
-        if present.count_ones() <= u32::from(!win.is_null()) + u32::from(!buf.is_null()) {
-            validation(err, b"at least one action required");
-            return;
-        }
         let has_valid = present & vim_hf::redraw_bits()[2] != 0;
         let has_range = present & vim_hf::redraw_bits()[3] != 0;
         if has_valid {
             let kind = if opts.valid { UPD_VALID } else { UPD_NOT_VALID };
-            if !win.is_null() {
-                screen::reovim_redraw_later(win, kind);
-            } else if !buf.is_null() {
-                screen::reovim_redraw_buf_later(buf, kind);
+            if let Some(w) = win {
+                screen::reovim_redraw_later(w.as_ptr(), kind);
+            } else if let Some(b) = buf {
+                screen::reovim_redraw_buf_later(b.as_ptr(), kind);
             } else {
                 screen::reovim_redraw_all_later(kind);
             }
         }
         if has_range {
             let range = opts.range;
-            let range_items = if range.size == 0 {
+            let range_items = if range.size == 0 || range.items.is_null() {
                 &[]
             } else {
                 core::slice::from_raw_parts(range.items, range.size)
@@ -2077,24 +1994,15 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             }
             let begin_raw = range_items[0].data.integer;
             let end_raw = range_items[1].data.integer;
-            let rbuf = if !win.is_null() {
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::BUFFER)
-                    .cast()
-            } else if !buf.is_null() {
-                buf
-            } else {
-                *crate::value::window::host::current_buf()
-            };
-            let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(rbuf)
-                .read(reovim_state::typed_refs::buf::LINES);
-            let (begin, end) = clamp_redraw_range(begin_raw, end_raw, count);
-            if begin < end {
-                screen::reovim_redraw_buf_range_later(
-                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(rbuf),
-                    1 + begin,
-                    end,
-                );
+            if let Some(rbuf) = win
+                .and_then(|w| w.read_linked::<BufferTag>(win::BUFFER))
+                .or(buf)
+                .or_else(crate::value::window::host::curbuf_live)
+            {
+                let (begin, end) = clamp_redraw_range(begin_raw, end_raw, rbuf.line_count());
+                if begin < end {
+                    screen::reovim_redraw_buf_range_later(rbuf.raw(), 1 + begin, end);
+                }
             }
         }
         if has_valid || has_range {
@@ -2107,11 +2015,8 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         let mut flush_ui = opts.flush;
         if opts.tabline {
             if reovim_base::editor_globals::redraw_tabline()
-                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::first_win(),
-                )
-                .read(reovim_state::typed_refs::win::LINES_VALID)
-                    == 0
+                && crate::value::window::host::firstwin_live()
+                    .is_some_and(|fw| fw.read(win::LINES_VALID) == 0)
             {
                 opts.flush = true;
             } else {
@@ -2125,46 +2030,33 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         *s.lazyredraw().cast_mut() = 0;
         if opts.statuscolumn || opts.statusline || opts.winbar {
             let mut flush_flag = opts.flush;
-            if win.is_null() {
-                let mut wp =
-                    first_window(reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
-                        *crate::value::window::host::current_tab(),
-                    ));
-                while !wp.is_null() {
-                    let wref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp);
-                    if buf.is_null() || wref.read(reovim_state::typed_refs::win::BUFFER) == buf {
+            if let Some(wref) = win {
+                redraw_status(wref, opts, &mut flush_flag);
+            } else if let Some(ct) = crate::value::window::host::curtab_live() {
+                for wref in tab_windows_live(ct) {
+                    if buf.is_none_or(|b| wref.read(win::BUFFER) == b.as_ptr()) {
                         redraw_status(wref, opts, &mut flush_flag);
                     }
-                    wp = wref.read(reovim_state::typed_refs::win::NEXT).cast();
                 }
-            } else {
-                redraw_status(
-                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
-                    opts,
-                    &mut flush_flag,
-                );
             }
             opts.flush = flush_flag;
             flush_ui = true;
         }
-        let cwin = if win.is_null() {
-            *crate::value::window::host::current_win()
-        } else {
-            win
-        };
+        let cwin = win
+            .or_else(crate::value::window::host::curwin_live)
+            .map_or(ptr::null_mut(), LiveWindow::as_ptr);
         let view = &*cwin
             .byte_add(crate::value::window::WIN_GRIDVIEW)
             .cast::<crate::grid::controller::View>();
         if opts.cursor && (view.target.is_null() || !(*view.target).valid) {
             opts.flush = true;
         }
-        if opts.flush && !*vim_hf::command_preview() {
-            crate::cursor::viewport::reovim_validate_cursor(
-                *crate::value::window::host::current_win(),
-            );
-            s.update_topline(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                *crate::value::window::host::current_win(),
-            ));
+        if opts.flush
+            && !*vim_hf::command_preview()
+            && let Some(cw) = crate::value::window::host::curwin_live()
+        {
+            crate::cursor::viewport::reovim_validate_cursor(cw.as_ptr());
+            s.update_topline(cw.raw());
             screen::reovim_update_screen();
         }
         if opts.cursor {
@@ -2190,33 +2082,29 @@ fn complete_set(index: i64, opts: &CompleteOptions, arena: *mut Arena, err: &mut
             let info = (!opts.info.data.is_null())
                 .then(|| core::ffi::CStr::from_ptr(opts.info.data.cast()));
             let win = crate::popupmenu::reovim_pum_set_info(index as i32, info);
-            if !win.is_null() {
+            if let Some(wref) = LiveWindow::from_raw(win) {
                 put(
                     &mut out,
                     c"winid",
                     Object {
                         kind: 9,
                         data: ApiData {
-                            integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                                .read(reovim_state::typed_refs::win::HANDLE)
-                                as i64,
+                            integer: wref.handle() as i64,
                         },
                     },
                 );
-                let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::BUFFER);
-                put(
-                    &mut out,
-                    c"bufnr",
-                    Object {
-                        kind: 8,
-                        data: ApiData {
-                            integer: reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                                .read(reovim_state::typed_refs::buf::NUMBER)
-                                as i64,
+                if let Some(bref) = wref.read_linked::<BufferTag>(win::BUFFER) {
+                    put(
+                        &mut out,
+                        c"bufnr",
+                        Object {
+                            kind: 8,
+                            data: ApiData {
+                                integer: bref.number() as i64,
+                            },
                         },
-                    },
-                );
+                    );
+                }
             }
         }
         out
@@ -2341,12 +2229,12 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
     let b = bref.as_ptr();
     // SAFETY: `bref` is a live loaded buffer on the main thread; terminal/channel setup runs on main thread.
     unsafe {
-        if b == *vim_hf::command_buffer() {
+        if b == crate::value::window::host::cmdwin_buffer_ptr() {
             helpers::set_error(err, 0, helpers::bytes(vim_hf::command_window_error()));
             return 0;
         }
         let mut may_read = true;
-        let terminal = bref.read(reovim_state::typed_refs::buf::TERMINAL);
+        let terminal = bref.read(buf::TERMINAL);
         if !terminal.is_null() {
             if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
                 helpers::set_error(
@@ -2354,7 +2242,7 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
                     0,
                     format!(
                         "Terminal already connected to buffer {}",
-                        bref.read(reovim_state::typed_refs::buf::NUMBER)
+                        bref.read(buf::NUMBER)
                     )
                     .as_bytes(),
                 );
@@ -2377,15 +2265,14 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
         ch.byte_add(channel::INTERNAL_CLOSED)
             .cast::<bool>()
             .write(false);
-        let win = *crate::value::window::host::current_win();
         let mut options = ptr::read(vim_hf::terminal_callbacks());
         options.data = ch;
-        options.width = (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
-            - crate::cursor::viewport::reovim_win_col_off(win))
-        .max(0) as u16;
-        options.height = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::VIEW_HEIGHT) as u16;
+        if let Some(cwin) = crate::value::window::host::curwin_live() {
+            options.width = (cwin.view_width()
+                - crate::cursor::viewport::reovim_win_col_off(cwin.as_ptr()))
+            .max(0) as u16;
+            options.height = cwin.view_height() as u16;
+        }
         options.force_crlf = opts.present & vim_hf::terminal_bits()[1] == 0 || opts.force_crlf;
         let mut contents = crate::decoration::NativeVec::<u8> {
             size: 0,
@@ -2396,7 +2283,7 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
             window::reovim_read_buffer_into(
                 b,
                 1,
-                bref.read(reovim_state::typed_refs::buf::LINES),
+                bref.read(buf::LINES),
                 ptr::addr_of_mut!(contents).cast(),
             );
         }
@@ -2489,25 +2376,24 @@ fn eval_statusline(
             fill = crate::grid::controller::api_schar(opts.fillchar.data, &mut c, vim_hf::grids());
         }
         let mut bools = i32::from(opts.winbar) + i32::from(opts.tabline);
-        let win = if opts.tabline {
-            *crate::value::window::host::current_win()
+        let win_live = if opts.tabline {
+            crate::value::window::host::curwin_live()
         } else {
-            helpers::reovim_api_find_window_by_handle(opts.win, err)
+            helpers::find_window_live(opts.win, err)
         };
-        if win.is_null() {
+        let Some(win_live) = win_live else {
             helpers::set_error(err, 0, format!("unknown winid {}", opts.win).as_bytes());
             return helpers::empty_dict();
-        }
-        let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::BUFFER);
+        };
+        let win = win_live.as_ptr();
+        let Some(buf_live) = win_live.read_linked::<BufferTag>(win::BUFFER) else {
+            return helpers::empty_dict();
+        };
+        let buf = buf_live.as_ptr();
         let mut line = 0;
         if opts.present & vim_hf::statusline_bits()[1] != 0 {
             line = opts.statuscol_line as i32;
-            if line <= 0
-                || line
-                    > reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                        .read(reovim_state::typed_refs::buf::LINES)
-            {
+            if line <= 0 || line > buf_live.line_count() {
                 helpers::set_out_of_range(err, c"use_statuscol_lnum");
                 return helpers::empty_dict();
             }
@@ -2541,10 +2427,7 @@ fn eval_statusline(
             column.signs = signs.as_mut_ptr();
             column.fold = crate::screen::FoldInfo::from(fold_info(win, line));
             let mut fold = crate::screen::FoldInfo::default();
-            screen::reovim_win_update_cursorline(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win),
-                &mut fold,
-            );
+            screen::reovim_win_update_cursorline(win_live.raw(), &mut fold);
             column.sign_cursorline = if crate::drawline::reovim_use_cursor_line_highlight(
                 win,
                 line,
@@ -2571,17 +2454,8 @@ fn eval_statusline(
                 crate::statusline::status_hf::lines(),
             ) {
                 vim_hf::statusline_groups()[2]
-            } else if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
-                != 0
-            {
-                if line
-                    < read::<crate::value::mbyte::Position>(
-                        win,
-                        crate::value::window::host::win_cursor(),
-                    )
-                    .line
-                {
+            } else if win_live.read(win::RELATIVENUMBER) != 0 {
+                if line < win_live.read(win::CURSOR).line {
                     vim_hf::statusline_groups()[3]
                 } else {
                     vim_hf::statusline_groups()[4]
@@ -2614,10 +2488,9 @@ fn eval_statusline(
         } else if line != 0 {
             crate::cursor::viewport::reovim_win_col_off(win)
         } else if opts.tabline || (!opts.winbar && window::reovim_global_stl_height() > 0) {
-            *crate::value::window::host::columns()
+            crate::value::window::host::columns_val()
         } else {
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::WIDTH)
+            win_live.read(win::WIDTH)
         };
         let mut out = helpers::reovim_api_arena_dict(arena, 3);
         let mut scratch = [0u8; MAX_PATH_SCRATCH];
@@ -2655,12 +2528,8 @@ fn eval_statusline(
         *cursorbind = saved;
         if opts.highlights {
             let mut values = helpers::arena_array(arena, n + 1);
-            let default_window = if opts.tabline { ptr::null_mut() } else { win };
-            let default = helpers::stl(
-                reovim_state::typed_refs::WindowRef::from_raw(default_window),
-                opts.winbar,
-                stc_id,
-            );
+            let default_window = (!opts.tabline).then_some(win_live.raw());
+            let default = helpers::stl(default_window, opts.winbar, stc_id);
             if (*records).start.is_null() || (*records).start.offset_from(buffer) != 0 {
                 append(
                     &mut values,
@@ -2671,11 +2540,7 @@ fn eval_statusline(
             while !(*record).start.is_null() {
                 let r = &*record;
                 let group = if r.user_highlight == 0 {
-                    helpers::stl(
-                        reovim_state::typed_refs::WindowRef::from_raw(default_window),
-                        opts.winbar,
-                        stc_id,
-                    )
+                    helpers::stl(default_window, opts.winbar, stc_id)
                 } else if r.user_highlight < 0 {
                     crate::highlight_group::boundary::reovim_group_syn_id2name(-r.user_highlight)
                 } else {
@@ -2813,6 +2678,7 @@ fn with_paste_stream_state<R>(f: impl FnOnce(&mut PasteStreamState) -> R) -> R {
 unsafe extern "C" fn process_info(pid: i32, arena: *mut Arena) -> Dict {
     #[cfg(windows)]
     {
+        // SAFETY: Caller supplies valid `arena` on the main thread.
         unsafe { os_proc_info(pid, arena) }
     }
     #[cfg(not(windows))]
@@ -3181,5 +3047,23 @@ mod vim_api_safe_tests {
         assert!(col.highlights.is_null());
         assert!(col.signs.is_null());
         assert_eq!(col.fold_columns, [0; 9]);
+    }
+
+    #[test]
+    fn mark_name_validator_accepts_uppercase_and_digits_only() {
+        assert!(super::validate_mark_name(b"A").is_ok());
+        assert!(super::validate_mark_name(b"0").is_ok());
+        assert_eq!(
+            super::validate_mark_name(b""),
+            Err(c"mark name (must be a single char)")
+        );
+        assert_eq!(
+            super::validate_mark_name(b"AB"),
+            Err(c"mark name (must be a single char)")
+        );
+        assert_eq!(
+            super::validate_mark_name(b"a"),
+            Err(c"mark name (must be file/uppercase)")
+        );
     }
 }

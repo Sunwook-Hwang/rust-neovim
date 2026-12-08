@@ -296,13 +296,13 @@ fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
 }
 
 pub(crate) fn command(cmd: String, e: &mut Error) {
-    // SAFETY: Main-thread command execution with valid `ApiString` `cmd` and live `Error` `e`.
+    let mut s = helpers::TryState::default();
+    begin(&mut s);
+    // SAFETY: Main-thread command execution with valid `ApiString` `cmd`.
     unsafe {
-        let mut s = helpers::TryState::default();
-        begin(&mut s);
         crate::command::services::reovim_do_cmdline_cmd(cmd.data);
-        end(&s, e)
     }
+    end(&s, e);
 }
 const EVAL_ERROR_PREFIX: &[u8] = b"Failed to evaluate expression: '";
 const EVAL_ERROR_MAX_EXPR_BYTES: usize = 256;
@@ -382,17 +382,17 @@ pub unsafe fn call_function_typvals(
     out: *mut Value,
     e: *mut Error,
 ) {
+    let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
+    let mut execution = evaluator::FuncExec::evaluated();
+    let line = cursor_line();
+    execution.firstline = line;
+    execution.lastline = line;
+    execution.selfdict = selfdict;
+    let mut s = helpers::TryState::default();
+    begin(&mut s);
     // SAFETY: Caller upholds the documented main-thread `Value`, `name`, `out`, and `e` contracts.
     unsafe {
-        let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
         *out = empty_value();
-        let mut execution = evaluator::FuncExec::evaluated();
-        let line = cursor_line();
-        execution.firstline = line;
-        execution.lastline = line;
-        execution.selfdict = selfdict;
-        let mut s = helpers::TryState::default();
-        begin(&mut s);
         evaluator::userfunc::reovim_user_call_func(
             name.data,
             name.size as i32,
@@ -412,15 +412,15 @@ fn call(
     a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
+    if args.size > 20usize {
+        helpers::set_error(e, 1, b"Function called with too many arguments");
+        return NIL;
+    }
     let selfdict: *mut VimDict = selfdict.map_or(ptr::null_mut(), core::ptr::from_mut);
     let a: *mut Arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
+    let mut values = [empty_value(); 21];
     // SAFETY: `name`/`args` are valid API values, `selfdict`/`a` are optional live refs, and `e` is a live `Error`.
     unsafe {
-        if args.size > 20usize {
-            helpers::set_error(e, 1, b"Function called with too many arguments");
-            return NIL;
-        }
-        let mut values = [empty_value(); 21];
         if args.size > 0 {
             let arg_items = core::slice::from_raw_parts(args.items, args.size);
             for (v, &item) in values.iter_mut().zip(arg_items) {
@@ -495,12 +495,7 @@ fn call_dict(
                 converter::object_to_vim(&mut input, &mut value, false);
             }
             _ => {
-                helpers::expected(
-                    e,
-                    c"dict argument".as_ptr().cast(),
-                    c"String or Dict".as_ptr().cast(),
-                    ptr::null(),
-                );
+                helpers::expect_cstr_bytes(e, c"dict argument", b"String or Dict", None);
                 return NIL;
             }
         }
@@ -851,13 +846,8 @@ use crate::viml::expressions::retired::{
 };
 
 fn cursor_line() -> i32 {
-    // SAFETY: `curwin` is a live window and `w_cursor` starts with `lnum: i32` on the main thread.
-    unsafe {
-        (*crate::value::window::host::current_win())
-            .byte_add(crate::value::window::host::win_cursor())
-            .cast::<i32>()
-            .read()
-    }
+    crate::value::window::host::curwin_live()
+        .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
 }
 
 macro_rules! api_entry {($name:literal,$fn:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
