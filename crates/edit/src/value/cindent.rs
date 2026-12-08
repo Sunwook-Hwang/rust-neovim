@@ -142,37 +142,52 @@ unsafe fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
 export!(reovim_find_start_comment,find_start_comment,(ind_maxcomment:i32) -> *mut Position);
 
 /// Find the start of a comment or raw string, not knowing if we are in a
-/// comment or raw string right now.
-/// Search starts at w_cursor.lnum and goes backwards.
-/// If is_raw is given and returns start of raw_string, sets it to true.
-/// Return NULL when not inside a comment or raw string.
+/// True when `a` precedes `b` in buffer `(line, col)` order.
+fn is_position_before(a: Position, b: Position) -> bool {
+    (a.line, a.col) < (b.line, b.col)
+}
+
+/// Find the start of a comment or raw string, returning `None` when not inside either.
+/// Search starts at `w_cursor.lnum` and goes backwards.
+/// If `is_raw` is non-null and returns start of a raw string, sets `*is_raw` to its line.
 /// "CORS" -> Comment Or Raw String
-unsafe fn ind_find_start_cors(is_raw: *mut i32) -> *mut Position {
+unsafe fn ind_find_start_cors(is_raw: *mut i32) -> Option<Position> {
     unsafe {
-        let mut comment_pos = find_start_comment(
+        let max_comment =
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
-                .read(reovim_state::typed_refs::buf::IND_MAXCOMMENT),
-        );
-        if !comment_pos.is_null() {
-            // Need to make a copy of the static pos in findmatchlimit(),
-            // calling find_start_rawstring() may change it.
-            *retired::reovim_cindent_comment_pos.get() = *comment_pos;
-            comment_pos = retired::reovim_cindent_comment_pos.get();
-        }
-        let rs_pos = find_start_rawstring(
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
-                .read(reovim_state::typed_refs::buf::IND_MAXCOMMENT),
-        );
+                .read(reovim_state::typed_refs::buf::IND_MAXCOMMENT);
+        let comment_pos_ptr = find_start_comment(max_comment);
+        // Copy by value immediately because `find_start_rawstring()` overwrites
+        // `findmatchlimit()`'s static `pos_T`.
+        let comment_pos = if comment_pos_ptr.is_null() {
+            None
+        } else {
+            Some(*comment_pos_ptr)
+        };
+        let rs_pos_ptr = find_start_rawstring(max_comment);
+        let rs_pos = if rs_pos_ptr.is_null() {
+            None
+        } else {
+            Some(*rs_pos_ptr)
+        };
 
         // If comment_pos is before rs_pos the raw string is inside the comment.
         // If rs_pos is before comment_pos the comment is inside the raw string.
-        if comment_pos.is_null() || (!rs_pos.is_null() && lt(*rs_pos, *comment_pos)) {
-            if !is_raw.is_null() && !rs_pos.is_null() {
-                *is_raw = (*rs_pos).line;
+        match (comment_pos, rs_pos) {
+            (None, Some(rs)) => {
+                if !is_raw.is_null() {
+                    *is_raw = rs.line;
+                }
+                Some(rs)
             }
-            return rs_pos;
+            (Some(c), Some(rs)) if lt(rs, c) => {
+                if !is_raw.is_null() {
+                    *is_raw = rs.line;
+                }
+                Some(rs)
+            }
+            (c, _) => c,
         }
-        comment_pos
     }
 }
 
@@ -467,26 +482,25 @@ pub unsafe extern "C-unwind" fn cin_islinecomment(p: *const u8) -> i32 {
 pub use self::cin_islinecomment as reovim_cin_islinecomment;
 
 /// Check previous lines for a "//" line comment, skipping over blank lines.
-unsafe fn find_line_comment() -> *mut Position {
+unsafe fn find_line_comment() -> Option<Position> {
     unsafe {
-        let pos = retired::reovim_cindent_line_pos.get();
-        *pos = *cursor();
+        let mut pos = *cursor();
         loop {
-            (*pos).line -= 1;
-            if (*pos).line <= 0 {
+            pos.line -= 1;
+            if pos.line <= 0 {
                 break;
             }
-            let line = retired::ml_get((*pos).line);
+            let line = retired::ml_get(pos.line);
             let p = skipwhite(line);
             if cin_islinecomment(p) != 0 {
-                (*pos).col = p.offset_from(line.cast_const()) as i32;
-                return pos;
+                pos.col = p.offset_from(line.cast_const()) as i32;
+                return Some(pos);
             }
             if *p != 0 {
                 break;
             }
         }
-        ptr::null_mut()
+        None
     }
 }
 
@@ -586,7 +600,7 @@ unsafe fn cin_islabel() -> bool {
 
         // Only accept a label if the previous line is terminated or is a case
         // label.
-        if !ind_find_start_cors(ptr::null_mut()).is_null() {
+        if ind_find_start_cors(ptr::null_mut()).is_some() {
             // Don't accept a label in a comment or a raw string.
             return false;
         }
@@ -598,9 +612,8 @@ unsafe fn cin_islabel() -> bool {
             // If we're in a comment or raw string now, skip to the start of
             // it.
             (*cursor()).col = 0;
-            let trypos = ind_find_start_cors(ptr::null_mut());
-            if !trypos.is_null() {
-                *cursor() = *trypos;
+            if let Some(trypos) = ind_find_start_cors(ptr::null_mut()) {
+                *cursor() = trypos;
             }
 
             let mut line: *const u8 = retired::get_cursor_line_ptr();
@@ -1300,19 +1313,18 @@ unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> 
         };
 
         (*cursor()).line = lnum;
-        if find_last_paren(s, b'(' as i8, b')' as i8) != 0 {
-            let trypos = find_match_paren(
+        if find_last_paren(s, b'(' as i8, b')' as i8) != 0
+            && let Some(trypos) = find_match_paren(
                 reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                     .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
-            );
-            if !trypos.is_null() {
-                lnum = (*trypos).line;
-                if lnum < min_lnum {
-                    (*cursor()).line = save_lnum;
-                    return 0;
-                }
-                s = retired::ml_get(lnum);
+            )
+        {
+            lnum = trypos.line;
+            if lnum < min_lnum {
+                (*cursor()).line = save_lnum;
+                return 0;
             }
+            s = retired::ml_get(lnum);
         }
         (*cursor()).line = save_lnum;
 
@@ -1553,18 +1565,17 @@ unsafe fn cin_iswhileofdo_end(terminated: i32) -> i32 {
                     // before the matching '('.  XXX
                     let i = p.offset_from(line) as i32;
                     (*cursor()).col = i;
-                    let trypos = find_match_paren(
+                    if let Some(trypos) = find_match_paren(
                         reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                             .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
-                    );
-                    if !trypos.is_null() {
-                        s = cin_skipcomment(retired::ml_get((*trypos).line));
+                    ) {
+                        s = cin_skipcomment(retired::ml_get(trypos.line));
                         if *s == b'}' {
                             // accept "} while (cond);"
                             s = cin_skipcomment(s.add(1));
                         }
                         if cin_starts_with(s, c"while".as_ptr().cast()) != 0 {
-                            (*cursor()).line = (*trypos).line;
+                            (*cursor()).line = trypos.line;
                             return 1;
                         }
                     }
@@ -1763,14 +1774,13 @@ unsafe fn get_baseclass_amount(col: i32) -> i32 {
 
         if col == 0 {
             amount = retired::get_indent();
-            if find_last_paren(retired::get_cursor_line_ptr(), b'(' as i8, b')' as i8) != 0 {
-                let trypos = find_match_paren(
+            if find_last_paren(retired::get_cursor_line_ptr(), b'(' as i8, b')' as i8) != 0
+                && let Some(trypos) = find_match_paren(
                     reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
                         .read(reovim_state::typed_refs::buf::IND_MAXPAREN),
-                );
-                if !trypos.is_null() {
-                    amount = retired::get_indent_lnum((*trypos).line); // XXX
-                }
+                )
+            {
+                amount = retired::get_indent_lnum(trypos.line); // XXX
             }
             if cin_ends_in(retired::get_cursor_line_ptr(), c",".as_ptr().cast()) == 0 {
                 amount += base;
@@ -1912,28 +1922,29 @@ unsafe fn cin_skip2pos(trypos: *mut Position) -> i32 {
 /// Find the '{' at the start of the block we are in.
 /// Return NULL if no match found.
 /// Ignore a '{' that is in a comment, makes indenting the next three lines work.
-unsafe fn find_start_brace() -> *mut Position {
+unsafe fn find_start_brace() -> Option<Position> {
     unsafe {
         let cursor_save = *cursor();
-        let mut trypos;
+        let mut trypos: Option<Position>;
         loop {
-            trypos = retired::findmatchlimit(ptr::null_mut(), i32::from(b'{'), FM_BLOCKSTOP, 0);
-            if trypos.is_null() {
+            let found = retired::findmatchlimit(ptr::null_mut(), i32::from(b'{'), FM_BLOCKSTOP, 0);
+            if found.is_null() {
+                trypos = None;
                 break;
             }
-            *retired::reovim_cindent_brace_pos.get() = *trypos; // copy pos_T, next findmatch will change it
-            trypos = retired::reovim_cindent_brace_pos.get();
-            *cursor() = *trypos;
-            let mut pos = ptr::null_mut();
+            let mut pos_val = *found; // copy pos_T, next findmatch will change it
+            trypos = Some(pos_val);
+            *cursor() = pos_val;
+            let mut pos = None;
             // ignore the { if it's in a // or / *  * / comment
-            if cin_skip2pos(trypos) == (*trypos).col {
+            if cin_skip2pos(&raw mut pos_val) == pos_val.col {
                 pos = ind_find_start_cors(ptr::null_mut());
-                if pos.is_null() {
+                if pos.is_none() {
                     break;
                 }
             }
-            if !pos.is_null() {
-                *cursor() = *pos;
+            if let Some(p) = pos {
+                *cursor() = p;
             }
         }
         *cursor() = cursor_save;
@@ -1942,45 +1953,46 @@ unsafe fn find_start_brace() -> *mut Position {
 }
 
 /// Find the matching '(', ignoring it if it is in a comment.
-/// @returns NULL or the found match.
-unsafe fn find_match_paren(ind_maxparen: i32) -> *mut Position {
+/// @returns None or the found match.
+unsafe fn find_match_paren(ind_maxparen: i32) -> Option<Position> {
     unsafe { find_match_char(b'(' as i8, ind_maxparen) }
 }
 
-unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> *mut Position {
+unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> Option<Position> {
     unsafe {
         let cursor_save = *cursor();
         let mut ind_maxp_wk = ind_maxparen;
-        let mut trypos;
+        let mut trypos: Option<Position>;
         loop {
-            trypos = retired::findmatchlimit(
+            let found = retired::findmatchlimit(
                 ptr::null_mut(),
                 i32::from(c as u8),
                 0,
                 i64::from(ind_maxp_wk),
             );
-            if !trypos.is_null() {
+            if found.is_null() {
+                trypos = None;
+            } else {
+                let mut pos_val = *found;
                 // check if the ( is in a // comment
-                if cin_skip2pos(trypos) > (*trypos).col {
-                    ind_maxp_wk = ind_maxparen - (cursor_save.line - (*trypos).line);
+                if cin_skip2pos(&raw mut pos_val) > pos_val.col {
+                    ind_maxp_wk = ind_maxparen - (cursor_save.line - pos_val.line);
                     if ind_maxp_wk > 0 {
-                        *cursor() = *trypos;
+                        *cursor() = pos_val;
                         (*cursor()).col = 0;
                         continue;
                     }
-                    trypos = ptr::null_mut();
+                    trypos = None;
                 } else {
-                    *retired::reovim_cindent_match_pos.get() = *trypos; // copy trypos, findmatch will change it
-                    trypos = retired::reovim_cindent_match_pos.get();
-                    *cursor() = *trypos;
-                    let trypos_wk = ind_find_start_cors(ptr::null_mut()); // XXX
-                    if !trypos_wk.is_null() {
-                        ind_maxp_wk = ind_maxparen - (cursor_save.line - (*trypos_wk).line);
+                    trypos = Some(pos_val);
+                    *cursor() = pos_val;
+                    if let Some(trypos_wk) = ind_find_start_cors(ptr::null_mut()) {
+                        ind_maxp_wk = ind_maxparen - (cursor_save.line - trypos_wk.line);
                         if ind_maxp_wk > 0 {
-                            *cursor() = *trypos_wk;
+                            *cursor() = trypos_wk;
                             continue;
                         }
-                        trypos = ptr::null_mut();
+                        trypos = None;
                     }
                 }
             }
@@ -1993,27 +2005,18 @@ unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> *mut Position {
 
 /// Find the matching '(', ignoring it if it is in a comment or before an
 /// unmatched {.
-/// @returns NULL or the found match.
-unsafe fn find_match_paren_after_brace(ind_maxparen: i32) -> *mut Position {
+/// @returns None or the found match.
+unsafe fn find_match_paren_after_brace(ind_maxparen: i32) -> Option<Position> {
     unsafe {
-        let mut trypos = find_match_paren(ind_maxparen);
-        if trypos.is_null() {
-            return ptr::null_mut();
-        }
-
+        let trypos = find_match_paren(ind_maxparen)?;
         let brace = find_start_brace();
         // If both an unmatched '(' and '{' is found.  Ignore the '('
         // position if the '{' is further down.
-        if !brace.is_null()
-            && (if (*trypos).line != (*brace).line {
-                (*trypos).line < (*brace).line
-            } else {
-                (*trypos).col < (*brace).col
-            })
-        {
-            trypos = ptr::null_mut();
+        if brace.is_some_and(|b| is_position_before(trypos, b)) {
+            None
+        } else {
+            Some(trypos)
         }
-        trypos
     }
 }
 
@@ -2368,8 +2371,8 @@ unsafe fn get_c_indent() -> i32 {
         let mut scope_amount: i32;
         let mut cur_amount = MAXCOL;
         let mut col: i32;
-        let mut trypos: *mut Position;
-        let mut trypos_brace: *mut Position = ptr::null_mut();
+        let mut trypos: Option<Position>;
+        let mut trypos_brace: Option<Position> = None;
         let zero = Position {
             line: 0,
             col: 0,
@@ -2455,8 +2458,8 @@ unsafe fn get_c_indent() -> i32 {
                     trypos_copy = *comment_pos;
                     comment_pos = &raw mut trypos_copy;
                 }
-                trypos = find_start_rawstring(ind(retired::B_IND_MAXCOMMENT));
-                if !trypos.is_null() && (comment_pos.is_null() || lt(*trypos, *comment_pos)) {
+                let rs_pos = find_start_rawstring(ind(retired::B_IND_MAXCOMMENT));
+                if !rs_pos.is_null() && (comment_pos.is_null() || lt(*rs_pos, *comment_pos)) {
                     break 'laterend -1;
                 }
 
@@ -2485,26 +2488,26 @@ unsafe fn get_c_indent() -> i32 {
                 // If we're inside a "//" comment and there is a "//" comment in a
                 // previous line, lineup with that one.
                 if cin_islinecomment(theline) != 0 {
-                    let mut linecomment_pos = zero;
-
                     trypos = find_line_comment(); // XXX
-                    if trypos.is_null() && (*cur).line > 1 {
+                    if trypos.is_none() && (*cur).line > 1 {
                         // There may be a statement before the comment, search from the end
                         // of the line for a comment start.
-                        linecomment_pos.col =
-                            retired::check_linecomment(gl((*cur).line - 1).cast_mut());
-                        if linecomment_pos.col != MAXCOL {
-                            trypos = &raw mut linecomment_pos;
-                            (*trypos).line = (*cur).line - 1;
+                        let col = retired::check_linecomment(gl((*cur).line - 1).cast_mut());
+                        if col != MAXCOL {
+                            trypos = Some(Position {
+                                line: (*cur).line - 1,
+                                col,
+                                extra: 0,
+                            });
                         }
                     }
-                    if !trypos.is_null() {
+                    if let Some(mut comment_pos) = trypos {
                         // find how indented the line beginning the comment is
                         amount = {
                             let mut col = 0;
                             retired::getvcol(
                                 *retired::curwin(),
-                                trypos,
+                                &raw mut comment_pos,
                                 &raw mut col,
                                 ptr::null_mut(),
                                 ptr::null_mut(),
@@ -2672,40 +2675,35 @@ unsafe fn get_c_indent() -> i32 {
                     break 'theend;
                 }
                 // Are we looking at a ']' that has a match?
-                if *skipwhite(theline) == b']' {
-                    trypos = find_match_char(b'[' as i8, maxparen());
-                    if !trypos.is_null() {
-                        // align with the line containing the '['.
-                        amount = retired::get_indent_lnum((*trypos).line);
-                        break 'theend;
-                    }
+                if *skipwhite(theline) == b']'
+                    && let Some(pos) = find_match_char(b'[' as i8, maxparen())
+                {
+                    // align with the line containing the '['.
+                    amount = retired::get_indent_lnum(pos.line);
+                    break 'theend;
                 }
                 // Are we inside parentheses or braces?
                 // XXX
                 trypos = find_match_paren(maxparen());
-                if (!trypos.is_null() && ind(retired::B_IND_JAVA) == 0)
+                if (trypos.is_some() && ind(retired::B_IND_JAVA) == 0)
                     || {
                         trypos_brace = find_start_brace();
-                        !trypos_brace.is_null()
+                        trypos_brace.is_some()
                     }
-                    || !trypos.is_null()
+                    || trypos.is_some()
                 {
-                    if !trypos.is_null() && !trypos_brace.is_null() {
+                    if let (Some(p), Some(b)) = (trypos, trypos_brace) {
                         // Both an unmatched '(' and '{' is found.  Use the one which is
-                        // closer to the current cursor position, set the other to NULL.
-                        if if (*trypos).line != (*trypos_brace).line {
-                            (*trypos).line < (*trypos_brace).line
+                        // closer to the current cursor position, set the other to None.
+                        if is_position_before(p, b) {
+                            trypos = None;
                         } else {
-                            (*trypos).col < (*trypos_brace).col
-                        } {
-                            trypos = ptr::null_mut();
-                        } else {
-                            trypos_brace = ptr::null_mut();
+                            trypos_brace = None;
                         }
                     }
 
-                    if !trypos.is_null() {
-                        our_paren_pos = *trypos;
+                    if let Some(paren_pos) = trypos {
+                        our_paren_pos = paren_pos;
                         // If the matching paren is more than one line away, use the indent of
                         // a previous non-empty line that matches the same paren.
                         if t0 == b')' && ind(retired::B_IND_PAREN_PREV) != 0 {
@@ -2732,18 +2730,16 @@ unsafe fn get_c_indent() -> i32 {
                                     (*cur).line = lnum;
 
                                     // Skip a comment or raw string. XXX
-                                    trypos = ind_find_start_cors(ptr::null_mut());
-                                    if !trypos.is_null() {
-                                        lnum = (*trypos).line + 1;
+                                    if let Some(cors_pos) = ind_find_start_cors(ptr::null_mut()) {
+                                        lnum = cors_pos.line + 1;
                                         break 'body;
                                     }
 
                                     // XXX
-                                    trypos =
-                                        find_match_paren(corr_ind_maxparen(&raw mut cur_curpos));
-                                    if !trypos.is_null()
-                                        && (*trypos).line == our_paren_pos.line
-                                        && (*trypos).col == our_paren_pos.col
+                                    if let Some(p) =
+                                        find_match_paren(corr_ind_maxparen(&raw mut cur_curpos))
+                                        && p.line == our_paren_pos.line
+                                        && p.col == our_paren_pos.col
                                     {
                                         amount = retired::get_indent_lnum(lnum); // XXX
 
@@ -2771,17 +2767,14 @@ unsafe fn get_c_indent() -> i32 {
                                 // Look for the outermost opening parenthesis on this line
                                 // and check whether it belongs to an "if", "for" or "while".
                                 let cursor_save = *cur;
-                                let mut outermost;
-
-                                trypos = &raw mut our_paren_pos;
+                                let mut outermost = our_paren_pos;
                                 loop {
-                                    outermost = *trypos;
                                     (*cur).line = outermost.line;
                                     (*cur).col = outermost.col;
 
-                                    trypos = find_match_paren(maxparen());
-                                    if trypos.is_null() || (*trypos).line != outermost.line {
-                                        break;
+                                    match find_match_paren(maxparen()) {
+                                        Some(p) if p.line == outermost.line => outermost = p,
+                                        _ => break,
                                     }
                                 }
 
@@ -2804,17 +2797,17 @@ unsafe fn get_c_indent() -> i32 {
                                 let line = cl();
                                 let look_col = look.offset_from(line) as i32;
                                 (*cur).col = look_col + 1;
-                                trypos = retired::findmatchlimit(
+                                let matched = retired::findmatchlimit(
                                     ptr::null_mut(),
                                     i32::from(b')'),
                                     0,
                                     i64::from(maxparen()),
                                 );
-                                if !trypos.is_null()
-                                    && (*trypos).line == our_paren_pos.line
-                                    && (*trypos).col < our_paren_pos.col
+                                if !matched.is_null()
+                                    && (*matched).line == our_paren_pos.line
+                                    && (*matched).col < our_paren_pos.col
                                 {
-                                    ignore_paren_col = (*trypos).col + 1;
+                                    ignore_paren_col = (*matched).col + 1;
                                 }
 
                                 (*cur).line = save_lnum;
@@ -2926,7 +2919,7 @@ unsafe fn get_c_indent() -> i32 {
                                 } else {
                                     (*cur).line = our_paren_pos.line;
                                     (*cur).col = col;
-                                    if !find_match_paren_after_brace(maxparen()).is_null() {
+                                    if find_match_paren_after_brace(maxparen()).is_some() {
                                         amount += ind(retired::B_IND_UNCLOSED2);
                                     } else if is_if_for_while != 0 {
                                         amount += ind(retired::B_IND_IF_FOR_WHILE);
@@ -2952,13 +2945,9 @@ unsafe fn get_c_indent() -> i32 {
                         }
                     } else {
                         // We are inside braces, there is a { before this line at the position
-                        // stored in tryposBrace.
-                        // Make a copy of tryposBrace, it may point to pos_copy inside
-                        // find_start_brace(), which may be changed somewhere.
-                        trypos_copy = *trypos_brace;
-                        trypos_brace = &raw mut trypos_copy;
-                        trypos = trypos_brace;
-                        let mut ourscope = (*trypos).line;
+                        // stored in trypos_brace.
+                        let mut brace_pos = trypos_brace.unwrap_or(zero);
+                        let mut ourscope = brace_pos.line;
                         let start = gl(ourscope);
 
                         // Now figure out how indented the line is in general.
@@ -2971,7 +2960,7 @@ unsafe fn get_c_indent() -> i32 {
                                 let mut col = 0;
                                 retired::getvcol(
                                     *retired::curwin(),
-                                    trypos,
+                                    &raw mut brace_pos,
                                     &raw mut col,
                                     ptr::null_mut(),
                                     ptr::null_mut(),
@@ -2991,11 +2980,10 @@ unsafe fn get_c_indent() -> i32 {
                             // Position the cursor over the rightmost paren, so that
                             // matching it will take us back to the start of the line.
                             lnum = ourscope;
-                            if find_last_paren(start, LPAREN, RPAREN) != 0 {
-                                trypos = find_match_paren(maxparen());
-                                if !trypos.is_null() {
-                                    lnum = (*trypos).line;
-                                }
+                            if find_last_paren(start, LPAREN, RPAREN) != 0
+                                && let Some(p) = find_match_paren(maxparen())
+                            {
+                                lnum = p.line;
                             }
 
                             // It could have been something like
@@ -3138,9 +3126,8 @@ unsafe fn get_c_indent() -> i32 {
 
                                         // If we're in a comment or raw string now, skip to
                                         // the start of it.
-                                        trypos = ind_find_start_cors(ptr::null_mut());
-                                        if !trypos.is_null() {
-                                            (*cur).line = (*trypos).line + 1;
+                                        if let Some(p) = ind_find_start_cors(ptr::null_mut()) {
+                                            (*cur).line = p.line + 1;
                                             (*cur).col = 0;
                                             continue 'main;
                                         }
@@ -3196,19 +3183,19 @@ unsafe fn get_c_indent() -> i32 {
                                             // over the rightmost paren, so that matching it
                                             // will take us back to the start of the line.
                                             // XXX
-                                            trypos = ptr::null_mut();
+                                            trypos = None;
                                             if find_last_paren(l, LPAREN, RPAREN) != 0 {
                                                 trypos = find_match_paren(maxparen());
                                             }
 
-                                            if trypos.is_null()
+                                            if trypos.is_none()
                                                 && find_last_paren(l, LBRACE, RBRACE) != 0
                                             {
                                                 trypos = find_start_brace();
                                             }
 
-                                            if !trypos.is_null() {
-                                                (*cur).line = (*trypos).line + 1;
+                                            if let Some(p) = trypos {
+                                                (*cur).line = p.line + 1;
                                                 (*cur).col = 0;
                                                 continue 'main;
                                             }
@@ -3248,9 +3235,8 @@ unsafe fn get_c_indent() -> i32 {
 
                                             // If we're in a comment or raw string now, skip
                                             // to the start of it.
-                                            trypos = ind_find_start_cors(ptr::null_mut());
-                                            if !trypos.is_null() {
-                                                (*cur).line = (*trypos).line + 1;
+                                            if let Some(p) = ind_find_start_cors(ptr::null_mut()) {
+                                                (*cur).line = p.line + 1;
                                                 (*cur).col = 0;
                                                 continue 'main;
                                             }
@@ -3289,9 +3275,8 @@ unsafe fn get_c_indent() -> i32 {
                                 // If we're in a comment or raw string now, skip to the start
                                 // of it.
                                 // XXX
-                                trypos = ind_find_start_cors(&raw mut raw_string_start);
-                                if !trypos.is_null() {
-                                    (*cur).line = (*trypos).line + 1;
+                                if let Some(p) = ind_find_start_cors(&raw mut raw_string_start) {
+                                    (*cur).line = p.line + 1;
                                     (*cur).col = 0;
                                     continue 'main;
                                 }
@@ -3333,8 +3318,7 @@ unsafe fn get_c_indent() -> i32 {
                                         // Check that this case label is not for another
                                         // switch()
                                         // XXX
-                                        trypos = find_start_brace();
-                                        if trypos.is_null() || (*trypos).line == ourscope {
+                                        if find_start_brace().is_none_or(|p| p.line == ourscope) {
                                             amount = retired::get_indent(); // XXX
                                             break 'main;
                                         }
@@ -3404,12 +3388,11 @@ unsafe fn get_c_indent() -> i32 {
                                 // Looking for a switch() label or C++ scope declaration,
                                 // ignore other lines, skip {}-blocks.
                                 if lookfor == LOOKFOR_CASE || lookfor == LOOKFOR_SCOPEDECL {
-                                    if find_last_paren(l, LBRACE, RBRACE) != 0 {
-                                        trypos = find_start_brace();
-                                        if !trypos.is_null() {
-                                            (*cur).line = (*trypos).line + 1;
-                                            (*cur).col = 0;
-                                        }
+                                    if find_last_paren(l, LBRACE, RBRACE) != 0
+                                        && let Some(p) = find_start_brace()
+                                    {
+                                        (*cur).line = p.line + 1;
+                                        (*cur).col = 0;
                                     }
                                     continue 'main;
                                 }
@@ -3496,9 +3479,7 @@ unsafe fn get_c_indent() -> i32 {
                                     break 'main;
                                 }
                                 if lookfor == LOOKFOR_COMMA {
-                                    if !trypos_brace.is_null()
-                                        && (*trypos_brace).line >= (*cur).line
-                                    {
+                                    if trypos_brace.is_some_and(|b| b.line >= (*cur).line) {
                                         break 'main;
                                     }
                                     if terminated == b',' {
@@ -3535,31 +3516,29 @@ unsafe fn get_c_indent() -> i32 {
                                     find_last_paren(l, LPAREN, RPAREN);
                                     trypos =
                                         find_match_paren(corr_ind_maxparen(&raw mut cur_curpos));
-                                    if !trypos.is_null()
-                                        && ((*trypos).line < (*trypos_brace).line
-                                            || ((*trypos).line == (*trypos_brace).line
-                                                && (*trypos).col < (*trypos_brace).col))
+                                    if let (Some(p), Some(b)) = (trypos, trypos_brace)
+                                        && is_position_before(p, b)
                                     {
-                                        trypos = ptr::null_mut();
+                                        trypos = None;
                                     }
 
                                     l = cl();
 
                                     // If we are looking for ',', we also look for matching
                                     // braces.
-                                    if trypos.is_null() && terminated == b',' {
+                                    if trypos.is_none() && terminated == b',' {
                                         if find_last_paren(l, LBRACE, RBRACE) != 0 {
                                             trypos = find_start_brace();
                                         }
                                         l = cl();
                                     }
 
-                                    if !trypos.is_null() {
+                                    if let Some(p) = trypos {
                                         // Check if we are on a case label now.  This is
                                         // handled above.
                                         //	   case xx:  if ( asdf &&
                                         //			    asdf)
-                                        *cur = *trypos;
+                                        *cur = p;
                                         l = cl();
                                         if cin_iscase(l, false) || cin_isscopedecl(l) {
                                             (*cur).line += 1;
@@ -3680,10 +3659,9 @@ unsafe fn get_c_indent() -> i32 {
                                                 (*cur).col = l.offset_from(cl()) as i32 + 1;
                                             }
 
-                                            trypos = find_start_brace();
-                                            if trypos.is_null()
-                                                || find_match(LOOKFOR_IF, (*trypos).line) == FAIL
-                                            {
+                                            if find_start_brace().is_none_or(|p| {
+                                                find_match(LOOKFOR_IF, p.line) == FAIL
+                                            }) {
                                                 break 'main;
                                             }
                                         }
@@ -3770,15 +3748,15 @@ unsafe fn get_c_indent() -> i32 {
                                                         break 'main;
                                                     }
                                                     lookfor = LOOKFOR_COMMA;
-                                                    trypos =
-                                                        find_match_char(b'[' as i8, maxparen());
-                                                    if !trypos.is_null() {
-                                                        if (*trypos).line == (*cur).line - 1 {
+                                                    if let Some(p) =
+                                                        find_match_char(b'[' as i8, maxparen())
+                                                    {
+                                                        if p.line == (*cur).line - 1 {
                                                             // Current line is first inside
                                                             // [], line up with it.
                                                             break 'main;
                                                         }
-                                                        ourscope = (*trypos).line;
+                                                        ourscope = p.line;
                                                     }
                                                 } else {
                                                     lookfor = LOOKFOR_ENUM_OR_INIT;
@@ -3885,20 +3863,19 @@ unsafe fn get_c_indent() -> i32 {
                                             // take us back to the start of the line.
                                             // XXX
                                             l = cl();
-                                            if find_last_paren(l, LPAREN, RPAREN) != 0 {
-                                                trypos = find_match_paren(maxparen());
-                                                if !trypos.is_null() {
-                                                    // Check if we are on a case label now.
-                                                    // This is handled above.
-                                                    //	   case xx:  if ( asdf &&
-                                                    //			    asdf)
-                                                    *cur = *trypos;
-                                                    l = cl();
-                                                    if cin_iscase(l, false) || cin_isscopedecl(l) {
-                                                        (*cur).line += 1;
-                                                        (*cur).col = 0;
-                                                        continue 'main;
-                                                    }
+                                            if find_last_paren(l, LPAREN, RPAREN) != 0
+                                                && let Some(p) = find_match_paren(maxparen())
+                                            {
+                                                // Check if we are on a case label now.
+                                                // This is handled above.
+                                                //	   case xx:  if ( asdf &&
+                                                //			    asdf)
+                                                *cur = p;
+                                                l = cl();
+                                                if cin_iscase(l, false) || cin_isscopedecl(l) {
+                                                    (*cur).line += 1;
+                                                    (*cur).col = 0;
+                                                    continue 'main;
                                                 }
                                             }
 
@@ -3940,11 +3917,9 @@ unsafe fn get_c_indent() -> i32 {
                                                 && cin_iselse(l) != 0
                                                 && whilelevel == 0
                                             {
-                                                trypos = find_start_brace();
-                                                if trypos.is_null()
-                                                    || find_match(LOOKFOR_IF, (*trypos).line)
-                                                        == FAIL
-                                                {
+                                                if find_start_brace().is_none_or(|p| {
+                                                    find_match(LOOKFOR_IF, p.line) == FAIL
+                                                }) {
                                                     break 'main;
                                                 }
                                                 continue 'main;
@@ -3955,9 +3930,8 @@ unsafe fn get_c_indent() -> i32 {
                                             l = cl();
                                             if find_last_paren(l, LBRACE, RBRACE) != 0 {
                                                 // XXX
-                                                trypos = find_start_brace();
-                                                if !trypos.is_null() {
-                                                    *cur = *trypos;
+                                                if let Some(p) = find_start_brace() {
+                                                    *cur = p;
                                                     // if not "else {" check for terminated
                                                     // again, but skip block for "} else {"
                                                     l = cin_skipcomment(cl());
@@ -4036,9 +4010,8 @@ unsafe fn get_c_indent() -> i32 {
                     // If we're in a comment or raw string now, skip to the start
                     // of it.
                     // XXX
-                    trypos = ind_find_start_cors(ptr::null_mut());
-                    if !trypos.is_null() {
-                        (*cur).line = (*trypos).line + 1;
+                    if let Some(p) = ind_find_start_cors(ptr::null_mut()) {
+                        (*cur).line = p.line + 1;
                         (*cur).col = 0;
                         continue;
                     }
@@ -4082,11 +4055,10 @@ unsafe fn get_c_indent() -> i32 {
                     }
                     if continues {
                         // take us back to opening paren
-                        if find_last_paren(l, LPAREN, RPAREN) != 0 {
-                            trypos = find_match_paren(maxparen());
-                            if !trypos.is_null() {
-                                *cur = *trypos;
-                            }
+                        if find_last_paren(l, LPAREN, RPAREN) != 0
+                            && let Some(p) = find_match_paren(maxparen())
+                        {
+                            *cur = p;
                         }
 
                         // For a line ending in ',' that is a continuation line go
@@ -4201,9 +4173,8 @@ unsafe fn get_c_indent() -> i32 {
                     // matching it will take us back to the start of the line.
                     find_last_paren(l, LPAREN, RPAREN);
 
-                    trypos = find_match_paren(maxparen());
-                    if !trypos.is_null() {
-                        *cur = *trypos;
+                    if let Some(p) = find_match_paren(maxparen()) {
+                        *cur = p;
                     }
                     amount = retired::get_indent(); // XXX
                     break;
@@ -4278,22 +4249,21 @@ unsafe fn find_match(lookfor: i32, ourscope: i32) -> i32 {
 
             // if we've gone outside the braces entirely,
             // we must be out of scope...
-            let theirscope = find_start_brace(); // XXX
-            if theirscope.is_null() {
+            let Some(theirscope) = find_start_brace() else {
                 break;
-            }
+            };
 
             // and if the brace enclosing this is further
             // back than the one enclosing the else, we're
             // out of luck too.
-            if (*theirscope).line < ourscope {
+            if theirscope.line < ourscope {
                 break;
             }
 
             // and if they're enclosed in a *deeper* brace,
             // then we can ignore it because it's in a
             // different scope...
-            if (*theirscope).line > ourscope {
+            if theirscope.line > ourscope {
                 continue;
             }
 
@@ -5355,5 +5325,18 @@ mod tests {
             b"public,protected,private",
             false
         ));
+    }
+
+    #[test]
+    fn is_position_before_orders_by_line_then_col() {
+        let p = |line, col| super::Position {
+            line,
+            col,
+            extra: 0,
+        };
+        assert!(super::is_position_before(p(1, 5), p(2, 0)));
+        assert!(super::is_position_before(p(2, 3), p(2, 4)));
+        assert!(!super::is_position_before(p(2, 4), p(2, 4)));
+        assert!(!super::is_position_before(p(3, 0), p(2, 9)));
     }
 }

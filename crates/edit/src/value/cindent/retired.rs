@@ -7,7 +7,6 @@
 use super::*;
 use crate::value::Value;
 use crate::value::expression::evaluator::funcs_retired::Data;
-use reovim_base::SyncCell;
 
 pub(super) use crate::cursor::plines::retired::entry_getvcol as getvcol;
 pub(super) use crate::cursor::retired::{
@@ -103,18 +102,6 @@ pub(super) const B_IND_IF_FOR_WHILE: usize = 11088;
 pub(super) const B_IND_CPP_EXTERN_C: usize = 11092;
 pub(super) const B_IND_PRAGMA: usize = 11096;
 pub(super) const TV_NUMBER: usize = 8;
-
-// File-scope state of the retired C file: copies of the static `pos_T` that
-// findmatchlimit() returns.
-pub(super) const NO_POS: Position = Position {
-    line: 0,
-    col: 0,
-    extra: 0,
-};
-pub(super) static reovim_cindent_comment_pos: SyncCell<Position> = SyncCell::new(NO_POS);
-pub(super) static reovim_cindent_line_pos: SyncCell<Position> = SyncCell::new(NO_POS);
-pub(super) static reovim_cindent_brace_pos: SyncCell<Position> = SyncCell::new(NO_POS);
-pub(super) static reovim_cindent_match_pos: SyncCell<Position> = SyncCell::new(NO_POS);
 
 // Static C callbacks of the retired file, ported. `reovim_cindent_native_callbacks`
 // lists them so the retirement test can compare the host fields against them.
