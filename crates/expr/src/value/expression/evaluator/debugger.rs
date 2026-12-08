@@ -265,7 +265,9 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
         let name = retired::debug_breakpoint_name_get();
         if !name.is_null() {
             if (*command).skip == 0 {
-                let snr = *name == SNR[0] && *name.add(1) == SNR[1] && *name.add(2) == SNR[2];
+                let snr = core::ffi::CStr::from_ptr(name.cast())
+                    .to_bytes()
+                    .starts_with(&SNR);
                 retired::reovim_debugger_native_message(
                     6,
                     retired::debug_breakpoint_lnum_get(),
@@ -350,15 +352,17 @@ pub(crate) unsafe fn reovim_debug_find(
             return 0;
         }
         let mut line = 0;
-        let mut name = filename;
-        if !file
-            && let Some(expanded) =
-                expand_snr_prefix_bytes(core::ffi::CStr::from_ptr(filename.cast()).to_bytes())
-        {
-            name = crate::allocation::xmalloc(expanded.len() + 1).cast();
-            ptr::copy_nonoverlapping(expanded.as_ptr(), name, expanded.len());
-            *name.add(expanded.len()) = 0;
-        }
+        let mut expanded_buf = if !file {
+            expand_snr_prefix_bytes(core::ffi::CStr::from_ptr(filename.cast()).to_bytes()).map(
+                |mut v| {
+                    v.push(0);
+                    v
+                },
+            )
+        } else {
+            None
+        };
+        let name = expanded_buf.as_mut().map_or(filename, Vec::as_mut_ptr);
         let mut index: i32 = 0;
         while index < (*array).len {
             let entry = (*array).data.cast::<Entry>().add(index as usize);
@@ -417,9 +421,6 @@ pub(crate) unsafe fn reovim_debug_find(
                 }
             }
             index = index.wrapping_add(1);
-        }
-        if name != filename {
-            crate::allocation::xfree(name.cast());
         }
         line
     }

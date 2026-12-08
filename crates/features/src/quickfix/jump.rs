@@ -13,17 +13,39 @@ use crate::{
 use core::{ffi::c_void, ptr};
 pub(super) const BUFFER_WINDOWS: usize = 136;
 const FOLD_QUICKFIX: u32 = 32;
-unsafe fn jump_error(code: i32) {
-    let msg = match code {
-        0 => c"E42: No Errors",
-        1 => c"E925: Current quickfix list was changed",
-        2 => c"E926: Current location list was changed",
-        3 => c"E1513: Cannot switch buffer. 'winfixbuf' is enabled",
-        4 => c"E924: Current window was closed",
-        _ => return,
-    };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JumpError {
+    NoErrors,
+    QfChanged,
+    LocChanged,
+    Winfixbuf,
+    WinClosed,
+}
+
+impl JumpError {
+    const fn changed(kind: i32) -> Self {
+        if kind == 0 {
+            Self::QfChanged
+        } else {
+            Self::LocChanged
+        }
+    }
+
+    const fn message(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::NoErrors => c"E42: No Errors",
+            Self::QfChanged => c"E925: Current quickfix list was changed",
+            Self::LocChanged => c"E926: Current location list was changed",
+            Self::Winfixbuf => c"E1513: Cannot switch buffer. 'winfixbuf' is enabled",
+            Self::WinClosed => c"E924: Current window was closed",
+        }
+    }
+}
+
+unsafe fn jump_error(err: JumpError) {
+    // SAFETY: `err.message()` is a static NUL-terminated error string.
     unsafe {
-        crate::message::emsg(msg.as_ptr().cast());
+        crate::message::emsg(err.message().as_ptr().cast());
     }
 }
 use crate::options::field;
@@ -198,11 +220,6 @@ unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
         }
     }
 }
-unsafe fn changed(kind: i32) {
-    unsafe {
-        jump_error(if kind == 0 { 1 } else { 2 });
-    }
-}
 unsafe fn edit_buffer(
     s: *mut Stack,
     e: *mut Entry,
@@ -258,7 +275,7 @@ unsafe fn edit_buffer(
                     != number
             {
                 if (*s).kind == 1 {
-                    jump_error(3);
+                    jump_error(JumpError::Winfixbuf);
                     return 0;
                 }
                 let p = *crate::value::window::host::prev_win();
@@ -290,7 +307,7 @@ unsafe fn edit_buffer(
                     .field(reovim_state::typed_refs::win::FIXBUF)
                         != 0
                     {
-                        jump_error(3);
+                        jump_error(JumpError::Winfixbuf);
                         result = 0;
                     }
                 }
@@ -307,17 +324,17 @@ unsafe fn edit_buffer(
                     crate::quickfix::OFF_WIN_LL,
                 ) != s
             {
-                jump_error(4);
+                jump_error(JumpError::WinClosed);
                 *opened = false;
                 return 6;
             }
         }
         if kind == 0 && !window_state::reovim_qf_valid_id(ptr::null_mut(), id) {
-            changed(0);
+            jump_error(JumpError::changed(0));
             return 6;
         }
         if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
-            changed(kind);
+            jump_error(JumpError::changed(kind));
             return 6;
         }
         result
@@ -381,7 +398,7 @@ unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: *mut bool
             return 0;
         }
         if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
-            changed(kind);
+            jump_error(JumpError::changed(kind));
             return 6;
         }
         if open::is_type(*crate::value::window::host::current_buf(), 2) && !*opened {
@@ -393,13 +410,23 @@ unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: *mut bool
             }
         }
         if old != (*s).current || tick != (*l).changed || !control::reovim_qf_entry_present(l, e) {
-            changed(kind);
+            jump_error(JumpError::changed(kind));
             return 6;
         }
         1
     }
 }
-unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, new: bool) {
+
+/// # Safety
+/// Live Quickfix and editor state satisfy the corresponding Native jump contract.
+pub unsafe extern "C-unwind" fn reovim_qf_jump_new(
+    mut s: *mut Stack,
+    direction: i32,
+    number: i32,
+    force: i32,
+    new: bool,
+) {
+    // SAFETY: Caller supplies optional valid `Stack*` on the editor main thread.
     unsafe {
         let old_switch = *retired::p_swb_ptr();
         let old_flags = *retired::swb_flags_ptr();
@@ -411,7 +438,7 @@ unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, n
         if s.as_ref().is_none_or(super::Stack::is_empty)
             || (*s).current_list().is_none_or(super::List::is_empty)
         {
-            jump_error(0);
+            jump_error(JumpError::NoErrors);
             return;
         }
         super::reovim_qf_increment_busy();
@@ -482,30 +509,44 @@ unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, n
         super::reovim_qf_decrement_busy();
     }
 }
-unsafe fn jump(s: *mut Stack, direction: i32, number: i32, force: i32) {
-    unsafe { jump_new(s, direction, number, force, false) }
+/// # Safety
+/// Live Quickfix and editor state satisfy the corresponding Native jump contract.
+pub unsafe extern "C-unwind" fn reovim_qf_jump(
+    s: *mut Stack,
+    direction: i32,
+    number: i32,
+    force: i32,
+) {
+    // SAFETY: Caller supplies optional valid `Stack*` on the editor main thread.
+    unsafe { reovim_qf_jump_new(s, direction, number, force, false) }
 }
-unsafe fn first(s: *mut Stack, id: u32, force: i32) {
+
+/// # Safety
+/// Live Quickfix and editor state satisfy the corresponding Native jump contract.
+pub unsafe extern "C-unwind" fn reovim_qf_jump_first(s: *mut Stack, id: u32, force: i32) {
+    // SAFETY: `s` is a valid `Stack*` on the editor main thread.
     unsafe {
         if !(*s).restore(id) || !window::reovim_check_can_set_curbuf_forceit(force) {
             return;
         }
         if !(*s).current_list().is_none_or(super::List::is_empty) {
-            jump_new(s, 0, 0, force, false);
+            reovim_qf_jump_new(s, 0, 0, force, false);
         }
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Live Quickfix and editor state satisfy the corresponding Native jump contract.
-#[allow(clippy::too_many_arguments)]pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_qf_jump_help,help_window,(s:*mut Stack,new:bool,opened:*mut bool)->i32);
-export!(reovim_qf_jump_usable,usable_window,(number:i32,new:bool,opened:*mut bool)->i32);
-export!(reovim_qf_jump_line,goto_line,(line:i32,column:i32,visual:i8,pattern:*mut u8)->());
-export!(reovim_qf_jump_edit,edit_buffer,(s:*mut Stack,e:*mut Entry,force:i32,previous:i32,opened:*mut bool)->i32);
-export!(reovim_qf_jump_buffer,to_buffer,(s:*mut Stack,index:i32,e:*mut Entry,force:i32,previous:i32,opened:*mut bool,openfold:i32,print:bool)->i32);
-export!(reovim_qf_jump_open,open_window,(s:*mut Stack,e:*mut Entry,new:bool,opened:*mut bool)->i32);
-export!(reovim_qf_jump_new,jump_new,(s:*mut Stack,direction:i32,number:i32,force:i32,new:bool)->());
-export!(reovim_qf_jump,jump,(s:*mut Stack,direction:i32,number:i32,force:i32)->());
-export!(reovim_qf_jump_first,first,(s:*mut Stack,id:u32,force:i32)->());
+
+#[cfg(test)]
+mod tests {
+    use super::JumpError;
+
+    #[test]
+    fn jump_error_changed_maps_quickfix_and_location_kinds() {
+        assert_eq!(JumpError::changed(0), JumpError::QfChanged);
+        assert_eq!(JumpError::changed(1), JumpError::LocChanged);
+        assert_eq!(JumpError::NoErrors.message(), c"E42: No Errors");
+        assert_eq!(
+            JumpError::Winfixbuf.message(),
+            c"E1513: Cannot switch buffer. 'winfixbuf' is enabled"
+        );
+    }
+}

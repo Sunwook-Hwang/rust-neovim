@@ -43,7 +43,6 @@ const ERRORS: [&CStr; 8] = [
     c"E427: There is only one matching tag",
     c"E428: Cannot go beyond last matching tag",
 ];
-use crate::ffi::libc_ext::snprintf;
 use crate::ffi::libc_ext::strcmp;
 unsafe fn error(id: usize) {
     unsafe {
