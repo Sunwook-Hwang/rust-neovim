@@ -194,7 +194,7 @@ pub fn parse_c_atoi_bytes(bytes: &[u8]) -> i32 {
         acc as i32
     }
 }
-pub unsafe fn strlen(s: *const u8) -> usize {
+pub(crate) fn strlen(s: *const u8) -> usize {
     // SAFETY: Caller passes a valid NUL-terminated C string `s`.
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }

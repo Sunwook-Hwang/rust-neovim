@@ -43,7 +43,7 @@ impl Reader {
             error: 0,
         }
     }
-    pub unsafe fn read_all(fd: *mut c_void) -> Self {
+    pub(crate) fn read_all(fd: *mut c_void) -> Self {
         let mut data = Vec::<u8>::new();
         loop {
             data.reserve(1 << 16);

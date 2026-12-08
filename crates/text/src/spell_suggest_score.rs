@@ -43,7 +43,7 @@ pub fn tofold(c: i32) -> i32 {
 }
 pub use characters::upper as isupper;
 #[inline]
-pub unsafe fn char_len(p: *const u8) -> i32 {
+pub(crate) fn char_len(p: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 byte string.
     unsafe {
         grapheme::reovim_cluster_len(

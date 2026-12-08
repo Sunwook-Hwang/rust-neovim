@@ -137,7 +137,7 @@ fn parse_provider_line_result(status: bool, items: &[ApiObject]) -> Option<Resul
 }
 
 /// Safe slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
-unsafe fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
+fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
     if vec.size == 0 || vec.items.is_null() {
         &[]
     } else {
@@ -147,7 +147,7 @@ unsafe fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
 }
 
 /// Safe mutable slice view over a `NativeVec<T>` when its backing storage is valid for `vec.size` items.
-unsafe fn native_vec_slice_mut<'a, T>(vec: &mut NativeVec<T>) -> &'a mut [T] {
+fn native_vec_slice_mut<'a, T>(vec: &mut NativeVec<T>) -> &'a mut [T] {
     if vec.size == 0 || vec.items.is_null() {
         &mut []
     } else {
@@ -157,7 +157,7 @@ unsafe fn native_vec_slice_mut<'a, T>(vec: &mut NativeVec<T>) -> &'a mut [T] {
 }
 
 /// Run `drop_item` on every initialized element of `vec`, free its backing buffer, and reset it.
-unsafe fn clear_native_vec<T>(vec: &mut NativeVec<T>, mut drop_item: impl FnMut(&mut T)) {
+fn clear_native_vec<T>(vec: &mut NativeVec<T>, mut drop_item: impl FnMut(&mut T)) {
     // SAFETY: Caller guarantees `vec` owns `vec.size` elements in an `xmalloc`-allocated buffer.
     unsafe {
         for item in native_vec_slice_mut(vec) {
@@ -952,7 +952,7 @@ pub unsafe extern "C" fn reovim_clear_virtlines(lines: *mut NativeVec<VirtLine>)
         });
     }
 }
-unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
+fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
     // SAFETY: `vt` and `first` reference live decoration chains owned by the editor.
     unsafe {
         while !vt.is_null() {

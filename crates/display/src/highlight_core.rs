@@ -532,7 +532,8 @@ fn boolean(value: bool) -> ApiObject {
         data: ApiData { boolean: value },
     }
 }
-unsafe fn string(text: *const u8) -> ApiObject {
+fn string(text: *const u8) -> ApiObject {
+    // SAFETY: Caller passes null or a NUL-terminated C string `text`.
     unsafe {
         ApiObject {
             kind: 4,
@@ -550,7 +551,7 @@ unsafe fn string(text: *const u8) -> ApiObject {
     }
 }
 /// Appends `name = value`; the key borrows `name`, which is static, so it outlives the dict.
-unsafe fn put(dict: *mut ApiDict, name: &'static ::core::ffi::CStr, value: ApiObject) {
+fn put(dict: *mut ApiDict, name: &'static ::core::ffi::CStr, value: ApiObject) {
     // SAFETY: Caller passes a live `dict` with spare capacity; `name` is a static C string.
     unsafe {
         debug_assert!((*dict).size < (*dict).capacity);
@@ -1083,7 +1084,8 @@ pub unsafe extern "C" fn hl_invalidate_blends() {
     }
 }
 
-unsafe fn call_definition(reference: i32, args: ApiArray, error: *mut ApiError) -> ApiObject {
+fn call_definition(reference: i32, args: ApiArray, error: *mut ApiError) -> ApiObject {
+    // SAFETY: Caller passes a valid Lua reference, `args` array, and writable `error` pointer.
     unsafe {
         crate::upcalls::reovim_lua_call_ref(
             reference,

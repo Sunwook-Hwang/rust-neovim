@@ -1968,9 +1968,10 @@ fn legacy_composing(c: i32) -> bool {
     // SAFETY: The pinned utf8proc Mn/Me categories begin at U+0300; pure codepoint lookup.
     c >= 0x300 && iscomposing(c)
 }
-#[inline]
+/// Returns the byte length of the grapheme cluster at NUL-terminated UTF-8 pointer `p`.
 /// # Safety
-/// Caller guarantees `p` points to valid UTF-8 text.
+/// Caller guarantees `p` points to NUL-terminated UTF-8 text.
+#[inline]
 pub unsafe fn cluster(p: *const u8) -> usize {
     // SAFETY: Caller guarantees `p` points to NUL-terminated UTF-8 text (so `*p.add(1)` is valid when `*p != 0`).
     unsafe {

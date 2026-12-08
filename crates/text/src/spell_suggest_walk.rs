@@ -1607,7 +1607,7 @@ fn trie_walk(
 }
 
 /// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
-pub unsafe fn walk(
+pub(crate) fn walk(
     su: *mut SugInfo,
     lp: *mut LangP,
     fword: *mut u8,

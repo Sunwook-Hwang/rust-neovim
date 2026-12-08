@@ -383,16 +383,17 @@ pub unsafe extern "C" fn hlattrs2dict(
     rgb: bool,
     short: bool,
 ) {
-    unsafe { write_hlattrs_dict(dict, attrs, value, rgb, short) }
+    write_hlattrs_dict(dict, attrs, value, rgb, short)
 }
 
-unsafe fn write_hlattrs_dict(
+fn write_hlattrs_dict(
     dict: *mut ApiDict,
     attrs: *mut ApiDict,
     value: HlAttrs,
     rgb: bool,
     short: bool,
 ) {
+    // SAFETY: Caller passes live `ApiDict` pointers with capacity >= 24.
     unsafe {
         let attrs = if attrs.is_null() { dict } else { attrs };
         debug_assert!((*dict).capacity >= 24 && (*attrs).capacity >= 24);

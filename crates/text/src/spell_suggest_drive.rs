@@ -92,7 +92,10 @@ pub(crate) fn parse_sps_numeric_limit(item: &[u8]) -> Option<i32> {
 }
 
 /// Check the 'spellsuggest' option and set the method flags and the limit.
+/// # Safety
+/// Must be called on the main editor thread with live spell globals.
 pub unsafe fn check_sps() -> i32 {
+    // SAFETY: Main-thread option pointer and spell globals are live.
     unsafe {
         let mut buf = vec![0u8; MAXPATHL];
         *sps_flags.get() = 0;
@@ -383,7 +386,7 @@ fn atoi(text: &[u8]) -> i32 {
 }
 /// Find spell suggestions for the word at the start of `badptr` and leave them in `su`.
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn find_suggest(
+pub(crate) fn find_suggest(
     badptr: *mut u8,
     badlen: i32,
     su: *mut SugInfo,
@@ -392,6 +395,7 @@ pub unsafe fn find_suggest(
     need_cap: bool,
     interactive: bool,
 ) {
+    // SAFETY: Caller passes NUL-terminated `badptr` and writable `su`.
     unsafe {
         let mut flagged = false;
         let mut buf = vec![0u8; MAXPATHL];
