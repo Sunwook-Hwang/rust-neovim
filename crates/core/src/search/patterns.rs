@@ -40,8 +40,6 @@ const SEARCHHOST_CAP_LENGTH: usize = 52;
 const SEARCHHOST_CAP_COMPOSING: usize = 20;
 const SEARCHHOST_CAP_COUNT: usize = 68;
 const SEARCHHOST_CAP_ARG: usize = 72;
-const SEARCHHOST_OP_INCLUSIVE: usize = 17;
-const SEARCHHOST_OP_MOTION: usize = 8;
 /// `FDO_SEARCH`.
 pub(crate) const FOLD_SEARCH: u32 = 64;
 
@@ -898,7 +896,7 @@ unsafe fn searchc(cap: *mut c_void, mut until: bool) -> i32 {
             }
         }
         let op = ptr::read(cap.add(SEARCHHOST_CAP_OPERATOR).cast::<*mut u8>());
-        *op.add(SEARCHHOST_OP_INCLUSIVE).cast::<bool>() = dir != -1;
+        (*op.cast::<crate::value::abi_types::OperatorArguments>()).inclusive = dir != -1;
         let mut pos = read_cursor();
         let buf = curbuf_ptr();
         let p = crate::storage::memline::native::ml_get_buf(buf, pos.line);
@@ -2982,7 +2980,7 @@ unsafe fn do_search(
                 break 'command 0;
             }
             if cur_slot.offset.end && !oap.is_null() {
-                *oap.cast::<u8>().add(SEARCHHOST_OP_INCLUSIVE).cast::<bool>() = true;
+                (*oap.cast::<crate::value::abi_types::OperatorArguments>()).inclusive = true;
             }
             let mut result = 1;
             if !extra.is_null() && (*extra).wrapped != 0 {
@@ -3159,12 +3157,12 @@ fn char_literal_skip(line: &[u8], col: usize, backward: bool) -> Option<i32> {
 
 // C UI and breakcheck services may set the borrowed interrupt flag.
 #[allow(clippy::while_immutable_condition)]
-unsafe fn findmatchlimit(
+fn findmatchlimit_pos(
     oap: *mut c_void,
     mut init: i32,
     flags: i32,
     maxtravel: i64,
-) -> *mut crate::value::mbyte::Position {
+) -> Option<crate::value::mbyte::Position> {
     use crate::value::mbyte::Position;
     let buf = curbuf_ptr();
     // SAFETY: Called on the main thread with valid current buffer, window, and optional `oap`.
@@ -3267,7 +3265,7 @@ unsafe fn findmatchlimit(
                 }
                 if hash_dir != 0 {
                     if !oap.is_null() {
-                        *oap.cast::<u8>().add(SEARCHHOST_OP_MOTION).cast::<i32>() = 1;
+                        (*oap.cast::<crate::value::abi_types::OperatorArguments>()).motion = 1;
                     }
                     if init != 35 {
                         match parse_preproc_directive(line_bytes) {
@@ -3567,53 +3565,45 @@ unsafe fn findmatchlimit(
             }
             false
         };
-        let slot = retired::set_match_position(pos);
-        if found { slot } else { ptr::null_mut() }
+        found.then_some(pos)
+    }
+}
+unsafe fn findmatchlimit(
+    oap: *mut c_void,
+    init: i32,
+    flags: i32,
+    maxtravel: i64,
+) -> *mut crate::value::mbyte::Position {
+    match findmatchlimit_pos(oap, init, flags, maxtravel) {
+        Some(pos) => retired::set_match_position(pos),
+        None => ptr::null_mut(),
     }
 }
 export!(reovim_findmatchlimit,findmatchlimit,(oap:*mut c_void,init:i32,flags:i32,maxtravel:i64)->*mut crate::value::mbyte::Position);
 unsafe fn f_setcharsearch(args: *mut crate::value::Value) {
     // SAFETY: Caller passes a valid `typval_T` argument array on the main thread.
-    unsafe {
-        if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, 5) == 0 {
-            return;
-        }
-        let dict = (*args).data.dict;
-        if dict.is_null() {
-            return;
-        }
-        let mut number_buffer = [0u8; 65];
-        let text = crate::value::reovim_tv_dict_get_string(
-            dict,
-            c"char".as_ptr().cast(),
-            false,
-            number_buffer.as_mut_ptr(),
-        );
-        if !text.is_null() {
-            let code = crate::utf8::reovim_utf_ptr2char(text);
-            set_last_csearch(
-                code,
-                text,
-                crate::grapheme::reovim_utfc_ptr2len(
-                    text,
-                    crate::value::mbyte::retired::utf_composinglike,
-                ),
-            );
-        }
-        for (key, until) in [(c"forward", false), (c"until", true)] {
-            let item = crate::value::reovim_tv_dict_find(dict, key.as_ptr().cast(), -1);
-            if !item.is_null() {
-                let mut error = false;
-                let enabled =
-                    crate::value::reovim_tv_get_number_chk(&(*item).value, &mut error) != 0;
-                if until {
-                    retired::last_until().store(enabled, core::sync::atomic::Ordering::Relaxed);
-                } else {
-                    retired::last_direction().store(
-                        if enabled { 1 } else { -1 },
-                        core::sync::atomic::Ordering::Relaxed,
-                    );
-                }
+    let eval_args = unsafe { crate::value::EvalArgs::from_raw(args) };
+    let Some(dict) = eval_args.check_dict(0) else {
+        return;
+    };
+    let mut number_buffer = [0u8; 65];
+    if let Some(val) = dict.find_value(b"char")
+        && let Some(bytes) = val.str_bytes(&mut number_buffer)
+    {
+        let code = decode_utf8_char(bytes);
+        let len = cluster_len(bytes) as i32;
+        set_last_csearch_bytes(code, bytes, len);
+    }
+    for (key, until) in [(b"forward".as_slice(), false), (b"until".as_slice(), true)] {
+        if let Some(val) = dict.find_value(key) {
+            let enabled = val.number_checked().unwrap_or(0) != 0;
+            if until {
+                retired::last_until().store(enabled, core::sync::atomic::Ordering::Relaxed);
+            } else {
+                retired::last_direction().store(
+                    if enabled { 1 } else { -1 },
+                    core::sync::atomic::Ordering::Relaxed,
+                );
             }
         }
     }
@@ -3723,11 +3713,7 @@ fn compare_prefix(ic: bool, a: &[u8], b: &[u8], len: usize) -> i32 {
 }
 #[inline]
 fn find_match_pos() -> Option<crate::value::mbyte::Position> {
-    // SAFETY: Called on the editor main thread; `findmatchlimit` returns null or the thread-local match position.
-    unsafe {
-        let ptr = findmatchlimit(ptr::null_mut(), 0, 0, 0);
-        (!ptr.is_null()).then(|| *ptr)
-    }
+    findmatchlimit_pos(ptr::null_mut(), 0, 0, 0)
 }
 #[inline]
 fn beep_match() {
