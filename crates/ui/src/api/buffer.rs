@@ -172,40 +172,52 @@ unsafe fn init_lines(state: *mut c_void, a: *mut Array, size: usize, arena: *mut
         }
     }
 }
+/// Pure Safe Rust translator for `push_replaced_line`: copies `src` into `dst`, replacing `'\n'`
+/// with `'\0'` up to the first existing NUL byte while preserving any bytes after that NUL.
+fn translate_nl_to_nul_into(src: &[u8], first: usize, dst: &mut [u8]) {
+    debug_assert_eq!(src.len(), dst.len());
+    debug_assert!(first < src.len());
+    if first == src.len() - 1 {
+        dst.copy_from_slice(src);
+        dst[first] = 0;
+    } else {
+        let prefix = src.iter().position(|&b| b == 0).unwrap_or(src.len());
+        dst[..first].copy_from_slice(&src[..first]);
+        for (d, &b) in dst[first..prefix].iter_mut().zip(&src[first..prefix]) {
+            *d = if b == b'\n' { 0 } else { b };
+        }
+        dst[prefix..].copy_from_slice(&src[prefix..]);
+    }
+}
+
+/// Pure Safe Rust line assembler for `nvim_buf_set_text`: concatenates `prefix`, `replacement`
+/// (translating embedded NUL bytes to `'\n'` per Neovim memline encoding), and `suffix` into `dst`.
+fn assemble_set_text_line(prefix: &[u8], replacement: &[u8], suffix: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(dst.len(), prefix.len() + replacement.len() + suffix.len());
+    let mid = prefix.len();
+    let tail = mid + replacement.len();
+    dst[..mid].copy_from_slice(prefix);
+    for (d, &b) in dst[mid..tail].iter_mut().zip(replacement) {
+        *d = if b == 0 { b'\n' } else { b };
+    }
+    dst[tail..].copy_from_slice(suffix);
+}
+
 // Keep the replacement-only stack frame out of ordinary line reads.
 #[inline(never)]
 unsafe fn push_replaced_line(state: *mut c_void, s: *const u8, len: usize, first: usize) {
+    // SAFETY: Caller guarantees `s` is readable for `len` bytes, `first < len`, and `state` is live.
     unsafe {
-        let mut inline = mem::MaybeUninit::<[u8; 4097]>::uninit();
-        let tmp = if len <= 4096 {
-            let p = inline.as_mut_ptr().cast::<u8>();
-            if first == len - 1 {
-                // strchr already proves every preceding byte is non-NUL.
-                ptr::copy_nonoverlapping(s, p, len);
-                *p.add(first) = 0;
-            } else {
-                let prefix = helpers::bytes(s).len().min(len);
-                ptr::copy_nonoverlapping(s, p, first);
-                // Copy and translate together; preserve bytes after the original first NUL.
-                let input = core::slice::from_raw_parts(s.add(first), prefix - first);
-                let output = core::slice::from_raw_parts_mut(p.add(first), prefix - first);
-                for (dst, &src) in output.iter_mut().zip(input) {
-                    *dst = if src == b'\n' { 0 } else { src };
-                }
-                ptr::copy_nonoverlapping(s.add(prefix), p.add(prefix), len - prefix);
-            }
-            *p.add(len) = 0;
-            p
+        let src = core::slice::from_raw_parts(s, len);
+        if len <= 4096 {
+            let mut inline = [0u8; 4096];
+            let dst = &mut inline[..len];
+            translate_nl_to_nul_into(src, first, dst);
+            crate::ffi::luajit::lua_pushlstring(state.cast(), dst.as_ptr(), len);
         } else {
-            let p = allocation::reovim_xmemdupz(s.cast(), len).cast::<u8>();
-            let prefix = helpers::bytes(p).len();
-            *p.add(first) = 0;
-            crate::text::reovim_text_memsub(p.add(first + 1), b'\n' as _, 0, prefix - first - 1);
-            p
-        };
-        crate::ffi::luajit::lua_pushlstring(state.cast(), tmp, len);
-        if len > 4096 {
-            allocation::reovim_xfree(tmp.cast());
+            let mut heap = vec![0u8; len];
+            translate_nl_to_nul_into(src, first, &mut heap);
+            crate::ffi::luajit::lua_pushlstring(state.cast(), heap.as_ptr(), len);
         }
     }
 }
@@ -794,37 +806,45 @@ unsafe fn set_text(
         let first_item = (*replacement.items).data.string;
         let last_item = (*replacement.items.add(n - 1)).data.string;
         let tail = (elen as i64 - ec) as usize;
-        let firstlen = sc as usize + first_item.size + if n == 1 { tail } else { 0 };
-        let first = allocation::reovim_arena_allocz(arena, firstlen);
-        if sc > 0 {
-            ptr::copy_nonoverlapping(start, first, sc as usize);
-        }
-        if first_item.size > 0 {
-            ptr::copy_nonoverlapping(first_item.data, first.add(sc as usize), first_item.size);
-        }
-        for i in 0..first_item.size {
-            if *first.add(sc as usize + i) == 0 {
-                *first.add(sc as usize + i) = b'\n';
-            }
-        }
-        let mut last = ptr::null_mut();
-        if n == 1 {
-            if tail > 0 {
-                ptr::copy_nonoverlapping(end, first.add(sc as usize + first_item.size), tail);
-            }
+        let prefix_slice = if sc > 0 {
+            core::slice::from_raw_parts(start, sc as usize)
         } else {
-            last = allocation::reovim_arena_allocz(arena, last_item.size + tail);
-            if last_item.size > 0 {
-                ptr::copy_nonoverlapping(last_item.data, last, last_item.size);
-            }
-            for i in 0..last_item.size {
-                if *last.add(i) == 0 {
-                    *last.add(i) = b'\n';
-                }
-            }
-            if tail > 0 {
-                ptr::copy_nonoverlapping(end, last.add(last_item.size), tail);
-            }
+            &[][..]
+        };
+        let first_rep = if first_item.size > 0 {
+            core::slice::from_raw_parts(first_item.data, first_item.size)
+        } else {
+            &[][..]
+        };
+        let tail_slice = if tail > 0 {
+            core::slice::from_raw_parts(end, tail)
+        } else {
+            &[][..]
+        };
+        let firstlen =
+            prefix_slice.len() + first_rep.len() + if n == 1 { tail_slice.len() } else { 0 };
+        let first = allocation::reovim_arena_allocz(arena, firstlen);
+        assemble_set_text_line(
+            prefix_slice,
+            first_rep,
+            if n == 1 { tail_slice } else { &[] },
+            core::slice::from_raw_parts_mut(first, firstlen),
+        );
+        let mut last = ptr::null_mut();
+        if n > 1 {
+            let last_rep = if last_item.size > 0 {
+                core::slice::from_raw_parts(last_item.data, last_item.size)
+            } else {
+                &[][..]
+            };
+            let lastlen = last_rep.len() + tail_slice.len();
+            last = allocation::reovim_arena_allocz(arena, lastlen);
+            assemble_set_text_line(
+                &[],
+                last_rep,
+                tail_slice,
+                core::slice::from_raw_parts_mut(last, lastlen),
+            );
         }
         let lines = allocation::reovim_arena_alloc(arena, n * mem::size_of::<*mut u8>(), true)
             .cast::<*mut u8>();
@@ -1594,7 +1614,10 @@ pub fn buf_call_fn(
 
 #[cfg(test)]
 mod buffer_newline_safe_tests {
-    use super::{first_newline_before_nul, replace_newlines_before_nul};
+    use super::{
+        assemble_set_text_line, first_newline_before_nul, replace_newlines_before_nul,
+        translate_nl_to_nul_into,
+    };
 
     #[test]
     fn first_newline_before_nul_stops_at_nul_and_handles_raw_bytes() {
@@ -1609,5 +1632,20 @@ mod buffer_newline_safe_tests {
         let mut buf = *b"a\nb\nc\0d\ne";
         replace_newlines_before_nul(&mut buf);
         assert_eq!(&buf, b"a\0b\0c\0d\ne");
+    }
+
+    #[test]
+    fn translate_nl_to_nul_and_assemble_set_text_line_are_pure_safe_rust() {
+        let mut dst = [0xFFu8; 9];
+        translate_nl_to_nul_into(b"a\nb\nc\0d\ne", 1, &mut dst);
+        assert_eq!(&dst, b"a\0b\0c\0d\ne");
+
+        let mut single = [0xFFu8; 4];
+        translate_nl_to_nul_into(b"abc\n", 3, &mut single);
+        assert_eq!(&single, b"abc\0");
+
+        let mut line = [0u8; 10];
+        assemble_set_text_line(b"pre", b"a\0b\0", b"suf", &mut line);
+        assert_eq!(&line, b"prea\nb\nsuf");
     }
 }
