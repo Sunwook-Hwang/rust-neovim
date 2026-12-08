@@ -130,33 +130,32 @@ pub unsafe fn check_sps() -> i32 {
         OK
     }
 }
-unsafe fn finish_list(su: *mut SugInfo) {
-    // SAFETY: Caller passes a live `SugInfo` on the main thread.
-    unsafe {
-        // Remove bogus suggestions, sort and truncate at "maxcount".
-        suggest_list::check(su, SugTarget::Main);
-        let maxscore = (*su).maxscore;
-        let maxcount = (*su).maxcount;
-        suggest_list::cleanup(&mut (*su).ga, maxscore, maxcount);
-    }
+fn finish_list(su: &mut SugInfo) {
+    // Remove bogus suggestions, sort and truncate at "maxcount".
+    suggest_list::check(su, SugTarget::Main);
+    let maxscore = su.maxscore;
+    let maxcount = su.maxcount;
+    suggest_list::cleanup(&mut su.ga, maxscore, maxcount);
 }
+
 unsafe extern "C-unwind" fn visit(ctx: *mut c_void, word: *const u8, score: i32) {
-    // SAFETY: `ctx` is a live `SugInfo` pointer passed by `reovim_spell_sugdrive_expr_each`.
-    unsafe {
-        let su = ctx.cast::<SugInfo>();
-        if score >= 0 && score <= (*su).maxscore {
-            suggest_list::add(
-                su,
-                SugTarget::Main,
-                word,
-                (*su).badlen,
-                score,
-                0,
-                true,
-                (*su).sallang,
-                false,
-            );
-        }
+    // SAFETY: `ctx` is a live `SugInfo` pointer and `word` is a NUL-terminated string
+    // passed by `reovim_spell_sugdrive_expr_each`.
+    let (su, word_bytes) = unsafe { (&mut *ctx.cast::<SugInfo>(), bytes(word)) };
+    if score >= 0 && score <= su.maxscore {
+        let badlen = su.badlen;
+        let sallang = su.sallang;
+        suggest_list::add(
+            su,
+            SugTarget::Main,
+            word_bytes,
+            badlen,
+            score,
+            0,
+            true,
+            sallang,
+            false,
+        );
     }
 }
 /// Return the byte length of the good-word portion of a `'spellsuggest'` file line
@@ -166,7 +165,8 @@ pub(crate) fn suggest_file_good_word_len(tail: &[u8]) -> usize {
 }
 
 /// Find suggestions in file `fname`: lines of "bad/good".
-unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
+unsafe fn suggest_file(su: &mut SugInfo, fname: *const u8) {
+    // SAFETY: Caller passes a valid NUL-terminated filename `fname` on the main thread.
     unsafe {
         let mut line = [0u8; MAXWLEN * 2];
         let mut cword = [0u8; MAXWLEN];
@@ -184,31 +184,35 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
             && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
         {
             line_breakcheck();
-            let Some(slash) = bytes(line.as_ptr()).iter().position(|b| *b == b'/') else {
-                continue; // No Tab found, just skip the line.
+            let Some(slash) = characters::cstr_slice(&line)
+                .iter()
+                .position(|b| *b == b'/')
+            else {
+                continue; // No slash found, just skip the line.
             };
             line[slash] = 0;
-            if text::case_compare::strcasecmp((*su).badword.as_ptr(), line.as_ptr()) == 0 {
+            if text::case_compare::strcasecmp(su.badword.as_ptr(), line.as_ptr()) == 0 {
                 // Match! Isolate the good word, until the end of line or CTRL chars.
                 let tail = &mut line[slash + 1..];
                 let len = suggest_file_good_word_len(tail);
                 tail[len] = 0;
-                let mut p = tail.as_mut_ptr();
-                // If the suggestion doesn't have specific case duplicate the case of the bad
-                // word.
-                if characters::reovim_spell_caps(p, ptr::null()) == 0 {
-                    characters::reovim_spell_make_case(p, cword.as_mut_ptr(), (*su).badflags);
-                    p = cword.as_mut_ptr();
-                }
+                let good_bytes: &[u8] = if characters::caps_slice(&tail[..len]) == 0 {
+                    characters::make_case_slice(&tail[..len], &mut cword, su.badflags);
+                    characters::cstr_slice(&cword)
+                } else {
+                    &tail[..len]
+                };
+                let badlen = su.badlen;
+                let sallang = su.sallang;
                 suggest_list::add(
                     su,
                     SugTarget::Main,
-                    p,
-                    (*su).badlen,
+                    good_bytes,
+                    badlen,
                     SCORE_FILE,
                     0,
                     true,
-                    (*su).sallang,
+                    sallang,
                     false,
                 );
             }
@@ -218,63 +222,59 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
     }
 }
 /// Try finding suggestions by recognizing specific situations.
-unsafe fn try_special(su: *mut SugInfo) {
-    unsafe {
-        let mut word = [0u8; MAXWLEN];
-        // Recognize a word that is repeated: "the the".
-        let fbad = (*su).fbadword.as_mut_ptr();
-        let text = bytes(fbad);
-        let len = text
-            .iter()
-            .position(|b| *b == b' ' || *b == b'\t')
-            .unwrap_or(text.len());
-        let rest = &text[len..];
-        let rest = &rest[rest
-            .iter()
-            .take_while(|b| **b == b' ' || **b == b'\t')
-            .count()..];
-        if rest.len() == len && text[..len] == *rest {
-            // Include badflags: if the badword is onecap or allcap use that for the goodword
-            // too: "The the" -> "The".
-            let c = *fbad.add(len);
-            *fbad.add(len) = 0;
-            characters::reovim_spell_make_case(fbad, word.as_mut_ptr(), (*su).badflags);
-            *fbad.add(len) = c;
-            // Give a soundalike score of 0, compute the score as if deleting one character.
-            suggest_list::add(
-                su,
-                SugTarget::Main,
-                word.as_ptr(),
-                (*su).badlen,
-                (3 * SCORE_REP) / 4,
-                0,
-                true,
-                (*su).sallang,
-                false,
-            );
-        }
+fn try_special(su: &mut SugInfo) {
+    let mut word = [0u8; MAXWLEN];
+    // Recognize a word that is repeated: "the the".
+    let text = su.fbadword_bytes();
+    let len = text
+        .iter()
+        .position(|b| *b == b' ' || *b == b'\t')
+        .unwrap_or(text.len());
+    let rest = &text[len..];
+    let rest = &rest[rest
+        .iter()
+        .take_while(|b| **b == b' ' || **b == b'\t')
+        .count()..];
+    if rest.len() == len && text[..len] == *rest {
+        // Include badflags: if the badword is onecap or allcap use that for the goodword
+        // too: "The the" -> "The".
+        characters::make_case_slice(&text[..len], &mut word, su.badflags);
+        let badlen = su.badlen;
+        let sallang = su.sallang;
+        // Give a soundalike score of 0, compute the score as if deleting one character.
+        suggest_list::add(
+            su,
+            SugTarget::Main,
+            characters::cstr_slice(&word),
+            badlen,
+            (3 * SCORE_REP) / 4,
+            0,
+            true,
+            sallang,
+            false,
+        );
     }
 }
 /// Try finding suggestions by adding/removing/swapping letters.
-unsafe fn try_change(su: *mut SugInfo) {
+fn try_change(su: &mut SugInfo) {
+    let mut fword = [0u8; MAXWLEN]; // copy of the bad word, case-folded
+    let folded = su.fbadword_bytes();
+    let n = folded.len();
+    fword[..n].copy_from_slice(folded);
+    // SAFETY: `su.badptr` is a valid NUL-terminated line pointer of at least `su.badlen` bytes.
+    let (tail, full_len) = unsafe {
+        (
+            bytes(su.badptr.add(su.badlen as usize)),
+            bytes(su.badptr).len(),
+        )
+    };
+    characters::casefold_curwin(tail, &mut fword[n..]);
+    // Make sure the resulting text is not longer than the original text.
+    if full_len < MAXWLEN {
+        fword[full_len] = 0;
+    }
+    // SAFETY: Main-thread iteration over current window's `b_langp` array of live `LangP`s.
     unsafe {
-        let mut fword = [0u8; MAXWLEN]; // copy of the bad word, case-folded
-        let folded = bytes((*su).fbadword.as_ptr());
-        let n = folded.len();
-        fword[..n].copy_from_slice(folded);
-        let p = (*su).badptr.add((*su).badlen as usize);
-        characters::reovim_spell_casefold(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
-            p,
-            bytes(p).len() as i32,
-            fword.as_mut_ptr().add(n),
-            (MAXWLEN - n) as i32,
-        );
-        // Make sure the resulting text is not longer than the original text.
-        let n = bytes((*su).badptr).len();
-        if n < MAXWLEN {
-            fword[n] = 0;
-        }
         let langs = suggest_list::win_langs();
         for lpi in 0..(*langs).len {
             let lp = (*langs).data.cast::<LangP>().add(lpi as usize);
@@ -289,55 +289,60 @@ unsafe fn try_change(su: *mut SugInfo) {
     }
 }
 /// Find suggestions for the internal method indicated by the 'spellsuggest' flags.
-unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
-    unsafe {
+fn suggest_intern(su: &mut SugInfo, interactive: bool) {
+    // SAFETY: Main-thread read of `sps_flags` and `.sug` loader upcall.
+    let flags = unsafe {
         let flags = *sps_flags.get();
         // Load the .sug file(s) that are available and not done yet.
         sugload::reovim_spell_sugload_files();
-        // 1. Try special cases, such as repeating a word: "the the" -> "the".
-        try_special(su);
-        // 2. Try inserting/deleting/swapping/changing a letter, use REP entries or split up
-        // the word in two.
-        try_change(su);
-        // For the resulting top-scorers compute the sound-a-like score.
-        if flags & SPS_DOUBLE != 0 {
-            suggest_list::score_comp_sal(su);
+        flags
+    };
+    // 1. Try special cases, such as repeating a word: "the the" -> "the".
+    try_special(su);
+    // 2. Try inserting/deleting/swapping/changing a letter, use REP entries or split up
+    // the word in two.
+    try_change(su);
+    // For the resulting top-scorers compute the sound-a-like score.
+    if flags & SPS_DOUBLE != 0 {
+        suggest_list::score_comp_sal(su);
+    }
+    // 3. Try finding sound-a-like words.
+    if flags & SPS_FAST == 0 {
+        if flags & SPS_BEST != 0 {
+            // Adjust the word score for the suggestions found so far for how they sound
+            // like.
+            suggest_list::rescore(su);
         }
-        // 3. Try finding sound-a-like words.
-        if flags & SPS_FAST == 0 {
-            if flags & SPS_BEST != 0 {
-                // Adjust the word score for the suggestions found so far for how they sound
-                // like.
-                suggest_list::rescore(su);
+        suggest_sound::prep();
+        su.sfmaxscore = SCORE_MAXINIT * 3;
+        for (round, max) in SCORE_SFMAX.iter().enumerate() {
+            if round > 0 && su.ga.len() as i32 >= suggest_list::clean_count(su) {
+                break;
             }
-            suggest_sound::prep();
-            (*su).sfmaxscore = SCORE_MAXINIT * 3;
-            for (round, max) in SCORE_SFMAX.iter().enumerate() {
-                if round > 0 && (*su).ga.len() as i32 >= suggest_list::clean_count(&*su) {
-                    break;
-                }
-                (*su).maxscore = *max;
-                suggest_sound::try_soundalike(su);
-            }
-            (*su).maxscore = (*su).sfmaxscore;
-            suggest_sound::finish();
+            su.maxscore = *max;
+            suggest_sound::try_soundalike(su);
         }
+        su.maxscore = su.sfmaxscore;
+        suggest_sound::finish();
+    }
 
-        // When CTRL-C was hit while searching do show the results. Only clear *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() when
-        // using a command, not for spellsuggest().
+    // When CTRL-C was hit while searching do show the results. Only clear got_int when
+    // using a command, not for spellsuggest().
+    // SAFETY: Main-thread interrupt check and optional `plain_vgetc` drain on interactive mode.
+    unsafe {
         os_breakcheck();
         if interactive && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
             plain_vgetc();
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() = false;
         }
+    }
 
-        if flags & SPS_DOUBLE == 0 && !(*su).ga.is_empty() {
-            if flags & SPS_BEST != 0 {
-                // Adjust the word score for how it sounds like.
-                suggest_list::rescore(su);
-            }
-            finish_list(su);
+    if flags & SPS_DOUBLE == 0 && !su.ga.is_empty() {
+        if flags & SPS_BEST != 0 {
+            // Adjust the word score for how it sounds like.
+            suggest_list::rescore(su);
         }
+        finish_list(su);
     }
 }
 
@@ -430,9 +435,10 @@ pub unsafe fn find_suggest(
         (*su).fbadword[len] = 0;
 
         // get caps flags for bad word
-        (*su).badflags = suggest_score::badword_captype(badptr, badptr.add(len));
+        let su_ref = &mut *su;
+        su_ref.badflags = suggest_score::badword_captype(&su_ref.badword[..len]);
         if need_cap {
-            (*su).badflags |= WF_ONECAP;
+            su_ref.badflags |= WF_ONECAP;
         }
 
         // Find the default language for sound folding.
@@ -444,44 +450,44 @@ pub unsafe fn find_suggest(
         for i in 0..(*buf_langs).len {
             let lp = (*buf_langs).data.cast::<LangP>().add(i as usize);
             if !(*lp).sallang.is_null() {
-                (*su).sallang = (*lp).sallang;
+                su_ref.sallang = (*lp).sallang;
                 break;
             }
         }
         // Soundfold the bad word with the default sound folding.
-        if !(*su).sallang.is_null() {
-            phonetic::reovim_spell_phonetic_fold(
-                (*su).sallang,
-                (*su).fbadword.as_mut_ptr(),
+        if !su_ref.sallang.is_null() {
+            let fbad = su_ref.fbadword;
+            phonetic::fold(
+                &*su_ref.sallang,
+                characters::cstr_slice(&fbad),
                 true,
-                (*su).sal_badword.as_mut_ptr(),
+                &mut su_ref.sal_badword,
             );
         }
 
         // If the word is not capitalised and spell_check() doesn't complain, then it is only
         // bad because of the missing capital. Suggest the capitalised word.
         if !suggest_score::isupper(utf8::reovim_utf_ptr2char(badptr)) && !flagged {
-            characters::reovim_spell_make_case(
-                (*su).badword.as_mut_ptr(),
-                buf.as_mut_ptr(),
-                WF_ONECAP,
-            );
+            characters::make_case_slice(su_ref.badword_bytes(), &mut buf, WF_ONECAP);
+            let badlen = su_ref.badlen;
+            let sallang = su_ref.sallang;
             suggest_list::add(
-                su,
+                su_ref,
                 SugTarget::Main,
-                buf.as_ptr(),
-                (*su).badlen,
+                characters::cstr_slice(&buf),
+                badlen,
                 SCORE_ICASE,
                 0,
                 true,
-                (*su).sallang,
+                sallang,
                 false,
             );
         }
 
         // Ban the bad word itself. It may appear in another region.
         if banbadword {
-            (*su).add_banned_bytes(bytes((*su).badword.as_ptr()));
+            let bad_copy = su_ref.badword_bytes().to_vec();
+            su_ref.add_banned_bytes(&bad_copy);
         }
 
         // Make a copy of 'spellsuggest', because the expression may change it.
@@ -501,22 +507,22 @@ pub unsafe fn find_suggest(
             if item.starts_with(b"expr:") {
                 if !EXPR_BUSY.swap(true, Ordering::Relaxed) {
                     reovim_spell_sugdrive_expr_each(
-                        (*su).badword.as_mut_ptr(),
+                        su_ref.badword.as_mut_ptr(),
                         buf.as_mut_ptr().add(5),
                         visit,
-                        su.cast(),
+                        (su_ref as *mut SugInfo).cast(),
                     );
-                    finish_list(su);
+                    finish_list(su_ref);
                     EXPR_BUSY.store(false, Ordering::Relaxed);
                 }
             } else if item.starts_with(b"file:") {
                 // Use list of suggestions in a file.
-                suggest_file(su, buf.as_ptr().add(5));
+                suggest_file(su_ref, buf.as_ptr().add(5));
             } else if item.starts_with(b"timeout:") {
                 *spell_suggest_timeout.get() = atoi(&item[8..]);
             } else if !did_intern {
                 // Use internal method once.
-                suggest_intern(su, interactive);
+                suggest_intern(su_ref, interactive);
                 if *sps_flags.get() & SPS_DOUBLE != 0 {
                     do_combine = true;
                 }
@@ -526,7 +532,7 @@ pub unsafe fn find_suggest(
 
         if do_combine {
             // Combine the two list of suggestions.
-            suggest_list::score_combine(su);
+            suggest_list::score_combine(su_ref);
         }
     }
 }

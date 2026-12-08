@@ -5,7 +5,6 @@ use crate::spell_dictionary as dictionary;
 use crate::spell_models::Slang;
 use crate::spell_suggest_list::Suggest;
 use crate::spell_suggest_walk::TryState;
-use core::ffi::{CStr, c_void};
 use reovim_base::{
     grapheme::{self, utf8proc_grapheme_break_stateful},
     text::case_compare,
@@ -32,12 +31,14 @@ const WF_KEEPCAP: i32 = 0x80;
 const WF_MIXCAP: i32 = 0x20;
 
 #[inline]
-pub unsafe fn tofold(c: i32) -> i32 {
+pub fn tofold(c: i32) -> i32 {
     if c >= 128 {
         utf8proc::fold_single(c)
+    } else if let Ok(idx) = usize::try_from(c) {
+        // SAFETY: `spelltab` is initialized on the main thread for ASCII codepoints `0..128`.
+        unsafe { i32::from((*spelltab.get()).fold[idx]) }
     } else {
-        // SAFETY: `spelltab` is initialized for ASCII codepoints `0..128`.
-        unsafe { i32::from((*spelltab.get()).fold[c as usize]) }
+        c
     }
 }
 pub use characters::upper as isupper;
@@ -50,46 +51,35 @@ pub unsafe fn char_len(p: *const u8) -> i32 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-                && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0,
+            characters::arabic_shaping(),
         )
     }
 }
 /// Whether a word with compound flag `flag` can follow the compound words so far.
-pub unsafe fn can_be_compound(
-    sp: *const c_void,
-    slang: *mut Slang,
-    compflags: *mut u8,
-    flag: i32,
-) -> bool {
-    // SAFETY: Caller passes valid `TryState`, `Slang`, and writable `compflags` buffer.
-    unsafe {
-        let sp = &*sp.cast::<TryState>();
-        let complen = usize::from(sp.complen);
-        let compsplit = usize::from(sp.compsplit);
-        // If the flag doesn't appear in sl_compstartflags or sl_compallflags then it can't
-        // possibly compound.
-        let flags = if complen == compsplit {
-            (*slang).sl_compstartflags.as_slice()
-        } else {
-            (*slang).sl_compallflags.as_slice()
-        };
-        if !crate::spell_characters::byte_in_cstr_bytes(flags, flag) {
-            return false;
-        }
-        // If there are no wildcards, we can check if the flags collected so far possibly can
-        // form a match with COMPOUNDRULE patterns. This only makes sense when we have two or
-        // more words.
-        if (*slang).sl_comprules.is_some() && complen > compsplit {
-            *compflags.add(complen) = flag as u8;
-            *compflags.add(complen + 1) = 0;
-            let v =
-                dictionary::reovim_spell_dictionary_compound_rule(slang, compflags.add(compsplit));
-            *compflags.add(complen) = 0;
-            return v;
-        }
-        true
+pub fn can_be_compound(sp: &TryState, slang: &Slang, compflags: &mut [u8], flag: i32) -> bool {
+    let complen = usize::from(sp.complen);
+    let compsplit = usize::from(sp.compsplit);
+    // If the flag doesn't appear in sl_compstartflags or sl_compallflags then it can't
+    // possibly compound.
+    let flags = if complen == compsplit {
+        slang.sl_compstartflags.as_slice()
+    } else {
+        slang.sl_compallflags.as_slice()
+    };
+    if !characters::byte_in_cstr_bytes(flags, flag) {
+        return false;
     }
+    // If there are no wildcards, we can check if the flags collected so far possibly can
+    // form a match with COMPOUNDRULE patterns. This only makes sense when we have two or
+    // more words.
+    if slang.sl_comprules.is_some() && complen > compsplit {
+        compflags[complen] = flag as u8;
+        compflags[complen + 1] = 0;
+        let v = dictionary::compound_rule_safe(slang, &compflags[compsplit..=complen]);
+        compflags[complen] = 0;
+        return v;
+    }
+    true
 }
 /// Pure Safe Rust bonus adjuster for frequent words in suggestion scoring.
 pub const fn apply_wordcount_bonus(score: i32, count: i32, split: bool) -> i32 {
@@ -108,10 +98,8 @@ pub const fn apply_wordcount_bonus(score: i32, count: i32, split: bool) -> i32 {
     if adjusted < 0 { 0 } else { adjusted }
 }
 /// Adjust `score` for how often `word` was seen; a split word gets half the bonus.
-pub unsafe fn wordcount_adj(slang: *mut Slang, score: i32, word: *const u8, split: bool) -> i32 {
-    // SAFETY: Caller passes a live `Slang` and NUL-terminated `word`.
-    let count = unsafe { (*slang).wordcount(CStr::from_ptr(word.cast()).to_bytes()) };
-    match count {
+pub fn wordcount_adj(slang: &Slang, score: i32, word: &[u8], split: bool) -> i32 {
+    match slang.wordcount(word) {
         Some(c) => apply_wordcount_bonus(score, i32::from(c), split),
         None => score,
     }
@@ -163,19 +151,12 @@ pub fn badword_captype_bytes(
 
 /// Like captype() but for a KEEPCAP word add ONECAP if the word starts with a capital, and
 /// ALLCAP/MIXCAP by counting upper and lower case letters.
-pub unsafe fn badword_captype(word: *const u8, end: *const u8) -> i32 {
-    // SAFETY: Caller passes valid byte range `word..end`.
-    unsafe {
-        let flags = characters::reovim_spell_caps(word, end);
-        if flags & WF_KEEPCAP == 0 {
-            return flags;
-        }
-        let len = end.offset_from(word).max(0) as usize;
-        let bytes = core::slice::from_raw_parts(word, len);
-        let arabic = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0;
-        badword_captype_bytes(bytes, flags, arabic, |ch| isupper(ch))
+pub fn badword_captype(word: &[u8]) -> i32 {
+    let flags = characters::caps_slice(word);
+    if flags & WF_KEEPCAP == 0 {
+        return flags;
     }
+    badword_captype_bytes(word, flags, characters::arabic_shaping(), isupper)
 }
 /// Pure Safe Rust decoder for suggestion-table word offsets (exact inverse of
 /// `spell_sugtable::encode_sug_offset`). Returns `(decoded_offset, bytes_consumed)`.
@@ -200,27 +181,10 @@ pub fn decode_sug_offset(bytes: &[u8]) -> Option<(i32, usize)> {
         Some((n * 255 + (b1 - 1), 4))
     }
 }
-/// Opposite of offset2bytes(): read a word number from the suggestion table.
-pub unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
-    // SAFETY: Caller passes a valid cursor pointer into a NUL-terminated suggestion table.
-    unsafe {
-        let p = *pp;
-        let raw = CStr::from_ptr(p.cast()).to_bytes();
-        let (nr, consumed) = decode_sug_offset(raw).unwrap_or((0, 0));
-        *pp = p.add(consumed);
-        nr
-    }
-}
-/// Pure Safe Rust check for whether `c1` and `c2` are in the same MAP class.
-pub fn similar_chars_ref(slang: &Slang, c1: i32, c2: i32) -> bool {
+/// Whether `c1` and `c2` are in the same MAP class.
+pub fn similar_chars(slang: &Slang, c1: i32, c2: i32) -> bool {
     let m1 = slang.map_class(c1);
     m1 != 0 && m1 == slang.map_class(c2)
-}
-
-/// Whether `c1` and `c2` are in the same MAP class.
-pub unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
-    // SAFETY: Caller passes a live `Slang`.
-    unsafe { similar_chars_ref(&*slang, c1, c2) }
 }
 /// Pure Safe Rust comparator for primary and alternate suggestion scores (`-1`/`0`/`1`).
 pub const fn cmp_suggestion_scores(score1: i32, alt1: i32, score2: i32, alt2: i32) -> i32 {
@@ -395,15 +359,8 @@ pub fn soundalike_score_bytes(mut goodsound: &[u8], mut badsound: &[u8]) -> i32 
 
 /// Score for the difference between two sound-folded words: at most two changes are
 /// recognized, anything else is `SCORE_MAXMAX`.
-pub unsafe fn soundalike_score(goodstart: *const u8, badstart: *const u8) -> i32 {
-    // SAFETY: Caller passes valid NUL-terminated C strings.
-    let (good, bad) = unsafe {
-        (
-            CStr::from_ptr(goodstart.cast()).to_bytes(),
-            CStr::from_ptr(badstart.cast()).to_bytes(),
-        )
-    };
-    soundalike_score_bytes(good, bad)
+pub fn soundalike_score(goodsound: &[u8], badsound: &[u8]) -> i32 {
+    soundalike_score_bytes(goodsound, badsound)
 }
 
 /// Decode UTF-8 `word` into codepoints followed by a `0`; returns the count including that `0`.
@@ -572,47 +529,32 @@ pub fn edit_score_limit_with(
 }
 
 /// Edit score between `badword` and `goodword`, the most accurate (and slowest) method.
-pub unsafe fn edit_score(slang: *mut Slang, badword: *const u8, goodword: *const u8) -> i32 {
-    // SAFETY: Caller passes optional live `slang` and valid NUL-terminated `badword`/`goodword`.
-    unsafe {
-        let bad = CStr::from_ptr(badword.cast()).to_bytes();
-        let good = CStr::from_ptr(goodword.cast()).to_bytes();
-        let has_map = !slang.is_null() && (*slang).sl_has_map;
-        edit_score_with(bad, good, |bc, gc| {
-            if tofold(bc) == tofold(gc) {
-                SCORE_ICASE
-            } else if has_map && similar_chars(slang, gc, bc) {
-                SCORE_SIMILAR
-            } else {
-                SCORE_SUBST
-            }
-        })
-    }
+pub fn edit_score(slang: Option<&Slang>, badword: &[u8], goodword: &[u8]) -> i32 {
+    let mapped_slang = slang.filter(|s| s.sl_has_map);
+    edit_score_with(badword, goodword, |bc, gc| {
+        if tofold(bc) == tofold(gc) {
+            SCORE_ICASE
+        } else if mapped_slang.is_some_and(|s| similar_chars(s, gc, bc)) {
+            SCORE_SIMILAR
+        } else {
+            SCORE_SUBST
+        }
+    })
 }
 
 /// Like `edit_score` but gives up above `limit`, which makes it much faster: follows the
 /// cheapest alternatives first and keeps the others on a small stack.
-pub unsafe fn edit_score_limit(
-    slang: *mut Slang,
-    badword: *const u8,
-    goodword: *const u8,
-    limit: i32,
-) -> i32 {
-    // SAFETY: Caller passes optional live `slang` and valid NUL-terminated `badword`/`goodword`.
-    unsafe {
-        let bad = CStr::from_ptr(badword.cast()).to_bytes();
-        let good = CStr::from_ptr(goodword.cast()).to_bytes();
-        let has_map = !slang.is_null() && (*slang).sl_has_map;
-        edit_score_limit_with(bad, good, limit, |bc, gc| {
-            if tofold(bc) == tofold(gc) {
-                SCORE_ICASE
-            } else if has_map && similar_chars(slang, gc, bc) {
-                SCORE_SIMILAR
-            } else {
-                SCORE_SUBST
-            }
-        })
-    }
+pub fn edit_score_limit(slang: Option<&Slang>, badword: &[u8], goodword: &[u8], limit: i32) -> i32 {
+    let mapped_slang = slang.filter(|s| s.sl_has_map);
+    edit_score_limit_with(badword, goodword, limit, |bc, gc| {
+        if tofold(bc) == tofold(gc) {
+            SCORE_ICASE
+        } else if mapped_slang.is_some_and(|s| similar_chars(s, gc, bc)) {
+            SCORE_SIMILAR
+        } else {
+            SCORE_SUBST
+        }
+    })
 }
 
 #[cfg(test)]

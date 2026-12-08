@@ -1,13 +1,10 @@
 //! SAL/SOFO phonetic rules retain dictionary ordering and Native output bounds.
-use crate::spell_characters::class;
+use crate::spell_characters::{self as characters, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL, class};
 use crate::spell_dictionary::field;
+use crate::spell_models::{Language, SalTable, Slang};
 use crate::spell_output::window;
-use crate::{
-    spell_characters::{self as characters, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
-    spell_models::{Language, SalTable, Slang},
-};
 use core::ffi::CStr;
-use reovim_base::{allocation, garray::GArray, text, unicode, utf8};
+use reovim_base::{allocation, garray::GArray, unicode, utf8};
 
 /// Pure Safe Rust SOFO soundfolding from `input` into NUL-terminated `res`.
 pub fn sofo_bytes(
@@ -43,14 +40,9 @@ pub fn sofo_bytes(
     res[ri] = 0;
 }
 
-unsafe fn sofo(p: *mut Slang, input: *const u8, res: *mut u8) {
-    // SAFETY: Caller passes a live `Slang`, NUL-terminated `input`, and writable 254-byte `res`.
-    unsafe {
-        let slang = &*p;
-        let bytes = CStr::from_ptr(input.cast()).to_bytes();
-        let out = &mut *res.cast::<[u8; 254]>();
-        sofo_bytes(slang, bytes, out, |c| class(c));
-    }
+/// Safe SOFO soundfolding from `input` into NUL-terminated `res`.
+pub fn sofo(slang: &Slang, input: &[u8], res: &mut [u8; 254]) {
+    sofo_bytes(slang, input, res, class);
 }
 /// Pure Safe Rust check for whether `bytes` contains the phonetic `"^^"` marker.
 pub fn contains_double_caret(bytes: &[u8]) -> bool {
@@ -270,67 +262,56 @@ pub fn sal_wide(
     res[len] = 0;
 }
 
-unsafe fn sal(slang: *mut Slang, input: *const u8, res: *mut u8) {
-    // SAFETY: Caller passes a live `Slang`, NUL-terminated `input`, and writable 254-byte `res`.
-    unsafe {
-        let slang_ref = &*slang;
-        let bytes = CStr::from_ptr(input.cast()).to_bytes();
-        let w = window();
-        let mut wide = [0i32; 254];
-        let mut white = false;
-        let mut wordlen = 0usize;
-        let mut offset = 0usize;
-        while offset < bytes.len() {
-            let (step, mut c) = utf8::decode_with_length_slice(&bytes[offset..]);
-            let start = input.add(offset);
-            offset += step.max(1).min(bytes.len() - offset);
-            if slang_ref.sl_rem_accents {
-                if class(c) == 0 {
-                    if white {
-                        continue;
-                    }
-                    c = 32;
-                    white = true;
-                } else {
-                    white = false;
-                    if !characters::reovim_spell_isword_nmw(start, w) {
-                        continue;
-                    }
+/// Safe SAL soundfolding from `input` into NUL-terminated `res`.
+pub fn sal(slang: &Slang, input: &[u8], res: &mut [u8; 254]) {
+    // SAFETY: `window()` returns the active main-thread window pointer.
+    let w = unsafe { window() };
+    let mut wide = [0i32; 254];
+    let mut white = false;
+    let mut wordlen = 0usize;
+    let mut offset = 0usize;
+    while offset < input.len() {
+        let (step, mut c) = utf8::decode_with_length_slice(&input[offset..]);
+        offset += step.max(1).min(input.len() - offset);
+        if slang.sl_rem_accents {
+            if class(c) == 0 {
+                if white {
+                    continue;
+                }
+                c = 32;
+                white = true;
+            } else {
+                white = false;
+                if !characters::is_word_char_curwin(c) {
+                    continue;
                 }
             }
-            wide[wordlen] = c;
-            wordlen += 1;
         }
-        wide[wordlen] = 0;
-        let out = &mut *res.cast::<[u8; 254]>();
-        sal_wide(slang_ref, &mut wide, wordlen, out, |slice| {
-            characters::reovim_spell_isword_wide(slice.as_ptr(), w)
-        });
+        wide[wordlen] = c;
+        wordlen += 1;
+    }
+    wide[wordlen] = 0;
+    sal_wide(slang, &mut wide, wordlen, res, |slice| {
+        // SAFETY: `slice` is a subslice of NUL-terminated `wide`, and `w` is the live window.
+        unsafe { characters::reovim_spell_isword_wide(slice.as_ptr(), w) }
+    });
+}
+
+/// Safe phonetic soundfolding (`SOFO` or `SAL`) from `input` into NUL-terminated `res`.
+pub fn fold(slang: &Slang, input: &[u8], folded: bool, res: &mut [u8; 254]) {
+    if slang.sl_sal.is_sofo() {
+        sofo(slang, input, res);
+    } else if folded {
+        sal(slang, input, res);
+    } else {
+        let mut scratch = [0u8; 254];
+        characters::casefold_curwin(input, &mut scratch);
+        sal(slang, characters::cstr_slice(&scratch), res);
     }
 }
-unsafe fn fold(p: *mut Slang, input: *mut u8, folded: bool, res: *mut u8) {
-    unsafe {
-        if (*p).sl_sal.is_sofo() {
-            sofo(p, input, res);
-        } else {
-            let mut scratch = [0u8; 254];
-            let word = if folded {
-                input
-            } else {
-                characters::reovim_spell_casefold(
-                    window(),
-                    input,
-                    text::length(input) as i32,
-                    scratch.as_mut_ptr(),
-                    254,
-                );
-                scratch.as_mut_ptr()
-            };
-            sal(p, word, res);
-        }
-    }
-}
+
 unsafe fn eval(word: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid NUL-terminated `word` on the main thread.
     unsafe {
         let w = window();
         let syn = characters::syntax(w);
@@ -342,7 +323,8 @@ unsafe fn eval(word: *const u8) -> *mut u8 {
                 let p = (*language).lp_slang;
                 if (*p).sl_sal.has_rules() {
                     let mut sound = [0u8; 254];
-                    fold(p, word.cast_mut(), false, sound.as_mut_ptr());
+                    let bytes = CStr::from_ptr(word.cast()).to_bytes();
+                    fold(&*p, bytes, false, &mut sound);
                     return allocation::reovim_xstrdup(sound.as_ptr());
                 }
                 i += 1;
@@ -351,15 +333,13 @@ unsafe fn eval(word: *const u8) -> *mut u8 {
         allocation::reovim_xstrdup(word)
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
+
 /// # Safety
-/// Input dictionary/rule records and buffers obey the original Native spell contract.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_spell_phonetic_sofo,sofo,(p:*mut Slang,w:*const u8,r:*mut u8)->());
-export!(reovim_spell_phonetic_sal,sal,(p:*mut Slang,w:*const u8,r:*mut u8)->());
-export!(reovim_spell_phonetic_fold,fold,(p:*mut Slang,w:*mut u8,f:bool,r:*mut u8)->());
-export!(reovim_spell_phonetic_eval,eval,(w:*const u8)->*mut u8);
+/// `word` is a valid NUL-terminated C string on the main thread.
+pub unsafe extern "C-unwind" fn reovim_spell_phonetic_eval(word: *const u8) -> *mut u8 {
+    // SAFETY: Forwarded to `eval` with caller's NUL-terminated `word`.
+    unsafe { eval(word) }
+}
 
 /// Pure Safe Rust check for whether a SAL rule suffix contains the `<` follow-up directive.
 pub fn sal_rules_has_followup(rules: &[u8]) -> bool {

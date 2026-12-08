@@ -87,12 +87,7 @@ unsafe fn fill_tree(spin: &mut SpellInfo, slang: *mut Slang) -> i32 {
                 if c == 0 {
                     // Sound-fold the word.
                     tword[d] = 0;
-                    phonetic::reovim_spell_phonetic_fold(
-                        slang,
-                        tword.as_mut_ptr(),
-                        true,
-                        tsalword.as_mut_ptr(),
-                    );
+                    phonetic::fold(&*slang, &tword[..d], true, &mut tsalword);
                     // The word count is stored in the flags and region fields.
                     if wordtree::add_word(
                         spin,

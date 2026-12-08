@@ -366,7 +366,11 @@ unsafe fn trie_walk(
         }
         macro_rules! go_deeper {
             ($add:expr) => {
-                suggest_list::go_deeper(stack.cast(), depth, $add)
+                suggest_list::go_deeper(
+                    core::slice::from_raw_parts_mut(stack, MAXWLEN),
+                    depth as usize,
+                    $add,
+                )
             };
         }
 
@@ -413,11 +417,13 @@ unsafe fn trie_walk(
                                     i32::from((*sp).fidx),
                                     badptr,
                                 ) as isize;
-                                let flags =
-                                    suggest_score::badword_captype(badptr, badptr.offset(n));
+                                let n_u = n.max(0) as usize;
+                                let badlen_u = ((*su).badlen as isize).max(n).max(0) as usize;
+                                let flags = suggest_score::badword_captype(
+                                    core::slice::from_raw_parts(badptr, n_u),
+                                );
                                 (*su).badflags = suggest_score::badword_captype(
-                                    badptr.offset(n),
-                                    badptr.offset((*su).badlen as isize),
+                                    core::slice::from_raw_parts(badptr.add(n_u), badlen_u - n_u),
                                 );
                                 go_deeper!(0);
                                 depth += 1;
@@ -538,17 +544,20 @@ unsafe fn trie_walk(
                                 {
                                     *preword.add(usize::from((*sp).prewordlen)) = 0;
                                     let newscore = suggest_score::wordcount_adj(
-                                        slang,
+                                        &*slang,
                                         (*sp).score,
-                                        preword.add(usize::from((*sp).prewordlen)),
+                                        CStr::from_ptr(
+                                            preword.add(usize::from((*sp).prewordlen)).cast(),
+                                        )
+                                        .to_bytes(),
                                         (*sp).prewordlen > 0,
                                     );
                                     // Add the suggestion if the score isn't too bad.
                                     if newscore <= (*su).maxscore {
                                         suggest_list::add(
-                                            su,
+                                            &mut *su,
                                             SugTarget::Main,
-                                            preword,
+                                            CStr::from_ptr(preword.cast()).to_bytes(),
                                             i32::from((*sp).splitfidx) - repextra,
                                             newscore,
                                             0,
@@ -625,7 +634,12 @@ unsafe fn trie_walk(
                             ptr::copy_nonoverlapping(tsplit, pword, strlen(tsplit) + 1);
                         } else if flags & WF_KEEPCAP != 0 {
                             // Must find the word in the keep-case tree.
-                            suggest_sound::find_keepcap_word(slang, tsplit, pword);
+                            let pre_off = usize::from((*sp).prewordlen);
+                            suggest_sound::find_keepcap_word(
+                                &*slang,
+                                CStr::from_ptr(tsplit.cast()).to_bytes(),
+                                core::slice::from_raw_parts_mut(pword, MAXWLEN * 3 - pre_off),
+                            );
                         } else {
                             // Include badflags: If the badword is onecap or allcap use that
                             // for the goodword too. But if the badword is allcap and it's
@@ -691,7 +705,12 @@ unsafe fn trie_walk(
                             if soundfold {
                                 // For soundfolded words we need to find the original words,
                                 // the edit distance and then add them.
-                                suggest_sound::add_sound_suggest(su, preword, (*sp).score, lp);
+                                suggest_sound::add_sound_suggest(
+                                    &mut *su,
+                                    CStr::from_ptr(preword.cast()).to_bytes(),
+                                    (*sp).score,
+                                    &*lp,
+                                );
                             } else if (*sp).fidx > 0 {
                                 // Give a penalty when changing non-word char to word char,
                                 // e.g., "thes," -> "these".
@@ -705,18 +724,18 @@ unsafe fn trie_walk(
 
                                 // Give a bonus to words seen before.
                                 let score = suggest_score::wordcount_adj(
-                                    slang,
+                                    &*slang,
                                     (*sp).score + newscore,
-                                    pword,
+                                    CStr::from_ptr(pword.cast()).to_bytes(),
                                     (*sp).prewordlen > 0,
                                 );
 
                                 // Add the suggestion if the score isn't too bad.
                                 if score <= (*su).maxscore {
                                     suggest_list::add(
-                                        su,
+                                        &mut *su,
                                         SugTarget::Main,
-                                        preword,
+                                        CStr::from_ptr(preword.cast()).to_bytes(),
                                         i32::from((*sp).fidx) - repextra,
                                         score,
                                         0,
@@ -737,9 +756,9 @@ unsafe fn trie_walk(
                                             );
 
                                             suggest_list::add(
-                                                su,
+                                                &mut *su,
                                                 SugTarget::Main,
-                                                preword,
+                                                CStr::from_ptr(preword.cast()).to_bytes(),
                                                 i32::from((*sp).fidx) - repextra,
                                                 score + SCORE_ICASE,
                                                 0,
@@ -791,9 +810,9 @@ unsafe fn trie_walk(
                                     || i32::from((*sp).complen) + 1 - i32::from((*sp).compsplit)
                                         < (*slang).sl_compmax)
                                 && suggest_score::can_be_compound(
-                                    sp.cast(),
-                                    slang,
-                                    compflags,
+                                    &*sp,
+                                    &*slang,
+                                    core::slice::from_raw_parts_mut(compflags, MAXWLEN),
                                     (flags as u32 >> 24) as i32,
                                 )
                             {
@@ -847,8 +866,12 @@ unsafe fn trie_walk(
                                     }
 
                                     // Give a bonus to words seen before.
-                                    newscore =
-                                        suggest_score::wordcount_adj(slang, newscore, pword, true);
+                                    newscore = suggest_score::wordcount_adj(
+                                        &*slang,
+                                        newscore,
+                                        CStr::from_ptr(pword.cast()).to_bytes(),
+                                        true,
+                                    );
                                 }
 
                                 if try_deeper!(newscore) {
@@ -914,9 +937,13 @@ unsafe fn trie_walk(
                                         i32::from((*sp).fidx),
                                         badptr,
                                     ) as isize;
+                                    let n_u = n.max(0) as usize;
+                                    let badlen_u = ((*su).badlen as isize).max(n).max(0) as usize;
                                     (*su).badflags = suggest_score::badword_captype(
-                                        badptr.offset(n),
-                                        badptr.offset((*su).badlen as isize),
+                                        core::slice::from_raw_parts(
+                                            badptr.add(n_u),
+                                            badlen_u - n_u,
+                                        ),
                                     );
 
                                     // Restart at top of the tree.
@@ -1049,7 +1076,7 @@ unsafe fn trie_walk(
                                         } else if !soundfold
                                             && (*slang).sl_has_map
                                             && suggest_score::similar_chars(
-                                                slang,
+                                                &*slang,
                                                 ptr2char(tchar),
                                                 ptr2char(fchar),
                                             )
