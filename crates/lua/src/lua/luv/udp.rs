@@ -131,16 +131,17 @@ unsafe extern "C" fn udp_recv_cb(
     unsafe {
         let buffer = buf.cast::<UvBuf>().as_ref();
         let base = buffer.map_or(ptr::null_mut(), |buffer| buffer.base);
+        let owned_buf = if (flags & UDP_MMSG_FREE != 0) || udp_recv_should_free_buf(flags) {
+            crate::lua::OwnedCAlloc::from_libc(base)
+        } else {
+            crate::lua::OwnedCAlloc::null()
+        };
         if flags & UDP_MMSG_FREE != 0 {
-            libc::free(base.cast());
             return;
         }
 
         let data = handle::data(raw);
         if data.is_null() {
-            if flags & UDP_MMSG_CHUNK == 0 {
-                libc::free(base.cast());
-            }
             return;
         }
         let s = LuvStack::from_raw((*(*data).ctx).state);
@@ -152,9 +153,7 @@ unsafe extern "C" fn udp_recv_cb(
         } else {
             s.push_bytes(core::slice::from_raw_parts(base, nread as usize));
         }
-        if udp_recv_should_free_buf(flags) {
-            libc::free(base.cast());
-        }
+        drop(owned_buf);
 
         if addr.is_null() {
             s.push_nil();

@@ -1816,12 +1816,11 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
             match result.kind {
                 1 => lua.push_number(result.data.number as f64),
                 2 => {
-                    let s = result.data.string;
+                    let s = crate::lua::OwnedCAlloc::from_xmalloc(result.data.string);
                     if s.is_null() {
                         lua.push_bytes(&[]);
                     } else {
-                        lua.push_cstr(core::ffi::CStr::from_ptr(s.cast()));
-                        crate::allocation::xfree(s.cast());
+                        lua.push_cstr(core::ffi::CStr::from_ptr(s.as_ptr().cast()));
                     }
                 }
                 6 => lua.push_number(result.data.float),
@@ -2273,10 +2272,15 @@ runtime!(reovim_lua_funcref_str,(h,reference:i32,arena:*mut Arena)->*mut u8,{
                 let source = *info.byte_add(crate::lua::converter::executor::retired::LUA_DEBUG_SOURCE).cast::<*const u8>();
                 let line = *info.byte_add(crate::lua::converter::executor::retired::LUA_DEBUG_DEFINED).cast::<i32>();
                 if *source == b'@' && line >= 0 {
-                    let source = retired::home_replace_save(ptr::null_mut(), source.add(1));
-                    let result = { let __src = crate::logging::cstr_lossy(source); crate::format::output::arena_push_fmt(arena, format_args!("<Lua {reference}: {__src}:{line}>")).data };
-                    reovim_base::allocation::ops::free(source.cast());
-                    return result;
+                    let source = crate::lua::OwnedCAlloc::from_xmalloc(
+                        retired::home_replace_save(ptr::null_mut(), source.add(1)),
+                    );
+                    let src = crate::logging::cstr_lossy(source.as_ptr());
+                    return crate::format::output::arena_push_fmt(
+                        arena,
+                        format_args!("<Lua {reference}: {src}:{line}>"),
+                    )
+                    .data;
                 }
             }
         }

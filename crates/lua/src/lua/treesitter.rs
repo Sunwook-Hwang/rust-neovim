@@ -241,9 +241,8 @@ binding!(reovim_ts_node_field, (s), {
 binding!(reovim_ts_node_sexpr, (s), {
     let lua = LuaStack::from_raw(s);
     let n = node_check(lua, 1);
-    let text = ts_node_string(n);
-    lua.push_cstr(CStr::from_ptr(text.cast()));
-    xfree(text.cast());
+    let text = crate::lua::OwnedCAlloc::from_xmalloc(ts_node_string(n));
+    lua.push_cstr(CStr::from_ptr(text.as_ptr().cast()));
     1
 });
 binding!(reovim_ts_node_child_with_descendant, (s), {
@@ -1228,19 +1227,19 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32
             None
         };
         let mut length = 0;
-        let changed = if old_tree.is_null() {
+        let changed = crate::lua::OwnedCAlloc::from_xmalloc(if old_tree.is_null() {
             ts_tree_included_ranges(owned_tree.as_ptr(), &mut length)
         } else {
             ts_tree_get_changed_ranges(old_tree, owned_tree.as_ptr(), &mut length)
-        };
+        });
         reovim_ts_push_tree(lua, owned_tree.into_raw());
         let slice = if changed.is_null() || length == 0 {
             &[]
         } else {
-            core::slice::from_raw_parts(changed, length as usize)
+            core::slice::from_raw_parts(changed.as_ptr(), length as usize)
         };
         push_ranges(lua, slice, bytes);
-        xfree(changed.cast());
+        drop(changed);
         if let Some(kib) = fresh_gc_kib {
             lua.gc_step(kib);
         }

@@ -11,7 +11,6 @@ use super::{
     OwnedTsParser, OwnedTsTree, TsLanguageRef, TsMeta, check_udata, large_tree_gc_step_kib,
     push_ranges, reovim_ts_parser_check, reovim_ts_push_tree,
 };
-use crate::allocation::xfree;
 use crate::ffi::{
     libuv,
     treesitter::{
@@ -193,7 +192,7 @@ fn run_job(job: TsAsyncJob) {
             TsAsyncResult::failed(job.bytes)
         } else {
             let mut changed_len = 0u32;
-            let changed_ptr = if job.old_tree.is_null() {
+            let changed_alloc = crate::lua::OwnedCAlloc::from_xmalloc(if job.old_tree.is_null() {
                 ts_tree_included_ranges(new_tree.as_ptr(), &mut changed_len)
             } else {
                 ts_tree_get_changed_ranges(
@@ -201,15 +200,13 @@ fn run_job(job: TsAsyncJob) {
                     new_tree.as_ptr(),
                     &mut changed_len,
                 )
-            };
-            let changed = if changed_ptr.is_null() || changed_len == 0 {
+            });
+            let changed = if changed_alloc.is_null() || changed_len == 0 {
                 Vec::new()
             } else {
-                slice::from_raw_parts(changed_ptr, changed_len as usize).to_vec()
+                slice::from_raw_parts(changed_alloc.as_ptr(), changed_len as usize).to_vec()
             };
-            if !changed_ptr.is_null() {
-                xfree(changed_ptr.cast());
-            }
+            drop(changed_alloc);
             let fresh_gc_step_kib = if was_fresh {
                 large_tree_gc_step_kib(new_tree.descendant_count())
             } else {

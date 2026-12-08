@@ -3,7 +3,6 @@
 use super::{
     CallbackSlot, HandleKind, LuvStack, NOREF, RawHandle, RawReq, ReqKind, SafeMethod, handle, req,
 };
-use crate::ffi::libc_ext as mem;
 use crate::runtime_rs::uv::luv_stream as uv;
 use core::{ffi::c_void, ptr};
 
@@ -106,18 +105,18 @@ unsafe extern "C-unwind" fn on_read(h: RawHandle, nread: isize, buf: *const c_vo
     unsafe {
         let data = handle::data(h);
         let s = LuvStack::from_raw((*(*data).ctx).state);
-        let bytes = (*buf.cast::<uv::Buffer>()).base;
+        let bytes = crate::lua::OwnedCAlloc::from_libc((*buf.cast::<uv::Buffer>()).base);
         let action = classify_read_result(nread);
         if let ReadAction::Data(len) = action {
             s.push_nil();
             let slice = if len == 0 || bytes.is_null() {
                 &[]
             } else {
-                core::slice::from_raw_parts(bytes, len)
+                core::slice::from_raw_parts(bytes.as_ptr(), len)
             };
             s.push_bytes(slice);
         }
-        mem::free(bytes.cast());
+        drop(bytes);
         let nargs = match action {
             ReadAction::Ignore => return,
             ReadAction::Eof => 0,
