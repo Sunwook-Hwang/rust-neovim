@@ -782,6 +782,9 @@ impl SynRuntime {
         self.current_state.itemsize = 0;
         self.current_next_list = ptr::null_mut();
         self.keepend_level = -1;
+        self.next_match_idx = -1;
+        self.next_match_end_idx = 0;
+        self.current_state_stored = false;
     }
 
     fn pop_state_bookkeeping(&mut self) {
@@ -850,6 +853,13 @@ unsafe fn restore_chartab(table: *mut u8) {
 unsafe fn syn_stack_free_block(block: *mut SynBlock) {
     // SAFETY: `syn_stack_free_block` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
+        // Always invalidate cached runtime state for `block` (even if `state_array` was not yet
+        // allocated) so stale `StateItem.idx` or dangling `syn_block` pointers never survive
+        // `:syntax clear`, `:syntax match/region/cluster/sync`, or `reset_synblock`.
+        if (*syn_hf::runtime_state()).syn_block == block {
+            invalidate_current_state();
+            (*syn_hf::runtime_state()).syn_block = ptr::null_mut();
+        }
         if (*block).state_array.is_null() {
             return;
         }
@@ -2548,6 +2558,25 @@ unsafe fn syn_clear_pattern(block: *mut SynBlock, index: i32) {
         }
     }
 }
+/// Sentinel `SynPattern.sync_idx` value meaning `grouphere NONE` / `groupthere NONE` (no target).
+const NONE_IDX: i32 = -2;
+
+/// Maintain `SynPattern.sync_idx` invariants after removing `patterns[removed_index]` and shifting
+/// subsequent entries down by 1.
+/// Any sync pattern (`HL_SYNC`) targeting `removed_index` is reset to `NONE_IDX`; any target at a
+/// higher index is decremented by 1 so it keeps referencing the shifted pattern.
+fn adjust_sync_indices_on_remove(patterns: &mut [SynPattern], removed_index: i32) {
+    for pat in patterns {
+        if pat.flags & HL_SYNC != 0 && pat.sync_idx >= 0 {
+            if pat.sync_idx == removed_index {
+                pat.sync_idx = NONE_IDX;
+            } else if pat.sync_idx > removed_index {
+                pat.sync_idx -= 1;
+            }
+        }
+    }
+}
+
 unsafe fn syn_remove_pattern(block: *mut SynBlock, index: i32) {
     // SAFETY: `syn_remove_pattern` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
@@ -2564,6 +2593,7 @@ unsafe fn syn_remove_pattern(block: *mut SynBlock, index: i32) {
             ((*block).patterns.len - index - 1) as usize,
         );
         (*block).patterns.len -= 1;
+        adjust_sync_indices_on_remove(ga_slice_mut::<SynPattern>(&mut (*block).patterns), index);
     }
 }
 unsafe fn syn_clear_keyword(id: i32, table: *mut HashTable) {
@@ -5573,7 +5603,7 @@ unsafe fn get_syn_options(
                         }
                         let name = syn_hf::strndup(start, arg.offset_from(start) as usize);
                         if std::ffi::CStr::from_ptr(name.cast()).to_bytes() == b"NONE" {
-                            *(*opt).sync_idx = -2;
+                            *(*opt).sync_idx = NONE_IDX;
                         } else {
                             let id = reovim_syntax_group_id(
                                 name,
@@ -5757,7 +5787,7 @@ unsafe fn syn_cmd_match(args: *mut c_void, syncing: i32) {
             get_group_name_bytes(core::ffi::CStr::from_ptr(arg.cast()).to_bytes());
         let end = arg.add(end_off);
         let mut rest = next_off.map_or(ptr::null_mut(), |off| arg.add(off));
-        let mut sync_idx = 0;
+        let mut sync_idx = NONE_IDX;
         let mut conceal = 0;
         let mut opt = SynOptions {
             flags: 0,
@@ -7406,10 +7436,45 @@ mod tests {
         assert_eq!(rt.keepend_level, -1);
 
         rt.keepend_level = 2;
+        rt.next_match_idx = 5;
+        rt.next_match_end_idx = 3;
+        rt.current_state_stored = true;
         rt.invalidate_fields();
         assert_eq!(rt.current_state.itemsize, 0);
         assert_eq!(rt.keepend_level, -1);
+        assert_eq!(rt.next_match_idx, -1);
+        assert_eq!(rt.next_match_end_idx, 0);
+        assert!(!rt.current_state_stored);
         assert!(rt.current_next_list.is_null());
+    }
+
+    #[test]
+    fn adjust_sync_indices_on_remove_shifts_and_invalidates_targets() {
+        let mut sync_before = blank_syn_pattern(1, 0, HL_SYNC);
+        sync_before.sync_idx = 0;
+
+        let mut sync_target = blank_syn_pattern(2, 0, HL_SYNC);
+        sync_target.sync_idx = 2;
+
+        let mut sync_after = blank_syn_pattern(3, 0, HL_SYNC);
+        sync_after.sync_idx = 4;
+
+        let mut non_sync = blank_syn_pattern(4, 0, 0);
+        non_sync.sync_idx = 2;
+
+        let mut pats = [sync_before, sync_target, sync_after, non_sync];
+        adjust_sync_indices_on_remove(&mut pats, 2);
+
+        assert_eq!(pats[0].sync_idx, 0);
+        assert_eq!(pats[1].sync_idx, NONE_IDX);
+        assert_eq!(pats[2].sync_idx, 3);
+        assert_eq!(pats[3].sync_idx, 2);
+
+        // Removing index 0 shifts remaining sync_idx > 0 down and invalidates sync_idx == 0.
+        adjust_sync_indices_on_remove(&mut pats, 0);
+        assert_eq!(pats[0].sync_idx, NONE_IDX);
+        assert_eq!(pats[1].sync_idx, NONE_IDX);
+        assert_eq!(pats[2].sync_idx, 2);
     }
 
     #[test]
