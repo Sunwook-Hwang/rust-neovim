@@ -31,7 +31,7 @@ use super::{
     MPACK_TOKEN_CHUNK, MPACK_TOKEN_EXT, MPACK_TOKEN_FLOAT, MPACK_TOKEN_MAP, MPACK_TOKEN_NIL,
     MPACK_TOKEN_SINT, MPACK_TOKEN_STR, MPACK_TOKEN_UINT, RpcMessage, RpcSession, Token,
     UnpackerReader, pack_array, pack_bin, pack_boolean, pack_ext, pack_map, pack_nil, pack_number,
-    pack_str, read_slice, unpack_boolean, unpack_number, write_token,
+    pack_str, read_slice, token_ext_type, unpack_boolean, unpack_number, write_token,
 };
 use crate::lua::stack::{LuaStack, SafeLuaFn};
 use core::ffi::{CStr, c_void};
@@ -369,8 +369,7 @@ fn unpacker_exit(
             }
             if tok.kind == MPACK_TOKEN_EXT && u.ext != LUA_NOREF {
                 lua.check_stack(6);
-                // SAFETY: `MPACK_TOKEN_EXT` always populates `tok.data.ext_type`.
-                let ext_type = unsafe { tok.data.ext_type };
+                let ext_type = token_ext_type(tok);
                 lmpack_geti(lua, u.reg, u.ext);
                 lua.raw_geti(-1, ext_type);
                 if lua_isfunction(lua, -1) {
@@ -1406,5 +1405,34 @@ mod tests {
             c"mpack chunk test",
         )
         .expect("mpack chunk test");
+    }
+
+    #[test]
+    fn unpacker_dispatches_ext_type_handler_via_safe_token_accessor() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        vm.open_libs();
+        let lua = vm.stack();
+        assert_eq!(super::luaopen_mpack(lua), 1);
+        lua.set_field(-10002, c"mpack");
+        vm.eval(
+            br#"
+            local mt = {}
+            local packer = mpack.Packer({
+                ext = {
+                    [mt] = function(v) return 7, v.payload end,
+                },
+            })
+            local unpacker = mpack.Unpacker({
+                ext = {
+                    [7] = function(t, s) return tostring(t) .. ":" .. s end,
+                },
+            })
+            local encoded = packer(setmetatable({ payload = "rvim" }, mt))
+            local decoded = unpacker(encoded)
+            assert(decoded == "7:rvim", "unexpected ext decode: " .. tostring(decoded))
+            "#,
+            c"mpack ext test",
+        )
+        .expect("mpack ext test");
     }
 }

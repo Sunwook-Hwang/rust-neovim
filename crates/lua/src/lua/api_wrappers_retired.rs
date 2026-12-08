@@ -154,6 +154,33 @@ const EMPTY_API_OBJECT: ApiObject = ApiObject {
     data: ApiData { integer: 0 },
 };
 
+fn empty_create_augroup_dict() -> KeyDict_create_augroup {
+    KeyDict_create_augroup {
+        is_set__create_augroup_: 0,
+        clear: false,
+    }
+}
+
+fn empty_echo_opts_dict() -> KeyDict_echo_opts {
+    KeyDict_echo_opts {
+        is_set__echo_opts_: 0,
+        err: false,
+        verbose: false,
+        _truncate: false,
+        kind: EMPTY_API_STRING,
+        id: EMPTY_API_OBJECT,
+        title: EMPTY_API_STRING,
+        status: EMPTY_API_STRING,
+        percent: 0,
+        source: EMPTY_API_STRING,
+        data: ApiDict {
+            size: 0,
+            capacity: 0,
+            items: core::ptr::null_mut(),
+        },
+    }
+}
+
 fn empty_echo_options() -> reovim_ui::api::vim::EchoOptions {
     reovim_ui::api::vim::EchoOptions {
         present: 0,
@@ -440,7 +467,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> 
             size: 0,
         };
         let mut err_param: *const u8 = core::ptr::null();
-        let mut arg2: KeyDict_create_augroup = core::mem::zeroed();
+        let mut arg2 = empty_create_augroup_dict();
         'call: {
             nlua_pop_keydict(
                 lstate,
@@ -760,7 +787,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
             size: 0,
         };
         let mut err_param: *const u8 = core::ptr::null();
-        let mut arg3: KeyDict_echo_opts = core::mem::zeroed();
+        let mut arg3 = empty_echo_opts_dict();
         'call: {
             nlua_pop_keydict(
                 lstate,
@@ -1179,7 +1206,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_get_commands(lstate: *mut State) -> i3
             size: 0,
         };
         let mut err_param: *const u8 = core::ptr::null();
-        let mut arg1: KeyDict_get_commands = core::mem::zeroed();
+        let mut arg1 = KeyDict_get_commands { builtin: false };
         'call: {
             nlua_pop_keydict(
                 lstate,
@@ -1256,7 +1283,7 @@ unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -
             size: 0,
         };
         let mut err_param: *const u8 = core::ptr::null();
-        let mut arg2: KeyDict_get_commands = core::mem::zeroed();
+        let mut arg2 = KeyDict_get_commands { builtin: false };
         'call: {
             nlua_pop_keydict(
                 lstate,

@@ -1625,8 +1625,8 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     }
     let count = lua.get_top() - 1;
     if count == 0 && length == 6 && name_slice == b"getcwd" {
-        let mut cwd = core::mem::MaybeUninit::<[u8; 4096]>::uninit();
-        let (ptr, len) = crate::value::fs::getcwd_current(cwd.as_mut_ptr().cast(), 4096);
+        let mut cwd = [0u8; 4096];
+        let (ptr, len) = crate::value::fs::getcwd_current(cwd.as_mut_ptr(), cwd.len());
         let bytes = if ptr.is_null() || len == 0 {
             &[]
         } else {
@@ -1638,8 +1638,12 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     if count > 20 {
         lua.raise_error("Function called with too many arguments");
     }
-    let mut args = core::mem::MaybeUninit::<[Value; 21]>::uninit();
-    let args = args.as_mut_ptr().cast::<Value>();
+    const EMPTY_VALUE: Value = Value {
+        kind: 0,
+        lock: 0,
+        data: crate::value::Payload { small: 0 },
+    };
+    let mut args = [EMPTY_VALUE; 21];
     // Mutable stack scratch for short NUL-free string arguments: Vimscript builtins
     // (e.g. `f_mkdir`) may mutate `argv[i].vval.v_string` in-place, so we must never
     // hand out a pointer into LuaJIT's interned string table.
@@ -1649,31 +1653,25 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     let mut borrowed_mask: u32 = 0;
     while converted < count {
         let slot = converted + 2;
-        let dst = args.add(converted as usize);
+        let idx = converted as usize;
         match lua.type_at(slot) {
             0 => {
                 // LUA_TNIL -> VAR_SPECIAL (v:null)
-                ptr::write(
-                    dst,
-                    Value {
-                        kind: 8,
-                        lock: 0,
-                        data: crate::value::Payload { small: 0 },
-                    },
-                );
+                args[idx] = Value {
+                    kind: 8,
+                    lock: 0,
+                    data: crate::value::Payload { small: 0 },
+                };
             }
             1 => {
                 // LUA_TBOOLEAN -> VAR_BOOL
-                ptr::write(
-                    dst,
-                    Value {
-                        kind: 7,
-                        lock: 0,
-                        data: crate::value::Payload {
-                            small: i32::from(lua.to_bool(slot)),
-                        },
+                args[idx] = Value {
+                    kind: 7,
+                    lock: 0,
+                    data: crate::value::Payload {
+                        small: i32::from(lua.to_bool(slot)),
                     },
-                );
+                };
             }
             3 => {
                 // LUA_TNUMBER -> VAR_NUMBER or VAR_FLOAT
@@ -1682,25 +1680,19 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                     || number < (i64::MIN as f64)
                     || (number as i64) as f64 != number
                 {
-                    ptr::write(
-                        dst,
-                        Value {
-                            kind: 6,
-                            lock: 0,
-                            data: crate::value::Payload { float: number },
-                        },
-                    );
+                    args[idx] = Value {
+                        kind: 6,
+                        lock: 0,
+                        data: crate::value::Payload { float: number },
+                    };
                 } else {
-                    ptr::write(
-                        dst,
-                        Value {
-                            kind: 1,
-                            lock: 0,
-                            data: crate::value::Payload {
-                                number: number as i64,
-                            },
+                    args[idx] = Value {
+                        kind: 1,
+                        lock: 0,
+                        data: crate::value::Payload {
+                            number: number as i64,
                         },
-                    );
+                    };
                 }
             }
             4 => {
@@ -1710,7 +1702,9 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                 let text = lua.bytes_at(slot);
                 let slen = text.len();
                 if slen < str_buf.len() - str_pos && !text.contains(&0) {
-                    let dst_ptr = str_buf.as_mut_ptr().add(str_pos);
+                    str_buf[str_pos..str_pos + slen].copy_from_slice(text);
+                    str_buf[str_pos + slen] = 0;
+                    let dst_ptr = str_buf[str_pos..].as_mut_ptr();
                     // INVARIANT: Never hand Lua-owned memory to code that may write it
                     // (e.g. Vimscript builtins like `f_mkdir` mutate `argv[i].vval.v_string`
                     // in-place). `dst_ptr` must always point into our mutable stack scratch.
@@ -1719,21 +1713,16 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                         text.as_ptr(),
                         "reovim_lua_call must never alias Lua-owned string memory into a mutable Value"
                     );
-                    ptr::copy_nonoverlapping(text.as_ptr(), dst_ptr, slen);
-                    *dst_ptr.add(slen) = 0;
                     str_pos += slen + 1;
-                    ptr::write(
-                        dst,
-                        Value {
-                            kind: 2,
-                            lock: 0,
-                            data: crate::value::Payload { string: dst_ptr },
-                        },
-                    );
+                    args[idx] = Value {
+                        kind: 2,
+                        lock: 0,
+                        data: crate::value::Payload { string: dst_ptr },
+                    };
                     borrowed_mask |= 1u32 << converted;
                 } else {
                     lua.push_value(slot);
-                    if !reovim_lua_pop_value(lua, dst) {
+                    if !reovim_lua_pop_value(lua, &mut args[idx]) {
                         reovim_api_indirect_reovim_lua_argument_conversion_error(&mut error, converted + 1);
                         break;
                     }
@@ -1741,7 +1730,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
             }
             _ => {
                 lua.push_value(slot);
-                if !reovim_lua_pop_value(lua, dst) {
+                if !reovim_lua_pop_value(lua, &mut args[idx]) {
                     reovim_api_indirect_reovim_lua_argument_conversion_error(&mut error, converted + 1);
                     break;
                 }
@@ -1795,7 +1784,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
             && crate::value::expression::evaluator::reovim_call_internal_func(
                 name,
                 count,
-                args,
+                args.as_mut_ptr(),
                 &mut result,
             ) == 5;
         if !direct_ok {
@@ -1807,7 +1796,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                 length as i32,
                 &mut result,
                 count,
-                args,
+                args.as_mut_ptr(),
                 &mut execution,
             );
         }
@@ -1846,7 +1835,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     while converted > 0 {
         converted -= 1;
         if (borrowed_mask & (1u32 << converted)) == 0 {
-            crate::value::typval_retired::entry_tv_clear(args.add(converted as usize));
+            crate::value::typval_retired::entry_tv_clear(&mut args[converted as usize]);
         }
     }
     if error.kind != super::ERROR_NONE {
