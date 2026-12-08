@@ -13,7 +13,45 @@ use core::{
     ptr,
 };
 use native::id;
+
+/// Pure Safe Rust mapping from an Ex tag command name (`tag`, `tjump`, `tselect`,
+/// `tprevious`, `tnext`, `tfirst`, `tlast`, `ltag`, etc.) to `do_tag()` action code.
+fn tag_command_kind(name: &[u8]) -> i32 {
+    if name.first() == Some(&b'l') {
+        return 11;
+    }
+    match name.get(1).copied().unwrap_or(0) {
+        b'j' => 9,
+        b's' => 7,
+        b'p' | b'N' => 4,
+        b'n' => 3,
+        b'o' => 2,
+        b'f' | b'r' => 5,
+        b'l' => 6,
+        _ => 1,
+    }
+}
+
+/// Pure Safe Rust mapping from an Ex include/define search command name (`isearch`,
+/// `dsearch`, `ilist`, `dlist`, `ijump`, `djump`, `isplit`, `dsplit`, `psearch`) to
+/// `find_pattern_in_path()` action code.
+fn findpat_action(command: &[u8]) -> i32 {
+    match command.get(2).copied().unwrap_or(0) {
+        b'e' => {
+            if command.first() == Some(&b'p') {
+                2
+            } else {
+                1
+            }
+        }
+        b'i' => 4,
+        b'u' => 2,
+        _ => 3,
+    }
+}
+
 unsafe fn name(e: *mut Exarg) -> *mut u8 {
+    // SAFETY: `(*e).cmdidx` indexes the static Ex command table.
     unsafe { (*super::lookup::commands().add((*e).cmdidx as usize)).name }
 }
 /// # Safety
@@ -123,20 +161,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg) {
 /// # Safety
 /// Name is a Native command name with at least two readable bytes.
 pub unsafe extern "C-unwind" fn reovim_ex_tag_command(e: *mut Exarg, name: *const u8) {
+    // SAFETY: `e` is a valid `Exarg` and `name` is a NUL-terminated command name.
     unsafe {
-        let mut command = match *name.add(1) {
-            b'j' => 9,
-            b's' => 7,
-            b'p' | b'N' => 4,
-            b'n' => 3,
-            b'o' => 2,
-            b'f' | b'r' => 5,
-            b'l' => 6,
-            _ => 1,
-        };
-        if *name == b'l' {
-            command = 11;
-        }
+        let command = tag_command_kind(CStr::from_ptr(name.cast()).to_bytes());
         super::ex_docmd_retired::do_tag(
             (*e).arg,
             command,
@@ -178,21 +205,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
 /// # Safety
 /// Writable pattern/exarg storage and regexp/path callbacks follow Native contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
+    // SAFETY: `e` is a valid writable `Exarg` on the editor main thread.
     unsafe {
         let mut whole = true;
         let command = name(e);
-        let action = match *command.add(2) {
-            b'e' => {
-                if *command == b'p' {
-                    2
-                } else {
-                    1
-                }
-            }
-            b'i' => 4,
-            b'u' => 2,
-            _ => 3,
-        };
+        let action = findpat_action(CStr::from_ptr(command.cast()).to_bytes());
         let mut count = 1;
         if (*(*e).arg).is_ascii_digit() {
             count = reovim_getdigits_int(&raw mut (*e).arg, false, 0);
@@ -266,5 +283,36 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg) {
             (*e).forceit != 0,
             false,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_command_kind_classifies_all_tag_commands_safely() {
+        assert_eq!(tag_command_kind(b"ltag"), 11);
+        assert_eq!(tag_command_kind(b"tjump"), 9);
+        assert_eq!(tag_command_kind(b"tselect"), 7);
+        assert_eq!(tag_command_kind(b"tprevious"), 4);
+        assert_eq!(tag_command_kind(b"tNext"), 4);
+        assert_eq!(tag_command_kind(b"tnext"), 3);
+        assert_eq!(tag_command_kind(b"pop"), 2);
+        assert_eq!(tag_command_kind(b"tfirst"), 5);
+        assert_eq!(tag_command_kind(b"trewind"), 5);
+        assert_eq!(tag_command_kind(b"tlast"), 6);
+        assert_eq!(tag_command_kind(b"tag"), 1);
+        assert_eq!(tag_command_kind(b""), 1);
+    }
+
+    #[test]
+    fn findpat_action_classifies_search_list_jump_and_split() {
+        assert_eq!(findpat_action(b"isearch"), 1);
+        assert_eq!(findpat_action(b"psearch"), 2);
+        assert_eq!(findpat_action(b"ilist"), 4);
+        assert_eq!(findpat_action(b"ijump"), 2);
+        assert_eq!(findpat_action(b"isplit"), 3);
+        assert_eq!(findpat_action(b""), 3);
     }
 }
