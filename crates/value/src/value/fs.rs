@@ -1561,16 +1561,93 @@ filesystem!(reovim_fs_fnamemodify,(h,args:*mut Value,result:*mut Value)->(),{
     crate::allocation::xfree(allocation.cast());
 });
 
-unsafe fn concatenate(_h: Fs, first: *const u8, second: *const u8) -> *mut u8 {
-    unsafe {
-        let a = garray::string_len(first);
-        let b = garray::string_len(second);
-        let output = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(first, output, a);
-        ptr::copy_nonoverlapping(second, output.add(a), b + 1);
-        output
+fn next_posix_component_offset(bytes: &[u8]) -> usize {
+    match bytes.iter().position(|&b| b == b'/') {
+        Some(pos) => pos + 1,
+        None => bytes.len(),
     }
 }
+
+/// Pure Safe Rust POSIX symlink resolver matching Neovim's `f_resolve()` loop.
+/// Returns `Err(())` when more than 100 symlink indirections are encountered (cycle).
+fn resolve_symlinks_posix(
+    name: &[u8],
+    mut read_link: impl FnMut(&[u8]) -> Option<Vec<u8>>,
+) -> Result<Vec<u8>, ()> {
+    let mut path = name.to_vec();
+    let relative = has_relative_dot_prefix(&path, |b| b == b'/');
+    let trailing = path.len() > 1 && path.last() == Some(&b'/');
+    if trailing {
+        path.pop();
+    }
+    let mut remaining: Option<Vec<u8>> = None;
+    let comp = next_posix_component_offset(&path);
+    if comp < path.len() {
+        remaining = Some(path[comp - 1..].to_vec());
+        path.truncate(comp - 1);
+    }
+    let mut limit = 100usize;
+    loop {
+        while let Some(mut link) = read_link(&path) {
+            if limit == 0 {
+                return Err(());
+            }
+            limit -= 1;
+            if remaining.is_none() && trailing && !link.is_empty() && !link.ends_with(b"/") {
+                link.push(b'/');
+            }
+            let skip = usize::from(link.first() == Some(&b'/'));
+            let comp = skip + next_posix_component_offset(&link[skip..]);
+            if comp < link.len() {
+                let mut next_rem = link[comp - 1..].to_vec();
+                if let Some(old_rem) = remaining.take() {
+                    next_rem.extend_from_slice(&old_rem);
+                }
+                remaining = Some(next_rem);
+                link.truncate(comp - 1);
+            }
+            let mut tail_off = path.len() - crate::paths::native::path_tail_slice(&path).len();
+            if tail_off > 0 && tail_off == path.len() {
+                path.pop();
+                tail_off = path.len() - crate::paths::native::path_tail_slice(&path).len();
+            }
+            if tail_off > 0 && link.first() != Some(&b'/') {
+                path.truncate(tail_off);
+                path.extend_from_slice(&link);
+            } else {
+                path = link;
+            }
+        }
+        let Some(mut rem) = remaining.take() else {
+            break;
+        };
+        let comp = 1 + next_posix_component_offset(&rem[1..]);
+        let has_more = comp < rem.len();
+        let chunk_len = comp - usize::from(has_more);
+        path.extend_from_slice(&rem[..chunk_len]);
+        if has_more {
+            rem.drain(..comp - 1);
+            remaining = Some(rem);
+        }
+    }
+    if path.first() != Some(&b'/') {
+        if relative && needs_leading_dot_slash(&path, |b| b == b'/') {
+            let mut prefixed = Vec::with_capacity(2 + path.len());
+            prefixed.extend_from_slice(b"./");
+            prefixed.extend_from_slice(&path);
+            path = prefixed;
+        } else if !relative && path.starts_with(b"./") {
+            path.drain(..2);
+        }
+    }
+    if !trailing && path.len() > 1 && path.last() == Some(&b'/') {
+        while path.len() > 1 && path.last() == Some(&b'/') {
+            path.pop();
+        }
+    }
+    Ok(path)
+}
+
 filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     let name = control::reovim_value_get_string(args);
@@ -1592,122 +1669,32 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             resolved
         };
     } else {
-        let mut path = duplicate(h, name);
-        let path_bytes = core::ffi::CStr::from_ptr(path.cast()).to_bytes();
-        let relative = has_relative_dot_prefix(path_bytes, |b| crate::paths::is_pathsep(i32::from(b)));
-        let length = garray::string_len(path);
-        let trailing = length > 1 && crate::paths::after_pathsep(path, path.add(length));
-        if trailing {
-            *path.add(length - 1) = 0;
-        }
-        let mut remaining: *mut u8 = ptr::null_mut();
-        let mut component = crate::paths::native::next_component(path).cast_mut();
-        if *component != 0 {
-            remaining = duplicate(h, component.sub(1));
-            *component.sub(1) = 0;
-        }
-        let buffer = crate::allocation::xmalloc(MAX_PATH + 1).cast::<u8>();
-        *buffer.add(MAX_PATH) = 0;
-        let mut limit = 100;
-        loop {
-            loop {
-                let length = h.read_link(path, buffer, MAX_PATH);
-                if length <= 0 {
-                    break;
-                }
-                *buffer.offset(length) = 0;
-                if limit == 0 {
-                    crate::allocation::xfree(path.cast());
-                    crate::allocation::xfree(remaining.cast());
-                    (crate::value::typval_retired::reovim_value_message)(c"E655: Too many symbolic links (cycle?)".as_ptr().cast());
-                    (*result).data.string = ptr::null_mut();
-                    crate::allocation::xfree(buffer.cast());
-                    return;
-                }
-                limit -= 1;
-                if remaining.is_null() && trailing {
-                    crate::paths::add_pathsep(buffer);
-                }
-                component = crate::paths::native::next_component(if crate::paths::is_pathsep(i32::from(*buffer)) {
-                    buffer.add(1)
-                } else {
-                    buffer
-                })
-                .cast_mut();
-                if *component != 0 {
-                    let saved = remaining;
-                    remaining = if remaining.is_null() {
-                        duplicate(h, component.sub(1))
-                    } else {
-                        concatenate(h, component.sub(1), remaining)
-                    };
-                    crate::allocation::xfree(saved.cast());
-                    *component.sub(1) = 0;
-                }
-                component = crate::paths::path_tail(path);
-                if component > path && *component == 0 {
-                    *component.sub(1) = 0;
-                    component = crate::paths::path_tail(path);
-                }
-                if component > path && !crate::paths::native::is_absolute(buffer) {
-                    let old_length = garray::string_len(path);
-                    let buffer_length = garray::string_len(buffer);
-                    path = reovim_base::array_host::realloc(path.cast(), old_length + buffer_length + 1).cast();
-                    ptr::copy_nonoverlapping(buffer, crate::paths::path_tail(path), buffer_length + 1);
-                } else {
-                    crate::allocation::xfree(path.cast());
-                    path = duplicate(h, buffer);
-                }
-            }
-            if remaining.is_null() {
-                break;
-            }
-            component = crate::paths::native::next_component(remaining.add(1)).cast_mut();
-            let length = component.offset_from(remaining) - isize::from(*component != 0);
-            let path_length = garray::string_len(path);
-            let copy = crate::allocation::xmalloc(path_length + length as usize + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(path, copy, path_length + 1);
-            ptr::copy_nonoverlapping(remaining, copy.add(path_length), length as usize);
-            *copy.add(path_length + length as usize) = 0;
-            crate::allocation::xfree(path.cast());
-            path = copy;
-            if *component != 0 {
-                ptr::copy(
-                    component.sub(1),
-                    remaining,
-                    garray::string_len(component.sub(1)) + 1,
-                );
+        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        let mut link_buf = vec![0u8; MAX_PATH + 1];
+        let mut probe_z = Vec::with_capacity(name_bytes.len() + 1);
+        match resolve_symlinks_posix(name_bytes, |candidate| {
+            probe_z.clear();
+            probe_z.extend_from_slice(candidate);
+            probe_z.push(0);
+            let n = h.read_link(probe_z.as_ptr(), link_buf.as_mut_ptr(), MAX_PATH);
+            if n <= 0 {
+                None
             } else {
-                crate::allocation::xfree(remaining.cast());
-                remaining = ptr::null_mut();
+                Some(link_buf[..n as usize].to_vec())
+            }
+        }) {
+            Ok(resolved) => {
+                (*result).data.string =
+                    crate::allocation::xmemdupz(resolved.as_ptr().cast(), resolved.len()).cast();
+            }
+            Err(()) => {
+                (crate::value::typval_retired::reovim_value_message)(
+                    c"E655: Too many symbolic links (cycle?)".as_ptr().cast(),
+                );
+                (*result).data.string = ptr::null_mut();
+                return;
             }
         }
-        if !crate::paths::is_pathsep(i32::from(*path)) {
-            let final_bytes = core::ffi::CStr::from_ptr(path.cast()).to_bytes();
-            if relative
-                && needs_leading_dot_slash(final_bytes, |b| crate::paths::is_pathsep(i32::from(b)))
-            {
-                let copy = concatenate(h, c"./".as_ptr().cast(), path);
-                crate::allocation::xfree(path.cast());
-                path = copy;
-            } else if !relative {
-                component = path;
-                while *component == b'.' && crate::paths::is_pathsep(i32::from(*component.add(1))) {
-                    component = component.add(2);
-                }
-                if component > path {
-                    ptr::copy(path.add(2), path, garray::string_len(path.add(2)) + 1);
-                }
-            }
-        }
-        if !trailing {
-            component = path.add(garray::string_len(path));
-            if crate::paths::after_pathsep(path, component) {
-                *crate::paths::path_tail_with_sep(path) = 0;
-            }
-        }
-        (*result).data.string = path;
-        crate::allocation::xfree(buffer.cast());
     }
     retired::simplify_filename((*result).data.string);
 });
@@ -2027,5 +2014,40 @@ mod tests {
         assert!(!needs_leading_dot_slash(b"..", is_sep));
         assert!(!needs_leading_dot_slash(b"./foo", is_sep));
         assert!(!needs_leading_dot_slash(b"../foo", is_sep));
+    }
+
+    #[test]
+    fn resolve_symlinks_posix_handles_relative_absolute_chains_and_cycles() {
+        let links = |p: &[u8]| -> Option<Vec<u8>> {
+            match p {
+                b"/a/link" => Some(b"sub/real".to_vec()),
+                b"/a/abs" => Some(b"/opt/dir".to_vec()),
+                b"/a/loop1" => Some(b"loop2".to_vec()),
+                b"/a/loop2" => Some(b"loop1".to_vec()),
+                b"./rel" => Some(b"target".to_vec()),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            resolve_symlinks_posix(b"/a/plain", links),
+            Ok(b"/a/plain".to_vec())
+        );
+        assert_eq!(
+            resolve_symlinks_posix(b"/a/link/file", links),
+            Ok(b"/a/sub/real/file".to_vec())
+        );
+        assert_eq!(
+            resolve_symlinks_posix(b"/a/abs/x", links),
+            Ok(b"/opt/dir/x".to_vec())
+        );
+        assert_eq!(
+            resolve_symlinks_posix(b"/a/abs/", links),
+            Ok(b"/opt/dir/".to_vec())
+        );
+        assert_eq!(
+            resolve_symlinks_posix(b"./rel", links),
+            Ok(b"./target".to_vec())
+        );
+        assert_eq!(resolve_symlinks_posix(b"/a/loop1", links), Err(()));
     }
 }

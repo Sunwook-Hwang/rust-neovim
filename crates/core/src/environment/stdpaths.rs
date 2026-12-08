@@ -1,10 +1,8 @@
 //! XDG directory lookup, application names, and editor-specific subpaths.
 use super::{access, expand};
-#[cfg(not(windows))]
-use crate::allocation::xstrdup;
-use crate::allocation::{xfree, xmemdupz, xrealloc};
+use crate::allocation::{xfree, xmemdupz};
 use crate::filesystem::tempdir;
-use crate::text::{length, reovim_text_memsub, reovim_text_strlcpy};
+use crate::text::{reovim_text_memsub, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr};
 
 const CONFIG: usize = 0;
@@ -18,9 +16,9 @@ const NAME_BUFF_SIZE: usize = 4096;
 const IO_BUFF_SIZE: usize = 1025;
 
 #[cfg(windows)]
-const ENV_SEPSTR: &CStr = c";";
+const ENV_SEPSTR: &[u8] = b";";
 #[cfg(not(windows))]
-const ENV_SEPSTR: &CStr = c":";
+const ENV_SEPSTR: &[u8] = b":";
 
 #[cfg(windows)]
 const PATHSEP: u8 = b'\\';
@@ -133,42 +131,35 @@ fn format_state_subpath(
     Some(out)
 }
 
-unsafe fn concat_fnames_realloc(first: *mut u8, second: *const u8) -> *mut u8 {
-    // SAFETY: Caller passes a heap-allocated NUL-terminated `first` and NUL-terminated `second`.
-    unsafe {
-        let (len1, len2) = (length(first), length(second));
-        let dest: *mut u8 = xrealloc(first.cast(), len1 + len2 + 3).cast();
-        let mut end = dest.add(len1);
-        if len1 != 0 && !crate::paths::native::after_separator(dest, end) {
-            *end = crate::paths::native::separator_byte();
-            end = end.add(1);
-        }
-        ptr::copy(second, end, len2 + 1);
-        dest
+/// Pure Safe Rust path concatenation matching `concat_fnames_realloc`.
+fn concat_path_bytes(
+    mut first: Vec<u8>,
+    second: &[u8],
+    sep: u8,
+    is_sep: impl Fn(u8) -> bool,
+) -> Vec<u8> {
+    let need_sep = !first.is_empty() && !first.last().copied().is_some_and(is_sep);
+    first.reserve(usize::from(need_sep) + second.len());
+    if need_sep {
+        first.push(sep);
     }
+    first.extend_from_slice(second);
+    first
 }
 
 #[cfg(windows)]
-unsafe fn slash_adjust(path: *mut u8) {
-    // SAFETY: Caller passes a writable NUL-terminated path buffer on the main thread.
-    unsafe {
-        let len = length(path);
-        if crate::paths::reovim_path_with_url(path) != 0
-            || (*path == b'`' && len > 2 && *path.add(len - 1) == b'`')
-        {
-            return;
-        }
-        let (normal, opposite) = if *p_ssl.get() != 0 {
-            (b'/', b'\\')
-        } else {
-            (b'\\', b'/')
-        };
-        let mut p = path;
-        while *p != 0 {
-            if *p == opposite {
-                *p = normal;
-            }
-            p = p.add(1);
+fn adjust_slashes_bytes(path: &mut [u8], use_forward: bool) {
+    if path.starts_with(b"`") && path.len() > 2 && path.ends_with(b"`") {
+        return;
+    }
+    let (normal, opposite) = if use_forward {
+        (b'/', b'\\')
+    } else {
+        (b'\\', b'/')
+    };
+    for b in path.iter_mut() {
+        if *b == opposite {
+            *b = normal;
         }
     }
 }
@@ -213,103 +204,128 @@ pub(crate) unsafe extern "C" fn appname_is_valid() -> bool {
     }
 }
 
-unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) -> *mut u8 {
-    // SAFETY: Caller transfers ownership of heap-allocated NUL-terminated `list` and valid `sep`.
+unsafe fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
+    // SAFETY: Caller passes a valid XDG index in `0..XDG_ENV_VARS.len()` on the main thread.
     unsafe {
-        let separators = CStr::from_ptr(sep.cast()).to_bytes();
-        let list_bytes = CStr::from_ptr(list.cast()).to_bytes();
-        let result = dedup_xdg_paths(list_bytes, separators, |a, b| {
-            let mut a_z = Vec::with_capacity(a.len() + 1);
-            a_z.extend_from_slice(a);
-            a_z.push(0);
-            let mut b_z = Vec::with_capacity(b.len() + 1);
-            b_z.extend_from_slice(b);
-            b_z.push(0);
-            crate::paths::native::fnamecmp(a_z.as_ptr(), b_z.as_ptr()) == 0
-        })
-        .map_or(ptr::null_mut(), |joined| {
-            xmemdupz(joined.as_ptr().cast(), joined.len()).cast()
-        });
-        xfree(list.cast());
-        result
+        let env_cstr = XDG_ENV_VARS[index];
+        let env = env_cstr.as_ptr().cast::<u8>();
+        let mut value = access::getenv_bytes(env_cstr);
+        if value.is_none() {
+            #[cfg(windows)]
+            if let Some(alt) = XDG_DEFAULTS_ENV_VARS[index] {
+                value = access::getenv_bytes(alt);
+            }
+            #[cfg(not(windows))]
+            if access::reovim_os_env_exists(env, false) {
+                value = Some(Vec::new());
+            }
+        }
+        if value.is_none() {
+            if let Some(fallback) = XDG_DEFAULTS[index] {
+                let expanded =
+                    expand::reovim_expand_env_save(fallback.as_ptr().cast(), NAME_BUFF_SIZE as i32);
+                if !expanded.is_null() {
+                    let bytes = CStr::from_ptr(expanded.cast()).to_bytes().to_vec();
+                    xfree(expanded.cast());
+                    value = Some(bytes);
+                }
+            } else if index == RUNTIME {
+                let mut temp = tempdir::get();
+                if temp.is_null() {
+                    temp = c"/tmp/".as_ptr().cast_mut().cast();
+                }
+                let bytes = CStr::from_ptr(temp.cast()).to_bytes();
+                let len = bytes.len().saturating_sub(1);
+                value = Some(bytes[..len].to_vec());
+            }
+        }
+        if matches!(index, CONFIG_DIRS | DATA_DIRS)
+            && let Some(list) = value
+        {
+            return dedup_xdg_paths(&list, ENV_SEPSTR, |a, b| {
+                let mut a_z = Vec::with_capacity(a.len() + 1);
+                a_z.extend_from_slice(a);
+                a_z.push(0);
+                let mut b_z = Vec::with_capacity(b.len() + 1);
+                b_z.extend_from_slice(b);
+                b_z.push(0);
+                crate::paths::native::fnamecmp(a_z.as_ptr(), b_z.as_ptr()) == 0
+            });
+        }
+        value
     }
 }
 
 pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
     // SAFETY: Caller passes a valid XDG index in `0..XDG_ENV_VARS.len()` on the main thread.
     unsafe {
-        let env = XDG_ENV_VARS[index].as_ptr().cast::<u8>();
-        let mut value = access::reovim_os_getenv(env);
-        if value.is_null() {
-            #[cfg(windows)]
-            if let Some(alt) = XDG_DEFAULTS_ENV_VARS[index] {
-                value = access::reovim_os_getenv(alt.as_ptr().cast());
-            }
-            #[cfg(not(windows))]
-            if access::reovim_os_env_exists(env, false) {
-                value = xstrdup(c"".as_ptr().cast());
+        stdpaths_get_xdg_var_bytes(index).map_or(ptr::null_mut(), |bytes| {
+            xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast()
+        })
+    }
+}
+
+unsafe fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
+    // SAFETY: Caller passes a valid XDG index on the main thread.
+    unsafe {
+        let dir = stdpaths_get_xdg_var_bytes(index)?;
+        let app_bytes = CStr::from_ptr(reovim_get_appname(false).cast()).to_bytes();
+        let suffix = if cfg!(windows) && matches!(index, DATA | STATE) {
+            &b"-data"[..]
+        } else {
+            &[]
+        };
+        let mut app = Vec::with_capacity(app_bytes.len() + suffix.len());
+        app.extend_from_slice(app_bytes);
+        app.extend_from_slice(suffix);
+        #[allow(unused_mut)]
+        let mut result = concat_path_bytes(
+            dir,
+            &app,
+            crate::paths::native::separator_byte(),
+            crate::paths::native::is_separator,
+        );
+        #[cfg(windows)]
+        {
+            let mut z = result.clone();
+            z.push(0);
+            if crate::paths::reovim_path_with_url(z.as_ptr()) == 0 {
+                adjust_slashes_bytes(&mut result, *p_ssl.get() != 0);
             }
         }
-        if value.is_null() {
-            if let Some(fallback) = XDG_DEFAULTS[index] {
-                value =
-                    expand::reovim_expand_env_save(fallback.as_ptr().cast(), NAME_BUFF_SIZE as i32);
-            } else if index == RUNTIME {
-                let mut temp = tempdir::get();
-                if temp.is_null() {
-                    temp = c"/tmp/".as_ptr().cast_mut().cast();
-                }
-                let len = length(temp).saturating_sub(1);
-                value = xmemdupz(temp.cast(), len).cast();
-            }
-        }
-        if matches!(index, CONFIG_DIRS | DATA_DIRS) && !value.is_null() {
-            value = reovim_xdg_remove_duplicate(value, ENV_SEPSTR.as_ptr().cast());
-        }
-        value
+        Some(result)
     }
 }
 
 pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
     // SAFETY: Caller passes a valid XDG index on the main thread.
     unsafe {
-        let dir = reovim_stdpaths_get_xdg_var(index);
-        let app = reovim_get_appname(false);
-        if dir.is_null() {
-            return dir;
-        }
-        let app_size = length(app);
-        let suffix = if cfg!(windows) && matches!(index, DATA | STATE) {
-            &b"-data"[..]
-        } else {
-            &[]
-        };
-        let total = app_size + suffix.len();
-        let mut spill = Vec::new();
-        let buf = if total < IO_BUFF_SIZE {
-            crate::startup::globals_retired::IObuff.get().cast::<u8>()
-        } else {
-            spill.resize(total + 1, 0);
-            spill.as_mut_ptr()
-        };
-        ptr::copy_nonoverlapping(app, buf, app_size);
-        ptr::copy_nonoverlapping(suffix.as_ptr(), buf.add(app_size), suffix.len());
-        *buf.add(total) = 0;
-        let result = concat_fnames_realloc(dir, buf);
-        #[cfg(windows)]
-        slash_adjust(result);
-        result
+        get_xdg_home_bytes(index).map_or(ptr::null_mut(), |bytes| {
+            xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast()
+        })
     }
 }
 
-unsafe fn user_subpath(index: usize, name: *const u8) -> *mut u8 {
+unsafe fn user_subpath_bytes(index: usize, name: *const u8) -> Vec<u8> {
     // SAFETY: Caller passes a valid XDG index and NUL-terminated `name`.
-    unsafe { concat_fnames_realloc(reovim_get_xdg_home(index), name) }
+    unsafe {
+        let base = get_xdg_home_bytes(index).unwrap_or_default();
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        concat_path_bytes(
+            base,
+            name_bytes,
+            crate::paths::native::separator_byte(),
+            crate::paths::native::is_separator,
+        )
+    }
 }
 
 pub unsafe extern "C" fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
     // SAFETY: Caller passes a valid NUL-terminated `name`.
-    unsafe { user_subpath(CONFIG, name) }
+    unsafe {
+        let bytes = user_subpath_bytes(CONFIG, name);
+        xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast()
+    }
 }
 
 pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
@@ -318,15 +334,12 @@ pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     escape_commas: bool,
     pathsep: u8,
 ) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `name`; `user_subpath` returns a heap string.
+    // SAFETY: Caller passes a valid NUL-terminated `name`.
     unsafe {
-        let path = user_subpath(STATE, name);
-        let bytes = CStr::from_ptr(path.cast()).to_bytes();
-        let Some(formatted) = format_state_subpath(bytes, trailing, escape_commas, pathsep) else {
-            return path;
-        };
-        xfree(path.cast());
-        xmemdupz(formatted.as_ptr().cast(), formatted.len()).cast()
+        let path = user_subpath_bytes(STATE, name);
+        let final_bytes =
+            format_state_subpath(&path, trailing, escape_commas, pathsep).unwrap_or(path);
+        xmemdupz(final_bytes.as_ptr().cast(), final_bytes.len()).cast()
     }
 }
 
@@ -362,7 +375,23 @@ pub use entry_stdpaths_user_state_subpath as stdpaths_user_state_subpath;
 
 #[cfg(test)]
 mod tests {
-    use super::{appname_bytes_valid, dedup_xdg_paths, format_state_subpath};
+    use super::{appname_bytes_valid, concat_path_bytes, dedup_xdg_paths, format_state_subpath};
+
+    #[test]
+    fn concat_path_bytes_inserts_separator_when_needed() {
+        assert_eq!(
+            concat_path_bytes(b"/home/u/.config".to_vec(), b"rvim", b'/', |b| b == b'/'),
+            b"/home/u/.config/rvim"
+        );
+        assert_eq!(
+            concat_path_bytes(b"/home/u/.config/".to_vec(), b"rvim", b'/', |b| b == b'/'),
+            b"/home/u/.config/rvim"
+        );
+        assert_eq!(
+            concat_path_bytes(Vec::new(), b"rvim", b'/', |b| b == b'/'),
+            b"rvim"
+        );
+    }
 
     #[test]
     fn appname_validation_rejects_absolute_and_parent_traversal() {
