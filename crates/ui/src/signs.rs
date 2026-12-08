@@ -10,9 +10,47 @@ use crate::{
     value::{self, Dict, List},
 };
 use core::{
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
     mem, ptr,
 };
+
+/// Safe Rust registry of sign group namespace IDs, replacing the raw `SIGN_NS` `NativeVec<i64>`
+/// global and its manual `xrealloc` doubling loop.
+struct SignNamespaceRegistry {
+    ids: Vec<i64>,
+}
+
+impl SignNamespaceRegistry {
+    const fn new() -> Self {
+        Self { ids: Vec::new() }
+    }
+
+    fn push(&mut self, ns: i64) {
+        self.ids.push(ns);
+    }
+
+    fn get(&self, index: i32) -> Option<i32> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| self.ids.get(i).copied())
+            .map(|id| id as i32)
+    }
+}
+
+std::thread_local! {
+    static SIGN_NAMESPACES: RefCell<SignNamespaceRegistry> =
+        const { RefCell::new(SignNamespaceRegistry::new()) };
+    static SIGN_EXPAND_STATE: Cell<i32> = const { Cell::new(0) };
+}
+
+pub(super) fn sign_expand_state() -> i32 {
+    SIGN_EXPAND_STATE.with(Cell::get)
+}
+
+pub(super) fn set_sign_expand_state(state: i32) {
+    SIGN_EXPAND_STATE.with(|s| s.set(state));
+}
 pub mod abi;
 pub mod builtins;
 pub mod commands;
@@ -65,10 +103,6 @@ pub(super) fn host_number_scratch() -> *mut u8 {
     retired::NUMBER_SCRATCH.get().cast()
 }
 #[inline(always)]
-pub(super) fn host_namespace_ids() -> *mut NativeVec<i64> {
-    retired::SIGN_NS.get()
-}
-#[inline(always)]
 pub(super) fn host_create_namespace() -> unsafe extern "C" fn(ApiString) -> i64 {
     unsafe extern "C" fn create(name: ApiString) -> i64 {
         // SAFETY: Same contract as the `extern "C"` API entry this pointer used to name.
@@ -93,10 +127,6 @@ pub(super) fn host_describe_namespace() -> unsafe extern "C" fn(i32, *const u8) 
 #[inline(always)]
 pub(super) fn host_fold_open() -> unsafe extern "C-unwind" fn() {
     retired::foldOpenCursor
-}
-#[inline(always)]
-pub(super) fn host_expand_state() -> *mut i32 {
-    retired::EXPAND_WHAT.get()
 }
 #[inline(always)]
 pub(super) fn host_expand_offsets() -> [usize; 2] {
@@ -643,21 +673,7 @@ pub unsafe extern "C" fn buf_set_sign(
         };
         if !group.is_null() && group_get_ns(group) < 0 {
             let ns = create();
-            let v = host_namespace_ids();
-            if (*v).size == (*v).capacity {
-                (*v).capacity = if (*v).capacity == 0 {
-                    8
-                } else {
-                    (*v).capacity * 2
-                };
-                (*v).items = allocation::reovim_xrealloc(
-                    (*v).items.cast(),
-                    (*v).capacity * mem::size_of::<i64>(),
-                )
-                .cast();
-            }
-            (*v).items.add((*v).size).write(ns);
-            (*v).size += 1;
+            SIGN_NAMESPACES.with(|reg| reg.borrow_mut().push(ns));
         }
         let ns = if group.is_null() { 0 } else { create() as u32 };
         let sign = SignHighlight {
@@ -1106,16 +1122,11 @@ pub unsafe extern "C" fn sign_get_placed(
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn get_nth_sign_group_name(index: i32) -> *mut u8 {
-    unsafe {
-        if index < (*host_namespace_ids()).size as i32 {
-            (host_describe_namespace())(
-                *(*host_namespace_ids()).items.offset(index as isize) as i32,
-                c"".as_ptr().cast(),
-            )
-            .cast_mut()
-        } else {
-            ptr::null_mut()
-        }
+    if let Some(ns_id) = SIGN_NAMESPACES.with(|reg| reg.borrow().get(index)) {
+        // SAFETY: `ns_id` is a valid namespace handle previously returned by `host_create_namespace`.
+        unsafe { (host_describe_namespace())(ns_id, c"".as_ptr().cast()).cast_mut() }
+    } else {
+        ptr::null_mut()
     }
 }
 /// Pure Safe Rust formatter for `:sign jump` buffer switch (`"e +<line> <raw-name>\0"`).
@@ -1160,13 +1171,10 @@ pub unsafe extern "C" fn sign_jump(id: i32, group: *const u8, buffer: *mut c_voi
                 return -1;
             }
             let name_len = garray::string_len(name);
-            let len = name_len + 24;
-            let cmd = allocation::reovim_xmallocz(len).cast::<u8>();
-            let out = core::slice::from_raw_parts_mut(cmd, len);
+            let mut cmd = vec![0u8; name_len + 24];
             let name_bytes = core::slice::from_raw_parts(name, name_len);
-            let _ = format_sign_jump_edit_cmd_into(out, i64::from(line), name_bytes);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd);
-            reovim_base::allocation::ops::free(cmd.cast());
+            let _ = format_sign_jump_edit_cmd_into(&mut cmd, i64::from(line), name_bytes);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd.as_mut_ptr());
         }
         (host_fold_open())();
         line
@@ -1403,5 +1411,17 @@ mod signs_safe_tests {
         let n2 = format_sign_jump_edit_cmd_into(&mut tiny, 99, b"longname.txt");
         assert_eq!(n2, 7);
         assert_eq!(&tiny[..8], b"e +99 l\0");
+    }
+
+    #[test]
+    fn sign_namespace_registry_stores_and_bounds_checks() {
+        let mut reg = super::SignNamespaceRegistry::new();
+        assert_eq!(reg.get(0), None);
+        assert_eq!(reg.get(-1), None);
+        reg.push(11);
+        reg.push(27);
+        assert_eq!(reg.get(0), Some(11));
+        assert_eq!(reg.get(1), Some(27));
+        assert_eq!(reg.get(2), None);
     }
 }

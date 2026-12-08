@@ -550,46 +550,59 @@ pub unsafe extern "C" fn ex_sign(ex: *mut Exarg) {
         }
     }
 }
+/// Pure Safe Rust lookup table for static `:sign` completion states (`0..=4`).
+fn sign_expand_static_entry(state: i32, index: i32) -> Option<&'static CStr> {
+    let table: &[&CStr] = match state {
+        0 => &[
+            c"define",
+            c"undefine",
+            c"list",
+            c"place",
+            c"unplace",
+            c"jump",
+        ],
+        1 => &[
+            c"culhl=",
+            c"icon=",
+            c"linehl=",
+            c"numhl=",
+            c"text=",
+            c"texthl=",
+            c"priority=",
+        ],
+        2 => &[
+            c"line=",
+            c"name=",
+            c"group=",
+            c"priority=",
+            c"file=",
+            c"buffer=",
+        ],
+        3 | 4 => &[c"group=", c"file=", c"buffer="],
+        _ => return None,
+    };
+    usize::try_from(index)
+        .ok()
+        .and_then(|i| table.get(i).copied())
+}
+
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
 pub unsafe extern "C" fn get_sign_name(_expand: *mut c_void, index: i32) -> *mut u8 {
-    unsafe {
-        let table: &[&CStr] = match *host_expand_state() {
-            0 => &[
-                c"define",
-                c"undefine",
-                c"list",
-                c"place",
-                c"unplace",
-                c"jump",
-            ],
-            1 => &[
-                c"culhl=",
-                c"icon=",
-                c"linehl=",
-                c"numhl=",
-                c"text=",
-                c"texthl=",
-                c"priority=",
-            ],
-            2 => &[
-                c"line=",
-                c"name=",
-                c"group=",
-                c"priority=",
-                c"file=",
-                c"buffer=",
-            ],
-            3 | 4 => &[c"group=", c"file=", c"buffer="],
-            5 => return get_nth_sign_name(index),
-            6 => return get_nth_sign_group_name(index),
-            _ => return ptr::null_mut(),
-        };
-        if index as usize == table.len() {
-            ptr::null_mut()
-        } else {
-            table[index as usize].as_ptr().cast_mut().cast()
+    match sign_expand_state() {
+        state @ 0..=4 => sign_expand_static_entry(state, index)
+            .map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast()),
+        state @ (5 | 6) => {
+            // SAFETY: Dynamic sign/group completion queries the main-thread sign registries.
+            unsafe {
+                if state == 5 {
+                    get_nth_sign_name(index)
+                } else {
+                    get_nth_sign_group_name(index)
+                }
+            }
         }
+        _ => ptr::null_mut(),
     }
 }
 /// # Safety
@@ -605,7 +618,7 @@ pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut 
             .add(host_expand_offsets()[1])
             .cast::<*mut u8>();
         *context = host_expand_contexts()[0];
-        *host_expand_state() = 0;
+        set_sign_expand_state(0);
         *pattern = arg;
         let end = end_word(arg);
         if *end == 0 {
@@ -627,7 +640,7 @@ pub unsafe extern "C" fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut 
         let (pattern_offset, target) = classify_sign_completion(cmd, *begin, last_bytes);
         *pattern = last.add(pattern_offset);
         match target {
-            SignExpandTarget::State(state) => *host_expand_state() = state,
+            SignExpandTarget::State(state) => set_sign_expand_state(state),
             SignExpandTarget::Context(idx) => *context = host_expand_contexts()[idx],
         }
     }
@@ -683,5 +696,18 @@ mod signs_commands_safe_tests {
             classify_sign_completion(5, b'a', b"file=x"),
             (5, SignExpandTarget::Context(4))
         );
+    }
+
+    #[test]
+    fn sign_expand_static_entry_bounds_and_tables() {
+        assert_eq!(super::sign_expand_static_entry(0, 0), Some(c"define"));
+        assert_eq!(super::sign_expand_static_entry(0, 5), Some(c"jump"));
+        assert_eq!(super::sign_expand_static_entry(0, 6), None);
+        assert_eq!(super::sign_expand_static_entry(0, -1), None);
+        assert_eq!(super::sign_expand_static_entry(1, 6), Some(c"priority="));
+        assert_eq!(super::sign_expand_static_entry(2, 0), Some(c"line="));
+        assert_eq!(super::sign_expand_static_entry(3, 2), Some(c"buffer="));
+        assert_eq!(super::sign_expand_static_entry(4, 2), Some(c"buffer="));
+        assert_eq!(super::sign_expand_static_entry(99, 0), None);
     }
 }

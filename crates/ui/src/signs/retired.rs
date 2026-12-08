@@ -11,12 +11,11 @@ pub(super) use crate::startup::globals_retired::{
     e_trailing_arg, firstbuf, namespace_ids,
 };
 use crate::{
-    decoration::NativeVec,
     maps::Map,
     value::abi_types::Exarg,
     value::{List, Value},
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, mem};
 use reovim_base::SyncCell;
 
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
@@ -24,14 +23,6 @@ pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
 // File-scope state of the retired file.
 /// `static PMap(cstr_t) sign_map = MAP_INIT;`
 pub(super) static SIGN_MAP: SyncCell<Map> = SyncCell::new(unsafe { mem::zeroed() });
-/// `static kvec_t(Integer) sign_ns = KV_INITIAL_VALUE;`
-pub(super) static SIGN_NS: SyncCell<NativeVec<i64>> = SyncCell::new(NativeVec {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
-/// `static enum { EXP_SUBCMD, ... } expand_what;`
-pub(super) static EXPAND_WHAT: SyncCell<i32> = SyncCell::new(0);
 /// `static char reovim_sign_number_scratch[NUMBUFLEN];`
 pub(super) static NUMBER_SCRATCH: SyncCell<[u8; 65]> = SyncCell::new([0; 65]);
 
