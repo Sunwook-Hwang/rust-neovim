@@ -885,22 +885,18 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
 fn list_len(list: Option<&List>) -> i32 {
     list.map_or(0, |l| l.len)
 }
-/// # Safety
-/// Callback selection borrows current buffer/global option storage.
+/// Selects the buffer-local or global `findfunc` callback slot.
 pub fn reovim_find_callback() -> *mut Callback {
-    // SAFETY: Main-thread `curbuf` findfunc option slots are initialized.
-    unsafe {
-        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf())
-            .read(reovim_state::typed_refs::buf::FIND_FUNCTION)
-            != 0
-        {
-            buf()
-                .cast::<u8>()
-                .add(crate::value::window::CLEANUP_B_FFU_CB)
-                .cast::<Callback>()
-        } else {
-            native::find_callback()
-        }
+    let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+    if !cur
+        .read_cstr_bytes(reovim_state::typed_refs::buf::FIND_FUNCTION)
+        .is_empty()
+    {
+        cur.field_ptr(reovim_state::typed_refs::FieldOffset::new(
+            crate::value::window::CLEANUP_B_FFU_CB,
+        ))
+    } else {
+        native::find_callback()
     }
 }
 /// # Safety
