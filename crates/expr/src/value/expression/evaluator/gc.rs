@@ -67,7 +67,7 @@ unsafe fn callback(
                         pointer: (*cb).data.pointer,
                     },
                 };
-                set_ref_in_item(&mut tv, id, hash, list)
+                reovim_gc_item(&mut tv, id, hash, list)
             }
             3 => hosts::abort(),
             _ => unreachable!(),
@@ -88,7 +88,7 @@ unsafe fn set_ref_in_item_dict(
         }
         (*dict).copy_id = id;
         if hash.is_null() {
-            return reovim_gc_hash(ptr::null(), ptr::addr_of_mut!((*dict).table), id, list);
+            return reovim_gc_hash(ptr::addr_of_mut!((*dict).table), id, list);
         }
         let node = Box::into_raw(Box::new(HashStack {
             table: ptr::addr_of_mut!((*dict).table),
@@ -122,7 +122,7 @@ unsafe fn set_ref_in_item_list(
         }
         (*value).copy_id = id;
         if list.is_null() {
-            return reovim_gc_list(ptr::null(), value, id, hash);
+            return reovim_gc_list(value, id, hash);
         }
         let node = Box::into_raw(Box::new(ListStack {
             list: value,
@@ -155,16 +155,18 @@ unsafe fn set_ref_in_item_partial(
                     dict: (*partial).dict,
                 },
             };
-            abort = abort || set_ref_in_item(&mut tv, id, hash, list);
+            abort = abort || reovim_gc_item(&mut tv, id, hash, list);
         }
         for i in 0..(*partial).argc {
-            abort = abort || set_ref_in_item((*partial).argv.add(i as usize), id, hash, list);
+            abort = abort || reovim_gc_item((*partial).argv.add(i as usize), id, hash, list);
         }
         abort
     }
 }
 
-unsafe fn set_ref_in_item(
+/// # Safety
+/// `tv` points to an initialized `Value` on the editor main thread; `hash` and `list` are null or valid GC stack pointers.
+pub(crate) unsafe fn reovim_gc_item(
     tv: *mut Value,
     id: i32,
     hash: *mut *mut HashStack,
@@ -183,9 +185,8 @@ unsafe fn set_ref_in_item(
 }
 
 /// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_hash(
-    _host: *const GcHost,
+/// `table` is a live `HashTable*` and `list` is null or a valid GC list stack pointer on the editor main thread.
+pub unsafe fn reovim_gc_hash(
     mut table: *mut HashTable,
     id: i32,
     list: *mut *mut ListStack,
@@ -202,7 +203,7 @@ pub unsafe extern "C" fn reovim_gc_hash(
                     if !(*slot).key.is_null() && (*slot).key != crate::value::host::removed() {
                         todo -= 1;
                         abort = abort
-                            || set_ref_in_item(
+                            || reovim_gc_item(
                                 ptr::addr_of_mut!((*crate::value::dict_slot_item(slot)).value),
                                 id,
                                 &mut hash,
@@ -224,13 +225,8 @@ pub unsafe extern "C" fn reovim_gc_hash(
 }
 
 /// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_list(
-    _host: *const GcHost,
-    mut list: *mut List,
-    id: i32,
-    hash: *mut *mut HashStack,
-) -> bool {
+/// `list` is null or a live `List*` and `hash` is null or a valid GC hash stack pointer on the editor main thread.
+pub unsafe fn reovim_gc_list(mut list: *mut List, id: i32, hash: *mut *mut HashStack) -> bool {
     // SAFETY: `list` is null or a live `List` and `stack` nodes are `Box`-allocated in `set_ref_in_item_list`.
     unsafe {
         let mut stack = ptr::null_mut::<ListStack>();
@@ -245,7 +241,7 @@ pub unsafe extern "C" fn reovim_gc_list(
                 if abort {
                     break;
                 }
-                abort = set_ref_in_item(ptr::addr_of_mut!((*item).value), id, hash, &mut stack);
+                abort = reovim_gc_item(ptr::addr_of_mut!((*item).value), id, hash, &mut stack);
                 item = (*item).next;
             }
             if stack.is_null() {
@@ -257,19 +253,6 @@ pub unsafe extern "C" fn reovim_gc_list(
         }
         abort
     }
-}
-
-/// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_gc_item(
-    _host: *const GcHost,
-    tv: *mut Value,
-    id: i32,
-    hash: *mut *mut HashStack,
-    list: *mut *mut ListStack,
-) -> bool {
-    // SAFETY: Forwards validated GC item marking parameters to `set_ref_in_item`.
-    unsafe { set_ref_in_item(tv, id, hash, list) }
 }
 
 fn free_unref_items(id: i32) -> bool {
@@ -318,7 +301,6 @@ pub fn reovim_gc_globals(id: i32) -> i32 {
     // SAFETY: Global variable table is live on the editor main thread.
     unsafe {
         i32::from(reovim_gc_hash(
-            crate::value::expression::evaluator::eval_host::gc(),
             hosts::reovim_gc_global_table(),
             id,
             ptr::null_mut(),
@@ -328,24 +310,15 @@ pub fn reovim_gc_globals(id: i32) -> i32 {
 
 pub fn reovim_gc_vimvars(id: i32) -> bool {
     // SAFETY: Vim variable table is live on the editor main thread.
-    unsafe {
-        reovim_gc_hash(
-            crate::value::expression::evaluator::eval_host::gc(),
-            hosts::reovim_gc_vim_table(),
-            id,
-            ptr::null_mut(),
-        )
-    }
+    unsafe { reovim_gc_hash(hosts::reovim_gc_vim_table(), id, ptr::null_mut()) }
 }
 
 pub fn reovim_gc_scripts(id: i32) -> bool {
     // SAFETY: Script variable tables `1..=count` are live on the editor main thread.
     unsafe {
-        let host = crate::value::expression::evaluator::eval_host::gc();
         let mut abort = false;
         for i in 1..=hosts::reovim_gc_script_count() {
-            abort = abort
-                || reovim_gc_hash(host, hosts::reovim_gc_script_table(i), id, ptr::null_mut());
+            abort = abort || reovim_gc_hash(hosts::reovim_gc_script_table(i), id, ptr::null_mut());
         }
         abort
     }
@@ -390,7 +363,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
         .cast::<u8>();
         while !buffer.is_null() {
             abort = abort
-                || set_ref_in_item(
+                || reovim_gc_item(
                     buffer.add(BUFFER_OFFSETS[1]).cast(),
                     id,
                     ptr::null_mut(),
@@ -439,7 +412,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
             };
             while !window.is_null() {
                 abort = abort
-                    || set_ref_in_item(
+                    || reovim_gc_item(
                         window.add(WINDOW_OFFSETS[1]).cast(),
                         id,
                         ptr::null_mut(),
@@ -453,7 +426,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
             let window = hosts::reovim_gc_autocmd_window(i);
             if !window.is_null() {
                 abort = abort
-                    || set_ref_in_item(
+                    || reovim_gc_item(
                         window.add(WINDOW_OFFSETS[1]).cast(),
                         id,
                         ptr::null_mut(),
@@ -478,7 +451,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
         let mut tab = hosts::first_tabpage().cast::<u8>();
         while !tab.is_null() {
             abort = abort
-                || set_ref_in_item(
+                || reovim_gc_item(
                     tab.add(TAB_OFFSETS[2]).cast(),
                     id,
                     ptr::null_mut(),
@@ -544,13 +517,7 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
     }
 }
 
-/// # Safety
-/// Host services and C-owned GC stacks satisfy the pinned marking contract.
-pub unsafe extern "C" fn reovim_f_garbagecollect(
-    _host: *const GcHost,
-    args: *mut Value,
-    _ret: *mut Value,
-) {
+pub(crate) unsafe fn reovim_f_garbagecollect(args: *mut Value, _ret: *mut Value) {
     // SAFETY: Caller supplies valid Vimscript `args` on the editor main thread.
     unsafe {
         reovim_base::editor_globals::set_want_garbage_collect(true);
@@ -561,21 +528,7 @@ pub unsafe extern "C" fn reovim_f_garbagecollect(
 }
 
 pub mod direct {
-    use super::{HashStack, HashTable, List, ListStack, reovim_gc_hash, reovim_gc_list};
-
-    pub unsafe fn set_ref_in_ht(table: *mut HashTable, id: i32, list: *mut *mut ListStack) -> bool {
-        // SAFETY: Forwards to `reovim_gc_hash` with the canonical GC host.
-        unsafe { reovim_gc_hash(crate::host_tables::gc(), table, id, list) }
-    }
-
-    pub unsafe fn set_ref_in_list_items(
-        list: *mut List,
-        id: i32,
-        hash: *mut *mut HashStack,
-    ) -> bool {
-        // SAFETY: Forwards to `reovim_gc_list` with the canonical GC host.
-        unsafe { reovim_gc_list(crate::host_tables::gc(), list, id, hash) }
-    }
+    pub use super::{reovim_gc_hash as set_ref_in_ht, reovim_gc_list as set_ref_in_list_items};
 }
 
 #[cfg(test)]

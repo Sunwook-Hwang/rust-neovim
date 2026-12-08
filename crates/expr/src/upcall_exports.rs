@@ -308,7 +308,7 @@ mod c6b {
         ee::retired::timer_teardown()
     );
     e!(reovim_upcall_l4e_e_gc_collect, (a: B) -> B, ee::gc::collect(a));
-    e!(reovim_upcall_l4e_e_gc_item, (a: *mut Tv, b: N, c: V, d: V) -> B, ee::gc::reovim_gc_item(crate::value::expression::evaluator::eval_host::gc(), a, b, c.cast(), d.cast()));
+    e!(reovim_upcall_l4e_e_gc_item, (a: *mut Tv, b: N, c: V, d: V) -> B, ee::gc::reovim_gc_item(a, b, c.cast(), d.cast()));
     e!(reovim_upcall_l4e_e_set_reg_var, (a: N), ep2::direct::set_reg_var(a));
     e!(
         reovim_upcall_l4e_e_dump_userfunc_stats,

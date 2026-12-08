@@ -1,31 +1,35 @@
 //! Child environment assembly shares Rust dictionary and process-environment logic.
-#[allow(unused_imports)]
-use self::job_environment_funcs_retired::*;
+use self::job_environment_funcs_retired::{PTY_IGNORED_ENV_VARS, REQUIRED_ENV_VARS, job_server};
 use super::*;
-const IGNORED: *const *const u8 = (&raw const pty_ignored_env_vars).cast();
-const REQUIRED: *const *const u8 = (&raw const required_env_vars).cast();
-const TRUECOLOR: *const i32 = p_tgc.get().cast_const().cast();
+use core::ffi::CStr;
+
+const TRUECOLOR: *const i32 = funcs_retired::native::p_tgc.get().cast_const().cast();
 const MICROSOFT: bool = cfg!(windows);
-unsafe fn replace(dict: *mut Dict, key: *const u8, len: usize, text: *const u8) {
+
+unsafe fn replace(dict: *mut Dict, key: &CStr, text: *const u8) {
+    let key_ptr: *const u8 = key.as_ptr().cast();
+    let len = key.to_bytes().len();
+    // SAFETY: `dict` is a live `Dict*` and `text` is a valid NUL-terminated string.
     unsafe {
-        let item = crate::value::reovim_tv_dict_find(dict, key, len as isize);
+        let item = crate::value::reovim_tv_dict_find(dict, key_ptr, len as isize);
         if !item.is_null() {
             crate::value::reovim_tv_dict_item_remove(dict, item);
         }
-        crate::value::reovim_tv_dict_add_str_len(dict, key, len, text, -1);
+        crate::value::reovim_tv_dict_add_str_len(dict, key_ptr, len, text, -1);
     }
 }
+
 /// # Safety
-/// Native environment strings and transferred OS allocations obey dictionary ownership.
-pub unsafe extern "C" fn reovim_job_environment(
+/// Caller supplies valid optional `custom` dict item and `term` C string on the editor main thread.
+pub unsafe fn reovim_job_environment(
     custom: *const DictItem,
     clear: bool,
     pty: bool,
     address: bool,
     term: *const u8,
 ) -> *mut Dict {
+    // SAFETY: Caller supplies valid optional `custom` dict item and `term` C string on main thread.
     unsafe {
-        let _v = ();
         let env = crate::value::reovim_tv_dict_alloc();
         if !clear {
             let mut temporary = Value {
@@ -37,13 +41,11 @@ pub unsafe extern "C" fn reovim_job_environment(
             crate::value::reovim_tv_dict_extend(env, temporary.data.dict, c"force".as_ptr().cast());
             crate::value::reovim_tv_dict_free(temporary.data.dict);
             if pty {
-                let mut keys = IGNORED;
-                while !(*keys).is_null() {
-                    let item = crate::value::reovim_tv_dict_find(env, *keys, -1);
+                for key in PTY_IGNORED_ENV_VARS {
+                    let item = crate::value::reovim_tv_dict_find(env, key.as_ptr().cast(), -1);
                     if !item.is_null() {
                         crate::value::reovim_tv_dict_item_remove(env, item);
                     }
-                    keys = keys.add(1);
                 }
                 if *TRUECOLOR != 0 {
                     crate::value::reovim_tv_dict_add_str_len(
@@ -57,12 +59,12 @@ pub unsafe extern "C" fn reovim_job_environment(
             }
         }
         if pty {
-            replace(env, c"TERM".as_ptr().cast(), 4, term);
+            replace(env, c"TERM", term);
         }
         if address {
-            let name = job_environment_funcs_retired::reovim_job_server();
+            let name = job_server();
             if *name != 0 {
-                replace(env, c"NVIM".as_ptr().cast(), 4, name);
+                replace(env, c"NVIM", name);
             }
         }
         if !custom.is_null() {
@@ -88,17 +90,15 @@ pub unsafe extern "C" fn reovim_job_environment(
             }
         }
         if pty {
-            let mut keys = REQUIRED;
-            while !(*keys).is_null() {
-                let key = *keys;
-                let len = crate::garray::string_len(key);
-                if crate::value::reovim_tv_dict_find(env, key, len as isize).is_null() {
-                    let text = funcs_retired::native::os_getenv(key);
+            for key in REQUIRED_ENV_VARS {
+                let key_ptr: *const u8 = key.as_ptr().cast();
+                let len = key.to_bytes().len();
+                if crate::value::reovim_tv_dict_find(env, key_ptr, len as isize).is_null() {
+                    let text = funcs_retired::native::os_getenv(key_ptr);
                     if !text.is_null() {
-                        crate::value::reovim_tv_dict_add_allocated_str(env, key, len, text);
+                        crate::value::reovim_tv_dict_add_allocated_str(env, key_ptr, len, text);
                     }
                 }
-                keys = keys.add(1);
             }
         }
         env

@@ -23,11 +23,8 @@ fn less(a: Pos, b: Pos) -> bool {
 fn equal(a: Pos, b: Pos) -> bool {
     (a.line, a.col, a.extra) == (b.line, b.col, b.extra)
 }
-/// # Safety
-/// Positions and operator scratch are Native records. Only the initialized operator
-/// fields are accessed; other Native scratch fields need not contain valid Rust values.
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_region_positions(
+pub(crate) unsafe fn reovim_region_positions(
     args: *mut Value,
     result: *mut Value,
     first: *mut Pos,
@@ -36,6 +33,7 @@ pub unsafe extern "C" fn reovim_region_positions(
     kind: *mut i32,
     operator: *mut OperatorArguments,
 ) -> i32 {
+    // SAFETY: Caller supplies valid Vimscript `args`, `result`, and writable region out-params.
     unsafe {
         crate::value::reovim_tv_list_alloc_ret(result, -3);
         if super::super::reovim_tv_check_for_list_arg(args, 0) == 0
@@ -187,9 +185,8 @@ pub unsafe extern "C" fn reovim_region_positions(
         1
     }
 }
-/// # Safety
-/// Region result receives allocated Native strings; scratch buffers retain their ABI layout.
-pub unsafe extern "C" fn reovim_region_strings(args: *mut Value, result: *mut Value) {
+pub(crate) unsafe fn reovim_region_strings(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
     unsafe {
         let saved = *BUFFER;
         let virtual_saved = *VIRTUAL_MODE;
@@ -281,17 +278,8 @@ const fn empty_block_def() -> BlockDefinition {
     }
 }
 
-unsafe fn block_word(block: *mut BlockDefinition, index: usize) -> *mut i32 {
-    unsafe {
-        ptr::addr_of_mut!((*block).remaining_fields)
-            .cast::<i32>()
-            .add(index)
-    }
-}
-/// # Safety
-/// Block-preparation callbacks initialize the exact fields read below; other scratch
-/// fields stay unobserved. Return positions are copied into owned Native lists.
-pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Value) {
+pub(crate) unsafe fn reovim_region_ranges(args: *mut Value, result: *mut Value) {
+    // SAFETY: Caller supplies valid Vimscript `args` and `result` pointers on the editor thread.
     unsafe {
         let saved = *BUFFER;
         let virtual_saved = *VIRTUAL_MODE;
@@ -348,44 +336,46 @@ pub unsafe extern "C" fn reovim_region_ranges(args: *mut Value, result: *mut Val
                         inclusive,
                     );
                 }
-                if *block_word(block, 5) != 0 {
+                if (*block).remaining_fields[5] != 0 {
                     if kind == 2 {
                         left.col = (mbyte::reovim_mb_prevptr(line, (*block).text).offset_from(line)
                             as i32)
                             .wrapping_add(1);
-                        left.extra = (*block_word(block, 9)).wrapping_sub(
-                            (*block_word(block, 1)).wrapping_sub(operator.start_column),
+                        left.extra = (*block).remaining_fields[9].wrapping_sub(
+                            (*block).remaining_fields[1].wrapping_sub(operator.start_column),
                         );
                     } else {
                         left.col = first.col.wrapping_add(1);
                         left.extra = first.extra;
                     }
-                } else if kind == 2 && operator.start_column > *block_word(block, 1) {
+                } else if kind == 2 && operator.start_column > (*block).remaining_fields[1] {
                     left.col = i32::MAX;
-                    left.extra = operator.start_column.wrapping_sub(*block_word(block, 1));
-                    *block_word(block, 5) = 1;
+                    left.extra = operator
+                        .start_column
+                        .wrapping_sub((*block).remaining_fields[1]);
+                    (*block).remaining_fields[5] = 1;
                 } else if (*block).start_spaces > 0 {
                     left.col = (mbyte::reovim_mb_prevptr(line, (*block).text).offset_from(line)
                         as i32)
                         .wrapping_add(1);
-                    left.extra = (*block_word(block, 9)).wrapping_sub((*block).start_spaces);
+                    left.extra = (*block).remaining_fields[9].wrapping_sub((*block).start_spaces);
                 } else {
-                    left.col = (*block_word(block, 0)).wrapping_add(1);
+                    left.col = (*block).remaining_fields[0].wrapping_add(1);
                     left.extra = 0;
                 }
-                if *block_word(block, 5) != 0 {
+                if (*block).remaining_fields[5] != 0 {
                     right.col = left.col;
                     right.extra = left
                         .extra
                         .wrapping_add((*block).start_spaces)
                         .wrapping_add((*block).end_spaces);
                 } else if (*block).end_spaces > 0 {
-                    right.col = (*block_word(block, 0))
+                    right.col = (*block).remaining_fields[0]
                         .wrapping_add((*block).text_length)
                         .wrapping_add(1);
                     right.extra = (*block).end_spaces;
                 } else {
-                    right.col = (*block_word(block, 0)).wrapping_add((*block).text_length);
+                    right.col = (*block).remaining_fields[0].wrapping_add((*block).text_length);
                     right.extra = 0;
                 }
             }

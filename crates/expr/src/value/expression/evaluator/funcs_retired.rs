@@ -597,7 +597,7 @@ builtin_wrappers_no_host!(
     f_xor => crate::value::expression::reovim_f_xor,
 );
 
-builtin_wrappers!(&raw const reovim_gc_host; f_garbagecollect => gc::reovim_f_garbagecollect);
+builtin_wrappers!(@nohost; f_garbagecollect => gc::reovim_f_garbagecollect);
 builtin_wrappers!(&raw const reovim_lvalue_host; f_islocked => lvalue::reovim_f_islocked);
 builtin_wrappers!(@nohost;
     f_py3eval => provider::reovim_f_py3eval,

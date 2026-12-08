@@ -97,13 +97,7 @@ pub(super) unsafe fn set_ref_in_slots(fc: *const Call, id: i32) -> bool {
             // SAFETY: `slots` stays registered only while its `try_run` frame owns the
             // array; zeroed slots are UNKNOWN, which marking skips.
             (0..expr::MAX_LOCALS).any(|i| unsafe {
-                gc::reovim_gc_item(
-                    super::userfunc::retired::user_host::gc(),
-                    slots.add(i),
-                    id,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                )
+                gc::reovim_gc_item(slots.add(i), id, ptr::null_mut(), ptr::null_mut())
             })
         })
     })

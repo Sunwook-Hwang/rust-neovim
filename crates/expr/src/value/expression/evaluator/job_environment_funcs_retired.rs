@@ -2,59 +2,49 @@
 //! environment name lists, its static callback, and `create_environment()`.
 #![allow(non_upper_case_globals)]
 pub(super) use super::*;
+use core::ffi::CStr;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `VV_SEND_SERVER`.
 pub(crate) const VV_SEND_SERVER: i32 = 28;
 
-#[repr(transparent)]
-pub struct Names<const N: usize>([*const u8; N]);
-// SAFETY: the lists name static NUL-terminated literals and are never written.
-unsafe impl<const N: usize> Sync for Names<N> {}
-
-/// `pty_ignored_env_vars`: variables a PTY job does not inherit (NULL terminated).
+/// `pty_ignored_env_vars`: variables a PTY job does not inherit.
 #[cfg(not(windows))]
-pub static pty_ignored_env_vars: Names<8> = Names([
-    c"COLUMNS".as_ptr().cast(),
-    c"LINES".as_ptr().cast(),
-    c"TERMCAP".as_ptr().cast(),
-    c"COLORFGBG".as_ptr().cast(),
-    c"COLORTERM".as_ptr().cast(),
+pub(super) const PTY_IGNORED_ENV_VARS: &[&CStr] = &[
+    c"COLUMNS",
+    c"LINES",
+    c"TERMCAP",
+    c"COLORFGBG",
+    c"COLORTERM",
     // Nvim-owned env vars. #6764
-    c"VIM".as_ptr().cast(),
-    c"VIMRUNTIME".as_ptr().cast(),
-    ptr::null(),
-]);
+    c"VIM",
+    c"VIMRUNTIME",
+];
 #[cfg(windows)]
-pub static pty_ignored_env_vars: Names<4> = Names([
-    c"COLORTERM".as_ptr().cast(),
-    c"VIM".as_ptr().cast(),
-    c"VIMRUNTIME".as_ptr().cast(),
-    ptr::null(),
-]);
+pub(super) const PTY_IGNORED_ENV_VARS: &[&CStr] = &[c"COLORTERM", c"VIM", c"VIMRUNTIME"];
 
-/// `required_env_vars`: Windows' essential variables (NULL terminated).
+/// `required_env_vars`: Windows' essential variables.
 #[cfg(not(windows))]
-pub static required_env_vars: Names<1> = Names([ptr::null()]);
+pub(super) const REQUIRED_ENV_VARS: &[&CStr] = &[];
 #[cfg(windows)]
-pub static required_env_vars: Names<12> = Names([
-    c"HOMEDRIVE".as_ptr().cast(),
-    c"HOMEPATH".as_ptr().cast(),
-    c"LOGONSERVER".as_ptr().cast(),
-    c"PATH".as_ptr().cast(),
-    c"SYSTEMDRIVE".as_ptr().cast(),
-    c"SYSTEMROOT".as_ptr().cast(),
-    c"TEMP".as_ptr().cast(),
-    c"USERDOMAIN".as_ptr().cast(),
-    c"USERNAME".as_ptr().cast(),
-    c"USERPROFILE".as_ptr().cast(),
-    c"WINDIR".as_ptr().cast(),
-    ptr::null(),
-]);
+pub(super) const REQUIRED_ENV_VARS: &[&CStr] = &[
+    c"HOMEDRIVE",
+    c"HOMEPATH",
+    c"LOGONSERVER",
+    c"PATH",
+    c"SYSTEMDRIVE",
+    c"SYSTEMROOT",
+    c"TEMP",
+    c"USERDOMAIN",
+    c"USERNAME",
+    c"USERPROFILE",
+    c"WINDIR",
+];
 
 /// `get_vim_var_str(VV_SEND_SERVER)`.
-pub unsafe extern "C" fn reovim_job_server() -> *const u8 {
+pub(super) fn job_server() -> *const u8 {
+    // SAFETY: `VV_SEND_SERVER` is a valid `v:` variable index on the main thread.
     unsafe { get_vim_var_str(VV_SEND_SERVER) }
 }
 

@@ -2,7 +2,6 @@
 #[allow(unused_imports)]
 use self::viewport_builtins_funcs_retired::*;
 use super::*;
-const POSITION: *const position::PositionHost = &raw const reovim_position_host;
 const WINDOW: *const *mut u8 = curwin.get().cast_const().cast();
 const BUFFER_NUMBER_OFFSET: usize = 0;
 /// Pure Safe Rust column clamp for `virtcol()` line bounds.
@@ -31,7 +30,7 @@ pub(crate) unsafe fn reovim_viewport_virtcol(args: *const Value, result: *mut Va
             }
             let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
             let mut number = *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>();
-            let pos = position::reovim_var2fpos(POSITION, args, false, &mut number, false, window);
+            let pos = position::reovim_var2fpos(args, false, &mut number, false, window);
             if !pos.is_null()
                 && (*pos).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>()
                 && number == *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>()

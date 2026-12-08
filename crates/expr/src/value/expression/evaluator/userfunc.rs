@@ -1081,9 +1081,9 @@ function!(set_ref_in_previous_funccal,reovim_user_set_ref_in_previous_funccal,(i
         let mark=id+1;let mut fc=*fn_host::previous();
         while !fc.is_null() {
             (*fc).copy_id=mark;
-            if gc::reovim_gc_hash(fn_host::gc(),ptr::addr_of_mut!((*fc).locals.table),mark,ptr::null_mut())
-                || gc::reovim_gc_hash(fn_host::gc(),ptr::addr_of_mut!((*fc).args.table),mark,ptr::null_mut())
-                || gc::reovim_gc_list(fn_host::gc(),ptr::addr_of_mut!((*fc).varargs),mark,ptr::null_mut()){return true;}
+            if gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).locals.table),mark,ptr::null_mut())
+                || gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).args.table),mark,ptr::null_mut())
+                || gc::reovim_gc_list(ptr::addr_of_mut!((*fc).varargs),mark,ptr::null_mut()){return true;}
             fc=(*fc).caller;
         }
         false
@@ -1093,9 +1093,9 @@ function!(set_ref_in_funccal,reovim_user_set_ref_in_funccal,(fc:*mut Call,id:i32
     unsafe {
         if (*fc).copy_id!=id {
             (*fc).copy_id=id;
-            if gc::reovim_gc_hash(fn_host::gc(),ptr::addr_of_mut!((*fc).locals.table),id,ptr::null_mut())
-                || gc::reovim_gc_hash(fn_host::gc(),ptr::addr_of_mut!((*fc).args.table),id,ptr::null_mut())
-                || gc::reovim_gc_list(fn_host::gc(),ptr::addr_of_mut!((*fc).varargs),id,ptr::null_mut())
+            if gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).locals.table),id,ptr::null_mut())
+                || gc::reovim_gc_hash(ptr::addr_of_mut!((*fc).args.table),id,ptr::null_mut())
+                || gc::reovim_gc_list(ptr::addr_of_mut!((*fc).varargs),id,ptr::null_mut())
                 || vm::set_ref_in_slots(fc,id)
                 || set_ref_in_func(ptr::null_mut(),(*fc).function,id){return true;}
         }
@@ -1133,7 +1133,7 @@ function!(set_ref_in_func_args,reovim_user_set_ref_in_func_args,(id:i32)->bool,{
     // SAFETY: `fn_host::funcargs()` holds live `*mut Value` pointers during GC marking.
     unsafe {
         for &value in ga_ptrs::<Value>(&*fn_host::funcargs()) {
-            if gc::reovim_gc_item(fn_host::gc(), value, id, ptr::null_mut(), ptr::null_mut()) {
+            if gc::reovim_gc_item(value, id, ptr::null_mut(), ptr::null_mut()) {
                 return true;
             }
         }

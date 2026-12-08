@@ -150,8 +150,7 @@ unsafe fn getpos_both(args: *mut Value, ret: &mut Value, current_only: bool, cha
                 fp = &mut pos;
             }
         } else {
-            fp =
-                position::reovim_var2fpos(position(), args, true, &mut number, charcol, *current());
+            fp = position::reovim_var2fpos(args, true, &mut number, charcol, *current());
         }
         let list = crate::value::reovim_tv_list_alloc_ret(ret, 4 + isize::from(current_only));
         crate::value::reovim_tv_list_append_number(
@@ -386,7 +385,7 @@ unsafe fn get_col(args: *mut Value, ret: &mut Value, charcol: bool) {
         let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
         let mut col = 0;
         let mut number = *buffer.add(BUF_NUMBER).cast::<i32>();
-        let fp = position::reovim_var2fpos(position(), args, false, &mut number, charcol, window);
+        let fp = position::reovim_var2fpos(args, false, &mut number, charcol, window);
         if !fp.is_null() && number == *buffer.add(BUF_NUMBER).cast::<i32>() {
             if (*fp).column == i32::MAX {
                 if (*fp).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>() {
@@ -456,11 +455,11 @@ pub(crate) unsafe fn reovim_f_line(args: *mut Value, ret: *mut Value) {
                     reovim_base::editor_globals::set_skip_update_topline(true);
                 }
                 check_cursor(window.cast());
-                fp = position::reovim_var2fpos(position(), args, true, &mut number, false, window);
+                fp = position::reovim_var2fpos(args, true, &mut number, false, window);
                 reovim_base::editor_globals::set_skip_update_topline(false);
             }
         } else {
-            fp = position::reovim_var2fpos(position(), args, true, &mut number, false, *current());
+            fp = position::reovim_var2fpos(args, true, &mut number, false, *current());
         }
         (*ret).data.number = if fp.is_null() {
             0

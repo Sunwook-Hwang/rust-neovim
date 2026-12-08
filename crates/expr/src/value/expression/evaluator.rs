@@ -2776,7 +2776,7 @@ evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e, callback: *mut 
                         pointer: (*callback).data.pointer,
                     },
                 };
-                gc::reovim_gc_item(eval_host::gc(), &mut tv, copy_id, hash_stack.cast(), list_stack.cast())
+                gc::reovim_gc_item(&mut tv, copy_id, hash_stack.cast(), list_stack.cast())
             }
             _ => std::process::abort(),
         }
@@ -2804,7 +2804,7 @@ evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e, r
                     dict: (*reader).dict,
                 },
             };
-            gc::reovim_gc_item(eval_host::gc(), &mut tv, copy_id, hash_stack.cast(), list_stack.cast())
+            gc::reovim_gc_item(&mut tv, copy_id, hash_stack.cast(), list_stack.cast())
         }
     }
 });

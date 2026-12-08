@@ -1,5 +1,7 @@
 //! Expression completion scanning owns context transitions in Rust.
 use super::*;
+use core::ffi::CStr;
+
 /// `offsetof(expand_T, xp_context)`
 const CONTEXT_OFFSET: usize = 8;
 /// `offsetof(expand_T, xp_pattern)`
@@ -18,143 +20,181 @@ const NOTHING: usize = 3;
 const SETTINGS: usize = 4;
 const ENVIRONMENT: usize = 5;
 const COMMAND: usize = 6;
-unsafe fn special(mut p: *mut u8) -> *mut u8 {
-    unsafe {
-        while *p != 0 {
-            if b"\"'+-*/%.=!?~|&$([<>,#".contains(&*p) {
-                return p;
-            }
-            p = p.add(1);
-        }
-        ptr::null_mut()
-    }
+
+#[inline]
+fn find_special_offset(bytes: &[u8]) -> Option<usize> {
+    bytes
+        .iter()
+        .position(|b| b"\"'+-*/%.=!?~|&$([<>,#".contains(b))
 }
-/// # Safety
-/// Expansion offsets and terminated mutable source obey native completion rules.
-pub unsafe extern "C" fn reovim_expression_context(
-    _host: *const c_void,
-    xp: *mut c_void,
-    arg: *mut u8,
-    command: i32,
-) {
-    unsafe {
-        let context = xp.cast::<u8>().add(CONTEXT_OFFSET).cast::<i32>();
-        let pattern = xp.cast::<u8>().add(PATTERN_OFFSET).cast::<*mut u8>();
-        let mut arg = arg;
-        let mut got_equal = false;
-        if command == COMMANDS[0] || command == COMMANDS[1] {
-            *context = CONTEXTS[USER];
-            if special(arg).is_null() {
-                let mut p = arg.add(garray::string_len(arg));
-                loop {
-                    *pattern = p;
-                    if p == arg {
-                        break;
-                    }
-                    p = p.sub(
-                        crate::value::expression::evaluator::retired::hosts::utf_head_off(
-                            arg,
-                            p.sub(1),
-                        ) as usize
-                            + 1,
-                    );
-                    if matches!(*p, b' ' | b'\t') {
-                        break;
-                    }
-                }
-                return;
-            }
-        } else {
-            *context = CONTEXTS[if command == COMMANDS[2] {
-                FUNCTION
-            } else {
-                EXPRESSION
-            }];
-        }
-        loop {
-            let p = special(arg);
-            *pattern = p;
-            if p.is_null() {
-                break;
-            }
-            let c = *p;
-            if c == b'&' {
-                let c = *p.add(1);
-                if c == b'&' {
-                    *pattern = p.add(1);
-                    *context = CONTEXTS[if command != COMMANDS[0] || got_equal {
-                        EXPRESSION
-                    } else {
-                        NOTHING
-                    }];
-                } else if c != b' ' {
-                    *context = CONTEXTS[SETTINGS];
-                    if matches!(c, b'l' | b'g') && *p.add(2) == b':' {
-                        *pattern = p.add(2);
-                    }
-                }
-            } else if c == b'$' {
-                *context = CONTEXTS[ENVIRONMENT];
-            } else if c == b'=' {
-                got_equal = true;
-                *context = CONTEXTS[EXPRESSION];
-            } else if (c == b'#' && *context == CONTEXTS[EXPRESSION])
-                || (matches!(c, b'<' | b'#')
-                    && *context == CONTEXTS[FUNCTION]
-                    && !std::ffi::CStr::from_ptr(p.cast())
-                        .to_bytes()
-                        .contains(&b'('))
-            {
-                break;
-            } else if command != COMMANDS[0] || got_equal {
-                if c == b'"' {
-                    loop {
-                        *pattern = (*pattern).add(1);
-                        let c = **pattern;
-                        if c == 0 || c == b'"' {
-                            break;
-                        }
-                        if c == b'\\' && *(*pattern).add(1) != 0 {
-                            *pattern = (*pattern).add(1);
-                        }
-                    }
-                    *context = CONTEXTS[NOTHING];
-                } else if c == b'\'' {
-                    loop {
-                        *pattern = (*pattern).add(1);
-                        if matches!(**pattern, 0 | b'\'') {
-                            break;
-                        }
-                    }
-                    *context = CONTEXTS[NOTHING];
-                } else if c == b'|' {
-                    if *p.add(1) == b'|' {
-                        *pattern = p.add(1);
-                        *context = CONTEXTS[EXPRESSION];
-                    } else {
-                        *context = CONTEXTS[COMMAND];
-                    }
-                } else {
-                    *context = CONTEXTS[EXPRESSION];
-                }
-            } else {
-                *context = CONTEXTS[EXPRESSION];
-            }
-            arg = *pattern;
-            if *arg != 0 {
-                arg = crate::text::reovim_text_skipwhite(arg.add(1));
-            }
-        }
-        if EXPRESSION_COMMANDS.contains(&command) && *context == CONTEXTS[EXPRESSION] {
+
+#[inline]
+fn skip_ascii_ws(bytes: &[u8], mut idx: usize) -> usize {
+    while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
+        idx += 1;
+    }
+    idx
+}
+
+#[inline]
+fn skip_to_ascii_ws(bytes: &[u8], mut idx: usize) -> usize {
+    while idx < bytes.len() && !matches!(bytes[idx], b' ' | b'\t') {
+        idx += 1;
+    }
+    idx
+}
+
+/// Pure Safe Rust scanner for Vim expression completion (`set_context_for_expression`).
+/// Returns `(xp_context, pattern_byte_offset)` within `bytes`.
+pub(crate) fn resolve_expression_context(bytes: &[u8], command: i32) -> (i32, usize) {
+    let mut arg = 0usize;
+    let mut got_equal = false;
+    let mut context = if command == COMMANDS[0] || command == COMMANDS[1] {
+        if find_special_offset(bytes).is_none() {
+            let mut idx = bytes.len();
+            let mut pattern;
             loop {
-                let n = crate::text::reovim_text_skiptowhite(arg);
-                let next = crate::text::reovim_text_skipwhite(n);
-                if n == arg || matches!(*next, 0 | b' ' | b'\t') {
+                pattern = idx;
+                if idx == 0 {
                     break;
                 }
-                arg = next;
+                idx -= 1;
+                while idx > 0 && (bytes[idx] & 0xC0) == 0x80 {
+                    idx -= 1;
+                }
+                if matches!(bytes[idx], b' ' | b'\t') {
+                    break;
+                }
             }
+            return (CONTEXTS[USER], pattern);
         }
-        *pattern = arg;
+        CONTEXTS[USER]
+    } else if command == COMMANDS[2] {
+        CONTEXTS[FUNCTION]
+    } else {
+        CONTEXTS[EXPRESSION]
+    };
+
+    while let Some(rel) = find_special_offset(&bytes[arg..]) {
+        let p = arg + rel;
+        let mut pattern = p;
+        let c = bytes[p];
+        if c == b'&' {
+            let next = bytes.get(p + 1).copied().unwrap_or(0);
+            if next == b'&' {
+                pattern = p + 1;
+                context = CONTEXTS[if command != COMMANDS[0] || got_equal {
+                    EXPRESSION
+                } else {
+                    NOTHING
+                }];
+            } else if next != b' ' {
+                context = CONTEXTS[SETTINGS];
+                if matches!(next, b'l' | b'g') && bytes.get(p + 2) == Some(&b':') {
+                    pattern = p + 2;
+                }
+            }
+        } else if c == b'$' {
+            context = CONTEXTS[ENVIRONMENT];
+        } else if c == b'=' {
+            got_equal = true;
+            context = CONTEXTS[EXPRESSION];
+        } else if (c == b'#' && context == CONTEXTS[EXPRESSION])
+            || (matches!(c, b'<' | b'#')
+                && context == CONTEXTS[FUNCTION]
+                && !bytes[p..].contains(&b'('))
+        {
+            break;
+        } else if command != COMMANDS[0] || got_equal {
+            if c == b'"' {
+                loop {
+                    pattern += 1;
+                    let ch = bytes.get(pattern).copied().unwrap_or(0);
+                    if ch == 0 || ch == b'"' {
+                        break;
+                    }
+                    if ch == b'\\' && bytes.get(pattern + 1).copied().unwrap_or(0) != 0 {
+                        pattern += 1;
+                    }
+                }
+                context = CONTEXTS[NOTHING];
+            } else if c == b'\'' {
+                loop {
+                    pattern += 1;
+                    if matches!(bytes.get(pattern).copied().unwrap_or(0), 0 | b'\'') {
+                        break;
+                    }
+                }
+                context = CONTEXTS[NOTHING];
+            } else if c == b'|' {
+                if bytes.get(p + 1) == Some(&b'|') {
+                    pattern = p + 1;
+                    context = CONTEXTS[EXPRESSION];
+                } else {
+                    context = CONTEXTS[COMMAND];
+                }
+            } else {
+                context = CONTEXTS[EXPRESSION];
+            }
+        } else {
+            context = CONTEXTS[EXPRESSION];
+        }
+        arg = pattern;
+        if arg < bytes.len() {
+            arg = skip_ascii_ws(bytes, arg + 1);
+        }
+    }
+
+    if EXPRESSION_COMMANDS.contains(&command) && context == CONTEXTS[EXPRESSION] {
+        loop {
+            let n = skip_to_ascii_ws(bytes, arg);
+            let next = skip_ascii_ws(bytes, n);
+            if n == arg || next >= bytes.len() || matches!(bytes[next], b' ' | b'\t') {
+                break;
+            }
+            arg = next;
+        }
+    }
+
+    (context, arg)
+}
+
+pub(crate) unsafe fn reovim_expression_context(xp: *mut c_void, arg: *mut u8, command: i32) {
+    // SAFETY: `xp` is a live `expand_T*` and `arg` is a NUL-terminated mutable command line buffer.
+    unsafe {
+        let bytes = CStr::from_ptr(arg.cast()).to_bytes();
+        let (ctx, offset) = resolve_expression_context(bytes, command);
+        *xp.cast::<u8>().add(CONTEXT_OFFSET).cast::<i32>() = ctx;
+        *xp.cast::<u8>().add(PATTERN_OFFSET).cast::<*mut u8>() = arg.add(offset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_expression_context_handles_let_call_env_and_options() {
+        // `:let foo` -> USER var completion on `foo`
+        assert_eq!(resolve_expression_context(b"foo", COMMANDS[0]), (15, 0));
+        // `:let a = $HO` -> ENVIRONMENT completion on `HO`
+        assert_eq!(resolve_expression_context(b"a = $HO", COMMANDS[0]), (26, 5));
+        // `:let a = &l:tw` -> SETTINGS completion on `tw`
+        assert_eq!(
+            resolve_expression_context(b"a = &l:tw", COMMANDS[0]),
+            (4, 7)
+        );
+        // `:call foo#bar` -> FUNCTION completion without `(` stops at `#`
+        assert_eq!(resolve_expression_context(b"foo#bar", COMMANDS[2]), (18, 0));
+        // `:echo foo bar` -> EXPRESSION completion advances to `bar`
+        assert_eq!(
+            resolve_expression_context(b"foo bar", EXPRESSION_COMMANDS[1]),
+            (20, 4)
+        );
+        // `:let a = "str" | cmd` -> COMMAND completion on `cmd`
+        assert_eq!(
+            resolve_expression_context(b"a = \"str\" | cmd", COMMANDS[0]),
+            (1, 12)
+        );
     }
 }

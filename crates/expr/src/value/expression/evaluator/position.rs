@@ -9,6 +9,7 @@ pub(super) const OFFSETS: [usize; 5] = [8, 136, 364, 608, 8];
 const MARK_NUMBER: usize = 12;
 
 unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
+    // SAFETY: `buffer` is a valid `buf_T*` and `line` is within buffer bounds on the main thread.
     unsafe {
         crate::text_unicode::reovim_text_clusters(
             crate::storage::memline::native::ml_get_buf(buffer.cast(), line),
@@ -28,16 +29,14 @@ unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
         )
     }
 }
-/// # Safety
-/// Native window/mark layouts and persistent position storage obey var2fpos.
-pub unsafe extern "C" fn reovim_var2fpos(
-    _host: *const PositionHost,
+pub(crate) unsafe fn reovim_var2fpos(
     tv: *const Value,
     dollar: bool,
     number: *mut i32,
     charcol: bool,
     window: *mut u8,
 ) -> *mut Position {
+    // SAFETY: Caller supplies valid `tv`, writable `number`, and live `window` on the main thread.
     unsafe {
         let pos = hosts::position_result_ptr().cast::<Position>();
         let buffer = *window.add(OFFSETS[0]).cast::<*mut u8>();

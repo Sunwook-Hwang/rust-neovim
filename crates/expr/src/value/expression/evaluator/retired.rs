@@ -125,7 +125,7 @@ entry!(internal "set_var_lval",set_var_lval,(lp:*mut c_void, end:*mut c_void, re
 entry!(internal "eval_for_line",eval_for_line,(arg:*const c_void, error:*mut c_void, command:*mut c_void, context:*mut c_void)->*mut c_void,crate::value::expression::evaluator::iteration::reovim_iteration_eval(arg.cast(), error.cast(), command.cast(), context.cast()).cast());
 entry!(internal "next_for_item",next_for_item,(state:*mut c_void, arg:*mut c_void)->bool,crate::value::expression::evaluator::iteration::reovim_iteration_next(state.cast(), arg.cast()));
 entry!(internal "free_for_info",free_for_info,(state:*mut c_void)->(),crate::value::expression::evaluator::iteration::reovim_iteration_free(state.cast()));
-entry!(internal "set_context_for_expression",set_context_for_expression,(xp:*mut c_void, arg:*mut c_void, command:i32)->(),crate::value::expression::evaluator::completion::reovim_expression_context(host!(reovim_expression_completion_host), xp.cast(), arg.cast(), command));
+entry!(internal "set_context_for_expression",set_context_for_expression,(xp:*mut c_void, arg:*mut c_void, command:i32)->(),crate::value::expression::evaluator::completion::reovim_expression_context(xp.cast(), arg.cast(), command));
 entry!(internal "pattern_match",pattern_match,(pattern:*const c_void, text:*const c_void, ic:bool)->i32,crate::value::expression::evaluator::reovim_pattern_match(pattern.cast(), text.cast(), ic));
 entry!(internal "clear_evalarg",clear_evalarg,(arg:*mut c_void, command:*mut c_void)->(),crate::value::expression::evaluator::reovim_clear_evalarg(arg.cast(), command.cast()));
 entry!(internal "eval0",eval0,(arg:*mut c_void, ret:*mut c_void, command:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval0(arg.cast(), ret.cast(), command.cast(), context.cast()));
@@ -140,9 +140,9 @@ entry!(internal "partial_unref",partial_unref,(partial:*mut c_void)->(),crate::v
 entry!(internal "func_equal",func_equal,(a:*mut c_void, b:*mut c_void, ic:bool)->bool,crate::value::expression::evaluator::reovim_func_equal(a.cast(), b.cast(), ic));
 entry!("get_copyID",get_copyID,()->i32,crate::value::expression::evaluator::reovim_get_copyID());
 entry!(internal "garbage_collect",garbage_collect,(testing:bool)->bool,crate::value::expression::evaluator::gc::reovim_gc_collect(host!(reovim_gc_host), testing));
-entry!(internal "set_ref_in_ht",set_ref_in_ht,(table:*mut c_void, id:i32, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_hash(host!(reovim_gc_host), table.cast(), id, list.cast()));
-entry!(internal "set_ref_in_list_items",set_ref_in_list_items,(list:*mut c_void, id:i32, hash:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_list(host!(reovim_gc_host), list.cast(), id, hash.cast()));
-entry!(internal "set_ref_in_item",set_ref_in_item,(tv:*mut c_void, id:i32, hash:*mut c_void, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_item(host!(reovim_gc_host), tv.cast(), id, hash.cast(), list.cast()));
+entry!(internal "set_ref_in_ht",set_ref_in_ht,(table:*mut c_void, id:i32, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_hash(table.cast(), id, list.cast()));
+entry!(internal "set_ref_in_list_items",set_ref_in_list_items,(list:*mut c_void, id:i32, hash:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_list(list.cast(), id, hash.cast()));
+entry!(internal "set_ref_in_item",set_ref_in_item,(tv:*mut c_void, id:i32, hash:*mut c_void, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_item(tv.cast(), id, hash.cast(), list.cast()));
 entry!(internal "string2float",string2float,(s:*const c_void, output:*mut c_void)->usize,crate::value::expression::reovim_string2float(s.cast(), output.cast()));
 entry!(internal "tv_to_argv",tv_to_argv,(tv:*mut c_void, command:*mut c_void, executable:*mut c_void)->*mut c_void,crate::value::expression::evaluator::system::reovim_system_argv(host!(reovim_system_host), tv.cast(), command.cast(), executable.cast()).cast());
 entry!("f_system",f_system,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::system::reovim_f_system(host!(reovim_system_host), args.cast(), ret.cast()));
@@ -162,7 +162,7 @@ entry!(safe "timer_teardown",timer_teardown,()->(),crate::value::expression::eva
 entry!(internal "save_tv_as_string",save_tv_as_string,(tv:*mut c_void, length:*mut c_void, endnl:bool, crlf:bool)->*mut c_void,crate::value::expression::evaluator::system::reovim_system_save_string(host!(reovim_system_host), tv.cast(), length.cast(), endnl, crlf).cast());
 entry!(internal "buf_byteidx_to_charidx",buf_byteidx_to_charidx,(buffer:*mut c_void, line:i32, byte:i32)->i32,crate::value::expression::evaluator::parser::reovim_buf_byteidx_to_charidx(buffer.cast(), line, byte));
 entry!(internal "buf_charidx_to_byteidx",buf_charidx_to_byteidx,(buffer:*mut c_void, line:i32, character:i32)->i32,crate::value::expression::evaluator::parser::reovim_buf_charidx_to_byteidx(buffer.cast(), line, character));
-entry!(internal "var2fpos",var2fpos,(tv:*const c_void, dollar:bool, number:*mut c_void, charcol:bool, window:*mut c_void)->*mut c_void,crate::value::expression::evaluator::position::reovim_var2fpos(host!(reovim_position_host), tv.cast(), dollar, number.cast(), charcol, window.cast()).cast());
+entry!(internal "var2fpos",var2fpos,(tv:*const c_void, dollar:bool, number:*mut c_void, charcol:bool, window:*mut c_void)->*mut c_void,crate::value::expression::evaluator::position::reovim_var2fpos(tv.cast(), dollar, number.cast(), charcol, window.cast()).cast());
 entry!(internal "list2fpos",list2fpos,(arg:*mut c_void, position:*mut c_void, number:*mut c_void, wanted:*mut c_void, charcol:bool)->i32,crate::value::expression::evaluator::reovim_list2fpos(arg.cast(), position.cast(), number.cast(), wanted.cast(), charcol));
 entry!(internal "get_env_len",get_env_len,(arg:*mut c_void)->i32,crate::value::expression::reovim_get_env_len(arg.cast()));
 entry!(internal "get_id_len",get_id_len,(arg:*mut c_void)->i32,crate::value::expression::reovim_get_id_len(arg.cast()));
