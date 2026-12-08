@@ -128,7 +128,8 @@ unsafe fn unblock_signals() -> i32 {
     }
 }
 
-pub unsafe extern "C" fn reovim_signal_init() {
+pub extern "C" fn reovim_signal_init() {
+    // SAFETY: Runs on the editor thread to register signal watchers on `main_loop`.
     unsafe {
         if unblock_signals() != 0 {
             crate::logging::log_cstr(
@@ -153,13 +154,12 @@ pub unsafe extern "C" fn reovim_signal_init() {
     }
 }
 
-/// # Safety
-/// Initializes Neovim's global signal watchers on `main_loop`.
 pub use reovim_signal_init as signal_init;
 
-pub unsafe extern "C" fn reovim_signal_teardown() {
+pub extern "C" fn reovim_signal_teardown() {
+    signal_stop();
+    // SAFETY: Runs on the editor thread to close signal watchers on `main_loop`.
     unsafe {
-        signal_stop();
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             if num >= 0 || i <= TSTP {
                 close(watcher_ptr(i), None);
@@ -168,13 +168,10 @@ pub unsafe extern "C" fn reovim_signal_teardown() {
     }
 }
 
-/// # Safety
-/// Tears down Neovim's global signal watchers.
 pub use reovim_signal_teardown as signal_teardown;
 
-/// # Safety
-/// Starts Neovim's global signal watchers.
-pub unsafe extern "C" fn signal_start() {
+pub extern "C" fn signal_start() {
+    // SAFETY: Runs on the editor thread to start initialized signal watchers.
     unsafe {
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             if num >= 0 {
@@ -184,9 +181,8 @@ pub unsafe extern "C" fn signal_start() {
     }
 }
 
-/// # Safety
-/// Stops Neovim's global signal watchers (leaving `SIGTSTP` until teardown).
-pub unsafe extern "C" fn signal_stop() {
+pub extern "C" fn signal_stop() {
+    // SAFETY: Runs on the editor thread to stop initialized signal watchers.
     unsafe {
         for (kind, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             // The suspend watcher stays active until it is closed by teardown.

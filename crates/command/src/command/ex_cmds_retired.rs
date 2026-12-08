@@ -304,7 +304,7 @@ fn prevcmd_ptr() -> *mut *mut u8 {
 }
 
 #[cfg(feature = "exitfree")]
-pub(crate) unsafe fn free_prev_shellcmd() {
+pub(crate) fn free_prev_shellcmd() {
     // SAFETY: `prevcmd_ptr()` points to the thread-local previous shell command allocation.
     unsafe { crate::allocation::xfree((*prevcmd_ptr()).cast()) }
 }

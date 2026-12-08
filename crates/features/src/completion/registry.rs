@@ -139,27 +139,27 @@ pub unsafe extern "C-unwind" fn reovim_uc_clear(array: *mut GArray) {
         crate::garray::clear(array);
     }
 }
-/// # Safety
-/// Global/current-buffer command arrays and Native services are valid.
-pub unsafe extern "C-unwind" fn reovim_ex_comclear() {
+pub extern "C-unwind" fn reovim_ex_comclear() {
+    // SAFETY: Runs on the editor thread with valid global/current-buffer user-command arrays.
     unsafe {
-        reovim_uc_clear(retired::ucmds.get());
+        reovim_uc_clear(retired::ucmds_ptr());
         if !(*globals_retired::curbuf.get().cast::<*mut c_void>()).is_null() {
             reovim_uc_clear(current());
         }
     }
 }
-/// # Safety
-/// Index is in the Native completion range; command arrays and borrowed names remain valid.
-pub unsafe extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
-    // SAFETY: Caller guarantees command arrays and NUL-terminated command names are valid.
+pub extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
+    if index < 0 {
+        return ptr::null_mut();
+    }
+    // SAFETY: Runs on the editor thread with valid command arrays and NUL-terminated names.
     unsafe {
         let local = local_commands();
         if index < (*local).len {
             return (*entry(local, index)).name;
         }
         index -= (*local).len;
-        let global = retired::ucmds.get();
+        let global = retired::ucmds_ptr();
         if index < (*global).len {
             let name = (*entry(global, index)).name;
             if (*local).len > 0 {
@@ -180,16 +180,16 @@ pub unsafe extern "C" fn reovim_get_user_commands(mut index: i32) -> *mut u8 {
         ptr::null_mut()
     }
 }
-/// # Safety
-/// Index follows the Native command enumeration contract; arrays remain valid.
-pub unsafe extern "C" fn reovim_expand_user_command_name(index: i32) -> *mut u8 {
-    unsafe { reovim_get_user_commands(index - retired::CMD_SIZE) }
+pub extern "C" fn reovim_expand_user_command_name(index: i32) -> *mut u8 {
+    reovim_get_user_commands(index - retired::CMD_SIZE)
 }
-/// # Safety
-/// Index is nonnegative and Native cmdidx/arrays/borrowed names are valid.
-pub unsafe extern "C" fn reovim_get_user_command_name(index: i32, kind: i32) -> *mut u8 {
+pub extern "C" fn reovim_get_user_command_name(index: i32, kind: i32) -> *mut u8 {
+    if index < 0 {
+        return ptr::null_mut();
+    }
+    // SAFETY: Runs on the editor thread with valid global/buffer user-command `GArray`s.
     unsafe {
-        let global = retired::ucmds.get();
+        let global = retired::ucmds_ptr();
         if kind == retired::CMD_USER && index < (*global).len {
             return (*entry(global, index)).name;
         }
@@ -202,17 +202,11 @@ pub unsafe extern "C" fn reovim_get_user_command_name(index: i32, kind: i32) -> 
         ptr::null_mut()
     }
 }
-/// # Safety
-/// Index is in the Native address completion range, including its terminating NULL entry.
-pub unsafe extern "C" fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
-    unsafe {
-        (*retired::addr_type_complete
-            .0
-            .as_ptr()
-            .offset(index as isize))
-        .name
-        .cast_mut()
-    }
+pub extern "C" fn reovim_get_user_cmd_addr_type(index: i32) -> *mut u8 {
+    usize::try_from(index)
+        .ok()
+        .and_then(|idx| retired::addr_type_complete.0.get(idx))
+        .map_or(ptr::null_mut(), |item| item.name.cast_mut())
 }
 /// # Safety
 /// Argument is readable Native NUL storage; arrays/ownership/services follow Native command contracts.
@@ -221,7 +215,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_delcommand(argument: *const u8) {
     unsafe {
         let parsed = parse_delcommand_arg(bytes(argument));
         let arg = argument.add(parsed.name_offset);
-        let global = retired::ucmds.get();
+        let global = retired::ucmds_ptr();
         let mut array = current();
         let mut command = ptr::null_mut();
         let mut ordering = core::cmp::Ordering::Less;
@@ -303,7 +297,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             }
             array
         } else {
-            retired::ucmds.get()
+            retired::ucmds_ptr()
         };
         let mut command = ptr::null_mut();
         let mut comparison = core::cmp::Ordering::Greater;

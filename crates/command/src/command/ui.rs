@@ -233,7 +233,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg) -> ! {
 }
 /// # Safety
 /// Tab/window traversal re-reads live Native next pointers and message globals across callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
+pub extern "C-unwind" fn reovim_ex_tabs() {
     // SAFETY: Tab/window linked lists and `filename_native::io()` (`IO_SIZE` bytes) are valid live globals.
     unsafe {
         let mut count = 1;

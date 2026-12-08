@@ -555,7 +555,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, forc
 }
 /// # Safety
 /// Live tab/window state is reacquired after autocommands; Native close ordering is retained.
-pub unsafe extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
+pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
     unsafe {
         if super::ex_docmd_retired::window_layout_locked(id(13)) {
             return;
@@ -652,7 +652,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
 }
 /// # Safety
 /// Fresh exarg and split-view callback retain Native tab-new initialization.
-pub unsafe extern "C-unwind" fn reovim_ex_new_tab() {
+pub extern "C-unwind" fn reovim_ex_new_tab() {
     unsafe {
         let mut e = super::ex_docmd_retired::empty_exarg();
         e.cmdidx = id(18);

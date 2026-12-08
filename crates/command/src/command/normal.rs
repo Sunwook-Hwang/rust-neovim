@@ -414,7 +414,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
 }
 /// # Safety
 /// Scrollbind iteration follows live Native window lists and refreshes current-window options across callbacks.
-pub unsafe extern "C" fn reovim_ex_syncbind() {
+pub extern "C" fn reovim_ex_syncbind() {
     unsafe {
         let old = (*cursor()).line;
         crate::command::ex_docmd_retired::setpcmark();
@@ -528,7 +528,7 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
 
 /// # Safety
 /// Exception/message ownership transfers exactly once; diagnostics can reenter and change the live exception stack.
-pub unsafe extern "C-unwind" fn reovim_handle_did_throw() {
+pub extern "C-unwind" fn reovim_handle_did_throw() {
     unsafe {
         assert!(!(*ex_exc::current()).is_null());
         let mut text: Option<Vec<u8>> = None;

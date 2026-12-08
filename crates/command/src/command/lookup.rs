@@ -257,14 +257,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: us
         index
     }
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_get_argt(index: i32) -> u32 {
+pub extern "C-unwind" fn reovim_cmd_get_argt(index: i32) -> u32 {
+    // SAFETY: Reads the static Ex command table entry at `index`.
     unsafe { (*self::commands().add(index as usize)).flags }
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_is_loclist(index: i32) -> bool {
+pub extern "C-unwind" fn reovim_cmd_is_loclist(index: i32) -> bool {
+    // SAFETY: Bounds-checks `index` before reading the static Ex command table.
     unsafe {
         if index < 0 || index >= self::count() {
             false
@@ -273,9 +271,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_loclist(index: i32) -> bool {
         }
     }
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_is_map(index: i32) -> bool {
+pub extern "C-unwind" fn reovim_cmd_is_map(index: i32) -> bool {
+    // SAFETY: Reads the static Ex command table and map handler table.
     unsafe {
         if index < 0 {
             return false;
@@ -284,9 +281,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_map(index: i32) -> bool {
         core::slice::from_raw_parts(self::functions(), 5).contains(&function)
     }
 }
-/// # Safety
-/// Native command tables, IDs and parser fields must follow the original function contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_is_ni(index: i32) -> bool {
+pub extern "C-unwind" fn reovim_cmd_is_ni(index: i32) -> bool {
+    // SAFETY: Reads the static Ex command table and `ex_ni` handler table.
     unsafe {
         index >= 0
             && core::slice::from_raw_parts(self::functions().add(5), 2)

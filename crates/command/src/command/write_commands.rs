@@ -55,7 +55,7 @@ use super::ranges::cur_buffer as buf;
 use super::ranges::cur_window as win;
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
-pub unsafe extern "C-unwind" fn reovim_write_secure() -> bool {
+pub extern "C-unwind" fn reovim_write_secure() -> bool {
     unsafe {
         if *super::ex_cmds_retired::write_native::secure() != 0 {
             *super::ex_cmds_retired::write_native::secure() = 2;

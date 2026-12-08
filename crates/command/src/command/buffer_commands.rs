@@ -210,7 +210,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, forc
 }
 /// # Safety
 /// Traversal follows Native restart semantics when autocommands delete a buffer.
-pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite_all() {
+pub(crate) extern "C-unwind" fn reovim_cmd_autowrite_all() {
     unsafe {
         if (*autowrite() == 0 && *autowrite_all() == 0) || *write() == 0 {
             return;

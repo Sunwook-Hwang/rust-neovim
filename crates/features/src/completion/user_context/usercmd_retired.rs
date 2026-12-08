@@ -43,12 +43,12 @@ pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line
 pub(in crate::completion) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_set_context as set_context_in_menu_cmd;
 use crate::value::abi_types::ScriptContext;
 pub(in crate::completion) use crate::value::mbyte::retired::utfc_ptr2len;
+use core::cell::UnsafeCell;
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
     ptr,
 };
-use reovim_base::SyncCell;
 
 // Message and Lua executor entry points, called directly with their Rust hosts.
 pub(in crate::completion) use crate::ffi::libc_ext::{snprintf, strncasecmp};
@@ -254,14 +254,24 @@ const fn s(text: &CStr) -> *const u8 {
 
 // File-scope data of the retired file.
 
-/// `garray_T ucmds = { 0, 0, sizeof(ucmd_T), 4, NULL };`
-pub static ucmds: SyncCell<GArray> = SyncCell::new(GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<Command>() as i32,
-    growsize: 4,
-    data: ptr::null_mut(),
-});
+// `garray_T ucmds = { 0, 0, sizeof(ucmd_T), 4, NULL };`
+thread_local! {
+    static UCMDS: UnsafeCell<GArray> = const {
+        UnsafeCell::new(GArray {
+            len: 0,
+            maxlen: 0,
+            itemsize: size_of::<Command>() as i32,
+            growsize: 4,
+            data: ptr::null_mut(),
+        })
+    };
+}
+
+/// Returns the pointer to the editor-thread global user-command `GArray`.
+#[inline]
+pub fn ucmds_ptr() -> *mut GArray {
+    UCMDS.with(|cell| cell.get())
+}
 
 /// `static const char *command_complete[]`, indexed by `EXPAND_*` (64 entries; NULL where
 /// the C designated initializer left a gap, including `EXPAND_LOCALES` without libintl).
@@ -556,21 +566,13 @@ unsafe fn modifiers(cmod: *const c_void) -> CommandModifiers {
 }
 
 /// `char *get_user_commands(expand_T *xp, int idx)`
-///
-/// # Safety
-/// The registry is initialized.
-pub unsafe extern "C" fn get_user_commands(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller upholds the user-command registry initialization contract.
-    unsafe { reovim_get_user_commands(idx) }
+pub extern "C" fn get_user_commands(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    reovim_get_user_commands(idx)
 }
 
 /// `char *get_user_cmd_addr_type(expand_T *xp, int idx)`
-///
-/// # Safety
-/// The registry is initialized.
-pub unsafe extern "C" fn get_user_cmd_addr_type(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller upholds the user-command registry initialization contract.
-    unsafe { reovim_get_user_cmd_addr_type(idx) }
+pub extern "C" fn get_user_cmd_addr_type(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    reovim_get_user_cmd_addr_type(idx)
 }
 
 /// `char *get_user_cmd_flags(expand_T *xp, int idx)`
@@ -584,12 +586,8 @@ pub extern "C" fn get_user_cmd_nargs(_xp: *mut c_void, idx: i32) -> *mut u8 {
 }
 
 /// `char *get_user_cmd_complete(expand_T *xp, int idx)`
-///
-/// # Safety
-/// Arguments follow the C contract.
-pub unsafe extern "C" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    // SAFETY: Caller upholds the user-command completion contract.
-    unsafe { reovim_get_user_cmd_complete(idx) }
+pub extern "C" fn get_user_cmd_complete(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    reovim_get_user_cmd_complete(idx)
 }
 
 /// `void ex_command(exarg_T *eap)`
@@ -603,13 +601,9 @@ pub unsafe extern "C-unwind" fn ex_command(eap: *mut c_void) {
 }
 
 /// `void ex_comclear(exarg_T *eap)`
-///
-/// # Safety
-/// The registry is initialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn ex_comclear(_eap: *mut c_void) {
-    // SAFETY: Caller runs on the editor thread with initialized registry.
-    unsafe { reovim_ex_comclear() }
+pub extern "C-unwind" fn ex_comclear(_eap: *mut c_void) {
+    reovim_ex_comclear()
 }
 
 /// `void ex_delcommand(exarg_T *eap)`

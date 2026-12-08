@@ -299,9 +299,8 @@ pub unsafe extern "C" fn reovim_qf_command_set_quick(args: *mut Value, ret: *mut
     unsafe { set(ptr::null_mut(), args, ret) }
 }
 
-/// # Safety
-/// Native arguments and owner state obey the corresponding Quickfix command contract.
-pub unsafe extern "C" fn reovim_qf_command_busy() {
+/// Asserts that `quickfix_busy` returned to zero on exit.
+pub extern "C" fn reovim_qf_command_busy() {
     let busy = super::busy_count();
     if busy != 0 {
         let n = i64::from(busy);

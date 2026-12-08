@@ -1088,6 +1088,12 @@ unsafe fn repeat(position: Position, count: i32, opening: bool) {
         }
     }
 }
+macro_rules! safe_query_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
+ pub fn $name($($arg:$ty),*)->$ret{
+     // SAFETY: Runs on the editor thread with active window/fold state.
+     unsafe{$body}
+ }
+};}
 macro_rules! query_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Actual Native window cache, positions and service storage obey their original contracts.
@@ -1117,8 +1123,8 @@ query_export!(reovim_fold_open,(position:Position,count:i32)->(),{repeat(positio
 query_export!(reovim_fold_close,(position:Position,count:i32)->(),{repeat(position,count,false)});
 query_export!(reovim_fold_open_recursive,(position:Position)->(),{manual(position,true,true,ptr::null_mut());});
 query_export!(reovim_fold_close_recursive,(position:Position)->(),{manual(position,false,true,ptr::null_mut());});
-query_export!(reovim_fold_open_cursor,()->(),{check_update(*host::current());if reovim_fold_any(*host::current())!=0{loop{let mut done=0;let pos=*reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current()).field(reovim_state::typed_refs::win::CURSOR);manual(pos,true,false,&mut done);if done&1==0{break;}}}});
-query_export!(reovim_fold_new_level,()->(),{reovim_fold_new_level_window(*host::current());let current=*host::current();if method(current,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{let mut window=*host::first_window();while !window.is_null(){let current=*host::current();if window!=current&&method(window,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::FOLDLEVEL);reovim_fold_new_level_window(window);}window= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::NEXT);}}});
+safe_query_export!(reovim_fold_open_cursor,()->(),{check_update(*host::current());if reovim_fold_any(*host::current())!=0{loop{let mut done=0;let pos=*reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current()).field(reovim_state::typed_refs::win::CURSOR);manual(pos,true,false,&mut done);if done&1==0{break;}}}});
+safe_query_export!(reovim_fold_new_level,()->(),{reovim_fold_new_level_window(*host::current());let current=*host::current();if method(current,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{let mut window=*host::first_window();while !window.is_null(){let current=*host::current();if window!=current&&method(window,0,b'd')&&*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::SCROLLBIND)!=0{*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::FOLDLEVEL)= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(current).field(reovim_state::typed_refs::win::FOLDLEVEL);reovim_fold_new_level_window(window);}window= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window).field(reovim_state::typed_refs::win::NEXT);}}});
 query_export!(reovim_fold_range,(first:Position,last:Position,opening:i32,recursive:i32,visual:bool)->(),{
     let mut done=0;
     let mut line=first.line;

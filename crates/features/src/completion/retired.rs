@@ -29,7 +29,7 @@ pub use super::{
 };
 use crate::environment::get_env_name;
 use crate::environment::locale::{get_lang_arg, get_locales};
-use reovim_base::SyncCell;
+use core::cell::Cell;
 unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8 {
     // SAFETY: forwarded to `reovim_display::highlight_group::retired::get_highlight_name`.
     unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_get_name(xp, idx) }
@@ -108,52 +108,40 @@ struct PumWant {
     finish: bool,
 }
 
-// File-scope state of the retired file.
+// Editor-thread completion state (replaces C file-scope statics from `cmdexpand.c`).
+struct CompletionState {
+    cmd_showtail: Cell<bool>,
+    may_expand_pattern: Cell<bool>,
+    pre_incsearch_pos: Cell<Position>,
+    compl_match_array: Cell<*mut PopupItem>,
+    compl_match_arraysize: Cell<i32>,
+    compl_startcol: Cell<i32>,
+    compl_selected: Cell<i32>,
+    cmdline_orig: Cell<*mut u8>,
+    filetype_expand_what: Cell<i32>,
+    breakpt_expand_what: Cell<i32>,
+}
 
-/// `static bool cmd_showtail;`, `static bool may_expand_pattern = false;`
-static cmd_showtail: SyncCell<bool> = SyncCell::new(false);
-static may_expand_pattern: SyncCell<bool> = SyncCell::new(false);
-/// `static pos_T pre_incsearch_pos;`
-static pre_incsearch_pos: SyncCell<Position> = SyncCell::new(Position {
-    line: 0,
-    col: 0,
-    extra: 0,
-});
-/// `static pumitem_T *compl_match_array = NULL;`, `static int compl_match_arraysize;`,
-/// `static int compl_startcol;`, `static int compl_selected;`
-static compl_match_array: SyncCell<*mut PopupItem> = SyncCell::new(ptr::null_mut());
-static compl_match_arraysize: SyncCell<i32> = SyncCell::new(0);
-static compl_startcol: SyncCell<i32> = SyncCell::new(0);
-static compl_selected: SyncCell<i32> = SyncCell::new(0);
-/// `static char *cmdline_orig = NULL;`
-static cmdline_orig: SyncCell<*mut u8> = SyncCell::new(ptr::null_mut());
-/// `static enum { EXP_FILETYPECMD_ALL, ... } filetype_expand_what;` and
-/// `static enum { EXP_BREAKPT_ADD, ... } breakpt_expand_what;`
-static filetype_expand_what: SyncCell<i32> = SyncCell::new(0);
-static breakpt_expand_what: SyncCell<i32> = SyncCell::new(0);
-
-#[repr(transparent)]
-struct Runtime(CompletionRuntime);
-// SAFETY: the table is never written; it only holds addresses of the state above.
-unsafe impl Sync for Runtime {}
-static RUNTIME: Runtime = Runtime(CompletionRuntime {
-    matches: compl_match_array.get(),
-    size: compl_match_arraysize.get(),
-    selected: compl_selected.get(),
-    column: compl_startcol.get(),
-    show_tail: cmd_showtail.get(),
-    may_expand: may_expand_pattern.get(),
-    want_active: globals_retired::pum_want
-        .get()
-        .cast_const()
-        .wrapping_byte_add(core::mem::offset_of!(PumWant, active))
-        .cast(),
-    want_item: globals_retired::pum_want
-        .get()
-        .cast_const()
-        .wrapping_byte_add(core::mem::offset_of!(PumWant, item))
-        .cast(),
-});
+thread_local! {
+    static COMPLETION_STATE: CompletionState = const {
+        CompletionState {
+            cmd_showtail: Cell::new(false),
+            may_expand_pattern: Cell::new(false),
+            pre_incsearch_pos: Cell::new(Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            }),
+            compl_match_array: Cell::new(ptr::null_mut()),
+            compl_match_arraysize: Cell::new(0),
+            compl_startcol: Cell::new(0),
+            compl_selected: Cell::new(0),
+            cmdline_orig: Cell::new(ptr::null_mut()),
+            filetype_expand_what: Cell::new(0),
+            breakpt_expand_what: Cell::new(0),
+        }
+    };
+}
 
 // `static` getters of the retired file are imported directly above.
 
@@ -254,34 +242,71 @@ static GENERICS: [GenericCompletion; 33] = [
     generic(EXPAND_LSP, get_lsp_arg, true, false),
 ];
 
-// Accessors `reovim_option_host` names.
+// Safe Rust accessors for editor-thread completion state.
 
-pub unsafe extern "C" fn reovim_completion_selector(selector: i32) -> *mut i32 {
-    if selector == 0 {
-        filetype_expand_what.get()
-    } else {
-        breakpt_expand_what.get()
-    }
+pub fn completion_selector(selector: i32) -> i32 {
+    COMPLETION_STATE.with(|s| {
+        if selector == 0 {
+            s.filetype_expand_what.get()
+        } else {
+            s.breakpt_expand_what.get()
+        }
+    })
 }
-pub unsafe extern "C" fn reovim_completion_runtime() -> *const CompletionRuntime {
-    &raw const RUNTIME.0
+
+pub fn set_completion_selector(selector: i32, value: i32) {
+    COMPLETION_STATE.with(|s| {
+        if selector == 0 {
+            s.filetype_expand_what.set(value);
+        } else {
+            s.breakpt_expand_what.set(value);
+        }
+    });
 }
-/// # Safety
-/// `count` must be writable.
-pub unsafe extern "C" fn reovim_completion_generics(count: *mut usize) -> *const GenericCompletion {
-    // SAFETY: Caller passes a valid writable `count` pointer.
-    unsafe { *count = GENERICS.len() };
-    GENERICS.as_ptr()
+
+pub fn reovim_completion_runtime() -> CompletionRuntime {
+    COMPLETION_STATE.with(|s| CompletionRuntime {
+        matches: s.compl_match_array.as_ptr(),
+        size: s.compl_match_arraysize.as_ptr(),
+        selected: s.compl_selected.as_ptr(),
+        column: s.compl_startcol.as_ptr(),
+        show_tail: s.cmd_showtail.as_ptr(),
+        may_expand: s.may_expand_pattern.as_ptr(),
+        want_active: globals_retired::pum_want
+            .get()
+            .cast_const()
+            .wrapping_byte_add(core::mem::offset_of!(PumWant, active))
+            .cast(),
+        want_item: globals_retired::pum_want
+            .get()
+            .cast_const()
+            .wrapping_byte_add(core::mem::offset_of!(PumWant, item))
+            .cast(),
+    })
 }
-pub unsafe extern "C" fn reovim_completion_search_origin() -> *const Position {
-    pre_incsearch_pos.get().cast_const()
+
+pub fn completion_generics() -> &'static [GenericCompletion] {
+    &GENERICS
 }
-pub unsafe extern "C" fn reovim_completion_original_line() -> *mut u8 {
-    // SAFETY: Editor-thread access to the static `cmdline_orig` cell.
-    unsafe { *cmdline_orig.get() }
+
+pub fn completion_search_origin() -> Position {
+    COMPLETION_STATE.with(|s| s.pre_incsearch_pos.get())
 }
-pub unsafe extern "C" fn reovim_completion_original_slot() -> *mut *mut u8 {
-    cmdline_orig.get()
+
+pub fn set_completion_search_origin(pos: Position) {
+    COMPLETION_STATE.with(|s| s.pre_incsearch_pos.set(pos));
+}
+
+pub fn reovim_completion_search_origin_mut() -> *mut Position {
+    COMPLETION_STATE.with(|s| s.pre_incsearch_pos.as_ptr())
+}
+
+pub fn reovim_completion_original_line() -> *mut u8 {
+    COMPLETION_STATE.with(|s| s.cmdline_orig.get())
+}
+
+pub fn reovim_completion_original_slot() -> *mut *mut u8 {
+    COMPLETION_STATE.with(|s| s.cmdline_orig.as_ptr())
 }
 
 // Exported C entry points of the retired file.
@@ -439,7 +464,7 @@ mod context_tests {
                         "mode {mode} seed {seed_index} tail {tail}"
                     );
                     assert_eq!(state.pattern, argument.wrapping_add(offset));
-                    let actual = unsafe { *super::reovim_completion_selector(mode as i32) };
+                    let actual = super::completion_selector(mode as i32);
                     assert_eq!(actual, selector);
                     checks += 1;
                 }
@@ -458,5 +483,34 @@ mod context_tests {
             crate::options::retired::COMPLETION_CONTEXT_USER_COMMANDS,
             [-1, -2]
         );
+    }
+
+    #[test]
+    fn thread_local_completion_state_and_safe_tables_work() {
+        let saved_ft = super::completion_selector(0);
+        let saved_bp = super::completion_selector(1);
+        super::set_completion_selector(0, 7);
+        super::set_completion_selector(1, 3);
+        assert_eq!(super::completion_selector(0), 7);
+        assert_eq!(super::completion_selector(1), 3);
+        super::set_completion_selector(0, saved_ft);
+        super::set_completion_selector(1, saved_bp);
+
+        let saved_pos = super::completion_search_origin();
+        let probe = super::Position {
+            line: 42,
+            col: 5,
+            extra: 1,
+        };
+        super::set_completion_search_origin(probe);
+        let got = super::completion_search_origin();
+        assert_eq!((got.line, got.col, got.extra), (42, 5, 1));
+        super::set_completion_search_origin(saved_pos);
+
+        assert!(crate::completion::user::reovim_get_command_complete(-1).is_null());
+        assert!(crate::completion::user::reovim_get_command_complete(999).is_null());
+        assert!(crate::completion::user::reovim_get_user_cmd_complete(999).is_null());
+        assert!(crate::completion::registry::reovim_get_user_cmd_addr_type(-1).is_null());
+        assert!(crate::completion::registry::reovim_get_user_cmd_addr_type(999).is_null());
     }
 }

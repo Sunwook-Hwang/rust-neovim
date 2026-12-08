@@ -136,7 +136,7 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         let mut found = false;
         let mut possible = false;
         let mut ambiguous_local = false;
-        let global_arr = usercmd_retired::ucmds.get();
+        let global_arr = usercmd_retired::ucmds_ptr();
         let mut array = local_commands();
         loop {
             let global = array == global_arr;

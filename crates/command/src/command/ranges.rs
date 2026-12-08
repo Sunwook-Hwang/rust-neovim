@@ -510,11 +510,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(e: *mut Exarg) -> *mut 
         ptr::null_mut()
     }
 }
-/// # Safety
-/// Native error strings remain borrowed and valid.
-pub unsafe extern "C-unwind" fn reovim_cmd_addr_error(domain: i32) -> *const u8 {
-    // SAFETY: `reovim_ex_range_error` returns a static NUL-terminated error message.
-    unsafe { super::ex_docmd_retired::reovim_ex_range_error(if domain == NONE { 2 } else { 0 }) }
+/// Returns the translated address error message for the given range domain.
+pub extern "C-unwind" fn reovim_cmd_addr_error(domain: i32) -> *const u8 {
+    super::ex_docmd_retired::reovim_ex_range_error(if domain == NONE { 2 } else { 0 })
 }
 
 #[cfg(test)]

@@ -180,7 +180,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg) {
 }
 /// # Safety
 /// Filetype state is mutable across runtime sourcing; writes retain original ordering.
-pub unsafe extern "C-unwind" fn reovim_filetype_maybe_enable() {
+pub extern "C-unwind" fn reovim_filetype_maybe_enable() {
     unsafe {
         if *sn::detect() == -1 {
             source(0);
@@ -190,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_filetype_maybe_enable() {
 }
 /// # Safety
 /// Plugin/indent state is reread after each runtime callback.
-pub unsafe extern "C-unwind" fn reovim_filetype_plugin_enable() {
+pub extern "C-unwind" fn reovim_filetype_plugin_enable() {
     unsafe {
         if *sn::plugin() == -1 {
             source(1);
@@ -256,7 +256,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg) {
 }
 /// # Safety
 /// Native highlighting globals and Vim variable callback remain live.
-pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool) {
+pub extern "C" fn reovim_set_no_hlsearch(flag: bool) {
     unsafe {
         reovim_base::editor_globals::set_no_hlsearch(flag);
         crate::value::expression::evaluator::vars::set_vim_var_nr(

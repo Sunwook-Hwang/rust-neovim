@@ -221,14 +221,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg) {
         }
     }
 }
-/// # Safety
-/// Exposes the Native pressed-return flag.
-pub unsafe extern "C" fn reovim_get_pressedreturn() -> bool {
+pub extern "C" fn reovim_get_pressedreturn() -> bool {
+    // SAFETY: Reads the editor-thread pressed-return flag.
     unsafe { *pressed_return() }
 }
-/// # Safety
-/// Exposes the writable Native pressed-return flag.
-pub unsafe extern "C" fn reovim_set_pressedreturn(value: bool) {
+pub extern "C" fn reovim_set_pressedreturn(value: bool) {
+    // SAFETY: Writes the editor-thread pressed-return flag.
     unsafe {
         *pressed_return() = value;
     }

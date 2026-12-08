@@ -33,8 +33,11 @@ use crate::{
     decoration::{ApiArray, ApiString},
     value::Value,
 };
-use core::{ffi::c_void, ptr};
-use reovim_base::SyncCell;
+use core::{
+    cell::{Cell, UnsafeCell},
+    ffi::c_void,
+    ptr,
+};
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_char as set_vim_var_char;
@@ -70,20 +73,51 @@ struct VimState {
     execute: unsafe extern "C" fn(*mut c_void, i32) -> i32,
 }
 
-// File-scope statics of retired `ex_getln.c`.
-pub(super) static LAST_PROMPT_ID: SyncCell<u32> = SyncCell::new(0);
-pub(super) static CCLINE: SyncCell<CmdlineStorage> =
-    SyncCell::new(CmdlineStorage([0; CMDLINE_INFO_SIZE]));
-static NEW_CMDPOS: SyncCell<i32> = SyncCell::new(0);
-static CMDLINE_BLOCK: SyncCell<ApiArray> = SyncCell::new(ApiArray {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-});
-static GETLN_INTERRUPTED_HIGHLIGHT: SyncCell<bool> = SyncCell::new(false);
-static CEDIT_KEY: SyncCell<i32> = SyncCell::new(-1);
-pub(super) static CMDPREVIEW_BUFNR: SyncCell<i32> = SyncCell::new(0);
-pub(super) static CMDPREVIEW_NS: SyncCell<i32> = SyncCell::new(0);
+// Editor-thread statics of retired `ex_getln.c`.
+struct ExGetlnState {
+    last_prompt_id: Cell<u32>,
+    ccline: UnsafeCell<CmdlineStorage>,
+    new_cmdpos: Cell<i32>,
+    cmdline_block: UnsafeCell<ApiArray>,
+    getln_interrupted_highlight: Cell<bool>,
+    cedit_key: Cell<i32>,
+    cmdpreview_bufnr: Cell<i32>,
+    cmdpreview_ns: Cell<i32>,
+}
+
+thread_local! {
+    static EX_GETLN_STATE: ExGetlnState = const {
+        ExGetlnState {
+            last_prompt_id: Cell::new(0),
+            ccline: UnsafeCell::new(CmdlineStorage([0; CMDLINE_INFO_SIZE])),
+            new_cmdpos: Cell::new(0),
+            cmdline_block: UnsafeCell::new(ApiArray {
+                size: 0,
+                capacity: 0,
+                items: ptr::null_mut(),
+            }),
+            getln_interrupted_highlight: Cell::new(false),
+            cedit_key: Cell::new(-1),
+            cmdpreview_bufnr: Cell::new(0),
+            cmdpreview_ns: Cell::new(0),
+        }
+    };
+}
+
+#[inline]
+pub(super) fn last_prompt_id() -> u32 {
+    EX_GETLN_STATE.with(|s| s.last_prompt_id.get())
+}
+
+#[inline]
+pub(super) fn cmdpreview_bufnr() -> i32 {
+    EX_GETLN_STATE.with(|s| s.cmdpreview_bufnr.get())
+}
+
+#[inline]
+pub(super) fn cmdpreview_ns() -> i32 {
+    EX_GETLN_STATE.with(|s| s.cmdpreview_ns.get())
+}
 
 // Layout tables verified against Neovim C structs.
 static SEARCH_INCSTATE_FIELDS: [usize; 10] = [0, 12, 108, 56, 112, 109, 84, 96, 28, 24];
@@ -117,16 +151,8 @@ use reovim_command_line_execute as command_line_execute;
 
 // Public C entry points of retired `ex_getln.c`.
 
-/// # Safety
-/// Arguments follow the C contract of `getcmdline`.
-pub unsafe extern "C" fn c_getcmdline(
-    firstc: i32,
-    count: i32,
-    indent: i32,
-    _do_concat: bool,
-) -> *mut u8 {
-    // SAFETY: Caller upholds the `getcmdline` editor-thread preconditions.
-    unsafe { reovim_getcmdline(firstc, count, indent) }
+pub extern "C" fn c_getcmdline(firstc: i32, count: i32, indent: i32, _do_concat: bool) -> *mut u8 {
+    reovim_getcmdline(firstc, count, indent)
 }
 
 /// # Safety
@@ -211,21 +237,18 @@ pub unsafe extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, f
 
 // Host helper accessors previously defined in `ex_getln.c` (referenced by `reovim_option_host`).
 
-/// # Safety
-/// Returns the static `CmdlineInfo` storage.
-pub unsafe extern "C" fn c_reovim_cmdline_current() -> *mut c_void {
-    CCLINE.get().cast()
+/// Returns the editor-thread `CmdlineInfo` storage pointer.
+pub fn c_reovim_cmdline_current() -> *mut c_void {
+    EX_GETLN_STATE.with(|s| s.ccline.get().cast())
 }
 
-/// # Safety
-/// Returns the static `new_cmdpos` slot.
-pub unsafe extern "C" fn c_reovim_cmdline_new_position() -> *mut i32 {
-    NEW_CMDPOS.get()
+/// Returns the editor-thread `new_cmdpos` slot pointer.
+pub fn c_reovim_cmdline_new_position() -> *mut i32 {
+    EX_GETLN_STATE.with(|s| s.new_cmdpos.as_ptr())
 }
 
-/// # Safety
 /// Emits a `cmdline_special_char` UI event.
-pub unsafe extern "C" fn c_reovim_cmdline_special_ui(character: i32, shift: bool, level: i32) {
+pub fn c_reovim_cmdline_special_ui(character: i32, shift: bool, level: i32) {
     let mut text = [character as u8, 0u8];
     let s = ApiString {
         data: text.as_mut_ptr(),
@@ -235,10 +258,9 @@ pub unsafe extern "C" fn c_reovim_cmdline_special_ui(character: i32, shift: bool
     unsafe { ui_call_cmdline_special_char(s, shift, i64::from(level)) }
 }
 
-/// # Safety
-/// Returns the static `cedit_key` slot.
-pub unsafe extern "C" fn c_reovim_cmdline_edit_key() -> *mut i32 {
-    CEDIT_KEY.get()
+/// Returns the editor-thread `cedit_key` slot pointer.
+pub fn c_reovim_cmdline_edit_key() -> *mut i32 {
+    EX_GETLN_STATE.with(|s| s.cedit_key.as_ptr())
 }
 
 /// # Safety
@@ -257,89 +279,74 @@ pub unsafe extern "C" fn c_reovim_search_parse_initialize(command: *mut c_void, 
     }
 }
 
-/// # Safety
 /// Returns the static `incsearch_state_T` field offset table.
-pub unsafe extern "C" fn c_reovim_search_incstate_fields() -> *const usize {
+pub fn c_reovim_search_incstate_fields() -> *const usize {
     SEARCH_INCSTATE_FIELDS.as_ptr()
 }
 
-/// # Safety
 /// Returns the static `win_T`/`viewstate_T` field offset table.
-pub unsafe extern "C" fn c_reovim_search_view_fields() -> *const usize {
+pub fn c_reovim_search_view_fields() -> *const usize {
     SEARCH_VIEW_FIELDS.as_ptr()
 }
 
-/// # Safety
 /// Returns the static `CommandLineState` field offset table.
-pub unsafe extern "C" fn c_reovim_command_state_fields() -> *const usize {
+pub fn c_reovim_command_state_fields() -> *const usize {
     COMMAND_STATE_FIELDS.as_ptr()
 }
 
-/// # Safety
 /// Returns the static `CpUndoInfo` field offset/size table.
-pub unsafe extern "C" fn c_reovim_preview_undo_fields() -> *const usize {
+pub fn c_reovim_preview_undo_fields() -> *const usize {
     PREVIEW_UNDO_FIELDS.as_ptr()
 }
 
-/// # Safety
-/// Returns the static `cmdpreview_bufnr` slot.
-pub unsafe extern "C" fn c_reovim_cmdpreview_buffer_number() -> *mut i32 {
-    CMDPREVIEW_BUFNR.get()
+/// Returns the editor-thread `cmdpreview_bufnr` slot pointer.
+pub fn c_reovim_cmdpreview_buffer_number() -> *mut i32 {
+    EX_GETLN_STATE.with(|s| s.cmdpreview_bufnr.as_ptr())
 }
 
-/// # Safety
 /// Returns the static `CpInfo`/`CpBufInfo`/`CpWinInfo` layout table.
-pub unsafe extern "C" fn c_reovim_cmdpreview_state_layout() -> *const usize {
+pub fn c_reovim_cmdpreview_state_layout() -> *const usize {
     CMDPREVIEW_STATE_LAYOUT.as_ptr()
 }
 
-/// # Safety
 /// Returns the current `cmdpreview_ns` value.
-pub unsafe extern "C" fn c_reovim_cmdpreview_namespace() -> i32 {
-    // SAFETY: Editor-thread access to the static `CMDPREVIEW_NS` cell.
-    unsafe { *CMDPREVIEW_NS.get() }
+pub fn c_reovim_cmdpreview_namespace() -> i32 {
+    cmdpreview_ns()
 }
 
-/// # Safety
 /// Returns the static preview dispatch layout table.
-pub unsafe extern "C" fn c_reovim_cmdpreview_dispatch_layout() -> *const usize {
+pub fn c_reovim_cmdpreview_dispatch_layout() -> *const usize {
     CMDPREVIEW_DISPATCH_LAYOUT.as_ptr()
 }
 
-/// # Safety
-/// Returns the static `cmdpreview_ns` slot.
-pub unsafe extern "C" fn c_reovim_cmdpreview_namespace_slot() -> *mut i32 {
-    CMDPREVIEW_NS.get()
+/// Returns the editor-thread `cmdpreview_ns` slot pointer.
+pub fn c_reovim_cmdpreview_namespace_slot() -> *mut i32 {
+    EX_GETLN_STATE.with(|s| s.cmdpreview_ns.as_ptr())
 }
 
-/// # Safety
-/// Returns the static `last_prompt_id` slot.
-pub unsafe extern "C" fn c_reovim_cmdline_prompt_sequence() -> *mut u32 {
-    LAST_PROMPT_ID.get()
+/// Returns the editor-thread `last_prompt_id` slot pointer.
+pub fn c_reovim_cmdline_prompt_sequence() -> *mut u32 {
+    EX_GETLN_STATE.with(|s| s.last_prompt_id.as_ptr())
 }
 
-/// # Safety
-/// Returns the static `cmdline_block` array slot.
-pub unsafe extern "C" fn c_reovim_cmdline_block() -> *mut ApiArray {
-    CMDLINE_BLOCK.get()
+/// Returns the editor-thread `cmdline_block` array slot pointer.
+pub fn c_reovim_cmdline_block() -> *mut ApiArray {
+    EX_GETLN_STATE.with(|s| s.cmdline_block.get())
 }
 
-/// # Safety
-/// Returns the static `getln_interrupted_highlight` flag slot.
-pub unsafe extern "C" fn c_reovim_cmdline_color_interrupted() -> *mut bool {
-    GETLN_INTERRUPTED_HIGHLIGHT.get()
+/// Returns the editor-thread `getln_interrupted_highlight` flag slot pointer.
+pub fn c_reovim_cmdline_color_interrupted() -> *mut bool {
+    EX_GETLN_STATE.with(|s| s.getln_interrupted_highlight.as_ptr())
 }
 
-/// # Safety
 /// Returns the static execute layout table.
-pub unsafe extern "C" fn c_reovim_cmdline_execute_layout() -> *const usize {
+pub fn c_reovim_cmdline_execute_layout() -> *const usize {
     CMDLINE_EXECUTE_LAYOUT.as_ptr()
 }
 
-/// # Safety
 /// Runs `do_cmdline(NULL, getcmdkeycmd, NULL, DOCMD_NOWAIT)`.
-pub unsafe extern "C" fn c_reovim_cmdline_execute_command() {
-    // SAFETY: Caller runs on the editor thread with valid cmdline state.
+pub fn c_reovim_cmdline_execute_command() {
+    // SAFETY: Runs on the editor thread with valid cmdline state.
     unsafe {
         do_cmdline(
             ptr::null_mut(),
@@ -350,19 +357,17 @@ pub unsafe extern "C" fn c_reovim_cmdline_execute_command() {
     }
 }
 
-/// # Safety
 /// Sets `v:char` to `key` and triggers `EVENT_CMDLINELEAVEPRE`.
-pub unsafe extern "C" fn c_reovim_cmdline_leave_pre(key: i32, kind: i32) {
-    // SAFETY: Caller runs on the editor thread where Vim vars and autocmds are initialized.
+pub fn c_reovim_cmdline_leave_pre(key: i32, kind: i32) {
+    // SAFETY: Runs on the editor thread where Vim vars and autocmds are initialized.
     unsafe {
         set_vim_var_char(key);
-        reovim_trigger_cmd_autocmd(kind, EVENT_CMDLINELEAVEPRE);
     }
+    reovim_trigger_cmd_autocmd(kind, EVENT_CMDLINELEAVEPRE);
 }
 
-/// # Safety
 /// Returns the static enter layout table.
-pub unsafe extern "C" fn c_reovim_cmdline_enter_layout() -> *const usize {
+pub fn c_reovim_cmdline_enter_layout() -> *const usize {
     CMDLINE_ENTER_LAYOUT.as_ptr()
 }
 
@@ -378,18 +383,32 @@ pub unsafe extern "C" fn c_reovim_cmdline_state_enter(state: *mut c_void) {
     }
 }
 
-/// # Safety
 /// Triggers `EVENT_CMDWINENTER` or `EVENT_CMDWINLEAVE`.
-pub unsafe extern "C" fn c_reovim_cmdwin_trigger_event(kind: i32, enter: bool) {
-    // SAFETY: Caller runs on the editor thread where autocmds are initialized.
-    unsafe {
-        reovim_trigger_cmd_autocmd(
-            kind,
-            if enter {
-                EVENT_CMDWINENTER
-            } else {
-                EVENT_CMDWINLEAVE
-            },
-        );
+pub fn c_reovim_cmdwin_trigger_event(kind: i32, enter: bool) {
+    reovim_trigger_cmd_autocmd(
+        kind,
+        if enter {
+            EVENT_CMDWINENTER
+        } else {
+            EVENT_CMDWINLEAVE
+        },
+    );
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn ex_getln_thread_local_defaults_and_tables_are_valid() {
+        assert_eq!(last_prompt_id(), 0);
+        assert_eq!(cmdpreview_bufnr(), 0);
+        assert_eq!(cmdpreview_ns(), 0);
+        assert_eq!(c_reovim_cmdpreview_namespace(), 0);
+        assert!(!c_reovim_cmdline_current().is_null());
+        assert!(!c_reovim_cmdline_edit_key().is_null());
+        assert!(!c_reovim_cmdline_block().is_null());
+        assert!(!c_reovim_search_incstate_fields().is_null());
+        assert!(!c_reovim_cmdline_enter_layout().is_null());
     }
 }

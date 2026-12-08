@@ -298,7 +298,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(has_tab: *mut i3
 }
 /// # Safety
 /// Substitute counters and messaging services follow Native report and interrupt contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
+pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
     // SAFETY: Substitute counter globals and fixed-size message buffer are valid during synchronous message reporting.
     unsafe {
         let subs = i64::from(reovim_base::editor_globals::sub_nsubs());
@@ -561,7 +561,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
 }
 /// # Safety
 /// Preview-window globals and option services retain Native split/entry contracts.
-pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
+pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
     unsafe {
         if super::read_at::<i32>(
             window(),

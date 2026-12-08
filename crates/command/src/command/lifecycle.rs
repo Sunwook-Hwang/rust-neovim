@@ -165,7 +165,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(e: *mut Exarg) -> i32
 }
 /// # Safety
 /// Current buffer flags use Native BF_DUMMY and expression mapping lock state.
-pub unsafe extern "C" fn reovim_cmd_expression_locked() -> bool {
+pub extern "C" fn reovim_cmd_expression_locked() -> bool {
     unsafe {
         reovim_base::editor_globals::expr_map_lock() > 0
             && super::read_at::<i32>(buffer(), self::offsets(), 7) & id(6) == 0
@@ -185,7 +185,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg) {
 }
 /// # Safety
 /// Timeout and event queue services preserve LOOP_PROCESS_EVENTS_UNTIL ordering.
-pub unsafe extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
+pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
     unsafe {
         if hide {
             ui_busy_start();

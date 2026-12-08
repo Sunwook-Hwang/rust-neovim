@@ -901,7 +901,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_lookup_fatal() {
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
+pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
+    // SAFETY: Returns a static translated error string or logs an internal error.
     unsafe {
         match kind {
             0 => reovim_text_gettext(
@@ -1172,7 +1173,8 @@ pub(super) unsafe extern "C" fn reovim_editing_cmdline_ui() -> bool {
     unsafe { ui_has(0) } // kUICmdline == 0
 }
 
-pub unsafe extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
+pub extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
+    // SAFETY: Returns a static translated error string on the editor thread.
     unsafe {
         match kind {
             0 => reovim_text_gettext(s(
@@ -2547,9 +2549,9 @@ ex_cmd!(
 ex_cmd!(ex_lsp, crate::command::ui::reovim_ex_lsp);
 ex_cmd!(ex_fclose, super::services::reovim_ex_fclose);
 
-pub unsafe extern "C-unwind" fn ex_tabs(_eap: *mut Exarg) {
-    unsafe { reovim_ex_tabs() }
+pub extern "C-unwind" fn ex_tabs(_eap: *mut Exarg) {
+    reovim_ex_tabs()
 }
-pub unsafe extern "C-unwind" fn ex_syncbind(_eap: *mut Exarg) {
-    unsafe { reovim_ex_syncbind() }
+pub extern "C-unwind" fn ex_syncbind(_eap: *mut Exarg) {
+    reovim_ex_syncbind()
 }

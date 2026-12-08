@@ -516,7 +516,7 @@ fn native_error(message: &str) {
 }
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
-pub unsafe extern "C-unwind" fn reovim_help_local_additions() {
+pub extern "C-unwind" fn reovim_help_local_additions() {
     unsafe {
         let mut error = ApiError {
             kind: -1,

@@ -19,6 +19,15 @@ type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
 
+macro_rules! e_safe {
+    ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $body
+        }
+    };
+}
+
 macro_rules! e {
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($n))]
@@ -49,34 +58,34 @@ unsafe fn body_leave_try(body: V, pending: V, resume: B) -> B {
 }
 
 // Moved with `command`/`arglist` from the L4 shims in reovim-state (upcall_exports_l4.rs).
-e!(
+e_safe!(
     reovim_upcall_l4e_free_findfunc_opt,
     (),
     edr::free_findfunc_option()
 );
-e!(
+e_safe!(
     reovim_upcall_l4e_cmd_autowrite_all,
     (),
     cb::reovim_cmd_autowrite_all()
 );
-e!(
+e_safe!(
     reovim_upcall_l4e_filetype_maybe_enable,
     (),
     cst::filetype_maybe_enable()
 );
-e!(
+e_safe!(
     reovim_upcall_l4e_filetype_plugin_enable,
     (),
     cst::filetype_plugin_enable()
 );
 #[cfg(feature = "exitfree")]
-e!(
+e_safe!(
     reovim_upcall_l4e_free_prev_shellcmd,
     (),
     ecr::free_prev_shellcmd()
 );
-e!(reovim_upcall_l4e_ex_new_tab, (), cnv::reovim_ex_new_tab());
-e!(
+e_safe!(reovim_upcall_l4e_ex_new_tab, (), cnv::reovim_ex_new_tab());
+e_safe!(
     reovim_upcall_l4e_get_local_additions,
     (),
     chr::get_local_additions()
@@ -90,8 +99,8 @@ e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a.cast()));
 e!(reovim_upcall_l4e_check_arg_idx, (a: V), ar::check_arg_idx(a));
 e!(reovim_upcall_l4e_do_cmdline, (a: *mut u8, b: Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>, c: V, d: N) -> N, ccl::do_cmdline(a, b, c, d));
 e!(reovim_upcall_l4e_expand_sfile, (a: *mut u8) -> *mut u8, edr::expand_sfile(a));
-e!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
-e!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
+e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
+e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
 e!(reovim_upcall_l4e_get_address, (a: *mut Exarg, b: *mut *mut u8, c: N, d: B, e: B, f: N, g: N, h: *mut U) -> N, cp::reovim_get_address(a, b, c, d, e, f, g, h));
 e!(reovim_upcall_l4e_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::append_redir(a, b, c, d));
 e!(reovim_upcall_l4e_ex_file, (a: *mut Exarg), cwr::reovim_ex_file(a));
@@ -100,16 +109,16 @@ e!(reovim_upcall_l4e_do_exedit, (a: *mut Exarg, b: V), ce::reovim_do_exedit(a, b
 e!(reovim_upcall_l4e_ex_errmsg, (a: U, b: U) -> *mut u8, csv::reovim_ex_errmsg(a, b));
 e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
 e!(reovim_upcall_l4e_cmd_check_nextcmd, (a: *mut u8) -> *mut u8, ca::reovim_cmd_check_nextcmd(a));
-e!(reovim_upcall_l4e_set_no_hlsearch, (a: B), cst::set_no_hlsearch(a));
-e!(reovim_upcall_l4e_cmd_sleep, (a: i64, b: B), clc::reovim_cmd_sleep(a, b));
+e_safe!(reovim_upcall_l4e_set_no_hlsearch, (a: B), cst::set_no_hlsearch(a));
+e_safe!(reovim_upcall_l4e_cmd_sleep, (a: i64, b: B), clc::reovim_cmd_sleep(a, b));
 e!(reovim_upcall_l4e_ex_range, (a: U, b: *mut N, c: N) -> *mut u8, crate::command::reovim_ex_range(a, b, c));
-e!(reovim_upcall_l4e_cmd_expr_locked, () -> B, clc::reovim_cmd_expression_locked());
+e_safe!(reovim_upcall_l4e_cmd_expr_locked, () -> B, clc::reovim_cmd_expression_locked());
 e!(reovim_upcall_l4e_parse_modifiers, (a: V, b: *mut U, c: V, d: B) -> N, cp::reovim_parse_modifiers(a.cast(), b, c.cast(), d));
 e!(reovim_upcall_l4e_parse_address, (a: V, b: *mut U, c: B) -> N, cp::reovim_parse_address(a.cast(), b, c));
 e!(reovim_upcall_l4e_parse_cmdline, (a: *mut *mut u8, b: V, c: V, d: *mut U) -> B, cp::reovim_parse_cmdline(a, b.cast(), c.cast(), d));
 e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(a));
 e!(reovim_upcall_l4e_cleanup_help_tags, (a: N, b: *mut *mut u8), chr::cleanup_help_tags(a, b));
-e!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
+e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
 e!(reovim_upcall_l4e_excmd_get_cmdidx, (a: U, b: usize) -> N, edr::excmd_get_cmdidx(a, b));
 e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
 e!(reovim_upcall_l4e_expand_argopt, (a: *mut u8, b: V, c: V, d: *mut *mut *mut u8, e: *mut N) -> N, edr::expand_argopt(a, b, c, d, e));
@@ -117,10 +126,10 @@ e!(reovim_upcall_l4e_expand_findfunc, (a: *mut u8, b: *mut *mut *mut u8, c: *mut
 e!(reovim_upcall_l4e_find_help_tags, (a: U, b: *mut N, c: *mut *mut *mut u8, d: B) -> N, chr::find_help_tags(a, b, c, d));
 e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
 e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(a.cast()));
-e!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
+e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
 e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8, csu::reovim_filter_command(a, b, c, d));
 e!(reovim_upcall_l4e_eval_filename, (a: *mut u8, b: U, c: *mut usize, d: *mut N, e: *mut U, f: *mut N, g: B) -> *mut u8, cfn::reovim_eval_filename(a, b, c, d, e, f, g));
-e!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a));
+e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a));
 e!(reovim_upcall_l4e_ex_cd, (a: *mut Exarg), cd::reovim_ex_cd(a));
 e!(reovim_upcall_l4e_help_language, (a: *mut u8) -> *mut u8, ch::reovim_help_language(a));
 e!(reovim_upcall_l4e_cmd_can_abandon, (a: V, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
@@ -128,15 +137,15 @@ e!(reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N
 e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));
 e!(reovim_upcall_l4e_do_shell, (a: *mut u8, b: N), csc::reovim_do_shell(a, b));
 e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, csu::reovim_vimgrep_pattern(a, b, c));
-e!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a));
-e!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
+e_safe!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a));
+e_safe!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
 e!(reovim_upcall_l4e_getfile, (a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -> N, ecr::retired_getfile(a, b, c, d, e, f));
 e!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_sub_set_replacement(a));
-e!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
-e!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
+e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
+e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
 e!(reovim_upcall_l4e_expand_filename, (a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N, cfn::reovim_expand_filename(a, b, c));
 e!(reovim_upcall_l4e_help_heuristic, (a: U, b: N, c: B) -> N, ch::reovim_help_heuristic(a, b, c));
-e!(reovim_upcall_l4e_ex_close_tab, (a: N), cnv::reovim_ex_close_tab(a));
+e_safe!(reovim_upcall_l4e_ex_close_tab, (a: N), cnv::reovim_ex_close_tab(a));
 e!(reovim_upcall_l4e_cmd_dialog_changed, (a: V, b: B), cb::reovim_cmd_dialog_changed(a, b));
 e!(reovim_upcall_l4e_cmd_close_terminal, (a: V) -> B, cb::reovim_cmd_close_terminal(a));
 e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b));
@@ -145,13 +154,13 @@ e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, edr::set
 e!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, cm::ex_cmds_retired::retired_skip_vimgrep_pat(a, b, c));
 e!(reovim_upcall_l4e_cmd_get_arglist_name, (a: V, b: N) -> *mut u8, crate::arglist::retired::get_arglist_name(a, b));
 e!(reovim_upcall_l4e_cmd_get_command_name, (a: V, b: N) -> *mut u8, cm::ex_docmd_retired::get_command_name(a, b));
-e!(
+e_safe!(
     reovim_upcall_l4e_cmd_handle_did_throw,
     (),
     cm::ex_docmd_retired::handle_did_throw()
 );
 e!(reovim_upcall_l4e_cmd_checkforcmd, (a: *mut *mut u8, b: U, c: N) -> B, cm::arguments::reovim_cmd_checkforcmd(a, b, c));
-e!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (a: N) -> B, cm::ex_docmd_retired::set_ref_in_findfunc(a));
+e_safe!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (a: N) -> B, cm::ex_docmd_retired::set_ref_in_findfunc(a));
 e!(reovim_upcall_l4e_cmd_exists, (a: U) -> N, cm::ex_docmd_retired::cmd_exists(a));
 e!(reovim_upcall_l4e_cmd_find_cmdline_var, (a: U, b: *mut usize) -> isize, cm::ex_docmd_retired::find_cmdline_var(a, b));
 e!(reovim_upcall_l4e_cmd_changedir_func, (a: *mut u8, b: N) -> B, cm::ex_docmd_retired::changedir_func(a, b));
@@ -167,6 +176,15 @@ e!(reovim_upcall_l4e_cmd_body_end, (a: V), Box::from_raw(a.cast::<cm::commandlin
 
 /// C-name exports for the Ex command table entries defined here: the generated table in
 /// reovim-state names them as `extern` functions.
+macro_rules! table_callback_safe {
+    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $target($($a),*)
+        }
+    };
+}
+
 macro_rules! table_callback {
     ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
         #[unsafe(export_name = stringify!($n))]
@@ -181,8 +199,8 @@ table_callback!(ex_exusage, (eap: *mut Exarg), cm::help::retired::ex_exusage);
 table_callback!(ex_help, (eap: *mut Exarg), cm::help::retired::ex_help);
 table_callback!(ex_helpclose, (eap: *mut Exarg), cm::help::retired::ex_helpclose);
 table_callback!(ex_helptags, (eap: *mut Exarg), cm::help::retired::ex_helptags);
-table_callback!(ex_syncbind, (eap: *mut Exarg), cm::ex_docmd_retired::ex_syncbind);
-table_callback!(ex_tabs, (eap: *mut Exarg), cm::ex_docmd_retired::ex_tabs);
+table_callback_safe!(ex_syncbind, (eap: *mut Exarg), cm::ex_docmd_retired::ex_syncbind);
+table_callback_safe!(ex_tabs, (eap: *mut Exarg), cm::ex_docmd_retired::ex_tabs);
 table_callback!(ex_viusage, (eap: *mut Exarg), cm::help::retired::ex_viusage);
 
 table_callback!(

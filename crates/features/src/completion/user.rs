@@ -33,28 +33,22 @@ pub extern "C" fn reovim_get_user_cmd_flags(index: i32) -> *mut u8 {
 pub extern "C" fn reovim_get_user_cmd_nargs(index: i32) -> *mut u8 {
     choice(&[c"0", c"1", c"*", c"?", c"+"], index)
 }
-/// # Safety
-/// Completion table storage is readable and keeps its Native lifetime.
-pub unsafe extern "C" fn reovim_get_command_complete(index: i32) -> *mut u8 {
+pub extern "C" fn reovim_get_command_complete(index: i32) -> *mut u8 {
     if index < 0 || index as usize >= retired::COMPLETION_COUNT {
         ptr::null_mut()
     } else {
         retired::command_complete.0[index as usize].cast_mut()
     }
 }
-/// # Safety
-/// Completion table storage is readable and keeps its Native lifetime.
-pub unsafe extern "C" fn reovim_get_user_cmd_complete(index: i32) -> *mut u8 {
-    unsafe {
-        if index >= retired::COMPLETION_COUNT as i32 {
-            return ptr::null_mut();
-        }
-        let name = reovim_get_command_complete(index);
-        if name.is_null() || index == retired::EXPAND_USER_LUA {
-            c"".as_ptr().cast_mut().cast()
-        } else {
-            name
-        }
+pub extern "C" fn reovim_get_user_cmd_complete(index: i32) -> *mut u8 {
+    if index >= retired::COMPLETION_COUNT as i32 {
+        return ptr::null_mut();
+    }
+    let name = reovim_get_command_complete(index);
+    if name.is_null() || index == retired::EXPAND_USER_LUA {
+        c"".as_ptr().cast_mut().cast()
+    } else {
+        name
     }
 }
 /// # Safety

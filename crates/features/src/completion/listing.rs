@@ -54,7 +54,7 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
         let buffer = crate::startup::globals_retired::IObuff.get().cast::<u8>();
         let mut found = false;
         retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        let global = retired::ucmds.get();
+        let global = retired::ucmds_ptr();
         let mut array = super::registry::local_commands();
         loop {
             let mut i = 0;

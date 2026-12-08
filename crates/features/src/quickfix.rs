@@ -547,9 +547,8 @@ pub unsafe extern "C" fn reovim_qf_free_location(slot: *mut *mut Stack) {
     }
 }
 
-/// # Safety
-/// Called paired with `reovim_qf_increment_busy` on the editor main thread.
-pub unsafe extern "C" fn reovim_qf_decrement_busy() {
+/// Decrements the quickfix busy counter and drains any deferred location-list frees.
+pub extern "C" fn reovim_qf_decrement_busy() {
     let remaining = decrement_busy_count();
     if remaining == 0 {
         while let Some(mut stack) = retired::pop_delete_queue() {
@@ -583,14 +582,12 @@ pub unsafe extern "C" fn reovim_qf_free_all(window: *mut c_void) {
     }
 }
 
-/// # Safety
-/// The editor owns the busy counter on its single thread.
-pub unsafe extern "C" fn reovim_qf_increment_busy() {
+/// Increments the quickfix busy counter.
+pub extern "C" fn reovim_qf_increment_busy() {
     increment_busy();
 }
-/// # Safety
-/// Initialization is called once using the validated 'chistory' capacity.
-pub unsafe extern "C" fn reovim_qf_init_stack(n: i32) {
+/// Initializes the global quickfix stack with the validated `'chistory'` capacity.
+pub extern "C" fn reovim_qf_init_stack(n: i32) {
     // SAFETY: Called once during startup on the editor main thread.
     unsafe { *global() = reovim_qf_alloc_stack(0, n) }
 }

@@ -88,7 +88,7 @@ pub unsafe extern "C" fn reovim_cmd_previous_directory(scope: i32) -> *mut u8 {
 }
 /// # Safety
 /// Global directory allocations belong to the Native allocator.
-pub unsafe extern "C" fn reovim_cmd_free_directories() {
+pub extern "C" fn reovim_cmd_free_directories() {
     unsafe {
         reovim_xfree((*native::previous()).cast());
         *native::previous() = ptr::null_mut();

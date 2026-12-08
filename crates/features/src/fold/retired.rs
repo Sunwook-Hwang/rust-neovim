@@ -299,6 +299,9 @@ pub static reovim_fold_native_callbacks: [Callback; 12] = [
 pub static reovim_fold_finish_host: u8 = 0;
 
 // C entry points of the retired file.
+macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+ #[unsafe(export_name = $c)] pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{$body}
+}}
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `fold.c`; same contract as the C function.
@@ -324,8 +327,8 @@ entry!("opFoldRange",entry_opFoldRange,(first:Position,last:Position,opening:i32
     reovim_fold_range(first,last,opening,recurse,had_visual));
 entry!("openFold",entry_openFold,(pos:Position,count:i32)->(),reovim_fold_open(pos,count));
 entry!("openFoldRecurse",entry_openFoldRecurse,(pos:Position)->(),reovim_fold_open_recursive(pos));
-entry!("foldOpenCursor",entry_foldOpenCursor,()->(),reovim_fold_open_cursor());
-entry!("newFoldLevel",entry_newFoldLevel,()->(),reovim_fold_new_level());
+safe_entry!("foldOpenCursor",entry_foldOpenCursor,()->(),reovim_fold_open_cursor());
+safe_entry!("newFoldLevel",entry_newFoldLevel,()->(),reovim_fold_new_level());
 entry!("foldCheckClose",entry_foldCheckClose,()->(),reovim_fold_check_close());
 entry!("foldManualAllowed",entry_foldManualAllowed,(create:bool)->i32,reovim_fold_manual_allowed(create));
 entry!("foldCreate",entry_foldCreate,(w:Window,start:Position,end:Position)->(),reovim_fold_create(w,start,end));
