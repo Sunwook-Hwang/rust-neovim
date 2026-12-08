@@ -152,12 +152,14 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn bytes_at(&self, idx: i32) -> &[u8] {
+        static EMPTY_NUL: [u8; 1] = [0];
         let mut len = 0usize;
-        // SAFETY: `self.0` is a live `lua_State*`; returned slice is tied to `&self`.
+        // SAFETY: `self.0` is a live `lua_State*`; LuaJIT strings are always NUL-terminated
+        // and valid for `len` bytes (including `len == 0`), tied to `&self`.
         unsafe {
             let ptr = lua_tolstring(self.0, idx, &mut len);
-            if ptr.is_null() || len == 0 {
-                &[]
+            if ptr.is_null() {
+                &EMPTY_NUL[..0]
             } else {
                 core::slice::from_raw_parts(ptr, len)
             }
@@ -166,12 +168,14 @@ impl LuaStack {
 
     #[inline]
     pub(crate) fn check_lstring(&self, idx: i32) -> &[u8] {
+        static EMPTY_NUL: [u8; 1] = [0];
         let mut len = 0usize;
-        // SAFETY: `self.0` is a live `lua_State*`; returned slice is tied to `&self`.
+        // SAFETY: `self.0` is a live `lua_State*`; LuaJIT strings are always NUL-terminated
+        // and valid for `len` bytes (including `len == 0`), tied to `&self`.
         unsafe {
             let ptr = luaL_checklstring(self.0, idx, &mut len);
-            if ptr.is_null() || len == 0 {
-                &[]
+            if ptr.is_null() {
+                &EMPTY_NUL[..0]
             } else {
                 core::slice::from_raw_parts(ptr, len)
             }
