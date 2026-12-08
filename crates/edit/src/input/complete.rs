@@ -4028,11 +4028,16 @@ fn value_list_ptr(v: ValueRef<'_>) -> Option<*mut List> {
     })
 }
 
-fn value_dict_ptr(v: ValueRef<'_>) -> Option<*mut Dict> {
-    (v.kind() == 5).then(|| {
-        // SAFETY: `v.kind() == 5` selects the `data.dict` union variant of `Value`.
-        unsafe { (*v.as_ptr()).data.dict }
-    })
+fn value_as_dict(v: ValueRef<'_>) -> Option<(DictRef<'_>, *mut Dict)> {
+    if v.kind() != 5 {
+        return None;
+    }
+    // SAFETY: `v.kind() == 5` selects the `data.dict` union variant of `Value`,
+    // which is either null or a live `Dict` for the lifetime of `v`.
+    unsafe {
+        let raw = (*v.as_ptr()).data.dict;
+        DictRef::from_raw(raw).map(|dref| (dref, raw))
+    }
 }
 
 fn ins_compl_add_list(list: *mut List) {
@@ -4048,23 +4053,20 @@ fn ins_compl_add_list(list: *mut List) {
     });
 }
 
-fn ins_compl_add_dict(dict: *mut Dict) {
+fn ins_compl_add_dict(dref: DictRef<'_>) {
     compl_state(|s| s.refresh_always.set(false));
-    // SAFETY: `dict` is a valid non-null Vimscript `Dict` returned by a completion function.
-    if let Some(dref) = unsafe { DictRef::from_raw(dict) } {
-        if let Some(refresh) = dref.find_value(b"refresh")
-            && refresh.kind() == 2
-        {
-            let mut numbuf = [0u8; 65];
-            if refresh.str_bytes(&mut numbuf) == Some(b"always") {
-                compl_state(|s| s.refresh_always.set(true));
-            }
+    if let Some(refresh) = dref.find_value(b"refresh")
+        && refresh.kind() == 2
+    {
+        let mut numbuf = [0u8; 65];
+        if refresh.str_bytes(&mut numbuf) == Some(b"always") {
+            compl_state(|s| s.refresh_always.set(true));
         }
-        if let Some(words) = dref.find_value(b"words")
-            && let Some(list) = value_list_ptr(words)
-        {
-            ins_compl_add_list(list);
-        }
+    }
+    if let Some(words) = dref.find_value(b"words")
+        && let Some(list) = value_list_ptr(words)
+    {
+        ins_compl_add_list(list);
     }
 }
 
@@ -4565,81 +4567,78 @@ fn ins_compl_add_value(vref: ValueRef<'_>, direction: i32, fast: bool) -> i32 {
     let mut highlight = [-1i32; 2];
     let mut user_data = Value::unknown();
     let mut numbuf = [0u8; 65];
-    if let Some(dict_ptr) = value_dict_ptr(vref) {
-        // SAFETY: `dict_ptr` is a valid `Dict` pointer when non-null.
-        if let Some(dref) = unsafe { DictRef::from_raw(dict_ptr) } {
-            let Some(word_val) = dref.find_value(b"word") else {
-                return 0;
-            };
-            let empty = dref.get_number_or(b"empty", 0) != 0;
-            let wb = word_val.str_bytes(&mut numbuf).unwrap_or(&[]);
-            if !empty && wb.is_empty() {
-                return 0;
-            }
-            let mut word_range = (0usize, 0usize);
-            let mut disp_ranges: [Option<(usize, usize)>; 4] = [None; 4];
-            ADD_TV_SCRATCH.with_borrow_mut(|scratch| {
-                scratch.clear();
-                word_range = (0, wb.len());
-                scratch.extend_from_slice(wb);
-                let mut fbuf = [0u8; 65];
-                for (slot, key) in [
-                    (0usize, &b"abbr"[..]),
-                    (2usize, b"menu"),
-                    (1usize, b"kind"),
-                    (3usize, b"info"),
-                ] {
-                    if let Some(val) = dref.find_value(key) {
-                        let sb = val.str_bytes(&mut fbuf).unwrap_or(&[]);
-                        if !sb.is_empty() {
-                            let start = scratch.len();
-                            scratch.extend_from_slice(sb);
-                            disp_ranges[slot] = Some((start, scratch.len()));
-                        }
-                    }
-                }
-            });
-            for (index, key) in [&b"abbr_hlgroup"[..], b"kind_hlgroup"]
-                .into_iter()
-                .enumerate()
-            {
-                if let Some(val) = dref.find_value(key) {
-                    let nb = val.str_bytes(&mut numbuf).unwrap_or(&[]);
-                    if !nb.is_empty() {
-                        highlight[index] = host::highlight_bytes(nb);
-                    }
-                }
-            }
-            host::dict_get_tv(dict_ptr, c"user_data", &mut user_data);
-            if dref.get_number_or(b"icase", 0) != 0 {
-                flags |= 16;
-            }
-            let allow_duplicate = dref.get_number_or(b"dup", 0) != 0;
-            if dref.get_number(b"equal").is_some_and(|n| n != 0) {
-                flags |= 8;
-            }
-            let result = ADD_TV_SCRATCH.with_borrow(|scratch| {
-                let word_slice = &scratch[word_range.0..word_range.1];
-                let display = [
-                    disp_ranges[0].map(|(a, b)| &scratch[a..b]),
-                    disp_ranges[1].map(|(a, b)| &scratch[a..b]),
-                    disp_ranges[2].map(|(a, b)| &scratch[a..b]),
-                    disp_ranges[3].map(|(a, b)| &scratch[a..b]),
-                ];
-                ins_compl_add(ComplAdd {
-                    display,
-                    user_data,
-                    direction,
-                    allow_duplicate,
-                    highlight,
-                    ..ComplAdd::new(word_slice, flags)
-                })
-            });
-            if result != 1 {
-                host::clear_tv(&mut user_data);
-            }
-            return result;
+    if let Some((dref, dict_ptr)) = value_as_dict(vref) {
+        let Some(word_val) = dref.find_value(b"word") else {
+            return 0;
+        };
+        let empty = dref.get_number_or(b"empty", 0) != 0;
+        let wb = word_val.str_bytes(&mut numbuf).unwrap_or(&[]);
+        if !empty && wb.is_empty() {
+            return 0;
         }
+        let mut word_range = (0usize, 0usize);
+        let mut disp_ranges: [Option<(usize, usize)>; 4] = [None; 4];
+        ADD_TV_SCRATCH.with_borrow_mut(|scratch| {
+            scratch.clear();
+            word_range = (0, wb.len());
+            scratch.extend_from_slice(wb);
+            let mut fbuf = [0u8; 65];
+            for (slot, key) in [
+                (0usize, &b"abbr"[..]),
+                (2usize, b"menu"),
+                (1usize, b"kind"),
+                (3usize, b"info"),
+            ] {
+                if let Some(val) = dref.find_value(key) {
+                    let sb = val.str_bytes(&mut fbuf).unwrap_or(&[]);
+                    if !sb.is_empty() {
+                        let start = scratch.len();
+                        scratch.extend_from_slice(sb);
+                        disp_ranges[slot] = Some((start, scratch.len()));
+                    }
+                }
+            }
+        });
+        for (index, key) in [&b"abbr_hlgroup"[..], b"kind_hlgroup"]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(val) = dref.find_value(key) {
+                let nb = val.str_bytes(&mut numbuf).unwrap_or(&[]);
+                if !nb.is_empty() {
+                    highlight[index] = host::highlight_bytes(nb);
+                }
+            }
+        }
+        host::dict_get_tv(dict_ptr, c"user_data", &mut user_data);
+        if dref.get_number_or(b"icase", 0) != 0 {
+            flags |= 16;
+        }
+        let allow_duplicate = dref.get_number_or(b"dup", 0) != 0;
+        if dref.get_number(b"equal").is_some_and(|n| n != 0) {
+            flags |= 8;
+        }
+        let result = ADD_TV_SCRATCH.with_borrow(|scratch| {
+            let word_slice = &scratch[word_range.0..word_range.1];
+            let display = [
+                disp_ranges[0].map(|(a, b)| &scratch[a..b]),
+                disp_ranges[1].map(|(a, b)| &scratch[a..b]),
+                disp_ranges[2].map(|(a, b)| &scratch[a..b]),
+                disp_ranges[3].map(|(a, b)| &scratch[a..b]),
+            ];
+            ins_compl_add(ComplAdd {
+                display,
+                user_data,
+                direction,
+                allow_duplicate,
+                highlight,
+                ..ComplAdd::new(word_slice, flags)
+            })
+        });
+        if result != 1 {
+            host::clear_tv(&mut user_data);
+        }
+        return result;
     }
     let mut numbuf = [0u8; 65];
     let Some(word) = vref.str_bytes(&mut numbuf) else {
@@ -7001,16 +7000,7 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
     let _lock_guard = GlobalI32Guard::save(host::GlobalI32::TextLock, saved_lock);
     host::set_global_i32(host::GlobalI32::TextLock, saved_lock + 1);
     let mut result = Value::unknown();
-    let mut list = ptr::null_mut();
-    let mut dictionary = ptr::null_mut();
-    if host::callback_call(callback, &mut arguments, &mut result) {
-        let vref = ValueRef::from_value(&result);
-        if let Some(l) = value_list_ptr(vref) {
-            list = l;
-        } else if let Some(d) = value_dict_ptr(vref) {
-            dictionary = d;
-        }
-    }
+    let call_ok = host::callback_call(callback, &mut arguments, &mut result);
     drop(_lock_guard);
     with_cursor_mut(curwin(), |c| *c = position);
     host::check_cursor(curwin());
@@ -7018,10 +7008,13 @@ fn expand_by_function(kind: i32, base: ApiString, mut callback: *mut Callback) {
     let cur = cursor_pos(curwin());
     if cur.line != position.line || cur.col != position.col || cur.extra != position.extra {
         crate::input::buffer::host::error(c"E840: Completion function deleted text");
-    } else if !list.is_null() {
-        ins_compl_add_list(list);
-    } else if !dictionary.is_null() {
-        ins_compl_add_dict(dictionary);
+    } else if call_ok {
+        let vref = ValueRef::from_value(&result);
+        if let Some(list) = value_list_ptr(vref) {
+            ins_compl_add_list(list);
+        } else if let Some((dref, _)) = value_as_dict(vref) {
+            ins_compl_add_dict(dref);
+        }
     }
     host::set_global_i32(host::GlobalI32::InputMode, original_mode);
     host::clear_tv(&mut result);
