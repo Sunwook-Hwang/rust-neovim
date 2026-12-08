@@ -229,12 +229,9 @@ fn redraw_line(win: WindowRef) {
     }
 }
 fn changed(win: WindowRef) {
-    // SAFETY: `win` is a live `WindowRef`; redraw upcalls are live on the editor thread.
-    unsafe {
-        *win.field(win::LINES_VALID) = 0;
-        *flags(win) &= !(1 | 2 | 4 | 8 | 16 | 128 | 32 | 64);
-        redraw(win.as_ptr(), 40);
-    }
+    super::win_write(win, win::LINES_VALID, 0);
+    super::win_flags_and_not(win, 1 | 2 | 4 | 8 | 16 | 128 | 32 | 64);
+    super::win_redraw(win, 40);
 }
 pub(crate) fn check_moved(win: WindowRef) {
     let w = win.as_ptr();
@@ -283,21 +280,16 @@ pub(crate) fn check_moved(win: WindowRef) {
 }
 pub(crate) fn validate_vcol(win: WindowRef) {
     check_moved(win);
-    // SAFETY: `win` is a live `WindowRef`; `w_valid` and `w_virtcol` are valid fields.
-    unsafe {
-        if *flags(win) & 4 != 0 {
-            return;
-        }
-        plines::vvcol(
-            win,
-            &mut *position(win),
-            None,
-            Some(&mut *win.field(win::VIRTUAL_COLUMN)),
-            None,
-        );
-        redraw_column(win);
-        *flags(win) |= 4;
+    if super::win_flags_get(win) & 4 != 0 {
+        return;
     }
+    let mut vcol = super::win_read(win, win::VIRTUAL_COLUMN);
+    super::with_cursor_mut(win, |pos| {
+        plines::vvcol(win, pos, None, Some(&mut vcol), None);
+    });
+    super::win_write(win, win::VIRTUAL_COLUMN, vcol);
+    redraw_column(win);
+    super::win_flags_or(win, 4);
 }
 pub(super) fn validate_height(win: WindowRef) {
     check_moved(win);
@@ -414,13 +406,9 @@ pub(super) fn botline(win: WindowRef) {
     }
 }
 pub(super) fn reset_skip(win: WindowRef) {
-    // SAFETY: `win` is a live `WindowRef`; `w_skipcol` is a valid field.
-    unsafe {
-        let skip = win.field(win::SKIPCOL);
-        if *skip != 0 {
-            *skip = 0;
-            redraw(win.as_ptr(), 35);
-        }
+    if super::win_read(win, win::SKIPCOL) != 0 {
+        super::win_write(win, win::SKIPCOL, 0);
+        super::win_redraw(win, 35);
     }
 }
 pub(super) fn marker(win: WindowRef, mut extra: i32) -> i32 {
@@ -614,15 +602,30 @@ pub(super) fn cursor_rows(win: WindowRef) {
 viewport!(reovim_win_col_off,(w:*mut c_void)->i32,h,{col_off(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_win_col_off2,(w:*mut c_void)->i32,h,{col_off2(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_set_valid_virtcol,(w:*mut c_void,col:i32)->(),h,{let win=WindowRef::from_raw_unchecked(w);*win.field(win::VIRTUAL_COLUMN)=col;redraw_column(win);*flags(win)|=4;});
-viewport!(safe reovim_update_curswant,()->(),h,{if WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::SET_CURSWANT)!=0{reovim_update_curswant_force();}});
-viewport!(safe reovim_update_curswant_force,()->(),h,{let win=WindowRef::from_raw_unchecked(*crate::value::window::host::current_win());validate_vcol(win);*win.field(win::CURSWANT)=win.read(win::VIRTUAL_COLUMN);*win.field(win::SET_CURSWANT)=0;});
+pub fn reovim_update_curswant() {
+    if super::win_read(super::curwin(), win::SET_CURSWANT) != 0 {
+        reovim_update_curswant_force();
+    }
+}
+pub fn reovim_update_curswant_force() {
+    let win = super::curwin();
+    validate_vcol(win);
+    super::win_write(
+        win,
+        win::CURSWANT,
+        super::win_read(win, win::VIRTUAL_COLUMN),
+    );
+    super::win_write(win, win::SET_CURSWANT, 0);
+}
 viewport!(reovim_check_cursor_moved,(w:*mut c_void)->(),h,{check_moved(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_changed_window_setting,(w:*mut c_void)->(),h,{changed(WindowRef::from_raw_unchecked(w))});
 viewport!(safe reovim_changed_window_setting_all,()->(),h,{
     let mut t=*crate::value::window::host::first_tab();while !t.is_null(){let mut w=if t==*crate::value::window::host::current_tab(){*crate::value::window::host::first_win()}else{TabpageRef::from_raw_unchecked(t).read(tab::FIRST)};while !w.is_null(){let win=WindowRef::from_raw_unchecked(w);changed(win);w=win.read(win::NEXT).cast();}t=TabpageRef::from_raw_unchecked(t).read(tab::NEXT).cast();}
 });
 viewport!(reovim_changed_cline_bef_curs,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(1|2|4|16|8|128);});
-viewport!(safe reovim_changed_line_abv_curs,()->(),h,{*flags(WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()))&=!(1|2|4|16|8|128);});
+pub fn reovim_changed_line_abv_curs() {
+    super::win_flags_and_not(super::curwin(), 1 | 2 | 4 | 16 | 8 | 128);
+}
 viewport!(reovim_changed_line_abv_curs_win,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(1|2|4|16|8|128);});
 viewport!(reovim_invalidate_botline_win,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(32|64);});
 viewport!(reovim_approximate_botline_win,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!32;});
@@ -638,7 +641,15 @@ viewport!(reovim_set_topline,(w:*mut c_void,n:i32)->(),h,{
 });
 viewport!(safe reovim_scrolljump_value,(win:WindowRef)->i32,_h,{if *scrolljump_ptr()>=0{*scrolljump_ptr() as i32}else{win.read(win::VIEW_HEIGHT)*(-*scrolljump_ptr()) as i32/100}});
 viewport!(reovim_sms_marker_overlap,(w:*mut c_void,extra:i32)->i32,h,{marker(WindowRef::from_raw_unchecked(w),extra)});
-viewport!(safe reovim_skipcol_from_plines,(win:WindowRef,offset:i32)->i32,h,{let width=win.read(win::VIEW_WIDTH)-col_off(win);(if offset>0{width}else{0})+(if offset>1{(width+col_off2(win))*(offset-1)}else{0})});
+pub fn reovim_skipcol_from_plines(win: WindowRef, offset: i32) -> i32 {
+    let width = super::win_read(win, win::VIEW_WIDTH) - col_off(win);
+    (if offset > 0 { width } else { 0 })
+        + (if offset > 1 {
+            (width + col_off2(win)) * (offset - 1)
+        } else {
+            0
+        })
+}
 pub fn reovim_adjust_skipcol() {
     adjust_skip();
 }
