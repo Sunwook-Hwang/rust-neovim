@@ -6,7 +6,6 @@ use crate::upcalls_l5_edit::{
 };
 use crate::{
     allocation::xmalloc,
-    maps::{self, Map, Set},
     os_time::reovim_os_time as os_time,
     storage::buffer::{bt_quickfix, bt_terminal},
     upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
@@ -17,6 +16,7 @@ use reovim_edit::value::marks::direct::mark_jumplist_iter;
 use reovim_expr::value::expression::evaluator::{
     parser::direct::var_flavour, vars::get_globvar_ht,
 };
+use std::collections::{HashMap, HashSet};
 
 #[repr(C)]
 pub(super) struct Layout {
@@ -95,40 +95,28 @@ pub(super) unsafe extern "C" fn reovim_shada_var_shada_iter(
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
-    cache: *mut Map,
+pub(super) unsafe fn reovim_shada_find_buffer(
+    cache: &mut HashMap<Box<[u8]>, Native>,
     filename: *const u8,
 ) -> Native {
+    // SAFETY: Caller provides a valid NUL-terminated `filename` on the main thread.
     unsafe {
-        let mut allocated = ptr::null_mut();
-        let mut created = false;
-        let empty: Native = ptr::null_mut();
-        let slot = maps::reovim_map_put_ref(
-            cache,
-            (&raw const filename).cast(),
-            PTR,
-            2,
-            PTR,
-            (&raw const empty).cast(),
-            &raw mut allocated,
-            &raw mut created,
-        )
-        .cast::<Native>();
-        if created {
-            *allocated.cast::<*mut u8>() = xstrdup(filename);
-            let mut buf = *crate::startup::globals_retired::firstbuf
-                .get()
-                .cast::<Native>();
-            while !buf.is_null() {
-                let path = read::<*mut u8>(buf, retired::io().fullname);
-                if !path.is_null() && path_fnamecmp(filename, path) == 0 {
-                    break;
-                }
-                buf = read(buf, retired::snapshots().next);
-            }
-            *slot = buf;
+        let key = CStr::from_ptr(filename.cast()).to_bytes();
+        if let Some(&buf) = cache.get(key) {
+            return buf;
         }
-        *slot
+        let mut buf = *crate::startup::globals_retired::firstbuf
+            .get()
+            .cast::<Native>();
+        while !buf.is_null() {
+            let path = read::<*mut u8>(buf, retired::io().fullname);
+            if !path.is_null() && path_fnamecmp(filename, path) == 0 {
+                break;
+            }
+            buf = read(buf, retired::snapshots().next);
+        }
+        cache.insert(key.into(), buf);
+        buf
     }
 }
 pub(super) extern "C" fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
@@ -156,7 +144,8 @@ pub(super) unsafe extern "C" fn reovim_shada_marklist_insert(
         idx
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_ignore_buf(buf: Native, set: *mut Set) -> bool {
+pub(super) unsafe fn reovim_shada_ignore_buf(buf: Native, set: &HashSet<usize>) -> bool {
+    // SAFETY: Caller passes null or a valid live `buf_T*` on the main thread.
     unsafe {
         let h = retired::snapshots();
         buf.is_null()
@@ -164,10 +153,10 @@ pub(super) unsafe extern "C" fn reovim_shada_ignore_buf(buf: Native, set: *mut S
             || read::<i32>(buf, h.listed) == 0 && read::<bool>(buf, h.initialized)
             || bt_quickfix(buf)
             || bt_terminal(buf)
-            || maps::reovim_set_has(set, (&raw const buf).cast(), PTR, POINTER_KEY)
+            || set.contains(&(buf as usize))
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry {
+pub(super) unsafe fn reovim_shada_get_buflist(set: &HashSet<usize>) -> Entry {
     unsafe {
         let h = retired::snapshots();
         let limit = reovim_get_shada_parameter(b'%' as i32);
@@ -314,7 +303,8 @@ pub(super) unsafe extern "C" fn reovim_shada_replace_numbered_mark(
         (*marks.add(idx)).data.mark.name = b'0' + idx as u8;
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, part: *mut u8) {
+pub(super) unsafe fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: *mut u8) {
+    // SAFETY: Main-thread traversal over the global buffer list with valid scratch `part`.
     unsafe {
         let mut buf = *crate::startup::globals_retired::firstbuf
             .get()
@@ -322,19 +312,13 @@ pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, 
         while !buf.is_null() {
             let name = read::<*mut u8>(buf, retired::io().fullname);
             if !name.is_null() && reovim_shada_removable(name, part) {
-                maps::reovim_set_put(
-                    set,
-                    (&raw const buf).cast(),
-                    PTR,
-                    POINTER_KEY,
-                    ptr::null_mut(),
-                );
+                set.insert(buf as usize);
             }
             buf = read(buf, retired::snapshots().next);
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *mut Set) -> usize {
+pub(super) unsafe fn reovim_shada_init_jumps(out: *mut Entry, set: &HashSet<usize>) -> usize {
     unsafe {
         setpcmark();
         cleanup_jumplist(

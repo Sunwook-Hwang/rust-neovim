@@ -1,22 +1,28 @@
 //! Merge previously serialized records against current timestamps when writing a ShaDa file.
 use super::{history::*, pack::*, parse::reovim_shada_read_next_item, snapshots::*, *};
 use crate::{
-    allocation::{xcalloc, xrealloc},
-    event::packer::Buffer as Packer,
-    maps::{self, Map, Set},
-    upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get,
+    event::packer::Buffer as Packer, upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get,
     value::abi_types::ExtendedMark,
 };
-use core::mem;
+use std::collections::{HashMap, HashSet};
 
-#[repr(C)]
 pub(super) struct FileMarks {
     pub marks: [Entry; 29],
     pub changes: [Entry; 100],
     pub count: usize,
-    pub extra: *mut Entry,
-    pub extra_count: usize,
+    pub extra: Vec<Entry>,
     pub timestamp: u64,
+}
+impl Default for FileMarks {
+    fn default() -> Self {
+        Self {
+            marks: [Entry::zeroed(); 29],
+            changes: [Entry::zeroed(); 100],
+            count: 0,
+            extra: Vec::new(),
+            timestamp: 0,
+        }
+    }
 }
 pub(super) struct WriterState {
     pub histories: [Merger; 5],
@@ -28,11 +34,11 @@ pub(super) struct WriterState {
     pub search: Entry,
     pub substitute: Entry,
     pub replacement: Entry,
-    pub variables: Set,
-    pub files: Map,
+    pub variables: HashSet<Box<[u8]>>,
+    pub files: HashMap<Box<[u8]>, FileMarks>,
 }
 impl WriterState {
-    pub(super) fn new_zeroed(variables: Set, files: Map) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             histories: core::array::from_fn(|_| Merger::default()),
             globals: [Entry::zeroed(); 26],
@@ -43,8 +49,8 @@ impl WriterState {
             search: Entry::zeroed(),
             substitute: Entry::zeroed(),
             replacement: Entry::zeroed(),
-            variables,
-            files,
+            variables: HashSet::new(),
+            files: HashMap::new(),
         }
     }
 }
@@ -80,50 +86,32 @@ pub(super) fn local_index(name: u8) -> Option<usize> {
         _ => None,
     }
 }
-pub(super) unsafe fn file_marks(files: *mut Map, name: *mut u8) -> (*mut *mut u8, *mut FileMarks) {
-    unsafe {
-        let mut key = ptr::null_mut();
-        let mut new = false;
-        let empty: Native = ptr::null_mut();
-        let size = size_of::<Native>();
-        let slot = maps::reovim_map_put_ref(
-            files,
-            (&raw const name).cast(),
-            size,
-            2,
-            size,
-            (&raw const empty).cast(),
-            &raw mut key,
-            &raw mut new,
-        )
-        .cast::<*mut FileMarks>();
-        if new {
-            *key.cast::<*mut u8>() = xstrdup(name);
-        }
-        if (*slot).is_null() {
-            *slot = xcalloc(1, size_of::<FileMarks>()).cast();
-        }
-        (key.cast(), *slot)
+pub(super) fn file_marks<'a>(
+    files: &'a mut HashMap<Box<[u8]>, FileMarks>,
+    name: &[u8],
+) -> &'a mut FileMarks {
+    if !files.contains_key(name) {
+        files.insert(name.into(), FileMarks::default());
     }
+    files.get_mut(name).unwrap()
 }
 unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
+    // SAFETY: Caller supplies a valid local-mark `entry` and scratch `part` buffer on the main thread.
     unsafe {
         let m = entry.data.mark;
         if reovim_shada_removable(m.filename, part) {
             reovim_shada_free_shada_entry(entry);
             return;
         }
-        let (key, file) = file_marks(&raw mut w.files, m.filename);
-        let file = &mut *file;
+        let fname_bytes = CStr::from_ptr(m.filename.cast()).to_bytes();
+        let file = file_marks(&mut w.files, fname_bytes);
         file.timestamp = file.timestamp.max(entry.timestamp);
         if entry.kind == 11 {
             merge_jump(&mut file.changes, &mut file.count, entry, false);
             return;
         }
         let Some(index) = local_index(m.name) else {
-            file.extra_count += 1;
-            file.extra = xrealloc(file.extra.cast(), file.extra_count * size_of::<Entry>()).cast();
-            file.extra.add(file.extra_count - 1).write(*entry);
+            file.extra.push(*entry);
             return;
         };
         let target = &mut file.marks[index];
@@ -133,9 +121,6 @@ unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
                 return;
             }
             if target.owned {
-                if *key == target.data.mark.filename {
-                    *key = m.filename;
-                }
                 reovim_shada_free_shada_entry(target);
             }
         } else {
@@ -242,7 +227,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
     unsafe {
         let mut result = 0;
         loop {
-            let mut e: Entry = mem::zeroed();
+            let mut e = Entry::zeroed();
             match reovim_shada_read_next_item(fp, &raw mut e, flags, limit) {
                 Status::Finished | Status::ReadError => return result,
                 Status::NotShaDa => return 1,
@@ -305,13 +290,8 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                     }
                 }
                 6 => {
-                    let key = e.data.variable.name;
-                    if !maps::reovim_set_has(
-                        &raw mut w.variables,
-                        (&raw const key).cast(),
-                        size_of::<Native>(),
-                        2,
-                    ) {
+                    let key = CStr::from_ptr(e.data.variable.name.cast()).to_bytes();
+                    if !w.variables.contains(key) {
                         result = reovim_shada_pack_entry(out, &raw const e, 0);
                     }
                     reovim_shada_free_shada_entry(&mut e);

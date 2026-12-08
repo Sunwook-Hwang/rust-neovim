@@ -8,7 +8,6 @@ use super::{
 };
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
 use crate::{
-    maps::{self, Map, Set},
     options::magic_isset,
     os_time::reovim_os_time as os_time,
     regex::direct::regtilde,
@@ -27,6 +26,7 @@ use crate::{
     },
 };
 use core::mem;
+use std::collections::{HashMap, HashSet};
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) args: usize,
@@ -190,7 +190,8 @@ unsafe fn register(e: &mut Entry, force: bool) {
         }
     }
 }
-unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
+unsafe fn global_mark(cache: &mut HashMap<Box<[u8]>, Native>, e: &mut Entry, force: bool) {
+    // SAFETY: Caller supplies a valid global-mark entry on the main thread.
     unsafe {
         let layout = retired::restore();
         let buf = reovim_shada_find_buffer(cache, e.data.mark.filename);
@@ -320,9 +321,9 @@ unsafe fn buffers(e: &mut Entry) {
     }
 }
 struct Restore {
-    files: Map,
-    changed: Set,
-    names: Set,
+    files: HashMap<Box<[u8]>, Native>,
+    changed: HashSet<usize>,
+    names: HashSet<Box<[u8]>>,
     oldfiles: *mut List,
     get_old: bool,
     marks: bool,
@@ -331,37 +332,25 @@ struct Restore {
 }
 impl Restore {
     unsafe fn local_mark(&mut self, e: &mut Entry) {
+        // SAFETY: Caller supplies a valid local-mark entry on the main thread.
         unsafe {
             let layout = retired::restore();
             let name = e.data.mark.filename;
-            if self.get_old
-                && !maps::reovim_set_has(
-                    &raw mut self.names,
-                    (&raw const name).cast(),
-                    size_of::<Native>(),
-                    2,
-                )
-            {
+            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+            if self.get_old && self.names.insert(name_bytes.into()) {
                 let saved = if self.marks {
                     xstrdup(name)
                 } else {
                     e.data.mark.filename = ptr::null_mut();
                     name
                 };
-                maps::reovim_set_put(
-                    &raw mut self.names,
-                    (&raw const saved).cast(),
-                    size_of::<Native>(),
-                    2,
-                    ptr::null_mut(),
-                );
                 tv_list_append_allocated_string(self.oldfiles, saved);
             }
             if !self.marks {
                 reovim_shada_free_shada_entry(e);
                 return;
             }
-            let b = reovim_shada_find_buffer(&raw mut self.files, name);
+            let b = reovim_shada_find_buffer(&mut self.files, name);
             if b.is_null() {
                 reovim_shada_free_shada_entry(e);
                 return;
@@ -380,13 +369,7 @@ impl Restore {
                     return;
                 }
             } else {
-                maps::reovim_set_put(
-                    &raw mut self.changed,
-                    (&raw const b).cast(),
-                    size_of::<Native>(),
-                    (size_of::<Native>() == 8) as u32,
-                    ptr::null_mut(),
-                );
+                self.changed.insert(b as usize);
                 let list = b.byte_add(layout.changes).cast::<EditorMark>();
                 let count = read::<i32>(b, layout.change_count);
                 let mut i = count;
@@ -435,7 +418,7 @@ impl Restore {
                     e.data.variable.value.kind = 0;
                     reovim_shada_free_shada_entry(e);
                 }
-                7 | 8 => global_mark(&raw mut self.files, e, self.force),
+                7 | 8 => global_mark(&mut self.files, e, self.force),
                 9 => buffers(e),
                 10 | 11 => self.local_mark(e),
                 _ => std::process::abort(),
@@ -457,36 +440,26 @@ impl Restore {
                     reovim_shada_hms_dealloc(h);
                 }
             }
-            if self.changed.hash.occupied != 0 {
+            if !self.changed.is_empty() {
                 walk_windows(|w| {
                     let h = retired::restore();
                     let b = read::<Native>(w, h.win_buf);
-                    if maps::reovim_set_has(
-                        &raw mut self.changed,
-                        (&raw const b).cast(),
-                        size_of::<Native>(),
-                        (size_of::<Native>() == 8) as u32,
-                    ) {
+                    if self.changed.contains(&(b as usize)) {
                         write(w, h.change_index, read::<i32>(b, h.change_count));
                     }
                 });
             }
-            maps::reovim_set_destroy(&raw mut self.changed);
-            for i in 0..self.files.set.hash.keys as usize {
-                free(*self.files.set.keys.cast::<Native>().add(i));
-            }
-            maps::reovim_map_destroy(&raw mut self.files);
-            maps::reovim_set_destroy(&raw mut self.names);
         }
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
+    // SAFETY: Caller supplies a valid ShaDa reader `fp` on the main thread.
     unsafe {
         let h = retired::restore();
         let mut state = Restore {
-            files: mem::zeroed(),
-            changed: mem::zeroed(),
-            names: mem::zeroed(),
+            files: HashMap::new(),
+            changed: HashSet::new(),
+            names: HashSet::new(),
             oldfiles: get_vim_var_list(h.oldfiles),
             force: flags & 4 != 0,
             marks: flags & 2 != 0,

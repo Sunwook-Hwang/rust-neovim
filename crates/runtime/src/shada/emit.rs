@@ -9,19 +9,18 @@ use crate::{
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     environment::identity::os_get_pid,
     event::packer::Buffer as Packer,
-    maps::{self, Set},
     os_time::reovim_os_time as os_time,
     value::{
         Value, abi_types::Mark as EditorMark, control::clear::tv_clear, tv_copy,
         window::frame::direct::buflist_findnr,
     },
 };
-use core::mem;
 use reovim_edit::value::marks::direct::mark_buffer_iter;
 use reovim_expr::value::expression::evaluator::{
     direct::get_copy_id,
     gc::direct::{set_ref_in_ht, set_ref_in_list_items},
 };
+use std::collections::HashSet;
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) tab_next: usize,
@@ -239,13 +238,8 @@ unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -
                     return false;
                 }
                 if status == 0 {
-                    maps::reovim_set_put(
-                        &raw mut w.variables,
-                        (&raw const name).cast(),
-                        size_of::<Native>(),
-                        2,
-                        ptr::null_mut(),
-                    );
+                    w.variables
+                        .insert(CStr::from_ptr(name.cast()).to_bytes().into());
                 }
             } else {
                 tv_clear(&mut v);
@@ -257,7 +251,8 @@ unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -
         true
     }
 }
-unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u8) {
+unsafe fn capture_globals(w: &mut WriterState, removable: &HashSet<usize>, part: *mut u8) {
+    // SAFETY: Main-thread iteration over global marks.
     unsafe {
         let mut iter = ptr::null();
         let mut digit = 0;
@@ -277,14 +272,7 @@ unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u
                 }
             } else {
                 let b = buflist_findnr(fm.mark.number);
-                if b.is_null()
-                    || maps::reovim_set_has(
-                        removable,
-                        (&raw const b).cast(),
-                        size_of::<Native>(),
-                        (size_of::<Native>() == 8) as u32,
-                    )
-                {
+                if b.is_null() || removable.contains(&(b as usize)) {
                     ptr::null_mut()
                 } else {
                     read(b, retired::io().fullname)
@@ -306,10 +294,10 @@ unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u
     }
 }
 unsafe fn capture_file(w: &mut WriterState, buf: Native) {
+    // SAFETY: Caller supplies a valid live buffer pointer on the main thread.
     unsafe {
         let fname = read::<*mut u8>(buf, retired::io().fullname);
-        let (_, file) = file_marks(&raw mut w.files, fname);
-        let f = &mut *file;
+        let f = file_marks(&mut w.files, CStr::from_ptr(fname.cast()).to_bytes());
         let mut iter = ptr::null();
         loop {
             let mut m = MaybeUninit::uninit();
@@ -350,7 +338,7 @@ unsafe fn write_records(
     o: &Options,
     out: &mut Packer,
     reader: *mut File,
-    removable: *mut Set,
+    removable: &mut HashSet<usize>,
     part: *mut u8,
 ) -> i32 {
     // SAFETY: Main-thread ShaDa gather, merge, and serialization with initialized `WriterState` and `Packer`.
@@ -464,26 +452,20 @@ unsafe fn write_records(
                 return 2;
             }
         }
-        let count = w.files.set.hash.keys as usize;
-        let mut order = Vec::with_capacity(count);
-        for i in 0..count {
-            order.push(*w.files.values.cast::<*mut FileMarks>().add(i));
-        }
-        order.sort_by(|&a, &b| compare_file_marks_desc(&*a, &*b));
-        for file in order.into_iter().take(o.files) {
-            let f = &mut *file;
+        let mut order: Vec<&mut FileMarks> = w.files.values_mut().collect();
+        order.sort_by(|a, b| compare_file_marks_desc(a, b));
+        for f in order.into_iter().take(o.files) {
             if !pack_entries(out, &mut f.marks, o.limit)
                 || !pack_entries(out, &mut f.changes[..f.count], o.limit)
             {
                 return 2;
             }
-            for i in 0..f.extra_count {
-                if reovim_shada_pack_pfreed_entry(out, f.extra.add(i), 0) == 2 {
+            for extra_entry in &mut f.extra {
+                if reovim_shada_pack_pfreed_entry(out, extra_entry, 0) == 2 {
                     return 2;
                 }
             }
-            xfree(f.extra.cast());
-            f.extra = ptr::null_mut();
+            f.extra.clear();
         }
         for (idx, &enabled) in o.history.iter().enumerate() {
             if enabled {
@@ -523,9 +505,9 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
             reg_lines: resolve_reg_lines(option(b'<'), option(b'"')),
             history: [false; 5],
         };
-        let mut state = Box::new(WriterState::new_zeroed(mem::zeroed(), mem::zeroed()));
+        let mut state = Box::new(WriterState::new());
         let w = &mut *state;
-        let mut removable: Set = mem::zeroed();
+        let mut removable = HashSet::new();
         let p_hi = *crate::startup::globals_retired::p_hi.get().cast::<i64>();
         for i in 0..5 {
             let param = reovim_get_shada_parameter(reovim_shada_hist_type2char(i as i32));
@@ -541,16 +523,7 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
                 reovim_shada_hms_dealloc(&mut w.histories[i]);
             }
         }
-        for i in 0..w.files.set.hash.keys as usize {
-            let key = *w.files.set.keys.cast::<Native>().add(i);
-            let val = *w.files.values.cast::<Native>().add(i);
-            xfree(key);
-            xfree(val);
-        }
-        maps::reovim_map_destroy(&raw mut w.files);
-        maps::reovim_set_destroy(&raw mut removable);
         (out.flush)(&mut out);
-        maps::reovim_set_destroy(&raw mut w.variables);
         result
     }
 }
@@ -617,28 +590,8 @@ mod tests {
     #[test]
     fn compare_file_marks_desc_orders_newer_timestamps_first() {
         let make_file_marks = |ts: u64| FileMarks {
-            marks: [Entry {
-                kind: 0,
-                owned: false,
-                timestamp: 0,
-                extra: ptr::null_mut(),
-                data: Data {
-                    substitution: ptr::null_mut(),
-                },
-            }; 29],
-            changes: [Entry {
-                kind: 0,
-                owned: false,
-                timestamp: 0,
-                extra: ptr::null_mut(),
-                data: Data {
-                    substitution: ptr::null_mut(),
-                },
-            }; 100],
-            count: 0,
-            extra: ptr::null_mut(),
-            extra_count: 0,
             timestamp: ts,
+            ..FileMarks::default()
         };
         let older = make_file_marks(10);
         let newer = make_file_marks(20);

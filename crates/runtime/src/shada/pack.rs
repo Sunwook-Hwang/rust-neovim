@@ -500,12 +500,11 @@ pub(crate) unsafe fn reovim_shada_encode_jumps() -> ApiString {
     let mut part = vec![0u8; super::retired::io().maxpath + 1];
     // SAFETY: Main-thread snapshot and MessagePack encoding of editor jump list.
     unsafe {
-        let mut set: Set = mem::zeroed();
-        reovim_shada_find_removable_bufs(&raw mut set, part.as_mut_ptr());
+        let mut set = std::collections::HashSet::new();
+        reovim_shada_find_removable_bufs(&mut set, part.as_mut_ptr());
         let mut jumps = MaybeUninit::<[Entry; 100]>::uninit();
         let items = jumps.as_mut_ptr().cast::<Entry>();
-        let count = reovim_shada_init_jumps(items, &raw mut set);
-        maps::reovim_set_destroy(&raw mut set);
+        let count = reovim_shada_init_jumps(items, &set);
         let mut out = packer::reovim_rpc_packer_string_buffer();
         for i in 0..count {
             if reovim_shada_pack_pfreed_entry(&mut out, items.add(i), 0) == 2 {
@@ -520,10 +519,9 @@ pub(crate) unsafe fn reovim_shada_encode_buflist() -> ApiString {
     let mut part = vec![0u8; super::retired::io().maxpath + 1];
     // SAFETY: Main-thread snapshot and MessagePack encoding of editor buffer list.
     unsafe {
-        let mut set: Set = mem::zeroed();
-        reovim_shada_find_removable_bufs(&raw mut set, part.as_mut_ptr());
-        let entry = reovim_shada_get_buflist(&raw mut set);
-        maps::reovim_set_destroy(&raw mut set);
+        let mut set = std::collections::HashSet::new();
+        reovim_shada_find_removable_bufs(&mut set, part.as_mut_ptr());
+        let entry = reovim_shada_get_buflist(&set);
         let mut out = packer::reovim_rpc_packer_string_buffer();
         if reovim_shada_pack_entry(&mut out, &raw const entry, 0) == 2 {
             std::process::abort()
