@@ -719,6 +719,23 @@ fn with_directory_mut<R>(s: LuvStack, f: impl FnOnce(&mut Directory) -> R) -> R 
         .unwrap_or_else(|| s.arg_error(1, c"Expected uv_dir_t"))
 }
 
+fn submit_dir_op(
+    s: LuvStack,
+    handle: *mut c_void,
+    root_dir: bool,
+    op: unsafe extern "C-unwind" fn(*mut c_void, RawReq, *mut c_void, uv::Callback) -> i32,
+) -> i32 {
+    // SAFETY: Caller validated `uv_dir_t`, callback at index 2, and non-overlapping read state;
+    // `root_dir` anchors the directory userdata for pending `readdir` completion.
+    unsafe {
+        let raw = allocate(s, 2);
+        if root_dir {
+            req::root_data(s, &mut *req::data(raw), 1);
+        }
+        submit(s, raw, |loop_, raw, cb| op(loop_, raw, handle, cb))
+    }
+}
+
 fn readdir(s: LuvStack) -> i32 {
     let handle = with_directory_mut(s, |dir| if dir.reading { None } else { Some(dir.handle) });
     validate_callback(s, 2);
@@ -726,13 +743,7 @@ fn readdir(s: LuvStack) -> i32 {
         return s.push_error(UvError::BUSY.0);
     };
     with_directory_mut(s, |dir| dir.reading = true);
-    // SAFETY: the request roots the open directory through native cleanup. Another read or
-    // close cannot race with libuv's use of the dirent storage.
-    unsafe {
-        let raw = allocate(s, 2);
-        req::root_data(s, &mut *req::data(raw), 1);
-        submit(s, raw, |loop_, raw, cb| uv::readdir(loop_, raw, handle, cb))
-    }
+    submit_dir_op(s, handle, true, uv::readdir)
 }
 
 fn closedir(s: LuvStack) -> i32 {
@@ -748,14 +759,7 @@ fn closedir(s: LuvStack) -> i32 {
     let Some(handle) = handle else {
         return s.push_error(UvError::BUSY.0);
     };
-    // SAFETY: the initialized directory owns the open native handle. libuv takes ownership
-    // after submission and no pending readdir can still use its entry storage.
-    unsafe {
-        let raw = allocate(s, 2);
-        submit(s, raw, |loop_, raw, cb| {
-            uv::closedir(loop_, raw, handle, cb)
-        })
-    }
+    submit_dir_op(s, handle, false, uv::closedir)
 }
 
 fn take_directory(s: LuvStack, dir: &mut Directory) -> *mut c_void {

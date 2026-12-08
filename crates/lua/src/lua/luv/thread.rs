@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use core::ptr;
 use std::sync::{Condvar, Mutex};
 
-use crate::ffi::{libc_ext, libuv, luajit};
+use crate::ffi::{libc_ext, libuv};
 use crate::lua::converter::State;
 use crate::runtime_rs::uv::native::thread as native_thread;
 
@@ -231,13 +231,7 @@ unsafe extern "C" fn run_thread(start: *mut c_void) {
         if let Some(vm) = vm.as_ref() {
             let l = vm.state();
             let s = LuvStack::from_lua(vm.stack());
-            if luajit::luaL_loadbuffer(
-                l,
-                start.code.as_ptr(),
-                start.code.len(),
-                c"=thread".as_ptr().cast(),
-            ) == 0
-            {
+            if s.inner().load_buffer(&start.code, c"=thread") == 0 {
                 let (nargs, cloned) = push_args(s, &start.args);
                 let ctx = context(s);
                 if let Some(pcall) = (*ctx).thread_pcall {

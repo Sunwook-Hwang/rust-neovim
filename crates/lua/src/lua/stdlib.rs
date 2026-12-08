@@ -120,9 +120,8 @@ fn vendor_bit() -> bool {
     false
 }
 use crate::ffi::luajit::{
-    lua_concat, lua_error, lua_getfield, lua_newuserdata, lua_pcall, lua_pushcclosure,
-    lua_setfield, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_error,
-    luaL_newmetatable, luaL_register,
+    lua_concat, lua_error, lua_getfield, lua_newuserdata, lua_pcall, luaL_argerror,
+    luaL_checkinteger, luaL_checklstring, luaL_error, luaL_register,
 };
 
 macro_rules! stdlib {
@@ -815,23 +814,15 @@ stdlib!(reovim_lua_std_with,(state:*mut State)->i32,{
     }
     results
 });
-unsafe fn register(
-    state: *mut State,
-    name: *const u8,
-    function: unsafe extern "C-unwind" fn(*mut State) -> i32,
-) {
-    unsafe {
-        lua_pushcclosure(state, function, 0);
-        lua_setfield(state, -2, name);
-    }
-}
 stdlib!(reovim_lua_std_add_internal,(state:*mut State)->(),{
+    let lua = LuaStack::from_raw(state);
     let names = [c"_getvar", c"_setvar", c"_foldupdate", c"_with_c"];
     for (index, name) in names.into_iter().enumerate() {
-        register(state, name.as_ptr().cast(), internal_functions()[index]);
+        lua.register_raw_fn(-2, name, internal_functions()[index]);
     }
 });
 stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
+    let lua = LuaStack::from_raw(state);
     if !is_thread {
         let names = [
             c"stricmp",
@@ -843,46 +834,44 @@ stdlib!(reovim_lua_std_add_stdlib,(state:*mut State,is_thread:bool)->(),{
             c"regex",
         ];
         for (index, name) in names.into_iter().enumerate() {
-            register(state, name.as_ptr().cast(), public_functions()[index]);
+            lua.register_raw_fn(-2, name, public_functions()[index]);
         }
-        luaL_newmetatable(state, c"nvim_regex".as_ptr().cast());
+        lua.new_metatable(c"nvim_regex");
         luaL_register(state, ptr::null(), regex_meta());
-        lua_pushvalue(state, -1);
-        lua_setfield(state, -2, c"__index".as_ptr().cast());
-        let lua = LuaStack::from_raw(state);
+        lua.push_value(-1);
+        lua.set_field(-2, c"__index");
         lua.pop(1);
         (open_spell())(lua);
-        lua_setfield(state, -2, c"spell".as_ptr().cast());
-        register(state, c"iconv".as_ptr().cast(), public_functions()[7]);
+        lua.set_field(-2, c"spell");
+        lua.register_raw_fn(-2, c"iconv", public_functions()[7]);
         (open_base64())(lua);
-        lua_setfield(state, -2, c"base64".as_ptr().cast());
+        lua.set_field(-2, c"base64");
         reovim_lua_std_add_internal(state);
     }
-    (open_mpack())(LuaStack::from_raw(state));
-    lua_pushvalue(state, -1);
-    lua_setfield(state, -3, c"mpack".as_ptr().cast());
-    lua_getfield(state, -10002, c"package".as_ptr().cast());
-    lua_getfield(state, -1, c"loaded".as_ptr().cast());
-    lua_pushvalue(state, -3);
-    lua_setfield(state, -2, c"mpack".as_ptr().cast());
-    LuaStack::from_raw(state).pop(3);
+    (open_mpack())(lua);
+    lua.push_value(-1);
+    lua.set_field(-3, c"mpack");
+    lua.get_field(-10002, c"package");
+    lua.get_field(-1, c"loaded");
+    lua.push_value(-3);
+    lua.set_field(-2, c"mpack");
+    lua.pop(3);
     (open_lpeg())(state);
-    lua_pushvalue(state, -1);
-    lua_setfield(state, -3, c"lpeg".as_ptr().cast());
-    lua_getfield(state, -10002, c"package".as_ptr().cast());
-    lua_getfield(state, -1, c"loaded".as_ptr().cast());
-    lua_pushvalue(state, -3);
-    lua_setfield(state, -2, c"lpeg".as_ptr().cast());
-    let lua_top = LuaStack::from_raw(state);
-    lua_top.pop(3);
-    lua_top.push_cclosure(diff(), 0);
-    lua_top.set_field(-2, c"diff");
-    super::json::lua_cjson_new_safe(LuaStack::from_raw(state));
-    lua_setfield(state, -2, c"json".as_ptr().cast());
+    lua.push_value(-1);
+    lua.set_field(-3, c"lpeg");
+    lua.get_field(-10002, c"package");
+    lua.get_field(-1, c"loaded");
+    lua.push_value(-3);
+    lua.set_field(-2, c"lpeg");
+    lua.pop(3);
+    lua.push_cclosure(diff(), 0);
+    lua.set_field(-2, c"diff");
+    super::json::lua_cjson_new_safe(lua);
+    lua.set_field(-2, c"json");
     if vendor_bit() {
-        let top = lua_gettop(state);
+        let top = lua.get_top();
         (open_bit().unwrap_unchecked())(state);
-        lua_settop(state, top);
+        lua.set_top(top);
     }
 });
 crate::foundations::layout!(

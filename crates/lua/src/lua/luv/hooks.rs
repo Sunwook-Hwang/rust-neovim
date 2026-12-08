@@ -233,8 +233,9 @@ pub(super) unsafe extern "C-unwind" fn protected_c_call(
 ) -> i32 {
     // SAFETY: The caller supplies a live Lua state and C function; the lightuserdata is borrowed.
     unsafe {
-        lua::lua_pushcclosure(l, function, 0);
-        lua::lua_pushlightuserdata(l, value);
+        let lua = LuaStack::from_raw(l);
+        lua.push_raw_cclosure(function, 0);
+        lua.push_lightuserdata(value);
         protected_call(l, 1, 0, flags)
     }
 }

@@ -421,6 +421,27 @@ impl LuaStack {
     }
 
     #[inline]
+    pub(crate) fn push_raw_cclosure(
+        self,
+        f: unsafe extern "C-unwind" fn(*mut State) -> i32,
+        n: i32,
+    ) {
+        // SAFETY: `self.0` is a live `lua_State*`; `f` is a valid Lua C-unwind function.
+        unsafe { lua_pushcclosure(self.0, f, n) };
+    }
+
+    #[inline]
+    pub(crate) fn register_raw_fn(
+        self,
+        idx: i32,
+        name: &core::ffi::CStr,
+        f: unsafe extern "C-unwind" fn(*mut State) -> i32,
+    ) {
+        self.push_raw_cclosure(f, 0);
+        self.set_field(idx, name);
+    }
+
+    #[inline]
     pub(crate) fn pcall(self, nargs: i32, nresults: i32, errfunc: i32) -> i32 {
         // SAFETY: `self.0` is a live `lua_State*`.
         unsafe { lua_pcall(self.0, nargs, nresults, errfunc) }

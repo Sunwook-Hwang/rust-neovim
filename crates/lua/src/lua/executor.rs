@@ -10,10 +10,9 @@ use crate::api::incoming::{
 use crate::ffi::luajit::{
     lua_call, lua_close, lua_concat, lua_error, lua_getfield, lua_getinfo, lua_getstack,
     lua_insert, lua_iscfunction, lua_isnumber, lua_isstring, lua_newuserdata, lua_pcall,
-    lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_setfield, lua_setmetatable,
-    lua_tocfunction, lua_tointeger, luaL_checkinteger, luaL_checklstring, luaL_checknumber,
-    luaL_checktype, luaL_error, luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs,
-    luaL_where,
+    lua_pushcclosure, lua_pushlightuserdata, lua_remove, lua_setfield, lua_tocfunction,
+    lua_tointeger, luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checktype,
+    luaL_error, luaL_getmetafield, luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
 use crate::lua::stack::{LuaStack, SafeLuaFn};
@@ -1803,62 +1802,31 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     1
 });
 
-unsafe fn register_function(
-    state: *mut State,
-    index: i32,
-    name: *const u8,
-    function: unsafe extern "C-unwind" fn(*mut State) -> i32,
-) {
-    unsafe {
-        lua_pushcclosure(state, function, 0);
-        lua_setfield(state, index, name);
-    }
-}
 runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:bool)->(),{
     let lua = LuaStack::from_raw(state);
     crate::lua::rvim_git::register(lua);
     crate::lua::diagnostic_store::register(lua);
     let refs = reovim_lua_new_ref_state(state, thread);
-    lua_setfield(state, REGISTRY, c"nlua.ref_state".as_ptr().cast());
-    lua_pushboolean(state, i32::from(thread));
-    lua_setfield(state, REGISTRY, c"nvim.thread".as_ptr().cast());
-    register_function(
-        state,
-        -2,
-        c"is_thread".as_ptr().cast(),
-        retired::nlua_is_thread,
-    );
-    lua_newuserdata(state, 0);
-    lua_createtable(state, 0, 0);
-    register_function(
-        state,
-        -2,
-        c"__tostring".as_ptr().cast(),
-        retired::nlua_nil_tostring,
-    );
-    register_function(state, -2, c"__index".as_ptr().cast(), retired::nlua_nil_index);
-    register_function(
-        state,
-        -2,
-        c"__newindex".as_ptr().cast(),
-        retired::nlua_nil_index,
-    );
-    lua_setmetatable(state, -2);
+    lua.set_field(REGISTRY, c"nlua.ref_state");
+    lua.push_bool(thread);
+    lua.set_field(REGISTRY, c"nvim.thread");
+    lua.register_raw_fn(-2, c"is_thread", retired::nlua_is_thread);
+    lua.new_userdata(0);
+    lua.create_table(0, 0);
+    lua.register_raw_fn(-2, c"__tostring", retired::nlua_nil_tostring);
+    lua.register_raw_fn(-2, c"__index", retired::nlua_nil_index);
+    lua.register_raw_fn(-2, c"__newindex", retired::nlua_nil_index);
+    lua.set_metatable(-2);
     (*refs).nil = reference(lua, &mut *refs, -1);
-    lua_pushvalue(state, -1);
-    lua_setfield(state, REGISTRY, c"mpack.NIL".as_ptr().cast());
-    lua_setfield(state, -2, c"NIL".as_ptr().cast());
-    lua_createtable(state, 0, 0);
-    register_function(
-        state,
-        -2,
-        c"__tostring".as_ptr().cast(),
-        retired::nlua_empty_dict_tostring,
-    );
+    lua.push_value(-1);
+    lua.set_field(REGISTRY, c"mpack.NIL");
+    lua.set_field(-2, c"NIL");
+    lua.create_table(0, 0);
+    lua.register_raw_fn(-2, c"__tostring", retired::nlua_empty_dict_tostring);
     (*refs).empty_dict = reference(lua, &mut *refs, -1);
-    lua_pushvalue(state, -1);
-    lua_setfield(state, REGISTRY, c"mpack.empty_dict".as_ptr().cast());
-    lua_setfield(state, -2, c"_empty_dict_mt".as_ptr().cast());
+    lua.push_value(-1);
+    lua.set_field(REGISTRY, c"mpack.empty_dict");
+    lua.set_field(-2, c"_empty_dict_mt");
     if !standalone {
         if thread {
             retired::luv_set_callback(lua, Some(retired::nlua_luv_thread_cb_cfpcall));
@@ -1870,32 +1838,28 @@ runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:b
         }
     }
     retired::luaopen_luv(lua);
-    lua_pushvalue(state, -1);
-    lua_setfield(state, -3, c"uv".as_ptr().cast());
-    lua_pushvalue(state, -1);
-    lua_setfield(state, -3, c"loop".as_ptr().cast());
-    lua_getfield(state, GLOBALS, c"package".as_ptr().cast());
-    lua_getfield(state, -1, c"loaded".as_ptr().cast());
-    lua_pushvalue(state, -3);
-    lua_setfield(state, -2, c"luv".as_ptr().cast());
-    LuaStack::from_raw(state).pop(3);
+    lua.push_value(-1);
+    lua.set_field(-3, c"uv");
+    lua.push_value(-1);
+    lua.set_field(-3, c"loop");
+    lua.get_field(GLOBALS, c"package");
+    lua.get_field(-1, c"loaded");
+    lua.push_value(-3);
+    lua.set_field(-2, c"luv");
+    lua.pop(3);
 });
 runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
-    register_function(
-        state,
-        GLOBALS,
-        c"print".as_ptr().cast(),
-        retired::nlua_print,
-    );
-    lua_getfield(state, GLOBALS, c"debug".as_ptr().cast());
-    register_function(state, -2, c"debug".as_ptr().cast(), retired::nlua_debug);
-    LuaStack::from_raw(state).pop(1);
+    let lua = LuaStack::from_raw(state);
+    lua.register_raw_fn(GLOBALS, c"print", retired::nlua_print);
+    lua.get_field(GLOBALS, c"debug");
+    lua.register_raw_fn(-2, c"debug", retired::nlua_debug);
+    lua.pop(1);
     if cfg!(windows) {
-        lua_getfield(state, GLOBALS, c"os".as_ptr().cast());
-        register_function(state, -2, c"getenv".as_ptr().cast(), retired::reovim_lua_getenv_callback);
-        LuaStack::from_raw(state).pop(1);
+        lua.get_field(GLOBALS, c"os");
+        lua.register_raw_fn(-2, c"getenv", retired::reovim_lua_getenv_callback);
+        lua.pop(1);
     }
-    lua_createtable(state, 0, 0);
+    lua.create_table(0, 0);
     retired::nlua_add_api_functions(state);
     retired::nlua_init_types(state);
     let functions: [(&core::ffi::CStr, unsafe extern "C-unwind" fn(*mut State) -> i32); 8] = [
@@ -1909,19 +1873,14 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
         (c"ui_detach", retired::nlua_ui_detach),
     ];
     for (name, function) in functions {
-        register_function(state, -2, name.as_ptr().cast(), function);
+        lua.register_raw_fn(-2, name, function);
     }
     reovim_lua_common_vim_init(state, false, false);
     if !(*crate::startup::globals_retired::time_fd.get().cast_const().cast::<*mut core::ffi::c_void>()).is_null() {
-        lua_getfield(state, GLOBALS, c"require".as_ptr().cast());
+        lua.get_field(GLOBALS, c"require");
         *crate::lua::converter::executor::retired::require_ref.get().cast::<i32>() = reovim_lua_ref_global(state, -1);
-        LuaStack::from_raw(state).pop(1);
-        register_function(
-            state,
-            GLOBALS,
-            c"require".as_ptr().cast(),
-            retired::nlua_require,
-        );
+        lua.pop(1);
+        lua.register_raw_fn(GLOBALS, c"require", retired::nlua_require);
     }
     retired::nlua_treesitter_init(state);
     super::stdlib::reovim_lua_std_add_stdlib(state, false);
@@ -1946,37 +1905,28 @@ runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
         crate::runtime::reovim_runtime_search_path_validate();
     }
     let state = luaL_newstate();
+    let lua = LuaStack::from_raw(state);
     luaL_openlibs(state);
     if !*crate::lua::converter::executor::retired::in_script.get().cast::<bool>() {
-        register_function(
-            state,
-            GLOBALS,
-            c"print".as_ptr().cast(),
-            retired::nlua_print,
-        );
+        lua.register_raw_fn(GLOBALS, c"print", retired::nlua_print);
     }
-    lua_pushinteger(state, 0);
-    lua_setfield(state, REGISTRY, c"nlua.refcount".as_ptr().cast());
-    lua_createtable(state, 0, 0);
+    lua.push_integer(0);
+    lua.set_field(REGISTRY, c"nlua.refcount");
+    lua.create_table(0, 0);
     reovim_lua_common_vim_init(state, thread, *crate::lua::converter::executor::retired::in_script.get().cast::<bool>());
     super::stdlib::reovim_lua_std_add_stdlib(state, true);
     if !*crate::lua::converter::executor::retired::in_script.get().cast::<bool>() {
-        lua_createtable(state, 0, 0);
-        register_function(
-            state,
-            -2,
-            c"nvim__get_runtime".as_ptr().cast(),
-            retired::nlua_thr_api_nvim__get_runtime,
-        );
-        lua_setfield(state, -2, c"api".as_ptr().cast());
+        lua.create_table(0, 0);
+        lua.register_raw_fn(-2, c"nvim__get_runtime", retired::nlua_thr_api_nvim__get_runtime);
+        lua.set_field(-2, c"api");
     }
-    lua_setfield(state, GLOBALS, c"vim".as_ptr().cast());
+    lua.set_field(GLOBALS, c"vim");
     reovim_lua_init_packages(state, *crate::lua::converter::executor::retired::in_script.get().cast::<bool>());
-    lua_getfield(state, GLOBALS, c"package".as_ptr().cast());
-    lua_getfield(state, -1, c"loaded".as_ptr().cast());
-    lua_getfield(state, GLOBALS, c"vim".as_ptr().cast());
-    lua_setfield(state, -2, c"vim".as_ptr().cast());
-    LuaStack::from_raw(state).pop(2);
+    lua.get_field(GLOBALS, c"package");
+    lua.get_field(-1, c"loaded");
+    lua.get_field(GLOBALS, c"vim");
+    lua.set_field(-2, c"vim");
+    lua.pop(2);
     state
 });
 runtime!(reovim_lua_thread_acquire_vm,(h)->*mut State,{
