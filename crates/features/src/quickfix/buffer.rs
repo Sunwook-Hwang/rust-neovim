@@ -9,14 +9,20 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 unsafe fn lines(b: *mut c_void) -> *mut Lines {
     unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
 }
-unsafe fn set_title(l: *const List) {
+/// # Safety
+/// `l` is null or a live quickfix `List` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_buffer_title(l: *const List) {
+    // SAFETY: Caller passes null or a valid `List` on the editor main thread.
     unsafe {
-        if !(*l).title.is_null() {
+        if !l.is_null() && !(*l).title.is_null() {
             retired::set_internal_string_var(c"w:quickfix_title".as_ptr().cast(), (*l).title);
         }
     }
 }
-unsafe fn goto(w: *mut c_void, n: i32) {
+/// # Safety
+/// `w` is a live quickfix `win_T*` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_buffer_goto(w: *mut c_void, n: i32) {
+    // SAFETY: Caller passes a valid `win_T*` and restores `curwin`/`curbuf` before returning.
     unsafe {
         let old = *crate::value::window::host::current_win();
         *crate::value::window::host::current_win() = w;
@@ -55,7 +61,10 @@ unsafe fn goto(w: *mut c_void, n: i32) {
             .cast();
     }
 }
-pub unsafe extern "C" fn position(s: *mut Stack, old: i32) -> bool {
+/// # Safety
+/// `s` is a live quickfix/loclist `Stack` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> bool {
+    // SAFETY: `s` is a valid `Stack` and `curwin`/`firstwin` are live on the editor thread.
     unsafe {
         let n = (*s).current_slot().map_or(0, |l| l.index);
         let w = properties::reovim_qf_find_window(s);
@@ -72,12 +81,15 @@ pub unsafe extern "C" fn position(s: *mut Stack, old: i32) -> bool {
                 .field(reovim_state::typed_refs::win::REDRAW_TOP) = old.min(n);
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::REDRAW_BOT) = old.max(n);
-            goto(w, n);
+            reovim_qf_buffer_goto(w, n);
         }
         !w.is_null()
     }
 }
-pub unsafe fn titles(s: *mut Stack) {
+/// # Safety
+/// `s` is a live quickfix/loclist `Stack` on the editor main thread.
+pub unsafe extern "C" fn reovim_qf_buffer_titles(s: *mut Stack) {
+    // SAFETY: `s` is a valid `Stack` and tabpage/window chains are live on the editor thread.
     unsafe {
         let l = (*s).current_list_ptr();
         let saved = *crate::value::window::host::current_win();
@@ -93,7 +105,7 @@ pub unsafe fn titles(s: *mut Stack) {
             while !w.is_null() {
                 if properties::reovim_qf_is_window(w, s) != 0 {
                     *crate::value::window::host::current_win() = w;
-                    set_title(l);
+                    reovim_qf_buffer_title(l);
                 }
                 w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::NEXT)
@@ -106,7 +118,15 @@ pub unsafe fn titles(s: *mut Stack) {
         *crate::value::window::host::current_win() = saved;
     }
 }
-unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
+/// # Safety
+/// `l` is null or a live `List`, `b` is a live `buf_T*`, and `old` is null or an `Entry` in `l`.
+pub unsafe extern "C" fn reovim_qf_buffer_fill(
+    l: *mut List,
+    b: *mut c_void,
+    old: *mut Entry,
+    win: i32,
+) {
+    // SAFETY: Caller passes valid quickfix list and buffer pointers on the editor thread.
     unsafe {
         let key = *retired::key_typed_ptr();
         if old.is_null() {
@@ -241,7 +261,10 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
         *retired::key_typed_ptr() = key;
     }
 }
-pub unsafe fn update(s: *mut Stack, old: *mut Entry) {
+/// # Safety
+/// `s` is a live quickfix/loclist `Stack` and `old` is null or an `Entry` in the current list.
+pub unsafe extern "C" fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
+    // SAFETY: Caller passes a valid `Stack` and optional previous tail `Entry` on the editor thread.
     unsafe {
         let b = window_state::reovim_qf_find_buffer(s);
         if b.is_null() {
@@ -276,8 +299,8 @@ pub unsafe fn update(s: *mut Stack, old: *mut Entry) {
         if old.is_null() {
             crate::autocmd::context::aucmd_prepbuf(save.as_mut_ptr(), b);
         }
-        titles(s);
-        fill((*s).current_list_ptr(), b, old, winid);
+        reovim_qf_buffer_titles(s);
+        reovim_qf_buffer_fill((*s).current_list_ptr(), b, old, winid);
         let new_count = (*lines(b)).count;
         let new_end = crate::storage::memline::reovim_ml_get_length(b, new_count);
         let delta = new_count - old_count;
@@ -321,7 +344,7 @@ pub unsafe fn update(s: *mut Stack, old: *mut Entry) {
         *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
             .field(reovim_state::typed_refs::buf::CHANGED) = 0;
         if old.is_null() {
-            position(s, 0);
+            reovim_qf_buffer_position(s, 0);
             crate::autocmd::context::aucmd_restbuf(save.as_mut_ptr());
         }
         let w = properties::reovim_qf_find_window(s);
@@ -335,23 +358,6 @@ pub unsafe fn update(s: *mut Stack, old: *mut Entry) {
         super::reovim_qf_decrement_busy();
     }
 }
-macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$func:ident)=>{
- /// # Safety
- /// Native supplies live metadata and services; mutable editor fields are reloaded after callbacks.
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$func($($arg),*)}}
-};}
-export!(reovim_qf_buffer_title,(l:*const List)->(),set_title);
-export!(reovim_qf_buffer_goto,(w:*mut c_void,n:i32)->(),goto);
-export!(reovim_qf_buffer_position,(s:*mut Stack,old:i32)->bool,position);
-export!(reovim_qf_buffer_titles,(s:*mut Stack)->(),titles);
-export!(reovim_qf_buffer_fill,(l:*mut List,b:*mut c_void,old:*mut Entry,win:i32)->(),fill);
-export!(reovim_qf_buffer_update,(s:*mut Stack,old:*mut Entry)->(),update);
-/// # Safety
-/// Native supplies a live list and previous index with the canonical buffer owner.
-pub use self::position as reovim_qf_buffer_position_native;
-/// # Safety
-/// Native supplies a live list with the canonical buffer owner.
-pub use titles as reovim_qf_buffer_titles_native;
-/// # Safety
-/// Native supplies a live list and entry with the canonical buffer owner.
-pub use update as reovim_qf_buffer_update_native;
+pub use self::reovim_qf_buffer_position as reovim_qf_buffer_position_native;
+pub use self::reovim_qf_buffer_titles as reovim_qf_buffer_titles_native;
+pub use self::reovim_qf_buffer_update as reovim_qf_buffer_update_native;

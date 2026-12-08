@@ -1,32 +1,89 @@
 //! Ex navigation and history preserve range, message and buffer-update ordering.
-use super::{Stack, adjacent, buffer, command, jump, properties, retired};
-use crate::ffi::libc_ext::snprintf;
-use crate::{garray::string_len, message, value::abi_types::Exarg, value::mbyte::Position};
-use core::{ffi::c_void, ptr};
+use super::{Stack, adjacent, buffer, command, jump, properties};
+use crate::options::field;
+use crate::{message, value::abi_types::Exarg, value::mbyte::Position};
+use command::reovim_qf_command_stack as stack;
+use core::{ffi::CStr, ptr};
+
 const IDS: [i32; 32] = [
     91, 257, 59, 243, 104, 261, 67, 235, 62, 228, 66, 234, 101, 259, 44, 211, 86, 252, 102, 260,
     45, 212, 48, 57, 56, 52, 214, 223, 222, 219, 85, 251,
 ];
-unsafe fn navigation_error(code: i32) {
-    let msg = match code {
-        0 => c"E42: No Errors",
-        1 => c"E776: No location list",
-        2 => c"E16: Invalid range",
-        3 => c"E380: At bottom of quickfix stack",
-        4 => c"E381: At top of quickfix stack",
-        5 => c"E553: No more items",
-        _ => return,
-    };
-    unsafe {
-        crate::message::emsg(msg.as_ptr().cast());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NavigationError {
+    NoErrors,
+    NoLocationList,
+    InvalidRange,
+    BottomOfStack,
+    TopOfStack,
+    NoMoreItems,
+}
+
+impl NavigationError {
+    const fn message(self) -> &'static CStr {
+        match self {
+            Self::NoErrors => c"E42: No Errors",
+            Self::NoLocationList => c"E776: No location list",
+            Self::InvalidRange => c"E16: Invalid range",
+            Self::BottomOfStack => c"E380: At bottom of quickfix stack",
+            Self::TopOfStack => c"E381: At top of quickfix stack",
+            Self::NoMoreItems => c"E553: No more items",
+        }
+    }
+
+    unsafe fn emit(self) {
+        // SAFETY: Message is a static NUL-terminated Vim error literal.
+        unsafe {
+            crate::message::emsg(self.message().as_ptr().cast());
+        }
     }
 }
-use crate::options::field;
-use command::reovim_qf_command_stack as stack;
+
 // These are compiler-provided command identities, grouped by their original switch cases.
+#[inline]
 fn command_in(e: &Exarg, range: core::ops::Range<usize>) -> bool {
     IDS[range].contains(&e.cmdidx)
 }
+
+/// Pure Safe Rust step calculation for `:colder` / `:cnewer` / `:lolder` / `:lnewer`.
+/// Returns `(new_current, optional_boundary_error)`.
+fn step_history_age(
+    mut current: i32,
+    count: i32,
+    mut steps: i32,
+    older: bool,
+) -> (i32, Option<NavigationError>) {
+    while steps != 0 {
+        steps = steps.wrapping_sub(1);
+        if older {
+            if current == 0 {
+                return (current, Some(NavigationError::BottomOfStack));
+            }
+            current -= 1;
+        } else {
+            if current >= count - 1 {
+                return (current, Some(NavigationError::TopOfStack));
+            }
+            current += 1;
+        }
+    }
+    (current, None)
+}
+
+/// Pure Safe Rust direction lookup for `:cnext` / `:cprevious` / `:cnfile` / `:cpfile` families.
+fn next_jump_direction(cmdidx: i32) -> i32 {
+    if IDS[12..16].contains(&cmdidx) {
+        -1
+    } else if IDS[16..18].contains(&cmdidx) || IDS[10..12].contains(&cmdidx) {
+        3
+    } else if IDS[18..22].contains(&cmdidx) {
+        -3
+    } else {
+        1
+    }
+}
+
 fn format_i32_to(dst: &mut [u8], pos: &mut usize, value: i32) {
     let mut tmp = [0u8; 16];
     let mut start = tmp.len();
@@ -89,19 +146,20 @@ fn format_history_message(
 }
 
 #[inline(never)]
-unsafe fn history_message(s: *mut Stack, index: i32, lead: *const u8) {
+unsafe fn history_message(s: *mut Stack, index: i32, lead: &CStr) {
+    // SAFETY: `s` is a valid quickfix/loclist `Stack` and `index` is within `0..(*s).capacity`.
     unsafe {
-        let l = (*s).lists.add(index as usize);
+        let Some(l) = usize::try_from(index).ok().and_then(|idx| (*s).slot(idx)) else {
+            return;
+        };
         let mut text = [0u8; 1025];
-        let lead_bytes = core::ffi::CStr::from_ptr(lead.cast()).to_bytes();
-        let title_bytes = (!(*l).title.is_null())
-            .then(|| core::ffi::CStr::from_ptr((*l).title.cast()).to_bytes());
+        let title_bytes = (!l.title.is_null()).then(|| CStr::from_ptr(l.title.cast()).to_bytes());
         format_history_message(
             &mut text,
-            lead_bytes,
+            lead.to_bytes(),
             index + 1,
             (*s).count,
-            (*l).count,
+            l.count,
             title_bytes,
         );
         message::reovim_trunc_string(
@@ -113,70 +171,61 @@ unsafe fn history_message(s: *mut Stack, index: i32, lead: *const u8) {
         message::reovim_msg(text.as_ptr(), 0);
     }
 }
-unsafe fn history(e: *mut Exarg) {
+
+/// # Safety
+/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_history(e: *mut Exarg) {
+    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, false);
         if (*e).addr_count > 0 {
             if s.is_null() {
-                navigation_error(1);
+                NavigationError::NoLocationList.emit();
                 return;
             }
             if (*e).line2 > 0 && (*e).line2 <= (*s).count {
                 (*s).current = (*e).line2 - 1;
-                history_message(s, (*s).current, c"".as_ptr().cast());
+                history_message(s, (*s).current, c"");
                 buffer::reovim_qf_buffer_update(s, ptr::null_mut());
             } else {
-                navigation_error(2);
+                NavigationError::InvalidRange.emit();
             }
             return;
         }
         if s.is_null() || (*s).count <= 0 {
             message::reovim_msg(c"No entries".as_ptr().cast(), 0);
         } else {
-            let mut i = 0;
-            while i < (*s).count {
-                history_message(
-                    s,
-                    i,
-                    if i == (*s).current {
-                        c"> ".as_ptr().cast()
-                    } else {
-                        c"  ".as_ptr().cast()
-                    },
-                );
-                i += 1;
+            for i in 0..(*s).count {
+                history_message(s, i, if i == (*s).current { c"> " } else { c"  " });
             }
         }
     }
 }
-unsafe fn age(e: *mut Exarg) {
+
+/// # Safety
+/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_age(e: *mut Exarg) {
+    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, true);
         if s.is_null() {
             return;
         }
-        let mut n = if (*e).addr_count != 0 { (*e).line2 } else { 1 };
-        while n != 0 {
-            n = n.wrapping_sub(1);
-            if command_in(&*e, 0..2) {
-                if (*s).current == 0 {
-                    navigation_error(3);
-                    break;
-                }
-                (*s).current -= 1;
-            } else {
-                if (*s).current >= (*s).count - 1 {
-                    navigation_error(4);
-                    break;
-                }
-                (*s).current += 1;
-            }
+        let n = if (*e).addr_count != 0 { (*e).line2 } else { 1 };
+        let (next_cur, err) = step_history_age((*s).current, (*s).count, n, command_in(&*e, 0..2));
+        (*s).current = next_cur;
+        if let Some(error) = err {
+            error.emit();
         }
-        history_message(s, (*s).current, c"".as_ptr().cast());
+        history_message(s, (*s).current, c"");
         buffer::reovim_qf_buffer_update(s, ptr::null_mut());
     }
 }
-unsafe fn select(e: *mut Exarg) {
+
+/// # Safety
+/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_select(e: *mut Exarg) {
+    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, true);
         if s.is_null() {
@@ -209,7 +258,11 @@ unsafe fn select(e: *mut Exarg) {
         jump::reovim_qf_jump(s, 0, index, (*e).forceit);
     }
 }
-unsafe fn next(e: *mut Exarg) {
+
+/// # Safety
+/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_next(e: *mut Exarg) {
+    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         let s = stack(e, true);
         if s.is_null() {
@@ -220,22 +273,18 @@ unsafe fn next(e: *mut Exarg) {
         } else {
             1
         };
-        let direction = if command_in(&*e, 12..16) {
-            -1
-        } else if command_in(&*e, 16..18) || command_in(&*e, 10..12) {
-            3
-        } else if command_in(&*e, 18..22) {
-            -3
-        } else {
-            1
-        };
+        let direction = next_jump_direction((*e).cmdidx);
         jump::reovim_qf_jump(s, direction, n, (*e).forceit);
     }
 }
-unsafe fn nearby(e: *mut Exarg) {
+
+/// # Safety
+/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_nearby(e: *mut Exarg) {
+    // SAFETY: Caller supplies a valid `Exarg` on the editor main thread.
     unsafe {
         if (*e).addr_count > 0 && (*e).line2 <= 0 {
-            navigation_error(2);
+            NavigationError::InvalidRange.emit();
             return;
         }
         let flags = if command_in(&*e, 22..26) { 1 } else { 2 };
@@ -246,7 +295,7 @@ unsafe fn nearby(e: *mut Exarg) {
             & flags
             == 0
         {
-            navigation_error(0);
+            NavigationError::NoErrors.emit();
             return;
         }
         let s = stack(e, true);
@@ -255,7 +304,7 @@ unsafe fn nearby(e: *mut Exarg) {
         }
         let l = (*s).current_list_ptr();
         if !l.as_ref().is_some_and(super::List::is_valid) {
-            navigation_error(0);
+            NavigationError::NoErrors.emit();
             return;
         }
         let direction = if [IDS[23], IDS[25], IDS[27], IDS[29]].contains(&(*e).cmdidx) {
@@ -282,22 +331,27 @@ unsafe fn nearby(e: *mut Exarg) {
         if index > 0 {
             jump::reovim_qf_jump(s, 0, index, 0);
         } else {
-            navigation_error(5);
+            NavigationError::NoMoreItems.emit();
         }
     }
 }
-unsafe fn view(split: bool) {
+
+/// # Safety
+/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_view(split: bool) {
+    // SAFETY: Global quickfix stack and `curwin` are live on the editor main thread.
     unsafe {
         let mut s = *super::global();
         assert!(!s.is_null());
-        if properties::ll_window(*crate::value::window::host::current_win()) {
+        let is_ll = properties::ll_window(*crate::value::window::host::current_win());
+        if is_ll {
             s = *field(
                 *crate::value::window::host::current_win(),
                 crate::quickfix::OFF_WIN_LL_REF,
             );
         }
-        if (*s).current_list().is_none_or(super::List::is_empty) {
-            navigation_error(0);
+        if s.is_null() || (*s).current_list().is_none_or(super::List::is_empty) {
+            NavigationError::NoErrors.emit();
             return;
         }
         if split {
@@ -315,31 +369,17 @@ unsafe fn view(split: bool) {
             crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps".as_ptr().cast());
             return;
         }
-        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
-            if properties::ll_window(*crate::value::window::host::current_win()) {
-                c".ll".as_ptr().cast()
-            } else {
-                c".cc".as_ptr().cast()
-            },
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(if is_ll {
+            c".ll".as_ptr().cast()
+        } else {
+            c".cc".as_ptr().cast()
+        });
     }
 }
-macro_rules! export {($name:ident,$inner:ident,($($a:ident:$t:ty),*))=>{
-/// # Safety
-/// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
- pub unsafe extern "C-unwind" fn $name($($a:$t),*){unsafe {$inner($($a),*)}}
-};}
-export!(reovim_qf_history_message,history_message,(s:*mut Stack,index:i32,lead:*const u8));
-export!(reovim_qf_history,history,(e:*mut Exarg));
-export!(reovim_qf_age,age,(e:*mut Exarg));
-export!(reovim_qf_select,select,(e:*mut Exarg));
-export!(reovim_qf_next,next,(e:*mut Exarg));
-export!(reovim_qf_nearby,nearby,(e:*mut Exarg));
-export!(reovim_qf_view,view,(split:bool));
 
 #[cfg(test)]
 mod history_message_tests {
-    use super::format_history_message;
+    use super::*;
 
     #[test]
     fn format_history_message_pads_to_34_and_preserves_raw_title() {
@@ -352,5 +392,27 @@ mod history_message_tests {
             &buf[..n + 1],
             b"  error list 1 of 2; 3 errors     :make \xff\0"
         );
+    }
+
+    #[test]
+    fn step_history_age_clamps_at_stack_ends_and_reports_errors() {
+        assert_eq!(step_history_age(2, 3, 1, true), (1, None));
+        assert_eq!(
+            step_history_age(1, 3, 5, true),
+            (0, Some(NavigationError::BottomOfStack))
+        );
+        assert_eq!(step_history_age(0, 3, 2, false), (2, None));
+        assert_eq!(
+            step_history_age(2, 3, 1, false),
+            (2, Some(NavigationError::TopOfStack))
+        );
+    }
+
+    #[test]
+    fn next_jump_direction_maps_command_groups() {
+        assert_eq!(next_jump_direction(IDS[12]), -1);
+        assert_eq!(next_jump_direction(IDS[16]), 3);
+        assert_eq!(next_jump_direction(IDS[18]), -3);
+        assert_eq!(next_jump_direction(IDS[0]), 1);
     }
 }
