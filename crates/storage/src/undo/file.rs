@@ -136,7 +136,9 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
     // SAFETY: Caller guarantees `b` is a live `buf_T*`, `hash` points to 32 readable bytes, and
     // `name` is null or NUL-terminated.
     unsafe {
-        let buf = BufferRef::from_raw_unchecked(b);
+        let Some(buf) = LiveBuffer::from_raw(b) else {
+            return;
+        };
         let filename = if name.is_null() {
             metadata::file_name(buf.read(buf::FULL_NAME).cast_const(), false)
         } else {
@@ -161,13 +163,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 if name.is_null() || !force {
                     let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
                     if fd < 0 {
-                        if !name.is_null()
-                            || *crate::startup::globals_retired::p_verbose
-                                .get()
-                                .cast_const()
-                                .cast::<i64>()
-                                > 0
-                        {
+                        if !name.is_null() || *super::retired::global_ptr::<i64>(4) > 0 {
                             message(1, filename, name.is_null());
                         }
                         break 'write;
@@ -182,13 +178,7 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                     );
                     retired::close(fd);
                     if len < 9 || magic != io::MAGIC {
-                        if !name.is_null()
-                            || *crate::startup::globals_retired::p_verbose
-                                .get()
-                                .cast_const()
-                                .cast::<i64>()
-                                > 0
-                        {
+                        if !name.is_null() || *super::retired::global_ptr::<i64>(4) > 0 {
                             message(2, filename, name.is_null());
                         }
                         break 'write;
@@ -224,12 +214,12 @@ pub unsafe fn reovim_undo_write_file(name: *const u8, force: bool, b: *mut c_voi
                 retired::os_remove(filename);
                 break 'write;
             }
-            reovim_undo_sync(true);
+            undo_sync(true);
             let mut info = io::BufferInfo::new(b, fp);
             let hash_arr: &[u8; 32] = &*hash.cast::<[u8; 32]>();
             let mut write_ok = false;
             'encode: {
-                if !codec::serialize_buffer(&mut info, hash_arr) {
+                if !codec::serialize_buffer(&mut info, buf, hash_arr) {
                     break 'encode;
                 }
                 let mark = retired::next_lastmark();
@@ -290,7 +280,10 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
     // null or NUL-terminated.
     unsafe {
         let filename = if name.is_null() {
-            metadata::file_name(current_buf().read(buf::FULL_NAME).cast_const(), true)
+            metadata::file_name(
+                current_live_mut().as_ref().read(buf::FULL_NAME).cast_const(),
+                true,
+            )
         } else {
             name
         };
@@ -334,7 +327,8 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 break 'read;
             }
             let count = info.read_i32(io::NumberWidth::U32);
-            if core::slice::from_raw_parts(hash, 32) != digest || count != (*state(current())).count
+            if core::slice::from_raw_parts(hash, 32) != digest
+                || count != current_live_mut().as_ref().line_count()
             {
                 if *super::retired::global_ptr::<i64>(4) > 0 || !name.is_null() {
                     message(12, filename, name.is_null());
@@ -417,8 +411,8 @@ pub unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, original: *c
                 (*header).alternate.pointer = target_ptrs[2];
                 (*header).alternate_previous.pointer = target_ptrs[3];
             }
-            reovim_undo_block_free(current());
-            let buf = current_buf();
+            let mut buf = current_live_mut();
+            undo_block_free(&mut buf);
             for (offset, index) in [buf::U_OLDHEAD, buf::U_NEWHEAD, buf::U_CURHEAD]
                 .into_iter()
                 .zip(root_indices)

@@ -415,20 +415,18 @@ fn trie_walk(
                             {
                                 // Set su->su_badflags to the caps type at this position.
                                 // Use the caps type until here for the prefix itself.
-                                let badptr = su.badptr;
-                                let n = characters::reovim_spell_nofold_length(
-                                    fword,
-                                    i32::from((*sp).fidx),
-                                    badptr,
-                                ) as isize;
-                                let n_u = n.max(0) as usize;
-                                let badlen_u = (su.badlen as isize).max(n).max(0) as usize;
-                                let flags = suggest_score::badword_captype(
-                                    core::slice::from_raw_parts(badptr, n_u),
-                                );
-                                su.badflags = suggest_score::badword_captype(
-                                    core::slice::from_raw_parts(badptr.add(n_u), badlen_u - n_u),
-                                );
+                                let badline = su.badline_bytes();
+                                let n_u = characters::nofold_length_bytes(
+                                    core::slice::from_raw_parts(fword, usize::from((*sp).fidx)),
+                                    badline,
+                                    characters::arabic_shaping(),
+                                )
+                                .min(badline.len());
+                                let badlen_u =
+                                    (su.badlen.max(0) as usize).max(n_u).min(badline.len());
+                                let flags = suggest_score::badword_captype(&badline[..n_u]);
+                                su.badflags =
+                                    suggest_score::badword_captype(&badline[n_u..badlen_u]);
                                 go_deeper!(0);
                                 depth += 1;
                                 sp = stack.add(depth as usize);
@@ -656,7 +654,10 @@ fn trie_walk(
                             // for the goodword too. But if the badword is allcap and it's
                             // only one char long use onecap.
                             let mut c = su.badflags;
-                            if c & WF_ALLCAP != 0 && su.badlen == utfc_ptr2len(su.badptr) {
+                            if c & WF_ALLCAP != 0
+                                && !su.badline.is_empty()
+                                && su.badlen == utfc_ptr2len(su.badline.as_ptr())
+                            {
                                 c = WF_ONECAP;
                             }
                             c |= flags;
@@ -945,20 +946,17 @@ fn trie_walk(
                                     (*sp).prefixdepth = PFD_NOPREFIX;
 
                                     // set su->su_badflags to the caps type at this position
-                                    let badptr = su.badptr;
-                                    let n = characters::reovim_spell_nofold_length(
-                                        fword,
-                                        i32::from((*sp).fidx),
-                                        badptr,
-                                    ) as isize;
-                                    let n_u = n.max(0) as usize;
-                                    let badlen_u = (su.badlen as isize).max(n).max(0) as usize;
-                                    su.badflags = suggest_score::badword_captype(
-                                        core::slice::from_raw_parts(
-                                            badptr.add(n_u),
-                                            badlen_u - n_u,
-                                        ),
-                                    );
+                                    let badline = su.badline_bytes();
+                                    let n_u = characters::nofold_length_bytes(
+                                        core::slice::from_raw_parts(fword, usize::from((*sp).fidx)),
+                                        badline,
+                                        characters::arabic_shaping(),
+                                    )
+                                    .min(badline.len());
+                                    let badlen_u =
+                                        (su.badlen.max(0) as usize).max(n_u).min(badline.len());
+                                    su.badflags =
+                                        suggest_score::badword_captype(&badline[n_u..badlen_u]);
 
                                     // Restart at top of the tree.
                                     (*sp).arridx = 0;
@@ -1608,20 +1606,15 @@ fn trie_walk(
 
 /// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
 pub(crate) fn walk(
-    su: *mut SugInfo,
-    lp: *mut LangP,
+    su: &mut SugInfo,
+    lp: &LangP,
     fword: *mut u8,
     soundfold: bool,
     profiled: bool,
 ) {
     if profiled {
         let mut profile = SuggestProfile::new();
-        // SAFETY: caller upholds `su`, `lp`, and `fword` pointer invariants.
-        unsafe {
-            trie_walk(&mut *su, &*lp, fword, soundfold, |state| {
-                profile.store(state)
-            })
-        };
+        trie_walk(su, lp, fword, soundfold, |state| profile.store(state));
         // Losing optional diagnostic output must not interrupt spelling suggestions.
         let _ = profile.report(if soundfold {
             "soundalike"
@@ -1629,8 +1622,7 @@ pub(crate) fn walk(
             "try_change"
         });
     } else {
-        // SAFETY: caller upholds `su`, `lp`, and `fword` pointer invariants.
-        unsafe { trie_walk(&mut *su, &*lp, fword, soundfold, |_| {}) };
+        trie_walk(su, lp, fword, soundfold, |_| {});
     }
 }
 

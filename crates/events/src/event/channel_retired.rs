@@ -78,13 +78,21 @@ pub(super) fn console_noop(_op: i32, _arg: isize) -> isize {
     0
 }
 
-pub(super) fn channel_error(kind: i32, name: Option<&CStr>, number: u64) {
+pub(super) enum ChannelError<'a> {
+    PtyDetach,
+    JobSpawn { name: Option<&'a CStr>, errno: i32 },
+    DuplicateStreamKey { name: Option<&'a CStr>, id: u64 },
+}
+
+pub(super) fn channel_error(err: ChannelError<'_>) {
     use crate::message::{FormatArg, semsg_fmt};
-    let name_ptr: *const u8 = name.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
-    // SAFETY: Format globals are static C strings and `name_ptr` is a valid NUL-terminated C string.
+    let cstr_ptr = |s: Option<&CStr>| -> *const u8 {
+        s.map_or(c"".as_ptr().cast(), |c| c.as_ptr().cast())
+    };
+    // SAFETY: Format globals are static C strings and any `CStr` pointer is NUL-terminated.
     unsafe {
-        match kind {
-            0 => {
+        match err {
+            ChannelError::PtyDetach => {
                 semsg_fmt(
                     (&raw const globals_retired::e_invarg2).cast(),
                     &[FormatArg::Str(
@@ -92,22 +100,21 @@ pub(super) fn channel_error(kind: i32, name: Option<&CStr>, number: u64) {
                     )],
                 );
             }
-            1 => {
+            ChannelError::JobSpawn { name, errno } => {
                 semsg_fmt(
                     (&raw const globals_retired::e_jobspawn).cast(),
                     &[
-                        FormatArg::Str(UvError(number as i32).message_ptr()),
-                        FormatArg::Str(name_ptr),
+                        FormatArg::Str(UvError(errno).message_ptr()),
+                        FormatArg::Str(cstr_ptr(name)),
                     ],
                 );
             }
-            2 => {
+            ChannelError::DuplicateStreamKey { name, id } => {
                 semsg_fmt(
                     (&raw const globals_retired::e_streamkey).cast(),
-                    &[FormatArg::Str(name_ptr), FormatArg::Unsigned(number)],
+                    &[FormatArg::Str(cstr_ptr(name)), FormatArg::Unsigned(id)],
                 );
             }
-            _ => std::process::abort(),
         }
     }
 }

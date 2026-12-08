@@ -2,7 +2,7 @@
 use crate::{
     regex_types::Position,
     spell_characters as characters, spell_dictionary as dictionary, spell_language as language,
-    spell_models::{Language, Slang},
+    spell_models::Slang,
     upcalls::{
         reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
         reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
@@ -67,11 +67,7 @@ fn line_count() -> i32 {
             .map_or(0, |b| b.read(reovim_base::typed_refs::buf::LINES))
     }
 }
-use crate::spell_suggest_list::win_langs as languages;
-fn entry(index: i32) -> *mut Language {
-    // SAFETY: Caller passes an in-bounds index `0..(*languages()).len`.
-    unsafe { (*languages()).data.cast::<Language>().add(index as usize) }
-}
+use crate::spell_suggest_list::win_lang_slice;
 /// Case-folded equality of the first `n` bytes of `a` and `b`; a NUL also ends either side.
 pub(crate) fn case_equal(a: &[u8], b: &[u8], n: usize) -> bool {
     let a = &a[..a.len().min(n)];
@@ -108,6 +104,7 @@ fn word(
     wordflags: i32,
     n: i32,
 ) {
+    // SAFETY: Caller passes live `lang`, NUL-terminated `input`, and optional NUL-terminated `pattern`/`direction`.
     unsafe {
         let mut fixed = [0u8; 254];
         let mut tagged = [0u8; 264];
@@ -220,6 +217,7 @@ fn prefixes(
     flags: i32,
     start: i32,
 ) -> i32 {
+    // SAFETY: Caller passes live `lang`, NUL-terminated `input`, and optional NUL-terminated `pattern`/`direction`.
     unsafe {
         let mut indices = [0i32; 254];
         let mut current = [0i32; 254];
@@ -349,15 +347,18 @@ fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32) {
                     flags |= ONE;
                 } else if caps == 4
                     && text::length(pattern)
-                        > characters::advance(pattern).offset_from(pattern) as usize
+                        > characters::cluster_len_spell(
+                            core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
+                            characters::arabic_shaping(),
+                        )
                 {
                     flags |= ALL;
                 }
             }
         }
-        let mut i = 0;
-        while i < (*languages()).len {
-            let p = (*(*entry(i)).lp_slang).sl_regions.as_ptr();
+        let langs = win_lang_slice();
+        for lp in langs {
+            let p = (*lp.lp_slang).sl_regions.as_ptr();
             if *p != 0 {
                 if regions.is_null() {
                     regions = p;
@@ -368,7 +369,6 @@ fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32) {
                     break;
                 }
             }
-            i += 1;
         }
         if do_region && !regions.is_null() && pattern.is_null() {
             format(&[
@@ -380,11 +380,8 @@ fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32) {
         } else {
             do_region = false;
         }
-        let mut i = 0;
-        while i < (*languages()).len {
-            let lp = entry(i);
-            let lang = (*lp).lp_slang;
-            i += 1;
+        for lp in langs {
+            let lang = lp.lp_slang;
             if (*lang).sl_ftrie.is_empty() {
                 continue;
             }
@@ -431,7 +428,7 @@ fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32) {
                                 && wordflags & 0x200 == 0
                                 && (do_region
                                     || wordflags & 1 == 0
-                                    || (wordflags as u32 >> 16) & (*lp).lp_region as u32 != 0)
+                                    || (wordflags as u32 >> 16) & lp.lp_region as u32 != 0)
                             {
                                 input[d] = 0;
                                 if !do_region {
@@ -493,24 +490,23 @@ fn info() {
         }
         msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         msg_start();
-        let mut i = 0;
-        while i < (*languages()).len
-            && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
-        {
-            let lp = entry(i);
+        let langs = win_lang_slice();
+        for (i, lp) in langs.iter().enumerate() {
+            if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                break;
+            }
             msg_puts(c"file: ".as_ptr().cast());
-            msg_puts((*(*lp).lp_slang).fname_ptr());
-            let info = (*(*lp).lp_slang).sl_info.as_deref();
-            if i < (*languages()).len || info.is_some() {
+            msg_puts((*lp.lp_slang).fname_ptr());
+            let info = (*lp.lp_slang).sl_info.as_deref();
+            if i < langs.len() || info.is_some() {
                 msg_putchar(10);
             }
             if let Some(p) = info {
                 msg_puts(p.as_ptr());
-                if i < (*languages()).len - 1 {
+                if i + 1 < langs.len() {
                     msg_putchar(10);
                 }
             }
-            i += 1;
         }
         msg_end();
     }
@@ -606,8 +602,8 @@ fn replace() {
         *cursor() = saved;
         if reovim_base::editor_globals::sub_nsubs() == 0 {
             crate::spell_affix::semsg_fmt(
-                c"E753: Not found: %s".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Str(from_buf.as_ptr())],
+                b"E753: Not found: %s",
+                &[crate::spell_affix::FormatArg::Bytes(from_bytes)],
             );
         } else {
             sub_message(false);

@@ -83,9 +83,6 @@ const OK: i32 = 1;
 const LOCAL: i32 = 2;
 const BAD: i32 = 3;
 use crate::spell_dictionary::field;
-fn advance(p: *mut u8) -> *mut u8 {
-    characters::advance(p).cast_mut()
-}
 use crate::spell_navigation::back;
 fn languages(w: *mut c_void) -> *mut GArray {
     field(characters::syntax(w), OFF_B_LANGP)
@@ -137,8 +134,13 @@ fn corresponding_offset(folded: &[u8], original: &[u8], len: usize, arabic: bool
 }
 
 fn more(m: &mut MatchInfo) -> i32 {
+    let arabic = characters::arabic_shaping();
     // SAFETY: Caller ensures `m.mi_fend` and `m.mi_win` point to live line/window state.
     unsafe {
+        let advance = |p: *mut u8| -> *mut u8 {
+            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            p.add(characters::cluster_len_spell(bytes, arabic))
+        };
         let start = m.mi_fend;
         loop {
             m.mi_fend = advance(m.mi_fend);
@@ -587,7 +589,13 @@ fn find(m: &mut MatchInfo, mode: i32) {
     }
 }
 fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: bool) -> usize {
+    let arabic = characters::arabic_shaping();
+    // SAFETY: Caller passes a live window `w`, NUL-terminated `input`, and valid optional `attr`/`cap`.
     unsafe {
+        let advance = |p: *mut u8| -> *mut u8 {
+            let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            p.add(characters::cluster_len_spell(bytes, arabic))
+        };
         if *input <= 32 {
             return 1;
         }

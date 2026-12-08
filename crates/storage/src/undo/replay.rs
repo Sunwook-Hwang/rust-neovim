@@ -20,27 +20,31 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
             return;
         }
         retired::set_u_newcount(0);
-        retired::set_u_oldcount(if (*state(current())).flags & 1 != 0 {
-            -1
-        } else {
-            0
-        });
+        retired::set_u_oldcount(
+            if current_live_mut().as_ref().read(buf::MLFLAGS) & 1 != 0 {
+                -1
+            } else {
+                0
+            },
+        );
         retired::msg_ext_set_kind(c"undo".as_ptr().cast());
         let mut left = count;
         while left != 0 {
             left = left.wrapping_sub(1);
             super::retired::change_warning(current(), 0);
-            let b = current();
-            let buf = BufferRef::from_raw_unchecked(b);
+            let mut buf = current_live_mut();
             if retired::get_undo_undoes() {
-                let current_header = buf.read(buf::U_CURHEAD).cast::<Header>();
+                let current_header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
                 if current_header.is_null() {
-                    buf.write(buf::U_CURHEAD, buf.read(buf::U_NEWHEAD));
-                } else if undo_level(buf.as_live()) > 0 {
+                    let newest = buf.as_ref().read(buf::U_NEWHEAD);
+                    buf.write(buf::U_CURHEAD, newest);
+                } else if undo_level(buf.as_ref()) > 0 {
                     buf.write(buf::U_CURHEAD, (*current_header).next.pointer.cast());
                 }
-                if buf.read(buf::U_NUMHEAD) == 0 || buf.read(buf::U_CURHEAD).is_null() {
-                    buf.write(buf::U_CURHEAD, buf.read(buf::U_OLDHEAD));
+                if buf.as_ref().read(buf::U_NUMHEAD) == 0 || buf.as_ref().read(buf::U_CURHEAD).is_null()
+                {
+                    let oldest = buf.as_ref().read(buf::U_OLDHEAD);
+                    buf.write(buf::U_CURHEAD, oldest);
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         let msg = b"Already at oldest change";
@@ -51,7 +55,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
                 }
                 super::apply::undo_apply(true, event);
             } else {
-                if buf.read(buf::U_CURHEAD).is_null() || undo_level(buf.as_live()) <= 0 {
+                if buf.as_ref().read(buf::U_CURHEAD).is_null() || undo_level(buf.as_ref()) <= 0 {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         let msg = b"Already at newest change";
@@ -61,8 +65,8 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
                     break;
                 }
                 super::apply::undo_apply(false, event);
-                let buf = current_buf();
-                let header = buf.read(buf::U_CURHEAD).cast::<Header>();
+                let mut buf = current_live_mut();
+                let header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
                 if (*header).previous.pointer.is_null() {
                     buf.write(buf::U_NEWHEAD, header.cast());
                 }
@@ -76,40 +80,39 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
 /// # Safety
 /// Count is a valid undo/redo request; live cpoptions string controls vi undo toggling.
 pub unsafe fn undo_command(mut count: i32, redo: bool) {
-    // SAFETY: Caller guarantees current buffer and global `'cpoptions'` string are initialized.
-    unsafe {
-        if !redo && !current_buf().read(buf::UNDO_SYNCED) {
-            reovim_undo_sync(true);
-            count = 1;
-        }
-        let vi = CStr::from_ptr((*super::retired::global_ptr::<*mut u8>(7)).cast())
-            .to_bytes()
-            .contains(&b'u');
-        retired::set_undo_undoes(next_undo_direction(redo, vi, retired::get_undo_undoes()));
-        undo_do(count, false, true);
+    if !redo && !current_live_mut().as_ref().read(buf::UNDO_SYNCED) {
+        undo_sync(true);
+        count = 1;
     }
+    // SAFETY: Caller guarantees global `'cpoptions'` string is initialized.
+    let vi = unsafe {
+        CStr::from_ptr((*super::retired::global_ptr::<*mut u8>(7)).cast())
+            .to_bytes()
+            .contains(&b'u')
+    };
+    retired::set_undo_undoes(next_undo_direction(redo, vi, retired::get_undo_undoes()));
+    undo_do(count, false, true);
 }
 
 /// # Safety
 /// Current undo tree obeys ownership links; forgotten branch is freed with Native allocation.
 pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
+    if !current_live_mut().as_ref().read(buf::UNDO_SYNCED) {
+        undo_sync(true);
+        count = 1;
+    }
+    retired::set_undo_undoes(true);
+    undo_do(count, true, event);
+    let mut buf = current_live_mut();
+    let forget = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
+    if forget.is_null() {
+        return false;
+    }
     // SAFETY: Caller guarantees current buffer's undo tree satisfies link and ownership invariants.
     unsafe {
-        if !current_buf().read(buf::UNDO_SYNCED) {
-            reovim_undo_sync(true);
-            count = 1;
-        }
-        retired::set_undo_undoes(true);
-        undo_do(count, true, event);
-        let b = current();
-        let buf = BufferRef::from_raw_unchecked(b);
-        let forget = buf.read(buf::U_CURHEAD).cast::<Header>();
-        if forget.is_null() {
-            return false;
-        }
         buf.write(buf::U_NEWHEAD, (*forget).next.pointer.cast());
         buf.write(buf::U_CURHEAD, (*forget).alternate.pointer.cast());
-        let current_header = buf.read(buf::U_CURHEAD).cast::<Header>();
+        let current_header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
         if !current_header.is_null() {
             (*forget).alternate.pointer = ptr::null_mut();
             (*current_header).alternate_previous.pointer = (*forget).alternate_previous.pointer;
@@ -121,49 +124,44 @@ pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
                     (*(*current_header).next.pointer).sequence
                 },
             );
-        } else if !buf.read(buf::U_NEWHEAD).is_null() {
-            buf.write(
-                buf::U_SEQ_CUR,
-                (*buf.read(buf::U_NEWHEAD).cast::<Header>()).sequence,
-            );
+        } else if !buf.as_ref().read(buf::U_NEWHEAD).is_null() {
+            let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
+            buf.write(buf::U_SEQ_CUR, (*newest).sequence);
         }
         if !(*forget).alternate_previous.pointer.is_null() {
             (*(*forget).alternate_previous.pointer).alternate.pointer = current_header;
         }
-        if !buf.read(buf::U_NEWHEAD).is_null() {
-            (*buf.read(buf::U_NEWHEAD).cast::<Header>())
+        if !buf.as_ref().read(buf::U_NEWHEAD).is_null() {
+            (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>())
                 .previous
                 .pointer = current_header;
         }
-        if buf.read(buf::U_SEQ_LAST) == (*forget).sequence {
-            *buf.field(buf::U_SEQ_LAST) -= 1;
+        let seq_last = buf.as_ref().read(buf::U_SEQ_LAST);
+        if seq_last == (*forget).sequence {
+            buf.write(buf::U_SEQ_LAST, seq_last - 1);
         }
-        let mut live_buf = buf.as_live_mut();
-        reovim_undo_free_branch(&mut live_buf, forget, None);
-        true
+        reovim_undo_free_branch(&mut buf, forget, None);
     }
+    true
 }
 
 /// # Safety
 /// Current buffer has initialized undo state; Native error reporting is allowed.
 pub unsafe fn undo_join() {
-    // SAFETY: Caller guarantees current buffer has initialized undo metadata.
-    unsafe {
-        let b = current();
-        let buf = BufferRef::from_raw_unchecked(b);
-        if buf.read(buf::U_NEWHEAD).is_null() {
-            return;
-        }
-        if !buf.read(buf::U_CURHEAD).is_null() {
-            let msg = b"E790: undojoin is not allowed after undo";
-            reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
-            return;
-        }
-        if !buf.read(buf::UNDO_SYNCED) || undo_level(buf.as_live()) < 0 {
-            return;
-        }
-        buf.write(buf::UNDO_SYNCED, false);
+    let mut buf = current_live_mut();
+    if buf.as_ref().read(buf::U_NEWHEAD).is_null() {
+        return;
     }
+    if !buf.as_ref().read(buf::U_CURHEAD).is_null() {
+        const MSG: &[u8] = b"E790: undojoin is not allowed after undo";
+        // SAFETY: `MSG` is a valid static byte slice passed to the editor error reporter.
+        unsafe { reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(MSG.as_ptr(), MSG.len()) };
+        return;
+    }
+    if !buf.as_ref().read(buf::UNDO_SYNCED) || undo_level(buf.as_ref()) < 0 {
+        return;
+    }
+    buf.write(buf::UNDO_SYNCED, false);
 }
 
 #[cfg(test)]

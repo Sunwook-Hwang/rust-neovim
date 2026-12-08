@@ -114,7 +114,13 @@ fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
     // SAFETY: `sug` holds valid suggestion entries and `badptr`.
     unsafe {
         let flags = *sps_flags.get();
-        let rl = sugcmd_choose_begin(sug.badlen, sug.badptr);
+        let bad_ptr = if sug.badline.is_empty() {
+            c"".as_ptr().cast()
+        } else {
+            sug.badline.as_ptr()
+        };
+        let rl = sugcmd_choose_begin(sug.badlen, bad_ptr);
+        let badline = sug.badline_bytes();
         let count = sug.ga.len();
         let mut text = Vec::with_capacity(IOSIZE);
         let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
@@ -132,8 +138,10 @@ fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
             let el = sug.badlen - stp.orglen;
             if el > 0 && stp.wordlen + el <= MAXWLEN as i32 {
                 wcopy.truncate(stp.wordlen as usize);
-                let rest =
-                    core::slice::from_raw_parts(sug.badptr.add(stp.orglen as usize), el as usize);
+                let rest = badline
+                    .get(stp.orglen.max(0) as usize..)
+                    .and_then(|s| s.get(..el as usize))
+                    .unwrap_or(&[]);
                 wcopy.extend_from_slice(rest);
             }
             if let Some(nul) = wcopy.iter().position(|b| *b == 0) {
@@ -148,11 +156,7 @@ fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
 
             if sug.badlen < stp.orglen {
                 let cap = stp.orglen.max(0) as usize;
-                let mut len = 0;
-                while len < cap && *sug.badptr.add(len) != 0 {
-                    len += 1;
-                }
-                let slice = core::slice::from_raw_parts(sug.badptr, len);
+                let slice = &badline[..badline.len().min(cap)];
                 reovim_spell_sugcommand_message(M_REPLACES, stp.orglen, slice);
             }
             if verbose_level > 0 {
@@ -287,8 +291,9 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
 
             let mut sug = SugInfo::default();
             let limit = (*sps_limit.get()).min(rows - 2);
+            let start_col = (*cursor()).col as usize;
             suggest_drive::find_suggest(
-                line.add((*cursor()).col as usize),
+                line.add(start_col),
                 badlen,
                 &mut sug,
                 limit,
@@ -313,17 +318,17 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
             if selected > 0 && selected <= sug_count && sugcmd_undo_save_cursor() {
                 let stp = &sug.ga[selected as usize - 1];
                 let word = stp.word_bytes();
-                let after = sug.badptr.add(stp.orglen as usize);
+                let badline = sug.badline_bytes();
+                let tail = badline.get(stp.orglen.max(0) as usize..).unwrap_or(&[]);
                 spell_dictionary::clear_repl_pair();
                 if sug.badlen > stp.orglen {
-                    let rest = bytes(after);
-                    let rest = &rest[..rest.len().min((sug.badlen - stp.orglen) as usize)];
+                    let rest = &tail[..tail.len().min((sug.badlen - stp.orglen) as usize)];
                     let mut to = [word, rest].concat();
                     to.truncate(IOSIZE - 1);
-                    let bad_slice = core::slice::from_raw_parts(sug.badptr, sug.badlen as usize);
+                    let bad_slice = &badline[..badline.len().min(sug.badlen as usize)];
                     spell_dictionary::set_repl_pair(bad_slice, &to);
                 } else {
-                    let bad_slice = core::slice::from_raw_parts(sug.badptr, stp.orglen as usize);
+                    let bad_slice = &badline[..badline.len().min(stp.orglen.max(0) as usize)];
                     spell_dictionary::set_repl_pair(bad_slice, word);
                 }
 
@@ -331,11 +336,11 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
                 let p =
                     allocation::xmalloc(line_len - stp.orglen as usize + stp.wordlen as usize + 1)
                         .cast::<u8>();
-                let col = sug.badptr.offset_from(line) as usize;
+                let col = start_col;
                 ptr::copy(line, p, col);
-                ptr::copy_nonoverlapping(word.as_ptr(), p.add(col), word.len() + 1);
-                let tail = bytes(after);
-                ptr::copy_nonoverlapping(tail.as_ptr(), p.add(col + word.len()), tail.len() + 1);
+                ptr::copy_nonoverlapping(word.as_ptr(), p.add(col), word.len());
+                ptr::copy_nonoverlapping(tail.as_ptr(), p.add(col + word.len()), tail.len());
+                *p.add(col + word.len() + tail.len()) = 0;
 
                 (*cursor()).col = col as i32;
                 sugcmd_apply_replace(

@@ -909,11 +909,11 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
 
 fn atom_error(text: &core::ffi::CStr, magic: bool) -> *mut u8 {
     crate::spell_affix::semsg_fmt(
-        text.as_ptr().cast(),
-        &[crate::spell_affix::FormatArg::Str(if magic {
-            c"".as_ptr().cast()
+        text.to_bytes(),
+        &[crate::spell_affix::FormatArg::Bytes(if magic {
+            b""
         } else {
-            c"\\".as_ptr().cast()
+            b"\\"
         })],
     );
     super::rc_did_emsg_set(true);

@@ -107,13 +107,14 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
         if quiet || reovim_base::editor_globals::global_busy() != 0 || !retired::messaging() {
             return;
         }
-        if (*state(current())).flags & 1 != 0 {
+        let cur_buf = current_live_mut();
+        if cur_buf.as_ref().read(buf::MLFLAGS) & 1 != 0 {
             retired::add_u_newcount(-1);
         }
         let newcount = retired::get_u_newcount();
         let (kind, oldcount) = classify_undo_summary(retired::get_u_oldcount(), newcount);
         retired::set_u_oldcount(oldcount);
-        let cur = current_buf().read(buf::U_CURHEAD).cast::<Header>();
+        let cur = cur_buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
         let header = if !cur.is_null() {
             if absolute && !(*cur).next.pointer.is_null() {
                 did_undo = false;
@@ -124,7 +125,7 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
                 (*cur).next.pointer
             }
         } else {
-            current_buf().read(buf::U_NEWHEAD).cast::<Header>()
+            cur_buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()
         };
         let mut text = [0u8; 80];
         if !header.is_null() {
@@ -164,7 +165,7 @@ pub unsafe fn undo_list() {
         let mark = retired::next_lastmark();
         let no_mark = retired::next_lastmark();
         let mut entries: Vec<Vec<u8>> = Vec::with_capacity(20);
-        let mut header = current_buf().read(buf::U_OLDHEAD).cast::<Header>();
+        let mut header = current_live_mut().as_ref().read(buf::U_OLDHEAD).cast::<Header>();
         while !header.is_null() {
             if (*header).previous.pointer.is_null()
                 && (*header).walk != mark

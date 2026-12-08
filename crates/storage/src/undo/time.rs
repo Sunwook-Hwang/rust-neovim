@@ -60,9 +60,8 @@ fn is_better_candidate(
     }
 }
 
-fn unseen(p: *mut Header, mark: i32, no_mark: i32) -> bool {
-    // SAFETY: Caller guarantees `p` is null or points to a live `Header` in the undo tree.
-    unsafe { !p.is_null() && (*p).walk != mark && (*p).walk != no_mark }
+fn unseen(header: Option<&Header>, mark: i32, no_mark: i32) -> bool {
+    header.is_some_and(|h| h.walk != mark && h.walk != no_mark)
 }
 
 /// # Safety
@@ -76,15 +75,17 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             retired::text_locked_msg();
             return;
         }
-        if !current_buf().read(buf::UNDO_SYNCED) {
-            reovim_undo_sync(true);
+        if !current_live_mut().as_ref().read(buf::UNDO_SYNCED) {
+            undo_sync(true);
         }
         retired::set_u_newcount(0);
-        retired::set_u_oldcount(if (*state(current())).flags & 1 != 0 {
-            -1
-        } else {
-            0
-        });
+        retired::set_u_oldcount(
+            if current_live_mut().as_ref().read(buf::MLFLAGS) & 1 != 0 {
+                -1
+            } else {
+                0
+            },
+        );
         let mut header: *mut Header = ptr::null_mut();
         let mut above = false;
         let mut did_undo = true;
@@ -94,18 +95,18 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             target = step;
             closest = -1;
         } else {
-            let buf = current_buf();
+            let buf = current_live_mut();
             let raw_target = if seconds {
-                (buf.read(buf::U_TIME_CUR) as i32).wrapping_add(step)
+                (buf.as_ref().read(buf::U_TIME_CUR) as i32).wrapping_add(step)
             } else if file {
                 if step < 0 {
-                    header = buf.read(buf::U_CURHEAD).cast::<Header>();
+                    header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
                     header = if header.is_null() {
-                        buf.read(buf::U_NEWHEAD).cast::<Header>()
+                        buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()
                     } else {
                         (*header).next.pointer
                     };
-                    let mut t = buf.read(buf::U_SAVE_NR_CUR).wrapping_add(step);
+                    let mut t = buf.as_ref().read(buf::U_SAVE_NR_CUR).wrapping_add(step);
                     if header.is_null() || (*header).save_number == 0 {
                         t = t.wrapping_add(1);
                     }
@@ -114,38 +115,38 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                     }
                     t
                 } else {
-                    let mut t = buf.read(buf::U_SAVE_NR_CUR).wrapping_add(step);
-                    if t > buf.read(buf::U_SAVE_NR_LAST) {
-                        t = buf.read(buf::U_SEQ_LAST).wrapping_add(1);
+                    let mut t = buf.as_ref().read(buf::U_SAVE_NR_CUR).wrapping_add(step);
+                    if t > buf.as_ref().read(buf::U_SAVE_NR_LAST) {
+                        t = buf.as_ref().read(buf::U_SEQ_LAST).wrapping_add(1);
                         file = false;
                     }
                     t
                 }
             } else {
-                buf.read(buf::U_SEQ_CUR).wrapping_add(step)
+                buf.as_ref().read(buf::U_SEQ_CUR).wrapping_add(step)
             };
             let upper_bound = if step < 0 {
                 0
             } else if seconds {
                 retired::os_time().wrapping_add(1) as i32
             } else if file {
-                buf.read(buf::U_SAVE_NR_LAST).wrapping_add(2)
+                buf.as_ref().read(buf::U_SAVE_NR_LAST).wrapping_add(2)
             } else {
-                buf.read(buf::U_SEQ_LAST).wrapping_add(2)
+                buf.as_ref().read(buf::U_SEQ_LAST).wrapping_add(2)
             };
             (target, closest) = clamp_target_and_closest(step, raw_target, upper_bound);
         }
         let closest_start = closest;
-        let mut closest_sequence = current_buf().read(buf::U_SEQ_CUR);
+        let mut closest_sequence = current_live_mut().as_ref().read(buf::U_SEQ_CUR);
         let mut mark = retired::get_lastmark();
         let mut no_mark = 0;
         if target != 0 {
             for round in 1..=2 {
                 mark = retired::next_lastmark();
                 no_mark = retired::next_lastmark();
-                header = current_buf().read(buf::U_CURHEAD).cast::<Header>();
+                header = current_live_mut().as_ref().read(buf::U_CURHEAD).cast::<Header>();
                 if header.is_null() {
-                    header = current_buf().read(buf::U_NEWHEAD).cast::<Header>();
+                    header = current_live_mut().as_ref().read(buf::U_NEWHEAD).cast::<Header>();
                 }
                 while !header.is_null() {
                     (*header).walk = mark;
@@ -164,7 +165,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                             target,
                             value,
                             (*header).sequence,
-                            current_buf().read(buf::U_SEQ_CUR),
+                            current_live_mut().as_ref().read(buf::U_SEQ_CUR),
                             closest,
                             closest_start,
                             closest_sequence,
@@ -177,14 +178,15 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                         target = (*header).sequence;
                         break;
                     }
-                    if unseen((*header).previous.pointer, mark, no_mark) {
+                    if unseen((*header).previous.pointer.as_ref(), mark, no_mark) {
                         header = (*header).previous.pointer;
-                    } else if unseen((*header).alternate.pointer, mark, no_mark) {
+                    } else if unseen((*header).alternate.pointer.as_ref(), mark, no_mark) {
                         header = (*header).alternate.pointer;
                     } else if (*header).alternate_previous.pointer.is_null()
-                        && unseen((*header).next.pointer, mark, no_mark)
+                        && unseen((*header).next.pointer.as_ref(), mark, no_mark)
                     {
-                        if header == current_buf().read(buf::U_CURHEAD).cast::<Header>() {
+                        if header == current_live_mut().as_ref().read(buf::U_CURHEAD).cast::<Header>()
+                        {
                             (*header).walk = no_mark;
                         }
                         header = (*header).next.pointer;
@@ -225,9 +227,10 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
         if !header.is_null() || target == 0 {
             while !*crate::memfile::interrupt() {
                 super::retired::change_warning(current(), 0);
-                header = current_buf().read(buf::U_CURHEAD).cast::<Header>();
+                let mut buf = current_live_mut();
+                header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
                 header = if header.is_null() {
-                    current_buf().read(buf::U_NEWHEAD).cast::<Header>()
+                    buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()
                 } else {
                     (*header).next.pointer
                 };
@@ -237,7 +240,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                 {
                     break;
                 }
-                current_buf().write(buf::U_CURHEAD, header.cast());
+                buf.write(buf::U_CURHEAD, header.cast());
                 apply::undo_apply(true, true);
                 if target > 0 {
                     (*header).walk = no_mark;
@@ -246,7 +249,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             if target > 0 {
                 while !*crate::memfile::interrupt() {
                     super::retired::change_warning(current(), 0);
-                    header = current_buf().read(buf::U_CURHEAD).cast::<Header>();
+                    header = current_live_mut().as_ref().read(buf::U_CURHEAD).cast::<Header>();
                     if header.is_null() {
                         break;
                     }
@@ -274,27 +277,30 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                         (*last).alternate_previous.pointer = ptr::null_mut();
                         (*last).alternate.pointer = header;
                         (*header).alternate_previous.pointer = last;
-                        if current_buf().read(buf::U_OLDHEAD).cast::<Header>() == header {
-                            current_buf().write(buf::U_OLDHEAD, last.cast());
+                        let mut buf = current_live_mut();
+                        if buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() == header {
+                            buf.write(buf::U_OLDHEAD, last.cast());
                         }
                         header = last;
                         if !(*header).next.pointer.is_null() {
                             (*(*header).next.pointer).previous.pointer = header;
                         }
                     }
-                    current_buf().write(buf::U_CURHEAD, header.cast());
+                    let mut buf = current_live_mut();
+                    buf.write(buf::U_CURHEAD, header.cast());
                     if (*header).walk != mark {
                         break;
                     }
                     if (*header).sequence == target && above {
-                        current_buf().write(buf::U_SEQ_CUR, target - 1);
+                        buf.write(buf::U_SEQ_CUR, target - 1);
                         break;
                     }
                     apply::undo_apply(false, true);
+                    let mut buf = current_live_mut();
                     if (*header).previous.pointer.is_null() {
-                        current_buf().write(buf::U_NEWHEAD, header.cast());
+                        buf.write(buf::U_NEWHEAD, header.cast());
                     }
-                    current_buf().write(buf::U_CURHEAD, (*header).previous.pointer.cast());
+                    buf.write(buf::U_CURHEAD, (*header).previous.pointer.cast());
                     did_undo = false;
                     if (*header).sequence == target {
                         break;

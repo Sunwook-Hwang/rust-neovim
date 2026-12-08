@@ -46,27 +46,39 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
     new_bottom: i32,
     reload: bool,
 ) -> i32 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` and `top`/`bottom`/`new_bottom` obey the
-    // Native undo save contract.
+    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
+    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
+        return 0;
+    };
+    save_common(&mut buf, top, bottom, new_bottom, reload)
+}
+
+pub(crate) fn save_common(
+    buf: &mut LiveBufferMut<'_>,
+    top: i32,
+    bottom: i32,
+    new_bottom: i32,
+    reload: bool,
+) -> i32 {
+    // SAFETY: `buf` is a live `buf_T*` and `top`/`bottom`/`new_bottom` obey the Native undo save contract.
     unsafe {
         if !reload {
-            if !reovim_undo_allowed(b) {
+            if !reovim_undo_allowed(buf.as_ptr()) {
                 return 0;
             }
-            if b == current() {
-                super::retired::change_warning(b, 0);
+            if buf.as_ptr() == current() {
+                super::retired::change_warning(buf.as_ptr(), 0);
             }
-            if bottom > (*state(b)).count + 1 {
+            if bottom > buf.as_ref().line_count() + 1 {
                 let msg = b"E881: Line count changed unexpectedly";
                 reovim_base::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
                 return 0;
             }
         }
-        let buf = BufferRef::from_raw_unchecked(b);
         let size = bottom - top - 1;
-        if buf.read(buf::UNDO_SYNCED) {
+        if buf.as_ref().read(buf::UNDO_SYNCED) {
             buf.write(buf::NEW_CHANGE, true);
-            let header = if undo_level(buf.as_live()) >= 0 {
+            let header = if undo_level(buf.as_ref()) >= 0 {
                 let p = allocation::reovim_xmalloc(size_of::<Header>()).cast::<Header>();
                 ptr::write(
                     &raw mut (*p).extmarks,
@@ -80,37 +92,35 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             } else {
                 ptr::null_mut()
             };
-            let mut old = buf.read(buf::U_CURHEAD).cast::<Header>();
+            let mut old = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
             if !old.is_null() {
                 buf.write(buf::U_NEWHEAD, (*old).next.pointer.cast());
                 buf.write(buf::U_CURHEAD, ptr::null_mut());
             }
-            while i64::from(buf.read(buf::U_NUMHEAD)) > undo_level(buf.as_live())
-                && !buf.read(buf::U_OLDHEAD).is_null()
+            while i64::from(buf.as_ref().read(buf::U_NUMHEAD)) > undo_level(buf.as_ref())
+                && !buf.as_ref().read(buf::U_OLDHEAD).is_null()
             {
-                let mut remove = buf.read(buf::U_OLDHEAD).cast::<Header>();
-                let mut live_buf = buf.as_live_mut();
+                let mut remove = buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>();
                 if remove == old {
-                    reovim_undo_free_branch(&mut live_buf, remove, Some(&mut old));
+                    reovim_undo_free_branch(buf, remove, Some(&mut old));
                 } else if (*remove).alternate.pointer.is_null() {
-                    reovim_undo_free_header(&mut live_buf, remove, Some(&mut old));
+                    reovim_undo_free_header(buf, remove, Some(&mut old));
                 } else {
                     while !(*remove).alternate.pointer.is_null() {
                         remove = (*remove).alternate.pointer;
                     }
-                    reovim_undo_free_branch(&mut live_buf, remove, Some(&mut old));
+                    reovim_undo_free_branch(buf, remove, Some(&mut old));
                 }
             }
             if header.is_null() {
                 if !old.is_null() {
-                    let mut live_buf = buf.as_live_mut();
-                    reovim_undo_free_branch(&mut live_buf, old, None);
+                    reovim_undo_free_branch(buf, old, None);
                 }
                 buf.write(buf::UNDO_SYNCED, false);
                 return 1;
             }
             (*header).previous.pointer = ptr::null_mut();
-            (*header).next.pointer = buf.read(buf::U_NEWHEAD).cast();
+            (*header).next.pointer = buf.as_ref().read(buf::U_NEWHEAD).cast();
             (*header).alternate.pointer = old;
             if !old.is_null() {
                 (*header).alternate_previous.pointer = (*old).alternate_previous.pointer;
@@ -118,17 +128,17 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     (*(*header).alternate_previous.pointer).alternate.pointer = header;
                 }
                 (*old).alternate_previous.pointer = header;
-                if buf.read(buf::U_OLDHEAD).cast::<Header>() == old {
+                if buf.as_ref().read(buf::U_OLDHEAD).cast::<Header>() == old {
                     buf.write(buf::U_OLDHEAD, header.cast());
                 }
             } else {
                 (*header).alternate_previous.pointer = ptr::null_mut();
             }
-            let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
+            let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
             if !newest.is_null() {
                 (*newest).previous.pointer = header;
             }
-            let seq_last = buf.read(buf::U_SEQ_LAST) + 1;
+            let seq_last = buf.as_ref().read(buf::U_SEQ_LAST) + 1;
             buf.write(buf::U_SEQ_LAST, seq_last);
             (*header).sequence = seq_last;
             buf.write(buf::U_SEQ_CUR, (*header).sequence);
@@ -139,39 +149,44 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
             (*header).entry = ptr::null_mut();
             (*header).bottom_entry = ptr::null_mut();
             (*header).cursor = *cursor();
-            (*header).cursor_column = if crate::upcalls::reovim_upcall_l5i_st_virtual_active(
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                    .cast::<*mut core::ffi::c_void>(),
-            ) && (*cursor()).extra > 0
-            {
-                crate::upcalls::reovim_upcall_l5c_getviscol()
-            } else {
-                -1
-            };
-            (*header).flags = i32::from(buf.read(buf::CHANGED) != 0)
-                + if (*state(b)).flags & 1 != 0 { 2 } else { 0 };
-            let marks = buf.field(buf::NAMED_MARKS).cast::<Mark>();
+            let curwin = current_window_mut().map_or(ptr::null_mut(), |w| w.as_ptr());
+            (*header).cursor_column =
+                if crate::upcalls::reovim_upcall_l5i_st_virtual_active(curwin)
+                    && (*cursor()).extra > 0
+                {
+                    crate::upcalls::reovim_upcall_l5c_getviscol()
+                } else {
+                    -1
+                };
+            (*header).flags = i32::from(buf.as_ref().read(buf::CHANGED) != 0)
+                + if buf.as_ref().read(buf::MLFLAGS) & 1 != 0 {
+                    2
+                } else {
+                    0
+                };
+            let marks = buf.field_ptr(buf::NAMED_MARKS).cast::<Mark>();
             clear_mark_data(&mut *marks.cast::<[Mark; 26]>());
             ptr::copy(marks, ptr::addr_of_mut!((*header).marks).cast(), 26);
-            (*header).visual = *buf.field(buf::VISUAL).cast::<Visual>();
+            (*header).visual = *buf.field_ptr(buf::VISUAL).cast::<Visual>();
             buf.write(buf::U_NEWHEAD, header.cast());
-            if buf.read(buf::U_OLDHEAD).is_null() {
+            if buf.as_ref().read(buf::U_OLDHEAD).is_null() {
                 buf.write(buf::U_OLDHEAD, header.cast());
             }
-            *buf.field(buf::U_NUMHEAD) += 1;
+            let numhead = buf.as_ref().read(buf::U_NUMHEAD);
+            buf.write(buf::U_NUMHEAD, numhead + 1);
         } else {
-            if undo_level(buf.as_live()) < 0 {
+            if undo_level(buf.as_ref()) < 0 {
                 return 1;
             }
             if size == 1 {
-                let mut e = reovim_undo_head_entry(b);
+                let mut e = undo_head_entry(buf.as_ref());
                 let mut previous: *mut Entry = ptr::null_mut();
                 for i in 0..10 {
                     if e.is_null() {
                         break;
                     }
-                    let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
-                    let count = (*state(b)).count;
+                    let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
+                    let count = buf.as_ref().line_count();
                     match classify_coalesce_entry(
                         (*newest).bottom_entry == e,
                         (*e).top,
@@ -184,14 +199,16 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                         CoalesceAction::Break => break,
                         CoalesceAction::Match => {
                             if i > 0 {
-                                reovim_undo_bottom(b);
+                                undo_bottom(buf);
                                 buf.write(buf::UNDO_SYNCED, false);
                                 (*previous).next = (*e).next;
-                                (*e).next = (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry;
-                                (*buf.read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
+                                (*e).next =
+                                    (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).entry;
+                                (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).entry = e;
                             }
-                            if set_bottom(&mut *e, (*state(b)).count, bottom, new_bottom) {
-                                (*buf.read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry = e;
+                            if set_bottom(&mut *e, buf.as_ref().line_count(), bottom, new_bottom) {
+                                (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry =
+                                    e;
                             }
                             return 1;
                         }
@@ -201,7 +218,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     e = (*e).next;
                 }
             }
-            reovim_undo_bottom(b);
+            undo_bottom(buf);
         }
         let e = allocation::reovim_xcalloc(1, size_of::<Entry>()).cast::<Entry>();
         (*e).size = size;
@@ -215,13 +232,13 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     reovim_undo_free_entry(e, i as i32);
                     return 0;
                 }
-                *slot = reovim_undo_copy_line(b, top + 1 + i as i32);
+                *slot = memline::ml_dup_line(buf, top + 1 + i as i32);
             }
         }
-        if set_bottom(&mut *e, (*state(b)).count, bottom, new_bottom) {
-            (*buf.read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry = e;
+        if set_bottom(&mut *e, buf.as_ref().line_count(), bottom, new_bottom) {
+            (*buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>()).bottom_entry = e;
         }
-        let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
+        let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
         (*e).next = (*newest).entry;
         (*newest).entry = e;
         if reload {

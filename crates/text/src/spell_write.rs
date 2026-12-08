@@ -473,8 +473,8 @@ pub fn write(spin: &mut SpellInfo, fname: &CStr) -> i32 {
         Ok(()) => OK,
         Err(SpellFileWriteError::OpenFailed) => {
             crate::spell_affix::semsg_fmt(
-                c"E484: Can't open file %s".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Str(fname.as_ptr().cast())],
+                b"E484: Can't open file %s",
+                &[crate::spell_affix::FormatArg::Bytes(fname.to_bytes())],
             );
             FAIL
         }

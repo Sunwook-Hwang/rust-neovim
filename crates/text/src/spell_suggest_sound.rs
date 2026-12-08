@@ -40,10 +40,7 @@ fn has_sound_tree(slang: &Slang) -> bool {
     slang.sl_sal.has_rules() && !slang.sl_strie.is_empty()
 }
 
-/// Prepare for calling `try_soundalike`.
-pub fn prep() {
-    // Do this for all languages that support sound folding and for which a .sug file has
-    // been loaded: prepare the hashtable used by add_sound_suggest().
+fn clear_sounddone() {
     // SAFETY: Main-thread iteration over current window's `b_langp` array of live `Slang`s.
     unsafe {
         let langs = suggest_list::win_langs();
@@ -56,6 +53,13 @@ pub fn prep() {
     }
 }
 
+/// Prepare for calling `try_soundalike`.
+pub fn prep() {
+    // Do this for all languages that support sound folding and for which a .sug file has
+    // been loaded: prepare the hashtable used by add_sound_suggest().
+    clear_sounddone();
+}
+
 /// Find suggestions by comparing the word in a sound-a-like form.
 pub fn try_soundalike(su: &mut SugInfo) {
     // SAFETY: Main-thread iteration over current window's `b_langp` array of live `LangP`s.
@@ -63,8 +67,8 @@ pub fn try_soundalike(su: &mut SugInfo) {
         let langs = suggest_list::win_langs();
         let mut salword = [0u8; MAXWLEN];
         for lpi in 0..(*langs).len {
-            let lp = (*langs).data.cast::<LangP>().add(lpi as usize);
-            let slang = &*(*lp).slang;
+            let lp = &*(*langs).data.cast::<LangP>().add(lpi as usize);
+            let slang = &*lp.slang;
             if has_sound_tree(slang) {
                 // soundfold the bad word
                 phonetic::fold(slang, su.fbadword_bytes(), true, &mut salword);
@@ -77,17 +81,8 @@ pub fn try_soundalike(su: &mut SugInfo) {
 
 /// Finish up after calling `try_soundalike`.
 pub fn finish() {
-    // SAFETY: Main-thread iteration over current window's `b_langp` array of live `Slang`s.
-    unsafe {
-        let langs = suggest_list::win_langs();
-        for lpi in 0..(*langs).len {
-            let slang = &mut *(*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
-            if has_sound_tree(slang) {
-                // Clear the sounddone map; it may also be used by another region.
-                slang.sl_sounddone.clear();
-            }
-        }
-    }
+    // Clear the sounddone map; it may also be used by another region.
+    clear_sounddone();
 }
 
 /// Pure Safe Rust lookup of the word number of sound-folded `word` in `strie`, or `-1`.

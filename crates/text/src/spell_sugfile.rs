@@ -16,9 +16,15 @@ use crate::upcalls::{
     reovim_upcall_l3_verbose_leave as verbose_leave,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
-use core::ffi::CStr;
+use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::typed_refs::{LiveBuffer, buf as typed_buf};
 use reovim_base::upcalls::emsg_cstr as emsg;
+
+fn buf_line_count(buf: *mut c_void) -> i32 {
+    // SAFETY: `buf` is null or a live spell suggestion buffer opened on the main thread.
+    unsafe { LiveBuffer::from_raw(buf).map_or(0, |b| b.read(typed_buf::LINES)) }
+}
 
 const MAXWLEN: usize = 254;
 const OK: i32 = 1;
@@ -124,7 +130,7 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
     }
     crate::spell_affix::smsg_fmt(
         0,
-        c"Total number of words: %d".as_ptr().cast(),
+        b"Total number of words: %d",
         &[crate::spell_affix::FormatArg::Unsigned(u64::from(
             words_done,
         ))],
@@ -158,14 +164,7 @@ fn write_file(spin: &mut SpellInfo, fname: &CStr) {
 
     // <SUGTABLE>: <sugwcount> <sugline> ...
     let buf = spin.spellbuf;
-    // SAFETY: `buf` is null or a live spell suggestion buffer opened by `sugtable::make_table`.
-    let wcount = unsafe {
-        if buf.is_null() {
-            0
-        } else {
-            *buf.cast::<u8>().add(8).cast::<i32>()
-        }
-    };
+    let wcount = buf_line_count(buf);
     enc.put_be(wcount as u64, 4);
     for lnum in 1..=wcount {
         // <sugline>: <sugnr> ... NUL
@@ -190,8 +189,8 @@ fn write_file(spin: &mut SpellInfo, fname: &CStr) {
         }
         Err(write::SpellFileWriteError::OpenFailed) => {
             crate::spell_affix::semsg_fmt(
-                c"E484: Can't open file %s".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Str(fname.as_ptr().cast())],
+                b"E484: Can't open file %s",
+                &[crate::spell_affix::FormatArg::Bytes(fname.to_bytes())],
             );
         }
         Err(write::SpellFileWriteError::WriteFailed) => {
@@ -242,18 +241,10 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
     // SAFETY: `slang_ptr` is non-null and live for the duration of `make`.
     let slang = unsafe { &mut *slang_ptr };
     if fill_tree(spin, slang) != FAIL && sugtable::make_table(spin) != FAIL {
-        let buf = spin.spellbuf;
-        // SAFETY: `buf` is null or a live suggestion buffer opened by `make_table`.
-        let word_count = unsafe {
-            if buf.is_null() {
-                0
-            } else {
-                *buf.cast::<u8>().add(8).cast::<i32>()
-            }
-        };
+        let word_count = buf_line_count(spin.spellbuf);
         crate::spell_affix::smsg_fmt(
             0,
-            c"Number of words after soundfolding: %d".as_ptr().cast(),
+            b"Number of words after soundfolding: %d",
             &[crate::spell_affix::FormatArg::Unsigned(word_count as u64)],
         );
 

@@ -1038,11 +1038,9 @@ fn compile_error(msg: &core::ffi::CStr) -> i32 {
 }
 fn bracket_error(msg: &core::ffi::CStr) -> i32 {
     crate::spell_affix::semsg_fmt(
-        msg.as_ptr().cast(),
-        &[crate::spell_affix::FormatArg::Str(
-            if reg_magic_get() == 4 { c"" } else { c"\\" }
-                .as_ptr()
-                .cast(),
+        msg.to_bytes(),
+        &[crate::spell_affix::FormatArg::Bytes(
+            if reg_magic_get() == 4 { b"" } else { b"\\" },
         )],
     );
     rc_did_emsg_set(true);

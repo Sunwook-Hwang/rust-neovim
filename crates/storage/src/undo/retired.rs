@@ -107,7 +107,6 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l6s_redraw_winline as redrawWinline,
 };
 pub(super) use reovim_base::libc_ext::{close, fclose, fdopen, fflush, fread, fwrite};
-pub(super) use reovim_base::text::copy_option_part_cstr as copy_option_part;
 pub(super) use reovim_base::upcalls::os_time_secs as os_time;
 
 fn format_into_cstr_buf(out: &mut [u8], args: core::fmt::Arguments<'_>) {

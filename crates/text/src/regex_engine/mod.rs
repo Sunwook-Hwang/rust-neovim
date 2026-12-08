@@ -2317,9 +2317,12 @@ kernel!(skip_regexp_err,(start:*mut u8,delimiter:i32,magic:i32)->*mut u8, {
         ptr::null_mut(),
         ptr::null_mut());
     if i32::from(*p as i8) != delimiter {
-        crate::spell_affix::semsg_fmt(c"E654: Missing delimiter after search pattern: %s"
-                .as_ptr()
-                .cast(), &[crate::spell_affix::FormatArg::Str(start)]);
+        crate::spell_affix::semsg_fmt(
+            b"E654: Missing delimiter after search pattern: %s",
+            &[crate::spell_affix::FormatArg::Bytes(
+                core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
+            )],
+        );
         ptr::null_mut()
     } else {
         p
@@ -2493,11 +2496,11 @@ safe_kernel!(read_limits,(min:&mut i32,max:&mut i32)->i32, {
     }
     if *regparse_get() != b'}' {
         crate::spell_affix::semsg_fmt(
-            c"E554: Syntax error in %s{...}".as_ptr().cast(),
-            &[crate::spell_affix::FormatArg::Str(if reg_magic_get() == 4 {
-                c"".as_ptr().cast()
+            b"E554: Syntax error in %s{...}",
+            &[crate::spell_affix::FormatArg::Bytes(if reg_magic_get() == 4 {
+                b""
             } else {
-                c"\\".as_ptr().cast()
+                b"\\"
             })],
         );
         rc_did_emsg_set(true);
@@ -2682,8 +2685,8 @@ safe_kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_c
 pub(crate) fn re_mult_next(what: &core::ffi::CStr) -> bool {
     if re_multi_type(peekchr()) == 2 {
         crate::spell_affix::semsg_fmt(
-            c"E888: (NFA regexp) cannot repeat %s".as_ptr().cast(),
-            &[crate::spell_affix::FormatArg::Str(what.as_ptr().cast())],
+            b"E888: (NFA regexp) cannot repeat %s",
+            &[crate::spell_affix::FormatArg::Bytes(what.to_bytes())],
         );
         rc_did_emsg_set(true);
         false
@@ -3785,8 +3788,8 @@ pub unsafe extern "C" fn tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool
             }
             Err(TabstopParseError::InvalidAt(offset)) => {
                 crate::spell_affix::semsg_fmt(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(var.add(offset))],
+                    b"E475: Invalid argument: %s",
+                    &[crate::spell_affix::FormatArg::Bytes(&spec[offset..])],
                 );
                 false
             }

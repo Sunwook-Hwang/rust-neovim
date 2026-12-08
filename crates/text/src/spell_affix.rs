@@ -228,18 +228,13 @@ fn regfree(prog: *mut c_void) {
         regex_free_program(prog.cast());
     }
 }
-pub(crate) enum FormatArg {
-    Str(*const u8),
-    Unsigned(u64),
-}
-
-enum SafeFmtArg<'a> {
+pub(crate) enum FormatArg<'a> {
     Bytes(&'a [u8]),
     Unsigned(u64),
 }
 
 /// Formats a C-style `%s`/`%u`/`%d`/`%x` format byte slice into a `Vec<u8>` in Safe Rust.
-fn format_c_bytes(fmt: &[u8], args: &[SafeFmtArg<'_>]) -> Vec<u8> {
+fn format_c_bytes(fmt: &[u8], args: &[FormatArg<'_>]) -> Vec<u8> {
     use core::fmt::Write as _;
     let mut out = Vec::with_capacity(fmt.len() + 32);
     let mut i = 0;
@@ -272,18 +267,18 @@ fn format_c_bytes(fmt: &[u8], args: &[SafeFmtArg<'_>]) -> Vec<u8> {
         let arg = args.get(arg_idx);
         arg_idx += 1;
         match (spec, arg) {
-            (b's', Some(SafeFmtArg::Bytes(s))) => out.extend_from_slice(s),
-            (b'u' | b'd' | b'i', Some(SafeFmtArg::Unsigned(n))) => {
+            (b's', Some(FormatArg::Bytes(s))) => out.extend_from_slice(s),
+            (b'u' | b'd' | b'i', Some(FormatArg::Unsigned(n))) => {
                 let mut tmp = String::new();
                 let _ = write!(tmp, "{n}");
                 out.extend_from_slice(tmp.as_bytes());
             }
-            (b'x', Some(SafeFmtArg::Unsigned(n))) => {
+            (b'x', Some(FormatArg::Unsigned(n))) => {
                 let mut tmp = String::new();
                 let _ = write!(tmp, "{n:x}");
                 out.extend_from_slice(tmp.as_bytes());
             }
-            (b'X', Some(SafeFmtArg::Unsigned(n))) => {
+            (b'X', Some(FormatArg::Unsigned(n))) => {
                 let mut tmp = String::new();
                 let _ = write!(tmp, "{n:X}");
                 out.extend_from_slice(tmp.as_bytes());
@@ -294,290 +289,231 @@ fn format_c_bytes(fmt: &[u8], args: &[SafeFmtArg<'_>]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
-    // SAFETY: Caller guarantees NUL-terminated format and string arguments.
+pub(crate) fn semsg_fmt(fmt: &[u8], args: &[FormatArg<'_>]) {
+    let formatted = format_c_bytes(fmt, args);
+    // SAFETY: `formatted` is a valid byte slice for the duration of the upcall.
     unsafe {
-        let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();
-        let safe_args: Vec<SafeFmtArg<'_>> = args
-            .iter()
-            .map(|a| match *a {
-                FormatArg::Str(p) if !p.is_null() => {
-                    SafeFmtArg::Bytes(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
-                }
-                FormatArg::Str(_) => SafeFmtArg::Bytes(b"(null)"),
-                FormatArg::Unsigned(n) => SafeFmtArg::Unsigned(n),
-            })
-            .collect();
-        let formatted = format_c_bytes(fmt_bytes, &safe_args);
         crate::upcalls::reovim_upcall_l0_semsg_bytes(formatted.as_ptr(), formatted.len());
     }
 }
 
-pub(crate) fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
-    // SAFETY: Caller guarantees NUL-terminated format and string arguments.
+pub(crate) fn smsg_fmt(_: i32, fmt: &[u8], args: &[FormatArg<'_>]) {
+    let formatted = format_c_bytes(fmt, args);
+    // SAFETY: `formatted` is a valid byte slice for the duration of the upcall.
     unsafe {
-        let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();
-        let safe_args: Vec<SafeFmtArg<'_>> = args
-            .iter()
-            .map(|a| match *a {
-                FormatArg::Str(p) if !p.is_null() => {
-                    SafeFmtArg::Bytes(core::ffi::CStr::from_ptr(p.cast()).to_bytes())
-                }
-                FormatArg::Str(_) => SafeFmtArg::Bytes(b"(null)"),
-                FormatArg::Unsigned(n) => SafeFmtArg::Unsigned(n),
-            })
-            .collect();
-        let formatted = format_c_bytes(fmt_bytes, &safe_args);
         crate::upcalls::reovim_upcall_l3_smsg_bytes(formatted.as_ptr(), formatted.len());
     }
 }
 
 fn message(kind: i32, fname: Option<&CStr>, lnum: i32, text: Option<&CStr>) {
-    fn smsg_bytes(_: i32, b: &[u8]) {
-        // SAFETY: slice pointer and length are valid.
-        unsafe { crate::upcalls::reovim_upcall_l3_smsg_bytes(b.as_ptr(), b.len()) }
+    fn s(v: Option<&CStr>) -> FormatArg<'_> {
+        FormatArg::Bytes(v.map_or(b"(null)", CStr::to_bytes))
     }
-    let s = |v: Option<&CStr>| FormatArg::Str(v.map_or(ptr::null(), |c| c.as_ptr().cast()));
-    let u = |v: i32| FormatArg::Unsigned(v as u64);
-    // SAFETY: `fname`/`text` are valid `CStr`s when present, or null when unused by `kind`.
-    unsafe {
-        match kind {
-            M_NOTOPEN => {
-                semsg_fmt(c"E484: Can't open file %s".as_ptr().cast(), &[s(fname)]);
-            }
-            M_CONV_FAILURE => {
-                smsg_fmt(
-                    0,
-                    c"Conversion failure for word in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_CONV_UNSUPPORTED => {
-                smsg_fmt(
-                    0,
-                    c"Conversion in %s not supported: from %s to %s"
-                        .as_ptr()
-                        .cast(),
-                    &[
-                        s(fname),
-                        s(text),
-                        FormatArg::Str(
-                            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>(),
-                        ),
-                    ],
-                );
-            }
-            M_FLAG_VALUE => {
-                smsg_fmt(
-                    0,
-                    c"Invalid value for FLAG in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_FLAG_AFTER => {
-                smsg_fmt(
-                    0,
-                    c"FLAG after using flags in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_FORBID_AFTER_PFX => {
-                smsg_fmt(
-                    0,
-                    c"Defining COMPOUNDFORBIDFLAG after PFX item may give wrong results in %s line %d"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum)],
-                );
-            }
-            M_PERMIT_AFTER_PFX => {
-                smsg_fmt(
-                    0,
-                    c"Defining COMPOUNDPERMITFLAG after PFX item may give wrong results in %s line %d"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum)],
-                );
-            }
-            M_COMPOUNDRULES => {
-                smsg_fmt(
-                    0,
-                    c"Wrong COMPOUNDRULES value in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_COMPOUNDWORDMAX => {
-                smsg_fmt(
-                    0,
-                    c"Wrong COMPOUNDWORDMAX value in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_COMPOUNDMIN => {
-                smsg_fmt(
-                    0,
-                    c"Wrong COMPOUNDMIN value in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_COMPOUNDSYLMAX => {
-                smsg_fmt(
-                    0,
-                    c"Wrong COMPOUNDSYLMAX value in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_CHECKCOMPOUNDPATTERN => {
-                smsg_fmt(
-                    0,
-                    c"Wrong CHECKCOMPOUNDPATTERN value in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_COMBINING => {
-                smsg_fmt(
-                    0,
-                    c"Different combining flag in continued affix block in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_DUPLICATE_AFFIX => {
-                smsg_fmt(
-                    0,
-                    c"Duplicate affix in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_AFFIX_ALSO_USED => {
-                smsg_fmt(
-                    0,
-                    c"Affix also used for BAD/RARE/KEEPCASE/NEEDAFFIX/NEEDCOMPOUND/NOSUGGEST in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_TRAILING => {
-                smsg_fmt(
-                    0,
-                    c"Trailing text in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_Y_OR_N => {
-                smsg_fmt(
-                    0,
-                    c"Expected Y or N in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_BROKEN_CONDITION => {
-                smsg_fmt(
-                    0,
-                    c"Broken condition in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_REP_COUNT => {
-                smsg_fmt(
-                    0,
-                    c"Expected REP(SAL) count in %s line %d".as_ptr().cast(),
-                    &[s(fname), u(lnum)],
-                );
-            }
-            M_MAP_COUNT => {
-                smsg_fmt(
-                    0,
-                    c"Expected MAP count in %s line %d".as_ptr().cast(),
-                    &[s(fname), u(lnum)],
-                );
-            }
-            M_MAP_DUPLICATE => {
-                smsg_fmt(
-                    0,
-                    c"Duplicate character in MAP in %s line %d".as_ptr().cast(),
-                    &[s(fname), u(lnum)],
-                );
-            }
-            M_UNRECOGNIZED => {
-                smsg_fmt(
-                    0,
-                    c"Unrecognized or duplicate item in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_SYLMAX_WITHOUT_SYLLABLE => {
-                smsg_bytes(0, b"COMPOUNDSYLMAX used without SYLLABLE");
-            }
-            M_TOO_MANY_PREFIXES => {
-                smsg_bytes(0, b"Too many postponed prefixes");
-            }
-            M_TOO_MANY_COMPOUND => {
-                smsg_bytes(0, b"Too many compound flags");
-            }
-            M_TOO_MANY_BOTH => {
-                smsg_bytes(0, b"Too many postponed prefixes and/or compound flags");
-            }
-            M_MISSING_SOFO => {
-                smsg_fmt(
-                    0,
-                    c"Missing SOFO%s line in %s".as_ptr().cast(),
-                    &[s(text), s(fname)],
-                );
-            }
-            M_SAL_AND_SOFO => {
-                smsg_fmt(
-                    0,
-                    c"Both SAL and SOFO lines in %s".as_ptr().cast(),
-                    &[s(fname)],
-                );
-            }
-            M_VALUE_DIFFERS => {
-                smsg_fmt(
-                    0,
-                    c"%s value differs from what is used in another .aff file"
-                        .as_ptr()
-                        .cast(),
-                    &[s(text)],
-                );
-            }
-            M_FLAG_NOT_NUMBER => {
-                smsg_fmt(
-                    0,
-                    c"Flag is not a number in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_ILLEGAL_FLAG => {
-                smsg_fmt(
-                    0,
-                    c"Illegal flag in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            M_NAME_TOO_LONG => {
-                smsg_fmt(
-                    0,
-                    c"Affix name too long in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname), u(lnum), s(text)],
-                );
-            }
-            _ => {}
+    fn u(v: i32) -> FormatArg<'static> {
+        FormatArg::Unsigned(v as u64)
+    }
+    match kind {
+        M_NOTOPEN => {
+            semsg_fmt(b"E484: Can't open file %s", &[s(fname)]);
         }
+        M_CONV_FAILURE => {
+            smsg_fmt(
+                0,
+                b"Conversion failure for word in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_CONV_UNSUPPORTED => {
+            smsg_fmt(
+                0,
+                b"Conversion in %s not supported: from %s to %s",
+                &[
+                    s(fname),
+                    s(text),
+                    FormatArg::Bytes(crate::spell_characters::raw_encoding_cstr().to_bytes()),
+                ],
+            );
+        }
+        M_FLAG_VALUE => {
+            smsg_fmt(
+                0,
+                b"Invalid value for FLAG in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_FLAG_AFTER => {
+            smsg_fmt(
+                0,
+                b"FLAG after using flags in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_FORBID_AFTER_PFX => {
+            smsg_fmt(
+                0,
+                b"Defining COMPOUNDFORBIDFLAG after PFX item may give wrong results in %s line %d",
+                &[s(fname), u(lnum)],
+            );
+        }
+        M_PERMIT_AFTER_PFX => {
+            smsg_fmt(
+                0,
+                b"Defining COMPOUNDPERMITFLAG after PFX item may give wrong results in %s line %d",
+                &[s(fname), u(lnum)],
+            );
+        }
+        M_COMPOUNDRULES => {
+            smsg_fmt(
+                0,
+                b"Wrong COMPOUNDRULES value in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_COMPOUNDWORDMAX => {
+            smsg_fmt(
+                0,
+                b"Wrong COMPOUNDWORDMAX value in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_COMPOUNDMIN => {
+            smsg_fmt(
+                0,
+                b"Wrong COMPOUNDMIN value in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_COMPOUNDSYLMAX => {
+            smsg_fmt(
+                0,
+                b"Wrong COMPOUNDSYLMAX value in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_CHECKCOMPOUNDPATTERN => {
+            smsg_fmt(
+                0,
+                b"Wrong CHECKCOMPOUNDPATTERN value in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_COMBINING => {
+            smsg_fmt(
+                0,
+                b"Different combining flag in continued affix block in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_DUPLICATE_AFFIX => {
+            smsg_fmt(
+                0,
+                b"Duplicate affix in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_AFFIX_ALSO_USED => {
+            smsg_fmt(
+                0,
+                b"Affix also used for BAD/RARE/KEEPCASE/NEEDAFFIX/NEEDCOMPOUND/NOSUGGEST in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_TRAILING => {
+            smsg_fmt(
+                0,
+                b"Trailing text in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_Y_OR_N => {
+            smsg_fmt(
+                0,
+                b"Expected Y or N in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_BROKEN_CONDITION => {
+            smsg_fmt(
+                0,
+                b"Broken condition in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_REP_COUNT => {
+            smsg_fmt(
+                0,
+                b"Expected REP(SAL) count in %s line %d",
+                &[s(fname), u(lnum)],
+            );
+        }
+        M_MAP_COUNT => {
+            smsg_fmt(
+                0,
+                b"Expected MAP count in %s line %d",
+                &[s(fname), u(lnum)],
+            );
+        }
+        M_MAP_DUPLICATE => {
+            smsg_fmt(
+                0,
+                b"Duplicate character in MAP in %s line %d",
+                &[s(fname), u(lnum)],
+            );
+        }
+        M_UNRECOGNIZED => {
+            smsg_fmt(
+                0,
+                b"Unrecognized or duplicate item in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_SYLMAX_WITHOUT_SYLLABLE => {
+            smsg_fmt(0, b"COMPOUNDSYLMAX used without SYLLABLE", &[]);
+        }
+        M_TOO_MANY_PREFIXES => {
+            smsg_fmt(0, b"Too many postponed prefixes", &[]);
+        }
+        M_TOO_MANY_COMPOUND => {
+            smsg_fmt(0, b"Too many compound flags", &[]);
+        }
+        M_TOO_MANY_BOTH => {
+            smsg_fmt(0, b"Too many postponed prefixes and/or compound flags", &[]);
+        }
+        M_MISSING_SOFO => {
+            smsg_fmt(0, b"Missing SOFO%s line in %s", &[s(text), s(fname)]);
+        }
+        M_SAL_AND_SOFO => {
+            smsg_fmt(0, b"Both SAL and SOFO lines in %s", &[s(fname)]);
+        }
+        M_VALUE_DIFFERS => {
+            smsg_fmt(
+                0,
+                b"%s value differs from what is used in another .aff file",
+                &[s(text)],
+            );
+        }
+        M_FLAG_NOT_NUMBER => {
+            smsg_fmt(
+                0,
+                b"Flag is not a number in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_ILLEGAL_FLAG => {
+            smsg_fmt(
+                0,
+                b"Illegal flag in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        M_NAME_TOO_LONG => {
+            smsg_fmt(
+                0,
+                b"Affix name too long in %s line %d: %s",
+                &[s(fname), u(lnum), s(text)],
+            );
+        }
+        _ => {}
     }
 }
 pub fn eq(s: &CStr, name: &CStr) -> bool {
@@ -1815,9 +1751,9 @@ mod spell_affix_safe_tests {
             super::format_c_bytes(
                 b"E484: %s line %d (0x%x) %%",
                 &[
-                    super::SafeFmtArg::Bytes(b"foo.aff"),
-                    super::SafeFmtArg::Unsigned(12),
-                    super::SafeFmtArg::Unsigned(0x2a),
+                    super::FormatArg::Bytes(b"foo.aff"),
+                    super::FormatArg::Unsigned(12),
+                    super::FormatArg::Unsigned(0x2a),
                 ],
             ),
             b"E484: foo.aff line 12 (0x2a) %"

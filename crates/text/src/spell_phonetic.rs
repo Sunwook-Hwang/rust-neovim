@@ -264,7 +264,6 @@ pub fn sal_wide(
 
 /// Safe SAL soundfolding from `input` into NUL-terminated `res`.
 pub fn sal(slang: &Slang, input: &[u8], res: &mut [u8; 254]) {
-    let w = window();
     let mut wide = [0i32; 254];
     let mut white = false;
     let mut wordlen = 0usize;
@@ -290,10 +289,7 @@ pub fn sal(slang: &Slang, input: &[u8], res: &mut [u8; 254]) {
         wordlen += 1;
     }
     wide[wordlen] = 0;
-    sal_wide(slang, &mut wide, wordlen, res, |slice| {
-        // SAFETY: `slice` is a subslice of NUL-terminated `wide`, and `w` is the live window.
-        unsafe { characters::reovim_spell_isword_wide(slice.as_ptr(), w) }
-    });
+    sal_wide(slang, &mut wide, wordlen, res, characters::is_word_wide_curwin);
 }
 
 /// Safe phonetic soundfolding (`SOFO` or `SAL`) from `input` into NUL-terminated `res`.

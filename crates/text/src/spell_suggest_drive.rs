@@ -182,8 +182,8 @@ fn suggest_file(su: &mut SugInfo, fname: &CStr) {
         let fd = os_fopen(fname_ptr, c"r".as_ptr().cast());
         if fd.is_null() {
             crate::spell_affix::semsg_fmt(
-                c"E484: Can't open file %s".as_ptr().cast(),
-                &[crate::spell_affix::FormatArg::Str(fname_ptr)],
+                b"E484: Can't open file %s",
+                &[crate::spell_affix::FormatArg::Bytes(fname.to_bytes())],
             );
             return;
         }
@@ -269,13 +269,9 @@ fn try_change(su: &mut SugInfo) {
     let folded = su.fbadword_bytes();
     let n = folded.len();
     fword[..n].copy_from_slice(folded);
-    // SAFETY: `su.badptr` is a valid NUL-terminated line pointer of at least `su.badlen` bytes.
-    let (tail, full_len) = unsafe {
-        (
-            bytes(su.badptr.add(su.badlen as usize)),
-            bytes(su.badptr).len(),
-        )
-    };
+    let line = su.badline_bytes();
+    let full_len = line.len();
+    let tail = line.get(su.badlen.max(0) as usize..).unwrap_or(&[]);
     characters::casefold_curwin(tail, &mut fword[n..]);
     // Make sure the resulting text is not longer than the original text.
     if full_len < MAXWLEN {
@@ -285,10 +281,10 @@ fn try_change(su: &mut SugInfo) {
     unsafe {
         let langs = suggest_list::win_langs();
         for lpi in 0..(*langs).len {
-            let lp = (*langs).data.cast::<LangP>().add(lpi as usize);
+            let lp = &*(*langs).data.cast::<LangP>().add(lpi as usize);
             // If reloading a spell file fails it's still in the list but everything has been
             // cleared.
-            if (*(*lp).slang).sl_ftrie.is_empty() {
+            if (*lp.slang).sl_ftrie.is_empty() {
                 continue;
             }
             // Try it for this language. Will add possible suggestions.
@@ -408,7 +404,7 @@ pub(crate) fn find_suggest(
             return;
         }
 
-        (*su).badptr = badptr;
+        (*su).badline = CStr::from_ptr(badptr.cast()).to_bytes_with_nul().to_vec();
         (*su).badlen = if badlen != 0 {
             badlen
         } else {
@@ -570,7 +566,10 @@ fn suggest_list_of(
         for stp in &sug.ga {
             // The suggested word may replace only part of "word", add the not replaced part.
             let head = stp.word_bytes();
-            let tail = bytes(sug.badptr.add(stp.orglen as usize));
+            let tail = sug
+                .badline_bytes()
+                .get(stp.orglen.max(0) as usize..)
+                .unwrap_or(&[]);
             let wlen = stp.wordlen as usize;
             let wcopy = allocation::xmalloc(wlen + tail.len() + 1).cast::<u8>();
             ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len().min(wlen));

@@ -79,8 +79,7 @@ pub fn read_header_extra_fields(stream: &mut BufferInfo) -> Option<i32> {
     }
 }
 
-pub fn serialize_buffer(b: &mut BufferInfo, hash: &[u8; 32]) -> bool {
-    let buffer = b.buffer;
+pub fn serialize_buffer(b: &mut BufferInfo, buf: LiveBuffer<'_>, hash: &[u8; 32]) -> bool {
     if !b.write_bytes(&MAGIC) {
         return false;
     }
@@ -88,53 +87,21 @@ pub fn serialize_buffer(b: &mut BufferInfo, hash: &[u8; 32]) -> bool {
     if !b.write_bytes(hash) {
         return false;
     }
-    // SAFETY: Caller guarantees `b.buffer` is a live `buf_T*` with initialized undo and memline
-    // fields, and `U_LINE_PTR` is either null or a NUL-terminated string.
-    let snap = unsafe {
-        let buf = BufferRef::from_raw_unchecked(buffer);
-        let text = buf.read(buf::U_LINE_PTR);
-        let line_bytes = if text.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(text, string_len(text))
-        };
-        let head_seq = |p: *mut c_void| {
-            let p = p.cast::<Header>();
-            if p.is_null() {
-                None
-            } else {
-                Some((*p).sequence)
-            }
-        };
-        (
-            (*state(buffer)).count,
-            line_bytes,
-            buf.read(buf::U_LINE_LNUM),
-            buf.read(buf::U_LINE_COLNR),
-            [
-                head_seq(buf.read(buf::U_OLDHEAD)),
-                head_seq(buf.read(buf::U_NEWHEAD)),
-                head_seq(buf.read(buf::U_CURHEAD)),
-            ],
-            buf.read(buf::U_NUMHEAD),
-            buf.read(buf::U_SEQ_LAST),
-            buf.read(buf::U_SEQ_CUR),
-            buf.read(buf::U_TIME_CUR),
-            buf.read(buf::U_SAVE_NR_LAST),
-        )
-    };
-    let (
-        line_count,
-        saved_line_bytes,
-        u_line_lnum,
-        u_line_colnr,
-        head_seqs,
-        numhead,
-        seq_last,
-        seq_cur,
-        time_cur,
-        save_nr_last,
-    ) = snap;
+    let line_count = buf.line_count();
+    let saved_line_bytes = buf.read_cstr_bytes(buf::U_LINE_PTR);
+    let u_line_lnum = buf.read(buf::U_LINE_LNUM);
+    let u_line_colnr = buf.read(buf::U_LINE_COLNR);
+    let old_ptr = buf.read(buf::U_OLDHEAD).cast::<Header>();
+    let new_ptr = buf.read(buf::U_NEWHEAD).cast::<Header>();
+    let cur_ptr = buf.read(buf::U_CURHEAD).cast::<Header>();
+    // SAFETY: Non-null undo root pointers on a live `buf_T` point to initialized `Header`s.
+    let head_seqs =
+        unsafe { [old_ptr, new_ptr, cur_ptr].map(|p| (!p.is_null()).then(|| (*p).sequence)) };
+    let numhead = buf.read(buf::U_NUMHEAD);
+    let seq_last = buf.read(buf::U_SEQ_LAST);
+    let seq_cur = buf.read(buf::U_SEQ_CUR);
+    let time_cur = buf.read(buf::U_TIME_CUR);
+    let save_nr_last = buf.read(buf::U_SAVE_NR_LAST);
     b.write_i64(i64::from(line_count), 4);
     b.write_i64(saved_line_bytes.len() as i64, 4);
     if !saved_line_bytes.is_empty() && !b.write_bytes(saved_line_bytes) {

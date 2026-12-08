@@ -164,13 +164,7 @@ fn read_cnt_vec(r: &mut Reader, n: usize) -> Result<Vec<u8>, i32> {
     r.take(len).map(<[u8]>::to_vec).map_err(|_| OTHER)
 }
 
-fn arabic_shaping() -> bool {
-    // SAFETY: Global option slots 25 (`p_arshape`) and 26 (`p_tbidi`) are initialized `i32`s.
-    unsafe {
-        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
-    }
-}
+use crate::spell_characters::arabic_shaping;
 
 /// Decode the first codepoint and grapheme cluster byte length from `bytes`.
 fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
@@ -913,13 +907,15 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
             return false;
         }
         OTHER => {
-            // SAFETY: `name` and `strerror(r.error)` are valid NUL-terminated C strings.
+            // SAFETY: `strerror(r.error)` returns a valid NUL-terminated C string.
             unsafe {
                 crate::spell_affix::semsg_fmt(
-                    c"E5042: Failed to read spell file %s: %s".as_ptr().cast(),
+                    b"E5042: Failed to read spell file %s: %s",
                     &[
-                        crate::spell_affix::FormatArg::Str(name.as_ptr().cast()),
-                        crate::spell_affix::FormatArg::Str(strerror(r.error)),
+                        crate::spell_affix::FormatArg::Bytes(name.to_bytes()),
+                        crate::spell_affix::FormatArg::Bytes(
+                            CStr::from_ptr(strerror(r.error).cast()).to_bytes(),
+                        ),
                     ],
                 );
             }
@@ -1063,15 +1059,15 @@ fn load(name: &CStr, lang: Option<&CStr>, old: Option<&mut Slang>, silent: bool)
         let ok = if fd.is_null() {
             if !silent {
                 crate::spell_affix::semsg_fmt(
-                    c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(name_ptr)],
+                    b"E484: Can't open file %s",
+                    &[crate::spell_affix::FormatArg::Bytes(name.to_bytes())],
                 );
             } else if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
                 verbose_enter();
                 crate::spell_affix::smsg_fmt(
                     0,
-                    c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(name_ptr)],
+                    b"E484: Can't open file %s",
+                    &[crate::spell_affix::FormatArg::Bytes(name.to_bytes())],
                 );
                 verbose_leave();
             }
@@ -1081,8 +1077,8 @@ fn load(name: &CStr, lang: Option<&CStr>, old: Option<&mut Slang>, silent: bool)
                 verbose_enter();
                 crate::spell_affix::smsg_fmt(
                     0,
-                    c"Reading spell file \"%s\"".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(name_ptr)],
+                    b"Reading spell file \"%s\"",
+                    &[crate::spell_affix::FormatArg::Bytes(name.to_bytes())],
                 );
                 verbose_leave();
             }

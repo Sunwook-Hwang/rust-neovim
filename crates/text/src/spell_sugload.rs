@@ -105,16 +105,18 @@ pub fn load() {
             let fd = os_fopen(sug_fname.as_ptr(), c"r".as_ptr().cast());
             if !fd.is_null() {
                 if let Some(kind) = read(slang, &mut Reader::read_all(fd)) {
-                    let fmt = match kind {
-                        M_NOT_SUG => c"E778: This does not look like a .sug file: %s",
-                        M_OLD => c"E779: Old .sug file, needs to be updated: %s",
-                        M_NEWER => c"E780: .sug file is for newer version of Vim: %s",
-                        M_MISMATCH => c"E781: .sug file doesn't match .spl file: %s",
-                        _ => c"E782: Error while reading .sug file: %s",
+                    let fmt: &[u8] = match kind {
+                        M_NOT_SUG => b"E778: This does not look like a .sug file: %s",
+                        M_OLD => b"E779: Old .sug file, needs to be updated: %s",
+                        M_NEWER => b"E780: .sug file is for newer version of Vim: %s",
+                        M_MISMATCH => b"E781: .sug file doesn't match .spl file: %s",
+                        _ => b"E782: Error while reading .sug file: %s",
                     };
                     crate::spell_affix::semsg_fmt(
-                        fmt.as_ptr().cast(),
-                        &[crate::spell_affix::FormatArg::Str(sug_fname.as_ptr())],
+                        fmt,
+                        &[crate::spell_affix::FormatArg::Bytes(
+                            &sug_fname[..sug_fname.len() - 1],
+                        )],
                     );
                     if kind == M_READ_ERROR {
                         dictionary::clear_suggestion(slang);

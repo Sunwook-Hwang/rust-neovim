@@ -6,20 +6,9 @@ use crate::event::multiqueue as q;
 use crate::startup::globals_retired::{main_loop, resize_events};
 use core::ffi::c_void;
 
-/// Verified `Loop`, `Channel`, and `RemoteUI` field offsets and libuv error code.
+/// Verified `Loop` and `RemoteUI` field offsets and libuv error code.
 const LOOP_EVENTS: usize = 1072;
 const LOOP_FAST_EVENTS: usize = 1088;
-pub(crate) const CHANNEL_ID: usize = 0;
-pub(crate) const CHANNEL_RPC: usize = 1760;
-pub(crate) const CHANNEL_IS_RPC: usize = 1752;
-pub(crate) const CHANNEL_STREAMTYPE: usize = 24;
-pub(crate) const CHANNEL_DETACH: usize = 1753;
-pub(crate) const CHANNEL_EVENTS: usize = 16;
-pub(crate) const CHANNEL_PROC_IN: usize = 112;
-pub(crate) const CHANNEL_PROC_OUT: usize = 512;
-pub(crate) const CHANNEL_SOCKET: usize = 32;
-pub(crate) const CHANNEL_STDIO_IN: usize = 32;
-pub(crate) const CHANNEL_STDIO_OUT: usize = 496;
 pub(crate) const REMOTE_UI_INCOMPLETE: usize = 177;
 pub(crate) const UV_EPIPE: i32 = -32;
 

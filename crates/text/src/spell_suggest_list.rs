@@ -10,7 +10,7 @@ use reovim_base::{garray::GArray, utf8};
 use std::collections::HashSet;
 
 const HLF_COUNT: i32 = 82;
-use core::{ffi::CStr, mem, ptr};
+use core::{mem, ptr};
 
 const MAXWLEN: usize = 254;
 const SCORE_INS: i32 = 96;
@@ -61,7 +61,7 @@ pub struct SugInfo {
     pub maxscore: i32,
     pub sfmaxscore: i32,
     pub sga: Vec<Suggest>,
-    pub badptr: *mut u8,
+    pub badline: Vec<u8>,
     pub badlen: i32,
     pub badflags: i32,
     pub badword: [u8; MAXWLEN],
@@ -79,7 +79,7 @@ impl Default for SugInfo {
             maxscore: 0,
             sfmaxscore: 0,
             sga: Vec::new(),
-            badptr: ptr::null_mut(),
+            badline: Vec::new(),
             badlen: 0,
             badflags: 0,
             badword: [0; MAXWLEN],
@@ -109,6 +109,11 @@ impl SugInfo {
     }
 
     #[inline]
+    pub fn badline_bytes(&self) -> &[u8] {
+        characters::cstr_slice(&self.badline)
+    }
+
+    #[inline]
     pub fn badword_bytes(&self) -> &[u8] {
         characters::cstr_slice(&self.badword)
     }
@@ -128,7 +133,7 @@ impl SugInfo {
 /// allowing callers to mutate `su.ga`/`su.sga` without raw-pointer aliasing.
 #[derive(Clone, Copy)]
 struct SalContext<'a> {
-    badptr: *mut u8,
+    badline: &'a [u8],
     badlen: i32,
     sallang: *mut Slang,
     fbadword: &'a [u8],
@@ -152,6 +157,19 @@ pub fn win_langs() -> *mut GArray {
         .cast::<u8>()
         .add(OFF_B_LANGP)
         .cast::<GArray>()
+    }
+}
+
+/// Safe main-thread slice of the current window's loaded `Language` entries.
+pub fn win_lang_slice<'a>() -> &'a [Language] {
+    // SAFETY: `win_langs()` points to the current window's live `b_langp` `GArray`.
+    unsafe {
+        let langs = win_langs();
+        if (*langs).len <= 0 || (*langs).data.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts((*langs).data.cast::<Language>(), (*langs).len as usize)
+        }
     }
 }
 pub fn clean_count(su: &SugInfo) -> i32 {
@@ -192,14 +210,10 @@ pub fn has_ascii_whitespace(bytes: &[u8]) -> bool {
 }
 /// The first language of the current window that has sound folding.
 fn first_sal_lang() -> Option<*mut Slang> {
-    // SAFETY: Main-thread read of current window's `b_langp` array and live `Slang` entries.
-    unsafe {
-        let langs = win_langs();
-        for lpi in 0..(*langs).len {
-            let slang = (*(*langs).data.cast::<Language>().add(lpi as usize)).lp_slang;
-            if (*slang).sl_sal.has_rules() {
-                return Some(slang);
-            }
+    for lp in win_lang_slice() {
+        // SAFETY: Each `Language::lp_slang` in `b_langp` points to a live `Slang` on the main thread.
+        if unsafe { (*lp.lp_slang).sl_sal.has_rules() } {
+            return Some(lp.lp_slang);
         }
     }
     None
@@ -212,7 +226,6 @@ fn sal_score(stp: &Suggest, ctx: SalContext<'_>, slang: &Slang, badsound: &[u8])
     let mut fword = [0u8; MAXWLEN];
     let mut goodsound = [0u8; MAXWLEN];
     let mut goodword = [0u8; MAXWLEN];
-    let badptr = ctx.badptr;
     let badlen = ctx.badlen;
 
     let lendiff = badlen - stp.orglen;
@@ -220,14 +233,9 @@ fn sal_score(stp: &Suggest, ctx: SalContext<'_>, slang: &Slang, badsound: &[u8])
         badsound
     } else {
         // soundfold the bad word with more characters following
-        // SAFETY: `badptr` points to the live line text containing at least `stp.orglen` bytes
-        // and the byte immediately after `badlen`.
-        let (extended, after) = unsafe {
-            (
-                core::slice::from_raw_parts(badptr, stp.orglen.max(0) as usize),
-                *badptr.add(badlen as usize),
-            )
-        };
+        let extended_len = (stp.orglen.max(0) as usize).min(ctx.badline.len());
+        let extended = &ctx.badline[..extended_len];
+        let after = ctx.badline.get(badlen.max(0) as usize).copied().unwrap_or(0);
         characters::casefold_curwin(extended, &mut fword);
         // When joining two words the sound often changes a lot. E.g., "t he" sounds like
         // "t h" while "the" sounds like "@". Avoid that by removing the space. Don't do
@@ -247,10 +255,11 @@ fn sal_score(stp: &Suggest, ctx: SalContext<'_>, slang: &Slang, badsound: &[u8])
         let copy_len = src.len().min(MAXWLEN - 1);
         goodword[..copy_len].copy_from_slice(&src[..copy_len]);
         let at = stp.wordlen as usize;
-        // SAFETY: `badptr` holds at least `badlen` bytes (`badlen - lendiff + lendiff == badlen`).
-        let tail = unsafe {
-            core::slice::from_raw_parts(badptr.add((badlen - lendiff) as usize), lendiff as usize)
-        };
+        let tail_start = (badlen - lendiff).max(0) as usize;
+        let tail = ctx
+            .badline
+            .get(tail_start..tail_start + lendiff as usize)
+            .unwrap_or(&[]);
         goodword[at..at + tail.len()].copy_from_slice(tail);
         goodword[at + tail.len()] = 0;
         &goodword[..at + tail.len()]
@@ -295,7 +304,7 @@ pub fn rescore(su: &mut SugInfo) {
         return;
     }
     let ctx = SalContext {
-        badptr: su.badptr,
+        badline: characters::cstr_slice(&su.badline),
         badlen: su.badlen,
         sallang: su.sallang,
         fbadword: characters::cstr_slice(&su.fbadword),
@@ -392,8 +401,8 @@ pub fn add(
 ) {
     // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
     // added next to changing the first "the" the "thee".
-    // SAFETY: `su.badptr` holds at least `badlenarg` readable bytes for the active bad word.
-    let bad_bytes = unsafe { core::slice::from_raw_parts(su.badptr, badlenarg.max(0) as usize) };
+    let bad_line = characters::cstr_slice(&su.badline);
+    let bad_bytes = &bad_line[..(badlenarg.max(0) as usize).min(bad_line.len())];
     let (good_u, bad_u) = trim_common_utf8_suffix(good_bytes, bad_bytes);
     let (goodlen, badlen) = (good_u as i32, bad_u as i32);
     if badlen == 0 && goodlen == 0 {
@@ -403,7 +412,7 @@ pub fn add(
     }
 
     let ctx = SalContext {
-        badptr: su.badptr,
+        badline: characters::cstr_slice(&su.badline),
         badlen: su.badlen,
         sallang: su.sallang,
         fbadword: characters::cstr_slice(&su.fbadword),
@@ -491,7 +500,7 @@ pub fn bytes_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
 }
 /// Remove suggestions that, with the text after the bad word, are still flagged.
 pub fn check(su: &mut SugInfo, target: SugTarget) {
-    let badptr = su.badptr;
+    let badline_bytes = characters::cstr_slice(&su.badline);
     let list = match target {
         SugTarget::Main => &mut su.ga,
         SugTarget::Sound => &mut su.sga,
@@ -507,8 +516,9 @@ pub fn check(su: &mut SugInfo, target: SugTarget) {
         // Need to append what follows to check for "the the".
         let word_bytes = item.word_bytes();
         let prefix = &word_bytes[..(item.wordlen.max(0) as usize).min(word_bytes.len())];
-        // SAFETY: `badptr` points into a NUL-terminated buffer line at least `item.orglen` bytes long.
-        let tail = unsafe { CStr::from_ptr(badptr.add(item.orglen as usize).cast()).to_bytes() };
+        let tail = badline_bytes
+            .get(item.orglen.max(0) as usize..)
+            .unwrap_or(&[]);
         concat_cstr_truncated(&mut longword, prefix, tail);
         let mut attr = HLF_COUNT;
         // SAFETY: Main-thread call to `reovim_spell_lookup_check` with NUL-terminated `longword`.
@@ -547,7 +557,7 @@ pub fn score_comp_sal(su: &mut SugInfo) {
     phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
     let badsound_bytes = characters::cstr_slice(&badsound);
     let ctx = SalContext {
-        badptr: su.badptr,
+        badline: characters::cstr_slice(&su.badline),
         badlen: su.badlen,
         sallang: su.sallang,
         fbadword: characters::cstr_slice(&su.fbadword),
@@ -590,7 +600,7 @@ pub fn score_combine(su: &mut SugInfo) {
     phonetic::fold(slang, su.fbadword_bytes(), true, &mut badsound);
     let badsound_bytes = characters::cstr_slice(&badsound);
     let ctx = SalContext {
-        badptr: su.badptr,
+        badline: characters::cstr_slice(&su.badline),
         badlen: su.badlen,
         sallang: su.sallang,
         fbadword: characters::cstr_slice(&su.fbadword),

@@ -9,9 +9,7 @@ use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_op
 use reovim_base::unicode::utf_class_with_chartab as utf_class;
 use reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
 use reovim_base::{
-    garray::GArray,
-    grapheme::{self, utf8proc_grapheme_break_stateful},
-    render, text_unicode, unicode, utf8, utf8proc,
+    garray::GArray, grapheme, render, text_unicode, unicode, utf8, utf8proc,
 };
 
 const MAXWLEN: usize = 254;
@@ -85,7 +83,7 @@ pub(crate) fn arabic_shaping() -> bool {
 }
 
 #[inline]
-fn cluster_len_spell(bytes: &[u8], arabic: bool) -> usize {
+pub(crate) fn cluster_len_spell(bytes: &[u8], arabic: bool) -> usize {
     let Some(&first) = bytes.first() else {
         return 0;
     };
@@ -116,19 +114,6 @@ fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
 pub(crate) fn syntax(w: *const c_void) -> *mut c_void {
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe { *field(w, OFF_W_S) }
-}
-
-pub(crate) fn advance(p: *const u8) -> *const u8 {
-    // SAFETY: caller guarantees `p` is a valid NUL-terminated UTF-8 byte string.
-    unsafe {
-        p.add(grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            arabic_shaping(),
-        ) as usize)
-    }
 }
 
 pub fn upper(c: i32) -> bool {
@@ -250,6 +235,16 @@ impl<'a> WindowWordTable<'a> {
         }
     }
 
+    fn with_curwin<R>(f: impl FnOnce(&WindowWordTable<'_>) -> R) -> R {
+        // SAFETY: `curwin` and `spelltab` are initialized on the main thread.
+        let wt = unsafe {
+            let curwin = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
+                .cast::<*mut core::ffi::c_void>();
+            WindowWordTable::from_window(curwin)
+        };
+        f(&wt)
+    }
+
     fn is_word(&self, bytes: &[u8]) -> bool {
         is_word_slice(
             bytes,
@@ -261,6 +256,23 @@ impl<'a> WindowWordTable<'a> {
             class,
         )
     }
+
+    fn is_word_wide(&self, slice: &[i32]) -> bool {
+        let Some(&first) = slice.first() else {
+            return false;
+        };
+        let next = if is_midword_codepoint(first, self.mid_ascii, self.mid_mb) {
+            slice.get(1).copied().unwrap_or(0)
+        } else {
+            first
+        };
+        is_word_codepoint(next, self.table, self.cjk, class)
+    }
+}
+
+/// Safe main-thread wide-character word check using the current window.
+pub(crate) fn is_word_wide_curwin(slice: &[i32]) -> bool {
+    WindowWordTable::with_curwin(|wt| wt.is_word_wide(slice))
 }
 
 /// Safe main-thread casefold of `input` into NUL-terminated `out` using the current window.
@@ -268,16 +280,12 @@ pub(crate) fn casefold_curwin(input: &[u8], out: &mut [u8]) -> i32 {
     if out.is_empty() {
         return 0;
     }
-    // SAFETY: `curwin` and `spelltab` are initialized on the main thread.
-    let wt = unsafe {
-        let curwin =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
-        WindowWordTable::from_window(curwin)
-    };
-    let ok = casefold_bytes(input, out, wt.table, fold_non_ascii, |rest| {
-        wt.is_word(rest)
-    });
-    i32::from(ok)
+    WindowWordTable::with_curwin(|wt| {
+        let ok = casefold_bytes(input, out, wt.table, fold_non_ascii, |rest| {
+            wt.is_word(rest)
+        });
+        i32::from(ok)
+    })
 }
 
 /// Safe main-thread capitalization classification (`WF_ALLCAP`/`WF_ONECAP`/`WF_KEEPCAP`) of `bytes`.
@@ -770,18 +778,35 @@ pub unsafe extern "C-unwind" fn reovim_spell_cat_line(buf: *mut u8, line: *mut u
 
 pub use reovim_spell_encoding as encoding;
 
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_encoding() -> *mut u8 {
+/// Safe main-thread reader for the raw `'encoding'` option C string.
+pub(crate) fn raw_encoding_cstr() -> &'static CStr {
     // SAFETY: `p_enc_ptr` yields the live NUL-terminated encoding option string.
     unsafe {
         let p = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>();
-        if select_encoding_name(CStr::from_ptr(p.cast()).to_bytes()).is_some() {
-            p
-        } else {
-            c"latin1".as_ptr().cast_mut().cast()
-        }
+        CStr::from_ptr(p.cast())
     }
+}
+
+/// Safe main-thread reader for the effective spell-file `'encoding'` C string (`"latin1"` fallback).
+pub(crate) fn encoding_cstr() -> &'static CStr {
+    let raw = raw_encoding_cstr();
+    if select_encoding_name(raw.to_bytes()).is_some() {
+        raw
+    } else {
+        c"latin1"
+    }
+}
+
+/// Safe main-thread reader for the effective spell-file `'encoding'` bytes.
+#[inline]
+pub(crate) fn encoding_bytes() -> &'static [u8] {
+    encoding_cstr().to_bytes()
+}
+
+/// # Safety
+/// Native supplies audited field offsets, live options and original byte-string bounds.
+pub unsafe extern "C-unwind" fn reovim_spell_encoding() -> *mut u8 {
+    encoding_cstr().as_ptr().cast_mut().cast()
 }
 
 /// # Safety

@@ -108,14 +108,7 @@ pub const OFF_B_NEXT: usize = 120;
 pub const OFF_BUF_LANGP: usize = 12056;
 pub const OFF_W_NEXT: usize = 112;
 
-#[inline]
-fn arabic_shaping() -> bool {
-    // SAFETY: Global option slots 25 (`p_arshape`) and 26 (`p_tbidi`) are initialized `i32`s.
-    unsafe {
-        *crate::upcalls::reovim_upcall_l2_undo_global_ptr(25).cast::<i32>() != 0
-            && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(26).cast::<i32>() == 0
-    }
-}
+use characters::arabic_shaping;
 
 /// Pure Safe Rust grapheme cluster decoder returning `(base_codepoint, cluster_byte_len)`.
 fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
@@ -561,15 +554,7 @@ pub(crate) fn wordlist_filename(out: &mut [u8]) {
     let base = wl
         .as_deref()
         .map_or(&[][..], |b| b.strip_suffix(&[0]).unwrap_or(b));
-    // SAFETY: `characters::encoding()` returns a static NUL-terminated encoding C string.
-    let enc = unsafe {
-        let enc_ptr = characters::encoding();
-        if enc_ptr.is_null() {
-            &[][..]
-        } else {
-            core::ffi::CStr::from_ptr(enc_ptr.cast()).to_bytes()
-        }
-    };
+    let enc = characters::encoding_bytes();
     let _ = format_wordlist_filename(base, enc, out);
 }
 pub(crate) fn delete_wordlist() {

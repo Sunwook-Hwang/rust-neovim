@@ -175,7 +175,7 @@ fn load(lang_cstr: &CStr) {
         *field::<i32>(current_buffer(), OFF_B_LOCKED) += 1;
         let mut result = 0;
         for round in 1..=2 {
-            let enc_bytes = CStr::from_ptr(characters::encoding().cast()).to_bytes();
+            let enc_bytes = characters::encoding_bytes();
             join(
                 &mut filename[..80],
                 &[b"spell/", lang_bytes, b".", enc_bytes, b".spl"],
@@ -224,16 +224,13 @@ fn load(lang_cstr: &CStr) {
                 );
                 do_cmdline_cmd(command.as_ptr());
             } else {
-                let enc = characters::encoding();
                 crate::spell_affix::smsg_fmt(
                     0,
-                    c"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\""
-                        .as_ptr()
-                        .cast(),
+                    b"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\"",
                     &[
-                        crate::spell_affix::FormatArg::Str(lang),
-                        crate::spell_affix::FormatArg::Str(enc),
-                        crate::spell_affix::FormatArg::Str(lang),
+                        crate::spell_affix::FormatArg::Bytes(lang_bytes),
+                        crate::spell_affix::FormatArg::Bytes(characters::encoding_bytes()),
+                        crate::spell_affix::FormatArg::Bytes(lang_bytes),
                     ],
                 );
             }
@@ -400,8 +397,10 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                                 } else {
                                     crate::spell_affix::smsg_fmt(
                                         0,
-                                        c"Warning: region %s not supported".as_ptr().cast(),
-                                        &[crate::spell_affix::FormatArg::Str(region)],
+                                        b"Warning: region %s not supported",
+                                        &[crate::spell_affix::FormatArg::Bytes(
+                                            CStr::from_ptr(region.cast()).to_bytes(),
+                                        )],
                                     );
                                 }
                             } else {

@@ -58,14 +58,18 @@ fn munge_path_seps(
 pub unsafe extern "C-unwind" fn reovim_undo_hash(b: *mut c_void, hash: *mut u8) {
     // SAFETY: Caller guarantees `b` is a live `buf_T*` and `hash` points to 32 writable bytes.
     unsafe {
+        let Some(buf) = LiveBuffer::from_raw(b) else {
+            return;
+        };
         let mut ctx = sha256::Context {
             total: [0; 2],
             state: [0; 8],
             buffer: [0; 64],
         };
         sha256::reovim_sha256_start(&mut ctx);
+        let line_count = buf.line_count();
         let mut n = 1;
-        while n <= (*state(b)).count {
+        while n <= line_count {
             let p = memline::reovim_ml_get_buf(b, n);
             sha256::reovim_sha256_update(&mut ctx, p, string_len(p) + 1);
             n += 1;
@@ -94,18 +98,25 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
         } else {
             filename
         };
-        let name_bytes = core::slice::from_raw_parts(name, string_len(name));
-        let mut parts = *super::retired::global_ptr::<*mut u8>(5);
-        while *parts != 0 {
-            let len = retired::copy_option_part(
-                &mut parts,
-                directory.as_mut_ptr(),
-                cap,
-                c",".as_ptr().cast_mut().cast(),
-            );
+        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let parts_ptr = *super::retired::global_ptr::<*const u8>(5);
+        let mut rest = if parts_ptr.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(parts_ptr.cast()).to_bytes()
+        };
+        while !rest.is_empty() {
+            let (len, consumed) =
+                reovim_base::text::copy_option_part_bytes(rest, b",", &mut directory[..cap]);
+            let skip = reovim_base::text::skip_to_option_part_offset(&rest[consumed..]);
+            rest = &rest[consumed + skip..];
             if len == 1 && directory[0] == b'.' {
-                let tail = reovim_base::paths::path_tail_cstr(name);
-                let tail_offset = tail.offset_from(name).max(0) as usize;
+                let tail = reovim_base::paths::tail_bytes(
+                    name_bytes,
+                    reovim_base::paths::HOST_PATH_FLAGS,
+                    |b| b.is_ascii_alphabetic(),
+                );
+                let tail_offset = name_bytes.len() - tail.len();
                 let formatted = format_dot_undo_filename(name_bytes, tail_offset);
                 result = allocation::reovim_xmalloc(formatted.len()).cast::<u8>();
                 ptr::copy_nonoverlapping(formatted.as_ptr(), result, formatted.len());
@@ -114,7 +125,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                     reovim_base::paths::is_pathsep(i32::from(b))
                 });
                 let mut exists = retired::os_isdir(directory.as_ptr());
-                if !exists && *parts == 0 && !reading {
+                if !exists && rest.is_empty() && !reading {
                     exists = retired::reovim_undo_native_make_directory(directory.as_ptr());
                 }
                 if exists {
@@ -122,7 +133,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                         munge_path_seps(
                             name_bytes,
                             |b| reovim_base::paths::is_pathsep(i32::from(b)),
-                            |rest| reovim_base::utf8::reovim_utf_ptr2len(rest.as_ptr()) as usize,
+                            reovim_base::utf8::byte_length_slice,
                         )
                     });
                     result = crate::upcalls::reovim_upcall_l2_undo_concat_fnames(

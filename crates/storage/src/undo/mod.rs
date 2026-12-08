@@ -1,5 +1,5 @@
 //! Undo entries and alternate branches retain Native buffer ownership.
-use crate::memline::{self, Lines};
+use crate::memline;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -197,24 +197,17 @@ const fn compute_undo_bottom(
 fn current() -> *mut c_void {
     memline::current_live_mut().map_or(ptr::null_mut(), |buf| buf.as_ptr())
 }
-fn current_buf() -> BufferRef {
-    BufferRef::from_raw(current()).expect("curbuf must be live")
+pub(crate) fn current_live_mut<'a>() -> LiveBufferMut<'a> {
+    memline::current_live_mut().expect("curbuf must be live")
 }
-fn current_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
+pub(crate) fn current_window_mut<'a>() -> Option<LiveWindowMut<'a>> {
     // SAFETY: Global index 19 yields the address of live `curwin` on the main editor thread.
     unsafe {
         let raw = *retired::global_ptr::<*mut c_void>(19);
         LiveWindowMut::from_raw(raw)
     }
 }
-fn state(b: *mut c_void) -> *mut Lines {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` with an initialized memline `Lines` field.
-    unsafe { LiveBuffer::from_raw(b) }
-        .expect("buf must be live")
-        .field_ptr(buf::LINES)
-        .cast()
-}
-fn cursor() -> *mut Position {
+pub(crate) fn cursor() -> *mut Position {
     current_window_mut()
         .expect("curwin must be live")
         .field_ptr(win::CURSOR)
@@ -462,16 +455,6 @@ pub unsafe extern "C" fn reovim_undo_clear_line(b: *mut c_void) {
     undo_clear_line(&mut buf);
 }
 
-/// # Safety
-/// Buffer has a live cached line controller; returned text is newly allocated Native-owned storage.
-pub unsafe extern "C-unwind" fn reovim_undo_copy_line(b: *mut c_void, line: i32) -> *mut u8 {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return ptr::null_mut();
-    };
-    memline::ml_dup_line(&mut buf, line)
-}
-
 fn undo_save_line(buf: &mut LiveBufferMut<'_>, line: i32) {
     if !should_save_line(
         line,
@@ -512,8 +495,7 @@ fn undo_save_common(
     new_bottom: i32,
     force_header: bool,
 ) -> i32 {
-    // SAFETY: `LiveBufferMut` guarantees `buf.as_ptr()` is a live `buf_T*`.
-    unsafe { save::reovim_undo_save_common(buf.as_ptr(), top, bottom, new_bottom, force_header) }
+    save::save_common(buf, top, bottom, new_bottom, force_header)
 }
 
 fn undo_save(buf: &mut LiveBufferMut<'_>, top: i32, bottom: i32) -> i32 {
@@ -617,15 +599,10 @@ pub unsafe fn reovim_undo_trim_sub_tail(last_modified_line: i32) {
     }
 }
 
-/// # Safety
-/// Buffer tree points to a live newest header, or Native corruption reporting is allowed.
-pub unsafe extern "C-unwind" fn reovim_undo_head_entry(b: *mut c_void) -> *mut Entry {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
+pub(crate) fn undo_head_entry(buf: LiveBuffer<'_>) -> *mut Entry {
+    let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
+    // SAFETY: `buf` is a live `buf_T*` whose `U_NEWHEAD` is null or points to an owned `Header`.
     unsafe {
-        let Some(buf) = LiveBuffer::from_raw(b) else {
-            return ptr::null_mut();
-        };
-        let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
         if newest.is_null() || (*newest).entry.is_null() {
             let msg = b"E439: Undo list corrupt";
             reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
@@ -636,12 +613,12 @@ pub unsafe extern "C-unwind" fn reovim_undo_head_entry(b: *mut c_void) -> *mut E
     }
 }
 
-fn undo_bottom(buf: &mut LiveBufferMut<'_>) {
+pub(crate) fn undo_bottom(buf: &mut LiveBufferMut<'_>) {
     let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
     let line_count = buf.as_ref().line_count();
     // SAFETY: `buf` is live and owns `U_NEWHEAD` and its pending `bottom_entry`.
     unsafe {
-        if reovim_undo_head_entry(buf.as_ptr()).is_null() {
+        if undo_head_entry(buf.as_ref()).is_null() {
             return;
         }
         let e = (*newest).bottom_entry;
@@ -660,19 +637,7 @@ fn undo_bottom(buf: &mut LiveBufferMut<'_>) {
     buf.write(buf::UNDO_SYNCED, true);
 }
 
-/// # Safety
-/// Newest header's pending bottom entry and buffer line count obey save/sync ownership.
-pub unsafe extern "C-unwind" fn reovim_undo_bottom(b: *mut c_void) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*` with valid `U_NEWHEAD` and `bottom_entry`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return;
-    };
-    undo_bottom(&mut buf);
-}
-
-/// # Safety
-/// Current buffer and undo sync globals are live; pending entry is finalized before curhead reset.
-pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool) {
+pub(crate) fn undo_sync(force: bool) {
     let Some(mut buf) = memline::current_live_mut() else {
         return;
     };
@@ -687,6 +652,12 @@ pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool) {
         undo_bottom(&mut buf);
         buf.write(buf::U_CURHEAD, ptr::null_mut());
     }
+}
+
+/// # Safety
+/// Current buffer and undo sync globals are live; pending entry is finalized before curhead reset.
+pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool) {
+    undo_sync(force);
 }
 
 /// # Safety

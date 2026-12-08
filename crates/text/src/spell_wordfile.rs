@@ -14,10 +14,7 @@ use crate::upcalls::{
     reovim_upcall_l3_vim_fgets as vim_fgets,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::{CStr, c_void};
 use reovim_base::allocation;
 use reovim_base::libc_ext::fclose;
 use reovim_base::upcalls::os_time_secs as os_time;
@@ -232,129 +229,111 @@ pub(crate) fn utf8_char_count(bytes: &[u8]) -> usize {
 
 fn report_message(kind: MessageKind, fname: &CStr, lnum: i32, text: Option<&CStr>, count: i32) {
     use crate::spell_affix::{FormatArg, semsg_fmt, smsg_fmt};
-    let s = FormatArg::Str;
+    let s = FormatArg::Bytes;
     let u = |v: i32| FormatArg::Unsigned(v as u64);
-    let fname_ptr = fname.as_ptr().cast::<u8>();
-    let text_ptr = text.map_or(ptr::null(), |t| t.as_ptr().cast::<u8>());
-    // SAFETY: Format literals, `fname_ptr`, `text_ptr`, and encoding ptr are valid C strings.
-    unsafe {
-        match kind {
-            MessageKind::NotOpen => {
-                semsg_fmt(c"E484: Can't open file %s".as_ptr().cast(), &[s(fname_ptr)]);
-            }
-            MessageKind::NoCount => {
-                semsg_fmt(
-                    c"E760: No word count in %s".as_ptr().cast(),
-                    &[s(fname_ptr)],
-                );
-            }
-            MessageKind::DicConversion | MessageKind::WordConversion => {
-                smsg_fmt(
-                    0,
-                    c"Conversion failure for word in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::Duplicate => {
-                smsg_fmt(
-                    0,
-                    c"Duplicate word in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::FirstDuplicate => {
-                smsg_fmt(
-                    0,
-                    c"First duplicate word in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::DuplicateTotal => {
-                smsg_fmt(
-                    0,
-                    c"%d duplicate word(s) in %s".as_ptr().cast(),
-                    &[u(count), s(fname_ptr)],
-                );
-            }
-            MessageKind::NonAsciiTotal => {
-                smsg_fmt(
-                    0,
-                    c"Ignored %d word(s) with non-ASCII characters in %s"
-                        .as_ptr()
-                        .cast(),
-                    &[u(count), s(fname_ptr)],
-                );
-            }
-            MessageKind::EncodingDuplicate => {
-                smsg_fmt(
-                    0,
-                    c"Duplicate /encoding= line ignored in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::EncodingLate => {
-                smsg_fmt(
-                    0,
-                    c"/encoding= line after word ignored in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::EncodingUnsupported => {
-                smsg_fmt(
-                    0,
-                    c"Conversion in %s not supported: from %s to %s"
-                        .as_ptr()
-                        .cast(),
-                    &[
-                        s(fname_ptr),
-                        s(text_ptr),
-                        s(*reovim_upcall_l2_undo_global_ptr(24).cast::<*mut u8>()),
-                    ],
-                );
-            }
-            MessageKind::RegionsDuplicate => {
-                smsg_fmt(
-                    0,
-                    c"Duplicate /regions= line ignored in %s line %d: %s"
-                        .as_ptr()
-                        .cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::RegionsTooMany => {
-                smsg_fmt(
-                    0,
-                    c"Too many regions in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::SlashIgnored => {
-                smsg_fmt(
-                    0,
-                    c"/ line ignored in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::RegionNumber => {
-                smsg_fmt(
-                    0,
-                    c"Invalid region nr in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
-            MessageKind::Flags => {
-                smsg_fmt(
-                    0,
-                    c"Unrecognized flags in %s line %d: %s".as_ptr().cast(),
-                    &[s(fname_ptr), u(lnum), s(text_ptr)],
-                );
-            }
+    let fname_bytes = fname.to_bytes();
+    let text_bytes = text.map_or(&b"(null)"[..], CStr::to_bytes);
+    match kind {
+        MessageKind::NotOpen => {
+            semsg_fmt(b"E484: Can't open file %s", &[s(fname_bytes)]);
+        }
+        MessageKind::NoCount => {
+            semsg_fmt(b"E760: No word count in %s", &[s(fname_bytes)]);
+        }
+        MessageKind::DicConversion | MessageKind::WordConversion => {
+            smsg_fmt(
+                0,
+                b"Conversion failure for word in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::Duplicate => {
+            smsg_fmt(
+                0,
+                b"Duplicate word in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::FirstDuplicate => {
+            smsg_fmt(
+                0,
+                b"First duplicate word in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::DuplicateTotal => {
+            smsg_fmt(
+                0,
+                b"%d duplicate word(s) in %s",
+                &[u(count), s(fname_bytes)],
+            );
+        }
+        MessageKind::NonAsciiTotal => {
+            smsg_fmt(
+                0,
+                b"Ignored %d word(s) with non-ASCII characters in %s",
+                &[u(count), s(fname_bytes)],
+            );
+        }
+        MessageKind::EncodingDuplicate => {
+            smsg_fmt(
+                0,
+                b"Duplicate /encoding= line ignored in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::EncodingLate => {
+            smsg_fmt(
+                0,
+                b"/encoding= line after word ignored in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::EncodingUnsupported => {
+            smsg_fmt(
+                0,
+                b"Conversion in %s not supported: from %s to %s",
+                &[
+                    s(fname_bytes),
+                    s(text_bytes),
+                    s(crate::spell_characters::raw_encoding_cstr().to_bytes()),
+                ],
+            );
+        }
+        MessageKind::RegionsDuplicate => {
+            smsg_fmt(
+                0,
+                b"Duplicate /regions= line ignored in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::RegionsTooMany => {
+            smsg_fmt(
+                0,
+                b"Too many regions in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::SlashIgnored => {
+            smsg_fmt(
+                0,
+                b"/ line ignored in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::RegionNumber => {
+            smsg_fmt(
+                0,
+                b"Invalid region nr in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
+        }
+        MessageKind::Flags => {
+            smsg_fmt(
+                0,
+                b"Unrecognized flags in %s line %d: %s",
+                &[s(fname_bytes), u(lnum), s(text_bytes)],
+            );
         }
     }
 }

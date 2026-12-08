@@ -47,7 +47,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
             let enc: &[u8] = if ascii {
                 b"ascii"
             } else {
-                CStr::from_ptr(characters::encoding().cast()).to_bytes()
+                characters::encoding_bytes()
             };
             if fcount == 1 && out.len() > 4 && out.ends_with(b".add") {
                 // For ":mkspell path/en.latin1.add" output file is "path/en.latin1.add.spl".
@@ -89,7 +89,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
             );
         } else if incount > MAXREGIONS as isize {
             crate::spell_affix::semsg_fmt(
-                c"E754: Only up to %d regions supported".as_ptr().cast(),
+                b"E754: Only up to %d regions supported",
                 &[crate::spell_affix::FormatArg::Unsigned(MAXREGIONS as u64)],
             );
         } else {
@@ -101,8 +101,10 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
             }
             if os_isdir(wf) {
                 crate::spell_affix::semsg_fmt(
-                    c"E17: \"%s\" is a directory".as_ptr().cast(),
-                    &[crate::spell_affix::FormatArg::Str(wf)],
+                    b"E17: \"%s\" is a directory",
+                    &[crate::spell_affix::FormatArg::Bytes(
+                        wfname.strip_suffix(&[0]).unwrap_or(&wfname),
+                    )],
                 );
                 return;
             }
@@ -117,10 +119,8 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                     let len = input.len();
                     if strlen(path_tail(input_cstr.as_ptr().cast())) < 5 || input[len - 3] != b'_' {
                         crate::spell_affix::semsg_fmt(
-                            c"E755: Invalid region in %s".as_ptr().cast(),
-                            &[crate::spell_affix::FormatArg::Str(
-                                input_cstr.as_ptr().cast(),
-                            )],
+                            b"E755: Invalid region in %s",
+                            &[crate::spell_affix::FormatArg::Bytes(input)],
                         );
                         return;
                     }
