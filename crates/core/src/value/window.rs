@@ -2331,9 +2331,6 @@ pub unsafe extern "C" fn reovim_frame_remove(fr: *mut c_void) {
         }
     }
 }
-use reovim_frame_append as frame_append;
-use reovim_frame_insert as frame_insert;
-use reovim_frame_remove as frame_remove;
 /// Pure Safe Rust cursor vertical fraction computation for `set_fraction`.
 fn compute_window_fraction(wrow: i32, view_height: i32) -> Option<i32> {
     (view_height > 1).then(|| (wrow * FRACTION_MULT + FRACTION_MULT / 2) / view_height)
