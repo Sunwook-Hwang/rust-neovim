@@ -549,7 +549,7 @@ pub unsafe fn reovim_normal_check(state: *mut VimState) -> i32 {
             crate::value::normal_mode::retired::terminal_check_refresh();
             update_normal_cursor();
             crate::value::normal_events::reovim_normal_check_change_events(
-                crate::value::normal_mode::host::change_events(),
+                &*crate::value::normal_mode::host::change_events(),
             );
             normal_check_safe_state();
             let curtab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(

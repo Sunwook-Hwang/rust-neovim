@@ -16,14 +16,16 @@ pub struct NormalEvents {
 }
 
 impl NormalEvents {
-    unsafe fn watching(&self, event: i32) -> bool {
+    fn watching(&self, event: i32) -> bool {
+        // SAFETY: Main-thread editor runtime; `finish_op` and autocmd tables are live.
         unsafe {
             !*crate::value::normal_mode::host::finish_op()
                 && dispatch::reovim_autocmd_has_event(event)
         }
     }
 
-    unsafe fn notify(&self, event: i32) {
+    fn notify(&self, event: i32) {
+        // SAFETY: Main-thread editor runtime; `curbuf` is live when dispatching autocommands.
         unsafe {
             dispatch::reovim_autocmd_apply(
                 event,
@@ -35,11 +37,12 @@ impl NormalEvents {
         }
     }
 
-    unsafe fn cursor_moved(&self) {
+    fn cursor_moved(&self) {
+        if !self.watching(self.cursor_moved) {
+            return;
+        }
+        // SAFETY: `NormalEvents` holds live static host pointers and valid `win_T` offsets on the main thread.
         unsafe {
-            if !self.watching(self.cursor_moved) {
-                return;
-            }
             let win = *crate::value::normal_mode::host::current_win();
             let cursor = *win.byte_add(136_usize).cast::<Position>();
             let last = *self.last_cursor;
@@ -55,11 +58,12 @@ impl NormalEvents {
         }
     }
 
-    unsafe fn text_changed(&self) {
+    fn text_changed(&self) {
+        if !self.watching(self.text_changed) {
+            return;
+        }
+        // SAFETY: `NormalEvents` holds valid `buf_T` changedtick offsets on the main thread.
         unsafe {
-            if !self.watching(self.text_changed) {
-                return;
-            }
             let buf = *crate::value::normal_mode::host::current_buf();
             if *buf.byte_add(self.last_tick).cast::<i64>()
                 != *buf.byte_add(self.changedtick).cast::<i64>()
@@ -72,30 +76,30 @@ impl NormalEvents {
         }
     }
 
-    unsafe fn buffer_modified(&self) {
+    fn buffer_modified(&self) {
+        if !self.watching(self.modified_set) {
+            return;
+        }
+        // SAFETY: `NormalEvents` holds valid `buf_T` modified-pending offset on the main thread.
         unsafe {
-            if self.watching(self.modified_set) {
-                let current = crate::value::normal_mode::host::current_buf();
-                if *(*current).byte_add(self.modified_pending).cast::<bool>() {
-                    self.notify(self.modified_set);
-                    *(*current).byte_add(self.modified_pending).cast::<bool>() = false;
-                }
+            let current = crate::value::normal_mode::host::current_buf();
+            if *(*current).byte_add(self.modified_pending).cast::<bool>() {
+                self.notify(self.modified_set);
+                *(*current).byte_add(self.modified_pending).cast::<bool>() = false;
             }
         }
     }
 }
 
-/// # Safety
-/// The host describes live editor globals and the field offsets from crate::value::normal_mode::host::c.
-/// Window and buffer pointers must be read again after each autocommand.
-pub unsafe extern "C-unwind" fn reovim_normal_check_change_events(host: *const NormalEvents) {
+/// Check and dispatch `CursorMoved`, `TextChanged`, `WinScrolled`/`WinResized`, and `BufModifiedSet`.
+pub fn reovim_normal_check_change_events(host: &NormalEvents) {
+    host.cursor_moved();
+    host.text_changed();
+    // SAFETY: Main-thread editor runtime; `finish_op` and window state are live.
     unsafe {
-        let h = &*host;
-        h.cursor_moved();
-        h.text_changed();
         if !*crate::value::normal_mode::host::finish_op() {
             window::reovim_may_trigger_win_scrolled_resized();
         }
-        h.buffer_modified();
     }
+    host.buffer_modified();
 }

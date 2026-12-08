@@ -182,11 +182,11 @@ use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
 use crate::cursor::retired::entry_check_cursor_lnum as check_cursor_lnum;
 use crate::cursor::retired::entry_coladvance as coladvance;
 pub(super) use crate::cursor::retired::entry_gchar_cursor as gchar_cursor;
+use crate::cursor::retired::entry_get_cursor_line_len;
 pub(super) use crate::cursor::retired::entry_get_cursor_pos_ptr as get_cursor_pos_ptr;
 use crate::cursor::retired::entry_getviscol as getviscol;
 pub(super) use crate::cursor::retired::entry_inc_cursor as inc_cursor;
 pub(super) use crate::cursor::retired::entry_set_leftcol as set_leftcol;
-use crate::cursor::retired::{entry_get_cursor_line_len, entry_get_cursor_line_ptr};
 use crate::cursor::viewport::retired::entry_pagescroll as pagescroll;
 pub(super) use crate::cursor::viewport::retired::entry_scroll_redraw as scroll_redraw;
 use crate::cursor::viewport::retired::entry_update_topline as update_topline;
@@ -303,9 +303,8 @@ pub(super) use reovim_display::diff::retired::{diff_move_to, diff_set_topline, n
 
 type ExLine = unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 pub(crate) use crate::input::buffer::retired::beep_flush;
-pub(crate) unsafe fn get_cursor_line_ptr() -> *mut c_char {
-    // SAFETY: Caller upholds the `get_cursor_line_ptr` live buffer/window contract.
-    unsafe { entry_get_cursor_line_ptr().cast() }
+pub(crate) fn get_cursor_line_ptr() -> *mut c_char {
+    crate::cursor::reovim_get_cursor_line_ptr().cast()
 }
 pub(crate) use crate::cursor::retired::entry_get_cursor_line_len as get_cursor_line_len;
 // SAFETY: `getcmdkeycmd` and `c_getexline` share the C calling convention with `LineGetter`.

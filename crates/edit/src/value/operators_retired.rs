@@ -437,12 +437,10 @@ struct OpfuncCallGuard {
 }
 
 impl OpfuncCallGuard {
-    /// # Safety
-    /// Caller must be on the main thread with initialized `virtual_op` and `finish_op` globals.
-    unsafe fn enter() -> Self {
+    fn enter() -> Self {
         let virtual_op_ptr = virtual_op();
         let finish_op_ptr = finish_op();
-        // SAFETY: Caller upholds main-thread access to initialized operator globals.
+        // SAFETY: Main-thread access to initialized operator globals.
         let (saved_virtual_op, saved_finish_op) = unsafe {
             let v = *virtual_op_ptr;
             *virtual_op_ptr = K_NONE;

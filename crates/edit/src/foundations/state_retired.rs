@@ -23,7 +23,7 @@ const TYPEBUF_CHANGE: usize = 40;
 
 /// `reovim_state_log_safe_transition`: `DLOG(...)` compiles to nothing without
 /// NVIM_LOG_DEBUG (only Debug builds of `nvim_bin` define it).
-pub unsafe extern "C" fn reovim_state_native_log_safe_transition(_safe: bool) {}
+pub extern "C" fn reovim_state_native_log_safe_transition(_safe: bool) {}
 /// `reovim_state_log_safe_reset`: `DLOG(...)`, empty without NVIM_LOG_DEBUG.
 pub unsafe extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
 

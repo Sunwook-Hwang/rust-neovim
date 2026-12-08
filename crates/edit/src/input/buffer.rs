@@ -221,23 +221,25 @@ macro_rules! export {
         }
     };
 }
-unsafe fn free(buffer: *mut Buffer) {
+fn free(buffer: &mut Buffer) {
+    // SAFETY: `buffer.first.next` is a null-terminated intrusive linked list of heap `Block`s.
     unsafe {
-        let mut block = (*buffer).first.next;
+        let mut block = buffer.first.next;
         while !block.is_null() {
             let next = (*block).next;
             crate::input::free(block.cast());
             block = next;
         }
-        (*buffer).first.next = ptr::null_mut();
-        (*buffer).current = ptr::null_mut();
     }
+    buffer.first.next = ptr::null_mut();
+    buffer.current = ptr::null_mut();
 }
-export!(reovim_free_buff,(buffer:*mut Buffer)->(),h,{unshare_redo_if(buffer);free(buffer);});
-unsafe fn contents(buffer: *mut Buffer, zero: i32, length: *mut usize) -> *mut u8 {
+export!(reovim_free_buff,(buffer:*mut Buffer)->(),h,{unshare_redo_if(buffer);free(&mut *buffer);});
+fn contents(buffer: &Buffer, zero: i32, length: Option<&mut usize>) -> *mut u8 {
+    // SAFETY: `buffer.first.next` is a null-terminated intrusive linked list of NUL-terminated `Block`s.
     unsafe {
         let mut count = 0usize;
-        let mut block = (*buffer).first.next;
+        let mut block = buffer.first.next;
         while !block.is_null() {
             count += (*block).length;
             block = (*block).next;
@@ -247,7 +249,7 @@ unsafe fn contents(buffer: *mut Buffer, zero: i32, length: *mut usize) -> *mut u
         if count > 0 || zero != 0 {
             output = crate::input::allocate(count + 1).cast::<u8>();
             let out_slice = core::slice::from_raw_parts_mut(output, count + 1);
-            block = (*buffer).first.next;
+            block = buffer.first.next;
             while !block.is_null() {
                 let string = ptr::addr_of!((*block).string).cast::<u8>();
                 let bytes = CStr::from_ptr(string.cast()).to_bytes();
@@ -257,18 +259,18 @@ unsafe fn contents(buffer: *mut Buffer, zero: i32, length: *mut usize) -> *mut u
             }
             out_slice[used] = 0;
         }
-        if !length.is_null() {
-            *length = used;
+        if let Some(len_out) = length {
+            *len_out = used;
         }
         output
     }
 }
-export!(reovim_get_buffcont,(buffer:*mut Buffer,zero:i32,length:*mut usize)->*mut u8,h,{contents(buffer,zero,length)});
+export!(reovim_get_buffcont,(buffer:*mut Buffer,zero:i32,length:*mut usize)->*mut u8,h,{contents(&*buffer,zero,length.as_mut())});
 export!(safe reovim_get_recorded,()->*mut u8,h,{
     let mut length=0;
-    let output=contents(buffer_hf::recorded(),1,&mut length);
+    let output=contents(&*buffer_hf::recorded(),1,Some(&mut length));
     if output.is_null() { return output; }
-    free(buffer_hf::recorded());
+    free(&mut *buffer_hf::recorded());
     let trimmed = trimmed_recorded_len(
         core::slice::from_raw_parts(output, length),
         retired::with_getchar_state(|s| s.last_recorded_len),
@@ -279,63 +281,64 @@ export!(safe reovim_get_recorded,()->*mut u8,h,{
 });
 export!(safe reovim_get_inserted,()->OptionString,h,{
     let mut length=0;
-    let data=contents(buffer_hf::redo(),0,&mut length);
+    let data=contents(&*buffer_hf::redo(),0,Some(&mut length));
     OptionString {data,size:length}
 });
-unsafe fn append(buffer: *mut Buffer, string: *const u8, length: isize) {
+fn append_bytes(buffer: &mut Buffer, bytes: &[u8]) {
+    let length = bytes.len();
+    if length == 0 {
+        return;
+    }
+    // SAFETY: `buffer` is a live intrusive `Block` list on the main thread; `unshare_redo_if`
+    // only inspects the pointer address before cloning into a separate snapshot.
     unsafe {
-        let length = if length < 0 {
-            CStr::from_ptr(string.cast()).to_bytes().len()
-        } else {
-            length as usize
-        };
-        if length == 0 {
-            return;
-        }
-        unshare_redo_if(buffer);
-        if (*buffer).first.next.is_null() {
-            (*buffer).current = ptr::addr_of_mut!((*buffer).first);
-            (*buffer).create_block = true;
-        } else if (*buffer).current.is_null() {
+        unshare_redo_if(ptr::from_mut(buffer));
+        if buffer.first.next.is_null() {
+            buffer.current = ptr::addr_of_mut!(buffer.first);
+            buffer.create_block = true;
+        } else if buffer.current.is_null() {
             crate::message::reovim_iemsg((crate::input::prompt::prompt_hf::translate)(
                 c"E222: Add to read buffer".as_ptr().cast(),
             ));
             return;
-        } else if (*buffer).index != 0 {
-            let first = (*buffer).first.next;
-            let bytes = ptr::addr_of_mut!((*first).string).cast::<u8>();
-            let slice = core::slice::from_raw_parts_mut(bytes, (*first).length + 1);
-            slice.copy_within((*buffer).index..=(*first).length, 0);
-            (*first).length -= (*buffer).index;
-            (*buffer).space += (*buffer).index;
+        } else if buffer.index != 0 {
+            let first = buffer.first.next;
+            let dst = ptr::addr_of_mut!((*first).string).cast::<u8>();
+            let slice = core::slice::from_raw_parts_mut(dst, (*first).length + 1);
+            slice.copy_within(buffer.index..=(*first).length, 0);
+            (*first).length -= buffer.index;
+            buffer.space += buffer.index;
         }
-        (*buffer).index = 0;
-        if !(*buffer).create_block && (*buffer).space >= length {
-            let current = (*buffer).current;
+        buffer.index = 0;
+        if !buffer.create_block && buffer.space >= length {
+            let current = buffer.current;
             let output = ptr::addr_of_mut!((*current).string)
                 .cast::<u8>()
                 .add((*current).length);
-            ptr::copy_nonoverlapping(string, output, length);
+            ptr::copy_nonoverlapping(bytes.as_ptr(), output, length);
             *output.add(length) = 0;
             (*current).length += length;
-            (*buffer).space -= length;
+            buffer.space -= length;
         } else {
             let capacity = length.max(20);
             let block = crate::input::allocate(core::mem::offset_of!(Block, string) + capacity + 1)
                 .cast::<Block>();
             let output = ptr::addr_of_mut!((*block).string).cast::<u8>();
-            ptr::copy_nonoverlapping(string, output, length);
+            ptr::copy_nonoverlapping(bytes.as_ptr(), output, length);
             *output.add(length) = 0;
             (*block).length = length;
-            (*buffer).space = capacity - length;
-            (*buffer).create_block = false;
-            (*block).next = (*(*buffer).current).next;
-            (*(*buffer).current).next = block;
-            (*buffer).current = block;
+            buffer.space = capacity - length;
+            buffer.create_block = false;
+            (*block).next = (*buffer.current).next;
+            (*buffer.current).next = block;
+            buffer.current = block;
         }
     }
 }
-export!(reovim_add_buff,(buffer:*mut Buffer,string:*const u8,length:isize)->(),h,{append(buffer,string,length);});
+export!(reovim_add_buff,(buffer:*mut Buffer,string:*const u8,length:isize)->(),h,{
+    let bytes = if length < 0 { CStr::from_ptr(string.cast()).to_bytes() } else { core::slice::from_raw_parts(string, length as usize) };
+    append_bytes(&mut *buffer, bytes);
+});
 export!(reovim_delete_buff_tail,(buffer:*mut Buffer,length:i32)->(),_h,{
     let current=(*buffer).current;
     if current.is_null() || (*current).length<length as usize { return; }
@@ -343,15 +346,12 @@ export!(reovim_delete_buff_tail,(buffer:*mut Buffer,length:i32)->(),_h,{
     *bytes.add((*current).length-length as usize)=0;
     (*current).length-=length as usize;(*buffer).space+=length as usize;
 });
-unsafe fn append_number(buffer: *mut Buffer, number: i32) {
+fn append_number(buffer: &mut Buffer, number: i32) {
     let mut text = [0u8; 32];
     let length = host::format_number_buf(&mut text, number);
-    // SAFETY: `buffer` is a valid live input buffer and `text[..length]` is initialized.
-    unsafe {
-        append(buffer, text.as_ptr(), length as isize);
-    }
+    append_bytes(buffer, &text[..length]);
 }
-export!(reovim_add_num_buff,(buffer:*mut Buffer,number:i32)->(),h,{append_number(buffer,number);});
+export!(reovim_add_num_buff,(buffer:*mut Buffer,number:i32)->(),h,{append_number(&mut *buffer,number);});
 /// Encode one byte or negative special key code into the 1- or 3-byte stuff/redo representation.
 fn encode_buffer_byte(character: i32) -> ([u8; 3], usize) {
     if character < 0 || character == 128 || character == 0 {
@@ -372,54 +372,51 @@ fn encode_buffer_byte(character: i32) -> ([u8; 3], usize) {
         ([character as u8, 0, 0], 1)
     }
 }
-unsafe fn append_byte(buffer: *mut Buffer, character: i32) {
+fn append_byte(buffer: &mut Buffer, character: i32) {
     let (text, length) = encode_buffer_byte(character);
-    // SAFETY: `buffer` is a valid live input buffer and `text[..length]` is initialized.
-    unsafe {
-        append(buffer, text.as_ptr(), length as isize);
+    append_bytes(buffer, &text[..length]);
+}
+export!(reovim_add_byte_buff,(buffer:*mut Buffer,character:i32)->(),h,{append_byte(&mut *buffer,character);});
+fn append_char(buffer: &mut Buffer, character: i32) {
+    if character < 0 {
+        append_byte(buffer, character);
+        return;
+    }
+    let mut bytes = [0u8; 7];
+    // SAFETY: `bytes` has capacity 7, sufficient for any UTF-8 encoded codepoint.
+    let length = unsafe { crate::unicode::reovim_utf_char2bytes(character, bytes.as_mut_ptr()) };
+    for index in 0..length {
+        append_byte(buffer, bytes[index as usize] as i32);
     }
 }
-export!(reovim_add_byte_buff,(buffer:*mut Buffer,character:i32)->(),h,{append_byte(buffer,character);});
-unsafe fn append_char(buffer: *mut Buffer, character: i32) {
+export!(reovim_add_char_buff,(buffer:*mut Buffer,character:i32)->(),h,{append_char(&mut *buffer,character);});
+fn read(buffer: &mut Buffer, advance: bool) -> i32 {
+    // SAFETY: `buffer.first.next` is a null-terminated intrusive list of NUL-terminated `Block`s.
     unsafe {
-        if character < 0 {
-            append_byte(buffer, character);
-            return;
-        }
-        let mut bytes = [0u8; 7];
-        let length = crate::unicode::reovim_utf_char2bytes(character, bytes.as_mut_ptr());
-        for index in 0..length {
-            append_byte(buffer, bytes[index as usize] as i32);
-        }
-    }
-}
-export!(reovim_add_char_buff,(buffer:*mut Buffer,character:i32)->(),h,{append_char(buffer,character);});
-unsafe fn read(buffer: *mut Buffer, advance: bool) -> i32 {
-    unsafe {
-        let block = (*buffer).first.next;
+        let block = buffer.first.next;
         if block.is_null() {
             return 0;
         }
         let bytes = ptr::addr_of!((*block).string).cast::<u8>();
-        let character = *bytes.add((*buffer).index);
+        let character = *bytes.add(buffer.index);
         if advance {
-            (*buffer).index += 1;
-            if *bytes.add((*buffer).index) == 0 {
-                (*buffer).first.next = (*block).next;
+            buffer.index += 1;
+            if *bytes.add(buffer.index) == 0 {
+                buffer.first.next = (*block).next;
                 crate::input::free(block.cast());
-                (*buffer).index = 0;
+                buffer.index = 0;
             }
         }
         character as i32
     }
 }
-export!(reovim_read_readbuf,(buffer:*mut Buffer,advance:bool)->i32,h,{read(buffer,advance)});
+export!(reovim_read_readbuf,(buffer:*mut Buffer,advance:bool)->i32,h,{read(&mut *buffer,advance)});
 fn read_buffers(advance: bool) -> i32 {
     // SAFETY: Single-threaded editor runtime; readbuf globals are live.
     unsafe {
-        let first = read(buffer_hf::read_one(), advance);
+        let first = read(&mut *buffer_hf::read_one(), advance);
         if first == 0 {
-            read(buffer_hf::read_two(), advance)
+            read(&mut *buffer_hf::read_two(), advance)
         } else {
             first
         }
@@ -450,12 +447,12 @@ pub fn reovim_typeahead_noflush(character: i32) {
 export!(safe reovim_ResetRedobuff,()->(),h,{
     if retired::with_getchar_state(|s| s.block_redo) { return; }
     unshare_redo_pending();
-    free(buffer_hf::old_redo());*buffer_hf::old_redo()= *buffer_hf::redo();(*buffer_hf::redo()).first.next=ptr::null_mut();
+    free(&mut *buffer_hf::old_redo());*buffer_hf::old_redo()= *buffer_hf::redo();(*buffer_hf::redo()).first.next=ptr::null_mut();
 });
 export!(safe reovim_CancelRedo,()->(),h,{
     if retired::with_getchar_state(|s| s.block_redo) { return; }
     unshare_redo_pending();
-    free(buffer_hf::redo());*buffer_hf::redo()= *buffer_hf::old_redo();(*buffer_hf::old_redo()).first.next=ptr::null_mut();
+    free(&mut *buffer_hf::redo());*buffer_hf::redo()= *buffer_hf::old_redo();(*buffer_hf::old_redo()).first.next=ptr::null_mut();
     start();while read_buffers(true)!=0 {}
 });
 thread_local! {
@@ -505,9 +502,12 @@ fn unshare_redo() {
             (*saved).old = *buffer_hf::old_redo();
             (*buffer_hf::old_redo()).first.next = ptr::null_mut();
             let mut length = 0;
-            let text = contents(ptr::addr_of_mut!((*saved).redo), 0, &mut length);
+            let text = contents(&(*saved).redo, 0, Some(&mut length));
             if !text.is_null() {
-                append(buffer_hf::redo(), text, length as isize);
+                append_bytes(
+                    &mut *buffer_hf::redo(),
+                    core::slice::from_raw_parts(text, length),
+                );
                 crate::input::free(text.cast());
             }
         }
@@ -522,11 +522,11 @@ export!(reovim_restoreRedobuff,(saved:*mut SavedRedo)->(),h,{
         set_shared_top((*saved).old.current.cast());
         return;
     }
-    free(buffer_hf::redo());*buffer_hf::redo()=(*saved).redo;free(buffer_hf::old_redo());*buffer_hf::old_redo()=(*saved).old;
+    free(&mut *buffer_hf::redo());*buffer_hf::redo()=(*saved).redo;free(&mut *buffer_hf::old_redo());*buffer_hf::old_redo()=(*saved).old;
 });
-export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append(buffer_hf::redo(),text,-1); }});
-export!(safe reovim_AppendCharToRedobuff,(character:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_char(buffer_hf::redo(),character); }});
-export!(safe reovim_AppendNumberToRedobuff,(number:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_number(buffer_hf::redo(),number); }});
+export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_bytes(&mut *buffer_hf::redo(),CStr::from_ptr(text.cast()).to_bytes()); }});
+export!(safe reovim_AppendCharToRedobuff,(character:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_char(&mut *buffer_hf::redo(),character); }});
+export!(safe reovim_AppendNumberToRedobuff,(number:i32)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { append_number(&mut *buffer_hf::redo(),number); }});
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StuffChunk<'a> {
     Slice(&'a [u8]),
@@ -641,20 +641,19 @@ export!(reovim_AppendToRedobuffLit,(text:*const u8,length:i32)->(),h,{
             (ch, cursor.offset_from(rest.as_ptr()) as usize)
         },
         |chunk| match chunk {
-            StuffChunk::Slice(s) => append(redo, s.as_ptr(), s.len() as isize),
-            StuffChunk::Char(ch) => append_char(redo, ch),
+            StuffChunk::Slice(s) => append_bytes(&mut *redo, s),
+            StuffChunk::Char(ch) => append_char(&mut *redo, ch),
         },
     );
 });
-unsafe fn stuff_special(text: *const u8, redo: bool) {
-    // SAFETY: `text` is a valid NUL-terminated string and the redo/read buffers are initialized.
+fn stuff_special(bytes: &[u8], redo: bool) {
+    // SAFETY: Main-thread editor runtime; redo/read buffers are live.
     unsafe {
         let buffer = if redo {
-            buffer_hf::redo()
+            &mut *buffer_hf::redo()
         } else {
-            buffer_hf::read_one()
+            &mut *buffer_hf::read_one()
         };
-        let bytes = CStr::from_ptr(text.cast()).to_bytes();
         emit_stuff_special_chunks(
             bytes,
             redo,
@@ -664,21 +663,24 @@ unsafe fn stuff_special(text: *const u8, redo: bool) {
                 (ch, cursor.offset_from(rest.as_ptr()) as usize)
             },
             |chunk| match chunk {
-                StuffChunk::Slice(s) => append(buffer, s.as_ptr(), s.len() as isize),
+                StuffChunk::Slice(s) => append_bytes(buffer, s),
                 StuffChunk::Char(ch) => append_char(buffer, ch),
             },
         );
     }
 }
-export!(reovim_AppendToRedobuffSpec,(text:*const u8)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { stuff_special(text,true); }});
-export!(reovim_stuffReadbuffSpec,(text:*const u8)->(),h,{stuff_special(text,false);});
-export!(reovim_stuffReadbuff,(text:*const u8)->(),h,{append(buffer_hf::read_one(),text,-1);});
-export!(reovim_stuffRedoReadbuff,(text:*const u8)->(),h,{append(buffer_hf::read_two(),text,-1);});
-export!(reovim_stuffReadbuffLen,(text:*const u8,length:isize)->(),h,{append(buffer_hf::read_one(),text,length);});
-export!(safe reovim_stuffcharReadbuff,(character:i32)->(),h,{append_char(buffer_hf::read_one(),character);});
-export!(safe reovim_stuffnumReadbuff,(number:i32)->(),h,{append_number(buffer_hf::read_one(),number);});
+export!(reovim_AppendToRedobuffSpec,(text:*const u8)->(),h,{if !retired::with_getchar_state(|s| s.block_redo) { stuff_special(CStr::from_ptr(text.cast()).to_bytes(),true); }});
+export!(reovim_stuffReadbuffSpec,(text:*const u8)->(),h,{stuff_special(CStr::from_ptr(text.cast()).to_bytes(),false);});
+export!(reovim_stuffReadbuff,(text:*const u8)->(),h,{append_bytes(&mut *buffer_hf::read_one(),CStr::from_ptr(text.cast()).to_bytes());});
+export!(reovim_stuffRedoReadbuff,(text:*const u8)->(),h,{append_bytes(&mut *buffer_hf::read_two(),CStr::from_ptr(text.cast()).to_bytes());});
+export!(reovim_stuffReadbuffLen,(text:*const u8,length:isize)->(),h,{
+    let bytes = if length < 0 { CStr::from_ptr(text.cast()).to_bytes() } else { core::slice::from_raw_parts(text, length as usize) };
+    append_bytes(&mut *buffer_hf::read_one(), bytes);
+});
+export!(safe reovim_stuffcharReadbuff,(character:i32)->(),h,{append_char(&mut *buffer_hf::read_one(),character);});
+export!(safe reovim_stuffnumReadbuff,(number:i32)->(),h,{append_number(&mut *buffer_hf::read_one(),number);});
 export!(reovim_stuffescaped,(text:*const u8,literal:bool)->(),h,{
-    let read_one = buffer_hf::read_one();
+    let read_one = &mut *buffer_hf::read_one();
     let bytes = CStr::from_ptr(text.cast()).to_bytes();
     emit_stuff_escaped_chunks(
         bytes,
@@ -689,7 +691,7 @@ export!(reovim_stuffescaped,(text:*const u8,literal:bool)->(),h,{
             (ch, cursor.offset_from(rest.as_ptr()) as usize)
         },
         |chunk| match chunk {
-            StuffChunk::Slice(s) => append(read_one, s.as_ptr(), s.len() as isize),
+            StuffChunk::Slice(s) => append_bytes(read_one, s),
             StuffChunk::Char(ch) => append_char(read_one, ch),
         },
     );
@@ -778,7 +780,7 @@ fn copy_redo(old: bool) {
             if character == 0 {
                 break;
             }
-            append_char(buffer_hf::read_two(), character);
+            append_char(&mut *buffer_hf::read_two(), character);
         }
     }
 }
@@ -789,11 +791,11 @@ export!(safe reovim_start_redo,(count:i32,old:bool)->i32,h,{
     if read_redo(true,old)==0 { return 0; }
     let mut character=read_redo(false,old);
     if character==34 {
-        append(buffer_hf::read_two(),c"\"".as_ptr().cast(),1);
+        append_bytes(&mut *buffer_hf::read_two(),b"\"");
         character=read_redo(false,old);
         if (49..57).contains(&character) { character+=1; }
-        append_char(buffer_hf::read_two(),character);
-        if character==61 { append_char(buffer_hf::read_two(),13);reovim_base::editor_globals::set_cmd_silent(true); }
+        append_char(&mut *buffer_hf::read_two(),character);
+        if character==61 { append_char(&mut *buffer_hf::read_two(),13);reovim_base::editor_globals::set_cmd_silent(true); }
         character=read_redo(false,old);
     }
     if character==118 {
@@ -803,9 +805,9 @@ export!(safe reovim_start_redo,(count:i32,old:bool)->i32,h,{
     }
     if count!=0 {
         while (48..=57).contains(&character) { character=read_redo(false,old); }
-        append_number(buffer_hf::read_two(),count);
+        append_number(&mut *buffer_hf::read_two(),count);
     }
-    append_char(buffer_hf::read_two(),character);copy_redo(old);1
+    append_char(&mut *buffer_hf::read_two(),character);copy_redo(old);1
 });
 export!(safe reovim_start_redo_ins,()->i32,h,{
     if read_redo(true,false)==0 { return 0; }
@@ -814,7 +816,7 @@ export!(safe reovim_start_redo_ins,()->i32,h,{
         let character=read_redo(false,false);
         if character==0 { break; }
         if [65,97,73,105,82,114,79,111].contains(&character) {
-            if character==79 || character==111 { append(buffer_hf::read_two(),c"\n".as_ptr().cast(),-1); }
+            if character==79 || character==111 { append_bytes(&mut *buffer_hf::read_two(),b"\n"); }
             break;
         }
     }
@@ -917,7 +919,7 @@ export!(reovim_restore_typeahead,(saved:*mut SavedTypeahead)->(),h,{
     if (*saved).valid { free_type();*buffer_hf::type_buffer()=(*saved).type_buffer; }
     let (old_ch, old_mod) = ((*saved).old_character, (*saved).old_modifiers);
     retired::with_getchar_state(|s| s.unget.restore_typeahead(old_ch, old_mod));
-    free(buffer_hf::read_one());*buffer_hf::read_one()=(*saved).read_one;free(buffer_hf::read_two());*buffer_hf::read_two()=(*saved).read_two;
+    free(&mut *buffer_hf::read_one());*buffer_hf::read_one()=(*saved).read_one;free(&mut *buffer_hf::read_two());*buffer_hf::read_two()=(*saved).read_two;
 });
 /// Pure Safe Rust mutable view over the parallel `typebuf` byte and `noremap` planes.
 struct TypebufPlanesMut<'a> {
@@ -1390,7 +1392,7 @@ unsafe fn record(characters: *const u8, length: usize) {
                 retired::on_key_append(&buf[skip..len]);
             }
             if reovim_base::editor_globals::reg_recording() != 0 {
-                append(buffer_hf::recorded(), buf.as_ptr(), len as isize);
+                append_bytes(&mut *buffer_hf::recorded(), &buf[..len]);
                 retired::with_getchar_state(|s| s.last_recorded_len += len);
             }
         }
@@ -1668,20 +1670,23 @@ export!(reovim_paste_store,(channel:u64,state:i32,text:crate::decoration::ApiStr
     if !redo && !record {return;}
     if state!= -1 {
         let character=if state==0 {buffer_hf::paste_keys()[0]} else {buffer_hf::paste_keys()[1]};
-        if redo {if state==0 && mode & 16==0 {reovim_ResetRedobuff();}append_char(buffer_hf::redo(),character);}
-        if record {append_char(buffer_hf::recorded(),character);}return;
+        if redo {if state==0 && mode & 16==0 {reovim_ResetRedobuff();}append_char(&mut *buffer_hf::redo(),character);}
+        if record {append_char(&mut *buffer_hf::recorded(),character);}return;
     }
     let mut offset=0;
     while offset<text.size {
         let start=offset;
         while offset<text.size && !matches!(*text.data.add(offset),128|0|10) && !(crlf && *text.data.add(offset)==13) {offset+=1;}
-        if offset>start {if redo {append(buffer_hf::redo(),text.data.add(start),(offset-start) as isize);}
-    if record {append(buffer_hf::recorded(),text.data.add(start),(offset-start) as isize);}}
+        if offset>start {
+            let chunk = core::slice::from_raw_parts(text.data.add(start), offset - start);
+            if redo {append_bytes(&mut *buffer_hf::redo(),chunk);}
+            if record {append_bytes(&mut *buffer_hf::recorded(),chunk);}
+        }
         if offset<text.size {
             let mut character= *text.data.add(offset) as i32;offset+=1;
             if crlf && character==13 {if offset<text.size && *text.data.add(offset)==10 {offset+=1;}character=10;}
-            if redo {append_byte(buffer_hf::redo(),character);}
-    if record {append_byte(buffer_hf::recorded(),character);}
+            if redo {append_byte(&mut *buffer_hf::redo(),character);}
+            if record {append_byte(&mut *buffer_hf::recorded(),character);}
         }
     }
 });

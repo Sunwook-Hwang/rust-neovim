@@ -775,7 +775,8 @@ pub unsafe fn reovim_f_digraph_setlist(
     }
 }
 
-unsafe fn keymap_field<T>(offset: usize) -> *mut T {
+fn keymap_field<T>(offset: usize) -> *mut T {
+    // SAFETY: Main-thread editor runtime; `curbuf` is live.
     unsafe { (*retired::curbuf_ptr()).cast::<u8>().add(offset).cast() }
 }
 fn copy_parts_slice(out: &mut [u8], parts: &[&[u8]]) {

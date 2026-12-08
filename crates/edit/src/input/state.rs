@@ -369,10 +369,7 @@ fn set_was_safe(value: bool) {
 pub fn reovim_may_trigger_safestate(safe: bool) {
     let is_safe = safe && safe_now();
     if is_was_safe() != is_safe {
-        // SAFETY: Single-threaded editor runtime; logs safe-state transition.
-        unsafe {
-            crate::foundations::state_retired::reovim_state_native_log_safe_transition(is_safe);
-        }
+        crate::foundations::state_retired::reovim_state_native_log_safe_transition(is_safe);
     }
     if is_safe {
         // SAFETY: Single-threaded editor runtime; `curbuf` is live for SafeState autocmd.

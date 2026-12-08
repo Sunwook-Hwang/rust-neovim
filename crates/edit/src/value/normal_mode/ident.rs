@@ -397,7 +397,7 @@ pub(super) fn nv_gd(oa: &mut OperatorArguments, next: i32, this_block: i32) {
 
 // Build the keyword command while the selected text and 'keywordprg' are owned by
 // the caller. Opening a terminal tab can run autocommands that replace either.
-unsafe fn keyword_prefix(
+fn keyword_prefix(
     count: i32,
     program: &[u8],
     help: bool,
@@ -405,43 +405,44 @@ unsafe fn keyword_prefix(
     word: &[u8],
     out: &mut Vec<u8>,
 ) -> Option<usize> {
-    unsafe {
-        if help {
-            out.extend_from_slice(b"help! ");
-            return Some(0);
-        }
-        if ex {
-            out.extend_from_slice(program);
-            out.push(b' ');
-            if count != 0 {
-                out.extend_from_slice(count.to_string().as_bytes());
-                out.push(b' ');
-            }
-            return Some(0);
-        }
-        let skip = word.iter().take_while(|&&b| b == b'-').count();
-        if skip == word.len() {
-            crate::value::normal_mode::retired::callbacks::ident_missing(false);
-            return None;
-        }
-        let man = matches!(program, b"man" | b"man -s");
-        if count != 0 && !man {
-            out.extend_from_slice(format!(".,.+{}", count - 1).as_bytes());
-        }
-        crate::value::normal_mode::retired::do_cmdline_cmd(c"tabnew".as_ptr().cast());
-        out.extend_from_slice(b"terminal ");
-        out.extend_from_slice(if count == 0 && program == b"man -s" {
-            b"man"
-        } else {
-            program
-        });
+    if help {
+        out.extend_from_slice(b"help! ");
+        return Some(0);
+    }
+    if ex {
+        out.extend_from_slice(program);
         out.push(b' ');
-        if count != 0 && man {
+        if count != 0 {
             out.extend_from_slice(count.to_string().as_bytes());
             out.push(b' ');
         }
-        Some(skip)
+        return Some(0);
     }
+    let skip = word.iter().take_while(|&&b| b == b'-').count();
+    if skip == word.len() {
+        crate::value::normal_mode::retired::callbacks::ident_missing(false);
+        return None;
+    }
+    let man = matches!(program, b"man" | b"man -s");
+    if count != 0 && !man {
+        out.extend_from_slice(format!(".,.+{}", count - 1).as_bytes());
+    }
+    // SAFETY: Static NUL-terminated `"tabnew"` command on the main editor thread.
+    unsafe {
+        crate::value::normal_mode::retired::do_cmdline_cmd(c"tabnew".as_ptr().cast());
+    }
+    out.extend_from_slice(b"terminal ");
+    out.extend_from_slice(if count == 0 && program == b"man -s" {
+        b"man"
+    } else {
+        program
+    });
+    out.push(b' ');
+    if count != 0 && man {
+        out.extend_from_slice(count.to_string().as_bytes());
+        out.push(b' ');
+    }
+    Some(skip)
 }
 
 pub fn reovim_nv_ident(cap: &mut Command) {
