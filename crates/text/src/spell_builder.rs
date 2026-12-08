@@ -155,7 +155,8 @@ pub unsafe fn build(
                 }
                 spin.conv_slot.conv_kind = 0;
                 spin.region = 1 << i;
-                let input = arg(first_in + i);
+                let input_cstr = CStr::from_ptr((*fnames.add(first_in + i)).cast());
+                let input = input_cstr.to_bytes();
                 let fname = name(&[input, b".aff"]);
                 if os_path_exists(fname.as_ptr()) {
                     // Read the .aff file. Will init "spin->si_conv" based on the "SET" line.
@@ -163,13 +164,15 @@ pub unsafe fn build(
                     if let Some(aff) = slot.as_deref() {
                         // Read the .dic file and store the words in the trees.
                         let fname = name(&[input, b".dic"]);
-                        if wordfile::read_dic(&mut spin, fname.as_ptr(), aff) == FAIL {
+                        let fname_cstr = CStr::from_bytes_until_nul(&fname)
+                            .expect("name() always terminates with NUL");
+                        if wordfile::read_dic(&mut spin, fname_cstr, aff) == FAIL {
                             error = true;
                         }
                     } else {
                         error = true;
                     }
-                } else if wordfile::read_words(&mut spin, input.as_ptr()) == FAIL {
+                } else if wordfile::read_words(&mut spin, input_cstr) == FAIL {
                     // No .aff file, try reading the file as a word list. Store the words in
                     // the trees.
                     error = true;
