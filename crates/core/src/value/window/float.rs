@@ -386,10 +386,10 @@ export!(entry "win_check_anchored_floats", entry_win_check_anchored_floats, reov
 
 fn reconfig_float_list(windows: &[WindowRef]) {
     for &wref in windows {
-        let window = wref.as_ptr();
         // SAFETY: Each `WindowRef` was collected from the live floating window list.
         unsafe {
-            configure_float_copy(window, field(window, crate::value::window::WIN_CONFIG));
+            let live_win = wref.as_live_mut();
+            configure_float_copy(wref.as_ptr(), live_win.field_ptr(win::CONFIG));
         }
     }
 }

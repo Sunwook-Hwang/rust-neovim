@@ -252,6 +252,32 @@ pub mod exarg {
     pub const ADDRESS_COUNT: FieldOffset<ExargTag, i32> =
         FieldOffset::new(window::EX_ADDRESS_COUNT);
     pub const LAST_LINE: FieldOffset<ExargTag, i32> = FieldOffset::new(window::EX_LAST_LINE);
+    pub const FORCE_ENCODING: FieldOffset<ExargTag, i32> =
+        FieldOffset::new(window::WRITE_EX_FORCE_ENCODING);
+    pub const FORCE_BINARY: FieldOffset<ExargTag, i32> =
+        FieldOffset::new(window::WRITE_EX_FORCE_BINARY);
+}
+
+/// Marker tag for Neovim `FileInfo` (`stat`-derived metadata) pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileInfoTag;
+/// Borrowed live read-only view of a `FileInfo`.
+pub type LiveFileInfo<'a> = LiveRef<'a, FileInfoTag>;
+/// Borrowed live mutable view of a `FileInfo`.
+pub type LiveFileInfoMut<'a> = LiveRefMut<'a, FileInfoTag>;
+
+/// Typed `FileInfo` field offsets.
+pub mod file_info {
+    use super::{FieldOffset, FileInfoTag};
+    use crate::window_consts as window;
+
+    pub const MODE: FieldOffset<FileInfoTag, u64> = FieldOffset::new(window::FILE_INFO_MODE);
+    pub const UID: FieldOffset<FileInfoTag, u64> = FieldOffset::new(window::FILE_INFO_UID);
+    pub const GID: FieldOffset<FileInfoTag, u64> = FieldOffset::new(window::FILE_INFO_GID);
+    pub const ACCESS_SECONDS: FieldOffset<FileInfoTag, i64> =
+        FieldOffset::new(window::FILE_INFO_ACCESS_SECONDS);
+    pub const MODIFIED_SECONDS: FieldOffset<FileInfoTag, i64> =
+        FieldOffset::new(window::FILE_INFO_MODIFIED_SECONDS);
 }
 
 /// Marker tag for Neovim `alist_T` pointers.
@@ -1787,6 +1813,11 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_OPERATION_END);
     pub const OPERATION_START: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_OPERATION_START);
+    pub const OP_START: FieldOffset<BufferTag, crate::Position> =
+        FieldOffset::new(window::BUFFER_OPERATION_START);
+    pub const OP_END: FieldOffset<BufferTag, crate::Position> =
+        FieldOffset::new(window::BUFFER_OPERATION_END);
+    pub const UNDOFILE: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_UNDOFILE);
     pub const PROMPT_APPEND: FieldOffset<BufferTag, bool> =
         FieldOffset::new(window::BUFFER_PROMPT_APPEND);
     pub const PROMPT_CALLBACK: FieldOffset<BufferTag, c_void> =
@@ -3466,6 +3497,16 @@ mod tests {
         assert_aligned(tag_entry::NAME);
         assert_aligned(tag_entry::USER_DATA);
         assert_aligned(aucmd_win::WINDOW);
+        assert_aligned(file_info::MODE);
+        assert_aligned(file_info::UID);
+        assert_aligned(file_info::GID);
+        assert_aligned(file_info::ACCESS_SECONDS);
+        assert_aligned(file_info::MODIFIED_SECONDS);
+        assert_aligned(buf::OP_START);
+        assert_aligned(buf::OP_END);
+        assert_aligned(buf::UNDOFILE);
+        assert_aligned(exarg::FORCE_ENCODING);
+        assert_aligned(exarg::FORCE_BINARY);
         assert_eq!(
             win::CONFIG_WINDOW.offset(),
             crate::window_consts::WIN_CONFIG

@@ -77,8 +77,6 @@ macro_rules! export {
         }
     };
 }
-// Re-exported for child modules (`frame`, `buffer`, `control`) via `use super::*;`.
-use crate::options::{field, load};
 use reovim_base::typed_refs::{
     FrameTag, LiveFrame, LiveFrameMut, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut,
     TabpageRef, WindowRef, buf, frame as frame_field, tab, win,
@@ -1108,7 +1106,9 @@ unsafe fn switch_win_noblock(
             return 0;
         }
         *host::current_win() = w;
-        *host::current_buf() = load(w, crate::value::window::WIN_BUFFER);
+        if let Some(live_w) = reovim_base::typed_refs::LiveWindow::from_raw(w) {
+            *host::current_buf() = live_w.read(reovim_base::typed_refs::win::BUFFER);
+        }
         1
     }
 }
@@ -1519,13 +1519,16 @@ unsafe fn unuse_tabpage(tp: *mut c_void) {
 }
 export!(reovim_unuse_tabpage,unuse_tabpage,(tp:*mut c_void)->());
 unsafe fn use_tabpage(tp: *mut c_void) {
+    use reovim_base::typed_refs::{LiveTabpage, tab as tb};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         *host::current_tab() = tp;
-        *host::topframe() = load(tp, crate::value::window::TAB_FRAME);
-        *host::first_win() = load(tp, crate::value::window::TAB_FIRST);
-        *host::last_win() = load(tp, TAB_LAST);
-        *host::current_win() = load(tp, crate::value::window::TAB_CURRENT)
+        if let Some(live_tp) = LiveTabpage::from_raw(tp) {
+            *host::topframe() = live_tp.read(tb::FRAME);
+            *host::first_win() = live_tp.read(tb::FIRST);
+            *host::last_win() = live_tp.read(tb::LAST);
+            *host::current_win() = live_tp.read(tb::CURRENT);
+        }
     }
 }
 export!(reovim_use_tabpage,use_tabpage,(tp:*mut c_void)->());
@@ -1748,12 +1751,15 @@ unsafe fn make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
             dst.set_width(src.width());
             dst.set_height(src.height());
             if let Some(next) = src.next() {
-                make_snapshot_rec(next.as_ptr(), field(copy, crate::value::window::FRAME_NEXT));
+                make_snapshot_rec(
+                    next.as_ptr(),
+                    dst.field_ptr(reovim_base::typed_refs::frame::NEXT),
+                );
             }
             if let Some(child) = src.child() {
                 make_snapshot_rec(
                     child.as_ptr(),
-                    field(copy, crate::value::window::FRAME_CHILD),
+                    dst.field_ptr(reovim_base::typed_refs::frame::CHILD),
                 );
             }
             if src.layout_raw() == 0
@@ -1768,11 +1774,12 @@ unsafe fn make_snapshot_rec(fr: *mut c_void, out: *mut *mut c_void) {
 export!(reovim_make_snapshot_rec,make_snapshot_rec,(fr:*mut c_void,out:*mut *mut c_void)->());
 #[allow(clippy::only_used_in_recursion)]
 unsafe fn clear_snapshot_rec(fr: *mut c_void) {
+    use reovim_base::typed_refs::{LiveFrame, frame as fr_fields};
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        if !fr.is_null() {
-            clear_snapshot_rec(load(fr, crate::value::window::FRAME_NEXT));
-            clear_snapshot_rec(load(fr, crate::value::window::FRAME_CHILD));
+        if let Some(live_fr) = LiveFrame::from_raw(fr) {
+            clear_snapshot_rec(live_fr.read(fr_fields::NEXT));
+            clear_snapshot_rec(live_fr.read(fr_fields::CHILD));
             crate::allocation::xfree(fr)
         }
     }
