@@ -15,6 +15,20 @@ const fn cap_line_len(n: usize) -> usize {
     if n > MAX_LINE { MAX_LINE - 1 } else { n }
 }
 
+/// Computes the initial `fgets` buffer cap for a long file line, clamped to
+/// `[2 * (IOSIZE - 1), MAX_LINE]` even if a prior encoding conversion expanded `growing` past `MAX_LINE`.
+#[inline]
+const fn initial_file_read_cap(current_len: usize) -> usize {
+    let min_cap = 2 * (retired::IOSIZE - 1);
+    if current_len < min_cap {
+        min_cap
+    } else if current_len > MAX_LINE {
+        MAX_LINE
+    } else {
+        current_len
+    }
+}
+
 /// Splits the next `\n`-terminated (or trailing) line from a byte slice.
 /// Returns `(line_bytes, bytes_to_advance)`, or `None` when empty.
 #[inline]
@@ -43,6 +57,7 @@ pub(super) struct State {
     pub file: *mut c_void,
     value: *mut Value,
     string: *mut u8,
+    string_rem: usize,
     item: *mut ListItem,
     buffer: *mut c_void,
     number: i32,
@@ -61,6 +76,7 @@ impl State {
             file: ptr::null_mut(),
             value: ptr::null_mut(),
             string: ptr::null_mut(),
+            string_rem: 0,
             item: ptr::null_mut(),
             buffer: ptr::null_mut(),
             number: 0,
@@ -97,18 +113,19 @@ impl State {
     }
 
     unsafe fn read_string(&mut self) -> i32 {
-        // SAFETY: `self.string` is either null or a valid NUL-terminated Vim string owned by `self.value`.
+        // SAFETY: `self.string` points to `self.string_rem` readable bytes owned by `self.value`.
         unsafe {
             let p = self.string;
-            if p.is_null() || *p == 0 {
+            if p.is_null() || self.string_rem == 0 {
                 return 2;
             }
-            let raw = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let raw = core::slice::from_raw_parts(p, self.string_rem);
             let Some((line_bytes, advance)) = split_next_line(raw) else {
                 return 2;
             };
             self.copy_source_bytes(line_bytes);
             self.string = p.add(advance);
+            self.string_rem -= advance;
             1
         }
     }
@@ -169,9 +186,9 @@ impl State {
             let mut discard = false;
             self.length = crate::text::length(io);
             if self.length == retired::IOSIZE - 1 && *io.add(self.length - 1) != b'\n' {
-                let min_cap = 2 * (retired::IOSIZE - 1);
-                if self.growing.len() < min_cap {
-                    self.growing.resize(min_cap, 0);
+                let mut cap = initial_file_read_cap(self.growing.len());
+                if self.growing.len() < cap {
+                    self.growing.resize(cap, 0);
                 }
                 let io_slice = core::slice::from_raw_parts(io, retired::IOSIZE - 1);
                 self.growing[..retired::IOSIZE - 1].copy_from_slice(io_slice);
@@ -179,7 +196,6 @@ impl State {
                 self.growing[n] = 0;
                 loop {
                     *retired::reovim_qf_input_errno() = 0;
-                    let cap = self.growing.len();
                     if retired::fgets(
                         self.growing.as_mut_ptr().add(n),
                         (cap - n) as i32,
@@ -201,8 +217,10 @@ impl State {
                         discard = true;
                         break;
                     }
-                    let next_cap = (2 * cap).min(MAX_LINE);
-                    self.growing.resize(next_cap, 0);
+                    cap = (2 * cap).min(MAX_LINE);
+                    if self.growing.len() < cap {
+                        self.growing.resize(cap, 0);
+                    }
                 }
                 if discard {
                     loop {
@@ -317,6 +335,13 @@ impl State {
             if !v.is_null() {
                 if (*v).kind == 2 {
                     self.string = (*v).data.string;
+                    self.string_rem = if self.string.is_null() {
+                        0
+                    } else {
+                        core::ffi::CStr::from_ptr(self.string.cast())
+                            .to_bytes()
+                            .len()
+                    };
                 } else if (*v).kind == 4 {
                     let l = (*v).data.list;
                     self.item = if l.is_null() {
@@ -390,5 +415,18 @@ mod tests {
         assert_eq!(state.length, MAX_LINE - 1);
         assert_eq!(state.growing[MAX_LINE - 1], 0);
         assert!(state.growing[..MAX_LINE - 1].iter().all(|&b| b == b'x'));
+    }
+
+    #[test]
+    fn initial_file_read_cap_clamps_post_conversion_overflow_to_max_line() {
+        let min_cap = 2 * (retired::IOSIZE - 1);
+        assert_eq!(initial_file_read_cap(0), min_cap);
+        assert_eq!(initial_file_read_cap(100), min_cap);
+        assert_eq!(initial_file_read_cap(min_cap), min_cap);
+        assert_eq!(initial_file_read_cap(3000), 3000);
+        assert_eq!(initial_file_read_cap(MAX_LINE), MAX_LINE);
+        // After latin1->utf8 expands `growing` to > MAX_LINE, next line read must cap at MAX_LINE.
+        assert_eq!(initial_file_read_cap(5007), MAX_LINE);
+        assert_eq!(initial_file_read_cap(16384), MAX_LINE);
     }
 }
