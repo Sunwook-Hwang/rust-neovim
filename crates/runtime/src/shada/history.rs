@@ -1,14 +1,13 @@
 //! ShaDa entry ownership and bounded, timestamp-ordered history merging.
 use super::*;
 use crate::{
-    allocation::xcalloc,
     decoration::ApiDict,
-    maps::{self, Map},
     value::abi_types::HistoryEntry,
     value::{Value, control::clear::tv_clear},
 };
 use core::mem;
 use reovim_ui::api::helpers::{api_free_dict, api_free_string};
+use std::collections::HashMap;
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -97,24 +96,182 @@ pub(super) struct Entry {
     pub data: Data,
     pub extra: Native,
 }
-#[repr(C)]
-pub(super) struct Node {
-    pub(super) entry: Entry,
-    pub next: *mut Node,
-    prev: *mut Node,
+impl Entry {
+    pub(super) const fn zeroed() -> Self {
+        Self {
+            kind: 0,
+            owned: false,
+            timestamp: 0,
+            data: Data {
+                substitution: ptr::null_mut(),
+            },
+            extra: ptr::null_mut(),
+        }
+    }
 }
-#[repr(C)]
+impl Default for Entry {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+struct Slot {
+    entry: Entry,
+    key: Vec<u8>,
+    next: Option<usize>,
+    prev: Option<usize>,
+}
+
+/// Safe Rust indexed doubly-linked list with O(1) text deduplication and bounded eviction.
+#[derive(Default)]
 pub(super) struct List {
-    entries: *mut Node,
-    pub(super) first: *mut Node,
-    last: *mut Node,
-    free: *mut Node,
-    unused: *mut Node,
+    slots: Vec<Slot>,
+    first: Option<usize>,
+    last: Option<usize>,
+    free: Option<usize>,
     pub(super) limit: usize,
     length: usize,
-    by_text: Map,
+    by_text: HashMap<Vec<u8>, usize>,
 }
-#[repr(C)]
+
+impl List {
+    pub(super) fn init(&mut self, limit: usize) {
+        self.slots.clear();
+        self.slots.reserve(limit.min(1024));
+        self.first = None;
+        self.last = None;
+        self.free = None;
+        self.limit = limit;
+        self.length = 0;
+        self.by_text.clear();
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.slots.clear();
+        self.first = None;
+        self.last = None;
+        self.free = None;
+        self.length = 0;
+        self.by_text.clear();
+    }
+
+    pub(super) fn get_by_text(&self, key: &[u8]) -> Option<usize> {
+        self.by_text.get(key).copied()
+    }
+
+    pub(super) fn entry_at(&self, idx: usize) -> &Entry {
+        &self.slots[idx].entry
+    }
+
+    pub(super) fn replace_entry(&mut self, idx: usize, entry: Entry) -> Entry {
+        mem::replace(&mut self.slots[idx].entry, entry)
+    }
+
+    pub(super) fn remove(&mut self, idx: usize) -> Entry {
+        let removed_key = mem::take(&mut self.slots[idx].key);
+        let removed_idx = self.by_text.remove(&removed_key);
+        debug_assert_eq!(removed_idx, Some(idx));
+        let next = self.slots[idx].next;
+        let prev = self.slots[idx].prev;
+        if let Some(n) = next {
+            self.slots[n].prev = prev;
+        } else {
+            self.last = prev;
+        }
+        if let Some(p) = prev {
+            self.slots[p].next = next;
+        } else {
+            self.first = next;
+        }
+        self.slots[idx].next = self.free;
+        self.slots[idx].prev = None;
+        self.free = Some(idx);
+        self.length -= 1;
+        mem::take(&mut self.slots[idx].entry)
+    }
+
+    pub(super) fn find_insert_after(&self, timestamp: u64) -> Option<usize> {
+        let mut cur = self.last;
+        while let Some(idx) = cur {
+            if self.slots[idx].entry.timestamp <= timestamp {
+                break;
+            }
+            cur = self.slots[idx].prev;
+        }
+        cur
+    }
+
+    pub(super) fn insert_after(
+        &mut self,
+        mut after: Option<usize>,
+        key: Vec<u8>,
+        entry: Entry,
+    ) -> Option<Entry> {
+        let mut evicted = None;
+        if self.length == self.limit
+            && let Some(first_idx) = self.first
+        {
+            if after == Some(first_idx) {
+                after = None;
+            }
+            evicted = Some(self.remove(first_idx));
+        }
+        let idx = if let Some(free_idx) = self.free {
+            self.free = self.slots[free_idx].next;
+            self.slots[free_idx] = Slot {
+                entry,
+                key: key.clone(),
+                next: None,
+                prev: after,
+            };
+            free_idx
+        } else {
+            let idx = self.slots.len();
+            self.slots.push(Slot {
+                entry,
+                key: key.clone(),
+                next: None,
+                prev: after,
+            });
+            idx
+        };
+        self.by_text.entry(key).or_insert(idx);
+        self.length += 1;
+        let next = match after {
+            None => {
+                let old_first = self.first;
+                self.first = Some(idx);
+                old_first
+            }
+            Some(a) => {
+                let old_next = self.slots[a].next;
+                self.slots[a].next = Some(idx);
+                old_next
+            }
+        };
+        self.slots[idx].next = next;
+        match next {
+            None => self.last = Some(idx),
+            Some(n) => self.slots[n].prev = Some(idx),
+        }
+        evicted
+    }
+
+    pub(super) fn ordered_indices(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity(self.length);
+        let mut cur = self.first;
+        while let Some(idx) = cur {
+            out.push(idx);
+            cur = self.slots[idx].next;
+        }
+        out
+    }
+
+    pub(super) fn entry_mut(&mut self, idx: usize) -> &mut Entry {
+        &mut self.slots[idx].entry
+    }
+}
+
 pub(super) struct Merger {
     pub(super) list: List,
     merging: bool,
@@ -123,157 +280,57 @@ pub(super) struct Merger {
     last: Entry,
     kind: u8,
 }
-unsafe fn free<T>(p: *mut T) {
-    unsafe {
-        xfree(p.cast());
+impl Default for Merger {
+    fn default() -> Self {
+        Self {
+            list: List::default(),
+            merging: false,
+            reading: false,
+            iter: ptr::null(),
+            last: Entry::zeroed(),
+            kind: 0,
+        }
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_free_shada_entry(p: *mut Entry) {
+    // SAFETY: Caller supplies a nullable `Entry` whose owned pointers were allocated via `xmalloc`/API.
     unsafe {
         if p.is_null() || !(*p).owned {
             return;
         }
         let e = &mut *p;
         match e.kind {
-            -1 => free(e.data.unknown.bytes),
+            -1 => xfree(e.data.unknown.bytes.cast()),
             0 => {}
             1 => api_free_dict(e.data.header),
             2 => api_free_string(e.data.search.pattern),
-            3 => free(e.data.substitution),
-            4 => free(e.data.history.text),
+            3 => xfree(e.data.substitution.cast()),
+            4 => xfree(e.data.history.text.cast()),
             5 => {
                 let r = e.data.reg;
                 for i in 0..r.count {
                     api_free_string(*r.contents.add(i));
                 }
-                free(r.contents);
+                xfree(r.contents.cast());
             }
             6 => {
-                free(e.data.variable.name);
+                xfree(e.data.variable.name.cast());
                 tv_clear(&raw mut e.data.variable.value);
             }
-            7 | 8 | 10 | 11 => free(e.data.mark.filename),
+            7 | 8 | 10 | 11 => xfree(e.data.mark.filename.cast()),
             9 => {
                 let v = e.data.buffers;
                 for i in 0..v.count {
                     let b = *v.items.add(i);
-                    free(b.filename);
-                    free(b.extra);
+                    xfree(b.filename.cast());
+                    xfree(b.extra.cast());
                 }
-                free(v.items);
+                xfree(v.items.cast());
             }
             _ => {}
         }
-        free(e.extra);
+        xfree(e.extra.cast());
         e.extra = ptr::null_mut();
-    }
-}
-unsafe extern "C" fn reovim_shada_hmll_init(p: *mut List, size: usize) {
-    unsafe {
-        p.write(mem::zeroed());
-        let l = &mut *p;
-        l.limit = size;
-        l.entries = xcalloc(size, size_of::<Node>()).cast();
-        l.unused = l.entries;
-    }
-}
-const PTR: usize = size_of::<Native>();
-const CSTR: u32 = 2;
-unsafe extern "C" fn reovim_shada_hmll_remove(p: *mut List, node: *mut Node) {
-    unsafe {
-        let l = &mut *p;
-        if node.add(1) == l.unused {
-            l.unused = node;
-        } else {
-            debug_assert!(l.free.is_null());
-            l.free = node;
-        }
-        let mut text = (*node).entry.data.history.text;
-        let mut old: Native = ptr::null_mut();
-        maps::reovim_map_del(
-            &raw mut l.by_text,
-            (&raw mut text).cast(),
-            PTR,
-            CSTR,
-            PTR,
-            (&raw mut old).cast(),
-            ptr::null_mut(),
-        );
-        debug_assert!(!old.is_null());
-        let (next, prev) = ((*node).next, (*node).prev);
-        if next.is_null() {
-            l.last = prev;
-        } else {
-            (*next).prev = prev;
-        }
-        if prev.is_null() {
-            l.first = next;
-        } else {
-            (*prev).next = next;
-        }
-        l.length -= 1;
-        reovim_shada_free_shada_entry(&raw mut (*node).entry);
-    }
-}
-unsafe extern "C" fn reovim_shada_hmll_insert(
-    p: *mut List,
-    mut after: *mut Node,
-    entry: *const Entry,
-) {
-    unsafe {
-        let data = *entry;
-        if (*p).length == (*p).limit {
-            if after == (*p).first {
-                after = ptr::null_mut();
-            }
-            reovim_shada_hmll_remove(p, (*p).first);
-        }
-        let l = &mut *p;
-        let node = if l.free.is_null() {
-            let at = l.unused;
-            l.unused = at.add(1);
-            at
-        } else {
-            mem::replace(&mut l.free, ptr::null_mut())
-        };
-        (*node).entry = data;
-        let key = data.data.history.text;
-        let empty: Native = ptr::null_mut();
-        let mut new = false;
-        let slot = maps::reovim_map_put_ref(
-            &raw mut l.by_text,
-            (&raw const key).cast(),
-            PTR,
-            CSTR,
-            PTR,
-            (&raw const empty).cast(),
-            ptr::null_mut(),
-            &raw mut new,
-        )
-        .cast::<*mut Node>();
-        if new {
-            *slot = node;
-        }
-        l.length += 1;
-        (*node).prev = after;
-        if after.is_null() {
-            (*node).next = l.first;
-            l.first = node;
-        } else {
-            (*node).next = (*after).next;
-            (*after).next = node;
-        }
-        if (*node).next.is_null() {
-            l.last = node;
-        } else {
-            (*(*node).next).prev = node;
-        }
-    }
-}
-unsafe extern "C" fn reovim_shada_hmll_dealloc(p: *mut List) {
-    unsafe {
-        maps::reovim_map_destroy(&raw mut (*p).by_text);
-        free((*p).entries);
     }
 }
 unsafe extern "C" fn reovim_shada_hist_iter(
@@ -282,11 +339,12 @@ unsafe extern "C" fn reovim_shada_hist_iter(
     take: bool,
     out: *mut Entry,
 ) -> *const c_void {
+    // SAFETY: Caller supplies a valid history iterator handle and writable `out`.
     unsafe {
         let mut hist = MaybeUninit::<HistoryEntry>::uninit();
         let next = reovim_edit::input::reovim_hist_iter(it, kind, take, hist.as_mut_ptr().cast());
         // hist_iter only initializes the string pointer at end of iteration.
-        out.write(mem::zeroed());
+        out.write(Entry::zeroed());
         let ptr = hist.as_ptr();
         if !(*ptr).string.is_null() {
             let h = hist.assume_init();
@@ -312,6 +370,7 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
     source: *const Entry,
     iterate: bool,
 ) {
+    // SAFETY: Caller supplies a live `Merger` and readable `Entry` with NUL-terminated history text.
     unsafe {
         let e = *source;
         if iterate {
@@ -325,36 +384,25 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
                     reovim_shada_hist_iter((*p).iter, (*p).kind, (*p).reading, &raw mut (*p).last);
             }
         }
-        let l = &raw mut (*p).list;
-        let key = e.data.history.text;
-        let mut stored = ptr::null_mut();
-        let slot = maps::reovim_map_ref(
-            &raw mut (*l).by_text,
-            (&raw const key).cast(),
-            PTR,
-            CSTR,
-            PTR,
-            &raw mut stored,
-        )
-        .cast::<*mut Node>();
-        if !slot.is_null() {
-            let node = *slot;
-            if e.timestamp > (*node).entry.timestamp {
-                reovim_shada_hmll_remove(l, node);
+        let l = &mut (*p).list;
+        let key_bytes = CStr::from_ptr(e.data.history.text.cast()).to_bytes();
+        if let Some(idx) = l.get_by_text(key_bytes) {
+            let existing_ts = l.entry_at(idx).timestamp;
+            if e.timestamp > existing_ts {
+                let mut evicted = l.remove(idx);
+                reovim_shada_free_shada_entry(&raw mut evicted);
             } else {
-                if !iterate && e.timestamp == (*node).entry.timestamp {
-                    reovim_shada_free_shada_entry(&raw mut (*node).entry);
-                    (*node).entry = e;
-                    *stored.cast::<*mut u8>() = key;
+                if !iterate && e.timestamp == existing_ts {
+                    let mut old = l.replace_entry(idx, e);
+                    reovim_shada_free_shada_entry(&raw mut old);
                 }
                 return;
             }
         }
-        let mut after = (*l).last;
-        while !after.is_null() && (*after).entry.timestamp > e.timestamp {
-            after = (*after).prev;
+        let after = l.find_insert_after(e.timestamp);
+        if let Some(mut evicted) = l.insert_after(after, key_bytes.to_vec(), e) {
+            reovim_shada_free_shada_entry(&raw mut evicted);
         }
-        reovim_shada_hmll_insert(l, after, &raw const e);
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_hms_init(
@@ -364,8 +412,9 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_init(
     merge: bool,
     reading: bool,
 ) {
+    // SAFETY: Caller supplies a live `Merger` on the main thread.
     unsafe {
-        reovim_shada_hmll_init(&raw mut (*p).list, size);
+        (*p).list.init(size);
         (*p).merging = merge;
         (*p).reading = reading;
         (*p).iter = reovim_shada_hist_iter(ptr::null(), kind, reading, &raw mut (*p).last);
@@ -373,6 +422,7 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_init(
     }
 }
 pub(super) unsafe extern "C" fn reovim_shada_hms_insert_whole_neovim_history(p: *mut Merger) {
+    // SAFETY: Caller supplies an initialized `Merger`.
     unsafe {
         while (*p).last.kind != 0 {
             reovim_shada_hms_insert(p, &raw const (*p).last, false);
@@ -390,11 +440,11 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_to_he_array(
     idx: *mut i32,
     count: *mut i32,
 ) {
+    // SAFETY: Caller supplies an initialized `Merger` and writable `out`/`idx`/`count`.
     unsafe {
         let mut n = 0;
-        let mut node = (*p).list.first;
-        while !node.is_null() {
-            let e = (*node).entry;
+        for slot_idx in (*p).list.ordered_indices() {
+            let e = *(*p).list.entry_at(slot_idx);
             let text = e.data.history.text;
             out.add(n).write(HistoryEntry {
                 timestamp: e.timestamp,
@@ -404,14 +454,13 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_to_he_array(
                 additional: e.extra,
             });
             n += 1;
-            node = (*node).next;
         }
         *count = n as i32;
         *idx = n as i32 - 1;
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_hms_dealloc(p: *mut Merger) {
-    unsafe { reovim_shada_hmll_dealloc(&raw mut (*p).list) }
+pub(super) fn reovim_shada_hms_dealloc(p: &mut Merger) {
+    p.list.clear();
 }
 pub(super) extern "C" fn reovim_shada_hist_type2char(kind: i32) -> i32 {
     i32::from(
@@ -419,4 +468,58 @@ pub(super) extern "C" fn reovim_shada_hist_type2char(kind: i32) -> i32 {
             .get(kind as usize)
             .unwrap_or_else(|| std::process::abort()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_entry(ts: u64) -> Entry {
+        let mut e = Entry::zeroed();
+        e.kind = 4;
+        e.timestamp = ts;
+        e
+    }
+
+    #[test]
+    fn safe_history_list_orders_deduplicates_and_evicts() {
+        let mut list = List::default();
+        list.init(3);
+        assert!(
+            list.insert_after(None, b"b".to_vec(), test_entry(20))
+                .is_none()
+        );
+        let after = list.find_insert_after(10);
+        assert!(
+            list.insert_after(after, b"a".to_vec(), test_entry(10))
+                .is_none()
+        );
+        let after = list.find_insert_after(30);
+        assert!(
+            list.insert_after(after, b"c".to_vec(), test_entry(30))
+                .is_none()
+        );
+
+        let ordered: Vec<u64> = list
+            .ordered_indices()
+            .into_iter()
+            .map(|i| list.entry_at(i).timestamp)
+            .collect();
+        assert_eq!(ordered, vec![10, 20, 30]);
+        assert!(list.get_by_text(b"b").is_some());
+
+        // Inserting a 4th item evicts the oldest ("a", ts=10).
+        let after = list.find_insert_after(25);
+        let evicted = list
+            .insert_after(after, b"d".to_vec(), test_entry(25))
+            .unwrap();
+        assert_eq!(evicted.timestamp, 10);
+        assert!(list.get_by_text(b"a").is_none());
+        let ordered: Vec<u64> = list
+            .ordered_indices()
+            .into_iter()
+            .map(|i| list.entry_at(i).timestamp)
+            .collect();
+        assert_eq!(ordered, vec![20, 25, 30]);
+    }
 }

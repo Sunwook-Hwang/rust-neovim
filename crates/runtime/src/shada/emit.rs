@@ -489,12 +489,11 @@ unsafe fn write_records(
             if enabled {
                 let history = &mut w.histories[idx];
                 reovim_shada_hms_insert_whole_neovim_history(history);
-                let mut node = history.list.first;
-                while !node.is_null() {
-                    if reovim_shada_pack_pfreed_entry(out, &raw mut (*node).entry, o.limit) == 2 {
+                for slot_idx in history.list.ordered_indices() {
+                    let entry_ptr = history.list.entry_mut(slot_idx) as *mut Entry;
+                    if reovim_shada_pack_pfreed_entry(out, entry_ptr, o.limit) == 2 {
                         return 2;
                     }
-                    node = (*node).next;
                 }
                 if result == 2 {
                     return 2;
@@ -524,7 +523,7 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
             reg_lines: resolve_reg_lines(option(b'<'), option(b'"')),
             history: [false; 5],
         };
-        let state = xcalloc(1, size_of::<WriterState>()).cast::<WriterState>();
+        let mut state = Box::new(WriterState::new_zeroed(mem::zeroed(), mem::zeroed()));
         let w = &mut *state;
         let mut removable: Set = mem::zeroed();
         let p_hi = *crate::startup::globals_retired::p_hi.get().cast::<i64>();
@@ -552,7 +551,6 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
         maps::reovim_set_destroy(&raw mut removable);
         (out.flush)(&mut out);
         maps::reovim_set_destroy(&raw mut w.variables);
-        xfree(state.cast());
         result
     }
 }

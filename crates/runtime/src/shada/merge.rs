@@ -18,7 +18,6 @@ pub(super) struct FileMarks {
     pub extra_count: usize,
     pub timestamp: u64,
 }
-#[repr(C)]
 pub(super) struct WriterState {
     pub histories: [Merger; 5],
     pub globals: [Entry; 26],
@@ -31,6 +30,23 @@ pub(super) struct WriterState {
     pub replacement: Entry,
     pub variables: Set,
     pub files: Map,
+}
+impl WriterState {
+    pub(super) fn new_zeroed(variables: Set, files: Map) -> Self {
+        Self {
+            histories: core::array::from_fn(|_| Merger::default()),
+            globals: [Entry::zeroed(); 26],
+            numbered: [Entry::zeroed(); 10],
+            registers: [Entry::zeroed(); 37],
+            jumps: [Entry::zeroed(); 100],
+            jumps_size: 0,
+            search: Entry::zeroed(),
+            substitute: Entry::zeroed(),
+            replacement: Entry::zeroed(),
+            variables,
+            files,
+        }
+    }
 }
 use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
 use crate::upcalls_l3::{

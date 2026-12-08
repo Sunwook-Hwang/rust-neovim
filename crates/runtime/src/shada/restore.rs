@@ -483,10 +483,16 @@ impl Restore {
 pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
     unsafe {
         let h = retired::restore();
-        let mut state: Restore = mem::zeroed();
-        state.oldfiles = get_vim_var_list(h.oldfiles);
-        state.force = flags & 4 != 0;
-        state.marks = flags & 2 != 0;
+        let mut state = Restore {
+            files: mem::zeroed(),
+            changed: mem::zeroed(),
+            names: mem::zeroed(),
+            oldfiles: get_vim_var_list(h.oldfiles),
+            force: flags & 4 != 0,
+            marks: flags & 2 != 0,
+            get_old: false,
+            histories: core::array::from_fn(|_| Merger::default()),
+        };
         state.get_old = flags & (8 | 4) != 0
             && (state.force || state.oldfiles.is_null() || (*state.oldfiles).len == 0);
         let mut wanted = 0;
