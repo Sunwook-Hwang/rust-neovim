@@ -24,11 +24,7 @@ pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_cmd_vim_mkdir_emsg as vim_mkdir_emsg,
 };
 
-#[inline]
-pub unsafe fn expand_env_save(src: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated string pointer.
-    unsafe { crate::environment::expand::expand_env_save(src.cast_const()) }
-}
+pub(super) use crate::environment::expand::expand_env_save;
 
 #[cfg(windows)]
 pub(super) use crate::ffi::libc_ext::_fseeki64;

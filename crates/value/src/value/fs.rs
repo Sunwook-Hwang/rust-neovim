@@ -1436,7 +1436,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                     || *name.add(1) == 0)
                 && !(tilde_file && *name.add(1) == 0)
             {
-                *filename = retired::expand_env_save(name);
+                *filename = retired::expand_env_save(name.cast_const());
                 crate::allocation::xfree((*buffer).cast());
                 *buffer = *filename;
                 if (*filename).is_null() {
@@ -1487,7 +1487,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             let mut temporary = ptr::null_mut();
             let mut path = if !full && !home {
                 temporary = if **filename == b'~' {
-                    retired::expand_env_save(*filename)
+                    retired::expand_env_save((*filename).cast_const())
                 } else {
                     crate::paths::full_name_save(*filename, false)
                 };
