@@ -2934,6 +2934,7 @@ mod consts;
 mod direct;
 pub mod editor_state;
 pub mod eval_retired;
+pub mod ffi_bridge;
 pub mod frame;
 pub mod frame_store;
 pub mod retired;

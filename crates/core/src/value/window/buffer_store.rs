@@ -458,6 +458,12 @@ impl BufferStore {
         self.arena.contains(id)
     }
 
+    /// Iterates over all live `(BufferId, &Buffer)` pairs.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (BufferId, &Buffer)> {
+        self.arena.iter()
+    }
+
     /// Looks up a live buffer by its 1-based Neovim `fnum`.
     pub fn by_fnum(&self, fnum: i32) -> Option<BufferId> {
         self.arena

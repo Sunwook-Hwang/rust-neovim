@@ -190,6 +190,12 @@ impl TabpageStore {
         self.arena.contains(id)
     }
 
+    /// Iterates over all live `(TabpageId, &Tabpage)` pairs.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (TabpageId, &Tabpage)> {
+        self.arena.iter()
+    }
+
     /// Looks up a live tabpage by its 1-based Neovim `handle`.
     pub fn by_handle(&self, handle: i32) -> Option<TabpageId> {
         self.order

@@ -523,6 +523,12 @@ impl WindowStore {
         self.arena.contains(id)
     }
 
+    /// Iterates over all live `(WindowId, &Window)` pairs.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (WindowId, &Window)> {
+        self.arena.iter()
+    }
+
     /// Looks up a live window by its Neovim handle (`>= 1000`).
     pub fn by_handle(&self, handle: i32) -> Option<WindowId> {
         self.arena
