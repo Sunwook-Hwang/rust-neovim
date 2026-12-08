@@ -195,37 +195,51 @@ pub mod input_hf {
     }
 }
 
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `cmdhist.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
-entry!("get_hislen",entry_get_hislen,()->i32,reovim_history_length());
-entry!("get_histentry",entry_get_histentry,(kind:i32)->*mut HistoryEntry,reovim_history_table(kind));
-entry!("set_histentry",entry_set_histentry,(kind:i32,entry:*mut HistoryEntry)->(),
-    reovim_history_set_table(kind,entry));
-entry!("get_hisidx",entry_get_hisidx,(kind:i32)->*mut i32,reovim_history_index_pointer(kind));
-entry!("get_hisnum",entry_get_hisnum,(kind:i32)->*mut i32,reovim_history_number_pointer(kind));
-entry!("hist_char2type",entry_hist_char2type,(c:i32)->i32,reovim_hist_char2type(c));
-entry!("get_history_arg",entry_get_history_arg,(xp:*mut c_void,idx:i32)->*mut u8,
-    reovim_get_history_arg(xp,idx));
-entry!("init_history",entry_init_history,()->(),reovim_init_history());
-entry!("add_to_history",entry_add_to_history,
-    (kind:i32,text:*const u8,length:usize,in_map:bool,sep:i32)->(),
-    reovim_add_to_history(kind,text,length,in_map,sep));
-entry!("clr_history",entry_clr_history,(kind:i32)->i32,reovim_clr_history(kind));
-entry!("f_histadd",entry_f_histadd,(argvars:*mut Value,rettv:*mut Value,fptr:HistoryFunctionData)->(),
-    reovim_f_histadd(argvars,rettv,fptr));
-entry!("f_histdel",entry_f_histdel,(argvars:*mut Value,rettv:*mut Value,fptr:HistoryFunctionData)->(),
-    reovim_f_histdel(argvars,rettv,fptr));
-entry!("f_histget",entry_f_histget,(argvars:*mut Value,rettv:*mut Value,fptr:HistoryFunctionData)->(),
-    reovim_f_histget(argvars,rettv,fptr));
-entry!("f_histnr",entry_f_histnr,(argvars:*mut Value,rettv:*mut Value,fptr:HistoryFunctionData)->(),
-    reovim_f_histnr(argvars,rettv,fptr));
-entry!("ex_history",entry_ex_history,(eap:*mut c_void)->(),reovim_ex_history(eap));
-entry!("hist_iter",entry_hist_iter,
-    (iter:*const c_void,kind:u8,zero:bool,hist:*mut HistoryEntry)->*const c_void,
-    reovim_hist_iter(iter,kind,zero,hist));
-entry!("hist_get_array",entry_hist_get_array,
-    (kind:u8,new_hisidx:*mut *mut i32,new_hisnum:*mut *mut i32)->*mut HistoryEntry,
-    reovim_hist_get_array(kind,new_hisidx,new_hisnum));
+macro_rules! entry {
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
+        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, $body);
+    };
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        entry!(@emit $c, $name, ($($arg: $ty),*) -> $ret, {
+            // SAFETY: Caller upholds the C entry-point contract of the retired `cmdhist.c`.
+            unsafe { $body }
+        });
+    };
+    (@emit $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `cmdhist.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+}
+entry!("get_hislen", entry_get_hislen, () -> i32, safe reovim_history_length());
+entry!("get_histentry", entry_get_histentry, (kind: i32) -> *mut HistoryEntry, safe reovim_history_table(kind));
+entry!("set_histentry", entry_set_histentry, (kind: i32, entry: *mut HistoryEntry) -> (),
+    reovim_history_set_table(kind, entry));
+entry!("get_hisidx", entry_get_hisidx, (kind: i32) -> *mut i32, safe reovim_history_index_pointer(kind));
+entry!("get_hisnum", entry_get_hisnum, (kind: i32) -> *mut i32, safe reovim_history_number_pointer(kind));
+entry!("hist_char2type", entry_hist_char2type, (c: i32) -> i32, safe reovim_hist_char2type(c));
+entry!("get_history_arg", entry_get_history_arg, (xp: *mut c_void, idx: i32) -> *mut u8,
+    reovim_get_history_arg(xp, idx));
+entry!("init_history", entry_init_history, () -> (), safe reovim_init_history());
+entry!("add_to_history", entry_add_to_history,
+    (kind: i32, text: *const u8, length: usize, in_map: bool, sep: i32) -> (),
+    reovim_add_to_history(kind, text, length, in_map, sep));
+entry!("clr_history", entry_clr_history, (kind: i32) -> i32, safe reovim_clr_history(kind));
+entry!("f_histadd", entry_f_histadd, (argvars: *mut Value, rettv: *mut Value, fptr: HistoryFunctionData) -> (),
+    reovim_f_histadd(argvars, rettv, fptr));
+entry!("f_histdel", entry_f_histdel, (argvars: *mut Value, rettv: *mut Value, fptr: HistoryFunctionData) -> (),
+    reovim_f_histdel(argvars, rettv, fptr));
+entry!("f_histget", entry_f_histget, (argvars: *mut Value, rettv: *mut Value, fptr: HistoryFunctionData) -> (),
+    reovim_f_histget(argvars, rettv, fptr));
+entry!("f_histnr", entry_f_histnr, (argvars: *mut Value, rettv: *mut Value, fptr: HistoryFunctionData) -> (),
+    reovim_f_histnr(argvars, rettv, fptr));
+entry!("ex_history", entry_ex_history, (eap: *mut c_void) -> (), reovim_ex_history(eap));
+entry!("hist_iter", entry_hist_iter,
+    (iter: *const c_void, kind: u8, zero: bool, hist: *mut HistoryEntry) -> *const c_void,
+    reovim_hist_iter(iter, kind, zero, hist));
+entry!("hist_get_array", entry_hist_get_array,
+    (kind: u8, new_hisidx: *mut *mut i32, new_hisnum: *mut *mut i32) -> *mut HistoryEntry,
+    reovim_hist_get_array(kind, new_hisidx, new_hisnum));

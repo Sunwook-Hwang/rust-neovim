@@ -3710,7 +3710,7 @@ export!(reovim_ins_compl_continue_search,(line:*mut u8)->(),{
     } else if matches!(compl_state(|s| s.mode.get()),3|16|19) {compl_state(|s| s.continuation.set(1|4));} else {compl_state(|s| s.continuation.set(0));}
 });
 export!(reovim_expand_by_function,(kind:i32,base:*mut u8,callback:*mut Callback)->(),{
-    let mut callback=callback;let state=();let original_mode= *crate::input::state::state_hf::mode();
+    let mut callback=callback;let original_mode= *crate::input::state::state_hf::mode();
     if callback.is_null() {let name=reovim_get_complete_funcname(kind);if *name==0 {return;}callback=reovim_get_insert_callback(kind);}
     let empty=c"".as_ptr().cast_mut().cast();
     let mut arguments=[Value{kind:1,lock:0,data:crate::value::Payload{number:0}},Value{kind:2,lock:0,data:crate::value::Payload{string:if base.is_null() {empty} else {base}}},Value{kind:0,lock:0,data:crate::value::Payload{number:0}}];
@@ -4015,7 +4015,7 @@ export!(reovim_get_cmdline_compl_info,(line:*mut u8,column:i32)->i32,{
     compl_state(|s| s.length.set(column-compl_state(|s| s.column.get())));1
 });
 export!(reovim_get_userdefined_compl_info,(column:i32,callback:*mut Callback,start_column:*mut i32)->i32,{
-    let mut callback=callback;let is_source= !callback.is_null();let state=();let mode= *crate::input::state::state_hf::mode();
+    let mut callback=callback;let is_source= !callback.is_null();let mode= *crate::input::state::state_hf::mode();
     if !is_source {
         let name=reovim_get_complete_funcname(compl_state(|s| s.mode.get()));if *name==0 {let option=if compl_state(|s| s.mode.get())==12 {c"completefunc"} else {c"omnifunc"};crate::input::argument_error(host::option_not_set(),option.as_ptr().cast());return 0;}callback=reovim_get_insert_callback(compl_state(|s| s.mode.get()));
     }

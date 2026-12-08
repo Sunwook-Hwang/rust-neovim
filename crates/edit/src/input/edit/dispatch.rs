@@ -46,7 +46,7 @@ unsafe fn quickfix(text: *const u8) -> i32 {
 // Its cookie borrows the process-lifetime input Host and is not retained after do_cmdline.
 unsafe extern "C-unwind" fn command_key_line(
     prompt: i32,
-    cookie: *mut core::ffi::c_void,
+    _cookie: *mut core::ffi::c_void,
     indent: i32,
     concatenate: bool,
 ) -> *mut u8 {
