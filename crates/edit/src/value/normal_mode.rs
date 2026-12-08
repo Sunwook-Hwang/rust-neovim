@@ -968,9 +968,7 @@ fn nv_mark_move_to_opt(
 /// # Safety
 /// Raw pointer arguments satisfy the normal-mode C ABI contract.
 pub unsafe fn reovim_nv_mark_move_to(cap: &mut Command, flags: i32, fm: *mut c_void) -> i32 {
-    // SAFETY: Caller guarantees `fm` is either null or a valid mutable `Mark`.
-    let mark = unsafe { fm.cast::<crate::value::marks::Mark>().as_mut() };
-    nv_mark_move_to_opt(cap, flags, mark)
+    with_mark_mut(fm, |mark| nv_mark_move_to_opt(cap, flags, mark))
 }
 use reovim_nv_mark_move_to as nv_mark_move_to;
 
@@ -1108,12 +1106,11 @@ const FDO_MARK: usize = 3;
 const FDO_JUMP: usize = 4;
 
 fn cursor() -> *mut Pos {
-    // SAFETY: Single-threaded editor runtime; `curwin` is a live initialized window.
-    unsafe {
-        reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
-            .field(reovim_state::typed_refs::win::CURSOR)
+    retired::callbacks::with_curwin_mut(|w| {
+        w.as_ref()
+            .field_ptr(reovim_state::typed_refs::win::CURSOR)
             .cast::<Pos>()
-    }
+    })
 }
 fn cursor_pos() -> Pos {
     retired::callbacks::cursor_pos()
@@ -1470,10 +1467,7 @@ pub fn reovim_nv_percent(cap: &mut Command) {
         // "%" : go to matching paren
         set_motion(cap, MT_CHAR_WISE);
         set_use_reg1(cap);
-        let matched = with_operator_mut(cap, |o| {
-            // SAFETY: `find_match` returns null or a valid `Pos` for the current match.
-            unsafe { retired::callbacks::find_match(o).as_ref().copied() }
-        });
+        let matched = with_operator_mut(cap, retired::callbacks::find_match);
         match matched {
             None => clear_cap_op_beep(cap),
             Some(pos) => {

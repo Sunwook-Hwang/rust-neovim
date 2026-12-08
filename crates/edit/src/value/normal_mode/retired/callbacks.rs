@@ -613,9 +613,10 @@ pub(in crate::value::normal_mode) fn search_char(
 }
 pub(in crate::value::normal_mode) fn find_match(
     oap: &mut crate::input::buffer::OperatorArguments,
-) -> *mut Pos {
-    // SAFETY: Single-threaded editor runtime; `oap` is a live `OperatorArguments`.
-    unsafe { findmatch((&raw mut *oap).cast(), 0) }
+) -> Option<Pos> {
+    // SAFETY: Single-threaded editor runtime; `oap` is a live `OperatorArguments`
+    // and `findmatch` returns null or a valid `Pos` for the current match.
+    unsafe { findmatch((&raw mut *oap).cast(), 0).as_ref().copied() }
 }
 pub(in crate::value::normal_mode) fn find_sent(dir: i32, count: i32) -> bool {
     findsent(dir, count) != 0
