@@ -1083,7 +1083,8 @@ pub(in super::super) fn encode_garray(
     label: &CStr,
     format: i32,
 ) -> i32 {
-    let types = (format >= 2).then(|| core::array::from_fn(crate::value::decode::msgpack_type_list));
+    let types =
+        (format >= 2).then(|| core::array::from_fn(crate::value::decode::msgpack_type_list));
     // SAFETY: `reovim_get_copyID` runs on the editor main thread and atomically yields a fresh copy ID.
     let copy_id = unsafe { reovim_get_copyID() };
     dispatch_walk(

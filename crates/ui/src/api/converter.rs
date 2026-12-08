@@ -214,9 +214,12 @@ pub(crate) fn output(ctx: &mut Context, event: &encoding::Event) -> bool {
                 floating: event.floating,
             },
         }),
-        6 | 7 => ctx
-            .stack
-            .push(bytes_to_object(ctx.arena, ctx.reuse, event.bytes, event.length)),
+        6 | 7 => ctx.stack.push(bytes_to_object(
+            ctx.arena,
+            ctx.reuse,
+            event.bytes,
+            event.length,
+        )),
         14 => ctx.stack.push(Object {
             kind: 5,
             data: ApiData {
@@ -378,20 +381,15 @@ pub fn object_to_vim(obj: &mut Object, tv: &mut Value, take: bool) {
         *tv = Value::from_scalar(value::ScalarSnapshot::Special(0), 0);
         return;
     }
-    if !matches!(
-        obj.kind,
-        1..=10 | crate::script::api_object::SCRIPT_REF
-    ) {
+    if !matches!(obj.kind, 1..=10 | crate::script::api_object::SCRIPT_REF) {
         return;
     }
     // SAFETY: `obj.kind` selects the active `obj.data` union field and container allocations run on the main thread.
     unsafe {
         match obj.kind {
             1 => {
-                *tv = Value::from_scalar(
-                    value::ScalarSnapshot::Bool(i32::from(obj.data.boolean)),
-                    0,
-                );
+                *tv =
+                    Value::from_scalar(value::ScalarSnapshot::Bool(i32::from(obj.data.boolean)), 0);
             }
             2 | 8..=10 => {
                 *tv = Value::from_scalar(value::ScalarSnapshot::Number(obj.data.integer), 0);
@@ -650,7 +648,10 @@ mod tests {
         let mut nil_obj = helpers::nil();
         let mut out = Value::unknown();
         object_to_vim(&mut nil_obj, &mut out, false);
-        assert_eq!(out.scalar_snapshot(), Some(value::ScalarSnapshot::Special(0)));
+        assert_eq!(
+            out.scalar_snapshot(),
+            Some(value::ScalarSnapshot::Special(0))
+        );
 
         let mut unknown_obj = Object {
             kind: 99,

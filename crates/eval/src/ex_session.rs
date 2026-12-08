@@ -172,11 +172,7 @@ pub(super) unsafe fn ses_winsizes(
 
 /// # Safety
 /// `file` is a live writable Native FILE stream and `frame` is an acyclic live frame tree.
-pub(super) unsafe fn ses_win_rec(
-    file: *mut c_void,
-    frame: LiveFrame<'_>,
-    ssop_flags: u32,
-) -> i32 {
+pub(super) unsafe fn ses_win_rec(file: *mut c_void, frame: LiveFrame<'_>, ssop_flags: u32) -> i32 {
     // SAFETY: Caller guarantees `file` is a live writable Native FILE stream and `frame` is acyclic.
     unsafe {
         let layout = frame.layout_raw();

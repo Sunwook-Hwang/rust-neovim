@@ -5237,9 +5237,10 @@ fn win_new_tabpage(
             super::host::set_first_win(ptr::null_mut());
             super::host::set_last_win(ptr::null_mut());
         }
-        if let (Some(mut new_tab), Some(old_tab)) =
-            (LiveTabpageMut::from_raw(tab), old_ref.and_then(find_tabpage_by_ref))
-        {
+        if let (Some(mut new_tab), Some(old_tab)) = (
+            LiveTabpageMut::from_raw(tab),
+            old_ref.and_then(find_tabpage_by_ref),
+        ) {
             copy_live_string(&mut new_tab, old_tab, tb::LOCALDIR);
         }
         super::host::set_current_tab(tab);
@@ -5367,8 +5368,7 @@ fn close_others(message: i32, force: i32) {
     unsafe {
         let mut window = *super::host::first_win();
         while let Some(w_ref) = WindowRef::from_raw(window)
-            && super::host::curtab_live()
-                .is_some_and(|ct| super::tabpage_win_valid_live(ct, w_ref))
+            && super::host::curtab_live().is_some_and(|ct| super::tabpage_win_valid_live(ct, w_ref))
         {
             let Some(mut live_win) = LiveWindowMut::from_raw(window) else {
                 break;
@@ -6120,7 +6120,10 @@ fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -
     let old_parent_ref = if floating {
         None
     } else {
-        live_win.frame().and_then(LiveFrame::parent).map(LiveFrame::raw)
+        live_win
+            .frame()
+            .and_then(LiveFrame::parent)
+            .map(LiveFrame::raw)
     };
     let had_diff = live_win.read(win::DIFF) != 0;
     let is_last_window = |w_ref: WindowRef| {
@@ -6279,7 +6282,8 @@ fn win_close(live_win: Option<LiveWindow<'_>>, free_buffer: bool, force: bool) -
             );
             return 0;
         }
-        if !super::host::curtab_live().is_some_and(|ct| super::tabpage_win_valid_live(ct, win_ref)) {
+        if !super::host::curtab_live().is_some_and(|ct| super::tabpage_win_valid_live(ct, win_ref))
+        {
             return 0;
         }
         if one_window(window, ptr::null_mut())
@@ -6765,8 +6769,7 @@ fn win_new_float_live<'a>(
             i32::from(
                 !status.is_null()
                     && *status != 0
-                    && (super::host::last_status_val() == 1
-                        || super::host::last_status_val() == 2),
+                    && (super::host::last_status_val() == 1 || super::host::last_status_val() == 2),
             ),
         );
         for field_off in [win::BAR_HEIGHT, win::HSEP, win::VSEP] {
@@ -7522,18 +7525,15 @@ fn do_window(command: i32, mut count: i32, mut extra: i32) {
             return;
         }
         106 | 107 => {
-            if let (Some(ct), Some(cw)) =
-                (super::host::curtab_live(), super::host::curwin_live())
-                && let Some(target) =
-                    neighbor_frame_live::<true>(ct, cw, command == 107, count_one)
+            if let (Some(ct), Some(cw)) = (super::host::curtab_live(), super::host::curwin_live())
+                && let Some(target) = neighbor_frame_live::<true>(ct, cw, command == 107, count_one)
             {
                 win_goto(Some(target));
             }
             return;
         }
         104 | 108 => {
-            if let (Some(ct), Some(cw)) =
-                (super::host::curtab_live(), super::host::curwin_live())
+            if let (Some(ct), Some(cw)) = (super::host::curtab_live(), super::host::curwin_live())
                 && let Some(target) =
                     neighbor_frame_live::<false>(ct, cw, command == 104, count_one)
             {
@@ -7638,8 +7638,8 @@ fn do_window(command: i32, mut count: i32, mut extra: i32) {
                 count
             } else {
                 super::host::rows_val()
-                    - retired::reovim_window_min_ch()
-                        .load(core::sync::atomic::Ordering::Relaxed) as i32
+                    - retired::reovim_window_min_ch().load(core::sync::atomic::Ordering::Relaxed)
+                        as i32
             };
             win_setheight_win(height, super::host::curwin_live_mut());
             return;
@@ -7663,9 +7663,7 @@ fn do_window(command: i32, mut count: i32, mut extra: i32) {
             return;
         }
         13 => {
-            if super::host::curbuf_live()
-                .is_some_and(|b| super::host::buffer_type_live(b, false))
-            {
+            if super::host::curbuf_live().is_some_and(|b| super::host::buffer_type_live(b, false)) {
                 eval_retired::reovim_window_view_quickfix();
             }
             return;

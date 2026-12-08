@@ -415,7 +415,14 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
         }
         let in_terminal_mode = *STATE & 0x80 != 0;
         if reovim_terminal_suspended(term) && in_terminal_mode {
-            curwin.write(win::CURSOR, Position { line: n, col: 0, extra: 0 });
+            curwin.write(
+                win::CURSOR,
+                Position {
+                    line: n,
+                    col: 0,
+                    extra: 0,
+                },
+            );
         } else {
             let off = if in_terminal_mode {
                 0
@@ -424,10 +431,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
             } else {
                 -1
             };
-            crate::cursor::reovim_coladvance(
-                curwin.raw(),
-                (read::<i32>(term, h.col) + off).max(0),
-            );
+            crate::cursor::reovim_coladvance(curwin.raw(), (read::<i32>(term, h.col) + off).max(0));
         }
     }
 }
@@ -449,8 +453,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
                 .buffer()
                 .is_some_and(|b| b.raw() == live_buf.raw())
             {
-                if crate::value::window::host::curwin_live()
-                    .is_some_and(|cw| cw.raw() == win.raw())
+                if crate::value::window::host::curwin_live().is_some_and(|cw| cw.raw() == win.raw())
                     && reovim_terminal_is_focused(term)
                 {
                     reovim_terminal_check_cursor();
@@ -473,7 +476,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
             bump_fmark_line(last_mark, n, added);
         }
         let count = live_buf.as_ref().read(buf::INFOS_SIZE);
-        let items_ptr = live_buf.as_ref().read(buf::INFOS_ITEMS).cast::<*mut c_void>();
+        let items_ptr = live_buf
+            .as_ref()
+            .read(buf::INFOS_ITEMS)
+            .cast::<*mut c_void>();
         let items = if items_ptr.is_null() || count == 0 {
             &[]
         } else {

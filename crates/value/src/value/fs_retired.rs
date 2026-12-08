@@ -253,6 +253,10 @@ mod tests {
         let long = [b'x'; 2000];
         let truncated = format_scope_error(&long, &mut buf);
         assert_eq!(truncated.to_bytes().len(), 1024);
-        assert!(truncated.to_bytes().starts_with(b"E475: Invalid value for argument scope: "));
+        assert!(
+            truncated
+                .to_bytes()
+                .starts_with(b"E475: Invalid value for argument scope: ")
+        );
     }
 }
