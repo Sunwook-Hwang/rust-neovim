@@ -75,7 +75,7 @@ impl FuncCallError {
 
 /// Safe `const` empty `GArray` (replaces `mem::zeroed::<GArray>()`).
 #[inline]
-pub(super) const fn empty_garray() -> GArray {
+const fn empty_garray() -> GArray {
     GArray {
         len: 0,
         maxlen: 0,
@@ -87,7 +87,7 @@ pub(super) const fn empty_garray() -> GArray {
 
 /// Safe `const` unknown `Value` (replaces `MaybeUninit::<Value>::uninit()`).
 #[inline]
-pub(super) const fn empty_value() -> Value {
+const fn empty_value() -> Value {
     Value::from_scalar(crate::value::ScalarSnapshot::Unknown, 0)
 }
 
@@ -98,41 +98,41 @@ const fn number_value(number: i64) -> Value {
 }
 
 /// RAII wrapper for an `xmalloc`-allocated NUL-terminated C string.
-pub(super) struct OwnedXString(*mut u8);
+struct OwnedXString(*mut u8);
 
 impl OwnedXString {
     #[inline]
-    pub(super) const fn null() -> Self {
+    const fn null() -> Self {
         Self(ptr::null_mut())
     }
 
     #[inline]
-    pub(super) const fn from_raw(ptr: *mut u8) -> Self {
+    const fn from_raw(ptr: *mut u8) -> Self {
         Self(ptr)
     }
 
     #[inline]
-    pub(super) fn is_null(&self) -> bool {
+    fn is_null(&self) -> bool {
         self.0.is_null()
     }
 
     #[inline]
-    pub(super) fn as_ptr(&self) -> *const u8 {
+    fn as_ptr(&self) -> *const u8 {
         self.0
     }
 
     #[inline]
-    pub(super) fn as_mut_ptr(&mut self) -> *mut u8 {
+    fn as_mut_ptr(&mut self) -> *mut u8 {
         self.0
     }
 
     #[inline]
-    pub(super) fn slot_mut(&mut self) -> &mut *mut u8 {
+    fn slot_mut(&mut self) -> &mut *mut u8 {
         &mut self.0
     }
 
     #[inline]
-    pub(super) fn clear(&mut self) {
+    fn clear(&mut self) {
         if !self.0.is_null() {
             // SAFETY: `self.0` was allocated by `xmalloc` / `xstrnsave`.
             unsafe { crate::allocation::xfree(self.0.cast()) };
@@ -141,7 +141,7 @@ impl OwnedXString {
     }
 
     #[inline]
-    pub(super) fn into_raw(mut self) -> *mut u8 {
+    fn into_raw(mut self) -> *mut u8 {
         let ptr = self.0;
         self.0 = ptr::null_mut();
         ptr

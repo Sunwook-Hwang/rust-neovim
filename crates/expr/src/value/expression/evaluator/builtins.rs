@@ -15,7 +15,7 @@ evaluation!(f_max,reovim_f_max,(e,args:*mut Value,ret:*mut Value)->(),{unsafe{ma
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 evaluation!(f_min,reovim_f_min,(e,args:*mut Value,ret:*mut Value)->(),{unsafe{max_min(&e.expression,args,ret,false);}});
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-evaluation!(f_json_encode,reovim_f_json_encode,(e,args:*mut Value,ret:*mut Value)->(),{unsafe{(*ret).kind=STRING;(*ret).data.string=parser::reovim_encode_tv2json(args,ptr::null_mut());}});
+evaluation!(f_json_encode,reovim_f_json_encode,(e,args:*mut Value,ret:*mut Value)->(),{unsafe{(*ret).kind=STRING;(*ret).data.string=parser::encode_tv2json(e,args,ptr::null_mut());}});
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
 evaluation!(f_match,reovim_f_match,(e,args:*mut Value,ret:*mut Value)->(),{unsafe{find_some_match(e,args,ret,0);}});
 // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
