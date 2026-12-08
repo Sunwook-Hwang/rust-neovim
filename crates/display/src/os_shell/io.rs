@@ -68,14 +68,12 @@ fn append(line: &mut [u8], explicit_len: bool) -> i32 {
     pos.line
 }
 pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
+    use reovim_state::typed_refs::buf;
     let size = data.len();
-    // SAFETY: `current_buf()` points to a live `buf_T` on the main thread.
-    let binary = unsafe {
-        let current = crate::value::window::host::current_buf();
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
-            .read(reovim_state::typed_refs::buf::BINARY)
-            != 0
-    };
+    let binary = crate::value::window::host::curbuf_live()
+        .expect("live curbuf")
+        .read(buf::BINARY)
+        != 0;
     let (lines, mut start) = split_output_lines(data, binary);
     for (line_start, line_len) in lines {
         append(&mut data[line_start..line_start + line_len], true);
@@ -89,13 +87,13 @@ pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
     } else {
         0
     };
-    // SAFETY: `current_buf()` points to a live `buf_T` on the main thread, and `reovim_upcall_l6u_flush()` flushes UI output.
+    if eof {
+        crate::value::window::host::curbuf_live_mut()
+            .expect("live curbuf")
+            .write(buf::NOEOL_LINE, lnum);
+    }
+    // SAFETY: `reovim_upcall_l6u_flush()` flushes UI output on the main editor thread.
     unsafe {
-        if eof {
-            let current = crate::value::window::host::current_buf();
-            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current)
-                .write(reovim_state::typed_refs::buf::NOEOL_LINE, lnum);
-        }
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
     start

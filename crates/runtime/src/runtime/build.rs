@@ -85,24 +85,16 @@ fn next_option(rest: &mut &[u8], buf: &mut [u8]) -> usize {
 }
 
 pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
-    // SAFETY: Main-thread rebuild of runtime search path from global `p_pp` and `p_rtp`.
-    unsafe {
-        let mut work = Builder {
-            seen: HashSet::new(),
-            items: Vec::new(),
-            after: Vec::new(),
-        };
-        let mut buf = vec![0; path_limit()];
-        let mut packages = Vec::new();
-        let mut pack_used = HashMap::new();
-        let mut pp_rest = CStr::from_ptr(
-            (*crate::startup::globals_retired::p_pp
-                .get()
-                .cast_const()
-                .cast::<*mut u8>())
-            .cast(),
-        )
-        .to_bytes();
+    let mut work = Builder {
+        seen: HashSet::new(),
+        items: Vec::new(),
+        after: Vec::new(),
+    };
+    let mut buf = vec![0; path_limit()];
+    let mut packages = Vec::new();
+    let mut pack_used = HashMap::new();
+    super::retired::with_pp(|pp| {
+        let mut pp_rest = pp.to_bytes();
         while !pp_rest.is_empty() {
             let start = pp_rest;
             let length = next_option(&mut pp_rest, &mut buf);
@@ -111,53 +103,47 @@ pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
             pack_used.insert(key.clone(), false);
             packages.push(key);
         }
-        let rtp_bytes = CStr::from_ptr(
-            (*crate::startup::globals_retired::p_rtp
-                .get()
-                .cast_const()
-                .cast::<*mut u8>())
-            .cast(),
-        )
-        .to_bytes();
-        let mut rtp_rest = rtp_bytes;
-        while !rtp_rest.is_empty() {
-            let start = rtp_rest;
-            let position = rtp_bytes.len() - start.len();
-            let length = next_option(&mut rtp_rest, &mut buf);
-            let is_after = reovim_path_is_after(&buf[..length]);
-            if is_after {
-                rtp_rest = start;
-                break;
-            }
-            if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
-                work.expand_rtp_entry(dir, false, position);
-                // Duplicate runtime entries still expand packages at each explicit position.
-                if let Some(used) = pack_used.get_mut(dir.to_bytes()) {
-                    *used = true;
-                    work.expand_pack_entry(dir.to_bytes(), position);
-                }
+    });
+    let rtp_copy = super::retired::rtp_cstring();
+    let rtp_bytes = rtp_copy.as_bytes();
+    let mut rtp_rest = rtp_bytes;
+    while !rtp_rest.is_empty() {
+        let start = rtp_rest;
+        let position = rtp_bytes.len() - start.len();
+        let length = next_option(&mut rtp_rest, &mut buf);
+        let is_after = reovim_path_is_after(&buf[..length]);
+        if is_after {
+            rtp_rest = start;
+            break;
+        }
+        if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
+            work.expand_rtp_entry(dir, false, position);
+            // Duplicate runtime entries still expand packages at each explicit position.
+            if let Some(used) = pack_used.get_mut(dir.to_bytes()) {
+                *used = true;
+                work.expand_pack_entry(dir.to_bytes(), position);
             }
         }
-        let sentinel = (rtp_bytes.len() - rtp_rest.len()).saturating_sub(1);
-        for package in packages {
-            if !pack_used[&package] {
-                work.expand_pack_entry(&package, sentinel);
-            }
-        }
-        for after in std::mem::take(&mut work.after) {
-            if let Ok(cstr) = CStr::from_bytes_with_nul(&after) {
-                work.expand_rtp_entry(cstr, true, sentinel);
-            }
-        }
-        while !rtp_rest.is_empty() {
-            let position = rtp_bytes.len() - rtp_rest.len();
-            let length = next_option(&mut rtp_rest, &mut buf);
-            if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
-                work.expand_rtp_entry(dir, reovim_path_is_after(&buf[..length]), position);
-            }
-        }
-        work.finish()
     }
+    let sentinel = (rtp_bytes.len() - rtp_rest.len()).saturating_sub(1);
+    for package in packages {
+        if !pack_used[&package] {
+            work.expand_pack_entry(&package, sentinel);
+        }
+    }
+    for after in std::mem::take(&mut work.after) {
+        if let Ok(cstr) = CStr::from_bytes_with_nul(&after) {
+            work.expand_rtp_entry(cstr, true, sentinel);
+        }
+    }
+    while !rtp_rest.is_empty() {
+        let position = rtp_bytes.len() - rtp_rest.len();
+        let length = next_option(&mut rtp_rest, &mut buf);
+        if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
+            work.expand_rtp_entry(dir, reovim_path_is_after(&buf[..length]), position);
+        }
+    }
+    work.finish()
 }
 
 #[cfg(test)]

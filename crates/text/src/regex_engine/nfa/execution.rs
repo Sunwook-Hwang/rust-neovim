@@ -121,91 +121,50 @@ const MAX_KEPT_THREAD_BUFS: usize = 6;
 const MAX_KEPT_IDS_BUFS: usize = 4;
 
 /// Thread-local scratch pool for NFA execution thread lists and recursive lookaround `ids`
-/// snapshots. Uses inline fixed arrays to avoid heap indirection and atomic overhead.
+/// snapshots.
 struct NfaExecScratch {
-    threads: [(*mut Thread, i32); MAX_KEPT_THREAD_BUFS],
-    threads_len: usize,
-    ids: [(*mut i32, i32); MAX_KEPT_IDS_BUFS],
-    ids_len: usize,
+    threads: Vec<Vec<Thread>>,
+    ids: Vec<Vec<i32>>,
 }
 
 impl NfaExecScratch {
     const fn new() -> Self {
         Self {
-            threads: [(ptr::null_mut(), 0); MAX_KEPT_THREAD_BUFS],
-            threads_len: 0,
-            ids: [(ptr::null_mut(), 0); MAX_KEPT_IDS_BUFS],
-            ids_len: 0,
+            threads: Vec::new(),
+            ids: Vec::new(),
         }
     }
 
     #[inline(always)]
-    fn take_threads(&mut self) -> (*mut Thread, i32) {
-        if self.threads_len == 0 {
-            return (ptr::null_mut(), 0);
-        }
-        self.threads_len -= 1;
-        let out = self.threads[self.threads_len];
-        self.threads[self.threads_len] = (ptr::null_mut(), 0);
-        out
+    fn take_threads(&mut self) -> Vec<Thread> {
+        let mut threads = self.threads.pop().unwrap_or_default();
+        threads.clear();
+        threads
     }
 
     #[inline(always)]
-    fn keep_threads(&mut self, threads: *mut Thread, len: i32) -> *mut Thread {
-        if threads.is_null() {
-            return ptr::null_mut();
+    fn keep_threads(&mut self, mut threads: Vec<Thread>) {
+        let cap_bytes = threads.capacity() * size_of::<Thread>();
+        threads.clear();
+        if cap_bytes <= SPARE_MAX_BYTES && self.threads.len() < MAX_KEPT_THREAD_BUFS {
+            self.threads.push(threads);
         }
-        if len as usize * size_of::<Thread>() > SPARE_MAX_BYTES
-            || self.threads_len >= MAX_KEPT_THREAD_BUFS
-        {
-            return threads;
-        }
-        self.threads[self.threads_len] = (threads, len);
-        self.threads_len += 1;
-        ptr::null_mut()
     }
 
     #[inline(always)]
-    fn take_ids(&mut self) -> (*mut i32, i32) {
-        if self.ids_len == 0 {
-            return (ptr::null_mut(), 0);
-        }
-        self.ids_len -= 1;
-        let out = self.ids[self.ids_len];
-        self.ids[self.ids_len] = (ptr::null_mut(), 0);
-        out
+    fn take_ids(&mut self) -> Vec<i32> {
+        let mut ids = self.ids.pop().unwrap_or_default();
+        ids.clear();
+        ids
     }
 
     #[inline(always)]
-    fn keep_ids(&mut self, ids: *mut i32, len: i32) -> *mut i32 {
-        if ids.is_null() {
-            return ptr::null_mut();
+    fn keep_ids(&mut self, mut ids: Vec<i32>) {
+        let cap_bytes = ids.capacity() * size_of::<i32>();
+        ids.clear();
+        if cap_bytes <= SPARE_MAX_BYTES && self.ids.len() < MAX_KEPT_IDS_BUFS {
+            self.ids.push(ids);
         }
-        if len as usize * size_of::<i32>() > SPARE_MAX_BYTES || self.ids_len >= MAX_KEPT_IDS_BUFS {
-            return ids;
-        }
-        self.ids[self.ids_len] = (ids, len);
-        self.ids_len += 1;
-        ptr::null_mut()
-    }
-}
-
-impl Drop for NfaExecScratch {
-    fn drop(&mut self) {
-        for &(ptr, _) in &self.threads[..self.threads_len] {
-            if !ptr.is_null() {
-                // SAFETY: all pooled pointers were allocated via `alloc`.
-                unsafe { crate::regex_engine::free(ptr.cast()) };
-            }
-        }
-        self.threads_len = 0;
-        for &(ptr, _) in &self.ids[..self.ids_len] {
-            if !ptr.is_null() {
-                // SAFETY: all pooled pointers were allocated via `alloc`.
-                unsafe { crate::regex_engine::free(ptr.cast()) };
-            }
-        }
-        self.ids_len = 0;
     }
 }
 
@@ -227,36 +186,38 @@ pub(super) fn nfa_regmatch(
         }
         matched_set(0);
         let len = (*prog).states + 1;
-        let mut lists = [StateList::zeroed(); 2];
-        let mut caps = [0i32; 2];
-        let (mut ids, mut ids_len) = NFA_EXEC_SCRATCH.with(|cell| {
+        let (threads0, threads1, mut ids) = NFA_EXEC_SCRATCH.with(|cell| {
             let mut pool = cell.borrow_mut();
-            let bytes = len as usize * size_of::<Thread>();
-            for (list, cap) in lists.iter_mut().zip(&mut caps) {
-                let (threads, capacity) = pool.take_threads();
-                // `list.len` stays upstream's `nstate + 1` so growth and 'maxmempattern' (E363)
-                // behave identically to C, while a larger spare buffer is reused without realloc.
-                if threads.is_null() {
-                    list.threads = alloc(bytes).cast();
-                    *cap = len;
-                } else if capacity >= len {
-                    list.threads = threads;
-                    *cap = capacity;
-                } else {
-                    list.threads =
-                        crate::regex_engine::reovim_regex_realloc(threads.cast(), bytes).cast();
-                    *cap = len;
-                }
-                list.len = len;
+            let mut t0 = pool.take_threads();
+            let mut t1 = pool.take_threads();
+            let need = len as usize;
+            if t0.capacity() < need {
+                t0.reserve(need - t0.len());
             }
-            pool.take_ids()
+            if t1.capacity() < need {
+                t1.reserve(need - t1.len());
+            }
+            (t0, t1, pool.take_ids())
         });
-        lists[0].id = (*rex()).listid + 1;
+        let mut lists = [
+            StateList {
+                threads: threads0,
+                len,
+                id: (*rex()).listid + 1,
+                has_pim: 0,
+            },
+            StateList {
+                threads: threads1,
+                len,
+                id: 0,
+                has_pim: 0,
+            },
+        ];
         let top = (*start).c == NFA_MOPEN;
         let mut flag = 0;
         let mut next_line = false;
         'execute: {
-            let r = if top {
+            let ok = if top {
                 if (*rex()).single.is_null() {
                     (*m).normal.positions.multi[0].start_line = (*rex()).line_number;
                     (*m).normal.positions.multi[0].start_col =
@@ -266,28 +227,32 @@ pub(super) fn nfa_regmatch(
                     (*m).normal.positions.single[0].start = (*rex()).input;
                 }
                 (*m).normal.used = 1;
-                addstate(&mut lists[0], (*start).out, m, ptr::null_mut(), 0)
+                addstate(&mut lists[0], (*start).out, &mut *m, None, 0)
             } else {
-                addstate(&mut lists[0], start, m, ptr::null_mut(), 0)
+                addstate(&mut lists[0], start, &mut *m, None, 0)
             };
-            if r.is_null() {
+            if !ok {
                 matched_set(-1);
                 break 'execute;
             }
             loop {
-                let this = &raw mut lists[flag];
+                let (left, right) = lists.split_at_mut(1);
+                let (this, next) = if flag == 0 {
+                    (&mut left[0], &mut right[0])
+                } else {
+                    (&mut right[0], &mut left[0])
+                };
                 flag ^= 1;
-                let next = &raw mut lists[flag];
-                (*next).n = 0;
-                (*next).has_pim = 0;
+                next.threads.clear();
+                next.has_pim = 0;
                 (*rex()).listid += 1;
                 if (*prog).engine_number == 0 && (*rex()).listid >= 100000 {
                     matched_set(-1);
                     break 'execute;
                 }
-                (*this).id = (*rex()).listid;
-                (*next).id = (*rex()).listid + 1;
-                if (*this).n == 0 {
+                this.id = (*rex()).listid;
+                next.id = (*rex()).listid + 1;
+                if this.threads.is_empty() {
                     break;
                 }
                 let (char_len, current) = utf8::decode_with_length((*rex()).input);
@@ -311,12 +276,11 @@ pub(super) fn nfa_regmatch(
                 }
                 let mut idx = 0;
                 let mut finished = false;
-                while idx < (*this).n {
+                while idx < this.threads.len() as i32 {
                     if interrupted() {
                         break;
                     }
-                    let thread = (*this).threads.add(idx as usize);
-                    let state = (*thread).state;
+                    let state = this.threads[idx as usize].state;
                     let c = (*state).c;
                     let mut add = ptr::null_mut();
                     let mut here = false;
@@ -332,11 +296,11 @@ pub(super) fn nfa_regmatch(
                                 continue;
                             }
                             matched_set(1);
-                            copy_sub(&mut (*submatch).normal, &(*thread).subs.normal);
+                            copy_sub(&mut (*submatch).normal, &this.threads[idx as usize].subs.normal);
                             if (*rex()).zgroups != 0 {
-                                copy_sub(&mut (*submatch).syntax, &(*thread).subs.syntax);
+                                copy_sub(&mut (*submatch).syntax, &this.threads[idx as usize].subs.syntax);
                             }
-                            if (*next).n == 0 {
+                            if next.threads.is_empty() {
                                 clen = 0;
                             }
                             finished = true;
@@ -357,20 +321,20 @@ pub(super) fn nfa_regmatch(
                                 continue;
                             }
                             if c != NFA_END_INVISIBLE_NEG {
-                                copy_sub(&mut (*m).normal, &(*thread).subs.normal);
+                                copy_sub(&mut (*m).normal, &this.threads[idx as usize].subs.normal);
                                 if (*rex()).zgroups != 0 {
-                                    copy_sub(&mut (*m).syntax, &(*thread).subs.syntax);
+                                    copy_sub(&mut (*m).syntax, &this.threads[idx as usize].subs.syntax);
                                 }
                             }
                             matched_set(1);
-                            if (*next).n == 0 {
+                            if next.threads.is_empty() {
                                 clen = 0;
                             }
                             finished = true;
                             break;
                         }
                         NFA_START_INVISIBLE..=NFA_START_INVISIBLE_BEFORE_NEG_FIRST => {
-                            if (*thread).pim.result != 0
+                            if this.threads[idx as usize].pim.result != 0
                                 || matches!(
                                     c,
                                     NFA_START_INVISIBLE_FIRST
@@ -380,7 +344,7 @@ pub(super) fn nfa_regmatch(
                                 )
                             {
                                 let used = (*m).normal.used;
-                                copy_offsets(&mut *m, &(*thread).subs);
+                                copy_offsets(&mut *m, &this.threads[idx as usize].subs);
                                 let result = recursive_regmatch(
                                     state,
                                     ptr::null_mut(),
@@ -388,15 +352,17 @@ pub(super) fn nfa_regmatch(
                                     submatch,
                                     m,
                                     &mut ids,
-                                    &mut ids_len,
                                 );
                                 if result == -1 {
                                     matched_set(-1);
                                     break 'execute;
                                 }
                                 if result != i32::from(negative(&*state)) {
-                                    copy_offsets(&mut (*thread).subs, &*m);
-                                    copy_ze_off(&mut (*thread).subs.normal, &(*m).normal);
+                                    copy_offsets(&mut this.threads[idx as usize].subs, &*m);
+                                    copy_ze_off(
+                                        &mut this.threads[idx as usize].subs.normal,
+                                        &(*m).normal,
+                                    );
                                     here = true;
                                     add = (*(*state).out1).out;
                                 }
@@ -420,15 +386,24 @@ pub(super) fn nfa_regmatch(
                                     },
                                     ..Pim::default()
                                 };
-                                if addstate_here(
+                                let mut local_subs = Subs::default();
+                                copy_sub(
+                                    &mut local_subs.normal,
+                                    &this.threads[idx as usize].subs.normal,
+                                );
+                                if (*rex()).zgroups != 0 {
+                                    copy_sub(
+                                        &mut local_subs.syntax,
+                                        &this.threads[idx as usize].subs.syntax,
+                                    );
+                                }
+                                if !addstate_here(
                                     this,
                                     (*(*state).out1).out,
-                                    &raw mut (*thread).subs,
-                                    &mut pim,
+                                    &mut local_subs,
+                                    Some(&mut pim),
                                     &mut idx,
-                                )
-                                .is_null()
-                                {
+                                ) {
                                     matched_set(-1);
                                     break 'execute;
                                 }
@@ -436,14 +411,22 @@ pub(super) fn nfa_regmatch(
                         }
                         NFA_START_PATTERN => {
                             let skip = (*(*state).out1).out;
-                            if state_in_list(&*next, &*skip, &(*thread).subs)
-                                || state_in_list(&*next, &*(*skip).out, &(*thread).subs)
-                                || state_in_list(&*this, &*(*skip).out, &(*thread).subs)
+                            if state_in_list(next, &*skip, &this.threads[idx as usize].subs)
+                                || state_in_list(
+                                    next,
+                                    &*(*skip).out,
+                                    &this.threads[idx as usize].subs,
+                                )
+                                || state_in_list(
+                                    this,
+                                    &*(*skip).out,
+                                    &this.threads[idx as usize].subs,
+                                )
                             {
                                 idx += 1;
                                 continue;
                             }
-                            copy_offsets(&mut *m, &(*thread).subs);
+                            copy_offsets(&mut *m, &this.threads[idx as usize].subs);
                             let result = recursive_regmatch(
                                 state,
                                 ptr::null_mut(),
@@ -451,14 +434,13 @@ pub(super) fn nfa_regmatch(
                                 submatch,
                                 m,
                                 &mut ids,
-                                &mut ids_len,
                             );
                             if result == -1 {
                                 matched_set(-1);
                                 break 'execute;
                             }
                             if result != 0 {
-                                copy_offsets(&mut (*thread).subs, &*m);
+                                copy_offsets(&mut this.threads[idx as usize].subs, &*m);
                                 let n = if (*rex()).single.is_null() {
                                     (*m).normal.positions.multi[0].end_col
                                         - (*rex()).input.offset_from((*rex()).line) as i32
@@ -623,7 +605,11 @@ pub(super) fn nfa_regmatch(
                         NFA_BACKREF1..=NFA_ZREF9 => {
                             let mut n = 0;
                             let result = if c <= NFA_BACKREF9 {
-                                match_backref(&(*thread).subs.normal, c - NFA_BACKREF1 + 1, &mut n)
+                                match_backref(
+                                    &this.threads[idx as usize].subs.normal,
+                                    c - NFA_BACKREF1 + 1,
+                                    &mut n,
+                                )
                             } else {
                                 match_zref(c - NFA_ZREF1 + 1, &mut n)
                             };
@@ -642,12 +628,13 @@ pub(super) fn nfa_regmatch(
                             }
                         }
                         NFA_SKIP => {
-                            if (*thread).count - clen <= 0 {
+                            let rem = this.threads[idx as usize].count - clen;
+                            if rem <= 0 {
                                 add = (*state).out;
                                 off = clen;
                             } else {
                                 add = state;
-                                count = (*thread).count - clen;
+                                count = rem;
                             }
                         }
                         NFA_LNUM..=NFA_LNUM_LT => {
@@ -803,54 +790,82 @@ pub(super) fn nfa_regmatch(
                         }
                     }
                     if !add.is_null() {
-                        let mut pim = if (*thread).pim.result == 0 {
-                            ptr::null_mut()
-                        } else {
-                            &raw mut (*thread).pim
-                        };
-                        if !pim.is_null() && (clen == 0 || match_follows(add.as_ref(), 0)) {
-                            let result = if (*pim).result == 1 {
+                        let mut has_pim = this.threads[idx as usize].pim.result != 0;
+                        if has_pim && (clen == 0 || match_follows(add.as_ref(), 0)) {
+                            let result = if this.threads[idx as usize].pim.result == 1 {
+                                let pim_ptr = &raw mut this.threads[idx as usize].pim;
                                 let result = recursive_regmatch(
-                                    (*pim).state,
-                                    pim,
+                                    (*pim_ptr).state,
+                                    pim_ptr,
                                     prog,
                                     submatch,
                                     m,
                                     &mut ids,
-                                    &mut ids_len,
                                 );
-                                (*pim).result = if result != 0 { 2 } else { 3 };
-                                if result != i32::from(negative(&*(*pim).state)) {
-                                    copy_offsets(&mut (*pim).subs, &*m);
+                                (*pim_ptr).result = if result != 0 { 2 } else { 3 };
+                                if result != i32::from(negative(&*(*pim_ptr).state)) {
+                                    copy_offsets(&mut (*pim_ptr).subs, &*m);
                                 }
                                 result
                             } else {
-                                i32::from((*pim).result == 2)
+                                i32::from(this.threads[idx as usize].pim.result == 2)
                             };
-                            if result != i32::from(negative(&*(*pim).state)) {
-                                copy_offsets(&mut (*thread).subs, &(*pim).subs);
+                            if result != i32::from(negative(&*this.threads[idx as usize].pim.state)) {
+                                let mut pim_subs = Subs::default();
+                                copy_sub(
+                                    &mut pim_subs.normal,
+                                    &this.threads[idx as usize].pim.subs.normal,
+                                );
+                                if (*rex()).zgroups != 0 {
+                                    copy_sub(
+                                        &mut pim_subs.syntax,
+                                        &this.threads[idx as usize].pim.subs.syntax,
+                                    );
+                                }
+                                copy_offsets(&mut this.threads[idx as usize].subs, &pim_subs);
                             } else {
                                 idx += 1;
                                 continue;
                             }
-                            pim = ptr::null_mut();
+                            has_pim = false;
                         }
-                        let mut saved_pim: Pim;
-                        if pim == &raw mut (*thread).pim {
-                            saved_pim = Pim::default();
-                            copy_pim(&mut saved_pim, &*pim);
-                            pim = &mut saved_pim;
-                        }
-                        let r = if here {
-                            addstate_here(this, add, &raw mut (*thread).subs, pim, &mut idx)
+                        let mut saved_pim = Pim::default();
+                        let pim = if has_pim {
+                            copy_pim(&mut saved_pim, &this.threads[idx as usize].pim);
+                            Some(&mut saved_pim)
                         } else {
-                            let r = addstate(next, add, &raw mut (*thread).subs, pim, off);
-                            if count > 0 {
-                                (*(*next).threads.add((*next).n as usize - 1)).count = count;
-                            }
-                            r
+                            None
                         };
-                        if r.is_null() {
+                        let ok = if here {
+                            let mut local_subs = Subs::default();
+                            copy_sub(
+                                &mut local_subs.normal,
+                                &this.threads[idx as usize].subs.normal,
+                            );
+                            if (*rex()).zgroups != 0 {
+                                copy_sub(
+                                    &mut local_subs.syntax,
+                                    &this.threads[idx as usize].subs.syntax,
+                                );
+                            }
+                            addstate_here(this, add, &mut local_subs, pim, &mut idx)
+                        } else {
+                            let ok = addstate(
+                                next,
+                                add,
+                                &mut this.threads[idx as usize].subs,
+                                pim,
+                                off,
+                            );
+                            if ok
+                                && count > 0
+                                && let Some(last) = next.threads.last_mut()
+                            {
+                                last.count = count;
+                            }
+                            ok
+                        };
+                        if !ok {
                             matched_set(-1);
                             break 'execute;
                         }
@@ -878,7 +893,7 @@ pub(super) fn nfa_regmatch(
                         if top {
                             let mut add = true;
                             if (*prog).first != 0 && clen != 0 {
-                                if (*next).n == 0 {
+                                if next.threads.is_empty() {
                                     let mut col = col + clen;
                                     if skip_to_start((*prog).first, &mut col) == 0 {
                                         break;
@@ -906,13 +921,12 @@ pub(super) fn nfa_regmatch(
                                     (*m).normal.positions.single[0].start =
                                         (*rex()).input.offset(clen as isize);
                                 }
-                                if addstate(next, (*start).out, m, ptr::null_mut(), clen).is_null()
-                                {
+                                if !addstate(next, (*start).out, &mut *m, None, clen) {
                                     matched_set(-1);
                                     break 'execute;
                                 }
                             }
-                        } else if addstate(next, start, m, ptr::null_mut(), clen).is_null() {
+                        } else if !addstate(next, start, &mut *m, None, clen) {
                             matched_set(-1);
                             break 'execute;
                         }
@@ -934,20 +948,12 @@ pub(super) fn nfa_regmatch(
                 }
             }
         }
+        let [list0, list1] = lists;
         NFA_EXEC_SCRATCH.with(|cell| {
             let mut pool = cell.borrow_mut();
-            for (list, cap) in lists.iter().zip(caps) {
-                // If `list.len != len`, `addstate` reallocated `list.threads` to `list.len`.
-                let actual_cap = if list.len != len { list.len } else { cap };
-                let to_free = pool.keep_threads(list.threads, actual_cap);
-                if !to_free.is_null() {
-                    free(to_free.cast());
-                }
-            }
-            let ids_to_free = pool.keep_ids(ids, ids_len);
-            if !ids_to_free.is_null() {
-                free(ids_to_free.cast());
-            }
+            pool.keep_threads(list0.threads);
+            pool.keep_threads(list1.threads);
+            pool.keep_ids(ids);
         });
         matched_get()
     }
@@ -960,32 +966,46 @@ mod spare_list_tests {
     #[test]
     fn take_keep_reuses_and_hands_back_buffers() {
         let mut pool = NfaExecScratch::new();
-        let mut storage = [0u64; 4];
-        let outer = storage.as_mut_ptr().cast::<Thread>();
-        let nested = storage[2..].as_mut_ptr().cast::<Thread>();
-        assert!(pool.take_threads().0.is_null());
+        assert!(pool.take_threads().is_empty());
+
+        let mut outer = Vec::with_capacity(20);
+        outer.push(Thread::zeroed());
+        let outer_cap = outer.capacity();
+        let mut nested = Vec::with_capacity(10);
+        nested.push(Thread::zeroed());
+        let nested_cap = nested.capacity();
+
         // Both nested and outer buffers are kept in the TLS stack without freeing.
-        assert!(pool.keep_threads(nested, 10).is_null());
-        assert!(pool.keep_threads(outer, 20).is_null());
-        assert_eq!(pool.take_threads(), (outer, 20));
-        assert_eq!(pool.take_threads(), (nested, 10));
-        assert!(
-            pool.take_threads().0.is_null(),
+        pool.keep_threads(nested);
+        pool.keep_threads(outer);
+        let reused_outer = pool.take_threads();
+        assert!(reused_outer.is_empty());
+        assert_eq!(reused_outer.capacity(), outer_cap);
+        let reused_nested = pool.take_threads();
+        assert!(reused_nested.is_empty());
+        assert_eq!(reused_nested.capacity(), nested_cap);
+        assert_eq!(
+            pool.take_threads().capacity(),
+            0,
             "a taken buffer is not handed out twice"
         );
-        // Buffers above the cap are returned to be freed, not kept.
-        let too_many = (SPARE_MAX_BYTES / size_of::<Thread>() + 1) as i32;
-        assert_eq!(pool.keep_threads(outer, too_many), outer);
-        assert!(pool.take_threads().0.is_null());
+
+        // Buffers above the cap are dropped rather than retained.
+        let too_many = SPARE_MAX_BYTES / size_of::<Thread>() + 1;
+        pool.keep_threads(Vec::with_capacity(too_many));
+        assert_eq!(pool.take_threads().capacity(), 0);
 
         // `ids` pool reuses and evicts oversized buffers identically.
-        let mut id_storage = [0i32; 4];
-        let id_ptr = id_storage.as_mut_ptr();
-        assert!(pool.take_ids().0.is_null());
-        assert!(pool.keep_ids(id_ptr, 4).is_null());
-        assert_eq!(pool.take_ids(), (id_ptr, 4));
-        let too_many_ids = (SPARE_MAX_BYTES / size_of::<i32>() + 1) as i32;
-        assert_eq!(pool.keep_ids(id_ptr, too_many_ids), id_ptr);
-        assert!(pool.take_ids().0.is_null());
+        assert_eq!(pool.take_ids().capacity(), 0);
+        let mut ids_buf = Vec::with_capacity(16);
+        ids_buf.push(42);
+        let ids_cap = ids_buf.capacity();
+        pool.keep_ids(ids_buf);
+        let reused_ids = pool.take_ids();
+        assert!(reused_ids.is_empty());
+        assert_eq!(reused_ids.capacity(), ids_cap);
+        let too_many_ids = SPARE_MAX_BYTES / size_of::<i32>() + 1;
+        pool.keep_ids(Vec::with_capacity(too_many_ids));
+        assert_eq!(pool.take_ids().capacity(), 0);
     }
 }

@@ -10,23 +10,30 @@ use crate::{
 };
 use core::ffi::CStr;
 use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
-fn roots(fname: &CStr) -> *mut u8 {
-    let mut buf = fname.to_bytes_with_nul().to_vec();
-    // SAFETY: `buf` is an owned, mutable NUL-terminated copy of `fname`.
-    unsafe {
-        let mut cursor = crate::paths::native::past_head(buf.as_mut_ptr());
-        let mut separators = [cursor; 4];
-        while *cursor != 0 {
-            if crate::paths::native::is_separator_no_colon(*cursor) {
-                separators.rotate_left(1);
-                separators[3] = cursor;
-            }
-            cursor = cursor.add(crate::paths::native::character_len(cursor));
+fn pack_root_prefix_len(path: &[u8]) -> usize {
+    let head = reovim_base::paths::past_head_offset(
+        path,
+        reovim_base::paths::HOST_PATH_FLAGS,
+        |b| b.is_ascii_alphabetic(),
+    );
+    let mut separators = [head; 4];
+    for (idx, &byte) in path.iter().enumerate().skip(head) {
+        if crate::paths::native::is_separator_no_colon(byte) {
+            separators.rotate_left(1);
+            separators[3] = idx;
         }
-        let end = separators[0].add(1);
-        *end = 0;
-        crate::paths::native::fix_name(buf.as_mut_ptr())
     }
+    (separators[0] + 1).min(path.len())
+}
+
+fn roots(fname: &CStr) -> *mut u8 {
+    let bytes = fname.to_bytes();
+    let keep = pack_root_prefix_len(bytes);
+    let mut buf = Vec::with_capacity(keep + 1);
+    buf.extend_from_slice(&bytes[..keep]);
+    buf.push(0);
+    // SAFETY: `buf` is an owned NUL-terminated copy of the pack root prefix of `fname`.
+    unsafe { crate::paths::native::fix_name(buf.as_mut_ptr()) }
 }
 // Match the first occurrence of "after" using package-insertion separator rules.
 fn after_component(buf: &[u8]) -> bool {
@@ -41,17 +48,9 @@ fn after_component(buf: &[u8]) -> bool {
         }
 }
 fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
-    // SAFETY: Walks global `p_rtp` on the main editor thread using Safe Rust option-part splitting.
-    unsafe {
-        let mut scratch = vec![0; path_limit()];
-        let rtp = CStr::from_ptr(
-            (*crate::startup::globals_retired::p_rtp
-                .get()
-                .cast_const()
-                .cast::<*const u8>())
-            .cast(),
-        )
-        .to_bytes();
+    let mut scratch = vec![0; path_limit()];
+    super::retired::with_rtp(|rtp_cstr| {
+        let rtp = rtp_cstr.to_bytes();
         let mut offset = 0usize;
         let mut insertion = None;
         while offset < rtp.len() {
@@ -63,21 +62,27 @@ fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
                 return Some((insertion.unwrap_or(current), Some(current)));
             }
             if insertion.is_none() {
-                crate::paths::native::add_pathsep(scratch.as_mut_ptr());
-                let full = crate::paths::native::fix_name(scratch.as_ptr());
-                if full.is_null() {
-                    return None;
+                // SAFETY: `scratch` is a NUL-terminated buffer of `path_limit()` bytes and `root` is a valid `CStr`.
+                unsafe {
+                    crate::paths::native::add_pathsep(scratch.as_mut_ptr());
+                    let full = crate::paths::native::fix_name(scratch.as_ptr());
+                    if full.is_null() {
+                        return None;
+                    }
+                    if crate::paths::native::fnamencmp(
+                        full,
+                        root.as_ptr().cast(),
+                        root.count_bytes(),
+                    ) == 0
+                    {
+                        insertion = Some(offset);
+                    }
+                    xfree(full.cast());
                 }
-                if crate::paths::native::fnamencmp(full, root.as_ptr().cast(), root.count_bytes())
-                    == 0
-                {
-                    insertion = Some(offset);
-                }
-                xfree(full.cast());
             }
         }
         Some((insertion.unwrap_or(offset), None))
-    }
+    })
 }
 /// Splices `file` (and optional `afterdir`) into `old` `'runtimepath'` bytes at `keep` / `after_insert`.
 /// Returns `(nul_terminated_new_rtp, first_pos, after_pos)`.
@@ -142,14 +147,8 @@ pub(super) fn reovim_add_pack_dir_to_rtp(fname: &CStr, is_pack: bool) -> i32 {
         } else {
             reovim_os_isdir(afterdir)
         };
-        let old = CStr::from_ptr(
-            (*crate::startup::globals_retired::p_rtp
-                .get()
-                .cast_const()
-                .cast::<*mut u8>())
-            .cast(),
-        )
-        .to_bytes();
+        let old_rtp = super::retired::rtp_cstring();
+        let old = old_rtp.as_bytes();
         let file = fname.to_bytes();
         let ad = ad_cstr.to_bytes();
         let addlen = file.len() + 1;
@@ -205,5 +204,16 @@ mod tests {
         assert_eq!(&out3[..out3.len() - 1], b"/p/baz,/a,/b");
         assert_eq!(first3, 0);
         assert_eq!(after_pos3, 0);
+    }
+
+    #[test]
+    fn pack_root_prefix_len_keeps_up_to_fourth_separator_from_end() {
+        let path = b"/home/user/.local/share/nvim/site/pack/dist/start/foo";
+        assert_eq!(
+            &path[..pack_root_prefix_len(path)],
+            b"/home/user/.local/share/nvim/site/"
+        );
+        assert_eq!(&b"a/b"[..pack_root_prefix_len(b"a/b")], b"a");
+        assert_eq!(pack_root_prefix_len(b""), 0);
     }
 }

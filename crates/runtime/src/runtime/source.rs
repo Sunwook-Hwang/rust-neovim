@@ -73,12 +73,16 @@ fn reovim_get_runtime_cmd_flags(arg: &mut &[u8], len: usize) -> i32 {
 
 pub(crate) fn reovim_ex_runtime(e: *mut Exarg) {
     // SAFETY: `e` points to a valid `Exarg` with a NUL-terminated `arg`.
-    unsafe {
-        let mut arg = CStr::from_ptr((*e).arg.cast()).to_bytes_with_nul();
-        let len = skip_to_white_len(&arg[..arg.len() - 1]);
-        let flags = reovim_get_runtime_cmd_flags(&mut arg, len) | i32::from((*e).forceit != 0);
-        reovim_source_runtime(arg.as_ptr().cast_mut().cast(), flags);
-    }
+    let (arg_bytes, forceit) = unsafe { (CStr::from_ptr((*e).arg.cast()).to_bytes_with_nul(), (*e).forceit != 0) };
+    let mut arg = arg_bytes;
+    let len = skip_to_white_len(&arg[..arg.len() - 1]);
+    let flags = reovim_get_runtime_cmd_flags(&mut arg, len) | i32::from(forceit);
+    do_in_runtimepath(
+        CStr::from_bytes_until_nul(arg).ok(),
+        flags,
+        reovim_source_callback,
+        ptr::null_mut(),
+    );
 }
 
 pub(super) fn reovim_set_context_in_runtime_cmd(
@@ -180,9 +184,7 @@ pub(super) fn reovim_do_in_path_and_pp(
     cookie: *mut c_void,
 ) -> i32 {
     let raw_name = |s: Option<&CStr>| s.map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
-    // SAFETY: `path` and optional `name` are valid `CStr`s and `callback`/`cookie` are valid on the main thread.
-    unsafe {
-        let mut done = 0;
+    let mut done = 0;
         if flags & NO_RTP == 0 {
             done = super::search::reovim_do_in_path(
                 path.as_ptr().cast(),
@@ -208,10 +210,7 @@ pub(super) fn reovim_do_in_path_and_pp(
                         break;
                     }
                     done |= super::search::reovim_do_in_path(
-                        *crate::startup::globals_retired::p_pp
-                            .get()
-                            .cast_const()
-                            .cast::<*const u8>(),
+                        super::retired::pp_ptr(),
                         part.as_ptr().cast(),
                         raw_name(name),
                         search_flags,
@@ -221,36 +220,36 @@ pub(super) fn reovim_do_in_path_and_pp(
                 }
             }
         }
-        done
-    }
+    done
 }
 
-pub(crate) fn reovim_do_in_runtimepath(
-    name: *mut u8,
+pub(super) fn do_in_runtimepath(
+    name: Option<&CStr>,
     mut flags: i32,
     callback: Callback,
     cookie: *mut c_void,
 ) -> i32 {
-    // SAFETY: Main-thread runtimepath/packpath traversal with valid `name` and `callback`.
-    unsafe {
-        let name_opt = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-        let mut done = 0;
-        if flags & NO_RTP == 0 {
-            done = reovim_do_in_cached_path(non_empty_cstr(name_opt), flags, callback, cookie);
-            flags = (flags & !START) | NO_RTP;
-        }
-        if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
-            let rtp = CStr::from_ptr(
-                (*crate::startup::globals_retired::p_rtp
-                    .get()
-                    .cast_const()
-                    .cast::<*const u8>())
-                .cast(),
-            );
-            done |= reovim_do_in_path_and_pp(rtp, name_opt, flags, callback, cookie);
-        }
-        done
+    let mut done = 0;
+    if flags & NO_RTP == 0 {
+        done = reovim_do_in_cached_path(non_empty_cstr(name), flags, callback, cookie);
+        flags = (flags & !START) | NO_RTP;
     }
+    if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
+        let rtp = super::retired::rtp_cstring();
+        done |= reovim_do_in_path_and_pp(&rtp, name, flags, callback, cookie);
+    }
+    done
+}
+
+pub(crate) fn reovim_do_in_runtimepath(
+    name: *mut u8,
+    flags: i32,
+    callback: Callback,
+    cookie: *mut c_void,
+) -> i32 {
+    // SAFETY: `name` is null or a valid NUL-terminated C string on the main thread.
+    let name_opt = unsafe { (!name.is_null()).then(|| CStr::from_ptr(name.cast())) };
+    do_in_runtimepath(name_opt, flags, callback, cookie)
 }
 
 pub(crate) fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
@@ -258,6 +257,14 @@ pub(crate) fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
 }
 pub(crate) fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
     reovim_do_in_runtimepath(name, flags, reovim_source_callback_vim_lua, ptr::null_mut())
+}
+pub(super) fn source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
+    do_in_runtimepath(
+        Some(name),
+        flags,
+        reovim_source_callback_vim_lua,
+        ptr::null_mut(),
+    )
 }
 pub(super) fn reovim_source_in_path_vim_lua(path: &CStr, name: &CStr, flags: i32) -> i32 {
     reovim_do_in_path_and_pp(

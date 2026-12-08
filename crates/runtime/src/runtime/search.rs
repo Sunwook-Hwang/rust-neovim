@@ -108,32 +108,25 @@ impl Match<'_> {
         let tail_cap = path_limit().saturating_sub(base).min(buf.len() - base);
         let mut rest = name_cstr.to_bytes();
         let wild = wild_flags(self.flags, cached);
-        // SAFETY: `buf` is a NUL-terminated scratch buffer of `path_limit()` bytes; `self.callback`/`self.cookie` are valid.
-        unsafe {
-            while !rest.is_empty() && self.keep_searching() {
-                let (_, consumed) =
-                    copy_option_part_bytes(rest, b"\t ", &mut buf[base..base + tail_cap]);
-                let skip = skip_to_option_part_offset(&rest[consumed..]);
-                rest = &rest[consumed + skip..];
-                if *crate::startup::globals_retired::p_verbose
-                    .get()
-                    .cast_const()
-                    .cast::<i64>()
-                    > 10
-                    && let Ok(msg_pat) = CStr::from_bytes_until_nul(buf)
-                {
-                    message(2, Some(msg_pat), None, None);
-                }
-                let mut pattern = buf.as_mut_ptr();
-                self.found |= reovim_gen_expand_wildcards_and_cb(
-                    1,
-                    &mut pattern,
-                    wild,
-                    self.flags & ALL != 0,
-                    self.callback,
-                    self.cookie,
-                ) == 1;
+        while !rest.is_empty() && self.keep_searching() {
+            let (_, consumed) =
+                copy_option_part_bytes(rest, b"\t ", &mut buf[base..base + tail_cap]);
+            let skip = skip_to_option_part_offset(&rest[consumed..]);
+            rest = &rest[consumed + skip..];
+            if retired::verbose_level() > 10
+                && let Ok(msg_pat) = CStr::from_bytes_until_nul(buf)
+            {
+                message(2, Some(msg_pat), None, None);
             }
+            let mut pattern = buf.as_mut_ptr();
+            self.found |= reovim_gen_expand_wildcards_and_cb(
+                1,
+                &mut pattern,
+                wild,
+                self.flags & ALL != 0,
+                self.callback,
+                self.cookie,
+            ) == 1;
         }
     }
 
@@ -143,17 +136,8 @@ impl Match<'_> {
         }
         if self.flags & REPORT_ERROR != 0 {
             message(3, base, self.name, None);
-        } else {
-            // SAFETY: Main-thread read of global `p_verbose`.
-            let verbose = unsafe {
-                *crate::startup::globals_retired::p_verbose
-                    .get()
-                    .cast_const()
-                    .cast::<i64>()
-            };
-            if verbose > 1 {
-                message(if base.is_none() { 5 } else { 4 }, base, self.name, None);
-            }
+        } else if retired::verbose_level() > 1 {
+            message(if base.is_none() { 5 } else { 4 }, base, self.name, None);
         }
     }
 }
@@ -181,11 +165,7 @@ pub(crate) fn reovim_do_in_path(
         };
         let mut path_rest = path_cstr.to_bytes();
         let mut buf_vec = vec![0u8; limit + 1];
-        if *crate::startup::globals_retired::p_verbose
-            .get()
-            .cast_const()
-            .cast::<i64>()
-            > 10
+        if retired::verbose_level() > 10
             && let Some(name_cstr) = name_opt
         {
             message(0, Some(name_cstr), Some(prefix_cstr), Some(path_cstr));
@@ -214,12 +194,7 @@ pub(crate) fn reovim_do_in_path(
                 query.found = true;
             }
         }
-        let base = if path
-            == *crate::startup::globals_retired::p_rtp
-                .get()
-                .cast_const()
-                .cast::<*const u8>()
-        {
+        let base = if path == retired::rtp_ptr() {
             c"runtimepath"
         } else {
             c"packpath"
@@ -258,12 +233,7 @@ pub(super) fn reovim_do_in_cached_path(
         };
         let limit = path_limit();
         let mut scratch = vec![0u8; limit];
-        if *crate::startup::globals_retired::p_verbose
-            .get()
-            .cast_const()
-            .cast::<i64>()
-            > 10
-        {
+        if retired::verbose_level() > 10 {
             message(1, Some(name_cstr), None, None);
         }
         let path = reovim_runtime_search_path_get_cached();

@@ -89,25 +89,11 @@ fn scan_pack_subdir(
 /// Returns `None` if `'wildignore'` is non-empty or any `rtp`/`pp` entry uses glob
 /// metacharacters so callers fall back to `reovim_globpath`.
 fn fast_empty_rt_dir_matches(flags: i32, names: &[&CStr]) -> Option<GArray> {
-    // SAFETY: Main-thread read of global `p_wig` (`'wildignore'`).
-    let wig = unsafe {
-        *crate::startup::globals_retired::p_wig
-            .get()
-            .cast_const()
-            .cast::<*const u8>()
-    };
-    // SAFETY: `wig` is either null or a NUL-terminated C string.
-    if !wig.is_null() && unsafe { *wig } != 0 {
+    if !super::retired::wildignore_is_empty() {
         return None;
     }
-    // SAFETY: Main-thread read of global `p_fic` (`'fileignorecase'`).
     // Note: upstream `globpath()` honors `'fileignorecase'`, not `'wildignorecase'`.
-    let ignore_case = unsafe {
-        *crate::startup::globals_retired::p_fic
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    } != 0;
+    let ignore_case = super::retired::ignore_case_file();
     let mut dir_names = Vec::with_capacity(names.len());
     for &name in names {
         let dir = name.to_str().ok()?;
@@ -117,36 +103,12 @@ fn fast_empty_rt_dir_matches(flags: i32, names: &[&CStr]) -> Option<GArray> {
         dir_names.push(dir);
     }
     let rtp_entries = if flags & NO_RTP == 0 {
-        // SAFETY: Main-thread read of global `p_rtp`.
-        let rtp_bytes = unsafe {
-            let raw = *crate::startup::globals_retired::p_rtp
-                .get()
-                .cast_const()
-                .cast::<*const u8>();
-            if raw.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(raw.cast()).to_bytes()
-            }
-        };
-        split_option_paths(rtp_bytes)?
+        super::retired::with_rtp(|s| split_option_paths(s.to_bytes()))?
     } else {
         Vec::new()
     };
     let pp_entries = if flags & (START | OPT) != 0 {
-        // SAFETY: Main-thread read of global `p_pp`.
-        let pp_bytes = unsafe {
-            let raw = *crate::startup::globals_retired::p_pp
-                .get()
-                .cast_const()
-                .cast::<*const u8>();
-            if raw.is_null() {
-                &[][..]
-            } else {
-                CStr::from_ptr(raw.cast()).to_bytes()
-            }
-        };
-        split_option_paths(pp_bytes)?
+        super::retired::with_pp(|s| split_option_paths(s.to_bytes()))?
     } else {
         Vec::new()
     };
@@ -236,6 +198,52 @@ fn finish(output: GArray, count: &mut i32, files: &mut *mut *mut u8) -> i32 {
     *files = output.data.cast();
     i32::from(output.len > 0)
 }
+fn trimmed_match_range(raw: &[u8], sep_count: usize, keep_ext: bool) -> (usize, usize) {
+    let mut len = raw.len();
+    if len > 4
+        && !keep_ext
+        && [b".vim", b".lua"]
+            .iter()
+            .any(|ext| raw[len - 4..].eq_ignore_ascii_case(*ext))
+    {
+        len -= 4;
+    }
+    let name = &raw[..len];
+    let skip = sep_count + usize::from(name.ends_with(b"/"));
+    // The original walks back to the start, then advances one byte.
+    let start = (1..len)
+        .rev()
+        .filter(|&at| crate::paths::native::is_separator(name[at]))
+        .nth(skip)
+        .unwrap_or(0)
+        + 1;
+    (start, len)
+}
+
+fn trim_matches_and_dedup(
+    output: &mut GArray,
+    mut range_for: impl FnMut(&[u8]) -> (usize, usize),
+) {
+    if output.len <= 0 || output.data.is_null() {
+        return;
+    }
+    // SAFETY: `output` is a valid `GArray` of `xmalloc`'d NUL-terminated C strings.
+    unsafe {
+        let items =
+            core::slice::from_raw_parts_mut(output.data.cast::<*mut u8>(), output.len as usize);
+        for &mut p in items {
+            let raw_len = CStr::from_ptr(p.cast()).to_bytes().len();
+            let buf = core::slice::from_raw_parts_mut(p, raw_len + 1);
+            let (start, end) = range_for(&buf[..raw_len]);
+            if start <= end && end <= raw_len {
+                buf.copy_within(start..end, 0);
+                buf[end - start] = 0;
+            }
+        }
+        ga_remove_duplicate_strings(output);
+    }
+}
+
 fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) -> GArray {
     if pattern.is_empty()
         && !keep_ext
@@ -244,100 +252,64 @@ fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) 
         return fast;
     }
     let mut output = new_matches();
-    // SAFETY: Main-thread read of `p_rtp`/`p_pp` and mutation of glob-expanded match `GArray`.
-    unsafe {
-        for &name in names {
-            let dir = name.to_bytes();
-            let mut base = dir.to_vec();
-            if !dir.is_empty() {
-                base.push(b'/');
-            }
-            base.extend_from_slice(pattern);
-            for &dirs in if dir.is_empty() {
-                &[false, true][..]
-            } else {
-                &[false][..]
-            } {
-                let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
-                let glob_flags = if dirs { 0x10 } else { 0 };
-                if flags & NO_RTP == 0 {
-                    let rtp = *crate::startup::globals_retired::p_rtp
-                        .get()
-                        .cast_const()
-                        .cast::<*mut u8>();
+    let rtp_non_null = !super::retired::rtp_ptr().is_null();
+    let pp_non_null = !super::retired::pp_ptr().is_null();
+    for &name in names {
+        let dir = name.to_bytes();
+        let mut base = dir.to_vec();
+        if !dir.is_empty() {
+            base.push(b'/');
+        }
+        base.extend_from_slice(pattern);
+        for &dirs in if dir.is_empty() {
+            &[false, true][..]
+        } else {
+            &[false][..]
+        } {
+            let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
+            let glob_flags = if dirs { 0x10 } else { 0 };
+            if flags & NO_RTP == 0 {
+                super::retired::with_rtp(|rtp| {
                     collect(
                         &mut output,
-                        (!rtp.is_null()).then(|| CStr::from_ptr(rtp.cast())),
+                        rtp_non_null.then_some(rtp),
                         b"",
                         &base,
                         suffix,
                         dirs,
                         glob_flags,
                     );
-                }
-                for (flag, prefix) in [
-                    (START, &b"pack/*/start/*/"[..]),
-                    (START, b"start/*/"),
-                    (OPT, b"pack/*/opt/*/"),
-                    (OPT, b"opt/*/"),
-                ] {
-                    if flags & flag != 0 {
-                        let pp = *crate::startup::globals_retired::p_pp
-                            .get()
-                            .cast_const()
-                            .cast::<*mut u8>();
+                });
+            }
+            for (flag, prefix) in [
+                (START, &b"pack/*/start/*/"[..]),
+                (START, b"start/*/"),
+                (OPT, b"pack/*/opt/*/"),
+                (OPT, b"opt/*/"),
+            ] {
+                if flags & flag != 0 {
+                    super::retired::with_pp(|pp| {
                         collect(
                             &mut output,
-                            (!pp.is_null()).then(|| CStr::from_ptr(pp.cast())),
+                            pp_non_null.then_some(pp),
                             prefix,
                             &base,
                             suffix,
                             dirs,
                             glob_flags,
                         );
-                    }
+                    });
                 }
             }
         }
-        let sep_count = pattern
-            .iter()
-            .filter(|&&b| crate::paths::native::is_separator(b))
-            .count();
-        let mut write = 0usize;
-        for i in 0..output.len as usize {
-            let p = *output.data.cast::<*mut u8>().add(i);
-            let raw = CStr::from_ptr(p.cast()).to_bytes();
-            let mut len = raw.len();
-            if len > 4
-                && !keep_ext
-                && [b".vim", b".lua"]
-                    .iter()
-                    .any(|ext| raw[len - 4..].eq_ignore_ascii_case(*ext))
-            {
-                len -= 4;
-            }
-            let name = &raw[..len];
-            let skip = sep_count + usize::from(name.ends_with(b"/"));
-            // The original walks back to the start, then advances one byte.
-            let start = (1..len)
-                .rev()
-                .filter(|&at| crate::paths::native::is_separator(name[at]))
-                .nth(skip)
-                .unwrap_or(0)
-                + 1;
-            if start <= len {
-                let buf = core::slice::from_raw_parts_mut(p, len + 1);
-                buf.copy_within(start..len, 0);
-                buf[len - start] = 0;
-            }
-            *output.data.cast::<*mut u8>().add(write) = p;
-            write += 1;
-        }
-        output.len = write as i32;
-        if output.len != 0 {
-            ga_remove_duplicate_strings(&mut output);
-        }
     }
+    let sep_count = pattern
+        .iter()
+        .filter(|&&b| crate::paths::native::is_separator(b))
+        .count();
+    trim_matches_and_dedup(&mut output, |raw| {
+        trimmed_match_range(raw, sep_count, keep_ext)
+    });
     output
 }
 pub(crate) fn reovim_expand_rt_dir(
@@ -382,41 +354,42 @@ pub(super) fn reovim_expand_runtime_cmd(
     }
     finish(output, count, files)
 }
-pub(crate) fn reovim_expand_packadd_dir(
-    pat: *const u8,
-    count: *mut i32,
-    files: *mut *mut *mut u8,
-) -> i32 {
-    // SAFETY: `pat` is a NUL-terminated C string and `count`/`files` are valid output pointers.
-    unsafe {
-        let mut output = new_matches();
-        let prefix = CStr::from_ptr(pat.cast()).to_bytes();
-        for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
-            let pp = *crate::startup::globals_retired::p_pp
-                .get()
-                .cast_const()
-                .cast::<*mut u8>();
+fn expand_packadd_dir(pat: &CStr, count: &mut i32, files: &mut *mut *mut u8) -> i32 {
+    let mut output = new_matches();
+    let prefix = pat.to_bytes();
+    let pp_non_null = !super::retired::pp_ptr().is_null();
+    for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
+        super::retired::with_pp(|pp| {
             collect(
                 &mut output,
-                (!pp.is_null()).then(|| CStr::from_ptr(pp.cast())),
+                pp_non_null.then_some(pp),
                 folder,
                 prefix,
                 b"*",
                 true,
                 0,
             );
-        }
-        for i in 0..output.len as usize {
-            let name = *output.data.cast::<*mut u8>().add(i);
-            let tail = crate::paths::native::tail(name);
-            let n = CStr::from_ptr(tail.cast()).to_bytes_with_nul().len();
-            ptr::copy(tail, name, n);
-        }
-        if output.len != 0 {
-            ga_remove_duplicate_strings(&mut output);
-        }
-        finish(output, &mut *count, &mut *files)
+        });
     }
+    trim_matches_and_dedup(&mut output, |raw| {
+        let tail_len = reovim_base::paths::tail_bytes(
+            raw,
+            reovim_base::paths::HOST_PATH_FLAGS,
+            |b| b.is_ascii_alphabetic(),
+        )
+        .len();
+        (raw.len() - tail_len, raw.len())
+    });
+    finish(output, count, files)
+}
+
+pub(crate) fn reovim_expand_packadd_dir(
+    pat: *const u8,
+    count: *mut i32,
+    files: *mut *mut *mut u8,
+) -> i32 {
+    // SAFETY: `pat` is a NUL-terminated C string and `count`/`files` are valid output pointers.
+    unsafe { expand_packadd_dir(CStr::from_ptr(pat.cast()), &mut *count, &mut *files) }
 }
 
 #[cfg(test)]
@@ -431,5 +404,18 @@ mod tests {
         );
         assert_eq!(split_option_paths(b""), Some(Vec::new()));
         assert_eq!(split_option_paths(b"/a/*,/b"), None);
+    }
+
+    #[test]
+    fn trimmed_match_range_strips_prefix_and_optional_ext() {
+        let raw = b"/usr/share/nvim/runtime/colors/desert.vim";
+        let (start, end) = trimmed_match_range(raw, 0, false);
+        assert_eq!(&raw[start..end], b"desert");
+
+        let (start_keep, end_keep) = trimmed_match_range(raw, 1, true);
+        assert_eq!(&raw[start_keep..end_keep], b"colors/desert.vim");
+
+        let (s_empty, e_empty) = trimmed_match_range(b"", 0, false);
+        assert!(s_empty > e_empty);
     }
 }

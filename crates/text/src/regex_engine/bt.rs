@@ -27,14 +27,14 @@ const SIMPLE: i32 = 2;
 const SPSTART: i32 = 4;
 const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
-fn error(kind: i32, magic: bool, c: i32) -> *mut u8 {
+fn error(kind: i32, magic: bool, c: i32) -> Option<usize> {
     super::report_pattern_error(kind, magic, c, true);
-    ptr::null_mut()
+    None
 }
-fn message(text: &core::ffi::CStr) -> *mut u8 {
+fn message(text: &core::ffi::CStr) -> Option<usize> {
     super::emsg_cstr(text);
     super::rc_did_emsg_set(true);
-    ptr::null_mut()
+    None
 }
 /// Pure Safe Rust classifier for Vim's `\@=` / `\@!` / `\@>` / `\@<=` / `\@<!` lookaround ops.
 pub const fn classify_lookaround_op(first: i32, second: Option<i32>) -> Option<i32> {
@@ -48,277 +48,253 @@ pub const fn classify_lookaround_op(first: i32, second: Option<i32>) -> Option<i
     }
 }
 
-fn regpiece(flagp: &mut i32) -> *mut u8 {
-    // SAFETY: Compiled bytecode pointers from `regatom`/`regnode` belong to the active buffer.
-    unsafe {
-        let mut flags = 0;
-        let ret = regatom(&mut flags);
-        if ret.is_null() {
-            return ptr::null_mut();
-        }
-        let op = peekchr();
-        if re_multi_type(op) == 0 {
-            *flagp = flags;
-            return ret;
-        }
-        *flagp = SPSTART | (flags & (HASNL | HASLOOKBH));
-        skipchr();
-        match op + 256 {
-            42 => {
-                if flags & SIMPLE != 0 {
-                    reginsert(STAR, ret);
-                } else {
-                    reginsert(BRANCH, ret);
-                    regoptail(ret, regnode(BACK));
-                    regoptail(ret, ret);
-                    regtail(ret, regnode(BRANCH));
-                    regtail(ret, regnode(NOTHING));
-                }
+fn regpiece(flagp: &mut i32) -> Option<usize> {
+    let mut flags = 0;
+    let ret = regatom(&mut flags)?;
+    let op = peekchr();
+    if re_multi_type(op) == 0 {
+        *flagp = flags;
+        return Some(ret);
+    }
+    *flagp = SPSTART | (flags & (HASNL | HASLOOKBH));
+    skipchr();
+    match op + 256 {
+        42 => {
+            if flags & SIMPLE != 0 {
+                reginsert(STAR, ret);
+            } else {
+                reginsert(BRANCH, ret);
+                regoptail(Some(ret), regnode(BACK)?);
+                regoptail(Some(ret), ret);
+                regtail(ret, regnode(BRANCH)?);
+                regtail(ret, regnode(NOTHING)?);
             }
-            43 => {
-                if flags & SIMPLE != 0 {
-                    reginsert(PLUS, ret);
-                } else {
-                    let next = regnode(BRANCH);
-                    regtail(ret, next);
-                    regtail(regnode(BACK), ret);
-                    regtail(next, regnode(BRANCH));
-                    regtail(ret, regnode(NOTHING));
+        }
+        43 => {
+            if flags & SIMPLE != 0 {
+                reginsert(PLUS, ret);
+            } else {
+                let next = regnode(BRANCH)?;
+                regtail(ret, next);
+                regtail(regnode(BACK)?, ret);
+                regtail(next, regnode(BRANCH)?);
+                regtail(ret, regnode(NOTHING)?);
+            }
+            *flagp = HASWIDTH | (flags & (HASNL | HASLOOKBH));
+        }
+        64 => {
+            let mut nr = getdecchrs();
+            let first = no_Magic(getchr());
+            let second = if first == 60 {
+                Some(no_Magic(getchr()))
+            } else {
+                None
+            };
+            let Some(look) = classify_lookaround_op(first, second) else {
+                return error(0, super::reg_magic_get() == 4, 0);
+            };
+            if matches!(look, BEHIND | NOBEHIND) {
+                regtail(ret, regnode(BHPOS)?);
+                *flagp |= HASLOOKBH;
+            }
+            regtail(ret, regnode(END)?);
+            if matches!(look, BEHIND | NOBEHIND) {
+                if nr < 0 {
+                    nr = 0;
                 }
+                reginsert_nr(look, i64::from(nr as u32), ret);
+            } else {
+                reginsert(look, ret);
+            }
+        }
+        63 | 61 => {
+            reginsert(BRANCH, ret);
+            regtail(ret, regnode(BRANCH)?);
+            let next = regnode(NOTHING)?;
+            regtail(ret, next);
+            regoptail(Some(ret), next);
+        }
+        123 => {
+            let mut min = 0;
+            let mut max = 0;
+            if read_limits(&mut min, &mut max) == 0 {
+                return None;
+            }
+            if flags & SIMPLE != 0 {
+                reginsert(BRACE_SIMPLE, ret);
+                reginsert_limits(BRACE_LIMITS, i64::from(min), i64::from(max), ret);
+            } else {
+                if super::num_complex_braces_get() >= 10 {
+                    return error(1, super::reg_magic_get() == 4, 0);
+                }
+                reginsert(BRACE_COMPLEX + super::num_complex_braces_get(), ret);
+                regoptail(Some(ret), regnode(BACK)?);
+                regoptail(Some(ret), ret);
+                reginsert_limits(BRACE_LIMITS, i64::from(min), i64::from(max), ret);
+                super::num_complex_braces_inc();
+            }
+            if min > 0 && max > 0 {
                 *flagp = HASWIDTH | (flags & (HASNL | HASLOOKBH));
             }
-            64 => {
-                let mut nr = getdecchrs();
-                let first = no_Magic(getchr());
-                let second = if first == 60 {
-                    Some(no_Magic(getchr()))
-                } else {
-                    None
-                };
-                let Some(look) = classify_lookaround_op(first, second) else {
-                    return error(0, super::reg_magic_get() == 4, 0);
-                };
-                if matches!(look, BEHIND | NOBEHIND) {
-                    regtail(ret, regnode(BHPOS));
-                    *flagp |= HASLOOKBH;
-                }
-                regtail(ret, regnode(END));
-                if matches!(look, BEHIND | NOBEHIND) {
-                    if nr < 0 {
-                        nr = 0;
-                    }
-                    reginsert_nr(look, i64::from(nr as u32), ret);
-                } else {
-                    reginsert(look, ret);
-                }
-            }
-            63 | 61 => {
-                reginsert(BRANCH, ret);
-                regtail(ret, regnode(BRANCH));
-                let next = regnode(NOTHING);
-                regtail(ret, next);
-                regoptail(ret, next);
-            }
-            123 => {
-                let mut min = 0;
-                let mut max = 0;
-                if read_limits(&mut min, &mut max) == 0 {
-                    return ptr::null_mut();
-                }
-                if flags & SIMPLE != 0 {
-                    reginsert(BRACE_SIMPLE, ret);
-                    reginsert_limits(BRACE_LIMITS, i64::from(min), i64::from(max), ret);
-                } else {
-                    if super::num_complex_braces_get() >= 10 {
-                        return error(1, super::reg_magic_get() == 4, 0);
-                    }
-                    reginsert(BRACE_COMPLEX + super::num_complex_braces_get(), ret);
-                    regoptail(ret, regnode(BACK));
-                    regoptail(ret, ret);
-                    reginsert_limits(BRACE_LIMITS, i64::from(min), i64::from(max), ret);
-                    super::num_complex_braces_inc();
-                }
-                if min > 0 && max > 0 {
-                    *flagp = HASWIDTH | (flags & (HASNL | HASLOOKBH));
-                }
-            }
-            _ => {}
         }
-        if re_multi_type(peekchr()) != 0 {
-            if peekchr() == 42 - 256 {
-                return error(2, super::reg_magic_get() >= 3, 0);
-            }
-            return error(3, super::reg_magic_get() == 4, no_Magic(peekchr()));
-        }
-        ret
+        _ => {}
     }
-}
-fn regconcat(flagp: &mut i32) -> *mut u8 {
-    // SAFETY: Compiled bytecode pointers from `regpiece`/`regnode` belong to the active buffer.
-    unsafe {
-        let mut first: *mut u8 = ptr::null_mut();
-        let mut chain: *mut u8 = ptr::null_mut();
-        *flagp = 0;
-        loop {
-            match peekchr() {
-                0 | -132 | -218 | -215 => break,
-                -166 => {
-                    super::regflags_or(8);
-                    skipchr_keepstart();
-                }
-                -157 => {
-                    super::regflags_or(1);
-                    skipchr_keepstart();
-                }
-                -189 => {
-                    super::regflags_or(2);
-                    skipchr_keepstart();
-                }
-                -138 | -147 | -179 | -170 => {
-                    super::reg_magic_set(match super::PARSER_CURSOR.curchr() {
-                        -138 => 4,
-                        -147 => 3,
-                        -179 => 2,
-                        _ => 1,
-                    });
-                    skipchr_keepstart();
-                    super::PARSER_CURSOR.set_curchr(-1);
-                }
-                _ => {
-                    let mut flags = 0;
-                    let latest = regpiece(&mut flags);
-                    if latest.is_null() || super::reg_toolong_get() != 0 {
-                        return ptr::null_mut();
-                    }
-                    *flagp |= flags & (HASWIDTH | HASNL | HASLOOKBH);
-                    if chain.is_null() {
-                        *flagp |= flags & SPSTART;
-                    } else {
-                        regtail(chain, latest);
-                    }
-                    chain = latest;
-                    if first.is_null() {
-                        first = latest;
-                    }
-                }
-            }
+    if re_multi_type(peekchr()) != 0 {
+        if peekchr() == 42 - 256 {
+            return error(2, super::reg_magic_get() >= 3, 0);
         }
-        if first.is_null() {
-            first = regnode(NOTHING);
-        }
-        first
+        return error(3, super::reg_magic_get() == 4, no_Magic(peekchr()));
     }
+    Some(ret)
 }
-fn regbranch(flagp: &mut i32) -> *mut u8 {
-    // SAFETY: Compiled bytecode pointers from `regconcat`/`regnode` belong to the active buffer.
-    unsafe {
-        *flagp = HASNL;
-        let ret = regnode(BRANCH);
-        let mut chain: *mut u8 = ptr::null_mut();
-        loop {
-            let mut flags = 0;
-            let latest = regconcat(&mut flags);
-            if latest.is_null() {
-                return ptr::null_mut();
+fn regconcat(flagp: &mut i32) -> Option<usize> {
+    let mut first: Option<usize> = None;
+    let mut chain: Option<usize> = None;
+    *flagp = 0;
+    loop {
+        match peekchr() {
+            0 | -132 | -218 | -215 => break,
+            -166 => {
+                super::regflags_or(8);
+                skipchr_keepstart();
             }
-            *flagp |= flags & (HASWIDTH | SPSTART | HASLOOKBH);
-            *flagp &= !HASNL | (flags & HASNL);
-            if !chain.is_null() {
-                regtail(chain, latest);
+            -157 => {
+                super::regflags_or(1);
+                skipchr_keepstart();
             }
-            if peekchr() != 38 - 256 {
-                break;
+            -189 => {
+                super::regflags_or(2);
+                skipchr_keepstart();
             }
-            skipchr();
-            regtail(latest, regnode(END));
-            if super::reg_toolong_get() != 0 {
-                break;
+            -138 | -147 | -179 | -170 => {
+                super::reg_magic_set(match super::PARSER_CURSOR.curchr() {
+                    -138 => 4,
+                    -147 => 3,
+                    -179 => 2,
+                    _ => 1,
+                });
+                skipchr_keepstart();
+                super::PARSER_CURSOR.set_curchr(-1);
             }
-            reginsert(MATCH, latest);
-            chain = latest;
+            _ => {
+                let mut flags = 0;
+                let latest = regpiece(&mut flags)?;
+                if super::reg_toolong_get() != 0 {
+                    return None;
+                }
+                *flagp |= flags & (HASWIDTH | HASNL | HASLOOKBH);
+                if let Some(prev) = chain {
+                    regtail(prev, latest);
+                } else {
+                    *flagp |= flags & SPSTART;
+                }
+                chain = Some(latest);
+                if first.is_none() {
+                    first = Some(latest);
+                }
+            }
         }
-        ret
     }
+    first.or_else(|| regnode(NOTHING))
 }
-fn reg(paren: i32, flagp: &mut i32) -> *mut u8 {
-    // SAFETY: Compiled bytecode pointers from `regbranch`/`regnode` belong to the active buffer.
-    unsafe {
-        *flagp = HASWIDTH;
-        let mut number = 0;
-        let mut ret;
-        if paren == 2 {
-            if super::regnzpar_get() >= 10 {
-                return message(c"E50: Too many \\z(");
-            }
-            number = super::regnzpar_fetch_inc();
-            ret = regnode(ZOPEN + number);
-        } else if paren == 1 {
-            if super::regnpar_get() >= 10 {
-                return error(4, super::reg_magic_get() == 4, 0);
-            }
-            number = super::regnpar_fetch_inc();
-            ret = regnode(MOPEN + number);
-        } else if paren == 3 {
-            ret = regnode(NOPEN);
-        } else {
-            ret = ptr::null_mut();
-        }
+fn regbranch(flagp: &mut i32) -> Option<usize> {
+    *flagp = HASNL;
+    let ret = regnode(BRANCH)?;
+    let mut chain: Option<usize> = None;
+    loop {
         let mut flags = 0;
-        let mut branch = regbranch(&mut flags);
-        if branch.is_null() {
-            return ptr::null_mut();
+        let latest = regconcat(&mut flags)?;
+        *flagp |= flags & (HASWIDTH | SPSTART | HASLOOKBH);
+        *flagp &= !HASNL | (flags & HASNL);
+        if let Some(prev) = chain {
+            regtail(prev, latest);
         }
-        if !ret.is_null() {
-            regtail(ret, branch);
-        } else {
-            ret = branch;
+        if peekchr() != 38 - 256 {
+            break;
         }
+        skipchr();
+        regtail(latest, regnode(END)?);
+        if super::reg_toolong_get() != 0 {
+            break;
+        }
+        reginsert(MATCH, latest);
+        chain = Some(latest);
+    }
+    Some(ret)
+}
+fn reg(paren: i32, flagp: &mut i32) -> Option<usize> {
+    *flagp = HASWIDTH;
+    let mut number = 0;
+    let ret = if paren == 2 {
+        if super::regnzpar_get() >= 10 {
+            return message(c"E50: Too many \\z(");
+        }
+        number = super::regnzpar_fetch_inc();
+        regnode(ZOPEN + number)
+    } else if paren == 1 {
+        if super::regnpar_get() >= 10 {
+            return error(4, super::reg_magic_get() == 4, 0);
+        }
+        number = super::regnpar_fetch_inc();
+        regnode(MOPEN + number)
+    } else if paren == 3 {
+        regnode(NOPEN)
+    } else {
+        None
+    };
+    let mut flags = 0;
+    let branch = regbranch(&mut flags)?;
+    let ret = if let Some(r) = ret {
+        regtail(r, branch);
+        r
+    } else {
+        branch
+    };
+    if flags & HASWIDTH == 0 {
+        *flagp &= !HASWIDTH;
+    }
+    *flagp |= flags & (SPSTART | HASNL | HASLOOKBH);
+    while peekchr() == 124 - 256 {
+        skipchr();
+        let next_branch = regbranch(&mut flags)?;
+        if super::reg_toolong_get() != 0 {
+            return None;
+        }
+        regtail(ret, next_branch);
         if flags & HASWIDTH == 0 {
             *flagp &= !HASWIDTH;
         }
         *flagp |= flags & (SPSTART | HASNL | HASLOOKBH);
-        while peekchr() == 124 - 256 {
-            skipchr();
-            branch = regbranch(&mut flags);
-            if branch.is_null() || super::reg_toolong_get() != 0 {
-                return ptr::null_mut();
-            }
-            regtail(ret, branch);
-            if flags & HASWIDTH == 0 {
-                *flagp &= !HASWIDTH;
-            }
-            *flagp |= flags & (SPSTART | HASNL | HASLOOKBH);
-        }
-        let end = regnode(match paren {
-            2 => ZCLOSE + number,
-            1 => MCLOSE + number,
-            3 => NCLOSE,
-            _ => END,
-        });
-        regtail(ret, end);
-        branch = ret;
-        while !branch.is_null() {
-            regoptail(branch, end);
-            branch = regnext(branch);
-        }
-        if paren != 0 && getchr() != 41 - 256 {
-            return match paren {
-                2 => message(c"E52: Unmatched \\z("),
-                3 => error(5, super::reg_magic_get() == 4, 0),
-                _ => error(6, super::reg_magic_get() == 4, 0),
-            };
-        } else if paren == 0 && peekchr() != 0 {
-            return if super::PARSER_CURSOR.curchr() == 41 - 256 {
-                error(7, super::reg_magic_get() == 4, 0)
-            } else {
-                message(c"E488: Trailing characters")
-            };
-        }
-        if paren == 1 {
-            super::had_endbrace_set(number as usize);
-        }
-        ret
     }
+    let end = regnode(match paren {
+        2 => ZCLOSE + number,
+        1 => MCLOSE + number,
+        3 => NCLOSE,
+        _ => END,
+    })?;
+    regtail(ret, end);
+    let mut cur = Some(ret);
+    while let Some(b) = cur {
+        regoptail(Some(b), end);
+        cur = super::bt_code_with(|code| super::bt_code_next(code, b));
+    }
+    if paren != 0 && getchr() != 41 - 256 {
+        return match paren {
+            2 => message(c"E52: Unmatched \\z("),
+            3 => error(5, super::reg_magic_get() == 4, 0),
+            _ => error(6, super::reg_magic_get() == 4, 0),
+        };
+    } else if paren == 0 && peekchr() != 0 {
+        return if super::PARSER_CURSOR.curchr() == 41 - 256 {
+            error(7, super::reg_magic_get() == 4, 0)
+        } else {
+            message(c"E488: Trailing characters")
+        };
+    }
+    if paren == 1 {
+        super::had_endbrace_set(number as usize);
+    }
+    Some(ret)
 }
 #[repr(C)]
 pub(super) struct BtProg {
@@ -338,33 +314,74 @@ pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
     // SAFETY: Caller passes a valid NUL-terminated pattern `expr` on the main editor thread.
     unsafe {
         if expr.is_null() {
-            return error(8, false, 0).cast();
-        }
-        // CLASS_TAB is initialized at compile time via `const fn build_class_tab()`.
-        regcomp_start(expr, flags);
-        super::regcode_set(ptr::without_provenance_mut(usize::MAX));
-        regc(0o234);
-        let mut compiled = 0;
-        if reg(0, &mut compiled).is_null() {
+            let _ = error(8, false, 0);
             return ptr::null_mut();
         }
-        let prog = super::alloc(super::bt_program_offset() + super::regsize_get() as usize)
-            .cast::<BtProg>();
-        (*prog).in_use = false;
-        regcomp_start(expr, flags);
-        super::regcode_set(prog.cast::<u8>().add(super::bt_program_offset()));
+        let expr_bytes = core::ffi::CStr::from_ptr(expr.cast()).to_bytes();
+        regcomp_start_bytes(expr_bytes, flags);
         regc(0o234);
-        if reg(0, &mut compiled).is_null() || super::reg_toolong_get() != 0 {
-            super::free(prog.cast());
+        let mut compiled = 0;
+        if reg(0, &mut compiled).is_none() || super::reg_toolong_get() != 0 {
             if super::reg_toolong_get() != 0 {
-                super::message(c"E339: Pattern too long".as_ptr().cast());
+                super::emsg_cstr(c"E339: Pattern too long");
             }
             return ptr::null_mut();
         }
-        (*prog).start = 0;
-        (*prog).anchored = 0;
-        (*prog).must = ptr::null_mut();
-        (*prog).length = 0;
+        let (code_len, start, anchored, longest_off, longest_len) =
+            super::bt_code_with(|code| {
+                let mut start = 0i32;
+                let mut anchored = 0u8;
+                let mut longest_off = None;
+                let mut longest_len = 0usize;
+                let mut scan = 1usize;
+                if let Some(end_pos) = super::bt_code_next(code, scan)
+                    && i32::from(code[end_pos]) == END
+                {
+                    scan += 3;
+                    if matches!(code[scan], 1 | 201) {
+                        anchored += 1;
+                        if let Some(n) = super::bt_code_next(code, scan) {
+                            scan = n;
+                        }
+                    }
+                    if code[scan] == 5 {
+                        start = utf8::decode_with_length_slice(&code[scan + 3..]).1;
+                    } else if matches!(code[scan], 15 | 16 | 6 | 80 | 150 | 90 | 151)
+                        && let Some(next) = super::bt_code_next(code, scan)
+                        && code[next] == 5
+                    {
+                        start = utf8::decode_with_length_slice(&code[next + 3..]).1;
+                    }
+                    if (compiled & SPSTART != 0 || matches!(code[scan], 15 | 16))
+                        && compiled & HASNL == 0
+                    {
+                        let mut cur = Some(scan);
+                        while let Some(s) = cur {
+                            if code[s] == 5 {
+                                let tail = &code[s + 3..];
+                                let scanlen =
+                                    tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+                                if scanlen >= longest_len {
+                                    longest_off = Some(s + 3);
+                                    longest_len = scanlen;
+                                }
+                            }
+                            cur = super::bt_code_next(code, s);
+                        }
+                    }
+                }
+                (code.len(), start, anchored, longest_off, longest_len)
+            });
+        let prog = super::alloc(super::bt_program_offset() + code_len).cast::<BtProg>();
+        (*prog).in_use = false;
+        let prog_code = prog.cast::<u8>().add(super::bt_program_offset());
+        super::bt_code_with(|code| {
+            ptr::copy_nonoverlapping(code.as_ptr(), prog_code, code.len());
+        });
+        (*prog).start = start;
+        (*prog).anchored = anchored;
+        (*prog).must = longest_off.map_or(ptr::null_mut(), |off| prog_code.add(off));
+        (*prog).length = longest_len as i32;
         (*prog).flags = super::regflags_get();
         if compiled & HASNL != 0 {
             (*prog).flags |= 4;
@@ -373,38 +390,6 @@ pub(super) fn bt_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             (*prog).flags |= 16;
         }
         (*prog).zgroups = super::re_has_z_get() as u8;
-        let mut scan = prog.cast::<u8>().add(super::bt_program_offset() + 1);
-        if *regnext(scan) == END as u8 {
-            scan = scan.add(3);
-            if matches!(*scan, 1 | 201) {
-                (*prog).anchored += 1;
-                scan = regnext(scan);
-            }
-            if *scan == 5 {
-                (*prog).start = utf8::reovim_utf_ptr2char(scan.add(3));
-            } else if matches!(*scan, 15 | 16 | 6 | 80 | 150 | 90 | 151) {
-                let next = regnext(scan);
-                if *next == 5 {
-                    (*prog).start = utf8::reovim_utf_ptr2char(next.add(3));
-                }
-            }
-            if (compiled & SPSTART != 0 || matches!(*scan, 15 | 16)) && compiled & HASNL == 0 {
-                let mut longest = ptr::null_mut();
-                let mut len = 0;
-                while !scan.is_null() {
-                    if *scan == 5 {
-                        let scanlen = garray::string_len(scan.add(3));
-                        if scanlen >= len {
-                            longest = scan.add(3);
-                            len = scanlen;
-                        }
-                    }
-                    scan = regnext(scan);
-                }
-                (*prog).must = longest;
-                (*prog).length = len as i32;
-            }
-        }
         (*prog).engine = super::bt_engine().cast_mut();
         prog.cast()
     }
@@ -907,7 +892,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
     }
 }
 
-fn atom_error(text: &core::ffi::CStr, magic: bool) -> *mut u8 {
+fn atom_error(text: &core::ffi::CStr, magic: bool) -> Option<usize> {
     crate::spell_affix::semsg_fmt(
         text.to_bytes(),
         &[crate::spell_affix::FormatArg::Bytes(if magic {
@@ -917,191 +902,188 @@ fn atom_error(text: &core::ffi::CStr, magic: bool) -> *mut u8 {
         })],
     );
     super::rc_did_emsg_set(true);
-    ptr::null_mut()
+    None
 }
-fn one_error() -> *mut u8 {
+fn one_error() -> Option<usize> {
     atom_error(c"E369: Invalid item in %s%%[]", super::reg_magic_get() == 4)
 }
-fn literal_atom(flags: &mut i32, mut c: i32, force_multibyte: bool) -> *mut u8 {
-    // SAFETY: `regparse_get()` points into a live NUL-terminated pattern string.
-    unsafe {
-        if force_multibyte || use_multibytecode(c) {
-            let ret = regnode(200);
-            regmbc(c);
-            *flags |= HASWIDTH | SIMPLE;
-            return ret;
-        }
-        let ret = regnode(5);
-        let mut len = 0;
-        while c != 0
-            && (len == 0
-                || (re_multi_type(peekchr()) == 0 && super::one_exactly_get() == 0 && c >= 0))
-        {
-            c = no_Magic(c);
-            regmbc(c);
-            let mut state = 0;
-            loop {
-                let p = super::regparse_get();
-                let bytes = utf8::reovim_utf_ptr2len(p) as usize;
-                if !compose(p, p.add(bytes), &mut state) {
-                    break;
-                }
-                regmbc(utf8::reovim_utf_ptr2char(p));
-                skipchr();
-            }
-            c = getchr();
-            len += 1;
-        }
-        ungetchr();
-        regc(0);
-        *flags |= HASWIDTH;
-        if len == 1 {
-            *flags |= SIMPLE;
-        }
-        ret
+fn literal_atom(flags: &mut i32, mut c: i32, force_multibyte: bool) -> Option<usize> {
+    if force_multibyte || use_multibytecode(c) {
+        let ret = regnode(200)?;
+        regmbc(c);
+        *flags |= HASWIDTH | SIMPLE;
+        return Some(ret);
     }
+    let ret = regnode(5)?;
+    let mut len = 0;
+    while c != 0
+        && (len == 0
+            || (re_multi_type(peekchr()) == 0 && super::one_exactly_get() == 0 && c >= 0))
+    {
+        c = no_Magic(c);
+        regmbc(c);
+        let mut state = 0;
+        while let Some(ch) = super::regparse_next_composing(&mut state) {
+            regmbc(ch);
+            skipchr();
+        }
+        c = getchr();
+        len += 1;
+    }
+    ungetchr();
+    regc(0);
+    *flags |= HASWIDTH;
+    if len == 1 {
+        *flags |= SIMPLE;
+    }
+    Some(ret)
 }
-fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> *mut u8 {
-    // SAFETY: `regparse_get()` points into a live NUL-terminated pattern string.
-    unsafe {
-        let close = skip_anyof(super::regparse_get());
-        if *close != 93 {
-            if super::reg_strict_get() != 0 {
-                return atom_error(c"E769: Missing ] after %s[", super::reg_magic_get() > 2);
-            }
-            return literal_atom(flags, c, false);
+fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> Option<usize> {
+    let arabic = arabic_enabled();
+    let cpo_lit = super::reg_cpo_lit_get() != 0;
+    let close_byte =
+        regparse_with_tail(|tail| tail.get(skip_anyof_slice(tail, cpo_lit, arabic)).copied().unwrap_or(0));
+    if close_byte != 93 {
+        if super::reg_strict_get() != 0 {
+            return atom_error(c"E769: Missing ] after %s[", super::reg_magic_get() > 2);
         }
-        let mut start = -1;
-        let ret = if *super::regparse_get() == 94 {
-            super::regparse_set(super::regparse_get().add(1));
-            regnode(22 + extra)
-        } else {
-            regnode(21 + extra)
-        };
-        if matches!(*super::regparse_get(), 93 | 45) {
-            let p = super::regparse_get();
-            start = i32::from(*p);
-            regc(start);
-            super::regparse_set(p.add(1));
-        }
-        while *super::regparse_get() != 0 && *super::regparse_get() != 93 {
-            let p = super::regparse_get();
-            match *p {
-                45 => {
-                    super::regparse_set(p.add(1));
-                    let p = super::regparse_get();
-                    if matches!(*p, 93 | 0) || start == -1 || (*p == 92 && *p.add(1) == 110) {
-                        regc(45);
-                        start = 45;
-                    } else {
-                        let mut end = if *p == 91 {
-                            super::regparse_with_mut(|rp| get_coll_element(rp))
-                        } else {
-                            0
-                        };
-                        if end == 0 {
-                            let p = super::regparse_get();
-                            end = utf8::reovim_utf_ptr2char(p);
-                            super::regparse_set(p.add(utf8::reovim_utf_ptr2len(p) as usize));
-                        }
-                        if end == 92 && super::reg_cpo_lit_get() == 0 {
-                            end = coll_get_char();
-                        }
-                        if start > end {
-                            return message(c"E944: Reverse range in character class");
-                        }
-                        let multibyte = char_bytes(start) > 1 || char_bytes(end) > 1;
-                        if multibyte && end > start + 256 {
-                            return message(c"E945: Range too large in character class");
-                        }
-                        start += 1;
-                        while start <= end {
-                            if multibyte {
-                                regmbc(start);
-                            } else {
-                                regc(start);
-                            }
-                            start += 1;
-                        }
-                        start = -1;
-                    }
-                }
-                92 if b"]^-n\\".contains(&*p.add(1))
-                    || (super::reg_cpo_lit_get() == 0 && b"nrtebdoxuU".contains(&*p.add(1))) =>
+        return literal_atom(flags, c, false);
+    }
+    let mut start = -1;
+    let ret = if regparse_peek() == 94 {
+        regparse_advance(1);
+        regnode(22 + extra)?
+    } else {
+        regnode(21 + extra)?
+    };
+    if matches!(regparse_peek(), 93 | 45) {
+        start = i32::from(regparse_peek());
+        regc(start);
+        regparse_advance(1);
+    }
+    while regparse_peek() != 0 && regparse_peek() != 93 {
+        let b0 = regparse_peek();
+        let b1 = regparse_byte_at(1);
+        match b0 {
+            45 => {
+                regparse_advance(1);
+                let cur = regparse_peek();
+                if matches!(cur, 93 | 0) || start == -1 || (cur == 92 && regparse_byte_at(1) == 110)
                 {
-                    super::regparse_set(p.add(1));
-                    match *super::regparse_get() {
-                        110 => {
-                            if ret as usize != usize::MAX && *ret == 21 {
-                                *ret = 51;
-                                *flags |= HASNL;
-                            }
-                            super::regparse_set(super::regparse_get().add(1));
-                            start = -1;
-                        }
-                        100 | 111 | 120 | 117 | 85 => {
-                            start = coll_get_char();
-                            if start == i32::MAX {
-                                return message(
-                                    c"E1541: Value too large, max Unicode codepoint is U+10FFFF",
-                                );
-                            }
-                            if start == 0 {
-                                regc(10);
-                            } else {
-                                regmbc(start);
-                            }
-                        }
-                        _ => {
-                            let cur = super::regparse_get();
-                            start = backslash_trans(i32::from(*cur));
-                            super::regparse_set(cur.add(1));
+                    regc(45);
+                    start = 45;
+                } else {
+                    let mut end = if cur == 91 {
+                        regparse_coll_element()
+                    } else {
+                        0
+                    };
+                    if end == 0 {
+                        let (len, ch) = regparse_with_tail(|tail| {
+                            (
+                                utf8::byte_length_slice(tail).min(tail.len()),
+                                utf8::decode_with_length_slice(tail).1,
+                            )
+                        });
+                        end = ch;
+                        regparse_advance(len);
+                    }
+                    if end == 92 && super::reg_cpo_lit_get() == 0 {
+                        end = coll_get_char();
+                    }
+                    if start > end {
+                        return message(c"E944: Reverse range in character class");
+                    }
+                    let multibyte = char_bytes(start) > 1 || char_bytes(end) > 1;
+                    if multibyte && end > start + 256 {
+                        return message(c"E945: Range too large in character class");
+                    }
+                    start += 1;
+                    while start <= end {
+                        if multibyte {
+                            regmbc(start);
+                        } else {
                             regc(start);
                         }
+                        start += 1;
+                    }
+                    start = -1;
+                }
+            }
+            92 if b"]^-n\\".contains(&b1) || (!cpo_lit && b"nrtebdoxuU".contains(&b1)) => {
+                regparse_advance(1);
+                match regparse_peek() {
+                    110 => {
+                        if super::bt_code_byte(ret) == 21 {
+                            super::bt_code_set_byte(ret, 51);
+                            *flags |= HASNL;
+                        }
+                        regparse_advance(1);
+                        start = -1;
+                    }
+                    100 | 111 | 120 | 117 | 85 => {
+                        start = coll_get_char();
+                        if start == i32::MAX {
+                            return message(
+                                c"E1541: Value too large, max Unicode codepoint is U+10FFFF",
+                            );
+                        }
+                        if start == 0 {
+                            regc(10);
+                        } else {
+                            regmbc(start);
+                        }
+                    }
+                    cur => {
+                        start = backslash_trans(i32::from(cur));
+                        regparse_advance(1);
+                        regc(start);
                     }
                 }
-                91 => {
-                    let class = super::regparse_with_mut(|rp| get_char_class(rp));
-                    start = -1;
-                    match class {
-                        99 => {
-                            let equivalent = super::regparse_with_mut(|rp| get_equi_class(rp));
-                            if equivalent != 0 {
-                                reg_equi_class(equivalent);
+            }
+            91 => {
+                let class = regparse_char_class();
+                start = -1;
+                match class {
+                    99 => {
+                        let equivalent = regparse_equi_class();
+                        if equivalent != 0 {
+                            reg_equi_class(equivalent);
+                        } else {
+                            let element = regparse_coll_element();
+                            if element != 0 {
+                                regmbc(element);
                             } else {
-                                let element = super::regparse_with_mut(|rp| get_coll_element(rp));
-                                if element != 0 {
-                                    regmbc(element);
-                                } else {
-                                    let cur = super::regparse_get();
-                                    start = i32::from(*cur);
-                                    super::regparse_set(cur.add(1));
-                                    regc(start);
-                                }
+                                start = i32::from(regparse_peek());
+                                regparse_advance(1);
+                                regc(start);
                             }
                         }
-                        2 => {
-                            regc(32);
-                            regc(9);
+                    }
+                    2 => {
+                        regc(32);
+                        regc(9);
+                    }
+                    9 => {
+                        for ch in 9..=13 {
+                            regc(ch);
                         }
-                        9 => {
-                            for c in 9..=13 {
-                                regc(c);
-                            }
-                            regc(32);
-                        }
-                        12..=15 => {
-                            regc([9, 13, 8, 27][(class - 12) as usize]);
-                        }
-                        _ => {
-                            let last = if matches!(class, 0 | 1 | 3 | 4 | 5 | 8) {
-                                127
-                            } else {
-                                255
-                            };
-                            for cu in 1..=last {
-                                let byte = cu as u8;
-                                let matches = match class {
+                        regc(32);
+                    }
+                    12..=15 => {
+                        regc([9, 13, 8, 27][(class - 12) as usize]);
+                    }
+                    _ => {
+                        let last = if matches!(class, 0 | 1 | 3 | 4 | 5 | 8) {
+                            127
+                        } else {
+                            255
+                        };
+                        for cu in 1..=last {
+                            let byte = cu as u8;
+                            // SAFETY: Locale/buffer-dependent character class queries run on the editor thread.
+                            let matches = unsafe {
+                                match class {
                                     0 => byte.is_ascii_alphanumeric(),
                                     1 => byte.is_ascii_alphabetic(),
                                     3 => byte.is_ascii_control(),
@@ -1116,401 +1098,376 @@ fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> *mut u8 {
                                     17 => super::is_word(cu),
                                     18 => super::reovim_regex_is_file(cu),
                                     _ => false,
-                                };
-                                if matches {
-                                    regmbc(cu);
                                 }
+                            };
+                            if matches {
+                                regmbc(cu);
                             }
                         }
                     }
                 }
-                _ => {
-                    start = utf8::reovim_utf_ptr2char(p);
-                    let len = cluster(p);
-                    if char_bytes(start) != len {
-                        start = -1;
-                    }
-                    for _ in 0..len {
-                        let cur = super::regparse_get();
-                        regc(i32::from(*cur));
-                        super::regparse_set(cur.add(1));
-                    }
+            }
+            _ => {
+                let (ch, len) = regparse_with_tail(|tail| {
+                    (
+                        utf8::decode_with_length_slice(tail).1,
+                        cluster_slice(tail, arabic),
+                    )
+                });
+                start = ch;
+                if char_bytes(start) != len {
+                    start = -1;
                 }
-            }
-        }
-        regc(0);
-        super::PARSER_CURSOR.set_prevchr_len(1);
-        if *super::regparse_get() != 93 {
-            return message(c"E76: Too many [");
-        }
-        skipchr();
-        *flags |= HASWIDTH | SIMPLE;
-        ret
-    }
-}
-fn regatom(flagp: &mut i32) -> *mut u8 {
-    // SAFETY: `regparse_get()`, `had_eol()`, and `extmatch_flags()` hold editor-thread state.
-    unsafe {
-        *flagp = 0;
-        let saved_start = super::PARSER_CURSOR.prev_at_start();
-        let mut c = getchr();
-        let mut extra = 0;
-        let underscore = c == 95 - 256;
-        if underscore {
-            c = no_Magic(getchr());
-            if c == 94 {
-                return regnode(1);
-            }
-            if c == 36 {
-                *super::had_eol() = 1;
-                return regnode(2);
-            }
-            extra = 30;
-            *flagp |= HASNL;
-            if c == 91 {
-                return collection_atom(flagp, c, extra);
-            }
-        }
-        let classchars = b".iIkKfFpPsSdDxXoOwWhHaAlLuU";
-        if underscore || (c < 0 && classchars.contains(&(no_Magic(c) as u8))) {
-            let code = no_Magic(c);
-            let Some(index) = classchars.iter().position(|&v| i32::from(v) == code) else {
-                return message(c"E63: Invalid use of \\_");
-            };
-            if c == 46 - 256 && super::iscomposing(peekchr()) {
-                let chr = getchr();
-                return literal_atom(flagp, chr, true);
-            }
-            let op = [
-                20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
-                43, 44, 45, 46, 47, 48,
-            ][index];
-            *flagp |= HASWIDTH | SIMPLE;
-            return regnode(op + extra);
-        }
-        match c {
-            -162 => regnode(1),
-            -220 => {
-                *super::had_eol() = 1;
-                regnode(2)
-            }
-            -196 => regnode(15),
-            -194 => regnode(16),
-            -146 => {
-                if super::reg_string_get() != 0 {
-                    let ret = regnode(5);
-                    regc(10);
-                    regc(0);
-                    *flagp |= HASWIDTH | SIMPLE;
-                    ret
-                } else {
-                    *flagp |= HASWIDTH | HASNL;
-                    regnode(18)
-                }
-            }
-            -216 => {
-                if super::one_exactly_get() != 0 {
-                    return one_error();
-                }
-                let mut flags = 0;
-                let ret = reg(1, &mut flags);
-                if !ret.is_null() {
-                    *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
-                }
-                ret
-            }
-            0 | -132 | -218 | -215 => {
-                if super::one_exactly_get() != 0 {
-                    return one_error();
-                }
-                super::internal_message(c"E473: Internal error in regexp".as_ptr().cast());
-                *super::rc_did_emsg() = true;
-                ptr::null_mut()
-            }
-            -195 | -193 | -213 | -192 | -133 | -214 => {
-                let c = no_Magic(c);
-                error(
-                    12,
-                    if c == 42 {
-                        super::reg_magic_get() >= 3
-                    } else {
-                        super::reg_magic_get() == 4
-                    },
-                    c,
-                )
-            }
-            -130 => {
-                super::uses_prev_sub_set(true);
-                let mut len = 0usize;
-                let ret = super::with_previous_sub(|prev| {
-                    let Some(bytes) = prev else {
-                        return ptr::null_mut();
-                    };
-                    let node = regnode(5);
-                    for &b in bytes {
+                regparse_with_tail(|tail| {
+                    for &b in &tail[..len] {
                         regc(i32::from(b));
                     }
-                    regc(0);
-                    len = bytes.len();
-                    node
                 });
-                if ret.is_null() {
-                    return message(c"E33: No previous substitute regular expression");
-                }
-                if len > 0 {
-                    *flagp |= HASWIDTH;
-                    if len == 1 {
-                        *flagp |= SIMPLE;
-                    }
-                }
-                ret
+                regparse_advance(len);
             }
-            -207..=-199 => {
-                let number = c - (48 - 256);
-                if seen_endbrace(number) == 0 {
-                    return ptr::null_mut();
-                }
-                regnode(100 + number)
-            }
-            -134 => {
-                c = no_Magic(getchr());
-                match c {
-                    40 => {
-                        if *super::extmatch_flags() & 1 == 0 {
-                            return message(c"E66: \\z( not allowed here");
-                        }
-                        if super::one_exactly_get() != 0 {
-                            return one_error();
-                        }
-                        let mut flags = 0;
-                        let ret = reg(2, &mut flags);
-                        if ret.is_null() {
-                            return ret;
-                        }
-                        *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
-                        super::re_has_z_set(1);
-                        ret
-                    }
-                    49..=57 => {
-                        if *super::extmatch_flags() & 2 == 0 {
-                            return message(c"E67: \\z1 - \\z9 not allowed here");
-                        }
-                        super::re_has_z_set(2);
-                        regnode(130 + c - 48)
-                    }
-                    115 | 101 => {
-                        let ret = regnode(if c == 115 { MOPEN } else { MCLOSE });
-                        let name = if c == 115 { c"\\zs" } else { c"\\ze" };
-                        if !re_mult_next(name) {
-                            return ptr::null_mut();
-                        }
-                        ret
-                    }
-                    _ => message(c"E68: Invalid character after \\z"),
-                }
-            }
-            -219 => percent_atom(flagp, saved_start),
-            -165 => collection_atom(flagp, c, extra),
-            _ => literal_atom(flagp, c, false),
         }
     }
+    regc(0);
+    super::PARSER_CURSOR.set_prevchr_len(1);
+    if regparse_peek() != 93 {
+        return message(c"E76: Too many [");
+    }
+    skipchr();
+    *flags |= HASWIDTH | SIMPLE;
+    Some(ret)
 }
-fn percent_atom(flagp: &mut i32, saved_start: i32) -> *mut u8 {
-    // SAFETY: `regparse_get()` and window cursor upcalls rely on editor-thread regex state.
-    unsafe {
-        let mut c = no_Magic(getchr());
-        match c {
-            40 => {
-                if super::one_exactly_get() != 0 {
-                    return one_error();
+fn regatom(flagp: &mut i32) -> Option<usize> {
+    *flagp = 0;
+    let saved_start = super::PARSER_CURSOR.prev_at_start();
+    let mut c = getchr();
+    let mut extra = 0;
+    let underscore = c == 95 - 256;
+    if underscore {
+        c = no_Magic(getchr());
+        if c == 94 {
+            return regnode(1);
+        }
+        if c == 36 {
+            super::had_eol_set(1);
+            return regnode(2);
+        }
+        extra = 30;
+        *flagp |= HASNL;
+        if c == 91 {
+            return collection_atom(flagp, c, extra);
+        }
+    }
+    let classchars = b".iIkKfFpPsSdDxXoOwWhHaAlLuU";
+    if underscore || (c < 0 && classchars.contains(&(no_Magic(c) as u8))) {
+        let code = no_Magic(c);
+        let Some(index) = classchars.iter().position(|&v| i32::from(v) == code) else {
+            return message(c"E63: Invalid use of \\_");
+        };
+        if c == 46 - 256 && super::iscomposing(peekchr()) {
+            let chr = getchr();
+            return literal_atom(flagp, chr, true);
+        }
+        let op = [
+            20, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
+            43, 44, 45, 46, 47, 48,
+        ][index];
+        *flagp |= HASWIDTH | SIMPLE;
+        return regnode(op + extra);
+    }
+    match c {
+        -162 => regnode(1),
+        -220 => {
+            super::had_eol_set(1);
+            regnode(2)
+        }
+        -196 => regnode(15),
+        -194 => regnode(16),
+        -146 => {
+            if super::reg_string_get() != 0 {
+                let ret = regnode(5)?;
+                regc(10);
+                regc(0);
+                *flagp |= HASWIDTH | SIMPLE;
+                Some(ret)
+            } else {
+                *flagp |= HASWIDTH | HASNL;
+                regnode(18)
+            }
+        }
+        -216 => {
+            if super::one_exactly_get() != 0 {
+                return one_error();
+            }
+            let mut flags = 0;
+            let ret = reg(1, &mut flags);
+            if ret.is_some() {
+                *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
+            }
+            ret
+        }
+        0 | -132 | -218 | -215 => {
+            if super::one_exactly_get() != 0 {
+                return one_error();
+            }
+            super::siemsg_str("E473: Internal error in regexp");
+            super::rc_did_emsg_set(true);
+            None
+        }
+        -195 | -193 | -213 | -192 | -133 | -214 => {
+            let c = no_Magic(c);
+            error(
+                12,
+                if c == 42 {
+                    super::reg_magic_get() >= 3
+                } else {
+                    super::reg_magic_get() == 4
+                },
+                c,
+            )
+        }
+        -130 => {
+            super::uses_prev_sub_set(true);
+            let mut len = 0usize;
+            let Some(ret) = super::with_previous_sub(|prev| {
+                let bytes = prev?;
+                let node = regnode(5)?;
+                for &b in bytes {
+                    regc(i32::from(b));
                 }
-                let mut flags = 0;
-                let ret = reg(3, &mut flags);
-                if !ret.is_null() {
+                regc(0);
+                len = bytes.len();
+                Some(node)
+            }) else {
+                return message(c"E33: No previous substitute regular expression");
+            };
+            if len > 0 {
+                *flagp |= HASWIDTH;
+                if len == 1 {
+                    *flagp |= SIMPLE;
+                }
+            }
+            Some(ret)
+        }
+        -207..=-199 => {
+            let number = c - (48 - 256);
+            if seen_endbrace(number) == 0 {
+                return None;
+            }
+            regnode(100 + number)
+        }
+        -134 => {
+            c = no_Magic(getchr());
+            match c {
+                40 => {
+                    if super::extmatch_flags_get() & 1 == 0 {
+                        return message(c"E66: \\z( not allowed here");
+                    }
+                    if super::one_exactly_get() != 0 {
+                        return one_error();
+                    }
+                    let mut flags = 0;
+                    let ret = reg(2, &mut flags)?;
                     *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
+                    super::re_has_z_set(1);
+                    Some(ret)
                 }
-                ret
+                49..=57 => {
+                    if super::extmatch_flags_get() & 2 == 0 {
+                        return message(c"E67: \\z1 - \\z9 not allowed here");
+                    }
+                    super::re_has_z_set(2);
+                    regnode(130 + c - 48)
+                }
+                115 | 101 => {
+                    let ret = regnode(if c == 115 { MOPEN } else { MCLOSE })?;
+                    let name = if c == 115 { c"\\zs" } else { c"\\ze" };
+                    if !re_mult_next(name) {
+                        return None;
+                    }
+                    Some(ret)
+                }
+                _ => message(c"E68: Invalid character after \\z"),
             }
-            94 => regnode(201),
-            36 => regnode(202),
-            35 => {
-                let p = super::regparse_get();
-                if *p == 61 && (48..=50).contains(&*p.add(1)) {
-                    let msg = format!(
-                        "E1281: Atom '\\%#={}' must be at the start of the pattern",
-                        (*p.add(1)) as char
-                    );
-                    crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
-                    return ptr::null_mut();
-                }
-                regnode(203)
+        }
+        -219 => percent_atom(flagp, saved_start),
+        -165 => collection_atom(flagp, c, extra),
+        _ => literal_atom(flagp, c, false),
+    }
+}
+fn percent_atom(flagp: &mut i32, saved_start: i32) -> Option<usize> {
+    let mut c = no_Magic(getchr());
+    match c {
+        40 => {
+            if super::one_exactly_get() != 0 {
+                return one_error();
             }
-            86 => regnode(208),
-            67 => regnode(209),
-            91 => {
-                if super::one_exactly_get() != 0 {
-                    return one_error();
-                }
-                let mut ret = ptr::null_mut::<u8>();
-                let mut last = ptr::null_mut();
-                loop {
-                    c = getchr();
-                    if c == 93 {
-                        break;
-                    }
-                    if c == 0 {
-                        return atom_error(
-                            c"E69: Missing ] after %s%%[",
-                            super::reg_magic_get() == 4,
-                        );
-                    }
-                    let branch = regnode(BRANCH);
-                    if ret.is_null() {
-                        ret = branch;
-                    } else {
-                        regtail(last, branch);
-                        if super::reg_toolong_get() != 0 {
-                            return ptr::null_mut();
-                        }
-                    }
-                    ungetchr();
-                    super::one_exactly_set(1);
-                    last = regatom(flagp);
-                    super::one_exactly_set(0);
-                    if last.is_null() {
-                        return last;
-                    }
-                }
-                if ret.is_null() {
-                    return atom_error(c"E70: Empty %s%%[]", super::reg_magic_get() == 4);
-                }
-                let final_branch = regnode(BRANCH);
-                let nothing = regnode(NOTHING);
-                if ret as usize != usize::MAX {
-                    regtail(last, nothing);
-                    regtail(final_branch, nothing);
-                    let mut branch = ret;
-                    while branch != last {
-                        if *branch == BRANCH as u8 {
-                            regtail(branch, final_branch);
-                            if super::reg_toolong_get() != 0 {
-                                return ptr::null_mut();
-                            }
-                            branch = branch.add(3);
-                        } else {
-                            branch = regnext(branch);
-                        }
-                    }
-                }
-                *flagp &= !(HASWIDTH | SIMPLE);
-                ret
+            let mut flags = 0;
+            let ret = reg(3, &mut flags);
+            if ret.is_some() {
+                *flagp |= flags & (HASWIDTH | SPSTART | HASNL | HASLOOKBH);
             }
-            100 | 111 | 120 | 117 | 85 => {
-                let value = match c {
-                    100 => getdecchrs(),
-                    111 => getoctchrs(),
-                    120 => gethexchrs(2),
-                    117 => gethexchrs(4),
-                    _ => gethexchrs(8),
-                };
-                if value < 0 || value > i64::from(i32::MAX) {
+            ret
+        }
+        94 => regnode(201),
+        36 => regnode(202),
+        35 => {
+            if let Some(digit) = super::regparse_engine_directive_digit() {
+                super::semsg_str(&format!(
+                    "E1281: Atom '\\%#={}' must be at the start of the pattern",
+                    digit as char
+                ));
+                return None;
+            }
+            regnode(203)
+        }
+        86 => regnode(208),
+        67 => regnode(209),
+        91 => {
+            if super::one_exactly_get() != 0 {
+                return one_error();
+            }
+            let mut ret: Option<usize> = None;
+            let mut last = 0usize;
+            loop {
+                c = getchr();
+                if c == 93 {
+                    break;
+                }
+                if c == 0 {
                     return atom_error(
-                        c"E678: Invalid character after %s%%[dxouU]",
+                        c"E69: Missing ] after %s%%[",
                         super::reg_magic_get() == 4,
                     );
                 }
-                let value = value as i32;
-                let ret = regnode(if use_multibytecode(value) { 200 } else { 5 });
-                if value == 0 {
-                    regc(10);
+                let branch = regnode(BRANCH)?;
+                if ret.is_none() {
+                    ret = Some(branch);
                 } else {
-                    regmbc(value);
+                    regtail(last, branch);
+                    if super::reg_toolong_get() != 0 {
+                        return None;
+                    }
                 }
-                regc(0);
-                *flagp |= HASWIDTH;
-                ret
+                ungetchr();
+                super::one_exactly_set(1);
+                last = regatom(flagp)?;
+                super::one_exactly_set(0);
             }
-            _ => {
-                if (48..=57).contains(&c) || matches!(c, 60 | 62 | 39 | 46) {
-                    let cmp = c;
-                    if matches!(cmp, 60 | 62) {
-                        c = getchr();
+            let Some(ret) = ret else {
+                return atom_error(c"E70: Empty %s%%[]", super::reg_magic_get() == 4);
+            };
+            let final_branch = regnode(BRANCH)?;
+            let nothing = regnode(NOTHING)?;
+            regtail(last, nothing);
+            regtail(final_branch, nothing);
+            let mut branch = ret;
+            while branch != last {
+                let is_branch = super::bt_code_with(|code| i32::from(code[branch]) == BRANCH);
+                if is_branch {
+                    regtail(branch, final_branch);
+                    if super::reg_toolong_get() != 0 {
+                        return None;
                     }
-                    let current = no_Magic(c) == 46;
-                    if current {
-                        c = getchr();
-                    }
-                    let mut number = 0u32;
-                    let mut digit = false;
-                    while (48..=57).contains(&c) {
-                        digit = true;
-                        number = number.wrapping_mul(10).wrapping_add((c - 48) as u32);
-                        c = getchr();
-                    }
-                    if no_Magic(c) == 39 && number == 0 {
-                        c = getchr();
-                        let ret = regnode(207);
-                        regc(c);
-                        regc(cmp);
-                        return ret;
-                    }
-                    if matches!(c, 108 | 99 | 118) && (current || digit) {
-                        if current && number != 0 {
-                            return error(11, false, no_Magic(c));
-                        }
-                        let w = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
-                            .cast::<*mut core::ffi::c_void>();
-                        let cursor = w
-                            .cast::<u8>()
-                            .add(super::window_cursor())
-                            .cast::<super::Position>();
-                        let opcode = match c {
-                            108 => {
-                                if current {
-                                    number = (*cursor).line as u32;
-                                }
-                                if saved_start != 0 {
-                                    super::PARSER_CURSOR.set_at_start(1);
-                                }
-                                204
-                            }
-                            99 => {
-                                if current {
-                                    number = ((*cursor).col as u32).wrapping_add(1);
-                                }
-                                205
-                            }
-                            _ => {
-                                if current {
-                                    let mut end = 0;
-                                    crate::upcalls::reovim_upcall_l5c_getvvcol(
-                                        w,
-                                        cursor.cast(),
-                                        ptr::null_mut(),
-                                        ptr::null_mut(),
-                                        &mut end,
-                                    );
-                                    number = (end as u32).wrapping_add(1);
-                                }
-                                206
-                            }
-                        };
-                        let ret = regnode(opcode);
-                        if ret as usize == usize::MAX {
-                            super::regsize_add(5);
-                        } else {
-                            let next_code = re_put_uint32(super::regcode_get(), number);
-                            super::regcode_set(next_code);
-                            regc(cmp);
-                        }
-                        return ret;
-                    }
+                    branch += 3;
+                } else {
+                    let Some(next) = super::bt_code_with(|code| super::bt_code_next(code, branch))
+                    else {
+                        break;
+                    };
+                    branch = next;
                 }
-                atom_error(
-                    c"E71: Invalid character after %s%%",
+            }
+            *flagp &= !(HASWIDTH | SIMPLE);
+            Some(ret)
+        }
+        100 | 111 | 120 | 117 | 85 => {
+            let value = match c {
+                100 => getdecchrs(),
+                111 => getoctchrs(),
+                120 => gethexchrs(2),
+                117 => gethexchrs(4),
+                _ => gethexchrs(8),
+            };
+            if value < 0 || value > i64::from(i32::MAX) {
+                return atom_error(
+                    c"E678: Invalid character after %s%%[dxouU]",
                     super::reg_magic_get() == 4,
-                )
+                );
             }
+            let value = value as i32;
+            let ret = regnode(if use_multibytecode(value) { 200 } else { 5 })?;
+            if value == 0 {
+                regc(10);
+            } else {
+                regmbc(value);
+            }
+            regc(0);
+            *flagp |= HASWIDTH;
+            Some(ret)
+        }
+        _ => {
+            if (48..=57).contains(&c) || matches!(c, 60 | 62 | 39 | 46) {
+                let cmp = c;
+                if matches!(cmp, 60 | 62) {
+                    c = getchr();
+                }
+                let current = no_Magic(c) == 46;
+                if current {
+                    c = getchr();
+                }
+                let mut number = 0u32;
+                let mut digit = false;
+                while (48..=57).contains(&c) {
+                    digit = true;
+                    number = number.wrapping_mul(10).wrapping_add((c - 48) as u32);
+                    c = getchr();
+                }
+                if no_Magic(c) == 39 && number == 0 {
+                    c = getchr();
+                    let ret = regnode(207)?;
+                    regc(c);
+                    regc(cmp);
+                    return Some(ret);
+                }
+                if matches!(c, 108 | 99 | 118) && (current || digit) {
+                    if current && number != 0 {
+                        return error(11, false, no_Magic(c));
+                    }
+                    let (cursor, end_vcol) =
+                        super::current_window_cursor_and_end_vcol(current && c == 118);
+                    let opcode = match c {
+                        108 => {
+                            if current {
+                                number = cursor.line as u32;
+                            }
+                            if saved_start != 0 {
+                                super::PARSER_CURSOR.set_at_start(1);
+                            }
+                            204
+                        }
+                        99 => {
+                            if current {
+                                number = (cursor.col as u32).wrapping_add(1);
+                            }
+                            205
+                        }
+                        _ => {
+                            if current {
+                                number = (end_vcol as u32).wrapping_add(1);
+                            }
+                            206
+                        }
+                    };
+                    let ret = regnode(opcode)?;
+                    super::reg_emit_u32(number);
+                    regc(cmp);
+                    return Some(ret);
+                }
+            }
+            atom_error(
+                c"E71: Invalid character after %s%%",
+                super::reg_magic_get() == 4,
+            )
         }
     }
 }

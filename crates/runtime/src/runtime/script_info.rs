@@ -43,11 +43,7 @@ pub(crate) fn reovim_ex_scriptnames(e: *mut Exarg) {
         }
         message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         let mut id = 1;
-        while id <= (*script_items.get()).len
-            && !*crate::startup::globals_retired::got_int
-                .get()
-                .cast::<bool>()
-        {
+        while id <= (*script_items.get()).len && !retired::got_int() {
             let filename = scripts::name(id);
             if !filename.is_null() {
                 crate::environment::reovim_home_replace(
@@ -117,7 +113,7 @@ pub(super) fn reovim_f_getscriptinfo(args: &Value, ret: &mut Value) {
         let mut id = -1i64;
         let mut pat = ptr::null_mut();
         let mut matches = Match {
-            ic: *crate::startup::globals_retired::p_ic.get().cast::<i32>() != 0,
+            ic: retired::ignore_case_pattern(),
             ..Match::default()
         };
         if args.kind == 5 {

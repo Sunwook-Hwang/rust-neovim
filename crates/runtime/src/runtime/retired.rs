@@ -8,7 +8,7 @@ use crate::{
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     upcalls::nlua_exec,
     value::Value,
-    value::abi_types::Exarg,
+    value::abi_types::{Exarg, ScriptContext},
     value::expr_types::StackEntry,
 };
 use core::{
@@ -63,6 +63,130 @@ pub use crate::value::abi_types::{exestack, script_items};
 
 static LAST_CURRENT_SID_SEQ: AtomicI32 = AtomicI32::new(0);
 static RUNTIME_EXPAND_FLAGS: AtomicI32 = AtomicI32::new(0);
+
+#[inline(always)]
+fn read_global<T: Copy, const N: usize>(
+    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
+) -> T {
+    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
+    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively accessed on the main thread.
+    unsafe { *cell.get().cast::<T>() }
+}
+
+#[inline(always)]
+fn write_global<T: Copy, const N: usize>(
+    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<N>>,
+    val: T,
+) {
+    const { assert!(size_of::<T>() <= N && align_of::<T>() <= 8) };
+    // SAFETY: Retired editor globals are aligned to 8 bytes and exclusively mutated on the main thread.
+    unsafe {
+        *cell.get().cast::<T>() = val;
+    }
+}
+
+#[inline]
+fn with_cstr_global<R>(
+    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<8>>,
+    f: impl FnOnce(&CStr) -> R,
+) -> R {
+    let ptr: *const u8 = read_global(cell);
+    let cstr = if ptr.is_null() {
+        c""
+    } else {
+        // SAFETY: String option pointers in `globals_retired` point to live NUL-terminated strings.
+        unsafe { CStr::from_ptr(ptr.cast()) }
+    };
+    f(cstr)
+}
+
+#[inline]
+pub(super) fn verbose_level() -> i64 {
+    read_global(&crate::startup::globals_retired::p_verbose)
+}
+
+#[inline]
+pub(super) fn got_int() -> bool {
+    read_global(&crate::startup::globals_retired::got_int)
+}
+
+#[inline]
+pub(super) fn ignore_case_file() -> bool {
+    read_global::<i32, _>(&crate::startup::globals_retired::p_fic) != 0
+}
+
+#[inline]
+pub(super) fn ignore_case_pattern() -> bool {
+    read_global::<i32, _>(&crate::startup::globals_retired::p_ic) != 0
+}
+
+#[inline]
+pub(super) fn load_plugins() -> bool {
+    read_global::<i32, _>(&crate::startup::globals_retired::p_lpl) != 0
+}
+
+#[inline]
+pub(super) fn time_fd_active() -> bool {
+    !read_global::<*mut c_void, _>(&crate::startup::globals_retired::time_fd).is_null()
+}
+
+#[inline]
+pub(super) fn current_sctx() -> ScriptContext {
+    read_global(&crate::startup::globals_retired::current_sctx)
+}
+
+#[inline]
+pub(super) fn set_current_sctx(ctx: ScriptContext) {
+    write_global(&crate::startup::globals_retired::current_sctx, ctx);
+}
+
+#[inline]
+pub(super) fn wildignore_is_empty() -> bool {
+    with_cstr_global(&crate::startup::globals_retired::p_wig, CStr::is_empty)
+}
+
+#[inline]
+pub(super) fn cpo_has_c() -> bool {
+    with_cstr_global(&crate::startup::globals_retired::p_cpo, |s| {
+        s.to_bytes().contains(&b'C')
+    })
+}
+
+#[inline]
+pub(super) fn with_rtp<R>(f: impl FnOnce(&CStr) -> R) -> R {
+    with_cstr_global(&crate::startup::globals_retired::p_rtp, f)
+}
+
+#[inline]
+pub(super) fn with_pp<R>(f: impl FnOnce(&CStr) -> R) -> R {
+    with_cstr_global(&crate::startup::globals_retired::p_pp, f)
+}
+
+#[inline]
+pub(super) fn rtp_cstring() -> std::ffi::CString {
+    with_rtp(CStr::to_owned)
+}
+
+#[inline]
+pub(super) fn rtp_ptr() -> *const u8 {
+    read_global(&crate::startup::globals_retired::p_rtp)
+}
+
+#[inline]
+pub(super) fn pp_ptr() -> *const u8 {
+    read_global(&crate::startup::globals_retired::p_pp)
+}
+
+#[inline]
+pub(super) fn enc_ptr() -> *mut u8 {
+    read_global(&crate::startup::globals_retired::p_enc)
+}
+
+#[cfg(windows)]
+#[inline]
+pub(super) fn ffs_is_empty() -> bool {
+    with_cstr_global(&crate::startup::globals_retired::p_ffs, CStr::is_empty)
+}
 
 #[inline]
 pub(super) fn next_current_sid_seq() -> i32 {
@@ -281,19 +405,27 @@ pub(super) fn source_range_is_lua(e: &Exarg) -> bool {
     }
 }
 
-fn sourcing_top() -> (*const u8, i64) {
-    // SAFETY: Main-thread read of global `exestack`.
+pub(super) fn exestack_top(set_line: Option<i32>) -> Option<(i32, *const u8)> {
+    // SAFETY: Main-thread access to the top `StackEntry` in global `exestack`.
     unsafe {
         let len = (*exestack.get()).len;
         if len <= 0 || (*exestack.get()).data.is_null() {
-            return (ptr::null(), 0);
+            return None;
         }
-        let top = (*exestack.get())
-            .data
-            .cast::<StackEntry>()
-            .add((len - 1) as usize);
-        ((*top).name.cast_const(), i64::from((*top).line))
+        let entries = core::slice::from_raw_parts_mut(
+            (*exestack.get()).data.cast::<StackEntry>(),
+            len as usize,
+        );
+        let top = entries.last_mut()?;
+        if let Some(line) = set_line {
+            top.line = line;
+        }
+        Some((top.line, top.name.cast_const()))
     }
+}
+
+fn sourcing_top() -> (*const u8, i64) {
+    exestack_top(None).map_or((ptr::null(), 0), |(line, name)| (name, i64::from(line)))
 }
 
 pub(super) fn source_message(kind: i32, name: Option<&CStr>) {

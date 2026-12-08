@@ -1,12 +1,15 @@
 use super::command::*;
 use crate::{
     allocation::{xmalloc, xstrdup},
-    filesystem::{
-        operations::reovim_os_remove, reovim_os_can_exe, reovim_os_isdir, reovim_os_path_exists,
-    },
+    filesystem::reovim_os_can_exe,
     message,
     os_time::reovim_os_delay,
-    paths::{add_pathsep, path_tail, reovim_path_wild},
+    paths::{
+        HOST_PATH_FLAGS,
+        native::{is_separator, path_tail_slice, separator_byte},
+        wild_bytes,
+    },
+    runtime_rs::uv::fs,
     text::halve_with,
 };
 use core::{ffi::CStr, mem::size_of_val, ptr, slice};
@@ -25,19 +28,6 @@ const SPECIAL: &[u8] = b"\t \"&'$;<>()\\|\n";
 const VIMGLOB: &[u8] = b"vimglob() { while [ $# -ge 1 ]; do echo \"$1\"; shift; done }; vimglob >";
 const GLOBSTAR: &[u8] = b"[[ ${BASH_VERSINFO[0]} -ge 4 ]] && shopt -s globstar; ";
 
-#[cfg(unix)]
-unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {
-    i32::from((0..=0x7f).contains(&c) && (c as u8).is_ascii_alphabetic())
-}
-
-fn bytes<'a>(p: *const u8) -> &'a [u8] {
-    if p.is_null() {
-        &[]
-    } else {
-        // SAFETY: Non-null `p` is a valid NUL-terminated C string live for `'a`.
-        unsafe { CStr::from_ptr(p.cast()).to_bytes() }
-    }
-}
 fn patterns<'a>(count: i32, list: *mut *mut u8) -> Vec<&'a CStr> {
     if count <= 0 {
         Vec::new()
@@ -117,20 +107,12 @@ fn style_from_parts(single_pattern: Option<&[u8]>, shell: &[u8], tail: &[u8]) ->
     }
 }
 
-fn style(pats: &[&[u8]]) -> Style {
+fn style(pats: &[&[u8]], shell: &[u8]) -> Style {
     let single = match pats {
         [p] => Some(*p),
         _ => None,
     };
-    // SAFETY: `p_sh` is a live NUL-terminated shell path option in editor globals.
-    let (shell, tail) = unsafe {
-        let p_sh = *crate::startup::globals_retired::p_sh
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        (bytes(p_sh), bytes(path_tail(p_sh)))
-    };
-    style_from_parts(single, shell, tail)
+    style_from_parts(single, shell, path_tail_slice(shell))
 }
 fn append_pattern(cmd: &mut Vec<u8>, pattern: &[u8], flags: i32) {
     cmd.push(b' ');
@@ -205,28 +187,41 @@ fn build_wildcard_command(
     (cmd, background)
 }
 
-fn command(pats: &[&[u8]], style: Style, name: &[u8], flags: i32) -> (Vec<u8>, bool) {
+#[cfg(unix)]
+fn is_fish_shell_with(shell: &[u8], arabic: bool) -> bool {
+    let mut idx = shell.iter().take_while(|&&b| b == b'/').count();
+    let mut last = idx;
+    while idx < shell.len() && shell[idx] != b' ' {
+        if shell[idx] == b'/' {
+            idx += crate::grapheme::cluster_len_slice::<false>(
+                &shell[idx..],
+                arabic,
+                |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+            )
+            .max(1);
+            last = idx;
+        } else {
+            idx += 1;
+        }
+    }
+    shell[last..].starts_with(b"fish")
+}
+
+fn command(
+    pats: &[&[u8]],
+    style: Style,
+    name: &[u8],
+    flags: i32,
+    shell: &[u8],
+) -> (Vec<u8>, bool) {
     let fish = if style == Style::Backtick {
         #[cfg(unix)]
         {
-            // SAFETY: `p_sh` and `message::host` globals are live initialized editor state.
-            unsafe {
-                bytes(crate::paths::reovim_path_invocation(
-                    *crate::startup::globals_retired::p_sh
-                        .get()
-                        .cast_const()
-                        .cast::<*mut u8>(),
-                    ptr::null_mut(),
-                    1,
-                    ascii_alpha,
-                    crate::message::host::breaks(),
-                    *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
-                ))
-                .starts_with(b"fish")
-            }
+            is_fish_shell_with(shell, crate::value::mbyte::arabic_shaping())
         }
         #[cfg(not(unix))]
         {
+            let _ = shell;
             false
         }
     } else {
@@ -400,35 +395,46 @@ fn select_files(
     out: &mut *mut *mut u8,
 ) -> bool {
     let mut matches = Vec::new();
-    // SAFETY: `name` is a NUL-terminated entry inside `buffer`; `copy` is a fresh `len + dir` byte block.
-    unsafe {
-        for start in names(&mut buffer, style) {
-            let name = CStr::from_bytes_until_nul(&buffer[start..])
-                .expect("names() NUL-terminates every entry inside the buffer");
-            let p = name.as_ptr().cast::<u8>();
-            if should_check_path_exists(flags) && !reovim_os_path_exists(p) {
-                continue;
-            }
-            let dir = reovim_os_isdir(p);
-            if !matches_entry_type(dir, flags) {
-                continue;
-            }
+    for start in names(&mut buffer, style) {
+        let name = CStr::from_bytes_until_nul(&buffer[start..])
+            .expect("names() NUL-terminates every entry inside the buffer");
+        let stat = fs::stat(name);
+        if should_check_path_exists(flags) && stat.is_err() {
+            continue;
+        }
+        let dir = stat.is_ok_and(|s| (s.mode & 0o170000) == 0o040000);
+        if !matches_entry_type(dir, flags) {
+            continue;
+        }
+        let raw = name.to_bytes();
+        let add_sep = dir
+            && !raw.is_empty()
+            && !is_separator(raw[raw.len() - 1])
+            && raw.len() + 2 <= MAXPATHL;
+        // SAFETY: `name` is a valid NUL-terminated path; `copy` is a fresh `xmalloc` buffer
+        // sized for `raw.len() + usize::from(add_sep) + 1` bytes.
+        let copy = unsafe {
             if needs_executable_check(dir, flags)
-                && !reovim_os_can_exe(p, ptr::null_mut(), flags & SHELLCMD == 0)
+                && !reovim_os_can_exe(
+                    name.as_ptr().cast(),
+                    ptr::null_mut(),
+                    flags & SHELLCMD == 0,
+                )
             {
                 continue;
             }
-            let len = name.count_bytes() + 1;
-            let copy = xmalloc(len + usize::from(dir)).cast::<u8>();
-            ptr::copy_nonoverlapping(p, copy, len);
-            if dir {
-                add_pathsep(copy);
+            let copy = xmalloc(raw.len() + usize::from(add_sep) + 1).cast::<u8>();
+            ptr::copy_nonoverlapping(raw.as_ptr(), copy, raw.len());
+            if add_sep {
+                copy.add(raw.len()).write(separator_byte());
             }
-            matches.push(copy);
-        }
-        if matches.is_empty() {
-            return false;
-        }
+            copy.add(raw.len() + usize::from(add_sep)).write(0);
+            copy
+        };
+        matches.push(copy);
+    }
+    if matches.is_empty() {
+        return false;
     }
     *num = matches.len() as i32;
     *out = export_list(&matches);
@@ -450,7 +456,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
         let pats = patterns(count, list);
         if !pats
             .iter()
-            .any(|p| reovim_path_wild(p.as_ptr().cast(), crate::paths::HOST_PATH_FLAGS, 0))
+            .any(|p| wild_bytes(p.to_bytes(), HOST_PATH_FLAGS, 0))
         {
             reovim_save_patterns(&pats, &mut *num, &mut *out);
             return 1;
@@ -475,8 +481,18 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             ));
             return 0;
         }
-        let style = style(&pat_slices);
-        let (mut cmd, background) = command(&pat_slices, style, bytes(name), flags);
+        let p_sh = *crate::startup::globals_retired::p_sh
+            .get()
+            .cast_const()
+            .cast::<*mut u8>();
+        let shell = if p_sh.is_null() {
+            &[]
+        } else {
+            CStr::from_ptr(p_sh.cast()).to_bytes()
+        };
+        let name_cstr = CStr::from_ptr(name.cast());
+        let style = style(&pat_slices, shell);
+        let (mut cmd, background) = command(&pat_slices, style, name_cstr.to_bytes(), flags, shell);
         let extra = match shell_expand_extra_arg(style, has_dollar_in_patterns(&pat_slices)) {
             ShellExpandExtraArg::PrintNoGlob => c"-G".as_ptr().cast_mut().cast(),
             ShellExpandExtraArg::GlobNoExpand => c"-f".as_ptr().cast_mut().cast(),
@@ -488,14 +504,14 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             reovim_os_delay(10, true);
         }
         if code != 0 {
-            reovim_os_remove(name);
+            let _ = fs::unlink(name_cstr);
             free(name);
             wild_error(true, flags);
             if style == Style::Backtick {
                 return 0;
             }
         } else {
-            let result = read_output(CStr::from_ptr(name.cast()));
+            let result = read_output(name_cstr);
             free(name);
             match result {
                 Ok(buf) => {
@@ -658,5 +674,15 @@ mod tests {
         let data = read_output_from_path(&temp).unwrap();
         assert_eq!(data, b"a.rs\nb.rs\n\0");
         assert!(!temp.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_fish_shell_with_detects_fish_invocation_and_ignores_args() {
+        assert!(is_fish_shell_with(b"/usr/bin/fish", false));
+        assert!(is_fish_shell_with(b"///opt/homebrew/bin/fish -i", false));
+        assert!(is_fish_shell_with(b"/bin/fish /tmp/script.sh", false));
+        assert!(!is_fish_shell_with(b"/bin/bash", false));
+        assert!(!is_fish_shell_with(b"/bin/sh -c fish", false));
     }
 }

@@ -108,13 +108,9 @@ fn autocmd(event: i32, name: &CStr) -> bool {
     }
 }
 fn verbose(kind: i32, name: Option<&CStr>) {
-    // SAFETY: Main-thread read of `p_verbose` and verbose message bracket.
-    unsafe {
-        if *crate::startup::globals_retired::p_verbose
-            .get()
-            .cast::<i64>()
-            > 1
-        {
+    if retired::verbose_level() > 1 {
+        // SAFETY: Main-thread verbose message bracket.
+        unsafe {
             crate::message::retired::msg::verbose_enter();
             retired::source_message(kind, name);
             crate::message::retired::msg::verbose_leave();
@@ -203,9 +199,7 @@ fn source_vim(cookie: &mut Cookie) -> *mut u8 {
             convert_setup(
                 conversion,
                 c"utf-8".as_ptr().cast_mut().cast(),
-                *crate::startup::globals_retired::p_enc
-                    .get()
-                    .cast::<*mut u8>(),
+                retired::enc_ptr(),
             );
             let text = line.add(3);
             let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());
@@ -341,10 +335,7 @@ pub(crate) fn reovim_do_source_ext(
         }
         #[cfg(windows)]
         {
-            let p_ffs = *crate::startup::globals_retired::p_ffs
-                .get()
-                .cast::<*const u8>();
-            cookie.fileformat = if *p_ffs == 0 { 1 } else { -1 };
+            cookie.fileformat = if retired::ffs_is_empty() { 1 } else { -1 };
         }
         cookie.breakpoint =
             reovim_expr::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint(
@@ -356,10 +347,7 @@ pub(crate) fn reovim_do_source_ext(
         cookie.tick = reovim_base::editor_globals::debug_tick();
         cookie.level = reovim_base::editor_globals::ex_nesting_level();
 
-        let timed = !(*crate::startup::globals_retired::time_fd
-            .get()
-            .cast::<*mut c_void>())
-        .is_null();
+        let timed = retired::time_fd_active();
         let (mut relative, mut start, mut wait) = (0, 0, 0);
         if timed {
             crate::upcalls_features::reovim_upcall_feat_prof_time_push(&mut relative, &mut start);
@@ -375,14 +363,10 @@ pub(crate) fn reovim_do_source_ext(
         reovim_expr::value::expression::evaluator::userfunc::retired::entry_save_funccal(
             ptr::addr_of_mut!(call).cast(),
         );
-        let saved_context = *crate::startup::globals_retired::current_sctx
-            .get()
-            .cast::<ScriptContext>();
-        let seq = retired::next_current_sid_seq();
-        (*crate::startup::globals_retired::current_sctx
-            .get()
-            .cast::<ScriptContext>())
-        .sequence = seq;
+        let saved_context = retired::current_sctx();
+        let mut next_context = saved_context;
+        next_context.sequence = retired::next_current_sid_seq();
+        retired::set_current_sctx(next_context);
         let mut item = ptr::null_mut();
         if sid > 0 {
             item = scripts::script(sid);
@@ -401,22 +385,10 @@ pub(crate) fn reovim_do_source_ext(
                 *out = sid;
             }
         }
-        if text.is_none()
-            || !scripts::reovim_script_is_lua(
-                (*crate::startup::globals_retired::current_sctx
-                    .get()
-                    .cast::<ScriptContext>())
-                .id,
-            )
-        {
-            (*crate::startup::globals_retired::current_sctx
-                .get()
-                .cast::<ScriptContext>())
-            .id = sid;
-            (*crate::startup::globals_retired::current_sctx
-                .get()
-                .cast::<ScriptContext>())
-            .line = 0;
+        if text.is_none() || !scripts::reovim_script_is_lua(next_context.id) {
+            next_context.id = sid;
+            next_context.line = 0;
+            retired::set_current_sctx(next_context);
         }
         reovim_estack_push(
             1,
@@ -448,9 +420,7 @@ pub(crate) fn reovim_do_source_ext(
                     if self.timed {
                         crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
                     }
-                    *crate::startup::globals_retired::current_sctx
-                        .get()
-                        .cast::<ScriptContext>() = self.saved_context;
+                    retired::set_current_sctx(self.saved_context);
                     reovim_expr::value::expression::evaluator::userfunc::retired::entry_restore_funccal();
                     if self.profiling {
                         crate::upcalls_features::reovim_upcall_feat_prof_child_exit(self.wait);
@@ -485,20 +455,9 @@ pub(crate) fn reovim_do_source_ext(
 
         if profiling && !item.is_null() {
             // A recursive source may grow the script table.
-            finish_profile(
-                scripts::script(
-                    (*crate::startup::globals_retired::current_sctx
-                        .get()
-                        .cast::<ScriptContext>())
-                    .id,
-                ),
-                wait,
-            );
+            finish_profile(scripts::script(retired::current_sctx().id), wait);
         }
-        if *crate::startup::globals_retired::got_int
-            .get()
-            .cast::<bool>()
-        {
+        if retired::got_int() {
             retired::source_message(4, None);
         }
         reovim_estack_pop();
@@ -507,9 +466,7 @@ pub(crate) fn reovim_do_source_ext(
             retired::source_time_message(fname, &mut start);
             crate::upcalls_features::reovim_upcall_feat_prof_time_pop(relative);
         }
-        let post = !*crate::startup::globals_retired::got_int
-            .get()
-            .cast::<bool>();
+        let post = !retired::got_int();
         if saved_break_level > reovim_base::editor_globals::ex_nesting_level()
             && reovim_base::editor_globals::debug_break_level()
                 == reovim_base::editor_globals::ex_nesting_level()
@@ -518,9 +475,7 @@ pub(crate) fn reovim_do_source_ext(
                 reovim_base::editor_globals::debug_break_level() + 1,
             );
         }
-        *crate::startup::globals_retired::current_sctx
-            .get()
-            .cast::<ScriptContext>() = saved_context;
+        retired::set_current_sctx(saved_context);
         reovim_expr::value::expression::evaluator::userfunc::retired::entry_restore_funccal();
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);

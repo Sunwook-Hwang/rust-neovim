@@ -1,5 +1,5 @@
 //! File and string source cookies, line continuations and nested Ex line getters.
-use super::{StackEntry, engine::Cookie, exestack};
+use super::{engine::Cookie, retired};
 use crate::{
     allocation::xmemdupz,
     garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
@@ -27,17 +27,11 @@ pub(crate) fn reovim_source_level(cookie: *mut c_void) -> i32 {
     unsafe { (*cookie.cast::<Cookie>()).level }
 }
 pub(crate) fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
-    // SAFETY: `cookie` is valid when `getter` is `source_getter`, and `exestack` is non-empty on the main thread.
-    unsafe {
-        if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
-            (*cookie.cast::<Cookie>()).line
-        } else {
-            (*(*exestack.get())
-                .data
-                .cast::<StackEntry>()
-                .add((*exestack.get()).len as usize - 1))
-            .line
-        }
+    if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
+        // SAFETY: `cookie` points to a valid `Cookie` when `getter` is `source_getter`.
+        unsafe { (*cookie.cast::<Cookie>()).line }
+    } else {
+        retired::exestack_top(None).map_or(0, |(line, _)| line)
     }
 }
 fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {

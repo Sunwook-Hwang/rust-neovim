@@ -1,5 +1,5 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
-use super::{CMDMOD, IOBUFF, P_ENC, StackEntry, exestack, lines, retired};
+use super::{CMDMOD, lines, retired};
 use crate::{
     allocation::{xfree, xstrdup},
     garray::{ga_append_via_ptr, ga_init},
@@ -75,15 +75,13 @@ pub(crate) fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
 pub(crate) fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
     // SAFETY: `text` and `name` are valid NUL-terminated C strings and `exestack` is non-empty.
     unsafe {
-        let entry = (*exestack.get())
-            .data
-            .cast::<StackEntry>()
-            .add((*exestack.get()).len as usize - 1);
         let mut buffer = [0u8; 256];
-        if !(*entry).name.is_null() {
+        if let Some((caller_line, caller_name)) = retired::exestack_top(None)
+            && !caller_name.is_null()
+        {
             let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-            let caller_bytes = CStr::from_ptr((*entry).name.cast()).to_bytes();
-            format_source_str_name(&mut buffer, name_bytes, caller_bytes, (*entry).line);
+            let caller_bytes = CStr::from_ptr(caller_name.cast()).to_bytes();
+            format_source_str_name(&mut buffer, name_bytes, caller_bytes, caller_line);
             name = buffer.as_mut_ptr();
         }
         super::engine::reovim_do_source_ext(
@@ -180,19 +178,21 @@ pub(super) fn reovim_do_source_buffer_init(
     let Some(e) = e else {
         return ptr::null_mut();
     };
-    // SAFETY: `curbuf`, `IOBUFF`, and `reovim_ml_get` are valid on the main editor thread.
+    // SAFETY: `curbuf` and `reovim_ml_get` are valid on the main editor thread.
     unsafe {
         let Some(curbuf) = crate::value::window::host::curbuf_live() else {
             return ptr::null_mut();
         };
-        let mut name = curbuf.read(reovim_base::typed_refs::buf::FULL_NAME);
-        if name.is_null() {
+        let name = curbuf.read(reovim_base::typed_refs::buf::FULL_NAME);
+        let mut fallback = [0u8; 64];
+        let name_ptr = if name.is_null() {
             let buf_id = curbuf.read(reovim_base::typed_refs::buf::NUMBER);
-            let io_buf = core::slice::from_raw_parts_mut(IOBUFF, retired::IOBUFF_SIZE);
-            format_source_buffer_name(io_buf, lua, buf_id);
-            name = IOBUFF;
-        }
-        let result = xstrdup(name);
+            format_source_buffer_name(&mut fallback, lua, buf_id);
+            fallback.as_mut_ptr()
+        } else {
+            name
+        };
+        let result = xstrdup(name_ptr);
         let arr = lines::buffer_lines(cookie);
         ga_init(arr, size_of::<*mut u8>() as i32, 100);
         for n in e.line1..=e.line2 {
@@ -219,7 +219,7 @@ pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
             arg
         };
         let cookie = &mut *lines::cookie(&*e).cast::<super::engine::Cookie>();
-        reovim_convert_setup_ext(&raw mut cookie.conversion, name, true, *P_ENC, true);
+        reovim_convert_setup_ext(&raw mut cookie.conversion, name, true, retired::enc_ptr(), true);
         if arg != name {
             xfree(name.cast());
         }

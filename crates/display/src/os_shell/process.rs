@@ -10,18 +10,24 @@ use crate::{
         rstream, runtime, stream_host, wstream,
     },
     message as msg,
-    text::reovim_text_strlcpy,
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
-struct Request {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OutputMode {
+    Ignore,
+    Collect,
+    Forward,
+}
+
+struct Request<'a> {
     argv: *mut *mut u8,
-    input: *const u8,
-    len: usize,
-    output: *mut *mut u8,
-    nread: *mut usize,
+    input: &'a [u8],
+    output: OutputMode,
     silent: bool,
-    forward: bool,
 }
 use crate::runtime_rs::uv::error::UvError;
 type Reader = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
@@ -73,7 +79,8 @@ unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32
     }
 }
 
-fn start_streams(proc: *mut c_void, r: &Request, buf: *mut Vec<u8>, has_input: bool) -> bool {
+fn start_streams(proc: *mut c_void, r: &Request<'_>, buf: *mut Vec<u8>) -> bool {
+    let has_input = !r.input.is_empty();
     // SAFETY: `proc` points to a live spawned child process struct and `buf` outlives stream callbacks until `wait` completes.
     unsafe {
         let _h = proc_host::native_host();
@@ -81,12 +88,10 @@ fn start_streams(proc: *mut c_void, r: &Request, buf: *mut Vec<u8>, has_input: b
         if has_input {
             wstream::reovim_event_wstream_wstream_init(input, 0);
         }
-        let cb: Option<Reader> = if r.forward {
-            Some(forward)
-        } else if !r.output.is_null() {
-            Some(collect)
-        } else {
-            None
+        let cb: Option<Reader> = match r.output {
+            OutputMode::Forward => Some(forward),
+            OutputMode::Collect => Some(collect),
+            OutputMode::Ignore => None,
         };
         for offset in [crate::event::proc_host::OUT, crate::event::proc_host::ERR] {
             let stream = proc.byte_add(offset);
@@ -95,8 +100,8 @@ fn start_streams(proc: *mut c_void, r: &Request, buf: *mut Vec<u8>, has_input: b
         }
         if has_input {
             let data = wstream::reovim_event_wstream_wstream_new_buffer(
-                r.input.cast_mut().cast(),
-                r.len,
+                r.input.as_ptr().cast_mut().cast(),
+                r.input.len(),
                 1,
                 None,
             );
@@ -110,12 +115,13 @@ fn start_streams(proc: *mut c_void, r: &Request, buf: *mut Vec<u8>, has_input: b
     }
 }
 
-fn wait(proc: *mut c_void, r: &Request) -> i32 {
+fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
+    let forward = r.output == OutputMode::Forward;
     // SAFETY: `proc` is a live running child process.
     unsafe {
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        if r.forward {
+        if forward {
             msg::reovim_msg_sb_eol();
             msg::reovim_msg_start();
             *crate::startup::globals_retired::msg_no_more
@@ -132,7 +138,7 @@ fn wait(proc: *mut c_void, r: &Request) -> i32 {
         {
             display::reovim_out_data_ring_flush();
         }
-        if r.forward {
+        if forward {
             *crate::startup::globals_retired::no_wait_return
                 .get()
                 .cast::<i32>() += 1;
@@ -148,15 +154,15 @@ fn wait(proc: *mut c_void, r: &Request) -> i32 {
         code
     }
 }
-fn run(r: &Request, proc: *mut c_void) -> i32 {
-    // SAFETY: `proc` points to `OBJECT_SIZE` bytes of aligned storage and `r.argv`/`r.input` follow `Request` contract.
+fn run(r: &Request<'_>, proc: *mut c_void) -> (i32, Vec<u8>) {
+    let has_input = !r.input.is_empty();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut program = vec![0u8; MAXPATHL];
+    // SAFETY: `proc` points to `OBJECT_SIZE` bytes of aligned storage and `r.argv` is a non-empty NULL-terminated argv array.
     unsafe {
         let _h = proc_host::native_host();
         let _runtime = runtime::native_host();
-        let has_input = !r.input.is_null() && r.len > 0;
-        let mut buf: Vec<u8> = Vec::new();
-        let mut program = vec![0u8; MAXPATHL];
-        reovim_text_strlcpy(program.as_mut_ptr(), *r.argv, MAXPATHL);
+        reovim_base::text::strlcpy_bytes(&mut program, CStr::from_ptr((*r.argv).cast()).to_bytes());
         libuv_proc::reovim_event_libuv_proc_init(
             proc,
             proc_host::proc_hf::main_loop(),
@@ -185,23 +191,15 @@ fn run(r: &Request, proc: *mut c_void) -> i32 {
                 msg::reovim_msg_putchar(10);
             }
             -1
-        } else if !start_streams(proc, r, &raw mut buf, has_input) {
+        } else if !start_streams(proc, r, &raw mut buf) {
             -1
         } else {
             let code = wait(proc, r);
-            if !r.output.is_null() {
-                *r.nread = buf.len();
-                if buf.is_empty() {
-                    *r.output = ptr::null_mut();
-                } else {
-                    *r.output = xmemdupz(buf.as_ptr().cast(), buf.len()).cast();
-                }
-            }
             debug_assert!(q::reovim_multiqueue_empty(events));
             code
         };
         q::reovim_multiqueue_free(events);
-        code
+        (code, buf)
     }
 }
 #[cfg(windows)]
@@ -237,39 +235,27 @@ mod windows {
         }
     }
 }
-pub(super) fn reovim_do_os_system(
+pub(super) fn run_system(
     argv: *mut *mut u8,
-    input: *const u8,
-    len: usize,
-    output: *mut *mut u8,
-    nread: *mut usize,
+    input: &[u8],
+    output: OutputMode,
     silent: bool,
-    forward: bool,
-) -> i32 {
-    // SAFETY: Caller passes valid `argv`, optional `input[..len]`, and optional writable `output`/`nread`.
-    unsafe {
-        #[cfg(windows)]
-        let windows = windows::prepare();
-        display::reovim_out_data_decide_throttle(0);
-        display::reovim_out_data_ring_clear();
-        if !nread.is_null() {
-            *nread = 0;
-        }
-        let r = Request {
-            argv,
-            input,
-            len,
-            output,
-            nread,
-            silent,
-            forward,
-        };
-        let mut storage = vec![0u128; libuv_proc_host::OBJECT_SIZE.div_ceil(16)];
-        let code = run(&r, storage.as_mut_ptr().cast());
-        #[cfg(windows)]
-        windows::restore(windows);
-        code
-    }
+) -> (i32, Vec<u8>) {
+    #[cfg(windows)]
+    let windows = windows::prepare();
+    display::reovim_out_data_decide_throttle(0);
+    display::reovim_out_data_ring_clear();
+    let r = Request {
+        argv,
+        input,
+        output,
+        silent,
+    };
+    let mut storage = vec![0u128; libuv_proc_host::OBJECT_SIZE.div_ceil(16)];
+    let result = run(&r, storage.as_mut_ptr().cast());
+    #[cfg(windows)]
+    windows::restore(windows);
+    result
 }
 pub unsafe extern "C" fn reovim_os_system(
     argv: *mut *mut u8,
@@ -278,7 +264,32 @@ pub unsafe extern "C" fn reovim_os_system(
     output: *mut *mut u8,
     nread: *mut usize,
 ) -> i32 {
-    reovim_do_os_system(argv, input, len, output, nread, true, false)
+    // SAFETY: Caller passes valid `argv`, optional `input[..len]`, and optional writable `output`/`nread`.
+    unsafe {
+        let input_slice = if input.is_null() || len == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(input, len)
+        };
+        if !nread.is_null() {
+            *nread = 0;
+        }
+        let mode = if output.is_null() {
+            OutputMode::Ignore
+        } else {
+            OutputMode::Collect
+        };
+        let (code, buf) = run_system(argv, input_slice, mode, true);
+        if !output.is_null() {
+            *nread = buf.len();
+            *output = if buf.is_empty() {
+                ptr::null_mut()
+            } else {
+                xmemdupz(buf.as_ptr().cast(), buf.len()).cast()
+            };
+        }
+        code
+    }
 }
 
 /// # Safety

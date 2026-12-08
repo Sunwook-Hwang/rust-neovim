@@ -7,7 +7,6 @@ use crate::{
         proc_host, runtime, stream_host,
     },
     message,
-    os_time::reovim_os_hrtime,
     value::mbyte::retired::utf8len_tab_zero,
 };
 use core::{ffi::c_void, ptr};
@@ -19,23 +18,18 @@ const HLF_SE: i32 = 72;
 const HLF_SO: i32 = 73;
 const UI_MESSAGES: i32 = 4;
 
-fn utfc_ptr2len_len(bytes: &[u8]) -> i32 {
+fn utfc_ptr2len_len(bytes: &[u8]) -> usize {
     if bytes.is_empty() || bytes[0] == 0 {
         return 0;
     }
     if bytes[0] < 0x80 && (bytes.len() == 1 || bytes[1] < 0x80) {
         return 1;
     }
-    // SAFETY: `bytes` is readable for `bytes.len()` bytes and message host globals are initialized.
-    unsafe {
-        crate::grapheme::reovim_cluster_len(
-            bytes.as_ptr(),
-            bytes.len() as i32,
-            true,
-            crate::message::host::breaks(),
-            *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
-        )
-    }
+    crate::grapheme::cluster_len_slice::<true>(
+        bytes,
+        crate::value::mbyte::arabic_shaping(),
+        |a, b, state| crate::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+    )
 }
 const THRESHOLD: usize = 10 * 1024;
 const CHUNK: usize = THRESHOLD / 2;
@@ -157,10 +151,7 @@ pub(super) fn reovim_out_data_decide_throttle(size: usize) -> bool {
     let decision = THROTTLE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .decide(size, || {
-            // SAFETY: `reovim_os_hrtime` reads monotonic OS time.
-            unsafe { reovim_os_hrtime() }
-        });
+        .decide(size, crate::runtime_rs::uv::os::hrtime_ns);
     match decision {
         ThrottleDecision::PassThrough => false,
         ThrottleDecision::Throttle => true,
@@ -257,7 +248,7 @@ fn complete_utf8_prefix_len(
 }
 
 fn reovim_out_data_append_to_screen(data: &[u8], fd: i32, eof: bool) -> usize {
-    let count = complete_utf8_prefix_len(data, eof, |tail| utfc_ptr2len_len(tail) as usize);
+    let count = complete_utf8_prefix_len(data, eof, utfc_ptr2len_len);
     // SAFETY: `data` is readable for `count` bytes and `main_loop` fast events queue is valid on the main thread.
     unsafe {
         let copy = xmemdupz(data.as_ptr().cast(), count).cast();

@@ -3,7 +3,7 @@
 use super::{
     argv::reovim_shell_build_argv,
     io::{reovim_read_input, reovim_write_output},
-    process::reovim_do_os_system,
+    process::{OutputMode, run_system},
 };
 use crate::{
     allocation::{xfree, xmalloc},
@@ -119,8 +119,6 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
             capacity: 0,
             items: ptr::null_mut(),
         };
-        let mut output = ptr::null_mut();
-        let mut dest = ptr::null_mut();
         let plan = plan_shell_io(flags);
         reovim_signal_reject_deadly();
         if plan.enter_extern_mode {
@@ -128,28 +126,32 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
             if plan.read_input {
                 reovim_read_input(&mut input);
             }
-            if plan.capture_output {
-                dest = &mut output;
-            }
         }
-        let mut nread = 0;
+        let output_mode = if plan.capture_output {
+            OutputMode::Collect
+        } else if plan.forward_output {
+            OutputMode::Forward
+        } else {
+            OutputMode::Ignore
+        };
+        let input_slice = if input.items.is_null() || input.size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(input.items, input.size)
+        };
         let emsg_silent = *crate::startup::globals_retired::emsg_silent
             .get()
             .cast_const()
             .cast::<i32>();
-        let code = reovim_do_os_system(
+        let (code, mut output) = run_system(
             reovim_shell_build_argv(cmd, extra),
-            input.items,
-            input.size,
-            dest,
-            &mut nread,
+            input_slice,
+            output_mode,
             emsg_silent != 0,
-            plan.forward_output,
         );
         free(input.items);
-        if !output.is_null() {
-            reovim_write_output(core::slice::from_raw_parts_mut(output, nread), true);
-            free(output);
+        if !output.is_empty() {
+            reovim_write_output(&mut output, true);
         }
         let silent_after = *crate::startup::globals_retired::emsg_silent
             .get()
@@ -170,6 +172,7 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
 }
 
 pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
+    // SAFETY: `p_sh`/`p_verbose` are initialized editor globals and `cmd`/`extra` are null or NUL-terminated.
     unsafe {
         let p_sh = *crate::startup::globals_retired::p_sh
             .get()
@@ -257,6 +260,7 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
     flags: i32,
     ret_len: *mut usize,
 ) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated `cmd`, optional `input`, and null or writable `ret_len`.
     unsafe {
         if check_secure() {
             return ptr::null_mut();

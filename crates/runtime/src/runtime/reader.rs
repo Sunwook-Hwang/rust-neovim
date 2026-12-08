@@ -1,8 +1,6 @@
 //! Physical and continued Vimscript lines from a FILE or a buffer/string source cookie.
 use super::{
-    StackEntry,
     engine::Cookie,
-    exestack,
     lines::{LineContinuation, classify_continued_line, reovim_concat_continued_line},
 };
 use crate::{
@@ -29,17 +27,7 @@ fn byte_array(growsize: i32) -> GArray {
 }
 
 fn source_line(set: Option<i32>) -> i32 {
-    // SAFETY: Main-thread access to the top `StackEntry` in global `exestack`.
-    unsafe {
-        let entry = (*exestack.get())
-            .data
-            .cast::<StackEntry>()
-            .add((*exestack.get()).len as usize - 1);
-        if let Some(line) = set {
-            (*entry).line = line;
-        }
-        (*entry).line
-    }
+    super::retired::exestack_top(set).map_or(0, |(line, _)| line)
 }
 
 fn reovim_get_one_sourceline(cookie: &mut Cookie) -> *mut u8 {
@@ -54,11 +42,11 @@ fn reovim_get_one_sourceline(cookie: &mut Cookie) -> *mut u8 {
                 if cookie.buffer_line >= cookie.lines.len {
                     break;
                 }
-                let line = *cookie
-                    .lines
-                    .data
-                    .cast::<*mut u8>()
-                    .add(cookie.buffer_line as usize);
+                let lines = core::slice::from_raw_parts(
+                    cookie.lines.data.cast::<*mut u8>(),
+                    cookie.lines.len as usize,
+                );
+                let line = lines[cookie.buffer_line as usize];
                 ga_concat(&mut arr, line);
                 cookie.buffer_line += 1;
                 ga_append(&mut arr, 0);
@@ -170,17 +158,7 @@ pub(crate) fn reovim_getsourceline(
         if !line.is_null() && reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_start();
         }
-        if !line.is_null()
-            && concat
-            && !CStr::from_ptr(
-                (*crate::startup::globals_retired::p_cpo
-                    .get()
-                    .cast::<*mut u8>())
-                .cast(),
-            )
-            .to_bytes()
-            .contains(&b'C')
-        {
+        if !line.is_null() && concat && !super::retired::cpo_has_c() {
             cookie.line -= 1;
             cookie.next = reovim_get_one_sourceline(cookie);
             if !cookie.next.is_null() && continued(CStr::from_ptr(cookie.next.cast()).to_bytes()) {

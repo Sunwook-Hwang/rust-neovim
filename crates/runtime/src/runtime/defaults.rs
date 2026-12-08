@@ -13,14 +13,9 @@ use core::{ffi::CStr, ptr};
 pub fn reovim_get_lib_dir() -> *mut u8 {
     // SAFETY: Main-thread read of global `default_lib_dir` and executable path prefix.
     unsafe {
-        if **(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>() != 0
-            && reovim_os_isdir(
-                *(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>(),
-            )
-        {
-            return xstrdup(
-                *(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>(),
-            );
+        let default_dir = crate::startup::globals_retired::default_lib_dir.0;
+        if !default_dir.is_null() && *default_dir != 0 && reovim_os_isdir(default_dir) {
+            return xstrdup(default_dir);
         }
         let mut path = vec![0; path_limit()];
         reovim_vim_get_prefix_from_exepath(path.as_mut_ptr());

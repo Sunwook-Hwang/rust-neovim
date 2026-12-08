@@ -71,38 +71,42 @@ pub(crate) fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
 
 fn reovim_runtime_get_named_common(
     lua: bool,
-    patterns: &[ApiObject],
+    patterns: Array,
     all: bool,
     path: &SearchPath,
-    buf: &mut [u8],
-    arena: Option<&mut Arena>,
+    arena: *mut Arena,
 ) -> Array {
-    let arena_ptr = arena.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `patterns` holds valid `ApiObject` values and `arena_ptr` is null or valid.
+    let mut scratch = vec![0; path_limit()];
+    // SAFETY: `patterns` holds `size` valid `ApiObject` values and `arena` is null or valid.
     unsafe {
-        let mut found = arena_array(arena_ptr, path.len() * patterns.len());
+        let slice = if patterns.size == 0 || patterns.items.is_null() {
+            &[]
+        } else {
+            slice::from_raw_parts(patterns.items, patterns.size)
+        };
+        let mut found = arena_array(arena, path.len() * slice.len());
         for item in path.iter() {
             let item_path = item.path_bytes();
             if lua && item.has_lua() == -1 {
                 item.set_has_lua(
-                    format_cpath_with_suffix(buf, item_path, b"/lua/")
-                        && reovim_os_isdir(buf.as_ptr()),
+                    format_cpath_with_suffix(&mut scratch, item_path, b"/lua/")
+                        && reovim_os_isdir(scratch.as_ptr()),
                 );
             }
             if lua && item.has_lua() == 0 {
                 continue;
             }
-            for pattern in patterns {
+            for pattern in slice {
                 if pattern.kind != 4 {
                     continue;
                 }
                 let pat = CStr::from_ptr(pattern.data.string.data.cast()).to_bytes();
-                if format_cpath_join(buf, item_path, pat)
-                    && reovim_os_file_is_readable(buf.as_ptr())
+                if format_cpath_join(&mut scratch, item_path, pat)
+                    && reovim_os_file_is_readable(scratch.as_ptr())
                 {
                     append(
                         &mut found,
-                        string(arena_string(arena_ptr, borrowed(buf.as_ptr()))),
+                        string(arena_string(arena, borrowed(scratch.as_ptr()))),
                     );
                     if !all {
                         return found;
@@ -120,31 +124,13 @@ pub(crate) fn reovim_runtime_get_named(
     all: bool,
     arena: *mut Arena,
 ) -> Array {
-    // SAFETY: Main-thread lookup over the cached runtime search path with valid `patterns` and `arena`.
-    unsafe {
-        let path = reovim_runtime_search_path_get_cached();
-        let mut scratch = vec![0; path_limit()];
-        let slice = if patterns.size == 0 || patterns.items.is_null() {
-            &[]
-        } else {
-            slice::from_raw_parts(patterns.items, patterns.size)
-        };
-        reovim_runtime_get_named_common(lua, slice, all, &path, &mut scratch, arena.as_mut())
-    }
+    let path = reovim_runtime_search_path_get_cached();
+    reovim_runtime_get_named_common(lua, patterns, all, &path, arena)
 }
 
 pub(crate) fn reovim_runtime_get_named_thread(lua: bool, patterns: Array, all: bool) -> Array {
-    // SAFETY: Thread-safe lookup over an `Arc` snapshot of `cache.thread` with valid `patterns`.
-    unsafe {
-        let path = thread_snapshot();
-        let mut scratch = vec![0; path_limit()];
-        let slice = if patterns.size == 0 || patterns.items.is_null() {
-            &[]
-        } else {
-            slice::from_raw_parts(patterns.items, patterns.size)
-        };
-        reovim_runtime_get_named_common(lua, slice, all, &path, &mut scratch, None)
-    }
+    let path = thread_snapshot();
+    reovim_runtime_get_named_common(lua, patterns, all, &path, ptr::null_mut())
 }
 
 #[cfg(test)]
