@@ -14,6 +14,212 @@ const CONFIG_OFFSETS: [usize; 10] = [356, 66, 388, 424, 392, 400, 428, 464, 432,
 const LINE_SIZE: usize = 16;
 const BORDER_HL: [i32; 2] = [68, 69];
 
+/// Safe Rust read-only view over a grid's three parallel cell planes (`chars`, `attrs`, `vcols`)
+/// and row-offset table.
+struct GridPlanesRef<'a> {
+    chars: &'a [u32],
+    attrs: &'a [i32],
+    vcols: &'a [i32],
+    line_offsets: &'a [usize],
+    rows: i32,
+    cols: i32,
+}
+
+impl<'a> GridPlanesRef<'a> {
+    fn from_slices(
+        chars: &'a [u32],
+        attrs: &'a [i32],
+        vcols: &'a [i32],
+        line_offsets: &'a [usize],
+        rows: i32,
+        cols: i32,
+    ) -> Self {
+        Self {
+            chars,
+            attrs,
+            vcols,
+            line_offsets,
+            rows,
+            cols,
+        }
+    }
+
+    fn read_cell(&self, row: i32, col: i32) -> Option<(u32, i32)> {
+        if row < 0 || col < 0 || row >= self.rows || col >= self.cols {
+            return None;
+        }
+        let off = *self.line_offsets.get(row as usize)? + col as usize;
+        Some((*self.chars.get(off)?, *self.attrs.get(off)?))
+    }
+}
+
+/// Specification for one column-subset scroll step in `GridPlanesMut::scroll_subwidth_step`.
+struct SubwidthScrollSpec {
+    row: i32,
+    end: i32,
+    count: i32,
+    step: i32,
+    col: usize,
+    width: usize,
+    insert: bool,
+}
+
+/// Safe Rust mutable view over a grid's three parallel cell planes (`chars`, `attrs`, `vcols`).
+struct GridPlanesMut<'a> {
+    chars: &'a mut [u32],
+    attrs: &'a mut [i32],
+    vcols: &'a mut [i32],
+}
+
+impl<'a> GridPlanesMut<'a> {
+    fn clear_span(&mut self, off: usize, width: usize, valid: bool) {
+        let end = off + width;
+        self.chars[off..end].fill(ascii(b' '));
+        self.attrs[off..end].fill(if valid { 0 } else { -1 });
+        self.vcols[off..end].fill(-1);
+    }
+
+    fn invalidate_attrs(&mut self) {
+        self.attrs.fill(-1);
+    }
+
+    fn copy_span_from(
+        &mut self,
+        dst: usize,
+        src: &GridPlanesRef<'_>,
+        src_off: usize,
+        width: usize,
+    ) {
+        self.chars[dst..dst + width].copy_from_slice(&src.chars[src_off..src_off + width]);
+        self.attrs[dst..dst + width].copy_from_slice(&src.attrs[src_off..src_off + width]);
+        self.vcols[dst..dst + width].copy_from_slice(&src.vcols[src_off..src_off + width]);
+    }
+
+    fn copy_span_within(&mut self, src: usize, dst: usize, width: usize) {
+        self.chars.copy_within(src..src + width, dst);
+        self.attrs.copy_within(src..src + width, dst);
+        self.vcols.copy_within(src..src + width, dst);
+    }
+
+    fn scroll_subwidth_step(&mut self, line_offsets: &[usize], spec: SubwidthScrollSpec) {
+        let mut j = if spec.insert {
+            spec.end - 1 - spec.step
+        } else {
+            spec.row + spec.step
+        };
+        loop {
+            j += if spec.insert { -spec.count } else { spec.count };
+            if if spec.insert {
+                j < spec.row
+            } else {
+                j > spec.end - 1
+            } {
+                break;
+            }
+            let to = j + if spec.insert { spec.count } else { -spec.count };
+            let src = line_offsets[j as usize] + spec.col;
+            let dst = line_offsets[to as usize] + spec.col;
+            self.copy_span_within(src, dst, spec.width);
+        }
+        j += if spec.insert { spec.count } else { -spec.count };
+        let clear_off = line_offsets[j as usize] + spec.col;
+        self.clear_span(clear_off, spec.width, false);
+    }
+}
+
+/// Safe Rust mutable view over the active `linebuf_*` scratch planes.
+struct LineBufPlanesMut<'a> {
+    chars: &'a mut [u32],
+    attrs: &'a mut [i32],
+    vcols: &'a mut [i32],
+}
+
+impl<'a> LineBufPlanesMut<'a> {
+    fn poison_invalid(&mut self) {
+        self.chars.fill(u32::MAX);
+        self.attrs.fill(-1);
+    }
+
+    fn put_cell(&mut self, col: usize, sc: u32, attr: i32) {
+        self.chars[col] = sc;
+        self.attrs[col] = attr;
+        self.vcols[col] = -1;
+    }
+
+    fn fill_range(&mut self, start: usize, end: usize, sc: u32, attr: i32) {
+        self.chars[start..end].fill(sc);
+        self.attrs[start..end].fill(attr);
+        self.vcols[start..end].fill(-1);
+    }
+}
+
+/// Borrows `Grid`'s cell planes as Safe Rust slices at the FFI boundary.
+///
+/// # Safety
+/// `g` must have valid `chars`, `attrs`, `vcols`, and `line_offset` allocations matching `rows * cols`
+/// whenever `chars` is non-null.
+unsafe fn borrow_grid_planes_ref<'a>(g: &'a Grid) -> Option<GridPlanesRef<'a>> {
+    if g.chars.is_null() || g.rows <= 0 || g.cols <= 0 {
+        return None;
+    }
+    let cells = g.rows as usize * g.cols as usize;
+    // SAFETY: Non-null grid planes cover `rows * cols` elements and `line_offset` covers `rows`.
+    unsafe {
+        Some(GridPlanesRef::from_slices(
+            core::slice::from_raw_parts(g.chars, cells),
+            core::slice::from_raw_parts(g.attrs, cells),
+            core::slice::from_raw_parts(g.vcols, cells),
+            core::slice::from_raw_parts(g.line_offset, g.rows as usize),
+            g.rows,
+            g.cols,
+        ))
+    }
+}
+
+/// Borrows `Grid`'s cell planes mutably as Safe Rust slices at the FFI boundary.
+///
+/// # Safety
+/// `g` must have exclusive, valid `chars`, `attrs`, and `vcols` allocations matching `rows * cols`
+/// whenever `chars` is non-null.
+unsafe fn borrow_grid_planes_mut<'a>(g: &'a mut Grid) -> Option<GridPlanesMut<'a>> {
+    if g.chars.is_null() || g.rows <= 0 || g.cols <= 0 {
+        return None;
+    }
+    let cells = g.rows as usize * g.cols as usize;
+    // SAFETY: Caller has exclusive access to `g` and its non-null planes cover `rows * cols`.
+    unsafe {
+        Some(GridPlanesMut {
+            chars: core::slice::from_raw_parts_mut(g.chars, cells),
+            attrs: core::slice::from_raw_parts_mut(g.attrs, cells),
+            vcols: core::slice::from_raw_parts_mut(g.vcols, cells),
+        })
+    }
+}
+
+/// Borrows the global `linebuf_*` scratch planes as Safe Rust slices for `len` cells.
+///
+/// # Safety
+/// `linebuf_chars`, `linebuf_attrs`, and `linebuf_vcols` must be allocated for at least `len` elements.
+unsafe fn borrow_linebuf_planes_mut<'a>(len: usize) -> Option<LineBufPlanesMut<'a>> {
+    if len == 0 {
+        return None;
+    }
+    // SAFETY: Caller guarantees linebuf planes are allocated for at least `len` elements.
+    unsafe {
+        let chars = *GridCtl.chars();
+        let attrs = *GridCtl.attrs();
+        let vcols = *GridCtl.vcols();
+        if chars.is_null() || attrs.is_null() || vcols.is_null() {
+            return None;
+        }
+        Some(LineBufPlanesMut {
+            chars: core::slice::from_raw_parts_mut(chars, len),
+            attrs: core::slice::from_raw_parts_mut(attrs, len),
+            vcols: core::slice::from_raw_parts_mut(vcols, len),
+        })
+    }
+}
+
 /// Safe Rust snapshot produced when flushing a buffered grid line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GridLineFlush {
@@ -498,31 +704,42 @@ pub unsafe extern "C" fn grid_adjust(v: *mut View, row: *mut i32, col: *mut i32)
 /// # Safety
 /// Arguments retain the corresponding Native grid controller contract.
 pub unsafe extern "C" fn grid_clear_line(g: *mut Grid, off: usize, width: i32, valid: bool) {
+    // SAFETY: Caller guarantees `g` is a live `Grid` and `off..off + width` is within its planes.
     unsafe {
-        let n = width as usize;
-        core::slice::from_raw_parts_mut((*g).chars.add(off), n).fill(ascii(b' '));
-        ptr::write_bytes((*g).attrs.add(off), if valid { 0 } else { 255 }, n);
-        ptr::write_bytes((*g).vcols.add(off), 255, n);
+        if width <= 0 {
+            return;
+        }
+        if let Some(mut planes) = borrow_grid_planes_mut(&mut *g) {
+            planes.clear_span(off, width as usize, valid);
+        }
     }
 }
 
 /// # Safety
 /// Arguments retain the corresponding Native grid controller contract.
 pub unsafe extern "C" fn grid_invalidate(g: *mut Grid) {
-    unsafe { ptr::write_bytes((*g).attrs, 255, (*g).rows as usize * (*g).cols as usize) }
+    // SAFETY: Caller guarantees `g` is a live `Grid` with allocated planes when non-null.
+    unsafe {
+        if let Some(mut planes) = borrow_grid_planes_mut(&mut *g) {
+            planes.invalidate_attrs();
+        }
+    }
 }
 /// # Safety
 /// Arguments retain the corresponding Native grid controller contract.
 pub unsafe extern "C" fn grid_getchar(g: *mut Grid, row: i32, col: i32, attr: *mut i32) -> u32 {
+    // SAFETY: Caller guarantees `g` is a live `Grid` and `attr` is writable if non-null.
     unsafe {
-        if (*g).chars.is_null() || row >= (*g).rows || col >= (*g).cols {
+        let Some(planes) = borrow_grid_planes_ref(&*g) else {
             return 0;
-        }
-        let off = *(*g).line_offset.offset(row as isize) + col as usize;
+        };
+        let Some((ch, a)) = planes.read_cell(row, col) else {
+            return 0;
+        };
         if !attr.is_null() {
-            *attr = *(*g).attrs.add(off);
+            *attr = a;
         }
-        *(*g).chars.add(off)
+        ch
     }
 }
 /// # Safety
@@ -537,8 +754,9 @@ pub unsafe extern "C" fn screengrid_line_start(g: *mut Grid, row: i32, col: i32)
         });
         if reovim_base::editor_globals::full_screen() && *GridCtl.debug() & RDB_INVALID != 0 {
             assert!(!(*GridCtl.chars()).is_null());
-            ptr::write_bytes(*GridCtl.chars(), 255, linebuf_size);
-            ptr::write_bytes(*GridCtl.attrs(), 255, linebuf_size);
+            if let Some(mut lb) = borrow_linebuf_planes_mut(linebuf_size) {
+                lb.poison_invalid();
+            }
         }
     }
 }
@@ -550,14 +768,16 @@ pub unsafe extern "C" fn grid_line_getchar(mut col: i32, attr: *mut i32) -> u32 
         let (maxcol, coloff, grid, row) = with_grid_line(|s| (s.maxcol, s.coloff, s.grid, s.row));
         if col < maxcol {
             col += coloff;
-            let off = *(*grid).line_offset.offset(row as isize) + col as usize;
-            if !attr.is_null() {
-                *attr = *(*grid).attrs.add(off);
+            if let Some(planes) = borrow_grid_planes_ref(&*grid)
+                && let Some((ch, a)) = planes.read_cell(row, col)
+            {
+                if !attr.is_null() {
+                    *attr = a;
+                }
+                return ch;
             }
-            *(*grid).chars.add(off)
-        } else {
-            ascii(b' ')
         }
+        ascii(b' ')
     }
 }
 /// # Safety
@@ -565,16 +785,16 @@ pub unsafe extern "C" fn grid_line_getchar(mut col: i32, attr: *mut i32) -> u32 
 pub unsafe extern "C" fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {
     // SAFETY: Caller guarantees an active `grid_line_start` session and allocated line buffers.
     unsafe {
-        let maxcol = with_grid_line(|s| {
+        let (maxcol, linebuf_size) = with_grid_line(|s| {
             assert!(!s.grid.is_null());
-            s.maxcol
+            (s.maxcol, s.linebuf_size)
         });
-        if col >= maxcol {
+        if col < 0 || col >= maxcol {
             return;
         }
-        *(*GridCtl.chars()).offset(col as isize) = sc;
-        *(*GridCtl.attrs()).offset(col as isize) = attr;
-        *(*GridCtl.vcols()).offset(col as isize) = -1;
+        if let Some(mut lb) = borrow_linebuf_planes_mut(linebuf_size) {
+            lb.put_cell(col as usize, sc, attr);
+        }
         with_grid_line(|s| s.record_write(col, col + 1));
     }
 }
@@ -583,15 +803,14 @@ pub unsafe extern "C" fn grid_line_put_schar(col: i32, sc: u32, attr: i32) {
 pub unsafe extern "C" fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr: i32) -> i32 {
     // SAFETY: Caller guarantees an active `grid_line_start` session and allocated line buffers.
     unsafe {
-        let maxcol = with_grid_line(|s| s.maxcol);
+        let (maxcol, linebuf_size) = with_grid_line(|s| (s.maxcol, s.linebuf_size));
         end = end.min(maxcol);
         if start >= end {
             return end;
         }
-        let n = (end - start) as usize;
-        core::slice::from_raw_parts_mut((*GridCtl.chars()).offset(start as isize), n).fill(sc);
-        core::slice::from_raw_parts_mut((*GridCtl.attrs()).offset(start as isize), n).fill(attr);
-        ptr::write_bytes((*GridCtl.vcols()).offset(start as isize), 255, n);
+        if let Some(mut lb) = borrow_linebuf_planes_mut(linebuf_size) {
+            lb.fill_range(start as usize, end as usize, sc, attr);
+        }
         with_grid_line(|s| s.record_write(start, end));
         end
     }
@@ -676,16 +895,25 @@ pub unsafe extern "C" fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bo
         n.line_offset = malloc(&GridCtl, rows as usize * size_of::<usize>()).cast();
         n.rows = rows;
         n.cols = cols;
-        for row in 0..rows {
-            let dst = row as usize * cols as usize;
-            *n.line_offset.offset(row as isize) = dst;
-            grid_clear_line(&mut n, dst, cols, valid);
-            if copy && row < (*g).rows && !(*g).chars.is_null() {
-                let len = (*g).cols.min(cols) as usize;
-                let src = *(*g).line_offset.offset(row as isize);
-                ptr::copy((*g).chars.add(src), n.chars.add(dst), len);
-                ptr::copy((*g).attrs.add(src), n.attrs.add(dst), len);
-                ptr::copy((*g).vcols.add(src), n.vcols.add(dst), len);
+        let old_planes = if copy {
+            borrow_grid_planes_ref(&*g)
+        } else {
+            None
+        };
+        let new_line_offset_ptr = n.line_offset;
+        if let Some(mut new_planes) = borrow_grid_planes_mut(&mut n) {
+            let new_offsets = core::slice::from_raw_parts_mut(new_line_offset_ptr, rows as usize);
+            for (row, dst_slot) in new_offsets.iter_mut().enumerate() {
+                let dst = row * cols as usize;
+                *dst_slot = dst;
+                new_planes.clear_span(dst, cols as usize, valid);
+                if let Some(old) = &old_planes
+                    && (row as i32) < old.rows
+                {
+                    let len = old.cols.min(cols) as usize;
+                    let src = old.line_offsets[row];
+                    new_planes.copy_span_from(dst, old, src, len);
+                }
             }
         }
         grid_free(g);
@@ -719,35 +947,29 @@ unsafe fn scroll_lines(
             return;
         }
         for i in 0..count {
-            let mut j = if insert { end - 1 - i } else { row + i };
             if width != (*g).cols {
-                loop {
-                    j += if insert { -count } else { count };
-                    if if insert { j < row } else { j > end - 1 } {
-                        break;
-                    }
-                    {
-                        let __to = j + if insert { count } else { -count };
-                        let src =
-                            (*(*g).line_offset.offset(j as isize) + col as usize) as u32 as usize;
-                        let dst = (*(*g).line_offset.offset(__to as isize) + col as usize) as u32
-                            as usize;
-                        ptr::copy((*g).chars.add(src), (*g).chars.add(dst), width as usize);
-                        ptr::copy((*g).attrs.add(src), (*g).attrs.add(dst), width as usize);
-                        ptr::copy((*g).vcols.add(src), (*g).vcols.add(dst), width as usize);
-                    }
+                let line_offsets =
+                    core::slice::from_raw_parts((*g).line_offset, (*g).rows as usize);
+                if let Some(mut planes) = borrow_grid_planes_mut(&mut *g) {
+                    planes.scroll_subwidth_step(
+                        line_offsets,
+                        SubwidthScrollSpec {
+                            row,
+                            end,
+                            count,
+                            step: i,
+                            col: col as usize,
+                            width: width as usize,
+                            insert,
+                        },
+                    );
                 }
-                j += if insert { count } else { -count };
-                grid_clear_line(
-                    g,
-                    *(*g).line_offset.offset(j as isize) + col as usize,
-                    width,
-                    false,
-                );
             } else {
                 let offsets = core::slice::from_raw_parts_mut((*g).line_offset, (*g).rows as usize);
                 let temp = rotate_line_offsets_step(offsets, row, end, count, i, insert);
-                grid_clear_line(g, temp, (*g).cols, false);
+                if let Some(mut planes) = borrow_grid_planes_mut(&mut *g) {
+                    planes.clear_span(temp, (*g).cols as usize, false);
+                }
             }
         }
         if !(*g).throttled {
@@ -1275,7 +1497,7 @@ pub unsafe extern "C" fn line_do_arabic_shape(buf: *mut u32, cols: i32) {
                         );
                         rest -= bounds.begin_off as usize + 1;
                     }
-                    ptr::copy_nonoverlapping(old.as_ptr().add(off), out.as_mut_ptr().add(n), rest);
+                    out[n..n + rest].copy_from_slice(&old[off..off + rest]);
                     *buf.offset(i as isize) = schar_from_buf(out.as_ptr(), n + rest);
                 }
             }
@@ -1700,5 +1922,101 @@ mod tests {
         state.start(fake_grid, 40, 4, 0);
         assert!(state.take_flush().is_none());
         assert!(state.grid.is_null());
+    }
+
+    #[test]
+    fn grid_planes_and_linebuf_planes_clear_copy_read_and_scroll() {
+        let mut chars = [0u32; 12];
+        let mut attrs = [5i32; 12];
+        let mut vcols = [7i32; 12];
+        let offsets = [0usize, 4, 8];
+
+        // Fill each row with distinct values.
+        for r in 0..3 {
+            for c in 0..4 {
+                chars[r * 4 + c] = (b'A' + (r * 4 + c) as u8) as u32;
+                attrs[r * 4 + c] = (r * 10 + c) as i32;
+                vcols[r * 4 + c] = c as i32;
+            }
+        }
+
+        // Scroll middle 2 columns up by 1 row (delete mode).
+        {
+            let mut planes = GridPlanesMut {
+                chars: &mut chars,
+                attrs: &mut attrs,
+                vcols: &mut vcols,
+            };
+            planes.scroll_subwidth_step(
+                &offsets,
+                SubwidthScrollSpec {
+                    row: 0,
+                    end: 3,
+                    count: 1,
+                    step: 0,
+                    col: 1,
+                    width: 2,
+                    insert: false,
+                },
+            );
+        }
+        // Row 0 cols 1..3 got Row 1's 'F','G'; Row 1 got Row 2's 'J','K'; Row 2 cleared to spaces.
+        assert_eq!(chars[1], b'F' as u32);
+        assert_eq!(chars[2], b'G' as u32);
+        assert_eq!(chars[5], b'J' as u32);
+        assert_eq!(chars[6], b'K' as u32);
+        assert_eq!(chars[9], ascii(b' '));
+        assert_eq!(attrs[9], -1);
+        assert_eq!(vcols[9], -1);
+        // Untouched border columns remain intact.
+        assert_eq!(chars[0], b'A' as u32);
+        assert_eq!(chars[3], b'D' as u32);
+
+        // Read cells via GridPlanesRef and copy into a destination grid.
+        let src_ref = GridPlanesRef::from_slices(&chars, &attrs, &vcols, &offsets, 3, 4);
+        assert_eq!(src_ref.read_cell(0, 1), Some((b'F' as u32, 11)));
+        assert_eq!(src_ref.read_cell(3, 0), None);
+        assert_eq!(src_ref.read_cell(-1, 0), None);
+
+        let mut dst_chars = [0u32; 4];
+        let mut dst_attrs = [0i32; 4];
+        let mut dst_vcols = [0i32; 4];
+        {
+            let mut dst = GridPlanesMut {
+                chars: &mut dst_chars,
+                attrs: &mut dst_attrs,
+                vcols: &mut dst_vcols,
+            };
+            dst.clear_span(0, 4, true);
+            assert_eq!(dst.attrs, [0; 4]);
+            assert_eq!(dst.vcols, [-1; 4]);
+            dst.copy_span_from(1, &src_ref, 5, 2);
+            assert_eq!(dst.chars[1], b'J' as u32);
+            assert_eq!(dst.chars[2], b'K' as u32);
+            dst.invalidate_attrs();
+            assert_eq!(dst.attrs, [-1; 4]);
+        }
+
+        // LineBufPlanesMut operations.
+        let mut lb_c = [0u32; 4];
+        let mut lb_a = [0i32; 4];
+        let mut lb_v = [0i32; 4];
+        let mut lb = LineBufPlanesMut {
+            chars: &mut lb_c,
+            attrs: &mut lb_a,
+            vcols: &mut lb_v,
+        };
+        lb.poison_invalid();
+        assert_eq!(lb.chars, [u32::MAX; 4]);
+        assert_eq!(lb.attrs, [-1; 4]);
+        lb.fill_range(1, 3, ascii(b'x'), 42);
+        assert_eq!(lb.chars[1..3], [ascii(b'x'), ascii(b'x')]);
+        assert_eq!(lb.attrs[1..3], [42, 42]);
+        assert_eq!(lb.vcols[1..3], [-1, -1]);
+        lb.put_cell(0, ascii(b'z'), 7);
+        assert_eq!(
+            (lb.chars[0], lb.attrs[0], lb.vcols[0]),
+            (ascii(b'z'), 7, -1)
+        );
     }
 }
