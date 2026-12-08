@@ -99,21 +99,16 @@ struct TermPending {
 }
 
 #[repr(C)]
-struct TermData {
+pub(super) struct TermData {
     opts: TerminalOptions,
     vt: *mut Emulator,
     textbuf: [u8; TEXTBUF_SIZE],
-    sb_buffer: *mut *mut c_void,
-    sb_current: usize,
-    sb_size: usize,
-    sb_head: usize,
+    scrollback: cells::Scrollback,
     sb_pending: i32,
     sb_deleted: usize,
     old_sb_deleted: usize,
     old_height: i32,
-    title: *mut u8,
-    title_len: usize,
-    title_size: usize,
+    title: Vec<u8>,
     buf_handle: i32,
     in_altscreen: bool,
     suspended: bool,
@@ -133,6 +128,59 @@ struct TermData {
     termrequest_buffer: Builder,
     termrequest_terminator: i32,
     refcount: usize,
+}
+
+pub(super) fn alloc_term_data(opts: TerminalOptions) -> Terminal {
+    let data = Box::new(TermData {
+        opts,
+        vt: ptr::null_mut(),
+        textbuf: [0; TEXTBUF_SIZE],
+        scrollback: cells::Scrollback::default(),
+        sb_pending: 0,
+        sb_deleted: 0,
+        old_sb_deleted: 0,
+        old_height: 0,
+        title: Vec::new(),
+        buf_handle: 0,
+        in_altscreen: false,
+        suspended: false,
+        closed: false,
+        destroy: false,
+        forward_mouse: false,
+        invalid_start: 0,
+        invalid_end: 0,
+        cursor: TermCursor {
+            row: 0,
+            col: 0,
+            shape: 0,
+            visible: false,
+            blink: false,
+        },
+        pending: TermPending {
+            resize: false,
+            cursor: false,
+            send: ptr::null_mut(),
+            events: ptr::null_mut(),
+        },
+        streamed_paste: false,
+        theme_updates: false,
+        synchronized_output: false,
+        sync_flush_pending: false,
+        color_set: [false; 16],
+        selection: Builder {
+            items: ptr::null_mut(),
+            size: 0,
+            capacity: 0,
+        },
+        termrequest_buffer: Builder {
+            items: ptr::null_mut(),
+            size: 0,
+            capacity: 0,
+        },
+        termrequest_terminator: 0,
+        refcount: 0,
+    });
+    Box::into_raw(data).cast()
 }
 
 unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
@@ -264,10 +312,7 @@ pub(super) fn cells() -> &'static Cells {
         let scbk_ptr = option_variable(K_OPT_SCROLLBACK, OPT_LOCAL);
         let opt = (scbk_ptr as usize).wrapping_sub(cur as usize);
         Cells {
-            rows: offset_of!(TermData, sb_buffer),
-            current: offset_of!(TermData, sb_current),
-            capacity: offset_of!(TermData, sb_size),
-            head: offset_of!(TermData, sb_head),
+            scrollback: offset_of!(TermData, scrollback),
             pending: offset_of!(TermData, sb_pending),
             deleted: offset_of!(TermData, sb_deleted),
             old_deleted: offset_of!(TermData, old_sb_deleted),
@@ -308,8 +353,6 @@ pub(super) fn properties() -> &'static Properties {
         theme: offset_of!(TermData, theme_updates),
         sync: offset_of!(TermData, synchronized_output),
         title: offset_of!(TermData, title),
-        len: offset_of!(TermData, title_len),
-        capacity: offset_of!(TermData, title_size),
         locked: crate::value::window::BUFFER_LOCKED,
         vars: crate::value::window::BUFFER_VARS,
         invalidate: refresh::reovim_terminal_invalidate_terminal,
@@ -364,9 +407,6 @@ pub(super) fn refresh_host() -> &'static Refresh {
 pub(super) fn owner() -> &'static Owner {
     OWNER.get_or_init(|| unsafe {
         Owner {
-            size: size_of::<TermData>(),
-            opts: offset_of!(TermData, opts),
-            opts_size: size_of::<TerminalOptions>(),
             handle: crate::value::window::BUF_NUMBER,
             buf_vars: crate::value::window::BUFFER_VARS,
             buf_flags: crate::value::window::BUFFER_MLFLAGS,
@@ -374,11 +414,7 @@ pub(super) fn owner() -> &'static Owner {
             locked: crate::value::window::BUFFER_LOCKED,
             ffname: crate::value::window::BUFFER_FULL_NAME,
             old_height: offset_of!(TermData, old_height),
-            sb: offset_of!(TermData, sb_buffer),
-            current_rows: offset_of!(TermData, sb_current),
-            sb_head: offset_of!(TermData, sb_head),
-            sb_capacity: offset_of!(TermData, sb_size),
-            title: offset_of!(TermData, title),
+            scrollback: offset_of!(TermData, scrollback),
             selection: offset_of!(TermData, selection),
             request: offset_of!(TermData, termrequest_buffer),
             pending: offset_of!(TermData, pending) + offset_of!(TermPending, events),

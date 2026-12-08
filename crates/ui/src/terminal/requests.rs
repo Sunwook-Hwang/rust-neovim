@@ -417,8 +417,6 @@ pub(super) struct Properties {
     pub(super) theme: usize,
     pub(super) sync: usize,
     pub(super) title: usize,
-    pub(super) len: usize,
-    pub(super) capacity: usize,
     pub(super) locked: usize,
     pub(super) vars: usize,
     pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
@@ -484,32 +482,17 @@ pub(super) unsafe extern "C" fn reovim_term_settermprop(
                     reovim_terminal_buf_set_term_title(buf, p, len);
                     return 1;
                 }
+                let title = &mut *term.byte_add(h.title).cast::<Vec<u8>>();
                 if first {
-                    let capacity = len.max(1024);
-                    write(term, h.len, 0usize);
-                    write(term, h.capacity, capacity);
-                    write(term, h.title, xmalloc(capacity));
+                    title.clear();
                 }
-                let used: usize = read(term, h.len);
-                let required = used + len;
-                let capacity: usize = read(term, h.capacity);
-                if required > capacity {
-                    let next = required.max(capacity * 2);
-                    write(term, h.capacity, next);
-                    write(term, h.title, xrealloc(read(term, h.title), next));
-                }
-                let title = read::<*mut u8>(term, h.title);
-                let cap = read::<usize>(term, h.capacity);
                 if len != 0 {
-                    let chunk = core::slice::from_raw_parts(p, len);
-                    core::slice::from_raw_parts_mut(title, cap)[used..required]
-                        .copy_from_slice(chunk);
+                    title.extend_from_slice(core::slice::from_raw_parts(p, len));
                 }
-                write(term, h.len, required);
                 if last {
-                    reovim_terminal_buf_set_term_title(buf, title, required);
-                    xfree(title.cast());
-                    write(term, h.title, ptr::null_mut::<u8>());
+                    reovim_terminal_buf_set_term_title(buf, title.as_ptr(), title.len());
+                    title.clear();
+                    title.shrink_to_fit();
                 }
             }
             7 => {

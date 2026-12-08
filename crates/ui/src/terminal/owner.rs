@@ -5,7 +5,7 @@ use super::vterm::{
 };
 use super::*;
 use crate::{
-    allocation::{xcalloc, xfree},
+    allocation::xfree,
     api::{converter::direct::vim_to_object, helpers::api_free_object},
     autocmd::{
         context::{aucmd_prepbuf, aucmd_restbuf},
@@ -29,9 +29,6 @@ use core::{ffi::CStr, mem};
 
 #[repr(C)]
 pub(super) struct Owner {
-    pub(super) size: usize,
-    pub(super) opts: usize,
-    pub(super) opts_size: usize,
     pub(super) handle: usize,
     pub(super) buf_vars: usize,
     pub(super) buf_flags: usize,
@@ -39,11 +36,7 @@ pub(super) struct Owner {
     pub(super) locked: usize,
     pub(super) ffname: usize,
     pub(super) old_height: usize,
-    pub(super) sb: usize,
-    pub(super) current_rows: usize,
-    pub(super) sb_head: usize,
-    pub(super) sb_capacity: usize,
-    pub(super) title: usize,
+    pub(super) scrollback: usize,
     pub(super) selection: usize,
     pub(super) request: usize,
     pub(super) pending: usize,
@@ -82,8 +75,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_alloc(
     unsafe {
         let h = retired::owner();
         let t = retired::transport();
-        let term = xcalloc(1, h.size);
-        ptr::copy_nonoverlapping(opts.cast::<u8>(), term.byte_add(h.opts).cast(), h.opts_size);
+        let term = retired::alloc_term_data(ptr::read(opts.cast::<retired::TerminalOptions>()));
         write(term, t.buf_handle, read::<i32>(buf, h.handle));
         write(buf, t.buf_term, term);
         write(term, t.vt, emulator::new(term, height.into(), width.into()));
@@ -151,7 +143,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_open(
         let h = retired::owner();
         let t = retired::transport();
         aucmd_prepbuf(aco.cast(), buf);
-        if !read::<Terminal>(term, h.sb).is_null() {
+        if (&*term.byte_add(h.scrollback).cast::<cells::Scrollback>()).is_allocated() {
             cells::reovim_terminal_refresh_scrollback(term, buf);
         } else {
             debug_assert!(read::<i32>(term, t.start) >= 0);
@@ -257,22 +249,12 @@ pub unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
             unblock_autocmds();
             maps::reovim_mh_delete(h.dirty, (&raw mut key).cast(), size, h.kind);
         }
-        let rows: *mut Terminal = read(term, h.sb);
-        let count: usize = read(term, h.current_rows);
-        let head: usize = read(term, h.sb_head);
-        let cap: usize = read(term, h.sb_capacity);
-        for i in 0..count {
-            xfree(*rows.add(cells::sb_slot(head, i, cap)));
-        }
-        for off in [h.sb, h.title] {
-            xfree(read(term, off));
-        }
         for off in [h.selection, h.request] {
             xfree((*term.byte_add(off).cast::<Builder>()).items.cast());
         }
         emulator::free(term);
         q::reovim_multiqueue_free(read(term, h.pending));
-        xfree(term);
+        drop(Box::from_raw(term.cast::<retired::TermData>()));
         *slot = ptr::null_mut();
     }
 }
