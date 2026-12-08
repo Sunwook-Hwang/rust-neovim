@@ -264,8 +264,7 @@ pub fn sal_wide(
 
 /// Safe SAL soundfolding from `input` into NUL-terminated `res`.
 pub fn sal(slang: &Slang, input: &[u8], res: &mut [u8; 254]) {
-    // SAFETY: `window()` returns the active main-thread window pointer.
-    let w = unsafe { window() };
+    let w = window();
     let mut wide = [0i32; 254];
     let mut white = false;
     let mut wordlen = 0usize;

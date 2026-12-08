@@ -1,6 +1,6 @@
 //! Spell command entry points: 'mkspellmem' validation, :mkspell, the :spell* word commands
 //! and reloading a spell file after it changed.
-use crate::spell_affix::{self as affix, strlen};
+use crate::spell_affix as affix;
 use crate::spell_builder as builder;
 use crate::spell_dictionary as dictionary;
 use crate::spell_file_read as file_read;
@@ -74,15 +74,16 @@ pub fn parse_mkspellmem(input: &[u8]) -> Option<MkspellMemLimits> {
     Some(MkspellMemLimits { start, incr, added })
 }
 /// Reload every loaded language that uses the spell file `fname`.
-pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
+pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
+    let mut didit = false;
+    let mut slang = dictionary::first_lang_get();
+    // SAFETY: Walks live `first_lang` chain and reloads matching `.spl` files on the main thread.
     unsafe {
-        let mut didit = false;
-        let mut slang = dictionary::first_lang_get();
         while !slang.is_null() {
-            if same_file(fname, (*slang).fname_ptr()) {
+            if same_file(fname.as_ptr().cast(), (*slang).fname_ptr()) {
                 dictionary::clear(&mut *slang);
                 if file_read::reovim_spell_file_load(
-                    fname.cast_mut(),
+                    fname.as_ptr().cast_mut().cast(),
                     ptr::null_mut(),
                     slang,
                     false,
@@ -107,7 +108,8 @@ pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
     }
 }
 pub unsafe fn ex_spell(eap: *mut c_void) {
-    unsafe {
+    // SAFETY: Caller passes a live `exarg_T` pointer with NUL-terminated `arg`.
+    let (word, what, idx, undo) = unsafe {
         let field = |offset: usize| *eap.cast::<u8>().add(offset).cast::<i32>();
         let arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
         let cmd = field(OFF_EA_CMDIDX);
@@ -123,16 +125,13 @@ pub unsafe fn ex_spell(eap: *mut c_void) {
         } else {
             field(OFF_EA_LINE2)
         };
-        wordlist::reovim_spell_wordlist_add(
-            arg,
-            strlen(arg) as i32,
-            what,
-            idx,
-            cmd == CMD_SPELLUNDO,
-        );
-    }
+        let word = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        (word, what, idx, cmd == CMD_SPELLUNDO)
+    };
+    wordlist::add_word(word, what, idx, undo);
 }
 pub unsafe fn ex_mkspell(eap: *mut c_void) {
+    // SAFETY: Caller passes a live `exarg_T` pointer with NUL-terminated `arg`.
     unsafe {
         let mut arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
         let mut ascii = false;

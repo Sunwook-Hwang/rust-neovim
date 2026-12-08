@@ -156,7 +156,9 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 let fname = name(&[input, b".aff"]);
                 if os_path_exists(fname.as_ptr()) {
                     // Read the .aff file. Will init "spin->si_conv" based on the "SET" line.
-                    *slot = affix::read(&mut spin, fname.as_ptr());
+                    let aff_cstr = CStr::from_bytes_until_nul(&fname)
+                        .expect("name() always terminates with NUL");
+                    *slot = affix::read(&mut spin, aff_cstr);
                     if let Some(aff) = slot.as_deref() {
                         // Read the .dic file and store the words in the trees.
                         let fname = name(&[input, b".dic"]);
@@ -213,7 +215,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 }
                 // If the file is loaded need to reload it.
                 if !error {
-                    reload_one(wf, added_word);
+                    reload_one(wf_cstr, added_word);
                 }
             }
 

@@ -48,28 +48,32 @@ const ICASE: i32 = 4;
 const ONE: i32 = 8;
 const ALL: i32 = 16;
 use crate::spell_dictionary::field;
-pub(crate) unsafe fn window() -> *mut c_void {
+pub(crate) fn window() -> *mut c_void {
     // SAFETY: `curwin_ptr` returns a valid pointer to the global current window slot.
     unsafe {
         *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>()
     }
 }
-unsafe fn cursor() -> *mut Position {
+fn cursor() -> *mut Position {
+    // SAFETY: `window()` is a live window pointer on the main editor thread.
     unsafe { field(window(), OFF_W_CURSOR) }
 }
-pub(crate) unsafe fn buffer() -> *mut c_void {
+pub(crate) fn buffer() -> *mut c_void {
     // SAFETY: `curbuf_ptr` returns a valid pointer to the global current buffer slot.
     unsafe {
         *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>()
     }
 }
-unsafe fn line_count() -> i32 {
+fn line_count() -> i32 {
+    // SAFETY: `buffer()` is a live buffer pointer on the main editor thread.
     unsafe { *field(buffer(), BUF_ML_LINE_COUNT) }
 }
-unsafe fn languages() -> *mut GArray {
+fn languages() -> *mut GArray {
+    // SAFETY: `window()` has a valid syntax/buffer language table on the main editor thread.
     unsafe { field(characters::syntax(window()), OFF_B_LANGP) }
 }
-unsafe fn entry(index: i32) -> *mut Language {
+fn entry(index: i32) -> *mut Language {
+    // SAFETY: Caller passes an in-bounds index `0..(*languages()).len`.
     unsafe { (*languages()).data.cast::<Language>().add(index as usize) }
 }
 pub(crate) unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
@@ -467,7 +471,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
         }
     }
 }
-unsafe fn info() {
+fn info() {
     // SAFETY: Caller invokes `:spellinfo` on a live editor window with valid spell language table.
     unsafe {
         if characters::reovim_spell_no_check(window()) {
@@ -497,7 +501,7 @@ unsafe fn info() {
         msg_end();
     }
 }
-unsafe fn ex_dump(forceit: bool) {
+fn ex_dump(forceit: bool) {
     // SAFETY: Caller invokes `:spelldump` on a live editor window.
     unsafe {
         if characters::reovim_spell_no_check(window()) {
@@ -518,7 +522,7 @@ unsafe fn ex_dump(forceit: bool) {
         redraw_later(window(), UPD_NOT_VALID);
     }
 }
-unsafe fn replace() {
+fn replace() {
     // SAFETY: Caller invokes `:spellrepall` on a live editor buffer and window.
     unsafe {
         let saved = *cursor();
@@ -596,6 +600,24 @@ unsafe fn replace() {
         }
     }
 }
+/// # Safety
+/// Called on the main editor thread for `:spellrepall`.
+pub unsafe extern "C-unwind" fn reovim_spell_output_replace_inner() {
+    replace();
+}
+
+/// # Safety
+/// Called on the main editor thread for `:spellinfo`.
+pub unsafe extern "C-unwind" fn reovim_spell_output_info_inner() {
+    info();
+}
+
+/// # Safety
+/// Called on the main editor thread for `:spelldump`.
+pub unsafe extern "C-unwind" fn reovim_spell_output_ex_dump_force(forceit: bool) {
+    ex_dump(forceit);
+}
+
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native records and callbacks follow the original dump,completion and edit ownership contracts.
@@ -604,9 +626,6 @@ pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{
     unsafe{$inner($($a),*)}
 }
 };}
-export!(reovim_spell_output_replace_inner,replace,()->());
-export!(reovim_spell_output_info_inner,info,()->());
-export!(reovim_spell_output_ex_dump_force,ex_dump,(forceit:bool)->());
 export!(reovim_spell_output_dump,dump,(p:*mut u8,i:i32,d:*mut i32,f:i32)->());
 export!(reovim_spell_output_word,word,(s:*mut Slang,w:*mut u8,p:*mut u8,d:*mut i32,f:i32,b:i32,n:i32)->());
 export!(reovim_spell_output_prefixes,prefixes,(s:*mut Slang,w:*mut u8,p:*mut u8,d:*mut i32,f:i32,b:i32,n:i32)->i32);

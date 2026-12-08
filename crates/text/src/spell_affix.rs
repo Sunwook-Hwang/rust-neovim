@@ -195,6 +195,7 @@ pub fn parse_c_atoi_bytes(bytes: &[u8]) -> i32 {
     }
 }
 pub unsafe fn strlen(s: *const u8) -> usize {
+    // SAFETY: Caller passes a valid NUL-terminated C string `s`.
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }
 /// Pure Safe Rust parser for a leading optional `-` and ASCII decimal digits.
@@ -216,20 +217,10 @@ pub fn parse_signed_digits(bytes: &[u8]) -> (i32, usize) {
     let signed = if neg { -(val as i32) } else { val as i32 };
     (signed, pos)
 }
-pub unsafe fn getdigits_int(pp: *mut *mut u8) -> i32 {
-    unsafe {
-        let p = *pp;
-        let (val, consumed) = parse_signed_digits(CStr::from_ptr(p.cast()).to_bytes());
-        *pp = p.add(consumed);
-        val
-    }
-}
-unsafe fn regcomp(expr: *const u8, strict: bool) -> *mut c_void {
-    // SAFETY: caller guarantees NUL-terminated `expr`.
-    unsafe {
-        let flags = 1 + 2 + if strict { 4 } else { 0 };
-        vim_regcomp(expr, flags).cast()
-    }
+fn regcomp(expr: &CStr, strict: bool) -> *mut c_void {
+    let flags = 1 + 2 + if strict { 4 } else { 0 };
+    // SAFETY: `expr` is a valid NUL-terminated `CStr` compiled on the main editor thread.
+    unsafe { vim_regcomp(expr.as_ptr().cast(), flags).cast() }
 }
 unsafe fn regfree(prog: *mut c_void) {
     // SAFETY: caller guarantees `prog` is null or a compiled regex program.
@@ -342,12 +333,13 @@ pub(crate) unsafe fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
 }
 
 unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
-    unsafe fn smsg_bytes(_: i32, b: &[u8]) {
+    fn smsg_bytes(_: i32, b: &[u8]) {
         // SAFETY: slice pointer and length are valid.
         unsafe { crate::upcalls::reovim_upcall_l3_smsg_bytes(b.as_ptr(), b.len()) }
     }
     let s = FormatArg::Str;
     let u = |v: i32| FormatArg::Unsigned(v as u64);
+    // SAFETY: Caller passes valid NUL-terminated `fname`/`text` (or null when unused by `kind`).
     unsafe {
         match kind {
             M_NOTOPEN => {
@@ -849,46 +841,33 @@ fn compflags(spin: &mut SpellInfo, aff: &mut AffFile, flags: &[u8]) {
     out.truncate(prefix_len + written);
     spin.compflags = Some(out);
 }
-unsafe fn add_fromto(list: &mut Vec<RepEntry>, from: *const u8, to: *const u8) {
-    // SAFETY: Caller guarantees `from` and `to` are NUL-terminated C strings.
-    unsafe {
-        let mut word = [0u8; MAXWLEN];
-        characters::reovim_spell_casefold(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
-            from,
-            strlen(from) as i32,
-            word.as_mut_ptr(),
-            MAXWLEN as i32,
-        );
-        let from_vec = CStr::from_ptr(word.as_ptr().cast()).to_bytes().to_vec();
-        characters::reovim_spell_casefold(
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
-            to,
-            strlen(to) as i32,
-            word.as_mut_ptr(),
-            MAXWLEN as i32,
-        );
-        let to_vec = CStr::from_ptr(word.as_ptr().cast()).to_bytes().to_vec();
-        list.push(RepEntry {
-            from: from_vec,
-            to: to_vec,
-        });
-    }
+fn add_fromto(list: &mut Vec<RepEntry>, from: &[u8], to: &[u8]) {
+    let mut word = [0u8; MAXWLEN];
+    let _ = characters::casefold_curwin(from, &mut word);
+    let from_len = word.iter().position(|&b| b == 0).unwrap_or(word.len());
+    let from_vec = word[..from_len].to_vec();
+    let _ = characters::casefold_curwin(to, &mut word);
+    let to_len = word.iter().position(|&b| b == 0).unwrap_or(word.len());
+    let to_vec = word[..to_len].to_vec();
+    list.push(RepEntry {
+        from: from_vec,
+        to: to_vec,
+    });
 }
-unsafe fn check_number(spinval: i32, affval: i32, name: &CStr) {
-    // SAFETY: `name` is a static NUL-terminated CStr.
-    unsafe {
-        if spinval != 0 && spinval != affval {
+fn check_number(spinval: i32, affval: i32, name: &CStr) {
+    if spinval != 0 && spinval != affval {
+        // SAFETY: `name` is a static NUL-terminated CStr.
+        unsafe {
             message(M_VALUE_DIFFERS, ptr::null(), 0, name.as_ptr().cast());
         }
     }
 }
-unsafe fn check_string(spinval: Option<&[u8]>, affval: &[u8], name: &CStr) {
-    // SAFETY: `name` is a static NUL-terminated CStr.
-    unsafe {
-        if let Some(prev) = spinval
-            && prev != affval
-        {
+fn check_string(spinval: Option<&[u8]>, affval: &[u8], name: &CStr) {
+    if let Some(prev) = spinval
+        && prev != affval
+    {
+        // SAFETY: `name` is a static NUL-terminated CStr.
+        unsafe {
             message(M_VALUE_DIFFERS, ptr::null(), 0, name.as_ptr().cast());
         }
     }
@@ -941,8 +920,9 @@ fn map_line_has_duplicate_char(existing_map: &[u8], line: &[u8]) -> bool {
     false
 }
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
-pub unsafe fn read(spin: &mut SpellInfo, fname: *const u8) -> Option<Box<AffFile>> {
-    // SAFETY: Caller guarantees `fname` is a NUL-terminated path C string.
+pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
+    let fname: *const u8 = fname_cstr.as_ptr().cast();
+    // SAFETY: `fname` is backed by `fname_cstr` and all file/regex/option upcalls run on the main thread.
     unsafe {
         let mut rline = [0u8; MAXLINELEN];
         let mut pc: *mut u8 = ptr::null_mut();
@@ -1282,7 +1262,10 @@ pub unsafe fn read(spin: &mut SpellInfo, fname: *const u8) -> Option<Box<AffFile
                         let cond_bytes = CStr::from_ptr(items[4].cast()).to_bytes();
                         e.cond = Some(cond_bytes.to_vec());
                         format_affix_condition(&mut buf, is_prefix, cond_bytes);
-                        let compiled = regcomp(buf.as_ptr(), true);
+                        let compiled = regcomp(
+                            CStr::from_bytes_until_nul(&buf).expect("NUL-terminated condition"),
+                            true,
+                        );
                         e.prog.set(compiled);
                         if compiled.is_null() {
                             message(M_BROKEN_CONDITION, fname, lnum, items[4]);
@@ -1333,7 +1316,11 @@ pub unsafe fn read(spin: &mut SpellInfo, fname: *const u8) -> Option<Box<AffFile
                                             format_affix_condition(&mut buf, true, &new_cond);
                                             e.cond = Some(new_cond);
                                             regfree(e.prog.get());
-                                            e.prog.set(regcomp(buf.as_ptr(), false));
+                                            e.prog.set(regcomp(
+                                                CStr::from_bytes_until_nul(&buf)
+                                                    .expect("NUL-terminated condition"),
+                                                false,
+                                            ));
                                         }
                                     }
                                 }
@@ -1402,7 +1389,11 @@ pub unsafe fn read(spin: &mut SpellInfo, fname: *const u8) -> Option<Box<AffFile
                     } else {
                         &mut spin.rep
                     };
-                    add_fromto(target, items[1], items[2]);
+                    add_fromto(
+                        target,
+                        CStr::from_ptr(items[1].cast()).to_bytes(),
+                        CStr::from_ptr(items[2].cast()).to_bytes(),
+                    );
                 }
             } else if rule(c"MAP", 2) {
                 if !found_map {
@@ -1431,11 +1422,15 @@ pub unsafe fn read(spin: &mut SpellInfo, fname: *const u8) -> Option<Box<AffFile
                             is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes());
                     } else {
                         let to = if eq(items[2], c"_") {
-                            c"".as_ptr().cast()
+                            &[][..]
                         } else {
-                            items[2].cast_const()
+                            CStr::from_ptr(items[2].cast()).to_bytes()
                         };
-                        add_fromto(&mut spin.sal, items[1], to);
+                        add_fromto(
+                            &mut spin.sal,
+                            CStr::from_ptr(items[1].cast()).to_bytes(),
+                            to,
+                        );
                     }
                 }
             } else if rule(c"SOFOFROM", 2) && sofofrom.is_none() {
@@ -1778,5 +1773,23 @@ mod spell_affix_safe_tests {
             });
         assert_eq!(written, 4);
         assert_eq!(&comp_out[..5], b"A+B*\0");
+    }
+
+    #[test]
+    fn format_c_bytes_and_signed_digits_safe() {
+        assert_eq!(super::parse_signed_digits(b"-42xyz"), (-42, 3));
+        assert_eq!(super::parse_signed_digits(b"0"), (0, 1));
+        assert_eq!(super::parse_signed_digits(b"abc"), (0, 0));
+        assert_eq!(
+            super::format_c_bytes(
+                b"E484: %s line %d (0x%x) %%",
+                &[
+                    super::SafeFmtArg::Bytes(b"foo.aff"),
+                    super::SafeFmtArg::Unsigned(12),
+                    super::SafeFmtArg::Unsigned(0x2a),
+                ],
+            ),
+            b"E484: foo.aff line 12 (0x2a) %"
+        );
     }
 }

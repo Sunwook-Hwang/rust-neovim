@@ -44,7 +44,8 @@ const M_NOTOPEN: i32 = 7;
 const M_ADDED: i32 = 8;
 
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
-unsafe fn init_spellfile() {
+fn init_spellfile() {
+    // SAFETY: Reads live current window/buffer `'spelllang'` and updates `'spellfile'` on the main thread.
     unsafe {
         let win_syn = crate::spell_characters::syntax(
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>(),
@@ -121,17 +122,21 @@ unsafe fn init_spellfile() {
         reovim_spell_wordlist_set(buf.as_ptr());
     }
 }
-/// Add `word[len]` to 'spellfile' entry `idx` (0 for the internal word list), or comment
+/// Add `word` to 'spellfile' entry `idx` (0 for the internal word list), or comment
 /// it out when `undo`; then rebuild the matching .spl file.
-unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
-    unsafe {
-        if !crate::spell_wordtree::valid_word_bytes(core::slice::from_raw_parts(
-            word,
-            len.max(0) as usize,
-        )) {
+pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
+    if !crate::spell_wordtree::valid_word_bytes(word_bytes) {
+        // SAFETY: Emits illegal-word message on the main editor thread.
+        unsafe {
             reovim_spell_wordlist_message(M_ILLEGAL, ptr::null(), ptr::null(), 0, 0);
-            return;
         }
+        return;
+    }
+    let word_z: Vec<u8> = word_bytes.iter().copied().chain(Some(0)).collect();
+    let word = word_z.as_ptr();
+    let len = word_bytes.len() as i32;
+    // SAFETY: `word_z` is NUL-terminated for all FFI upcalls on the main editor thread.
+    unsafe {
         let get_spellfile = || -> *mut u8 {
             let syn = crate::spell_characters::syntax(
                 *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19)
@@ -319,7 +324,7 @@ pub fn matches_wordlist_entry(line: &[u8], word: &[u8]) -> bool {
 }
 
 /// # Safety
-/// `word` holds at least `len` bytes and is NUL-terminated.
+/// `word` holds at least `len` readable bytes.
 pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
     word: *mut u8,
     len: i32,
@@ -327,5 +332,7 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
     idx: i32,
     undo: bool,
 ) {
-    unsafe { add_word(word, len, what, idx, undo) }
+    // SAFETY: Caller guarantees `word[..len]` is readable.
+    let bytes = unsafe { core::slice::from_raw_parts(word, len.max(0) as usize) };
+    add_word(bytes, what, idx, undo);
 }

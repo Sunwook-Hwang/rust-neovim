@@ -307,7 +307,8 @@ unsafe fn move_to(
         result
     }
 }
-unsafe fn word_start(start: i32) -> i32 {
+fn word_start(start: i32) -> i32 {
+    // SAFETY: Reads current window/cursor/line on the main editor thread.
     unsafe {
         let w =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
@@ -334,7 +335,8 @@ unsafe fn word_start(start: i32) -> i32 {
         col
     }
 }
-unsafe fn expand_cap(col: i32) {
+fn expand_cap(col: i32) {
+    // SAFETY: Reads current window/cursor and updates `spell_expand_need_cap` on the main editor thread.
     unsafe {
         let w =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(19).cast::<*mut core::ffi::c_void>();
@@ -365,12 +367,21 @@ unsafe fn expand(_n: i32, pattern: *mut u8, matches: *mut *mut *mut u8) -> i32 {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live editor state and preserves original callback and buffer contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{
+    // SAFETY: Caller satisfies the exported spell navigation ABI contract.
+    unsafe{$inner($($a),*)}
+}
 };}
-export!(reovim_spell_navigation_decor,decor_column,(w:*mut c_void,n:i32,d:*mut i32,c:i32)->i32);
-export!(reovim_spell_navigation_syntax,can_syntax,(w:*mut c_void,n:i32,c:i32)->bool);
 export!(reovim_spell_navigation_move,move_to,(w:*mut c_void,d:i32,b:i32,c:bool,a:*mut i32)->usize);
 export!(reovim_spell_navigation_cap,needs_cap,(w:*mut c_void,n:i32,c:i32)->bool);
-export!(reovim_spell_navigation_word_start,word_start,(c:i32)->i32);
-export!(reovim_spell_navigation_expand_cap,expand_cap,(c:i32)->());
+/// # Safety
+/// Called on the main editor thread during spell completion word-start lookup.
+pub unsafe extern "C-unwind" fn reovim_spell_navigation_word_start(c: i32) -> i32 {
+    word_start(c)
+}
+/// # Safety
+/// Called on the main editor thread during spell completion capitalization check.
+pub unsafe extern "C-unwind" fn reovim_spell_navigation_expand_cap(c: i32) {
+    expand_cap(c);
+}
 export!(reovim_spell_navigation_expand,expand,(n:i32,p:*mut u8,m:*mut *mut *mut u8)->i32);

@@ -161,12 +161,14 @@ unsafe extern "C" fn runtime_callback(
 ) -> bool {
     unsafe { callback(count, names, all, cookie.cast::<LoadState>()) }
 }
-unsafe fn load(lang: *mut u8) {
+fn load(lang_cstr: &CStr) {
+    let lang: *const u8 = lang_cstr.as_ptr().cast();
+    // SAFETY: `lang` is a valid NUL-terminated `CStr`; runtimepath and buffer lock run on the main thread.
     unsafe {
         let mut filename = [0u8; 85];
         let file = filename.as_mut_ptr();
         let mut state = LoadState::default();
-        let lang_bytes = CStr::from_ptr(lang.cast()).to_bytes();
+        let lang_bytes = lang_cstr.to_bytes();
         let copy_len = lang_bytes.len().min(state.sl_lang.len() - 1);
         state.sl_lang[..copy_len].copy_from_slice(&lang_bytes[..copy_len]);
         state.sl_lang[copy_len] = 0;
@@ -211,7 +213,7 @@ unsafe fn load(lang: *mut u8) {
                     && round == 1
                     && apply_autocmds(
                         106,
-                        lang,
+                        lang.cast_mut(),
                         *field(current_buffer(), OFF_B_FNAME),
                         false,
                         current_buffer(),
@@ -269,12 +271,12 @@ unsafe fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
     // SAFETY: caller guarantees valid `input`, writable `out[..capacity]`.
     unsafe { copy_option_part(input, out, capacity, c",".as_ptr().cast_mut().cast()) }
 }
-unsafe fn append(array: *mut GArray, lang: *mut Slang, region: i32, explicit: bool) {
-    // SAFETY: caller guarantees `array` is a valid `GArray` of `Language`.
+fn append(array: &mut GArray, lang: *mut Slang, region: i32, explicit: bool) {
+    // SAFETY: `array` is a valid `GArray` of `Language` initialized in `parse`.
     unsafe {
         garray::reovim_ga_grow(array, 1);
-        let p = (*array).data.cast::<Language>().add((*array).len as usize);
-        (*array).len += 1;
+        let p = array.data.cast::<Language>().add(array.len as usize);
+        array.len += 1;
         (*p).lp_slang = lang;
         (*p).lp_region = region;
         if explicit {
@@ -376,7 +378,7 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
                     if filename {
                         spell_file_read::reovim_spell_file_load(name, name, ptr::null_mut(), false);
                     } else {
-                        load(name);
+                        load(CStr::from_ptr(name.cast()));
                         if !bufref_and_win_valid((&raw mut reference).cast(), w) {
                             break 'parse c"E797: SpellFileMissing autocommand deleted buffer"
                                 .as_ptr()
@@ -565,8 +567,8 @@ pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
         result
     }
 }
-unsafe fn option() -> *const u8 {
-    // SAFETY: walks global window list starting at `*crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>()`.
+fn option() -> *const u8 {
+    // SAFETY: walks global window list starting at `firstwin` on the main editor thread.
     unsafe {
         let mut w =
             *crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>();
@@ -608,12 +610,17 @@ unsafe fn compile(syn: *mut c_void) -> *const u8 {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live language/window records and the original callback ownership contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{
+    // SAFETY: Caller satisfies the exported spell language ABI contract.
+    unsafe{$inner($($a),*)}
+}
 };}
-export!(reovim_spell_language_load,load,(p:*mut u8)->());
-export!(reovim_spell_language_callback,callback,(n:i32,p:*mut *mut u8,a:bool,s:*mut LoadState)->bool);
 export!(reovim_spell_language_parse,parse,(w:*mut c_void)->*mut u8);
-export!(reovim_spell_language_option,option,()->*const u8);
+/// # Safety
+/// Called on the main editor thread when `'spelllang'` option is evaluated.
+pub unsafe extern "C-unwind" fn reovim_spell_language_option() -> *const u8 {
+    option()
+}
 export!(reovim_spell_language_compile,compile,(s:*mut c_void)->*const u8);
 /// Pure Safe Rust extractor for a 2-letter `_XX` region suffix inside a `.spl` filename tail.
 /// Returns `(underscore_index, [reg0, reg1])` when the first `_` is followed by exactly two ASCII
