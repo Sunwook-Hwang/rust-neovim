@@ -99,13 +99,13 @@ pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) 
     }
 }
 #[inline]
-unsafe fn format_keymap(out: *mut u8, capacity: usize, format: *const u8, name: *const u8) -> i32 {
+fn format_keymap(out: &mut [u8], format: &CStr, name: &CStr) -> i32 {
     let mut args = [
         Value {
             kind: 2,
             lock: 0,
             data: crate::value::Payload {
-                string: name.cast_mut(),
+                string: name.as_ptr().cast_mut().cast(),
             },
         },
         Value {
@@ -114,25 +114,24 @@ unsafe fn format_keymap(out: *mut u8, capacity: usize, format: *const u8, name: 
             data: crate::value::Payload { number: 0 },
         },
     ];
-    // SAFETY: Caller passes valid `out`/`format`/`name` pointers and `capacity`.
+    // SAFETY: `out` is a writable slice and `format`/`name` are NUL-terminated strings.
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
-            out,
-            capacity,
-            format,
+            out.as_mut_ptr(),
+            out.len(),
+            format.as_ptr().cast(),
             ptr::null_mut(),
             args.as_mut_ptr(),
         )
     }
 }
 #[inline]
-unsafe fn source_getter(command: *mut c_void) -> bool {
-    // SAFETY: Caller passes a valid `Exarg` pointer.
+fn source_getter(command: &crate::command::ranges::Exarg) -> bool {
+    // SAFETY: `command` is a valid `Exarg` reference on the main editor thread.
     unsafe {
-        let e = &*command.cast::<crate::command::ranges::Exarg>();
         crate::command::lines::reovim_cmd_getline_equal(
-            e.ea_getline,
-            e.cookie,
+            command.ea_getline,
+            command.cookie,
             retired::getsourceline as *const c_void,
         )
     }
@@ -371,15 +370,13 @@ fn register(first: i32, second: i32, result: i32) {
 pub fn reovim_check_digraph_chars_valid(first: i32, second: i32) -> bool {
     if second == 0 {
         let mut message = [0u8; 7];
-        // SAFETY: `message` has 7 bytes (>= max UTF-8 4 bytes + NUL); `argument_error` formats `%s`.
-        unsafe {
-            let length = crate::unicode::reovim_utf_char2bytes(first, message.as_mut_ptr());
-            message[length as usize] = 0;
+        // SAFETY: `message` has 7 bytes (>= max UTF-8 4 bytes + NUL).
+        let length = unsafe { crate::unicode::reovim_utf_char2bytes(first, message.as_mut_ptr()) };
+        message[length as usize] = 0;
+        if let Ok(msg_cstr) = CStr::from_bytes_until_nul(&message) {
             crate::input::argument_error(
-                c"E1214: Digraph must be just two characters: %s"
-                    .as_ptr()
-                    .cast::<u8>(),
-                message.as_ptr(),
+                c"E1214: Digraph must be just two characters: %s",
+                msg_cstr,
             );
         }
         return false;
@@ -472,13 +469,13 @@ pub fn reovim_putdigraph(mut rest: &[u8]) {
         }
     }
 }
-unsafe fn header(text: *const u8) {
-    // SAFETY: Caller supplies a valid NUL-terminated translated header string.
+fn header(text: &CStr) {
+    // SAFETY: `text` is NUL-terminated and message output globals are live on the main thread.
     unsafe {
         if (reovim_base::editor_globals::msg_col()) > 0 {
             crate::input::put_character(10);
         }
-        crate::input::output_translated(text, retired::HLF_CM, false);
+        crate::input::output_translated(text.as_ptr().cast(), retired::HLF_CM, false);
         crate::input::put_character(10);
     }
 }
@@ -495,7 +492,9 @@ fn print(entry: &Digraph, previous: Option<&mut i32>) {
                     && entry.result >= (*section).start
                     && entry.result < (*section.add(1)).start
                 {
-                    header(retired::reovim_digraph_translate((*section).text));
+                    header(CStr::from_ptr(
+                        retired::reovim_digraph_translate((*section).text).cast(),
+                    ));
                     break;
                 }
                 section = section.add(1);
@@ -560,8 +559,8 @@ pub fn reovim_listdigraphs(use_headers: bool) {
                 break;
             }
             if previous >= 0 && use_headers {
-                header(retired::reovim_digraph_translate(
-                    c"Custom".as_ptr().cast::<u8>(),
+                header(CStr::from_ptr(
+                    retired::reovim_digraph_translate(c"Custom".as_ptr().cast::<u8>()).cast(),
                 ));
             }
             previous = -1;
@@ -637,10 +636,8 @@ fn characters(argument: &Value) -> Option<(i32, i32)> {
             }
         }
         crate::input::argument_error(
-            c"E1214: Digraph must be just two characters: %s"
-                .as_ptr()
-                .cast::<u8>(),
-            text,
+            c"E1214: Digraph must be just two characters: %s",
+            CStr::from_ptr(text.cast()),
         );
         None
     }
@@ -660,10 +657,8 @@ fn set(chars: &Value, digraph: &Value) -> bool {
         let result = crate::text_unicode::reovim_text_char_adv(&mut cursor);
         if *cursor != 0 {
             crate::input::argument_error(
-                c"E1215: Digraph must be one character: %s"
-                    .as_ptr()
-                    .cast::<u8>(),
-                text,
+                c"E1215: Digraph must be one character: %s",
+                CStr::from_ptr(text.cast()),
             );
             return false;
         }
@@ -688,10 +683,8 @@ pub unsafe fn reovim_f_digraph_get(
         }
         if CStr::from_ptr(text.cast()).to_bytes().len() != 2 {
             crate::input::argument_error(
-                c"E1214: Digraph must be just two characters: %s"
-                    .as_ptr()
-                    .cast::<u8>(),
-                text,
+                c"E1214: Digraph must be just two characters: %s",
+                CStr::from_ptr(text.cast()),
             );
             return;
         }
@@ -892,7 +885,7 @@ pub fn reovim_keymap_init() -> *mut u8 {
 pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
     // SAFETY: Caller supplies a valid `Exarg` pointer; `curbuf` and `p_cpo` are live globals.
     unsafe {
-        if !source_getter(command) {
+        if !source_getter(&*command.cast::<crate::command::ranges::Exarg>()) {
             error(c"E105: Using :loadkeymap not in a sourced file");
             return;
         }
@@ -1001,7 +994,11 @@ pub unsafe fn reovim_get_keymap_str(
                 c"lang".as_ptr().cast_mut().cast()
             };
         }
-        let mut written = format_keymap(output, length as usize, format, name);
+        let mut written = format_keymap(
+            core::slice::from_raw_parts_mut(output, length as usize),
+            CStr::from_ptr(format.cast()),
+            CStr::from_ptr(name.cast()),
+        );
         crate::input::free(evaluated.cast());
         if written < 0 || written > length - 1 {
             *output = 0;

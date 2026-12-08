@@ -447,12 +447,12 @@ pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_enter as termi
 fn error(which: i32) {
     // SAFETY: Single-threaded editor runtime; `e_sandbox` and `e_textlock` are static C error strings.
     unsafe {
-        crate::input::buffer::host::error(
+        crate::input::buffer::host::error(core::ffi::CStr::from_ptr(
             ([
-                (&raw const crate::startup::globals_retired::e_sandbox).cast::<u8>(),
-                (&raw const crate::startup::globals_retired::e_textlock).cast::<u8>(),
+                (&raw const crate::startup::globals_retired::e_sandbox).cast(),
+                (&raw const crate::startup::globals_retired::e_textlock).cast(),
             ])[usize::from(which != 0)],
-        );
+        ));
     }
 }
 

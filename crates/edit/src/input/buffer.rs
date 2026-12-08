@@ -87,14 +87,22 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn open_error(name: *const u8, error: i32) {
+    pub(crate) fn open_error(name: &CStr, error: i32) {
+        // SAFETY: `name` is NUL-terminated and error format/message globals are live.
         unsafe {
             if crate::message::reovim_emsg_not_now() != 0 {
                 return;
             }
             let detail = UvError(error).message_ptr();
-            let mut args = [string_value(name), string_value(detail), end_value()];
-            format_error(buffer_hf::open_error_format(), args.as_mut_ptr())
+            let mut args = [
+                string_value(name.as_ptr().cast()),
+                string_value(detail),
+                end_value(),
+            ];
+            format_error(
+                CStr::from_ptr(buffer_hf::open_error_format().cast()),
+                &mut args,
+            );
         }
     }
     pub(crate) use crate::command::display::reovim_update_topline_cursor as update_topline;
@@ -110,24 +118,33 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn invalid_cursor_option(value: *const u8) {
+    pub(crate) fn invalid_cursor_option(value: &CStr) {
+        // SAFETY: `value` is NUL-terminated and error format/message globals are live.
         unsafe {
             if crate::message::reovim_emsg_not_now() != 0 {
                 return;
             }
             let mut args = [
                 string_value(c"cursor".as_ptr().cast()),
-                string_value(value),
+                string_value(value.as_ptr().cast()),
                 end_value(),
             ];
-            format_error(buffer_hf::invalid_cursor_format(), args.as_mut_ptr())
+            format_error(
+                CStr::from_ptr(buffer_hf::invalid_cursor_format().cast()),
+                &mut args,
+            );
         }
     }
 
     pub(crate) use crate::message::reovim_internal_error as internal_error;
     #[inline]
-    pub(crate) unsafe fn error(text: *const u8) -> bool {
-        unsafe { crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(text)) }
+    pub(crate) fn error(text: &CStr) -> bool {
+        // SAFETY: `text` is NUL-terminated and message translation/output globals are live.
+        unsafe {
+            crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(
+                text.as_ptr().cast(),
+            ))
+        }
     }
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor as set_cursor;
     #[inline]
@@ -153,8 +170,17 @@ pub(crate) mod host {
     pub(crate) use crate::decoration::clear_api_error as clear_error;
     pub(crate) use crate::input::mapping::host::report_lua_error;
     #[inline]
-    pub(crate) unsafe fn read_input(bytes: *mut u8, length: i32, wait: i32, change: i32) -> i32 {
-        unsafe { super::super::os::reovim_input_get(bytes, length, wait, change, ptr::null_mut()) }
+    pub(crate) fn read_input(bytes: &mut [u8], wait: i32, change: i32) -> i32 {
+        // SAFETY: `bytes` is a writable slice bounded by `bytes.len()` on the main thread.
+        unsafe {
+            super::super::os::reovim_input_get(
+                bytes.as_mut_ptr(),
+                bytes.len() as i32,
+                wait,
+                change,
+                ptr::null_mut(),
+            )
+        }
     }
     pub(crate) use crate::upcalls::reovim_lua_execute_on_key as on_key;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush_ui;
@@ -190,15 +216,16 @@ fn end_value() -> crate::value::Value {
         data: crate::value::Payload { number: 0 },
     }
 }
-unsafe fn format_error(fmt: *const u8, args: *mut crate::value::Value) {
+fn format_error(fmt: &CStr, args: &mut [crate::value::Value]) {
+    // SAFETY: `fmt` is NUL-terminated and `error_buffer()` has `IO_CAPACITY` writable bytes.
     unsafe {
-        let fmt = (crate::input::prompt::prompt_hf::translate)(fmt);
+        let fmt = (crate::input::prompt::prompt_hf::translate)(fmt.as_ptr().cast());
         crate::format::output::reovim_vsnprintf_typval(
             crate::message::host::error_buffer(),
             crate::input::IO_CAPACITY,
             fmt,
             ptr::null_mut(),
-            args,
+            args.as_mut_ptr(),
         );
         crate::message::reovim_semsg();
     }
@@ -1029,7 +1056,7 @@ unsafe fn insert_type(
             let new_offset = MAX_MAPPING + 4;
             let extra = added + new_offset + 4 * (MAX_MAPPING + 4);
             if (*buffer).length > i32::MAX - extra {
-                host::error(buffer_hf::complex_error());
+                host::error(CStr::from_ptr(buffer_hf::complex_error().cast()));
                 host::set_cursor();
                 return 0;
             }
@@ -1544,11 +1571,11 @@ export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
     reovim_save_typebuf();true
 });
 export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
-    if retired::with_getchar_state(|s| s.curscript + 1 == MAXIMUM_SCRIPTS) {host::error(buffer_hf::nesting_error());return;}
+    if retired::with_getchar_state(|s| s.curscript + 1 == MAXIMUM_SCRIPTS) {host::error(CStr::from_ptr(buffer_hf::nesting_error().cast()));return;}
     if crate::input::check_secure() || reovim_base::editor_globals::ignore_script() {return;}
     retired::with_getchar_state(|s| s.curscript += 1);host::expand_environment(name,buffer_hf::name_buffer(),NAME_CAPACITY);
     let error=host::open_file(script_file(),buffer_hf::name_buffer(),READ_ONLY,0);
-    if error!=0 {host::open_error(name,error);retired::with_getchar_state(|s| s.curscript -= 1);return;}
+    if error!=0 {host::open_error(CStr::from_ptr(name.cast()),error);retired::with_getchar_state(|s| s.curscript -= 1);return;}
     reovim_save_typebuf();
     if directly {
         let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
@@ -1581,7 +1608,7 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
     let mut line: Vec<u8> = Vec::with_capacity(32);
     let mut character= -1;let mut modifiers=0;let mut aborted=false;*buffer_hf::no_mapping()+=1;*crate::input::state::state_hf::interrupted().cast_mut()=false;
     while character!=0 && !aborted {
-        if super::reader::reovim_vgetorpeek(false)==0 {host::error(buffer_hf::command_errors()[0]);aborted=true;break;}
+        if super::reader::reovim_vgetorpeek(false)==0 {host::error(CStr::from_ptr(buffer_hf::command_errors()[0].cast()));aborted=true;break;}
         character=super::reader::reovim_vgetorpeek(true);
         if character==128 {
             character=super::reader::reovim_vgetorpeek(true);let third=super::reader::reovim_vgetorpeek(true);
@@ -1591,7 +1618,7 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
         if *crate::input::state::state_hf::interrupted() {aborted=true;}
         else if matches!(character,10|13) {character=0;}
         else if character==27 {aborted=true;}
-        else if character==buffer_hf::command_keys()[0] {host::error(buffer_hf::command_errors()[1]);aborted=true;}
+        else if character==buffer_hf::command_keys()[0] {host::error(CStr::from_ptr(buffer_hf::command_errors()[1].cast()));aborted=true;}
         else if character==buffer_hf::command_keys()[1] {
             line.extend_from_slice(b"<SNR>");
         } else {
@@ -1726,11 +1753,11 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     if read<=0 {
         if *crate::input::state::state_hf::interrupted() {
             let mut discarded=[0u8;154];
-            loop {length=host::read_input(discarded.as_mut_ptr(),MAX_MAPPING*3+3,0,0);if length==0 || (length==1 && discarded[0]==3) {break;}}
+            loop {length=host::read_input(&mut discarded[..(MAX_MAPPING*3+3) as usize],0,0);if length==0 || (length==1 && discarded[0]==3) {break;}}
             return i32::from(escape);
         }
         if wait== -1 || wait>10 {host::flush_ui();}
-        length=host::read_input(buffer,maximum/3,wait as i32,change);
+        length=host::read_input(core::slice::from_raw_parts_mut(buffer,(maximum/3) as usize),wait as i32,change);
     }
     if reovim_typebuf_changed(change) {return 0;}
     if length>0 {(*buffer_hf::type_buffer()).changed=(*buffer_hf::type_buffer()).changed.wrapping_add(1);if (*buffer_hf::type_buffer()).changed==0 {(*buffer_hf::type_buffer()).changed=1;}}
@@ -1810,7 +1837,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         let setting=crate::input::complete::host::dictionary_string(dictionary,c"cursor".as_ptr().cast(),false);
         if !setting.is_null() {
             let text=CStr::from_ptr(setting.cast()).to_bytes();
-            if let Some(mode)=parse_getchar_cursor_option(text) {cursor=mode;} else {host::invalid_cursor_option(setting);}
+            if let Some(mode)=parse_getchar_cursor_option(text) {cursor=mode;} else {host::invalid_cursor_option(CStr::from_ptr(setting.cast()));}
         }
     }
     if reovim_base::editor_globals::called_emsg()!=previous_error {return;}

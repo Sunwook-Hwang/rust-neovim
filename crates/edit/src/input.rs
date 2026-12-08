@@ -103,19 +103,19 @@ pub(crate) use crate::value::control::reovim_value_string_checked as value_strin
 
 pub(crate) use crate::message::reovim_msg_ext_set_kind as set_message_kind;
 #[inline]
-pub(crate) unsafe fn message(text: *const u8, highlight: i32) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated message string pointer.
+pub(crate) fn message(text: &CStr, highlight: i32) -> bool {
+    // SAFETY: `text` is NUL-terminated and message translation/output globals are live.
     unsafe {
         crate::message::reovim_msg(
-            (crate::input::prompt::prompt_hf::translate)(text),
+            (crate::input::prompt::prompt_hf::translate)(text.as_ptr().cast()),
             highlight,
         )
     }
 }
 #[inline]
-pub(crate) unsafe fn argument_error(format: *const u8, text: *const u8) {
-    // SAFETY: Caller passes valid NUL-terminated format and argument string pointers.
-    unsafe { crate::message::typed_error(format, text, false) }
+pub(crate) fn argument_error(format: &CStr, text: &CStr) {
+    // SAFETY: `format` and `text` are NUL-terminated strings on the main editor thread.
+    unsafe { crate::message::typed_error(format.as_ptr().cast(), text.as_ptr().cast(), false) }
 }
 pub(crate) use crate::message::reovim_message_filtered as filtered;
 pub(crate) use crate::message::reovim_msg_outtrans as output_translated;
@@ -150,9 +150,9 @@ fn history_title(name: &CStr) {
 
 pub(crate) use crate::regex::reovim_vim_regcomp as compile;
 #[inline]
-pub(crate) unsafe fn execute(matched: *mut Match, text: *const u8, column: i32) -> bool {
-    // SAFETY: Caller supplies a valid compiled `Match` and NUL-terminated `text` pointer.
-    unsafe { crate::regex::reovim_vim_regexec_string(matched, text, column, false) }
+pub(crate) fn execute(matched: &mut Match, text: &CStr, column: i32) -> bool {
+    // SAFETY: `matched` is a compiled `Match` and `text` is NUL-terminated on the main thread.
+    unsafe { crate::regex::reovim_vim_regexec_string(matched, text.as_ptr().cast(), column, false) }
 }
 
 pub(crate) use crate::text::entry_xstrlcpy as string_copy;
@@ -874,7 +874,7 @@ pub unsafe fn reovim_ex_history(argument: *mut c_void) {
         set_message_kind(c"list_cmd".as_ptr().cast());
         let hist_len = input_hf::length();
         if hist_len == 0 {
-            message(input_hf::zero_history_message(), 0);
+            message(CStr::from_ptr(input_hf::zero_history_message().cast()), 0);
             return;
         }
         if !(*text).is_ascii_digit() && *text != b'-' && *text != b',' {
@@ -889,7 +889,10 @@ pub unsafe fn reovim_ex_history(argument: *mut c_void) {
                     kind_first = 0;
                     kind_last = 4;
                 } else {
-                    argument_error(input_hf::trailing_error(), text);
+                    argument_error(
+                        CStr::from_ptr(input_hf::trailing_error().cast()),
+                        CStr::from_ptr(text.cast()),
+                    );
                     return;
                 }
             } else {
@@ -898,9 +901,15 @@ pub unsafe fn reovim_ex_history(argument: *mut c_void) {
         }
         if list_range(&mut end, &mut number_first, &mut number_last) == 0 || *end != 0 {
             if *end != 0 {
-                argument_error(input_hf::trailing_error(), end);
+                argument_error(
+                    CStr::from_ptr(input_hf::trailing_error().cast()),
+                    CStr::from_ptr(end.cast()),
+                );
             } else {
-                argument_error(input_hf::large_value_error(), text);
+                argument_error(
+                    CStr::from_ptr(input_hf::large_value_error().cast()),
+                    CStr::from_ptr(text.cast()),
+                );
             }
             return;
         }
