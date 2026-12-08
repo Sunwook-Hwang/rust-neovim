@@ -42,6 +42,39 @@ pub(crate) fn entry_is_closer(e: &Entry, other: &Entry, file: i32, line: i32, co
     distance(e.column, col) < distance(other.column, col)
 }
 
+/// Typed `setqflist()` / `setloclist()` action code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SetAction {
+    New,     // ' ' (32)
+    Append,  // 'a' (97)
+    Replace, // 'r' (114)
+    Update,  // 'u' (117)
+    Other(i32),
+}
+
+impl SetAction {
+    #[inline]
+    const fn from_raw(action: i32) -> Self {
+        match action {
+            32 => Self::New,
+            97 => Self::Append,
+            114 => Self::Replace,
+            117 => Self::Update,
+            other => Self::Other(other),
+        }
+    }
+
+    #[inline]
+    const fn is_replace_or_update(self) -> bool {
+        matches!(self, Self::Replace | Self::Update)
+    }
+
+    #[inline]
+    const fn is_new_or_append(self) -> bool {
+        matches!(self, Self::New | Self::Append)
+    }
+}
+
 /// Pure Safe Rust resolution of target list index for `setqflist(..., what)`.
 fn resolve_set_index(
     current: i32,
@@ -51,18 +84,19 @@ fn resolve_set_index(
     new: &mut bool,
     lookup_id: impl FnOnce(u32) -> i32,
 ) -> i32 {
+    let act = SetAction::from_raw(action);
     let mut index = current;
     if let Some(v) = what.find("nr") {
         if let Some(num) = v.as_number() {
             if num != 0 {
                 index = (num as i32).wrapping_sub(1);
             }
-            if (action == 32 || action == 97) && index == count {
+            if act.is_new_or_append() && index == count {
                 *new = true;
                 index = if count <= 0 { 0 } else { count - 1 };
             } else if index < 0 || index >= count {
                 return -1;
-            } else if action != 32 {
+            } else if act != SetAction::New {
                 *new = false;
             }
         } else if v.is_dollar_string() {
@@ -173,7 +207,9 @@ unsafe fn add_dict(l: *mut List, d_ptr: *mut Dict, first: bool, valid_entry: &mu
     }
 }
 
-unsafe fn add_entries(
+/// # Safety
+/// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
+pub unsafe extern "C" fn reovim_qf_add_entries(
     s: *mut Stack,
     mut index: i32,
     items: *mut Values,
@@ -182,6 +218,7 @@ unsafe fn add_entries(
 ) -> i32 {
     // SAFETY: `s`, `items`, and `title` obey Neovim quickfix main-thread contracts.
     unsafe {
+        let act = SetAction::from_raw(action);
         let mut l = (*s).lists.add(index as usize);
         let mut old_last = ptr::null_mut();
         let mut result = 1;
@@ -194,20 +231,20 @@ unsafe fn add_entries(
         };
         let mut first = false;
         let mut nearest = false;
-        if action == 32 || index == (*s).count {
+        if act == SetAction::New || index == (*s).count {
             first = true;
             super::reovim_qf_new_list(s, title);
             index = (*s).current;
             l = (*s).lists.add(index as usize);
-        } else if action == 97 {
+        } else if act == SetAction::Append {
             if (*l).count <= 0 {
                 first = true;
             } else {
                 old_last = (*l).last;
             }
-        } else if action == 114 || action == 117 {
-            first = action == 114;
-            nearest = action == 117;
+        } else if act.is_replace_or_update() {
+            first = act == SetAction::Replace;
+            nearest = act == SetAction::Update;
             super::reovim_qf_free_items(l);
             super::reovim_qf_title(l, title);
         }
@@ -270,23 +307,23 @@ unsafe fn set_items(s: *mut Stack, index: i32, di: *mut DictItem, action: i32) -
             return 0;
         }
         let raw_title = (*(*s).lists.add(index as usize)).title;
-        let saved = if raw_title.is_null() {
-            ptr::null_mut()
-        } else {
-            let n = crate::text::length(raw_title) + 1;
-            let q: *mut u8 = crate::allocation::xmalloc(n).cast();
-            ptr::copy_nonoverlapping(raw_title, q, n);
-            q
-        };
-        let result = add_entries(
+        let mut saved_title = (!raw_title.is_null()).then(|| {
+            let bytes = core::ffi::CStr::from_ptr(raw_title.cast()).to_bytes();
+            let mut v = Vec::with_capacity(bytes.len() + 1);
+            v.extend_from_slice(bytes);
+            v.push(0);
+            v
+        });
+        let saved_ptr = saved_title
+            .as_mut()
+            .map_or(ptr::null_mut(), Vec::as_mut_ptr);
+        reovim_qf_add_entries(
             s,
             index,
             (*di).value.data.list,
-            saved,
+            saved_ptr,
             if action == 32 { 97 } else { action },
-        );
-        crate::allocation::xfree(saved.cast());
-        result
+        )
     }
 }
 
@@ -371,7 +408,9 @@ unsafe fn set_current(s: *mut Stack, l: *mut List, di: *const DictItem) -> i32 {
     }
 }
 
-unsafe fn properties(
+/// # Safety
+/// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
+pub unsafe extern "C" fn reovim_qf_set_properties(
     s: *mut Stack,
     what_ptr: *const Dict,
     action: i32,
@@ -424,19 +463,6 @@ unsafe fn properties(
     }
 }
 
-macro_rules! export {
-    ($name:ident, $inner:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            // SAFETY: Caller obeys the Quickfix setter FFI contract.
-            unsafe { $inner($($arg),*) }
-        }
-    };
-}
-export!(reovim_qf_add_entries, add_entries, (s: *mut Stack, index: i32, items: *mut Values, title: *mut u8, action: i32) -> i32);
-export!(reovim_qf_set_properties, properties, (s: *mut Stack, what: *const Dict, action: i32, title: *mut u8) -> i32);
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +512,18 @@ mod tests {
         assert!(entry_is_closer(&e1, &e2, 2, 10, 5));
         assert!(!entry_is_closer(&e2, &e1, 2, 10, 5));
         assert!(!entry_is_closer(&e1, &e2, 2, 10, 0));
+    }
+
+    #[test]
+    fn set_action_classifies_vim_action_bytes() {
+        assert_eq!(SetAction::from_raw(b' ' as i32), SetAction::New);
+        assert_eq!(SetAction::from_raw(b'a' as i32), SetAction::Append);
+        assert_eq!(SetAction::from_raw(b'r' as i32), SetAction::Replace);
+        assert_eq!(SetAction::from_raw(b'u' as i32), SetAction::Update);
+        assert!(SetAction::New.is_new_or_append());
+        assert!(SetAction::Append.is_new_or_append());
+        assert!(!SetAction::Replace.is_new_or_append());
+        assert!(SetAction::Replace.is_replace_or_update());
+        assert!(SetAction::Update.is_replace_or_update());
     }
 }

@@ -11,10 +11,49 @@ use core::{ffi::c_void, ptr};
 const OPTION_IDS: [i32; 4] = [297, 29, 27, 109];
 const USE_LAST: u32 = 32;
 use crate::options::field;
+
+/// Pure Safe Rust split-flag builder for opening a new quickfix/location window.
+#[inline]
+pub(crate) const fn qf_split_flags(has_split_modifiers: bool, is_quickfix: bool) -> i32 {
+    let mut flags = if has_split_modifiers {
+        0
+    } else if is_quickfix {
+        0x10
+    } else {
+        0x40
+    };
+    flags |= 0x100;
+    if is_quickfix {
+        flags |= 0x400;
+    }
+    flags
+}
+
+/// Pure Safe Rust `do_ecmd` flag builder for quickfix buffer attachment.
+#[inline]
+pub(crate) const fn qf_ecmd_flags(has_existing_buf: bool) -> i32 {
+    0x01 + 0x40 + if has_existing_buf { 0x04 } else { 0 }
+}
+
+/// Pure Safe Rust check for whether a horizontal quickfix window should be resized.
+#[inline]
+pub(crate) const fn qf_should_resize_height(
+    target: i32,
+    height: i32,
+    hsep: i32,
+    status_height: i32,
+    tabline_height: i32,
+    cmdline_row: i32,
+) -> bool {
+    target != height && height + hsep + status_height + tabline_height < cmdline_row
+}
+
 pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
+    // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe { reovim_buffer_type(b, t) }
 }
 unsafe fn reset() {
+    // SAFETY: `curwin` is live on the editor main thread.
     unsafe {
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
@@ -26,7 +65,10 @@ unsafe fn reset() {
         .field(reovim_state::typed_refs::win::CURSORBIND) = 0;
     }
 }
-unsafe fn find_help() -> *mut c_void {
+/// # Safety
+/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_open_find_help() -> *mut c_void {
+    // SAFETY: `firstwin` list is live on the editor main thread.
     unsafe {
         let mut p = *crate::value::window::host::first_win();
         while !p.is_null() {
@@ -49,7 +91,10 @@ unsafe fn find_help() -> *mut c_void {
         ptr::null_mut()
     }
 }
-unsafe fn find_normal() -> *mut c_void {
+/// # Safety
+/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_open_find_normal() -> *mut c_void {
+    // SAFETY: `firstwin` list is live on the editor main thread.
     unsafe {
         let mut p = *crate::value::window::host::first_win();
         while !p.is_null() {
@@ -69,6 +114,7 @@ unsafe fn find_normal() -> *mut c_void {
     }
 }
 unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) -> i32 {
+    // SAFETY: `s` and editor windows are live on the editor main thread.
     unsafe {
         let p = properties::reovim_qf_find_window(s);
         if p.is_null() {
@@ -86,25 +132,27 @@ unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) 
                         *crate::value::window::host::current_win(),
                     );
                 }
-            } else if size
-                != *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::HEIGHT)
-                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::HEIGHT)
-                    + *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .field(reovim_state::typed_refs::win::HSEP)
-                    + *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                        .field(reovim_state::typed_refs::win::STATUS_HEIGHT)
-                    + window::reovim_tabline_height()
-                    < *crate::value::window::host::cmdline_row()
-            {
+            } else if qf_should_resize_height(
+                size,
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .field(reovim_state::typed_refs::win::HEIGHT),
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .field(reovim_state::typed_refs::win::HSEP),
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .field(reovim_state::typed_refs::win::STATUS_HEIGHT),
+                window::reovim_tabline_height(),
+                *crate::value::window::host::cmdline_row(),
+            ) {
                 window::reovim_win_setheight_win(size, *crate::value::window::host::current_win());
             }
         }
         1
     }
 }
-unsafe fn goto_tab_file(number: i32) -> bool {
+/// # Safety
+/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_open_tab_file(number: i32) -> bool {
+    // SAFETY: Tabpage and window lists are live on the editor main thread.
     unsafe {
         let mut t = *crate::value::window::host::first_tab();
         while !t.is_null() {
@@ -137,7 +185,14 @@ unsafe fn goto_tab_file(number: i32) -> bool {
         false
     }
 }
-unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut Stack) {
+/// # Safety
+/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_open_location_file(
+    mut p: *mut c_void,
+    number: i32,
+    reference: *mut Stack,
+) {
+    // SAFETY: Window and stack pointers obey Neovim main-thread contracts.
     unsafe {
         if p.is_null() {
             let mut candidate = *crate::value::window::host::first_win();
@@ -187,7 +242,10 @@ unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut St
         }
     }
 }
-unsafe fn goto_quick_file(number: i32) {
+/// # Safety
+/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_open_quick_file(number: i32) {
+    // SAFETY: Window lists and switchbuf flags are live on the editor main thread.
     unsafe {
         let mut p = *crate::value::window::host::current_win();
         let mut alternate: *mut c_void = ptr::null_mut();
@@ -265,7 +323,10 @@ unsafe fn goto_quick_file(number: i32) {
         window::reovim_win_goto(p);
     }
 }
-unsafe fn open_file(reference: *mut Stack) -> i32 {
+/// # Safety
+/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
+pub unsafe extern "C-unwind" fn reovim_qf_open_file(reference: *mut Stack) -> i32 {
+    // SAFETY: `reference` is null or a live `Stack*` on the editor main thread.
     unsafe {
         let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
         if window::reovim_win_split(0, flags) == 0 {
@@ -323,14 +384,10 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
         let tab = *crate::value::window::host::current_tab();
         let b = window_state::reovim_qf_find_buffer(s);
         let previous = *crate::value::window::host::current_win();
-        let mut flags = 0;
-        if *crate::value::window::host::split_modifiers() == 0 {
-            flags = if (*s).kind == 0 { 0x10 } else { 0x40 };
-        }
-        flags |= 0x100;
-        if (*s).kind == 0 {
-            flags |= 0x400;
-        }
+        let flags = qf_split_flags(
+            *crate::value::window::host::split_modifiers() != 0,
+            (*s).kind == 0,
+        );
         if window::reovim_win_split(height, flags) == 0 {
             return 0;
         }
@@ -351,7 +408,7 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .field(reovim_state::typed_refs::buf::NUMBER)
         };
-        let flags = 0x01 + 0x40 + if b.is_null() { 0 } else { 0x04 };
+        let flags = qf_ecmd_flags(!b.is_null());
         if reovim_do_ecmd(
             number,
             ptr::null_mut(),
@@ -392,7 +449,10 @@ unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
         1
     }
 }
-pub unsafe fn open(e: *mut Exarg) {
+/// # Safety
+/// Native supplies a live Ex command and the canonical Quickfix owner.
+pub unsafe extern "C-unwind" fn reovim_qf_open(e: *mut Exarg) {
+    // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     unsafe {
         let s = command::reovim_qf_command_stack(e, true);
         if s.is_null() {
@@ -441,21 +501,24 @@ pub unsafe fn open(e: *mut Exarg) {
         );
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_qf_open_find_help,find_help,()->*mut c_void);
-export!(reovim_qf_open_find_normal,find_normal,()->*mut c_void);
-export!(reovim_qf_open_goto,goto_quickfix,(s:*mut Stack,resize:bool,size:i32,vertical:bool)->i32);
-export!(reovim_qf_open_tab_file,goto_tab_file,(number:i32)->bool);
-export!(reovim_qf_open_location_file,goto_location_file,(p:*mut c_void,number:i32,reference:*mut Stack)->());
-export!(reovim_qf_open_quick_file,goto_quick_file,(number:i32)->());
-export!(reovim_qf_open_file,open_file,(reference:*mut Stack)->i32);
-export!(reovim_qf_open_options,set_options,()->());
-export!(reovim_qf_open_new,open_new,(s:*mut Stack,height:i32)->i32);
-export!(reovim_qf_open,open,(e:*mut Exarg)->());
 /// # Safety
 /// Native supplies a live Ex command and the canonical Quickfix owner.
-pub use open as reovim_qf_open_native;
+pub use reovim_qf_open as reovim_qf_open_native;
+
+#[cfg(test)]
+mod tests {
+    use super::{qf_ecmd_flags, qf_should_resize_height, qf_split_flags};
+
+    #[test]
+    fn qf_open_flag_and_resize_helpers_match_vim_rules() {
+        assert_eq!(qf_split_flags(false, true), 0x10 | 0x100 | 0x400);
+        assert_eq!(qf_split_flags(false, false), 0x40 | 0x100);
+        assert_eq!(qf_split_flags(true, true), 0x100 | 0x400);
+        assert_eq!(qf_split_flags(true, false), 0x100);
+        assert_eq!(qf_ecmd_flags(false), 0x41);
+        assert_eq!(qf_ecmd_flags(true), 0x45);
+        assert!(qf_should_resize_height(10, 5, 1, 1, 1, 20));
+        assert!(!qf_should_resize_height(5, 5, 1, 1, 1, 20));
+        assert!(!qf_should_resize_height(10, 17, 1, 1, 1, 20));
+    }
+}

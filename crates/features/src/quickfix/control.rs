@@ -15,8 +15,10 @@ use core::{
 };
 const BUFFER_FORMAT: usize = 10824;
 const WINDOW_HISTORY: usize = 1000;
+/// # Safety
+/// Arguments satisfy the original Quickfix controller contract.
 #[allow(clippy::too_many_arguments)]
-unsafe fn initialize(
+pub unsafe extern "C" fn reovim_qf_initialize(
     stack: *mut Stack,
     mut index: i32,
     file: *const u8,
@@ -125,7 +127,9 @@ unsafe fn initialize(
         result
     }
 }
-unsafe fn copy_entries(from: *const List, to: *mut List) -> i32 {
+/// # Safety
+/// Arguments satisfy the original Quickfix controller contract.
+pub unsafe extern "C" fn reovim_qf_copy_entries(from: *const List, to: *mut List) -> i32 {
     unsafe {
         let mut i = 1;
         let mut entry = (*from).first;
@@ -164,7 +168,10 @@ unsafe fn copy_entries(from: *const List, to: *mut List) -> i32 {
         1
     }
 }
-unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
+/// # Safety
+/// Arguments satisfy the original Quickfix controller contract.
+pub unsafe extern "C" fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> i32 {
+    // SAFETY: `from` and `to` are live quickfix `List*` on the editor main thread.
     unsafe {
         (*to).kind = (*from).kind;
         (*to).none_valid = (*from).none_valid;
@@ -189,7 +196,7 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
             &raw mut (*to).callback,
             &raw mut (*from).callback,
         );
-        if (*from).count != 0 && copy_entries(from, to) == 0 {
+        if (*from).count != 0 && reovim_qf_copy_entries(from, to) == 0 {
             return 0;
         }
         (*to).index = (*from).index;
@@ -216,7 +223,10 @@ unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
         }
     }
 }
-unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
+/// # Safety
+/// Arguments satisfy the original Quickfix controller contract.
+pub unsafe extern "C" fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
+    // SAFETY: `from` and `to` are live `win_T*` on the editor main thread.
     unsafe {
         let source = window_stack(from);
         if source.is_null() {
@@ -230,7 +240,8 @@ unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
         let mut index = 0;
         while index < (*source).count {
             (**slot).current = index;
-            if copy_list((*source).list_ptr_mut(index), (**slot).list_ptr_mut(index)) == 0 {
+            if reovim_qf_copy_list((*source).list_ptr_mut(index), (**slot).list_ptr_mut(index)) == 0
+            {
                 super::reovim_qf_free_all(to);
                 return;
             }
@@ -381,17 +392,6 @@ fn get_safe<'a>(
     *index = i;
     Ok(e)
 }
-
-macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Arguments satisfy the original Quickfix controller contract.
- #[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-};}
-export!(reovim_qf_initialize,initialize,(stack:*mut Stack,index:i32,file:*const u8,buffer:*mut c_void,value:*mut Value,format:*mut u8,new:bool,first:i32,last:i32,title:*const u8,encoding:*mut u8)->i32);
-export!(reovim_qf_copy_entries,copy_entries,(from:*const List,to:*mut List)->i32);
-export!(reovim_qf_copy_list,copy_list,(from:*mut List,to:*mut List)->i32);
-export!(reovim_qf_copy_stack,copy_stack,(from:*mut c_void,to:*mut c_void)->());
 
 /// # Safety
 /// `list` is a live quickfix `List` on the editor main thread.
