@@ -337,18 +337,16 @@ std::thread_local! {
 /// punctuation, 2 or higher for keyword characters.  With a big word every
 /// non-blank is class 1.
 unsafe fn cls() -> i32 {
-    unsafe {
-        let mut c = gchar_cursor();
-        if c == 32 || c == 9 || c == 0 {
-            return 0;
-        }
-        c = retired::utf_class(c);
-        // If cls_bigword is true, report all non-blank characters as class 1.
-        if c != 0 && CLS_BIGWORD.with(core::cell::Cell::get) {
-            return 1;
-        }
-        c
+    let mut c = gchar_cursor();
+    if c == 32 || c == 9 || c == 0 {
+        return 0;
     }
+    c = retired::utf_class(c);
+    // If cls_bigword is true, report all non-blank characters as class 1.
+    if c != 0 && CLS_BIGWORD.with(core::cell::Cell::get) {
+        return 1;
+    }
+    c
 }
 
 /// Go forward "count" words ("w" and "W").  With "eol" the last word stops
