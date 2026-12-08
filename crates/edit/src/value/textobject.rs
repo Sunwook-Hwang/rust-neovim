@@ -689,7 +689,14 @@ fn lt(a: Position, b: Position) -> bool {
 
 /// Find word under cursor, cursor at end.
 /// Used while an operator is pending, and in Visual mode.
-unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword: bool) -> i32 {
+fn current_word(
+    oap: &mut crate::input::buffer::OperatorArguments,
+    mut count: i32,
+    include: bool,
+    bigword: bool,
+) -> i32 {
+    let oap = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf`/cursor are live.
     unsafe {
         let mut start_pos = Position {
             line: 0,
@@ -829,11 +836,17 @@ unsafe fn current_word(oap: *mut c_void, mut count: i32, include: bool, bigword:
         OK
     }
 }
-export!(reovim_current_word,current_word,(oap:*mut c_void,count:i32,include:bool,bigword:bool) -> i32);
+export!(reovim_current_word,(oap:*mut c_void,count:i32,include:bool,bigword:bool) -> i32 => current_word(&mut *oap.cast(),count,include,bigword));
 
 /// Find sentence(s) under the cursor, cursor at end.
 /// When Visual active, extend it by one or more sentences.
-unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
+fn current_sent(
+    oap: &mut crate::input::buffer::OperatorArguments,
+    mut count: i32,
+    include: bool,
+) -> i32 {
+    let oap = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf`/cursor are live.
     unsafe {
         let mut c: i32;
         let mut at_start_sent: bool;
@@ -1002,17 +1015,19 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
         }
     }
 }
-export!(reovim_current_sent,current_sent,(oap:*mut c_void,count:i32,include:bool) -> i32);
+export!(reovim_current_sent,(oap:*mut c_void,count:i32,include:bool) -> i32 => current_sent(&mut *oap.cast(),count,include));
 
 /// Go to the "count"th enclosing block ("what" opens it, "other" closes it).
 /// "include" selects the delimiters as well.
-unsafe fn current_block(
-    oap: *mut c_void,
+fn current_block(
+    oap: &mut crate::input::buffer::OperatorArguments,
     mut count: i32,
     include: bool,
     what: i32,
     other: i32,
 ) -> i32 {
+    let oap = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf`/cursor are live.
     unsafe {
         let mut pos: *mut Position;
         let mut start_pos = Position {
@@ -1186,7 +1201,7 @@ unsafe fn current_block(
         OK
     }
 }
-export!(reovim_current_block,current_block,(oap:*mut c_void,count:i32,include:bool,what:i32,other:i32) -> i32);
+export!(reovim_current_block,(oap:*mut c_void,count:i32,include:bool,what:i32,other:i32) -> i32 => current_block(&mut *oap.cast(),count,include,what,other));
 
 /// Whether the cursor is on a "<aaa>" tag (or "</aaa>" with "end_tag").
 /// Ignores "<aaa/>".
@@ -1247,7 +1262,13 @@ fn in_html_tag(end_tag: bool) -> bool {
 }
 
 /// Find tag block under the cursor, cursor at end.
-unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i32 {
+fn current_tagblock(
+    oap: &mut crate::input::buffer::OperatorArguments,
+    count_arg: i32,
+    include: bool,
+) -> i32 {
+    let oap = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf`/cursor are live.
     unsafe {
         let mut count = count_arg;
         let mut do_include = include;
@@ -1454,13 +1475,20 @@ unsafe fn current_tagblock(oap: *mut c_void, count_arg: i32, include: bool) -> i
         retval
     }
 }
-export!(reovim_current_tagblock,current_tagblock,(oap:*mut c_void,count_arg:i32,include:bool) -> i32);
+export!(reovim_current_tagblock,(oap:*mut c_void,count_arg:i32,include:bool) -> i32 => current_tagblock(&mut *oap.cast(),count_arg,include));
 
 const MT_LINE_WISE: i32 = 1;
 
 /// Find paragraph(s) under the cursor, cursor at end.
 /// "type" is 'p' for paragraph, 'S' for section (not implemented).
-unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) -> i32 {
+fn current_par(
+    oap: &mut crate::input::buffer::OperatorArguments,
+    count: i32,
+    include: bool,
+    kind: i32,
+) -> i32 {
+    let oap = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf`/cursor are live.
     unsafe {
         let mut retval = OK;
         let mut do_white = false;
@@ -1627,7 +1655,7 @@ unsafe fn current_par(oap: *mut c_void, count: i32, include: bool, kind: i32) ->
         }
     }
 }
-export!(reovim_current_par,current_par,(oap:*mut c_void,count:i32,include:bool,kind:i32) -> i32);
+export!(reovim_current_par,(oap:*mut c_void,count:i32,include:bool,kind:i32) -> i32 => current_par(&mut *oap.cast(),count,include,kind));
 
 /// Returns whether `escape` (a `'quoteescape'` UTF-8 option string) contains `byte`,
 /// matching `vim_strchr(escape, byte as i32)` semantics without C pointer scans.
@@ -1697,7 +1725,14 @@ fn find_prev_quote_bytes(
 
 /// Find quote under the cursor, cursor at end.
 /// Returns true if found, else false.
-unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: i32) -> bool {
+fn current_quote(
+    oap: &mut crate::input::buffer::OperatorArguments,
+    count: i32,
+    include: bool,
+    quotechar: i32,
+) -> bool {
+    let oap = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf`/cursor are live.
     unsafe {
         let line = retired::get_cursor_line_ptr();
         let at = |i: i32| i32::from(*line.offset(i as isize));
@@ -1967,7 +2002,7 @@ unsafe fn current_quote(oap: *mut c_void, count: i32, include: bool, quotechar: 
         true
     }
 }
-export!(reovim_current_quote,current_quote,(oap:*mut c_void,count:i32,include:bool,quotechar:i32) -> bool);
+export!(reovim_current_quote,(oap:*mut c_void,count:i32,include:bool,quotechar:i32) -> bool => current_quote(&mut *oap.cast(),count,include,quotechar));
 
 #[cfg(test)]
 mod inmacro_safe_tests {

@@ -1028,10 +1028,6 @@ unsafe fn skip_label(lnum: i32, pp: *mut *const u8) -> i32 {
     }
 }
 
-unsafe fn starts(p: *const u8, lit: &[u8]) -> bool {
-    // SAFETY: `p` is a valid NUL-terminated string.
-    unsafe { cstr_bytes(p).starts_with(lit) }
-}
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
@@ -2476,7 +2472,9 @@ fn get_c_indent() -> i32 {
                     && (linecopy[0] == b'#' || in_cinkeys(i32::from(b'#'), i32::from(b' '), true))
                 {
                     let directive = skipwhite(theline.add(1));
-                    if ind(retired::B_IND_PRAGMA) == 0 || !starts(directive, b"pragma") {
+                    if ind(retired::B_IND_PRAGMA) == 0
+                        || !cstr_bytes(directive).starts_with(b"pragma")
+                    {
                         amount = ind(retired::B_IND_HASH_COMMENT);
                         break 'theend;
                     }
@@ -4655,7 +4653,7 @@ fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
                         if try_match && keytyped == i32::from(b'e') && (*cur).col >= 4 {
                             let p: *const u8 = retired::get_cursor_line_ptr();
                             let at = p.offset((*cur).col as isize - 4);
-                            if skipwhite(p) == at && starts(at, b"else") {
+                            if skipwhite(p) == at && cstr_bytes(at).starts_with(b"else") {
                                 return true;
                             }
                         }

@@ -1144,21 +1144,25 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn case_insensitive(pattern: *mut u8) -> i32 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn case_insensitive(pattern: &core::ffi::CStr) -> i32 {
+        // SAFETY: `pattern` is NUL-terminated and ignorecase/smartcase globals are live.
         unsafe {
-            crate::search::patterns::reovim_ignorecase_opt(pattern, *ignore_case(), *smart_case())
+            crate::search::patterns::reovim_ignorecase_opt(
+                pattern.as_ptr().cast_mut().cast(),
+                *ignore_case(),
+                *smart_case(),
+            )
         }
     }
     pub(crate) use crate::storage::undo::reovim_undo_allowed as undo_allowed;
     pub(crate) use crate::value::window::reovim_win_float_find_preview as preview_window;
     #[inline]
-    pub(crate) unsafe fn escape(text: *const u8, escapes: *const u8) -> *mut u8 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn escape(text: &core::ffi::CStr, escapes: &core::ffi::CStr) -> *mut u8 {
+        // SAFETY: `text` and `escapes` are NUL-terminated on the main editor thread.
         unsafe {
             crate::text_unicode::reovim_text_escape(
-                text,
-                escapes,
+                text.as_ptr().cast(),
+                escapes.as_ptr().cast(),
                 92,
                 false,
                 crate::options::retired::rem_backslash,
@@ -1193,9 +1197,11 @@ pub(crate) mod host {
         unsafe { crate::options::reovim_shortmess(short_message_flags()[1]) }
     }
     #[inline]
-    pub(crate) unsafe fn drive_letter(text: *const u8, size: usize) -> bool {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe { drive_letter_platform() && crate::paths::reovim_path_drive(text, size) }
+    pub(crate) fn drive_letter(text: &[u8]) -> bool {
+        // SAFETY: `text` is bounded by `text.len()`.
+        unsafe {
+            drive_letter_platform() && crate::paths::reovim_path_drive(text.as_ptr(), text.len())
+        }
     }
     pub(crate) use crate::search::patterns::reovim_search_for_exact_line as exact_line_search;
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as fuzzy_string;
@@ -1321,11 +1327,11 @@ pub(crate) mod host {
         }
     }
     #[inline]
-    pub(crate) unsafe fn path_tail(text: *const u8) -> *mut u8 {
-        // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
+    pub(crate) fn path_tail(text: &core::ffi::CStr) -> *mut u8 {
+        // SAFETY: `text` is NUL-terminated on the main editor thread.
         unsafe {
             crate::paths::reovim_path_tail(
-                text,
+                text.as_ptr().cast(),
                 crate::value::abi_types::PATH_FLAGS,
                 crate::ffi::libc_ext::isalpha,
             )
@@ -2814,7 +2820,7 @@ export!(safe reovim_get_next_bufname_token,()->(),{
     while !buffer.is_null() {
         let name=field::<*mut u8>(buffer,host::buffer_scan_offsets()[4]);
         if field::<i32>(buffer,host::buffer_scan_offsets()[2])!=0 && !name.is_null() {
-            let tail=host::path_tail(name);
+            let tail=host::path_tail(core::ffi::CStr::from_ptr(name.cast()));
             let tail_bytes=core::ffi::CStr::from_ptr(tail.cast()).to_bytes();
             let orig_bytes=core::ffi::CStr::from_ptr((*host::original()).data.cast()).to_bytes();
             if prefix_eq_n(tail_bytes,orig_bytes,(*host::original()).size) {
@@ -3038,7 +3044,7 @@ thread_local! {
 export!(safe reovim_ins_compl_build_pum,()->i32,{
     compl_state(|s| s.popup_count.set(0));if reovim_ins_compl_need_restart() {clear_string(&mut *host::leader());}
     let leader_text=if (*host::leader()).data.is_null() {None} else {Some(core::slice::from_raw_parts((*host::leader()).data,(*host::leader()).size))};
-    let ignore_case=leader_text.is_some() && host::case_insensitive((*host::leader()).data)!=0;
+    let ignore_case=leader_text.is_some() && host::case_insensitive(core::ffi::CStr::from_ptr((*host::leader()).data.cast()))!=0;
     let (mode,flags)=(compl_state(|s| s.mode.get()),completion_flags());
     let narrow= !fuzzy() && LAST_PUM_FILTER.with_borrow(|last| last.as_ref().is_some_and(|last| last.mode==mode && last.flags==flags && (last.ignore_case || !ignore_case) && leader_text.is_some_and(|text| text.starts_with(&last.leader))));
     let mut truncated=false;
@@ -3046,7 +3052,10 @@ export!(safe reovim_ins_compl_build_pum,()->i32,{
     let mut head: *mut Match=ptr::null_mut();let mut tail: *mut Match=ptr::null_mut();
     let forward= compl_state(|s| s.shown_direction.get())==1;let source_completion= compl_state(CompleteRuntimeState::has_sources);
     let mut shown_ok=(*compl_shown_match()).flags & 1!=0;
-    if strings_equal((*host::leader()).data,(*host::original()).data) && !shown_ok {set_compl_shown_match(if no_select {compl_first_match()} else {(*compl_first_match()).next});}
+    if strings_equal(
+        (!(*host::leader()).data.is_null()).then(|| core::ffi::CStr::from_ptr((*host::leader()).data.cast())),
+        (!(*host::original()).data.is_null()).then(|| core::ffi::CStr::from_ptr((*host::original()).data.cast())),
+    ) && !shown_ok {set_compl_shown_match(if no_select {compl_first_match()} else {(*compl_first_match()).next});}
     let mut found_shown=false;let mut shown: *mut Match=ptr::null_mut();let mut index=0;let mut current= -1;
     let mut counts = if source_completion {
         vec![0i32; compl_state(|s| s.source_count.get()).max(0) as usize]
@@ -3057,7 +3066,7 @@ export!(safe reovim_ins_compl_build_pum,()->i32,{
     let mut entry= compl_first_match();
     loop {
         let was_shown=(*entry).in_array;(*entry).in_array=false;let leader=reovim_get_leader_for_startcol(entry,true);
-        if compl_state(|s| s.mode.get())==0 && *host::infer_case()==0 && !(*leader).data.is_null() && host::case_insensitive((*leader).data)==0 && !fuzzy() {(*entry).flags &= !16;}
+        if compl_state(|s| s.mode.get())==0 && *host::infer_case()==0 && !(*leader).data.is_null() && host::case_insensitive(core::ffi::CStr::from_ptr((*leader).data.cast()))==0 && !fuzzy() {(*entry).flags &= !16;}
         if (*entry).flags & 1==0 && ((*leader).data.is_null() || ((!narrow || was_shown) && reovim_ins_compl_equal(entry,(*leader).data,(*leader).size)) || (fuzzy() && (*entry).score!=i32::MIN)) {
             let source=(*entry).source_index;let mut exceeded=false;
             if forward && source!= -1 && source_completion {
@@ -3149,16 +3158,8 @@ export!(safe reovim_ins_compl_fuzzy_sort,()->(),{
     }
 });
 
-unsafe fn strings_equal(a: *const u8, b: *const u8) -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        if a.is_null() || b.is_null() {
-            a == b
-        } else {
-            core::ffi::CStr::from_ptr(a.cast()).to_bytes()
-                == core::ffi::CStr::from_ptr(b.cast()).to_bytes()
-        }
-    }
+fn strings_equal(a: Option<&core::ffi::CStr>, b: Option<&core::ffi::CStr>) -> bool {
+    a == b
 }
 use crate::value::cindent::cursor as completion_cursor;
 fn leader_text() -> ApiString {
@@ -3329,7 +3330,7 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
     reovim_get_leader_for_startcol(ptr::null_mut(),true);let mut entry= compl_first_match();let mut first: *mut u8=ptr::null_mut();let mut first_length=0i32;let mut length= -1i32;
     loop {
         let leader=reovim_get_leader_for_startcol(entry,true);
-        if compl_state(|s| s.mode.get())==0 && *host::infer_case()==0 && !(*leader).data.is_null() && host::case_insensitive((*leader).data)==0 {(*entry).flags &= !16;}
+        if compl_state(|s| s.mode.get())==0 && *host::infer_case()==0 && !(*leader).data.is_null() && host::case_insensitive(core::ffi::CStr::from_ptr((*leader).data.cast()))==0 {(*entry).flags &= !16;}
         if (*entry).flags & 1==0 && ((*leader).data.is_null() || reovim_ins_compl_equal(entry,(*leader).data,(*leader).size)) {
             let source=(*entry).source_index;let mut exceeded=false;
             let src_info = (source != -1).then(|| compl_state(|s| s.source_at(source as usize))).flatten();
@@ -3598,14 +3599,14 @@ export!(reovim_ins_compl_dictionaries,(start:*mut u8,pattern:*mut u8,flags:i32,t
     let mut expression=crate::regex::Match{prog:ptr::null_mut(),start:[ptr::null_mut();10],end:[ptr::null_mut();10],col:0,ic:false};
     let mut compiled=true;
     if matches!(compl_state(|s| s.mode.get()),3|16) {
-        let escaped=host::escape(pattern,c"\\".as_ptr().cast());
+        let escaped=host::escape(core::ffi::CStr::from_ptr(pattern.cast()),c"\\");
         let escaped_bytes = core::ffi::CStr::from_ptr(escaped.cast()).to_bytes();
         let mut dict_pat = build_whole_line_dict_pattern(escaped_bytes);
         expression.prog=crate::input::compile(dict_pat.as_mut_ptr(),1);
         crate::allocation::xfree(escaped.cast());
     } else {expression.prog=crate::input::compile(pattern,i32::from(crate::options::reovim_magic_isset()));compiled= !expression.prog.is_null();}
     if compiled {
-        expression.ic=host::case_insensitive(pattern)!=0;
+        expression.ic=host::case_insensitive(core::ffi::CStr::from_ptr(pattern.cast()))!=0;
         while *dictionary!=0 && !*host::interrupted() && !compl_state(|s| s.completion_interrupted.get()) {
             let mut count=0;let mut files=ptr::null_mut();
             if flags==2 {count=1;files=&mut dictionary;} else {
@@ -3858,7 +3859,10 @@ export!(safe reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:
     else if insert_match {
         if compl_state(|s| !s.get_longest.get() || s.used_match.get()) {let prefix=preinsert_longest() && (*compl_shown_match()).flags & 1!=0;reovim_ins_compl_insert(preinsert || prefix,prefix);}
         else {reovim_ins_compl_insert_bytes((*host::leader()).data.add(completion_length() as usize),-1);}
-        if strings_equal((*compl_shown_match()).text.data,(*host::original()).data) {tail::reovim_restore_orig_extmarks();}
+        if strings_equal(
+            (!(*compl_shown_match()).text.data.is_null()).then(|| core::ffi::CStr::from_ptr((*compl_shown_match()).text.data.cast())),
+            (!(*host::original()).data.is_null()).then(|| core::ffi::CStr::from_ptr((*host::original()).data.cast())),
+        ) {tail::reovim_restore_orig_extmarks();}
     } else {compl_state(|s| s.used_match.set(false));}
     if !allow_expansion {crate::input::state::update_screen();if !delay {reovim_ins_compl_show_pum();}reovim_ins_compl_delete(false);}
     compl_state(|s| s.enter_selects.set(if no_insert && !started && (*compl_shown_match()).flags & 1==0 {true} else {!insert_match && s.has_popup_array()}));
@@ -3911,7 +3915,7 @@ export!(safe reovim_spell_back_to_badword,()->(),{
     if (*completion_cursor()).col!=previous.col {crate::input::edit::arrow::reovim_start_arrow(&mut previous);}
 });
 export!(safe reovim_get_next_tag_completion,()->(),{
-    let old= *host::ignore_case();*host::ignore_case().cast_mut()=host::case_insensitive(compl_pattern().data);reovim_base::editor_globals::set_g_tag_at_cursor(1);
+    let old= *host::ignore_case();*host::ignore_case().cast_mut()=host::case_insensitive(core::ffi::CStr::from_ptr(compl_pattern().data.cast()));reovim_base::editor_globals::set_g_tag_at_cursor(1);
     let mut count=0;let mut matches=ptr::null_mut();let flags=host::tag_flags()[0]|if compl_state(|s| s.mode.get())!=0 {host::tag_flags()[1]} else {0};
     let filename=field::<*mut u8>(*host::current_buffer(),host::buffer_filename_offset());
     if host::find_tags(compl_pattern().data,&mut count,&mut matches,flags,host::tag_flags()[2],filename)==1 && count>0 {reovim_ins_compl_add_matches(count,matches,*host::ignore_case());}
@@ -3922,9 +3926,14 @@ unsafe fn previous_character(line: *mut u8, text: *mut u8) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe { text.sub(crate::value::mbyte::reovim_utf_head_off(line, text.sub(1)) as usize + 1) }
 }
-unsafe fn word_pointer(text: *const u8) -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe { crate::value::expression::text::reovim_vim_iswordp_buf(text, *host::current_buffer()) }
+fn word_pointer(text: &core::ffi::CStr) -> bool {
+    // SAFETY: `text` is NUL-terminated and `curbuf` is live on the main editor thread.
+    unsafe {
+        crate::value::expression::text::reovim_vim_iswordp_buf(
+            text.as_ptr().cast(),
+            *host::current_buffer(),
+        )
+    }
 }
 export!(reovim_get_normal_compl_info,(line:*mut u8,start:i32,column:i32)->i32,{
     let mut start=start;
@@ -3955,11 +3964,11 @@ export!(reovim_get_normal_compl_info,(line:*mut u8,start:i32,column:i32)->i32,{
         if *host::ignore_case()!=0 {let text=host::fold_case(line.add(compl_state(|s| s.column.get()) as usize),compl_state(|s| s.length.get()),ptr::null_mut(),0);set_compl_pattern(ApiString{data:text,size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()});}
         else {set_compl_pattern(alloc_api_string(core::slice::from_raw_parts(line.add(compl_state(|s| s.column.get()) as usize),compl_state(|s| s.length.get()) as usize)));}
     } else if compl_state(|s| s.continuation.get()) & 1!=0 {
-        let prefix=if !word_pointer(line.add(compl_state(|s| s.column.get()) as usize)) || (compl_state(|s| s.column.get())>0 && word_pointer(previous_character(line,line.add(compl_state(|s| s.column.get()) as usize)))) {&b""[..]} else {&b"\\<"[..]};
+        let prefix=if !word_pointer(core::ffi::CStr::from_ptr(line.add(compl_state(|s| s.column.get()) as usize).cast())) || (compl_state(|s| s.column.get())>0 && word_pointer(core::ffi::CStr::from_ptr(previous_character(line,line.add(compl_state(|s| s.column.get()) as usize)).cast()))) {&b""[..]} else {&b"\\<"[..]};
         set_compl_pattern(quote_pattern(prefix, line.add(compl_state(|s| s.column.get()) as usize), compl_state(|s| s.length.get()) as usize, &[]));
     } else {
         start-=1;
-        if start<0 || !word_pointer(previous_character(line,line.add((start+1) as usize))) {
+        if start<0 || !word_pointer(core::ffi::CStr::from_ptr(previous_character(line,line.add((start+1) as usize)).cast())) {
             set_compl_pattern(alloc_api_string(b"\\<\\k\\k"));
             compl_state(|s| {
                 s.column.set(s.column.get() + column);
@@ -3987,7 +3996,7 @@ export!(reovim_get_filename_compl_info,(line:*mut u8,start:i32,column:i32)->i32,
         let original=line.add(start as usize);let mut p=previous_character(line,original);
         while p>line && host::filename(crate::utf8::reovim_utf_ptr2char(p)) {p=previous_character(line,p);}
         let mut file_character=false;
-        if host::windows() && p>line && host::drive_letter(p.sub(1),original.offset_from(p.sub(1)) as usize) {p=p.sub(if p==line.add(1) {1} else {2});file_character=true;}
+        if host::windows() && p>line && host::drive_letter(core::slice::from_raw_parts(p.sub(1),original.offset_from(p.sub(1)) as usize)) {p=p.sub(if p==line.add(1) {1} else {2});file_character=true;}
         file_character |= host::filename(crate::utf8::reovim_utf_ptr2char(p));start=if p==line && file_character {0} else {p.offset_from(line) as i32+1};
     }
     compl_state(|s| s.column.set(s.column.get() + start));
@@ -4260,7 +4269,7 @@ export!(reovim_ins_compl_get_next_word_or_line,(buffer:*mut c_void,position:*mut
         }
     } else {
         let mut end=text;
-        if compl_state(|s| s.continuation.get()) & 1!=0 && compl_state(|s| s.length.get())<=size {end=end.add(compl_state(|s| s.length.get()) as usize);if word_pointer(end) {return ptr::null_mut();}end=reovim_find_word_start(end);}
+        if compl_state(|s| s.continuation.get()) & 1!=0 && compl_state(|s| s.length.get())<=size {end=end.add(compl_state(|s| s.length.get()) as usize);if word_pointer(core::ffi::CStr::from_ptr(end.cast())) {return ptr::null_mut();}end=reovim_find_word_start(end);}
         end=reovim_find_word_end(end);size=end.offset_from(text) as i32;
         if compl_state(|s| s.continuation.get()) & 1!=0 && size== compl_state(|s| s.length.get()) {
             if (*position).line<line_count {
@@ -4405,7 +4414,12 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
                         let entry = &idx.entries[hit.entry_idx as usize];
                         let wptr = idx.word_ptr(entry).cast_mut();
                         let wlen = entry.len as i32;
-                        if preinsert && strings_equal(wptr, leader) {
+                        if preinsert
+                            && strings_equal(
+                                (!wptr.is_null()).then(|| core::ffi::CStr::from_ptr(wptr.cast())),
+                                (!leader.is_null()).then(|| core::ffi::CStr::from_ptr(leader.cast())),
+                            )
+                        {
                             continue;
                         }
                         let s = if fuzzy_collect {
@@ -4467,7 +4481,8 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             continue;
         }
         if !fuzzy_collect {text=reovim_ins_compl_get_next_word_or_line((*state).buffer,(*state).current_position,&mut length,&mut continued);}
-        if text.is_null() || (reovim_ins_compl_has_preinsert() && strings_equal(text,leader_text().data)) {continue;}
+        let cur_leader = leader_text().data;
+        if text.is_null() || (reovim_ins_compl_has_preinsert() && strings_equal(Some(core::ffi::CStr::from_ptr(text.cast())), (!cur_leader.is_null()).then(|| core::ffi::CStr::from_ptr(cur_leader.cast())))) {continue;}
         if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest()!=0) && !fuzzy() && current {score=(*(*state).current_position).line-(*completion_cursor()).line;if score<0 {score= -score;}}
         let filename=if current {ptr::null_mut()} else {field::<*mut u8>((*state).buffer,host::buffer_scan_offsets()[4])};
         if reovim_ins_compl_add_infercase(text,length,*host::ignore_case()!=0,filename,0,continued,score)!=2 {if fuzzy_collect && score==(*(*compl_first_match()).next).score {compl_state(|s| s.add_best_count(1));}result=1;break;}

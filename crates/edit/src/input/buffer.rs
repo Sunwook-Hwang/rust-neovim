@@ -1022,18 +1022,12 @@ impl<'a> TypebufPlanesMut<'a> {
     }
 }
 
-unsafe fn insert_type(
-    string: *const u8,
-    noremap: i32,
-    offset: i32,
-    not_typed: bool,
-    silent: bool,
-) -> i32 {
+fn insert_type(inserted: &[u8], noremap: i32, offset: i32, not_typed: bool, silent: bool) -> i32 {
+    // SAFETY: Main-thread editor runtime; `typebuf` is live and `inserted` is a valid byte slice.
     unsafe {
         initialize_type();
         change_type();
         reovim_state_no_longer_safe(Some(c"ins_typebuf()"));
-        let inserted = CStr::from_ptr(string.cast()).to_bytes();
         let added = inserted.len() as i32;
         let buffer = buffer_hf::type_buffer();
         if offset == 0 && added <= (*buffer).offset {
@@ -1112,7 +1106,7 @@ unsafe fn insert_type(
     }
 }
 export!(reovim_ins_typebuf,(string:*mut u8,noremap:i32,offset:i32,not_typed:bool,silent:bool)->i32,h,{
-    insert_type(string,noremap,offset,not_typed,silent)
+    insert_type(CStr::from_ptr(string.cast()).to_bytes(),noremap,offset,not_typed,silent)
 });
 export!(safe reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->i32,h,{
     let mut bytes=[0u8;22];
@@ -1120,7 +1114,7 @@ export!(safe reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->
     debug_assert!((length as usize)<bytes.len());
     bytes[length as usize]=0;
     let key_noremap = retired::with_getchar_state(|s| s.key_noremap);
-    insert_type(bytes.as_ptr(),key_noremap,0,!*buffer_hf::key_typed(),reovim_base::editor_globals::cmd_silent());
+    insert_type(&bytes[..length as usize],key_noremap,0,!*buffer_hf::key_typed(),reovim_base::editor_globals::cmd_silent());
     if *buffer_hf::key_typed() && ignore { retired::with_getchar_state(|s| s.on_key_ignore_len += length as usize); }
     length as i32
 });
@@ -1394,10 +1388,10 @@ fn sync_undo() {
 pub fn reovim_may_sync_undo() {
     sync_undo();
 }
-unsafe fn record(characters: *const u8, length: usize) {
+fn record(characters: &[u8]) {
+    // SAFETY: Main-thread editor runtime; recording buffer and undo state are live.
     unsafe {
-        for index in 0..length {
-            let ch = *characters.add(index);
+        for &ch in characters {
             let completed = retired::with_getchar_state(|s| {
                 if !recording_byte(&mut s.recording, ch) {
                     return None;
@@ -1430,12 +1424,15 @@ unsafe fn record(characters: *const u8, length: usize) {
         );
     }
 }
-export!(reovim_gotchars,(characters:*const u8,length:usize)->(),h,{record(characters,length);});
-export!(safe reovim_gotchars_ignore,()->(),h,{
-    let key=buffer_hf::ignored_keys()[0];
-    let bytes=[128,(-key & 255) as u8,((-key as u32>>8)&255) as u8];
-    retired::with_getchar_state(|s| s.on_key_ignore_len += 3);record(bytes.as_ptr(),bytes.len());
+export!(reovim_gotchars,(characters:*const u8,length:usize)->(),h,{
+    record(if length == 0 || characters.is_null() { &[] } else { core::slice::from_raw_parts(characters,length) });
 });
+pub fn reovim_gotchars_ignore() {
+    let key = buffer_hf::ignored_keys()[0];
+    let bytes = [128, (-key & 255) as u8, ((-key as u32 >> 8) & 255) as u8];
+    retired::with_getchar_state(|s| s.on_key_ignore_len += 3);
+    record(&bytes);
+}
 export!(safe reovim_ungetchars,(length:i32)->(),h,{
     if reovim_base::editor_globals::reg_recording()==0 { return; }
     reovim_delete_buff_tail(buffer_hf::recorded(),length);retired::with_getchar_state(|s| s.last_recorded_len -= length as usize);

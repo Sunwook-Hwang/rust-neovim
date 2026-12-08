@@ -30,13 +30,19 @@ macro_rules! export {
             $kernel($($arg),*)
         }
     };
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+    (@unsafe $symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
         pub(super) unsafe fn $symbol($($arg:$ty),*) -> $ret {
             // SAFETY: Caller passes valid editor pointers per the textformat contract.
-            unsafe { $kernel($($arg),*) }
+            unsafe { $body }
         }
+    };
+    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $kernel($($arg),*));
+    };
+    ($symbol:ident,($($arg:ident:$ty:ty),*) -> $ret:ty => $body:expr) => {
+        export!(@unsafe $symbol,($($arg:$ty),*) -> $ret, $body);
     };
 }
 use crate::cursor::field;
@@ -947,7 +953,9 @@ fn comp_textwidth(ff: bool) -> i32 {
 export!(safe reovim_comp_textwidth,comp_textwidth,(ff:bool) -> i32);
 
 /// Implementation of the format operator 'gq'.
-unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
+fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: bool) {
+    let oap = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf`/cursor are live.
     unsafe {
         let mut old_line_count =
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
@@ -1039,19 +1047,21 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
         }
     }
 }
-export!(reovim_op_format,op_format,(oap:*mut c_void,keep_cursor:bool) -> ());
+export!(reovim_op_format,(oap:*mut c_void,keep_cursor:bool) -> () => op_format(&mut *oap.cast(),keep_cursor));
 
 /// Implementation of the format operator 'gq' for when using 'formatexpr'.
-unsafe fn op_formatexpr(oap: *mut c_void) {
+fn op_formatexpr(oap: &mut crate::input::buffer::OperatorArguments) {
+    let oap_raw = core::ptr::from_mut(oap).cast::<c_void>();
+    // SAFETY: `oap` is a valid `OperatorArguments` and `curwin`/`curbuf` are live.
     unsafe {
-        if load::<bool>(oap, retired::OA_IS_VISUAL) {
+        if load::<bool>(oap_raw, retired::OA_IS_VISUAL) {
             // When there is no change: need to remove the Visual selection
             retired::redraw_curbuf_later(retired::UPD_INVERTED);
         }
 
         if fex_format(
-            load::<Position>(oap, retired::OA_START).line,
-            core::ffi::c_long::from(load::<i32>(oap, retired::OA_LINE_COUNT)),
+            load::<Position>(oap_raw, retired::OA_START).line,
+            core::ffi::c_long::from(load::<i32>(oap_raw, retired::OA_LINE_COUNT)),
             0,
         ) != 0
         {
@@ -1061,7 +1071,7 @@ unsafe fn op_formatexpr(oap: *mut c_void) {
         }
     }
 }
-export!(reovim_op_formatexpr,op_formatexpr,(oap:*mut c_void) -> ());
+export!(reovim_op_formatexpr,(oap:*mut c_void) -> () => op_formatexpr(&mut *oap.cast()));
 
 /// Evaluate 'formatexpr' for "count" lines from "lnum"; "c" is the character
 /// to be inserted (can be NUL).

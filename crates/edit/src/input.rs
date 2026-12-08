@@ -347,15 +347,16 @@ unsafe fn filter_may_contain(kind: i32, key: u64, table: *const HistoryEntry) ->
     })
 }
 
-unsafe fn contains(kind: i32, string: *const u8, move_to_front: i32, separator: i32) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated `string` pointer and valid `kind` in `0..5`.
+fn contains(kind: i32, string: &CStr, move_to_front: i32, separator: i32) -> i32 {
+    let target = string.to_bytes();
+    // SAFETY: Main-thread editor runtime; `kind` is in `0..5` and history tables are live.
     unsafe {
         let newest = *input_hf::indices().add(kind as usize);
         if newest < 0 {
             return 0;
         }
         let table = *input_hf::history().add(kind as usize);
-        let key = filter_key(kind, CStr::from_ptr(string.cast()).to_bytes(), separator);
+        let key = filter_key(kind, target, separator);
         if !filter_may_contain(kind, key, table) {
             return 0;
         }
@@ -365,8 +366,7 @@ unsafe fn contains(kind: i32, string: *const u8, move_to_front: i32, separator: 
             if (*entry).string.is_null() {
                 return 0;
             }
-            if core::ffi::CStr::from_ptr((*entry).string.cast()).to_bytes()
-                == core::ffi::CStr::from_ptr(string.cast()).to_bytes()
+            if core::ffi::CStr::from_ptr((*entry).string.cast()).to_bytes() == target
                 && (kind != 1
                     || separator == *(*entry).string.add((*entry).length + 1) as i8 as i32)
             {
@@ -473,7 +473,7 @@ pub unsafe fn reovim_add_to_history(
             }
             input_hf::set_last_mapping_tick(-1);
         }
-        if contains(kind, string, 1, separator) != 0 {
+        if contains(kind, CStr::from_ptr(string.cast()), 1, separator) != 0 {
             return;
         }
         *index += 1;
@@ -577,19 +577,21 @@ pub fn reovim_clr_history(kind: i32) -> i32 {
     1
 }
 
-unsafe fn del_history_entry(kind: i32, pattern: *mut u8) -> i32 {
+fn del_history_entry(kind: i32, pattern: &CStr) -> i32 {
     let hist_len = input_hf::length();
-    // SAFETY: Caller passes a valid NUL-terminated regex `pattern`; `kind` is checked in `0..5`.
+    if hist_len == 0 || !(0..5).contains(&kind) || pattern.to_bytes().is_empty() {
+        return 0;
+    }
+    // SAFETY: `pattern` is NUL-terminated and `kind` is checked in `0..5` on the main thread.
     unsafe {
-        if hist_len == 0
-            || !(0..5).contains(&kind)
-            || *pattern == 0
-            || *input_hf::indices().add(kind as usize) < 0
-        {
+        if *input_hf::indices().add(kind as usize) < 0 {
             return 0;
         }
         let original = *input_hf::indices().add(kind as usize);
-        let mut matched = empty_regex_match(crate::regex::reovim_vim_regcomp(pattern, 3));
+        let mut matched = empty_regex_match(crate::regex::reovim_vim_regcomp(
+            pattern.as_ptr().cast_mut().cast(),
+            3,
+        ));
         if matched.prog.is_null() {
             return 0;
         }
@@ -798,7 +800,7 @@ pub unsafe fn reovim_f_histdel(
                 _ => {
                     let mut buffer = [0u8; 65];
                     let string = value_string_buffer(arguments.add(1), buffer.as_mut_ptr());
-                    del_history_entry(kind, string.cast_mut())
+                    del_history_entry(kind, CStr::from_ptr(string.cast()))
                 }
             }
         };
