@@ -192,6 +192,70 @@ pub type LiveFrame<'a> = LiveRef<'a, FrameTag>;
 /// Borrowed live mutable view of a `frame_T`.
 pub type LiveFrameMut<'a> = LiveRefMut<'a, FrameTag>;
 
+/// Marker tag for Neovim `wininfo_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WinInfoTag;
+/// Borrowed live read-only view of a `wininfo_T`.
+pub type LiveWinInfo<'a> = LiveRef<'a, WinInfoTag>;
+/// Borrowed live mutable view of a `wininfo_T`.
+pub type LiveWinInfoMut<'a> = LiveRefMut<'a, WinInfoTag>;
+
+/// Marker tag for Neovim `fmark_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FMarkTag;
+/// Borrowed live read-only view of an `fmark_T`.
+pub type LiveFMark<'a> = LiveRef<'a, FMarkTag>;
+/// Borrowed live mutable view of an `fmark_T`.
+pub type LiveFMarkMut<'a> = LiveRefMut<'a, FMarkTag>;
+
+/// Marker tag for Neovim `regmatch_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegMatchTag;
+/// Borrowed live read-only view of a `regmatch_T`.
+pub type LiveRegMatch<'a> = LiveRef<'a, RegMatchTag>;
+/// Borrowed live mutable view of a `regmatch_T`.
+pub type LiveRegMatchMut<'a> = LiveRefMut<'a, RegMatchTag>;
+
+/// Typed `wininfo_T` field offsets.
+pub mod wininfo {
+    use super::{FieldOffset, WinInfoTag};
+    use crate::window_consts as window;
+    use core::ffi::c_void;
+
+    pub const WINDOW: FieldOffset<WinInfoTag, *mut c_void> = FieldOffset::new(window::INFO_WINDOW);
+    pub const MARK: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_MARK);
+    pub const OPTSET: FieldOffset<WinInfoTag, bool> = FieldOffset::new(window::INFO_OPTSET);
+    pub const OPTIONS: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_OPTIONS);
+    pub const DIFF: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_DIFF);
+    pub const MANUAL: FieldOffset<WinInfoTag, bool> = FieldOffset::new(window::INFO_MANUAL);
+    pub const FOLDS: FieldOffset<WinInfoTag, c_void> = FieldOffset::new(window::INFO_FOLDS);
+    pub const CHANGE: FieldOffset<WinInfoTag, i32> = FieldOffset::new(window::INFO_CHANGE);
+}
+
+/// Typed `fmark_T` field offsets.
+pub mod fmark {
+    use super::{FMarkTag, FieldOffset};
+    use crate::window_consts as window;
+    use core::ffi::c_void;
+
+    pub const POSITION: FieldOffset<FMarkTag, crate::Position> =
+        FieldOffset::new(window::FMARK_POSITION);
+    pub const ADDITIONAL: FieldOffset<FMarkTag, *mut c_void> =
+        FieldOffset::new(window::FMARK_ADDITIONAL);
+}
+
+/// Typed `regmatch_T` field offsets.
+pub mod regmatch {
+    use super::{FieldOffset, RegMatchTag};
+    use crate::window_consts as window;
+    use core::ffi::c_void;
+
+    pub const PROGRAM: FieldOffset<RegMatchTag, *mut c_void> =
+        FieldOffset::new(window::MATCH_PROGRAM);
+    pub const IGNORE_CASE: FieldOffset<RegMatchTag, bool> =
+        FieldOffset::new(window::MATCH_IGNORE_CASE);
+}
+
 /// Compile-time typed field descriptor pairing a byte offset with its owner tag and value type.
 pub struct FieldOffset<Tag, T> {
     offset: usize,
@@ -1875,6 +1939,8 @@ pub mod win {
         FieldOffset::new(window::WIN_CONFIG_WIDTH);
     /// `win_T.w_config.window` (`CONFIG_WINDOW == 0`, so offset equals `WIN_CONFIG`).
     pub const CONFIG_WINDOW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CONFIG);
+    /// `win_T.w_config.style` (`CONFIG_STYLE == 60`).
+    pub const CONFIG_STYLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CONFIG + 60);
     pub const CURSORBIND: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORBIND);
     pub const FILL_EOB: FieldOffset<WindowTag, u32> = FieldOffset::new(window::WIN_FILL_EOB);
     pub const FLOAT_INFO: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FLOAT_INFO);
