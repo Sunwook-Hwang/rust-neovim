@@ -8,12 +8,25 @@ use crate::{
     },
     value::{Dict as VimDict, DictItem, Value, expression::evaluator::parser::ScriptContext},
 };
-macro_rules! callback {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Borrowed arguments, Native global owners and returned allocations obey the original API contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-};}
+macro_rules! callback {
+    ($name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
+        /// # Safety
+        /// Borrowed arguments, Native global owners and returned allocations obey the original API contract.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
+    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
+        /// # Safety
+        /// Borrowed arguments, Native global owners and returned allocations obey the original API contract.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            // SAFETY: Native callback caller satisfies the original C API contract.
+            unsafe { $body }
+        }
+    };
+}
 callback!(reovim_api_direct_api_free_string,(value:String)->(),{helpers::reovim_api_api_free_string(value)});
 callback!(reovim_api_direct_api_free_array,(value:Array)->(),{helpers::reovim_api_api_free_array(value)});
 callback!(reovim_api_direct_api_free_object,(value:Object)->(),{helpers::reovim_api_api_free_object_native(value)});
@@ -26,9 +39,9 @@ callback!(reovim_api_direct_arena_dict,(arena:*mut Arena,size:usize)->Dict,{help
 callback!(reovim_api_direct_ns_initialized,(ns:u32)->bool,{extmark::reovim_api_ns_initialized(ns)});
 callback!(reovim_api_direct_dict_check_writable,(dict:*mut VimDict,key:String,delete:bool,error:*mut Error)->*mut DictItem,{helpers::reovim_api_dict_check_writable(dict,key,delete,error)});
 callback!(reovim_api_direct_api_set_sctx,(id:u64)->ScriptContext,{helpers::reovim_api_api_set_sctx(id)});
-callback!(reovim_api_direct_remote_ui_flush_pending_data,(remote:*mut ui::RemoteUi)->(),{ui::reovim_api_ui_pending(remote)});
-callback!(reovim_api_direct_remote_ui_disconnect,(id:u64,error:*mut Error,error_exit:bool)->(),{ui::reovim_api_ui_disconnect(id,error,error_exit)});
-callback!(reovim_api_direct_remote_ui_event,(remote:*mut ui::RemoteUi,name:*mut u8,args:Array)->(),{ui::reovim_api_ui_event(remote,name,args)});
+callback!(reovim_api_direct_remote_ui_flush_pending_data,(remote:*mut ui::RemoteUi)->(),{ui::pending(&mut *remote)});
+callback!(reovim_api_direct_remote_ui_disconnect,(id:u64,error:*mut Error,error_exit:bool)->(),{ui::disconnect(id,error.as_mut(),error_exit)});
+callback!(reovim_api_direct_remote_ui_event,(remote:*mut ui::RemoteUi,name:*mut u8,args:Array)->(),{ui::event(&mut *remote,name,args)});
 callback!(reovim_api_direct_nvim_create_buf,(listed:bool,scratch:bool,error:*mut Error)->i32,{vim::reovim_api_vim_create_buf(listed,scratch,error)});
 callback!(reovim_api_direct_nvim_buf_set_lines,(id:u64,buf:i32,start:i64,end:i64,strict:bool,lines:Array,arena:*mut Arena,error:*mut Error)->(),{buffer::set_lines(id,buf,start,end,strict,lines,arena,&mut *error)});
 callback!(reovim_api_indirect_reovim_ctx_execute,(command:String,error:*mut Error)->String,{vimscript::exec_impl(crate::api::helpers::helpers_hf::internal_vim(),command,&vimscript::ExecOptions{output:true},&mut *error)});
@@ -119,7 +132,7 @@ callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i6
 callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)->(),{helpers::set_error(error,1,b"'redraw' cannot be sent as a request")});
 
 callback!(reovim_api_indirect_reovim_buffer_paste,(text:String,arena:*mut Arena,error:*mut Error)->(),{let _=vim::reovim_api_vim_paste(crate::api::helpers::helpers_hf::internal_lua(),text,false,-1,arena,error);});
-callback!(reovim_api_indirect_reovim_hl_remote_define,(remote:*mut core::ffi::c_void,id:i64,rgb:crate::highlight::HlAttrs,cterm:crate::highlight::HlAttrs,info:Array)->(),{ui::reovim_api_ui_attr_define(remote.cast(),id,rgb,cterm,info)});
+callback!(reovim_api_indirect_reovim_hl_remote_define,(remote:*mut core::ffi::c_void,id:i64,rgb:crate::highlight::HlAttrs,cterm:crate::highlight::HlAttrs,info:Array)->(),{ui::attr_define(&mut *remote.cast(),id,rgb,cterm,info)});
 callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{let borrowed=String{data:text.cast_mut(),size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()};crate::message::reovim_msg_multiline(borrowed,highlight,check,history,clear)});
 callback!(reovim_api_indirect_reovim_message_echo,(chunks:Array,id:*const u8,status:*const u8)->(),{
 let borrowed=|p:*const u8|String{data:p.cast_mut(),size:core::ffi::CStr::from_ptr(p.cast()).to_bytes().len()};
@@ -131,9 +144,9 @@ callback!(reovim_api_indirect_reovim_job_set_variable,(dict:*mut VimDict,name:*c
 callback!(reovim_api_indirect_reovim_xdiff_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_xdiff_hunk_error,(error:*mut Error,text:*const u8)->(),{let msg=format_bounded_c_prefix(b"on_hunk: ",helpers::bytes(text));helpers::set_error(error,0,&msg)});
 callback!(reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,()->(),{extmark::reovim_api_extmark_free_all()});
-callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,()->(),{ui::reovim_api_ui_free_all()});
+callback!(reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,safe,()->(),{ui::free_all()});
 
-callback!(reovim_api_direct_remote_ui_connect,(id:u64,address:*mut u8,error:*mut Error)->(),{ui::reovim_api_ui_connect(id,address,error)});
+callback!(reovim_api_direct_remote_ui_connect,(id:u64,address:*mut u8,error:*mut Error)->(),{ui::connect(id,address,&mut *error)});
 callback!(reovim_api_direct_nvim__chan_set_detach,(id:u64,detach:bool,error:*mut Error)->(),{vim::reovim_api_vim_chan_set_detach(id,detach,error)});
 callback!(reovim_api_direct_nvim_command,(command:String,error:*mut Error)->(),{vimscript::command(command,&mut *error)});
 callback!(reovim_api_indirect_reovim_line_editing_multiline,(text:*const u8,clear:*mut bool)->(),{let borrowed=String{data:text.cast_mut(),size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()};crate::message::reovim_msg_multiline(borrowed,0,true,false,clear)});
