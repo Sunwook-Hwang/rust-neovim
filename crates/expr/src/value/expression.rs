@@ -8,6 +8,7 @@ use crate::grapheme::reovim_cluster_len;
 use crate::value::ValueMut;
 use core::ffi::CStr;
 use reovim_features::safe_facade::{DictRef as FacadeDictRef, TypvalRef};
+use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
     ListIter, SavedKeyValScope, blob_bytes, blob_bytes_mut, blob_insert_byte_at, blob_remove_val,
     clear_val, copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr, for_each_dict,
@@ -651,9 +652,13 @@ expression!(tv_check_lock, reovim_tv_check_lock, (e, tv: *const Value, name: *co
             || (lock != 0 && value_check_lock(e, lock, name, len))
     }
 });
-expression!(tv_get_lnum, reovim_tv_get_lnum, (e, tv: *const Value) -> i32, {
+expression!(tv_get_lnum_raw, reovim_tv_get_lnum, (_e, tv: *const Value) -> i32, {
     // SAFETY: caller passes a valid live `Value` pointer on the main thread.
-    let tv = unsafe { &*tv };
+    tv_get_lnum(unsafe { &*tv })
+});
+/// `tv_get_lnum()`: the line number `tv` names, resolving `"."`, `"$"` and marks like `line()`.
+pub fn tv_get_lnum(tv: &Value) -> i32 {
+    let e = ExpressionFrame::new();
     let before = e.with_did_emsg(|d| *d);
     let mut line = safe_tv::get_number(tv) as i32;
     if line <= 0 && before == e.with_did_emsg(|d| *d) && tv.kind != NUMBER {
@@ -666,20 +671,18 @@ expression!(tv_get_lnum, reovim_tv_get_lnum, (e, tv: *const Value) -> i32, {
         }
     }
     line
+}
+expression!(tv_get_lnum_buf_raw, reovim_tv_get_lnum_buf, (_e, tv: *const Value, buf: *const c_void) -> i32, {
+    // SAFETY: caller passes a live `Value` and a null or live `buf_T*` on the main thread.
+    unsafe { tv_get_lnum_buf(&*tv, LiveBuffer::from_raw(buf.cast_mut())) }
 });
-expression!(tv_get_lnum_buf, reovim_tv_get_lnum_buf, (_e, tv: *const Value, buf: *const c_void) -> i32, {
-    // SAFETY: caller passes a valid live `Value` pointer on the main thread.
-    let tv = unsafe { &*tv };
-    if TypvalRef::from_ref(tv).is_dollar_string() && !buf.is_null() {
-        // SAFETY: `buf` is a valid non-null buffer pointer passed by caller.
-        unsafe {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_line_count(buf)
-                as i32
-        }
-    } else {
-        safe_tv::get_number(tv) as i32
+/// `tv_get_lnum_buf()`: like [`tv_get_lnum`] but `"$"` names the last line of `buf`.
+pub fn tv_get_lnum_buf(tv: &Value, buf: Option<LiveBuffer<'_>>) -> i32 {
+    match buf {
+        Some(buf) if TypvalRef::from_ref(tv).is_dollar_string() => buf.line_count(),
+        _ => safe_tv::get_number(tv) as i32,
     }
-});
+}
 /// Pure Safe Rust character classification for Vim dict keys (`[A-Za-z0-9_]`).
 #[inline]
 pub fn is_dict_char(c: i32) -> bool {

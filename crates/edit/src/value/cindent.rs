@@ -4724,8 +4724,7 @@ export!(safe reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
 /// "cindent(lnum)" function
 fn f_cindent(argvars: &mut crate::value::Value, rettv: &mut crate::value::Value) {
     let _cursor_guard = CursorRestoreGuard::new();
-    // SAFETY: `argvars` is a valid `Value` reference per `f_cindent` C-ABI contract.
-    let lnum = unsafe { retired::tv_get_lnum((argvars as *mut crate::value::Value).cast()) };
+    let lnum = crate::value::expression::tv_get_lnum(argvars);
     let number = if lnum >= 1 && lnum <= line_count() {
         set_cursor_line(lnum);
         i64::from(get_c_indent())

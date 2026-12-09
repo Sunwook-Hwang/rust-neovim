@@ -5892,7 +5892,7 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
             return;
         }
         let before = frame.expression.with_did_emsg(|d| *d);
-        let start = tv_get_lnum_buf(&frame.expression, &args[2], buffer);
+        let start = tv_get_lnum_buf(&args[2], LiveBuffer::from_raw(buffer));
         if frame.expression.with_did_emsg(|d| *d) > before {
             return;
         }
@@ -5900,7 +5900,7 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
             safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"lnum");
             return;
         }
-        let mut end = tv_get_lnum_buf(&frame.expression, &args[3], buffer);
+        let mut end = tv_get_lnum_buf(&args[3], LiveBuffer::from_raw(buffer));
         if frame.expression.with_did_emsg(|d| *d) > before {
             return;
         }

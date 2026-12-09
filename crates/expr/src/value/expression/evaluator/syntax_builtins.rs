@@ -18,8 +18,7 @@ const ATTRIBUTES: [i32; 15] = [
 const CONCEAL: i32 = 0x20000;
 
 fn location(args: &[Value]) -> (i32, i32) {
-    // SAFETY: `&args[0]` is a valid `Value` reference on the editor main thread.
-    let line = unsafe { crate::value::expression::reovim_tv_get_lnum(&raw const args[0]) };
+    let line = crate::value::expression::tv_get_lnum(&args[0]);
     let col = (TypvalRef::from_ref(&args[1]).get_number_or_minus_one() as i32).wrapping_sub(1);
     (line, col)
 }

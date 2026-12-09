@@ -78,11 +78,7 @@ fn find_buf_live<'a>(buf_nr: i32) -> Option<LiveBuffer<'a>> {
         .flatten()
 }
 
-#[inline]
-fn tv_get_lnum(arg: &Value) -> i32 {
-    // SAFETY: `arg` is a live `Value` reference on the editor main thread.
-    unsafe { crate::value::expression::reovim_tv_get_lnum(arg) }
-}
+use crate::value::expression::tv_get_lnum;
 
 fn list2fpos(
     arg: &Value,
