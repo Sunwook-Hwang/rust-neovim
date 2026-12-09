@@ -809,20 +809,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_encoding() -> *mut u8 {
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_byte_in(p: *mut u8, n: i32) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated string pointer `p`.
-    unsafe { byte_in_cstr_bytes(CStr::from_ptr(p.cast()).to_bytes(), n) }
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_table_clear(t: *mut Table) {
-    // SAFETY: Caller passes a valid writable `Table` pointer.
-    unsafe { (*t).clear() }
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_table_init() {
     // SAFETY: Global `spelltab` and `did_set_spelltab` are initialized on the main thread.
     unsafe {
@@ -866,14 +852,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword_nmw(p: *const u8, w: *const 
         let cjk = *field::<i32>(syntax(w), OFF_B_CJK) != 0;
         is_word_codepoint(c, &*spelltab.get(), cjk, class)
     }
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_word_class(class: i32, w: *const c_void) -> bool {
-    // SAFETY: Caller passes a live window pointer `w`.
-    let cjk = unsafe { *field::<i32>(syntax(w), OFF_B_CJK) != 0 };
-    word_class_for(class, cjk)
 }
 
 /// # Safety

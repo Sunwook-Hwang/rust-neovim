@@ -2350,16 +2350,6 @@ fn win_get_tabwin_live(id: i32) -> (i32, i32) {
     (0, 0)
 }
 
-/// # Safety
-/// Borrowed editor objects and value arguments satisfy the pinned C contract.
-pub unsafe extern "C" fn reovim_win_get_tabwin(id: i32, tab: *mut i32, win: *mut i32) {
-    let (t, w) = win_get_tabwin_live(id);
-    // SAFETY: Caller provides writable `tab` and `win` out-pointers.
-    unsafe {
-        *tab = t;
-        *win = w;
-    }
-}
 fn check_can_set_curbuf_forceit(force: i32) -> bool {
     if force == 0
         && host::curwin_live().is_some_and(|w| w.read(reovim_base::typed_refs::win::FIXBUF) != 0)

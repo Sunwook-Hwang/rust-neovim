@@ -12,13 +12,6 @@ pub unsafe extern "C" fn reovim_reg_submatch_list(no: i32) -> *mut crate::value:
 }
 
 /// # Safety
-/// Typed wrapper forwarding to `reovim_text::regex_engine::entry_reg_submatch_list_raw`.
-pub unsafe extern "C" fn entry_reg_submatch_list(no: i32) -> *mut crate::value::List {
-    // SAFETY: `entry_reg_submatch_list_raw` returns a `List` allocated via `tv_list_alloc`.
-    unsafe { reovim_text::regex_engine::entry_reg_submatch_list_raw(no).cast() }
-}
-
-/// # Safety
 /// Typed wrapper forwarding to `reovim_text::regex_engine::reovim_vim_regsub_raw`.
 pub unsafe extern "C" fn reovim_vim_regsub(
     rmp: *mut Match,

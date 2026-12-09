@@ -1558,16 +1558,6 @@ fn ml_lineadd_live(buf: &mut LiveBufferMut<'_>, count: i32) {
     }
 }
 
-/// # Safety
-/// Every active stack entry points to the Native pointer tree and its selected branch.
-pub unsafe extern "C-unwind" fn reovim_ml_lineadd(b: *mut c_void, count: i32) {
-    // SAFETY: Caller guarantees `b` is a live `buf_T*`.
-    let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
-        return;
-    };
-    ml_lineadd_live(&mut buf, count);
-}
-
 fn flush_large_file_cached_bytes(buf: &mut LiveBufferMut<'_>) {
     let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
     buf.write(buf::FLUSH_COUNT, flush_count);

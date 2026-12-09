@@ -757,24 +757,6 @@ macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{$inner($($a),*)}
 };}
 export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize);
-/// # Safety
-/// The Native caller supplies valid tree records, live windows and original buffer bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_lookup_word(m: *mut MatchInfo, n: i32) {
-    // SAFETY: Caller guarantees `m` points to an initialized `MatchInfo`.
-    unsafe { find(&mut *m, n) }
-}
-/// # Safety
-/// The Native caller supplies valid tree records, live windows and original buffer bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_lookup_prefix(m: *mut MatchInfo, n: i32) {
-    // SAFETY: Caller guarantees `m` points to an initialized `MatchInfo`.
-    unsafe { prefix(&mut *m, n) }
-}
-/// # Safety
-/// The Native caller supplies valid tree records, live windows and original buffer bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_lookup_more(m: *mut MatchInfo) -> i32 {
-    // SAFETY: Caller guarantees `m` points to an initialized `MatchInfo`.
-    unsafe { more(&mut *m) }
-}
 
 #[cfg(test)]
 mod spell_lookup_safe_tests {

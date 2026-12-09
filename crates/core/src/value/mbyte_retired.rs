@@ -7,14 +7,11 @@ use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     grapheme,
-    render::{
-        StrCharInfo, reovim_utfc_next_direct, reovim_utfc_ptr2schar_direct,
-        reovim_utfc_ptrlen2schar_direct,
-    },
+    render::{reovim_utfc_ptr2schar_direct, reovim_utfc_ptrlen2schar_direct},
     text_unicode::{
         bom_size_bytes, reovim_text_allow_break, reovim_text_break_after, reovim_text_break_before,
-        reovim_text_charlen, reovim_text_cluster_adv, reovim_text_clusters, reovim_text_copy_char,
-        reovim_text_mb_unescape, reovim_text_utf_compare,
+        reovim_text_charlen, reovim_text_clusters, reovim_text_copy_char, reovim_text_mb_unescape,
+        reovim_text_utf_compare,
     },
     unicode::{
         CellInterval, WidthOptions, reovim_mb_class, reovim_string_cells, reovim_unicode_ptr2cells,
@@ -559,11 +556,6 @@ pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
     unsafe { reovim_mb_class(p, chartab, reovim_unicode_property) }
 }
 
-pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> i32 {
-    // SAFETY: `p` is readable through its first decoding boundary and `chartab` is a valid buffer chartab.
-    unsafe { reovim_mb_class(p, chartab, reovim_unicode_property) }
-}
-
 pub extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
     crate::utf8proc::raw_property_bits(c)
 }
@@ -649,11 +641,6 @@ pub unsafe extern "C" fn utf_ptr2char(p_in: *const u8) -> i32 {
         }
         reovim_utf_ptr2char(p_in)
     }
-}
-
-pub unsafe extern "C" fn mb_ptr2char_adv(pp: *mut *const u8) -> i32 {
-    // SAFETY: Caller passes a valid mutable cursor into a NUL-terminated UTF-8 string.
-    unsafe { reovim_text_cluster_adv(pp, utf8proc_grapheme_break_stateful, arabic_shape()) }
 }
 
 pub use crate::text_unicode::reovim_text_char_adv as mb_cptr2char_adv;
@@ -825,13 +812,6 @@ pub extern "C" fn utf_class(c: i32) -> i32 {
     crate::unicode::utf_class_with(c, &chartab, crate::utf8proc::unicode_property_bits)
 }
 
-pub unsafe extern "C" fn utf_class_tab(c: i32, chartab: *const u64) -> i32 {
-    static EMPTY: [u64; 4] = [0; 4];
-    // SAFETY: Caller passes null or a valid 4-word buffer chartab pointer.
-    let table = unsafe { chartab.cast::<[u64; 4]>().as_ref() }.unwrap_or(&EMPTY);
-    crate::unicode::utf_class_with(c, table, crate::utf8proc::unicode_property_bits)
-}
-
 pub unsafe extern "C" fn utf_ambiguous_width(p: *const u8) -> bool {
     // SAFETY: Caller passes a valid UTF-8 byte sequence pointer.
     unsafe { reovim_utf_ambiguous(p, reovim_unicode_property) }
@@ -880,11 +860,6 @@ pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) ->
 }
 
 pub use super::{reovim_show_utf8 as show_utf8, reovim_utf_head_off as utf_head_off};
-
-pub unsafe extern "C" fn utfc_next_impl(cur: StrCharInfo) -> StrCharInfo {
-    // SAFETY: Caller passes a valid `StrCharInfo` cursor.
-    unsafe { reovim_utfc_next_direct(cur, utf8proc_grapheme_break_stateful, arabic_shape()) }
-}
 
 pub extern "C" fn utf_eat_space(cc: i32) -> bool {
     grapheme::reovim_utf_eat_space(cc)

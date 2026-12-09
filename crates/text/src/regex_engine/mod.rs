@@ -6219,12 +6219,6 @@ static REOVIM_REGEX_TOKENS: [i32; 28] = [
 ];
 
 /// # Safety
-/// Reallocates `ptr` to `size` bytes via `reovim_xrealloc`.
-pub unsafe extern "C" fn reovim_regex_realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    // SAFETY: forwards to `reovim_xrealloc` with process-lifetime allocation host.
-    unsafe { allocation::reovim_xrealloc(ptr, size) }
-}
-/// # Safety
 /// Returns UTF-8 lead-byte offset of `p` within `base`.
 pub unsafe extern "C" fn reovim_regex_head_off(base: *const u8, p: *const u8) -> i32 {
     // SAFETY: caller guarantees `p` lies inside NUL-terminated UTF-8 string `base`.

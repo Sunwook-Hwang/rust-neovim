@@ -124,13 +124,6 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
     }
 }
 
-/// # Safety
-/// `string` has `length` readable bytes.
-pub unsafe extern "C" fn vim_strnsave_unquoted(string: *const u8, length: usize) -> *mut u8 {
-    // SAFETY: Caller guarantees `string` has `length` readable bytes.
-    unsafe { crate::text_unicode::reovim_text_unquote(string, length, alloc_u8) }
-}
-
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape as vim_strsave_shellescape;
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save as strcase_save;
 pub use reovim_base::text::concat_str_cstr as concat_str;

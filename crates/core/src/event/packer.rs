@@ -485,18 +485,6 @@ pub unsafe fn uint(out: *mut *mut u8, value: u32) {
 }
 
 /// # Safety
-/// `*out` has room for at least 9 bytes.
-pub unsafe extern "C" fn reovim_rpc_mpack_integer(out: *mut *mut u8, value: i64) {
-    let mut buf = [0u8; 9];
-    let n = encode_integer(value, &mut buf);
-    // SAFETY: Caller guarantees `*out` has room for at least 9 bytes non-overlapping with `buf`.
-    unsafe {
-        ptr::copy_nonoverlapping(buf.as_ptr(), *out, n);
-        *out = (*out).add(n);
-    }
-}
-
-/// # Safety
 /// `data[..len]` is readable and `buffer` is a live `Buffer`.
 pub unsafe extern "C" fn reovim_rpc_mpack_raw(data: *const u8, len: usize, buffer: *mut Buffer) {
     let slice = if len == 0 {
