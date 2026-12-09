@@ -93,7 +93,7 @@ entry!("num_modulus",num_modulus,(a:i64, b:i64)->i64,crate::value::expression::r
 entry!(safe internal "eval_init",eval_init,()->(),crate::value::expression::evaluator::lifecycle::eval_init());
 entry!(internal "fill_evalarg_from_eap",fill_evalarg_from_eap,(arg:*mut c_void, command:*mut c_void, skip:bool)->(),crate::value::expression::evaluator::reovim_fill_evalarg_from_eap(arg.cast(), command.cast(), skip));
 entry!(internal "eval_to_bool",eval_to_bool,(arg:*mut c_void, error:*mut c_void, command:*mut c_void, skip:bool, simple:bool)->bool,crate::value::expression::evaluator::reovim_eval_to_bool(arg.cast(), error.cast(), command.cast(), skip, simple));
-entry!(internal "eval_expr_valid_arg",eval_expr_valid_arg,(tv:*const c_void)->bool,crate::value::expression::evaluator::reovim_eval_expr_valid_arg(tv.cast()));
+entry!(internal "eval_expr_valid_arg",eval_expr_valid_arg,(tv:*const c_void)->bool,super::eval_expr_valid_arg_val(&*tv.cast()));
 entry!(internal "eval_expr_typval",eval_expr_typval,(expr:*const c_void, want_func:bool, argv:*mut c_void, argc:i32, ret:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval_expr_typval(expr.cast(), want_func, argv.cast(), argc, ret.cast()));
 entry!(internal "eval_expr_to_bool",eval_expr_to_bool,(expr:*const c_void, error:*mut c_void)->bool,crate::value::expression::evaluator::reovim_eval_expr_to_bool(expr.cast(), error.cast()));
 entry!(internal "eval_to_string_skip",eval_to_string_skip,(arg:*mut c_void, command:*mut c_void, skip:bool)->*mut c_void,crate::value::expression::evaluator::reovim_eval_to_string_skip(arg.cast(), command.cast(), skip).cast());

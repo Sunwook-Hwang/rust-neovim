@@ -1002,39 +1002,37 @@ expression!(to_name_end, reovim_to_name_end, (e, arg: *const u8, namespaces: boo
         arg.add(scan_name_end_bytes(bytes, namespaces))
     }
 });
-expression!(eval_addblob, reovim_eval_addblob, (e, a: *mut Value, b: *mut Value) -> (), {
-    // SAFETY: `a` and `b` are live `BLOB` `Value`s; allocates disjoint result before clearing `a`.
-    unsafe {
-        let dest = Blob::alloc_new();
-        let s1 = blob_bytes(&*a);
-        let s2 = blob_bytes(&*b);
-        if let Some(total) = s1.len().checked_add(s2.len())
-            && let Ok(n) = i32::try_from(total)
-        {
-            garray::grow(ptr::addr_of_mut!(dest.array), n);
-            dest.array.len = n;
-            let dst = blob_bytes_mut(dest);
-            dst[..s1.len()].copy_from_slice(s1);
-            dst[s1.len()..].copy_from_slice(s2);
-        }
-        clear_val(&mut *a);
-        (*a).set_blob(Some(dest));
+/// Blob `a + b`: replaces `a` with a freshly allocated concatenation of both blobs.
+pub(crate) fn eval_addblob(a: &mut Value, b: &Value) {
+    let dest = Blob::alloc_new();
+    let s1 = blob_bytes(a);
+    let s2 = blob_bytes(b);
+    if let Some(total) = s1.len().checked_add(s2.len())
+        && let Ok(n) = i32::try_from(total)
+    {
+        // SAFETY: `dest.array` is the byte `garray_T` of the blob allocated above.
+        unsafe { garray::grow(ptr::addr_of_mut!(dest.array), n) };
+        dest.array.len = n;
+        let dst = blob_bytes_mut(dest);
+        dst[..s1.len()].copy_from_slice(s1);
+        dst[s1.len()..].copy_from_slice(s2);
     }
-});
-expression!(eval_addlist, reovim_eval_addlist, (e, a: *mut Value, b: *mut Value) -> i32, {
-    // SAFETY: temporary is initialized by concatenation before replacing the first operand.
-    unsafe {
-        let mut temp = empty_value();
-        if list_concat((*a).data.list, (*b).data.list, &mut temp) == 0 {
-            clear_value(a);
-            clear_value(b);
-            return 0;
-        }
-        clear_value(a);
-        ptr::write(a, temp);
-        1
+    clear_val(a);
+    a.set_blob(Some(dest));
+}
+/// List `a + b`: replaces `a` with a new list holding the items of both (`b` is cleared on failure).
+pub(crate) fn eval_addlist(a: &mut Value, b: &mut Value) -> i32 {
+    let mut temp = empty_value();
+    // SAFETY: both operands are `LIST` values whose `data.list` is null or a live `list_T`.
+    let concatenated = unsafe { list_concat(a.data.list, b.data.list, &mut temp) } != 0;
+    clear_val(a);
+    if !concatenated {
+        clear_val(b);
+        return 0;
     }
-});
+    *a = temp;
+    1
+}
 expression!(grow_string_tv, reovim_grow_string_tv, (e, a: *mut Value, s: *const u8) -> i32, {
     // SAFETY: retain the original realloc/memmove input contract and allocation ownership.
     unsafe {
@@ -1053,28 +1051,32 @@ expression!(grow_string_tv, reovim_grow_string_tv, (e, a: *mut Value, s: *const 
         1
     }
 });
-expression!(eval_concat_str, reovim_eval_concat_str, (e, a: *mut Value, b: *mut Value) -> i32, {
-    // SAFETY: `a` and `b` are live `Value`s; handles self-aliasing (`a == b`) safely before mutating `a`.
-    unsafe {
-        let mut one = [0u8; 65];
-        let mut two = [0u8; 65];
-        let s1 = safe_tv::get_string_buf(&*a, &mut one).unwrap_or(c"");
-        let Some(s2) = safe_tv::get_string_buf(&*b, &mut two) else {
-            clear_val(&mut *a);
-            clear_val(&mut *b);
-            return 0;
-        };
-        if !ptr::eq(a, b) && grow_string_tv(e, a, s2.as_ptr().cast()) == 1 {
-            return 1;
-        }
-        let mut combined = Vec::with_capacity(s1.to_bytes().len() + s2.to_bytes().len());
-        combined.extend_from_slice(s1.to_bytes());
-        combined.extend_from_slice(s2.to_bytes());
-        clear_val(&mut *a);
-        safe_tv::set_string_bytes(&mut *a, &combined);
-        1
+/// String `a .. b`: appends `b` to `a` in place when `a` owns a string, else rebuilds `a`.
+pub(crate) fn eval_concat_str(e: &ExpressionFrame, a: &mut Value, b: &mut Value) -> i32 {
+    // A non-string `a` is converted (and may report its error) before `b`, as in C.
+    let mut one = [0u8; 65];
+    let prefix = (a.kind != STRING).then(|| {
+        safe_tv::get_string_buf(a, &mut one)
+            .unwrap_or(c"")
+            .to_bytes()
+            .to_vec()
+    });
+    let mut two = [0u8; 65];
+    let Some(s2) = safe_tv::get_string_buf(b, &mut two) else {
+        clear_val(a);
+        clear_val(b);
+        return 0;
+    };
+    // SAFETY: `a` is a live `Value`; `s2` is a NUL-terminated string owned by `b` or `two`.
+    if prefix.is_none() && unsafe { grow_string_tv(e, a, s2.as_ptr().cast()) } == 1 {
+        return 1;
     }
-});
+    let mut combined = prefix.unwrap_or_default();
+    combined.extend_from_slice(s2.to_bytes());
+    clear_val(a);
+    safe_tv::set_string_bytes(a, &combined);
+    1
+}
 #[inline]
 fn trim_trailing_newline_len(bytes: &[u8], keep: bool) -> usize {
     if !keep && bytes.last() == Some(&b'\n') {

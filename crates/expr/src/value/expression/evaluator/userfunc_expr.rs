@@ -659,21 +659,21 @@ fn eval_leader(op: u8, out: &mut Value) -> bool {
 }
 
 fn eval_arith_binop(op: u8, kind: i32, out: &mut Value, rhs: &mut Value) -> bool {
-    // SAFETY: `out` and `rhs` are initialized `Value`s on the main editor thread.
-    let ok = unsafe {
-        match op {
-            b'.' => crate::value::expression::reovim_eval_concat_str(out, rhs) != 0,
-            b'+' if kind == BLOB && rhs.kind == BLOB => {
-                crate::value::expression::reovim_eval_addblob(out, rhs);
-                true
-            }
-            b'+' if kind == LIST && rhs.kind == LIST => {
-                crate::value::expression::reovim_eval_addlist(out, rhs) != 0
-            }
-            b'+' | b'-' => reovim_eval_addsub_number(out, rhs, i32::from(op)) != 0,
-            // eval_multdiv_number releases both operands itself.
-            _ => return reovim_eval_multdiv_number(out, rhs, i32::from(op)) != 0,
+    let ok = match op {
+        b'.' => {
+            let frame = crate::value::expression::ExpressionFrame::new();
+            crate::value::expression::eval_concat_str(&frame, out, rhs) != 0
         }
+        b'+' if kind == BLOB && rhs.kind == BLOB => {
+            crate::value::expression::eval_addblob(out, rhs);
+            true
+        }
+        b'+' if kind == LIST && rhs.kind == LIST => {
+            crate::value::expression::eval_addlist(out, rhs) != 0
+        }
+        b'+' | b'-' => eval_addsub_number_val(out, rhs, i32::from(op)) != 0,
+        // eval_multdiv_number releases both operands itself.
+        _ => return eval_multdiv_number_val(out, rhs, i32::from(op)) != 0,
     };
     if ok {
         TypvalMut::from_mut(rhs).clear();

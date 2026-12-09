@@ -914,7 +914,7 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
     // SAFETY: `*arg` points to `.` or `[` subscript syntax; `ret` and optional `context` are live.
     unsafe {
         let evaluate = is_evaluating(context.as_ref());
-        if check_can_index(e, ret, evaluate, verbose) == 0 {
+        if check_can_index_val(&*ret, evaluate, verbose) == 0 {
             return 0;
         }
         let mut first = OwnedValue::empty();
@@ -3826,7 +3826,7 @@ pub unsafe extern "C-unwind" fn reovim_f_slice(args: *mut Value, ret: *mut Value
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {
         let frame = fresh_frame();
-        if check_can_index(&frame, args, true, false) != 1 {
+        if check_can_index_val(&*args, true, false) != 1 {
             return;
         }
         safe_tv::copy_temporary(&*args, &mut *ret);

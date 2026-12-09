@@ -1047,10 +1047,10 @@ unsafe fn eval5(
                 let result = if op == b'.' {
                     eval_concat_str(&e.expression, ret_ref, rhs)
                 } else if op == b'+' && ret_ref.kind == BLOB && rhs.kind == BLOB {
-                    eval_addblob(&e.expression, ret_ref, rhs);
+                    eval_addblob(ret_ref, rhs);
                     1
                 } else if op == b'+' && ret_ref.kind == LIST && rhs.kind == LIST {
-                    eval_addlist(&e.expression, ret_ref, rhs)
+                    eval_addlist(ret_ref, rhs)
                 } else {
                     eval_addsub_number_val(ret_ref, rhs, i32::from(op))
                 };
@@ -1142,10 +1142,6 @@ fn eval_addsub_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
     }
     1
 }
-evaluation!(eval_addsub_number, reovim_eval_addsub_number, (_e, a: *mut Value, b: *mut Value, op: i32) -> i32, {
-    // SAFETY: `a` and `b` are live mutable `Value` pointers supplied by the caller.
-    unsafe { eval_addsub_number_val(&mut *a, &mut *b, op) }
-});
 fn eval_multdiv_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
     let mut floating = false;
     let mut fa = 0.0;
@@ -1214,10 +1210,6 @@ fn eval_multdiv_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
     }
     1
 }
-evaluation!(eval_multdiv_number, reovim_eval_multdiv_number, (_e, a: *mut Value, b: *mut Value, op: i32) -> i32, {
-    // SAFETY: `a` and `b` are live mutable `Value` pointers supplied by the caller.
-    unsafe { eval_multdiv_number_val(&mut *a, &mut *b, op) }
-});
 evaluation!(eval7_leader, reovim_eval7_leader, (_e, ret: *mut Value, numeric_only: bool, start: *const u8, end: *mut *const u8) -> i32, {
     // SAFETY: reverse traversal stops within the original source span, preserving float-to-bool behavior.
     unsafe {
@@ -1268,15 +1260,6 @@ fn check_can_index_val(ret: &Value, evaluate: bool, verbose: bool) -> i32 {
         safe_tv::emit_error(message);
     }
     0
-}
-unsafe fn check_can_index(
-    _e: &EvaluatorFrame,
-    ret: *mut Value,
-    evaluate: bool,
-    verbose: bool,
-) -> i32 {
-    // SAFETY: `ret` is a live `Value` pointer supplied by the caller.
-    unsafe { check_can_index_val(&*ret, evaluate, verbose) }
 }
 unsafe fn eval_env_var(
     e: &EvaluatorFrame,
@@ -1932,10 +1915,6 @@ fn eval_expr_valid_arg_val(tv: &Value) -> bool {
     let r = TypvalRef::from_ref(tv);
     !r.is_unknown() && r.as_str_bytes() != Some(b"")
 }
-evaluation!(eval_expr_valid_arg, reovim_eval_expr_valid_arg, (_e, tv: *const Value) -> bool, {
-    // SAFETY: `tv` is a live `Value` pointer supplied by the caller.
-    unsafe { eval_expr_valid_arg_val(&*tv) }
-});
 evaluation!(eval_expr_to_bool, reovim_eval_expr_to_bool, (e, expr: *const Value, error: *mut bool) -> bool, {
     let mut argv = empty_value();
     let mut ret = empty_value();
