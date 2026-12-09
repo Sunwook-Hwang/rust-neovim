@@ -45,13 +45,7 @@ fn set_exiting(val: bool) {
 
 #[inline]
 fn ui_client_channel_id() -> u64 {
-    // SAFETY: Accessed on the editor main thread during process exit.
-    unsafe {
-        *crate::startup::globals_retired::ui_client_channel_id
-            .get()
-            .cast_const()
-            .cast::<u64>()
-    }
+    reovim_base::editor_globals::ui_client_channel_id()
 }
 
 #[inline]

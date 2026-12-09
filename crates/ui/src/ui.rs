@@ -675,15 +675,10 @@ pub fn refresh() {
     let cb_ext = with_ui_event_cbs(|reg| reg.cb_ext);
     let merged_ext = merge_ui_extensions(extensions, cb_ext);
     let had_messages = with_ui_state(|s| s.set_extensions(merged_ext));
-    // SAFETY: Main-thread UI refresh accesses live `ui_client_channel_id`, `UI_EXT`,
+    // SAFETY: Main-thread UI refresh accesses live `UI_EXT`,
     // options, message state, and `p_lz` while updating UI capabilities and screen size.
     unsafe {
-        if *crate::startup::globals_retired::ui_client_channel_id
-            .get()
-            .cast_const()
-            .cast::<u64>()
-            != 0
-        {
+        if reovim_base::editor_globals::ui_client_channel_id() != 0 {
             std::process::abort();
         }
         *ui_hf::extensions().cast::<[bool; EXT_COUNT]>() = merged_ext;
@@ -929,14 +924,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(ui: *mut RemoteUi, channel: u64) 
     unsafe {
         let attached = AttachedUi::from_ffi(ui);
         let ui_ext = attached.as_ref().extensions;
-        if !ui_ext[6]
-            && !ui_ext[9]
-            && *crate::startup::globals_retired::ui_client_channel_id
-                .get()
-                .cast_const()
-                .cast::<u64>()
-                == 0
-        {
+        if !ui_ext[6] && !ui_ext[9] && reovim_base::editor_globals::ui_client_channel_id() == 0 {
             crate::compositor::reovim_ui_comp_attach(attached.as_ptr());
         }
         *ui_hf::count() = with_ui_state(|s| s.attach_ui(attached));
@@ -1207,13 +1195,7 @@ pub fn reovim_ui_flush() {
     let trace_t0 = crate::key_trace::enter_stage();
     // SAFETY: Main-thread UI flush accesses live editor globals, windows, and UI dispatchers.
     unsafe {
-        debug_assert_eq!(
-            *crate::startup::globals_retired::ui_client_channel_id
-                .get()
-                .cast_const()
-                .cast::<u64>(),
-            0
-        );
+        debug_assert_eq!(reovim_base::editor_globals::ui_client_channel_id(), 0);
         let win_busy = crate::value::window::host::curwin_live()
             .is_some_and(|w| w.is_floating() && w.is_hidden());
         let should_be_busy = (*crate::startup::globals_retired::State

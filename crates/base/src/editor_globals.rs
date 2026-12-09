@@ -205,6 +205,7 @@ static NORMAL_FG: AtomicI32 = AtomicI32::new(-1);
 static NORMAL_BG: AtomicI32 = AtomicI32::new(-1);
 static INCLUDE_DEFAULT: AtomicI32 = AtomicI32::new(0);
 static DID_CURSORHOLD: AtomicBool = AtomicBool::new(true);
+static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2648,6 +2649,18 @@ pub fn set_did_cursorhold(value: bool) {
     DID_CURSORHOLD.store(value, Ordering::Relaxed);
 }
 
+/// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
+#[inline]
+pub fn ui_client_channel_id() -> u64 {
+    UI_CLIENT_CHANNEL_ID.load(Ordering::Relaxed)
+}
+
+/// Set `ui_client_channel_id`.
+#[inline]
+pub fn set_ui_client_channel_id(value: u64) {
+    UI_CLIENT_CHANNEL_ID.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3530,5 +3543,10 @@ mod tests {
         set_did_cursorhold(false);
         assert!(!did_cursorhold());
         set_did_cursorhold(true);
+
+        assert_eq!(ui_client_channel_id(), 0);
+        set_ui_client_channel_id(42);
+        assert_eq!(ui_client_channel_id(), 42);
+        set_ui_client_channel_id(0);
     }
 }

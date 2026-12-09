@@ -53,12 +53,6 @@ pub mod proc_hf {
     pub fn main_loop() -> *mut c_void {
         crate::startup::globals_retired::main_loop.get().cast()
     }
-    #[inline(always)]
-    pub fn ui_channel() -> *mut u64 {
-        crate::startup::globals_retired::ui_client_channel_id
-            .get()
-            .cast()
-    }
 }
 pub unsafe fn native_host() -> &'static Host {
     &0

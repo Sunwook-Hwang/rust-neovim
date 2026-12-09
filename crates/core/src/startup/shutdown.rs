@@ -308,11 +308,7 @@ pub(crate) fn reovim_free_all_mem() {
         check_quickfix_busy();
         decor_free_all_mem();
         drawline_free_all_mem();
-        if *crate::startup::globals_retired::ui_client_channel_id
-            .get()
-            .cast::<u64>()
-            != 0
-        {
+        if reovim_base::editor_globals::ui_client_channel_id() != 0 {
             ui_client_free_all_mem();
         }
         reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();

@@ -790,17 +790,7 @@ pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
 }
 
 pub unsafe extern "C" fn getout(exitval: c_int) -> ! {
-    #[cfg(debug_assertions)]
-    {
-        // SAFETY: Reading `ui_client_channel_id` on the main thread for debug invariant check.
-        let channel_id = unsafe {
-            *globals_retired::ui_client_channel_id
-                .get()
-                .cast_const()
-                .cast::<u64>()
-        };
-        debug_assert_eq!(channel_id, 0);
-    }
+    debug_assert_eq!(reovim_base::editor_globals::ui_client_channel_id(), 0);
     let code = reovim_getout(exitval);
     exit_process(code)
 }

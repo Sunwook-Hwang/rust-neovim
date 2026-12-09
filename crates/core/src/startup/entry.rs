@@ -164,7 +164,7 @@ unsafe fn prespawn_tui_server(params: &Params) -> bool {
         if channel == 0 {
             return false;
         }
-        *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
+        reovim_base::editor_globals::set_ui_client_channel_id(channel);
         host::startup_time_msg(c"ui client server spawned");
         true
     }
@@ -242,13 +242,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> *mut c_char {
             let server_addr = params.server_addr;
             remote::remote_request(params, remote_idx, server_addr, argc, argv, builtin);
         }
-        if builtin
-            && *globals_retired::ui_client_channel_id
-                .get()
-                .cast_const()
-                .cast::<u64>()
-                == 0
-        {
+        if builtin && reovim_base::editor_globals::ui_client_channel_id() == 0 {
             *globals_retired::ui_client_forward_stdin
                 .get()
                 .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
@@ -261,24 +255,12 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> *mut c_char {
                 host::entry_stderr_text(c"Failed to start Nvim server!\n");
                 host::os_exit(1);
             }
-            *globals_retired::ui_client_channel_id.get().cast::<u64>() = channel;
+            reovim_base::editor_globals::set_ui_client_channel_id(channel);
         }
-        if *globals_retired::ui_client_channel_id
-            .get()
-            .cast_const()
-            .cast::<u64>()
-            != 0
-        {
+        if reovim_base::editor_globals::ui_client_channel_id() != 0 {
             ui_client_run();
         }
-        debug_assert!(
-            *globals_retired::ui_client_channel_id
-                .get()
-                .cast_const()
-                .cast::<u64>()
-                == 0
-                && !builtin
-        );
+        debug_assert!(reovim_base::editor_globals::ui_client_channel_id() == 0 && !builtin);
         if !server_init(params.listen_addr.cast()) {
             host::entry_server_error();
         }

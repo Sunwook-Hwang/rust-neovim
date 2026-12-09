@@ -19,7 +19,7 @@ use crate::ffi::libc_ext::fputs;
 use crate::os_time::entry_os_localtime as os_localtime;
 use crate::paths::path_tail;
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
-use crate::startup::globals_retired::{g_stats, ui_client_channel_id};
+use crate::startup::globals_retired::g_stats;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str as get_vim_var_str;
@@ -83,7 +83,7 @@ unsafe extern "C" fn reovim_log_identity(
 
 unsafe fn log_output(scratch: *mut u8, size: usize) -> records::Output {
     records::Output {
-        ui: unsafe { *(ui_client_channel_id.get().cast_const().cast::<u64>()) != 0 },
+        ui: reovim_base::editor_globals::ui_client_channel_id() != 0,
         scratch,
         capacity: size,
         time: reovim_log_timestamp,

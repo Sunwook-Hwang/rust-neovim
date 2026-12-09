@@ -1,7 +1,7 @@
 //! Connect the startup RPC client and interpret vim._cs_remote's response.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{globals_retired, main_retired as host, params::StartupParams};
+use super::{main_retired as host, params::StartupParams};
 use crate::{
     environment::access::os_getenv_noalloc,
     event::socket::is_tcp_address,
@@ -148,7 +148,7 @@ pub(super) unsafe fn remote_request(
                 );
                 host::os_exit(1);
             }
-            *globals_retired::ui_client_channel_id.get().cast::<u64>() = id;
+            reovim_base::editor_globals::set_ui_client_channel_id(id);
             return;
         }
         let mut err = ApiError {

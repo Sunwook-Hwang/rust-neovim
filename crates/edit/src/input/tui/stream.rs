@@ -102,13 +102,10 @@ pub fn send(name: &CStr, args: &mut [ApiObject]) {
         capacity: args.len(),
         items: args.as_mut_ptr(),
     };
-    // SAFETY: `name` is a valid `&CStr`, `args` backs `array` for the call, and `ui_client_channel_id` is live.
+    // SAFETY: `name` is a valid `&CStr` and `args` backs `array` for the call.
     unsafe {
         rpc_channel::reovim_rpc_channel_rpc_send_event(
-            *crate::startup::globals_retired::ui_client_channel_id
-                .get()
-                .cast_const()
-                .cast::<u64>(),
+            reovim_base::editor_globals::ui_client_channel_id(),
             name.as_ptr().cast(),
             array,
         );

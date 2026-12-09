@@ -852,11 +852,12 @@ unsafe extern "C" fn close_event(argv: *mut *mut c_void) {
         let (ch_id, streamtype, detach) = live.with(|c| (c.id, c.kind, c.detach));
         channel::decref(ch);
         reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(ch_id, ptr::null_mut(), false);
-        let is_ui = *retired::ui_channel() != 0 && ch_id == *retired::ui_channel();
+        let ui_chan = reovim_base::editor_globals::ui_client_channel_id();
+        let is_ui = ui_chan != 0 && ch_id == ui_chan;
         if is_ui {
             ui_client_attach_to_restarted_server();
         }
-        let ui_reattached = is_ui && *retired::ui_channel() != ch_id;
+        let ui_reattached = is_ui && reovim_base::editor_globals::ui_client_channel_id() != ch_id;
         if should_exit_on_close(
             streamtype,
             detach,

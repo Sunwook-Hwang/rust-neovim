@@ -291,12 +291,7 @@ pub unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value:
                 write(tui, h.rgb, rgb);
                 write(tui, m.attr, -1i32);
                 render::events::reovim_tui_invalidate(tui, 0, (*g).height, 0, (*g).width);
-                if *crate::startup::globals_retired::ui_client_channel_id
-                    .get()
-                    .cast_const()
-                    .cast::<u64>()
-                    != 0
-                {
+                if reovim_base::editor_globals::ui_client_channel_id() != 0 {
                     send(
                         c"nvim_ui_set_option",
                         &mut [string(b"rgb".as_ptr(), 3), boolean(rgb)],

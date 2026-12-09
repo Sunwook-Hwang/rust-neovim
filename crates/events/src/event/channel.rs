@@ -466,13 +466,6 @@ pub mod channel_hf {
         globals_retired::exiting.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn ui_channel() -> *const u64 {
-        globals_retired::ui_client_channel_id
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn curbuf() -> *mut *mut c_void {
         globals_retired::curbuf.get().cast()
     }
@@ -1152,9 +1145,9 @@ unsafe extern "C" fn proc_exit(_p: *mut c_void, status: i32, ch: Channel) {
         if let Some(term) = term_ptr {
             retired::terminal_close(term, status);
         }
-        if !*channel_hf::exiting() && *channel_hf::ui_channel() == id {
+        if !*channel_hf::exiting() && reovim_base::editor_globals::ui_client_channel_id() == id {
             retired::ui_client_attach_to_restarted_server();
-            if *channel_hf::ui_channel() == id {
+            if reovim_base::editor_globals::ui_client_channel_id() == id {
                 proc::exit_on_closed_native(status);
             }
         }

@@ -34,10 +34,3 @@ pub(crate) fn before_blocking() -> *mut *mut q::Queue {
 pub(crate) fn resize_events_ptr() -> *mut *mut q::Queue {
     resize_events.get().cast()
 }
-#[inline(always)]
-pub(crate) fn ui_channel() -> *const u64 {
-    crate::startup::globals_retired::ui_client_channel_id
-        .get()
-        .cast_const()
-        .cast::<u64>()
-}
