@@ -106,7 +106,7 @@ pub fn reovim_qf_open_find_normal() -> *mut c_void {
 }
 
 fn find_qf_window<'a>(s: &Stack) -> Option<LiveWindow<'a>> {
-    host::windows_live_iter().find(|w| properties::reovim_qf_is_window(w.as_ptr(), s) != 0)
+    properties::find_window_live(s)
 }
 
 fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
@@ -187,17 +187,18 @@ fn find_location_target_win<'a>(number: i32) -> Option<LiveWindow<'a>> {
 }
 
 /// Jumps to a window suitable for opening a location-list target buffer.
-pub(crate) fn reovim_qf_open_location_file(mut p: *mut c_void, number: i32, reference: *mut Stack) {
-    if p.is_null()
-        && let Some(win) = find_location_target_win(number)
-    {
-        p = win.as_ptr();
-    }
+pub(crate) fn reovim_qf_open_location_file(
+    p: Option<LiveWindow<'_>>,
+    number: i32,
+    reference: *mut Stack,
+) {
+    let target = p.or_else(|| find_location_target_win(number));
+    let p = target.map_or(ptr::null_mut(), LiveWindow::as_ptr);
     // SAFETY: `p` is a live `win_T*` on the editor main thread.
     unsafe {
         window::reovim_win_goto(p);
     }
-    if retired::win_ll(p).is_null() && !reference.is_null() {
+    if target.is_none_or(|w| retired::win_ll(w).is_null()) && !reference.is_null() {
         lifecycle::reovim_qf_set_location(p, reference);
     }
 }

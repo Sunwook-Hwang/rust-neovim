@@ -189,15 +189,8 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         );
         let mut s = *super::global();
         assert!(!s.is_null());
-        if !win.is_null() {
-            s = *field(
-                win,
-                if properties::ll_window(win) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                },
-            );
+        if let Some(live_win) = reovim_state::typed_refs::LiveWindow::from_raw(win) {
+            s = properties::window_stack(live_win);
         }
         if !s.is_null() {
             let l = (*s).current_list_ptr();

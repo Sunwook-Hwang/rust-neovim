@@ -47,10 +47,6 @@ fn emit_error(err: QfCommandError) {
     crate::message::emsg_cstr(err.message());
 }
 
-fn find_qf_live_window<'a>(s: *const Stack) -> Option<LiveWindow<'a>> {
-    window::host::windows_live_iter().find(|w| properties::reovim_qf_is_window(w.as_ptr(), s) != 0)
-}
-
 fn format_invalid_action_msg(act: &[u8]) -> Option<std::ffi::CString> {
     let mut msg = Vec::with_capacity(25 + act.len());
     msg.extend_from_slice(b"E927: Invalid action: '");
@@ -65,12 +61,7 @@ pub(crate) fn reovim_qf_command_stack(e: *const Exarg, print: bool) -> *mut Stac
     // SAFETY: `e` is a live `exarg_T*` on the editor main thread.
     let is_loc = unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) };
     if is_loc {
-        let w = retired::current_win();
-        s = if properties::ll_window(w) {
-            retired::win_ll_ref(w)
-        } else {
-            retired::win_ll(w)
-        };
+        s = window::host::curwin_live().map_or(ptr::null_mut(), properties::window_stack);
         if s.is_null() {
             if print {
                 emit_error(QfCommandError::NoLoclist);
@@ -141,18 +132,18 @@ pub(crate) fn reovim_qf_command_valid_index(e: *const Exarg) -> i32 {
     count_valid_index(first, l.index as usize, by_file)
 }
 
-fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
+fn get(quick: bool, w: Option<LiveWindow<'_>>, what: *const Value, ret: *mut Value) {
     // SAFETY: `what` and `ret` are valid `typval_T*` on the editor main thread.
     unsafe {
         let what_ref = TypvalRef::from_ref(&*what);
         if what_ref.is_unknown() {
             let list = value::reovim_tv_list_alloc_ret(ret, -3);
-            if quick || !w.is_null() {
+            if quick || w.is_some() {
                 properties::reovim_qf_export_errors(ptr::null_mut(), w, -1, 0, list);
             }
         } else {
             value::reovim_tv_dict_alloc_ret(ret);
-            if quick || !w.is_null() {
+            if quick || w.is_some() {
                 if what_ref.kind() == TypvalKind::Dict {
                     if let Some(d) = what_ref.as_dict_ptr() {
                         properties::reovim_qf_query_properties(
@@ -240,7 +231,7 @@ fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
 pub(crate) fn reovim_qf_command_get_location(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `getloclist` builtin ABI.
     unsafe {
-        let w = window::reovim_find_win_by_nr_or_id(args);
+        let w = LiveWindow::from_raw(window::reovim_find_win_by_nr_or_id(args));
         get(false, w, args.add(1), ret);
     }
 }
@@ -249,7 +240,7 @@ pub(crate) fn reovim_qf_command_get_location(args: *mut Value, ret: *mut Value) 
 /// Native arguments and owner state obey the corresponding Quickfix command contract.
 pub(crate) fn reovim_qf_command_get_quick(args: *mut Value, ret: *mut Value) {
     // SAFETY: `args` and `ret` follow Neovim `getqflist` builtin ABI.
-    get(true, ptr::null_mut(), args, ret)
+    get(true, None, args, ret)
 }
 
 /// # Safety
@@ -372,7 +363,7 @@ pub(crate) fn reovim_qf_command_bottom(e: *mut Exarg) {
     if s.is_null() {
         return;
     }
-    if let Some(w) = find_qf_live_window(s)
+    if let Some(w) = properties::find_window_live(s)
         && let Some(b) = w.buffer()
     {
         let n = b.line_count();
@@ -387,7 +378,7 @@ pub(crate) fn reovim_qf_command_close(e: *mut Exarg) {
     if s.is_null() {
         return;
     }
-    if let Some(w) = find_qf_live_window(s) {
+    if let Some(w) = properties::find_window_live(s) {
         // SAFETY: `w` is a live main-thread `win_T*`.
         unsafe { window::reovim_win_close(w.as_ptr(), false, false) };
     }

@@ -187,8 +187,13 @@ pub mod upcall_exports {
         qf::display::reovim_qf_display_list(eap.cast());
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_current_entry")]
-    pub extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32 {
-        qf::window_state::reovim_qf_current(wp)
+    /// # Safety
+    /// `wp` is null or a live main-thread `win_T*`.
+    pub unsafe extern "C-unwind" fn reovim_upcall_feat_qf_current_entry(wp: *mut c_void) -> i32 {
+        // SAFETY: The C caller passes null or a live main-thread `win_T*`.
+        qf::window_state::reovim_qf_current(unsafe {
+            reovim_state::typed_refs::LiveWindow::from_raw(wp)
+        })
     }
     #[unsafe(export_name = "reovim_upcall_feat_qf_set_ref_in_quickfix")]
     pub extern "C-unwind" fn reovim_upcall_feat_qf_set_ref_in_quickfix(copy_id: i32) -> bool {

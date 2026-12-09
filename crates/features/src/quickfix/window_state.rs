@@ -7,9 +7,7 @@ use super::{
 use crate::options::field;
 use crate::value::window;
 use core::{ffi::c_void, ptr};
-use reovim_state::typed_refs::{
-    BufferRef, LiveBuffer, LiveWindow, TabpageRef, WindowRef, buf, tab, win,
-};
+use reovim_state::typed_refs::{BufferRef, LiveBuffer, LiveWindow, WindowRef, buf, win};
 
 /// Pure Safe Rust line-number adjustment for a single quickfix entry when lines
 /// `first..=last` change by `amount` (or are deleted when `amount == i32::MAX`)
@@ -68,30 +66,15 @@ pub unsafe extern "C" fn reovim_qf_find_buffer(s: *mut Stack) -> *mut c_void {
             }
             (*s).buffer = 0
         }
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let tp = TabpageRef::from_raw_unchecked(tab);
-            let mut w = if tab == *crate::value::window::host::current_tab() {
-                *crate::value::window::host::first_win()
-            } else {
-                tp.read(tab::FIRST).cast()
-            };
-            while !w.is_null() {
-                let win_ref = WindowRef::from_raw_unchecked(w);
-                if properties::reovim_qf_is_window(w, s) != 0 {
-                    return win_ref.read(win::BUFFER).cast();
-                }
-                w = win_ref.read(win::NEXT).cast();
-            }
-            tab = tp.read(tab::NEXT).cast();
-        }
-        ptr::null_mut()
+        retired::all_tab_windows()
+            .find(|&w| properties::reovim_qf_is_window(w, s) != 0)
+            .map_or(ptr::null_mut(), retired::win_buffer)
     }
 }
-pub(crate) fn reovim_qf_current(w: *mut c_void) -> i32 {
+pub(crate) fn reovim_qf_current(w: Option<LiveWindow<'_>>) -> i32 {
     let mut s = retired::global_stack_ptr();
     assert!(!s.is_null());
-    if properties::ll_window(w) {
+    if let Some(w) = w.filter(|&w| properties::ll_window(w)) {
         s = retired::win_ll_ref(w);
     }
     retired::stack_ref(s)
@@ -101,18 +84,11 @@ pub(crate) fn reovim_qf_current(w: *mut c_void) -> i32 {
 pub(crate) fn reovim_qf_valid_id(w: *mut c_void, id: u32) -> bool {
     let mut s = retired::global_stack_ptr();
     if !w.is_null() {
-        // SAFETY: `current_tab()` is a live main-thread `tabpage_T*`.
-        let valid = unsafe {
-            window::reovim_tabpage_win_valid(*crate::value::window::host::current_tab(), w)
-        };
-        if !valid {
+        // `w` may be stale: only a window still linked into the current tab is dereferenced.
+        let Some(win) = window::host::windows_live_iter().find(|live| live.as_ptr() == w) else {
             return false;
-        }
-        s = if properties::ll_window(w) {
-            retired::win_ll_ref(w)
-        } else {
-            retired::win_ll(w)
         };
+        s = properties::window_stack(win);
     }
     retired::stack_ref(s).is_some_and(|st| st.id_index(id).is_some())
 }
@@ -166,7 +142,7 @@ pub(crate) fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
     // SAFETY: `w` is a live `win_T*` on the editor main thread.
     unsafe {
         if let Some(live_w) = LiveWindow::from_raw(w) {
-            if properties::ll_window(w) {
+            if properties::ll_window(live_w) {
                 sync_parent(live_w);
             } else {
                 sync_reference(live_w);

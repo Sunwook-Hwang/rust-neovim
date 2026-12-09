@@ -272,11 +272,11 @@ fn usable_window(number: i32, new: bool, opened: &mut bool) -> bool {
         window::host::curwin_live().map_or(ptr::null_mut(), |w| w.read(win::LLIST_REF).cast())
     };
     let selected = if reference.is_null() {
-        ptr::null_mut()
+        None
     } else {
-        properties::reovim_qf_find_file_window(reference)
+        properties::find_file_window_live(reference)
     };
-    let mut usable = !selected.is_null();
+    let mut usable = selected.is_some();
     if !usable {
         usable = !open::reovim_qf_open_find_normal().is_null();
     }
@@ -472,8 +472,7 @@ fn edit_buffer(
 
     if snapshot.kind == LIST_KIND_LOCATION {
         let prev_win = window::reovim_win_id2wp(previous_handle);
-        let cur_ll =
-            window::host::curwin_live().map_or(ptr::null_mut(), |w| retired::win_ll(w.as_ptr()));
+        let cur_ll = window::host::curwin_live().map_or(ptr::null_mut(), retired::win_ll);
         if prev_win.is_null() && cur_ll != ptr::from_mut(stack) {
             jump_error(JumpError::WinClosed);
             *opened = false;

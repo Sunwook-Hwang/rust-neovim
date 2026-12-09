@@ -342,9 +342,9 @@ pub extern "C-unwind" fn reovim_qf_view(split: bool) {
     unsafe {
         let mut s = super::retired::global_stack_ptr();
         assert!(!s.is_null());
-        let curwin = super::retired::current_win();
-        let is_ll = properties::ll_window(curwin);
-        if is_ll {
+        let curwin = crate::value::window::host::curwin_live();
+        let is_ll = curwin.is_some_and(properties::ll_window);
+        if let Some(curwin) = curwin.filter(|_| is_ll) {
             s = super::retired::win_ll_ref(curwin);
         }
         if s.is_null() || (*s).current_list().is_none_or(super::List::is_empty) {

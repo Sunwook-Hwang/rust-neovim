@@ -281,7 +281,6 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::text::reovim_save_upper as save_upper;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf as word;
     pub(crate) use crate::value::typval_retired::reovim_value_translate as translate;
-    pub(crate) use reovim_expr::value::expression::text::reovim_str_foldcase as foldcase;
     #[inline]
     pub(crate) unsafe fn error(kind: i32, s: *const u8) {
         // SAFETY: `error` upholds native syntax pointer, GArray, and host lifetime invariants.
@@ -926,14 +925,12 @@ fn syn_extmatch_equal(ic: bool, left: *mut ExtMatch, right: *mut ExtMatch) -> bo
 }
 
 fn syn_foldcase_into<'a>(src: &[u8], dst: &'a mut [u8]) -> &'a [u8] {
-    // SAFETY: `src` is valid for `src.len()` bytes and `dst` is writable for `dst.len()` bytes.
-    unsafe {
-        syn_hf::foldcase(
-            src.as_ptr(),
-            src.len() as i32,
-            dst.as_mut_ptr(),
-            dst.len() as i32,
-        );
+    let cap = dst.len().saturating_sub(1);
+    let folded =
+        reovim_expr::value::expression::text::str_foldcase(&src[..src.len().min(cap)], Some(cap));
+    dst[..folded.len()].copy_from_slice(&folded);
+    if let Some(nul) = dst.get_mut(folded.len()) {
+        *nul = 0;
     }
     core::ffi::CStr::from_bytes_until_nul(dst).map_or(dst, core::ffi::CStr::to_bytes)
 }

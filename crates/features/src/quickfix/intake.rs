@@ -196,15 +196,8 @@ pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
             command::reovim_qf_command_title(*(*e).cmdlinep),
             encoding,
         );
-        if !win.is_null() {
-            s = *field(
-                win,
-                if properties::ll_window(win) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                },
-            );
+        if let Some(live_win) = reovim_state::typed_refs::LiveWindow::from_raw(win) {
+            s = properties::window_stack(live_win);
             if s.is_null() {
                 super::reovim_qf_decrement_busy();
                 return;

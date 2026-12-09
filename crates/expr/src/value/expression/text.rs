@@ -2138,6 +2138,21 @@ fn foldcase_bytes(
     out
 }
 
+/// Case-folds `input` (`str_foldcase()`), stopping before the result exceeds `max_len` bytes.
+pub fn str_foldcase(input: &[u8], max_len: Option<usize>) -> Vec<u8> {
+    foldcase_bytes(
+        input,
+        max_len,
+        |rest| {
+            let (step, c) = crate::utf8::decode_with_length_slice(rest);
+            (c, step)
+        },
+        |c| retired::mb_tolower(c),
+        |c, buf| crate::unicode::char2bytes_slice(c, buf),
+        |rest| step_slice(rest, true),
+    )
+}
+
 /// # Safety
 /// `source` is valid for `original_len` bytes; when non-null, `buffer` has `capacity` writable bytes.
 pub unsafe extern "C" fn reovim_str_foldcase(
@@ -2159,17 +2174,7 @@ pub unsafe extern "C" fn reovim_str_foldcase(
     };
     // SAFETY: `source` is valid for `len` readable bytes.
     let input = unsafe { core::slice::from_raw_parts(source, len) };
-    let folded = foldcase_bytes(
-        input,
-        max_len,
-        |rest| {
-            let (step, c) = crate::utf8::decode_with_length_slice(rest);
-            (c, step)
-        },
-        |c| retired::mb_tolower(c),
-        |c, buf| crate::unicode::char2bytes_slice(c, buf),
-        |rest| step_slice(rest, true),
-    );
+    let folded = str_foldcase(input, max_len);
     if allocated {
         alloc_nul_terminated(&folded)
     } else {

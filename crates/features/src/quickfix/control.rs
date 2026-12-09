@@ -13,6 +13,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_state::typed_refs::LiveWindow;
 const BUFFER_FORMAT: usize = 10824;
 const WINDOW_HISTORY: usize = 1000;
 /// Initializes or appends quickfix/location-list entries from an input source.
@@ -201,21 +202,13 @@ pub(crate) fn reovim_qf_copy_list(from: *mut List, to: *mut List) -> i32 {
         1
     }
 }
-fn window_stack(w: *mut c_void) -> *mut Stack {
-    let buffer = retired::win_buffer(w);
-    let reference = retired::win_ll_ref(w);
-    if retired::is_qf_buf(buffer) && !reference.is_null() {
-        reference
-    } else {
-        retired::win_ll(w)
-    }
-}
 /// # Safety
 /// Arguments satisfy the original Quickfix controller contract.
 pub(crate) fn reovim_qf_copy_stack(from: *mut c_void, to: *mut c_void) {
     // SAFETY: `from` and `to` are live `win_T*` on the editor main thread.
     unsafe {
-        let source = window_stack(from);
+        let source =
+            LiveWindow::from_raw(from).map_or(ptr::null_mut(), super::properties::window_stack);
         if source.is_null() {
             return;
         }

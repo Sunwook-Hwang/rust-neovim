@@ -120,53 +120,43 @@ pub(super) fn stack_ref(s: *const Stack) -> Option<&'static Stack> {
 const WIN_LLIST: FieldOffset<WindowTag, *mut c_void> =
     FieldOffset::new(crate::quickfix::OFF_WIN_LL);
 
-/// Safe read of `w->w_buffer` for a live main-thread `win_T*` (null if `w` is null).
+/// `w->w_buffer` of a live window (null when the window has no buffer).
 #[inline]
-pub(super) fn win_buffer(w: *const c_void) -> *mut c_void {
-    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
-    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
-    win.and_then(LiveWindow::buffer)
-        .map_or(ptr::null_mut(), LiveBuffer::as_ptr)
+pub(super) fn win_buffer(w: LiveWindow<'_>) -> *mut c_void {
+    w.buffer().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
 }
 
-/// Safe read of `w->w_next` for a live main-thread `win_T*` (null if `w` is null).
+/// `w->w_llist` of a live window.
 #[inline]
-pub(super) fn win_next(w: *const c_void) -> *mut c_void {
-    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
-    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
-    win.and_then(LiveWindow::next)
-        .map_or(ptr::null_mut(), LiveWindow::as_ptr)
+pub(super) fn win_ll(w: LiveWindow<'_>) -> *mut Stack {
+    w.read(WIN_LLIST).cast()
 }
 
-/// Safe read of `w->handle` for a live main-thread `win_T*` (`0` if `w` is null).
+/// `w->w_llist_ref` of a live window.
 #[inline]
-pub(super) fn win_handle(w: *const c_void) -> i32 {
-    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
-    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
-    win.map_or(0, LiveWindow::handle)
+pub(super) fn win_ll_ref(w: LiveWindow<'_>) -> *mut Stack {
+    w.read(win::LLIST_REF).cast()
 }
 
-/// Safe read of `w->w_llist` for a live main-thread `win_T*` (null if `w` is null).
-#[inline]
-pub(super) fn win_ll(w: *const c_void) -> *mut Stack {
-    // SAFETY: When non-null, `w` is a live main-thread `win_T*` with `w_llist` at `OFF_WIN_LL`.
-    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
-    win.map_or(ptr::null_mut(), |live| live.read(WIN_LLIST).cast())
+/// `FOR_ALL_TAB_WINDOWS`: every window of every tab page, in tab order.
+pub(super) fn all_tab_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
+    use crate::value::window::host;
+    let current_tab = host::curtab_live().map(|t| t.as_ptr());
+    host::tabpages_live_iter().flat_map(move |tab| {
+        let first = if Some(tab.as_ptr()) == current_tab {
+            host::firstwin_live()
+        } else {
+            tab.first_win()
+        };
+        core::iter::successors(first, |w| w.next())
+    })
 }
 
-/// Safe read of `w->w_llist_ref` for a live main-thread `win_T*` (null if `w` is null).
+/// Whether a window displays a quickfix/location-list buffer (`bt_quickfix(w->w_buffer)`).
 #[inline]
-pub(super) fn win_ll_ref(w: *const c_void) -> *mut Stack {
-    // SAFETY: When non-null, `w` is a live main-thread `win_T*`.
-    let win = unsafe { LiveWindow::from_raw(w.cast_mut()) };
-    win.map_or(ptr::null_mut(), |live| live.read(win::LLIST_REF).cast())
-}
-
-/// Safe read of `reovim_buffer_type(buf, 2)` (whether `buf` is a quickfix buffer).
-#[inline]
-pub(super) fn is_qf_buf(buf: *mut c_void) -> bool {
-    // SAFETY: `buf` is a live main-thread `buf_T*`.
-    unsafe { crate::storage::buffer::reovim_buffer_type(buf, 2) }
+pub(super) fn shows_qf_buf(w: LiveWindow<'_>) -> bool {
+    w.buffer()
+        .is_some_and(|b| super::open::is_type(b, super::open::BufType::Quickfix))
 }
 
 pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
@@ -695,11 +685,7 @@ mod runtime_state_tests {
         assert!(current_win().is_null());
         assert!(global_stack_ptr().is_null());
         assert!(stack_ref(ptr::null()).is_none());
-        assert!(win_buffer(ptr::null()).is_null());
-        assert!(win_next(ptr::null()).is_null());
-        assert_eq!(win_handle(ptr::null()), 0);
-        assert!(win_ll(ptr::null()).is_null());
-        assert!(win_ll_ref(ptr::null()).is_null());
+        assert_eq!(all_tab_windows().count(), 0);
 
         assert!(pop_delete_queue().is_none());
         let p1 = ptr::without_provenance_mut::<Stack>(0x1000);

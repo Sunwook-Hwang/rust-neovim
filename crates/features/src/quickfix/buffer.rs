@@ -67,15 +67,19 @@ pub(crate) fn reovim_qf_buffer_position(s: *mut Stack, old: i32) -> bool {
         let n = retired::stack_ref(s)
             .and_then(Stack::current_slot)
             .map_or(0, |l| l.index);
-        let w = properties::reovim_qf_find_window(s);
-        if !w.is_null() && n <= (*lines(retired::win_buffer(w))).count && old != n {
+        let found = properties::find_window_live(s);
+        if let Some(live) = found
+            && n <= (*lines(retired::win_buffer(live))).count
+            && old != n
+        {
+            let w = live.as_ptr();
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::REDRAW_TOP) = old.min(n);
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .field(reovim_state::typed_refs::win::REDRAW_BOT) = old.max(n);
             reovim_qf_buffer_goto(w, n);
         }
-        !w.is_null()
+        found.is_some()
     }
 }
 /// Refreshes `w:quickfix_title` across all windows showing `s`.
@@ -84,27 +88,11 @@ pub(crate) fn reovim_qf_buffer_titles(s: *mut Stack) {
     unsafe {
         let l = (*s).current_list_ptr();
         let saved = *crate::value::window::host::current_win();
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let mut w = if tab == *crate::value::window::host::current_tab() {
-                *crate::value::window::host::first_win()
-            } else {
-                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .field(reovim_state::typed_refs::tab::FIRST)
-                    .cast()
-            };
-            while !w.is_null() {
-                if properties::reovim_qf_is_window(w, s) != 0 {
-                    *crate::value::window::host::current_win() = w;
-                    reovim_qf_buffer_title(l);
-                }
-                w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::NEXT)
-                    .cast();
+        for w in retired::all_tab_windows() {
+            if properties::reovim_qf_is_window(w, s) != 0 {
+                *crate::value::window::host::current_win() = w.as_ptr();
+                reovim_qf_buffer_title(l);
             }
-            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .field(reovim_state::typed_refs::tab::NEXT)
-                .cast();
         }
         *crate::value::window::host::current_win() = saved;
     }
@@ -259,20 +247,14 @@ pub(crate) fn reovim_qf_buffer_update(s: *mut Stack, old: *mut Entry) {
         let old_bytes = retired::get_region_bytecount(b, 1, old_count, 0, old_end);
         let mut winid = 0;
         if (*s).kind == 1 {
-            let cur = retired::current_win();
-            let w = if retired::win_ll(cur) == s {
-                cur
-            } else {
-                let mut w = properties::reovim_qf_find_file_window(s);
-                if w.is_null() {
-                    w = properties::reovim_qf_find_window(s);
-                }
-                if w.is_null() {
-                    return;
-                }
-                w
+            let w = crate::value::window::host::curwin_live()
+                .filter(|&cur| retired::win_ll(cur) == s)
+                .or_else(|| properties::find_file_window_live(s))
+                .or_else(|| properties::find_window_live(s));
+            let Some(w) = w else {
+                return;
             };
-            winid = retired::win_handle(w);
+            winid = w.handle();
         }
         super::reovim_qf_increment_busy();
         let mut save = retired::empty_autocmd_save();

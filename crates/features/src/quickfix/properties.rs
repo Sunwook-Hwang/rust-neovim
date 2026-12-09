@@ -3,25 +3,29 @@ use super::{Entry, List, Stack, control, retired};
 use crate::safe_facade::{DictMut, DictRef};
 use crate::value::{self, Dict, DictItem, List as Values, Value, window};
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::LiveWindow;
 
-pub(super) fn ll_window(w: *const c_void) -> bool {
-    let b = retired::win_buffer(w);
-    retired::is_qf_buf(b) && !retired::win_ll_ref(w).is_null()
+pub(super) fn ll_window(w: LiveWindow<'_>) -> bool {
+    retired::shows_qf_buf(w) && !retired::win_ll_ref(w).is_null()
 }
 
-fn stack(w: *const c_void) -> *mut Stack {
-    if w.is_null() {
-        retired::global_stack_ptr()
-    } else if ll_window(w) {
+/// The stack a window's list commands act on: its referenced location list when `w` is a
+/// location-list window, otherwise its own location list.
+pub(super) fn window_stack(w: LiveWindow<'_>) -> *mut Stack {
+    if ll_window(w) {
         retired::win_ll_ref(w)
     } else {
         retired::win_ll(w)
     }
 }
 
-pub fn reovim_qf_is_window(w: *const c_void, s: *const Stack) -> i32 {
+fn stack(w: Option<LiveWindow<'_>>) -> *mut Stack {
+    w.map_or_else(retired::global_stack_ptr, window_stack)
+}
+
+pub fn reovim_qf_is_window(w: LiveWindow<'_>, s: *const Stack) -> i32 {
     let b = retired::win_buffer(w);
-    if window::reovim_buf_valid(b) && retired::is_qf_buf(b) {
+    if window::reovim_buf_valid(b) && retired::shows_qf_buf(w) {
         let r = retired::win_ll_ref(w) as *const Stack;
         let kind = retired::stack_ref(s).map_or(-1, |st| st.kind);
         if (kind == 0 && r.is_null()) || (kind == 1 && r == s) {
@@ -31,38 +35,26 @@ pub fn reovim_qf_is_window(w: *const c_void, s: *const Stack) -> i32 {
     0
 }
 
+pub(super) fn find_window_live<'a>(s: *const Stack) -> Option<LiveWindow<'a>> {
+    window::host::windows_live_iter().find(|&w| reovim_qf_is_window(w, s) != 0)
+}
+
+pub(super) fn find_file_window_live<'a>(s: *const Stack) -> Option<LiveWindow<'a>> {
+    window::host::windows_live_iter()
+        .find(|&w| ptr::eq(retired::win_ll(w), s) && !retired::shows_qf_buf(w))
+}
+
 pub fn reovim_qf_find_window(s: *const Stack) -> *mut c_void {
-    let mut w = retired::first_win();
-    while !w.is_null() {
-        if reovim_qf_is_window(w, s) != 0 {
-            return w;
-        }
-        w = retired::win_next(w);
-    }
-    ptr::null_mut()
+    find_window_live(s).map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
 pub(crate) fn reovim_qf_find_file_window(s: *const Stack) -> *mut c_void {
-    let mut w = retired::first_win();
-    while !w.is_null() {
-        if ptr::eq(retired::win_ll(w), s) && !retired::is_qf_buf(retired::win_buffer(w)) {
-            return w;
-        }
-        w = retired::win_next(w);
-    }
-    ptr::null_mut()
+    find_file_window_live(s).map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
 fn winid(s: Option<&Stack>) -> i32 {
-    let Some(stack) = s else {
-        return 0;
-    };
-    let w = reovim_qf_find_window(stack);
-    if w.is_null() {
-        0
-    } else {
-        retired::win_handle(w)
-    }
+    s.and_then(|stack| find_window_live(stack))
+        .map_or(0, LiveWindow::handle)
 }
 
 fn buffer_number_val(s: Option<&Stack>) -> i32 {
@@ -76,14 +68,12 @@ fn buffer_number_val(s: Option<&Stack>) -> i32 {
     }
 }
 
-fn filewinid_val(w: *const c_void, s: &Stack) -> i32 {
-    if !w.is_null() && ll_window(w) {
-        let other = reovim_qf_find_file_window(s);
-        if !other.is_null() {
-            return retired::win_handle(other);
-        }
+fn filewinid_val(w: Option<LiveWindow<'_>>, s: &Stack) -> i32 {
+    if w.is_some_and(ll_window) {
+        find_file_window_live(s).map_or(0, LiveWindow::handle)
+    } else {
+        0
     }
-    0
 }
 
 fn entry(ent: &Entry, list: *mut Values) -> i32 {
@@ -138,7 +128,7 @@ fn entry(ent: &Entry, list: *mut Values) -> i32 {
 
 pub(crate) fn reovim_qf_export_errors(
     mut s: *mut Stack,
-    w: *mut c_void,
+    w: Option<LiveWindow<'_>>,
     mut index: i32,
     selected: i32,
     list: *mut Values,
@@ -234,7 +224,7 @@ fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
             ptr::null_mut(),
         ) > 0
         {
-            reovim_qf_export_errors(s, ptr::null_mut(), 0, 0, list);
+            reovim_qf_export_errors(s, None, 0, 0, list);
             super::reovim_qf_free_list((*s).list_ptr_mut(0));
         }
         super::reovim_qf_free_stack(s);
@@ -380,8 +370,8 @@ fn write_callback(l: &mut List, out: &mut DictMut<'_>) -> i32 {
 
 /// # Safety
 /// Borrowed Native state and arguments retain the original Quickfix query contract.
-pub unsafe extern "C" fn reovim_qf_query_properties(
-    w: *mut c_void,
+pub(crate) unsafe fn reovim_qf_query_properties(
+    w: Option<LiveWindow<'_>>,
     what: *mut Dict,
     out_ptr: *mut Dict,
 ) -> i32 {
@@ -394,10 +384,10 @@ pub unsafe extern "C" fn reovim_qf_query_properties(
         if let Some(di) = what_ref.find_item_ptr("lines") {
             return lines(what_ref, di, &mut out);
         }
-        if !w.is_null() {
+        if w.is_some() {
             s = stack(w);
         }
-        let local = !w.is_null();
+        let local = w.is_some();
         let mask = query_flags(what_ref, local);
         let mut selected = -1;
         if !s.is_null() && (*s).count > 0 {
@@ -432,7 +422,7 @@ pub unsafe extern "C" fn reovim_qf_query_properties(
                     8 => i32::from(out.add_number("winid", winid(Some(&*s)) as i64)),
                     2 => {
                         let list = value::reovim_tv_list_alloc(-3);
-                        reovim_qf_export_errors(s, ptr::null_mut(), selected, eidx, list);
+                        reovim_qf_export_errors(s, None, selected, eidx, list);
                         out.add_list_ptr("items", list);
                         1
                     }

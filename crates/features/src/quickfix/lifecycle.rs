@@ -11,7 +11,7 @@ const ACTION_FREE: i32 = b'f' as i32;
 pub(crate) fn reovim_qf_location(w: *mut c_void) -> *mut Stack {
     // SAFETY: `w` is a live `win_T*` with valid location-list fields on the editor thread.
     unsafe {
-        if properties::ll_window(w) {
+        if reovim_state::typed_refs::LiveWindow::from_raw(w).is_some_and(properties::ll_window) {
             return *field(w, crate::quickfix::OFF_WIN_LL_REF);
         }
         super::reovim_qf_free_location(field(w, crate::quickfix::OFF_WIN_LL_REF));
@@ -46,11 +46,10 @@ fn clear_stack(mut w: *mut c_void, s: *mut Stack) {
             }
             super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());
         }
-        if !w.is_null() && properties::ll_window(w) {
-            let normal = properties::reovim_qf_find_file_window(s);
-            if !normal.is_null() {
-                w = normal;
-            }
+        if reovim_state::typed_refs::LiveWindow::from_raw(w).is_some_and(properties::ll_window)
+            && let Some(normal) = properties::find_file_window_live(s)
+        {
+            w = normal.as_ptr();
         }
         super::reovim_qf_free_all(w);
         if w.is_null() {
@@ -185,31 +184,17 @@ pub extern "C" fn reovim_qf_mark(id: i32) -> bool {
         {
             return true;
         }
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let mut w = if tab == *crate::value::window::host::current_tab() {
-                retired::first_win()
-            } else {
-                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .field(reovim_state::typed_refs::tab::FIRST)
-                    .cast()
-            };
-            while !w.is_null() {
-                let s = retired::win_ll(w);
-                if !s.is_null() && mark_stack_roots(&mut *s, id) {
+        for w in retired::all_tab_windows() {
+            let s = retired::win_ll(w);
+            if !s.is_null() && mark_stack_roots(&mut *s, id) {
+                return true;
+            }
+            if properties::ll_window(w) {
+                let s = retired::win_ll_ref(w);
+                if !s.is_null() && (*s).refs == 1 && mark_stack_roots(&mut *s, id) {
                     return true;
                 }
-                if properties::ll_window(w) {
-                    let s = retired::win_ll_ref(w);
-                    if !s.is_null() && (*s).refs == 1 && mark_stack_roots(&mut *s, id) {
-                        return true;
-                    }
-                }
-                w = retired::win_next(w);
             }
-            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .field(reovim_state::typed_refs::tab::NEXT)
-                .cast();
         }
         false
     }
