@@ -104,7 +104,7 @@ pub struct ColorName {
 }
 pub const COLORS_COUNT: usize = 708;
 pub(crate) use host::*;
-pub use host::{colors, inactive_attributes, include_default, normal_bg, user_attributes};
+pub use host::{colors, inactive_attributes, user_attributes};
 pub(crate) mod host {
     pub use super::retired::host_fns::*;
     use super::*;
@@ -137,29 +137,8 @@ pub(crate) mod host {
         retired::truncate_groups(len);
     }
     #[inline(always)]
-    pub(crate) fn normal_fg() -> *const i32 {
-        crate::startup::globals_retired::normal_fg
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub fn normal_bg() -> *const i32 {
-        crate::startup::globals_retired::normal_bg
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn colors() -> *const ColorName {
         (&raw const retired::color_name_table).cast::<ColorName>()
-    }
-    #[inline(always)]
-    pub fn include_default() -> *const i32 {
-        crate::startup::globals_retired::include_default
-            .get()
-            .cast_const()
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn background() -> *const *mut u8 {
@@ -404,32 +383,30 @@ pub unsafe extern "C" fn reovim_syn_ns_id2attr(
 /// # Safety
 /// Host references mutable native groups and normal colors.
 pub unsafe extern "C" fn reovim_highlight_attr_set_all() {
-    // SAFETY: Normal foreground/background pointers are initialized editor globals.
-    unsafe {
-        let normal_fg = *host::normal_fg();
-        let normal_bg = *host::normal_bg();
-        let mut index = 0;
-        while index < host::groups_len() {
-            host::update_group(index, |g| {
-                if g.rgb_bg_index == -3 {
-                    g.rgb_bg = normal_fg;
-                } else if g.rgb_bg_index == -4 {
-                    g.rgb_bg = normal_bg;
-                }
-                if g.rgb_fg_index == -3 {
-                    g.rgb_fg = normal_fg;
-                } else if g.rgb_fg_index == -4 {
-                    g.rgb_fg = normal_bg;
-                }
-                if g.rgb_sp_index == -3 {
-                    g.rgb_sp = normal_fg;
-                } else if g.rgb_sp_index == -4 {
-                    g.rgb_sp = normal_bg;
-                }
-            });
-            set_attr(index);
-            index += 1;
-        }
+    let normal_fg = reovim_base::editor_globals::normal_fg();
+    let normal_bg = reovim_base::editor_globals::normal_bg();
+    let mut index = 0;
+    while index < host::groups_len() {
+        host::update_group(index, |g| {
+            if g.rgb_bg_index == -3 {
+                g.rgb_bg = normal_fg;
+            } else if g.rgb_bg_index == -4 {
+                g.rgb_bg = normal_bg;
+            }
+            if g.rgb_fg_index == -3 {
+                g.rgb_fg = normal_fg;
+            } else if g.rgb_fg_index == -4 {
+                g.rgb_fg = normal_bg;
+            }
+            if g.rgb_sp_index == -3 {
+                g.rgb_sp = normal_fg;
+            } else if g.rgb_sp_index == -4 {
+                g.rgb_sp = normal_bg;
+            }
+        });
+        // SAFETY: `index` is within `0..host::groups_len()`.
+        unsafe { set_attr(index) };
+        index += 1;
     }
 }
 fn find_cterm_color_index(name: &[u8]) -> Option<usize> {
@@ -501,9 +478,11 @@ pub unsafe extern "C" fn reovim_name_to_color(name: *const u8, index: *mut i32) 
     // SAFETY: Caller passes a valid NUL-terminated name, writable `index`, and live host globals.
     unsafe {
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if let Some((color, color_idx)) =
-            resolve_special_or_hex_color(name_bytes, *host::normal_fg(), *host::normal_bg())
-        {
+        if let Some((color, color_idx)) = resolve_special_or_hex_color(
+            name_bytes,
+            reovim_base::editor_globals::normal_fg(),
+            reovim_base::editor_globals::normal_bg(),
+        ) {
             *index = color_idx;
             return color;
         }
@@ -621,24 +600,21 @@ pub unsafe extern "C" fn reovim_get_highlight_name_ext(
     index: i32,
     skip_cleared: bool,
 ) -> *const u8 {
-    // SAFETY: Host globals and highlight group table are initialized.
-    unsafe {
-        let count = host::groups_len();
-        let group_cleared = index >= 0 && index < count && host::get_group(index).cleared;
-        match classify_highlight_completion_entry(
-            index,
-            count,
-            skip_cleared,
-            group_cleared,
-            reovim_base::editor_globals::include_none(),
-            *host::include_default(),
-            reovim_base::editor_globals::include_link(),
-        ) {
-            HighlightCompletionEntry::Group(i) => host::get_group(i).name,
-            HighlightCompletionEntry::Cleared => c"".as_ptr().cast(),
-            HighlightCompletionEntry::Keyword(kw) => kw.as_ptr().cast(),
-            HighlightCompletionEntry::End => ptr::null(),
-        }
+    let count = host::groups_len();
+    let group_cleared = index >= 0 && index < count && host::get_group(index).cleared;
+    match classify_highlight_completion_entry(
+        index,
+        count,
+        skip_cleared,
+        group_cleared,
+        reovim_base::editor_globals::include_none(),
+        reovim_base::editor_globals::include_default(),
+        reovim_base::editor_globals::include_link(),
+    ) {
+        HighlightCompletionEntry::Group(i) => host::get_group(i).name,
+        HighlightCompletionEntry::Cleared => c"".as_ptr().cast(),
+        HighlightCompletionEntry::Keyword(kw) => kw.as_ptr().cast(),
+        HighlightCompletionEntry::End => ptr::null(),
     }
 }
 fn lookup_color_safe(index: usize, foreground: bool, terminal_colors: i32) -> (i32, Option<i32>) {
@@ -1018,11 +994,11 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         if core::ffi::CStr::from_ptr(g.uppercase_name.cast()).to_bytes() == b"NORMAL" {
             reovim_base::editor_globals::set_cterm_normal_fg_color(g.cterm_fg);
             reovim_base::editor_globals::set_cterm_normal_bg_color(g.cterm_bg);
-            let changed = *host::normal_bg_mut() != g.rgb_bg
-                || *host::normal_fg_mut() != g.rgb_fg
+            let changed = reovim_base::editor_globals::normal_bg() != g.rgb_bg
+                || reovim_base::editor_globals::normal_fg() != g.rgb_fg
                 || reovim_base::editor_globals::normal_sp() != g.rgb_sp;
-            *host::normal_fg_mut() = g.rgb_fg;
-            *host::normal_bg_mut() = g.rgb_bg;
+            reovim_base::editor_globals::set_normal_fg(g.rgb_fg);
+            reovim_base::editor_globals::set_normal_bg(g.rgb_bg);
             reovim_base::editor_globals::set_normal_sp(g.rgb_sp);
             if changed {
                 reovim_highlight_attr_set_all();
@@ -1139,25 +1115,22 @@ fn apply_init_gui_color(
     }
     let old_color = *color;
     let old_index = *color_index;
-    // SAFETY: `normal_bg`/`normal_fg`/`colors` are valid initialized editor tables.
-    unsafe {
-        match rgb_idx {
-            -1 => {
-                *color = -1;
-                *color_index = -1;
-            }
-            -4 => {
-                *color = *host::normal_bg();
-                *color_index = -4;
-            }
-            -3 => {
-                *color = *host::normal_fg();
-                *color_index = -3;
-            }
-            idx => {
-                *color = retired::color_name_table[idx as usize].color;
-                *color_index = idx as i32;
-            }
+    match rgb_idx {
+        -1 => {
+            *color = -1;
+            *color_index = -1;
+        }
+        -4 => {
+            *color = reovim_base::editor_globals::normal_bg();
+            *color_index = -4;
+        }
+        -3 => {
+            *color = reovim_base::editor_globals::normal_fg();
+            *color_index = -3;
+        }
+        idx => {
+            *color = retired::color_name_table[idx as usize].color;
+            *color_index = idx as i32;
         }
     }
     *color != old_color || *color_index != old_index
@@ -1284,7 +1257,7 @@ fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
                 g.rgb_fg_index = color_index;
             });
             if normal {
-                *host::normal_fg_mut() = color;
+                reovim_base::editor_globals::set_normal_fg(color);
             }
         }
         if entry.rgb_bg_idx != init_tables::RGB_UNSET {
@@ -1297,7 +1270,7 @@ fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
                 g.rgb_bg_index = color_index;
             });
             if normal {
-                *host::normal_bg_mut() = color;
+                reovim_base::editor_globals::set_normal_bg(color);
             }
         }
         if entry.rgb_sp_idx != init_tables::RGB_UNSET {
@@ -1797,7 +1770,7 @@ pub unsafe extern "C" fn reovim_set_context_in_highlight_cmd(completion: *mut u8
         };
         *pattern = arg.add(ctx.pattern_offset);
         reovim_base::editor_globals::set_include_link(ctx.include_link);
-        *host::include_default().cast_mut() = i32::from(ctx.include_default);
+        reovim_base::editor_globals::set_include_default(i32::from(ctx.include_default));
         if ctx.list_highlights {
             list_highlight();
         }
@@ -2233,14 +2206,11 @@ fn ends_command(c: u8) -> bool {
     matches!(c, 0 | b'|' | b'"' | b'\n')
 }
 pub unsafe extern "C" fn restore_terminal_colors() {
-    // SAFETY: Normal foreground/background globals are writable on the main editor thread.
-    unsafe {
-        *host::normal_fg_mut() = -1;
-        *host::normal_bg_mut() = -1;
-        reovim_base::editor_globals::set_normal_sp(-1);
-        reovim_base::editor_globals::set_cterm_normal_fg_color(0);
-        reovim_base::editor_globals::set_cterm_normal_bg_color(0);
-    }
+    reovim_base::editor_globals::set_normal_fg(-1);
+    reovim_base::editor_globals::set_normal_bg(-1);
+    reovim_base::editor_globals::set_normal_sp(-1);
+    reovim_base::editor_globals::set_cterm_normal_fg_color(0);
+    reovim_base::editor_globals::set_cterm_normal_bg_color(0);
 }
 pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, init: bool) {
     // SAFETY: `line` is a valid NUL-terminated command string; editor highlight state is live.
@@ -2601,8 +2571,8 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                         });
                         if normal {
                             match key_bytes {
-                                b"GUIFG" => *host::normal_fg_mut() = color,
-                                b"GUIBG" => *host::normal_bg_mut() = color,
+                                b"GUIFG" => reovim_base::editor_globals::set_normal_fg(color),
+                                b"GUIBG" => reovim_base::editor_globals::set_normal_bg(color),
                                 _ => reovim_base::editor_globals::set_normal_sp(color),
                             }
                         }

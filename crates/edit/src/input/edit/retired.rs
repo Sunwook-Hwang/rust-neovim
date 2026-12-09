@@ -84,7 +84,6 @@ pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
 // Globals another host already exposes; the collapsed host fields above read these.
 pub(super) use crate::input::buffer::buffer_hf::disable_available as test_disable_char_avail;
 pub(super) use crate::input::complete::host::extra_submode as edit_submode_extra;
-pub(super) use crate::input::os::os_hf::hold_triggered as did_cursorhold;
 pub(super) use crate::options::host::{
     cmdline_allow_reverse as p_ari, keymodel_start as km_startsel,
 };

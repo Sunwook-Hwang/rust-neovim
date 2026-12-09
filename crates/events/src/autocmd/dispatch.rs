@@ -93,9 +93,9 @@ pub fn reovim_autocmd_has_cursorhold() -> bool {
     cursorhold()
 }
 pub fn reovim_autocmd_trigger_cursorhold() -> bool {
-    // SAFETY: Reads main-thread `did_cursorhold`, `typebuf.tb_len`, completion, and real state globals.
+    // SAFETY: Reads main-thread `typebuf.tb_len`, completion, and real state globals.
     unsafe {
-        if !*DID_HOLD
+        if !reovim_base::editor_globals::did_cursorhold()
             && cursorhold()
             && reovim_base::editor_globals::reg_recording() == 0
             && *TYPE_LENGTH == 0
@@ -208,11 +208,6 @@ pub mod direct {
 
 // Compile-time values that replaced `DispatchHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&did_cursorhold`
-pub(crate) const DID_HOLD: *const bool = crate::startup::globals_retired::did_cursorhold
-    .get()
-    .cast_const()
-    .cast();
 /// `&typebuf.tb_len`
 pub(crate) const TYPE_LENGTH: *const i32 = crate::startup::globals_retired::typebuf
     .get()

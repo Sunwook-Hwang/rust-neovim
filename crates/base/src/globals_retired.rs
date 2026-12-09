@@ -121,7 +121,6 @@ pub static default_vim_dir: SyncCell<MutPtr> = SyncCell::new(cstr_mut(b"/usr/loc
 pub static default_vimruntime_dir: SyncCell<MutPtr> = SyncCell::new(cstr_mut(b"\0"));
 pub static deferred_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static did_check_timestamps: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
-pub static did_cursorhold: SyncCell<Align8<8>> = SyncCell::new(Align8([1, 0, 0, 0, 0, 0, 0, 0]));
 pub static did_emsg: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static did_swapwrite_msg: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static did_throw: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
@@ -1081,7 +1080,6 @@ pub static hlf_names: [MutPtr; 76] = [
     cstr_mut(b"PreInsert\0"),
 ];
 pub static in_assert_fails: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
-pub static include_default: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static jop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static kTVCstring: Align8<8> = Align8([254, 255, 255, 255, 255, 255, 255, 255]);
 pub static kTVTranslate: Align8<8> = Align8([255, 255, 255, 255, 255, 255, 255, 255]);
@@ -1142,8 +1140,6 @@ pub static no_lines_msg: Align8<24> = Align8([
 pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static no_wait_return: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static noargs: Align8<24> = Align8([0; 24]);
-pub static normal_bg: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 255]));
-pub static normal_fg: SyncCell<Align8<4>> = SyncCell::new(Align8([255, 255, 255, 255]));
 pub static ns_hl_active: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static ns_hl_fast: SyncCell<Align8<8>> =
     SyncCell::new(Align8([255, 255, 255, 255, 0, 0, 0, 0]));

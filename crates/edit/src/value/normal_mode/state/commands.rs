@@ -61,7 +61,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
     unsafe {
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
         *crate::input::buffer::buffer_hf::allow_keys() += 1;
-        *crate::value::normal_mode::host::did_cursorhold() = true;
+        reovim_base::editor_globals::set_did_cursorhold(true);
         let g = s.ca.character == i32::from(b'g');
         let mut replace = s.ca.character == i32::from(b'r');
         let mut literal = false;
@@ -321,7 +321,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         if s.ca.character != keys_table()[K_IGNORE]
             && s.ca.character != crate::input::state::EVENT_KEY
         {
-            *crate::value::normal_mode::host::did_cursorhold() = false;
+            reovim_base::editor_globals::set_did_cursorhold(false);
         }
         *crate::value::normal_mode::host::state() = 1;
         if s.ca.next == 27 || s.ca.extra == 27 {

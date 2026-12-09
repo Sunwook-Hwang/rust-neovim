@@ -201,6 +201,10 @@ static MSG_COL: AtomicI32 = AtomicI32::new(0);
 static MSG_SILENT: AtomicI32 = AtomicI32::new(0);
 static RESTART_EDIT: AtomicI32 = AtomicI32::new(0);
 static REDRAW_TABLINE: AtomicBool = AtomicBool::new(false);
+static NORMAL_FG: AtomicI32 = AtomicI32::new(-1);
+static NORMAL_BG: AtomicI32 = AtomicI32::new(-1);
+static INCLUDE_DEFAULT: AtomicI32 = AtomicI32::new(0);
+static DID_CURSORHOLD: AtomicBool = AtomicBool::new(true);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -2596,6 +2600,54 @@ pub fn set_redraw_tabline(value: bool) {
     REDRAW_TABLINE.store(value, Ordering::Relaxed);
 }
 
+/// Normal-group RGB foreground color (`normal_fg`, default `-1`).
+#[inline]
+pub fn normal_fg() -> i32 {
+    NORMAL_FG.load(Ordering::Relaxed)
+}
+
+/// Set `normal_fg`.
+#[inline]
+pub fn set_normal_fg(value: i32) {
+    NORMAL_FG.store(value, Ordering::Relaxed);
+}
+
+/// Normal-group RGB background color (`normal_bg`, default `-1`).
+#[inline]
+pub fn normal_bg() -> i32 {
+    NORMAL_BG.load(Ordering::Relaxed)
+}
+
+/// Set `normal_bg`.
+#[inline]
+pub fn set_normal_bg(value: i32) {
+    NORMAL_BG.store(value, Ordering::Relaxed);
+}
+
+/// Highlight completion flag including `"default"` (`include_default`).
+#[inline]
+pub fn include_default() -> i32 {
+    INCLUDE_DEFAULT.load(Ordering::Relaxed)
+}
+
+/// Set `include_default`.
+#[inline]
+pub fn set_include_default(value: i32) {
+    INCLUDE_DEFAULT.store(value, Ordering::Relaxed);
+}
+
+/// Whether `CursorHold` already fired since the last key (`did_cursorhold`, default `true`).
+#[inline]
+pub fn did_cursorhold() -> bool {
+    DID_CURSORHOLD.load(Ordering::Relaxed)
+}
+
+/// Set `did_cursorhold`.
+#[inline]
+pub fn set_did_cursorhold(value: bool) {
+    DID_CURSORHOLD.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3455,5 +3507,28 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn pillar_a18_scalar_globals_roundtrip() {
+        assert_eq!(normal_fg(), -1);
+        set_normal_fg(0x112233);
+        assert_eq!(normal_fg(), 0x112233);
+        set_normal_fg(-1);
+
+        assert_eq!(normal_bg(), -1);
+        set_normal_bg(0x445566);
+        assert_eq!(normal_bg(), 0x445566);
+        set_normal_bg(-1);
+
+        assert_eq!(include_default(), 0);
+        set_include_default(1);
+        assert_eq!(include_default(), 1);
+        set_include_default(0);
+
+        assert!(did_cursorhold());
+        set_did_cursorhold(false);
+        assert!(!did_cursorhold());
+        set_did_cursorhold(true);
     }
 }

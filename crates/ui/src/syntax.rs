@@ -455,10 +455,6 @@ macro_rules! export {
 fn empty_option() -> *mut u8 {
     crate::options::host::empty()
 }
-#[inline]
-fn include_default_ptr() -> *mut i32 {
-    crate::highlight_group::include_default().cast_mut()
-}
 use crate::screen::field;
 use crate::screen::load;
 #[derive(Clone, Default)]
@@ -4878,12 +4874,9 @@ fn syntime_report() {
 }
 
 fn reset_expand_highlight() {
-    // SAFETY: `reset_expand_highlight` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        reovim_base::editor_globals::set_include_link(0);
-        *include_default_ptr() = 0;
-        reovim_base::editor_globals::set_include_none(0);
-    }
+    reovim_base::editor_globals::set_include_link(0);
+    reovim_base::editor_globals::set_include_default(0);
+    reovim_base::editor_globals::set_include_none(0);
 }
 export!(safe_entry "reset_expand_highlight", entry_reset_expand_highlight, reovim_reset_expand_highlight, reset_expand_highlight,()->());
 unsafe fn set_context_in_echohl_cmd(xp: *mut c_void, arg: *const u8) {
@@ -4959,7 +4952,7 @@ unsafe fn set_context_in_syntax_cmd(xp: *mut c_void, arg: *const u8) {
         syn_hf::set_expand_what(0);
         *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.cast_mut();
         reovim_base::editor_globals::set_include_link(0);
-        *include_default_ptr() = 0;
+        reovim_base::editor_globals::set_include_default(0);
         let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
         match classify_syntax_cmd_context(bytes) {
             SyntaxCmdContext::Subcommand => {}

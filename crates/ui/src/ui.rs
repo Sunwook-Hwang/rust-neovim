@@ -1575,26 +1575,9 @@ pub fn reovim_ui_free_all_mem() {
 
 fn may_set_colors() {
     if with_ui_state(UiRuntimeState::take_pending_default_colors) {
-        // SAFETY: Main-thread normal color globals are initialized.
-        let (fg, bg) = unsafe {
-            (
-                i64::from(
-                    *crate::startup::globals_retired::normal_fg
-                        .get()
-                        .cast_const()
-                        .cast::<i32>(),
-                ),
-                i64::from(
-                    *crate::startup::globals_retired::normal_bg
-                        .get()
-                        .cast_const()
-                        .cast::<i32>(),
-                ),
-            )
-        };
         retired::ui_call_default_colors_set(
-            fg,
-            bg,
+            i64::from(reovim_base::editor_globals::normal_fg()),
+            i64::from(reovim_base::editor_globals::normal_bg()),
             i64::from(reovim_base::editor_globals::normal_sp()),
             i64::from(reovim_base::editor_globals::cterm_normal_fg_color()),
             i64::from(reovim_base::editor_globals::cterm_normal_bg_color()),

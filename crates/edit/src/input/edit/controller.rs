@@ -84,7 +84,7 @@ pub fn reovim_insert_handle_key_post(state: &mut InsertState) {
     // SAFETY: Single-threaded editor runtime; current window and completion state are live.
     unsafe {
         if state.character != EVENT_KEY && complete::tail::reovim_ctrl_x_mode_normal() {
-            *super::retired::did_cursorhold() = false;
+            reovim_base::editor_globals::set_did_cursorhold(false);
         }
         if complete::tail::reovim_ins_compl_active()
             && !complete::tail::reovim_ins_compl_win_active(

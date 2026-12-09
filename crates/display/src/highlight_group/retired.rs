@@ -3328,14 +3328,6 @@ pub(super) mod host_fns {
         SCTX_LNUM
     }
     #[inline(always)]
-    pub(crate) fn normal_fg_mut() -> *mut i32 {
-        globals_retired::normal_fg.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn normal_bg_mut() -> *mut i32 {
-        globals_retired::normal_bg.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn had_both() -> bool {
         HAD_BOTH.with(Cell::get)
     }

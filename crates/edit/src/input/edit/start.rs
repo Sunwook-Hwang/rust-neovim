@@ -262,7 +262,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         if !matches!((*s).command_character, 114 | 118) && (*s).character != 3 {
             super::controller::reovim_ins_apply_autocmds(LEAVE_EVENT);
         }
-        *super::retired::did_cursorhold() = false;
+        reovim_base::editor_globals::set_did_cursorhold(false);
         if !buffer::reovim_char_avail()
             && *super::buffer()
                 .add(crate::input::edit::redraw::TICKS[0])

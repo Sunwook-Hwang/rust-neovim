@@ -1806,8 +1806,4 @@ pub(crate) mod host_retired {
     pub(crate) fn change_events() -> *const crate::value::normal_events::NormalEvents {
         (&raw const NORMAL_EVENTS).cast()
     }
-    #[inline(always)]
-    pub(crate) fn did_cursorhold() -> *mut bool {
-        globals::did_cursorhold.get().cast()
-    }
 }

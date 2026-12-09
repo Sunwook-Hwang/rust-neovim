@@ -53,7 +53,7 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
         }
         (*s).character = key;
         if key != crate::input::edit::controller::EVENT_KEY {
-            *super::retired::did_cursorhold() = true;
+            reovim_base::editor_globals::set_did_cursorhold(true);
         }
         if complete::tail::reovim_ins_compl_active()
             && (*cursor()).col >= complete::tail::reovim_ins_compl_col()

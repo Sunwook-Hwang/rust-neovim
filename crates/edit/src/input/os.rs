@@ -372,12 +372,6 @@ pub(crate) mod os_hf {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn hold_triggered() -> *mut bool {
-        crate::startup::globals_retired::did_cursorhold
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn hold_events() -> [i32; 2] {
         [retired::EVENT_CURSORHOLD, retired::EVENT_CURSORHOLDI]
     }
@@ -529,7 +523,7 @@ export!(safe reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os
 
 pub(crate) use reovim_input_stop as stop;
 export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
-    let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
+    let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);reovim_base::editor_globals::set_did_cursorhold(true);
 });
 pub fn reovim_create_cursorhold_event(events_enabled: bool) {
     debug_assert!(!events_enabled || super::state::main_queue_empty());
