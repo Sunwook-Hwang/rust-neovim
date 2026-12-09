@@ -2532,13 +2532,6 @@ pub unsafe fn blob_len(b: *const Blob) -> i32 {
     // SAFETY: nullable live blob, matching the host accessor.
     unsafe { b.as_ref().map_or(0, Blob::len) }
 }
-#[inline]
-pub unsafe fn blob_set_ret(tv: *mut Value, b: *mut Blob) {
-    // SAFETY: borrowed output; the host setter deliberately retains the existing lock.
-    unsafe {
-        (*tv).set_blob(b.as_mut());
-    }
-}
 kernel!(blob_alloc, reovim_tv_blob_alloc, () -> *mut Blob, {
     Blob::alloc_new()
 });

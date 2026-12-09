@@ -128,20 +128,6 @@ pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape as vim_strsave_s
 pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save as strcase_save;
 pub use reovim_base::text::concat_str_cstr as concat_str;
 
-/// # Safety
-/// `s` is a NUL-terminated string.
-pub unsafe extern "C" fn reverse_text(s: *const u8) -> *mut u8 {
-    // SAFETY: Caller guarantees `s` is a valid NUL-terminated string.
-    unsafe {
-        crate::text_unicode::reovim_text_reverse_clusters(
-            s,
-            utf8proc_grapheme_break_stateful,
-            is_arabic_shaping_enabled(),
-            alloc_u8,
-        )
-    }
-}
-
 pub use super::reovim_sort_strings as sort_strings;
 
 unsafe extern "C" fn striequal_compare(a: *const u8, b: *const u8, _len: usize) -> i32 {

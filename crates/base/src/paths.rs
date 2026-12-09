@@ -575,18 +575,6 @@ pub unsafe fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
     )
 }
 /// # Safety
-/// p and special are terminated byte strings; notfound is the original EW_NOTFOUND flag.
-pub unsafe fn reovim_path_special_wild(p: *const u8, special: *const u8, notfound: bool) -> bool {
-    // SAFETY: caller guarantees `p` and `special` are NUL-terminated byte strings.
-    let (bytes, chars) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
-            core::ffi::CStr::from_ptr(special.cast()).to_bytes(),
-        )
-    };
-    special_wild_bytes(bytes, chars, notfound)
-}
-/// # Safety
 /// base..p lies in one pathname allocation, and p is readable.
 pub unsafe fn reovim_path_after_separator(base: *const u8, p: *const u8, flags: u32) -> i32 {
     if p <= base {

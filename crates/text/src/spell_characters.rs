@@ -856,22 +856,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword_nmw(p: *const u8, w: *const 
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_isword_wide(p: *const i32, w: *const c_void) -> bool {
-    // SAFETY: Caller passes a valid wide-character pointer `p` and live window `w`.
-    let (next, wt) = unsafe {
-        let wt = WindowWordTable::from_window(w);
-        let next = if is_midword_codepoint(*p, wt.mid_ascii, wt.mid_mb) {
-            *p.add(1)
-        } else {
-            *p
-        };
-        (next, wt)
-    };
-    is_word_codepoint(next, wt.table, wt.cjk, class)
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_casefold(
     w: *const c_void,
     str: *const u8,
@@ -921,19 +905,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_onecap(word: *const u8, output: *mu
         )
     };
     one_cap_bytes(src, out, |c| if up { capital(c) } else { fold(c) });
-}
-
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_allcap(word: *const u8, output: *mut u8) {
-    // SAFETY: Caller passes NUL-terminated `word` and writable `output` of `MAXWLEN` bytes.
-    let (src, out) = unsafe {
-        (
-            CStr::from_ptr(word.cast()).to_bytes(),
-            core::slice::from_raw_parts_mut(output, MAXWLEN),
-        )
-    };
-    allcap_slice(src, out);
 }
 
 /// # Safety

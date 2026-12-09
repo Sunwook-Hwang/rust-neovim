@@ -3396,27 +3396,6 @@ fn ml_append_flush_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags:
 }
 
 /// # Safety
-/// Buffer, input text and host callbacks obey the append controller's ownership contract.
-pub unsafe extern "C-unwind" fn reovim_ml_append_flush(
-    b: *mut c_void,
-    n: i32,
-    text: *mut u8,
-    mut len: i32,
-    flags: i32,
-) -> i32 {
-    // SAFETY: Caller guarantees `b` is live and `text` is readable for `len` or C-string bytes.
-    let (mut buf, slice) = unsafe {
-        let Some(buf) = LiveBufferMut::from_raw(b) else {
-            return 0;
-        };
-        if len == 0 {
-            len = (string_len(text) as i32).wrapping_add(1);
-        }
-        (buf, core::slice::from_raw_parts(text, len.max(1) as usize))
-    };
-    ml_append_flush_live(&mut buf, n, slice, flags)
-}
-/// # Safety
 /// Current-buffer globals remain live through open/flush callbacks; input survives those callbacks.
 pub unsafe extern "C-unwind" fn reovim_ml_append_current(
     n: i32,

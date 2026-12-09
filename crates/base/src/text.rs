@@ -404,15 +404,6 @@ fn upper_in_place(buf: &mut [u8], used: usize, terminated: bool) {
     }
 }
 
-#[inline]
-fn has_nonascii_bytes(bytes: &[u8]) -> bool {
-    let (chunks, tail) = bytes.as_chunks::<8>();
-    chunks
-        .iter()
-        .any(|part| u64::from_ne_bytes(*part) & 0x8080808080808080 != 0)
-        || tail.iter().any(|&c| c >= 128)
-}
-
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
@@ -446,42 +437,6 @@ pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminat
                 src_slice,
                 terminated,
             );
-        }
-    }
-}
-/// # Safety
-/// Pointers retain the corresponding pinned C function's readable/writable
-/// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[inline(always)]
-pub unsafe fn reovim_text_nonascii(p: *const u8, n: usize, terminated: bool) -> bool {
-    if p.is_null() {
-        return false;
-    }
-    // SAFETY: caller supplies a readable terminated string or `n` readable bytes at `p`.
-    unsafe {
-        if terminated {
-            let mut p = p;
-            for _ in 0..16 {
-                if *p == 0 || *p >= 128 {
-                    return *p >= 128;
-                }
-                p = p.add(1);
-            }
-            const CHUNK: usize = 256;
-            loop {
-                let len = strnlen(p.cast(), CHUNK);
-                if has_nonascii_bytes(core::slice::from_raw_parts(p, len)) {
-                    return true;
-                }
-                if len < CHUNK {
-                    return false;
-                }
-                p = p.add(len);
-            }
-        } else if n == 0 {
-            false
-        } else {
-            has_nonascii_bytes(core::slice::from_raw_parts(p, n))
         }
     }
 }
@@ -1596,8 +1551,6 @@ mod striequal_tests {
         let copy_len = halve_copy(b"a\\ b\\\\c\0", &mut out, |tail| tail.get(1) == Some(&b' '));
         assert_eq!(&out[..copy_len], b"a b\\\\c");
 
-        assert!(has_nonascii_bytes(b"hello\x80world12345678"));
-        assert!(!has_nonascii_bytes(b"pure ascii string 1234567890"));
         assert_eq!(append_digit_int(12, 3), Some(123));
         assert_eq!(append_digit_int(i32::MAX / 10 + 1, 0), None);
 

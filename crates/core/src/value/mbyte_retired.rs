@@ -7,14 +7,13 @@ use super::*;
 use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     grapheme,
-    render::{reovim_utfc_ptr2schar_direct, reovim_utfc_ptrlen2schar_direct},
+    render::reovim_utfc_ptr2schar_direct,
     text_unicode::{
         bom_size_bytes, reovim_text_allow_break, reovim_text_break_after, reovim_text_break_before,
-        reovim_text_charlen, reovim_text_clusters, reovim_text_copy_char, reovim_text_mb_unescape,
-        reovim_text_utf_compare,
+        reovim_text_charlen, reovim_text_clusters, reovim_text_copy_char, reovim_text_utf_compare,
     },
     unicode::{
-        CellInterval, WidthOptions, reovim_mb_class, reovim_string_cells, reovim_unicode_ptr2cells,
+        CellInterval, WidthOptions, reovim_mb_class, reovim_unicode_ptr2cells,
         reovim_unicode_ptr2cells_len, reovim_utf_ambiguous, reovim_utf_char2cells,
         reovim_utf_printable,
     },
@@ -46,9 +45,6 @@ pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
 }
 
-const K_SPECIAL: i32 = 128;
-const KS_SPECIAL: i32 = 254;
-const KE_FILLER: i32 = 88;
 const UTF8PROC_CASEFOLD: i32 = 1024;
 pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
@@ -600,38 +596,6 @@ pub unsafe extern "C" fn utf_ptr2cells_len(p: *const u8, size: i32) -> i32 {
     }
 }
 
-pub unsafe extern "C" fn mb_string2cells(str_: *const u8) -> usize {
-    // SAFETY: Caller passes a valid NUL-terminated UTF-8 C string.
-    unsafe {
-        let options = reovim_width_options();
-        reovim_string_cells(
-            str_,
-            0,
-            false,
-            &raw const options,
-            reovim_unicode_property,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn mb_string2cells_len(str_: *const u8, size: usize) -> usize {
-    // SAFETY: Caller passes a valid pointer readable for `size` bytes.
-    unsafe {
-        let options = reovim_width_options();
-        reovim_string_cells(
-            str_,
-            size,
-            true,
-            &raw const options,
-            reovim_unicode_property,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
 pub unsafe extern "C" fn utf_ptr2char(p_in: *const u8) -> i32 {
     // SAFETY: Caller passes a valid pointer to a UTF-8 byte sequence.
     unsafe {
@@ -693,26 +657,6 @@ pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
         }
         reovim_utfc_ptr2schar_direct(
             p,
-            firstc,
-            utf_iscomposing_first,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-            schar_from_buf,
-        )
-    }
-}
-
-pub unsafe extern "C" fn utfc_ptrlen2schar(p: *const u8, len: i32, firstc: *mut i32) -> u32 {
-    // SAFETY: Caller passes a valid UTF-8 pointer `p` readable for `len` bytes and writable `firstc`.
-    unsafe {
-        if len == 1 && *p < 0x80 {
-            let b0 = *p;
-            *firstc = b0 as i32;
-            return ascii_byte_to_schar(b0);
-        }
-        reovim_utfc_ptrlen2schar_direct(
-            p,
-            len,
             firstc,
             utf_iscomposing_first,
             utf8proc_grapheme_break_stateful,
@@ -827,20 +771,6 @@ pub use super::{
     reovim_mb_toupper as mb_toupper,
 };
 
-pub unsafe extern "C" fn utf_strnicmp(s1: *const u8, s2: *const u8, n1: usize, n2: usize) -> i32 {
-    // SAFETY: Caller passes valid byte pointers readable up to `n1`/`n2` (or NUL).
-    unsafe {
-        reovim_text_utf_compare(
-            s1,
-            s2,
-            n1,
-            n2,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-        )
-    }
-}
-
 pub use crate::text_unicode::{
     reovim_text_utf_index as mb_utf_index_to_bytes, reovim_text_utflen as mb_utflen,
 };
@@ -930,19 +860,6 @@ pub unsafe extern "C" fn mb_charlen_len(str_: *const u8, len: i32) -> i32 {
             true,
             utf8proc_grapheme_break_stateful,
             arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn mb_unescape(pp: *mut *const u8) -> *const u8 {
-    // SAFETY: Caller passes a valid cursor pointer; `reovim_mb_unescape_buffer` is main-thread scratch.
-    unsafe {
-        reovim_text_mb_unescape(
-            pp,
-            reovim_mb_unescape_buffer.get().cast(),
-            K_SPECIAL,
-            KS_SPECIAL,
-            KE_FILLER,
         )
     }
 }

@@ -120,15 +120,6 @@ pub fn buf_changedtick_live(buf: LiveBuffer<'_>) -> i64 {
     buf.changedtick()
 }
 
-/// Reads `buf->changedtick` directly (`RS-141`).
-/// # Safety
-/// `b` is a live buffer pointer with an initialized `changedtick` field.
-#[inline]
-pub unsafe fn buf_changedtick(b: *mut c_void) -> i64 {
-    // SAFETY: Caller guarantees `b` is a live non-null `buf_T`.
-    unsafe { LiveBuffer::from_raw(b) }.map_or(0, buf_changedtick_live)
-}
-
 /// # Safety
 /// b owns an initialized changedtick value; watcher callbacks retain existing Rust changedtick behavior.
 pub unsafe extern "C" fn reovim_buffer_increment_tick(b: *mut c_void) {

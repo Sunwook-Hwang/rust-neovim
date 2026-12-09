@@ -68,11 +68,6 @@ pub unsafe fn is_abs_name(name: *const u8) -> bool {
     unsafe { super::reovim_path_abs_name(name, PLATFORM) }
 }
 
-pub unsafe fn next_component(name: *const u8) -> *const u8 {
-    // SAFETY: Caller passes a valid NUL-terminated path string.
-    unsafe { super::reovim_path_next(name, PLATFORM) }
-}
-
 pub unsafe fn shorten_dir(path: *mut u8, trim: i32) {
     // SAFETY: Caller passes a writable NUL-terminated path buffer on the main thread.
     unsafe {

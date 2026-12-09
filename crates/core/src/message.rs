@@ -6198,15 +6198,6 @@ pub fn append_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
     copy_fixed_message(&mut dst[len..], text)
 }
 
-pub unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
-    if capacity == 0 || dst.is_null() {
-        return 0;
-    }
-    // SAFETY: Caller guarantees pointer is non-null and valid for the given capacity.
-    let slice = unsafe { core::slice::from_raw_parts_mut(dst, capacity) };
-    append_fixed_message(slice, text)
-}
-
 pub use self::format_values as format_to_buf;
 
 pub unsafe fn format_to_buf_safelen(

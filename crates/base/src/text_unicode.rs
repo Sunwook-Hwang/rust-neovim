@@ -390,21 +390,6 @@ pub unsafe extern "C" fn reovim_text_char_adv(pp: *mut *const u8) -> i32 {
     }
 }
 /// # Safety
-/// pp points to a readable complete terminated cluster and is writable.
-pub unsafe fn reovim_text_cluster_adv(pp: *mut *const u8, breaks: Break, arabic: bool) -> i32 {
-    // SAFETY: the full cluster and output pointer obey the C advance contract.
-    unsafe {
-        let first = decode_bounded(*pp, usize::MAX).unwrap();
-        let n = if **pp == 0 {
-            0
-        } else {
-            decoded_cluster::<false>(*pp, usize::MAX, first, breaks, arabic)
-        };
-        *pp = pp.read().add(n);
-        first.1
-    }
-}
-/// # Safety
 /// p is a terminated string; returned pointer aliases it.
 pub unsafe fn reovim_text_encoding_skip(p: *mut u8) -> *mut u8 {
     // SAFETY: prefix checks stop at a NUL/mismatch.
