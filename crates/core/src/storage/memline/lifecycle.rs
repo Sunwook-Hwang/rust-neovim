@@ -57,16 +57,6 @@ fn nul_terminated_prefix(bytes: &[u8]) -> &[u8] {
 }
 
 #[inline]
-const fn long_to_le4(n: i64) -> [u8; 4] {
-    (n as u32).to_le_bytes()
-}
-
-#[inline]
-const fn le4_to_long(bytes: [u8; 4]) -> i64 {
-    u32::from_le_bytes(bytes) as i64
-}
-
-#[inline]
 fn copy_cstr_truncated(dst: &mut [u8], src: &[u8]) {
     let Some(max_copy) = dst.len().checked_sub(1) else {
         return;

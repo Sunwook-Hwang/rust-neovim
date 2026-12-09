@@ -183,15 +183,14 @@ pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
         match native::read_zero_block(name) {
             Ok(block) => {
                 let z = &block;
-                let z_ptr = core::ptr::from_ref(z);
                 let summary = if z.version[..7] == *b"VIM 3.0" {
                     ZeroBlockSummary::Vim30
-                } else if !reovim_ml_check_id(z_ptr) {
+                } else if !zero_block_has_valid_id(z) {
                     ZeroBlockSummary::InvalidId
-                } else if !reovim_ml_check_strings(z_ptr) {
+                } else if !zero_block_has_valid_strings(z) {
                     ZeroBlockSummary::GarbledStrings
                 } else {
-                    let pid = reovim_ml_bytes_to_long(z.pid.as_ptr());
+                    let pid = le4_to_long(z.pid);
                     let running = if pid != 0 {
                         let r = lifecycle::reovim_storage_process_running(z, Some(name));
                         native::set_proc_running(r);
@@ -206,7 +205,7 @@ pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
                         hostname: nul_terminated_prefix(&z.hostname),
                         pid: pid as i32,
                         running,
-                        magic_wrong: reovim_ml_magic_wrong(z_ptr) != 0,
+                        magic_wrong: zero_block_magic_wrong(z) != 0,
                     }
                 };
                 report.append_zero_block_details(summary);

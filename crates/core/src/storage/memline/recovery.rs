@@ -153,18 +153,18 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 native::recovery_message(RecoveryMessage::Vim30(file_name));
                 break 'recover;
             }
-            if !reovim_ml_check_id(zero) {
+            if !zero_block_has_valid_id(&*zero) {
                 native::recovery_message(RecoveryMessage::NotSwapFile(file_name));
                 break 'recover;
             }
-            if reovim_ml_magic_wrong(zero) != 0 {
+            if zero_block_magic_wrong(&*zero) != 0 {
                 native::recovery_message(RecoveryMessage::CannotUseOnComputer {
                     name: file_name,
                     block: &mut *zero,
                 });
                 break 'recover;
             }
-            let page = reovim_ml_bytes_to_long((*zero).page_size.as_ptr()) as u32;
+            let page = le4_to_long((*zero).page_size) as u32;
             if (*file).page_size != page {
                 let previous = (*file).page_size;
                 memfile::reovim_mf_page_size(file, page);
@@ -236,7 +236,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             let full = crate::value::window::host::curbuf_live()
                 .expect("live curbuf")
                 .read(buf::FULL_NAME);
-            let mtime = reovim_ml_bytes_to_long((*zero).mtime.as_ptr()) as i32;
+            let mtime = le4_to_long((*zero).mtime) as i32;
             if let Some(original) = (!full.is_null())
                 .then(|| CStr::from_ptr(full.cast()))
                 .and_then(super::native::storage_stat)

@@ -212,10 +212,9 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
             None | Some(Err(native::SwapReadError::Open)) => Some(c"Cannot open file"),
             Some(Err(native::SwapReadError::Read)) => Some(c"Cannot read file"),
             Some(Ok(block)) => {
-                let z = &raw const block;
-                if !reovim_ml_check_id(z) {
+                if !zero_block_has_valid_id(&block) {
                     Some(c"Not a swap file")
-                } else if reovim_ml_magic_wrong(z) != 0 {
+                } else if zero_block_magic_wrong(&block) != 0 {
                     Some(c"Magic number mismatch")
                 } else {
                     for (key, text, len) in [
@@ -231,15 +230,9 @@ pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut
                             b"pid".as_slice(),
                             i64::from(lifecycle::reovim_storage_process_running(&block, name_cstr)),
                         ),
-                        (
-                            b"mtime".as_slice(),
-                            reovim_ml_bytes_to_long(block.mtime.as_ptr()),
-                        ),
+                        (b"mtime".as_slice(), le4_to_long(block.mtime)),
                         (b"dirty".as_slice(), i64::from(block.filename[899] != 0)),
-                        (
-                            b"inode".as_slice(),
-                            reovim_ml_bytes_to_long(block.inode.as_ptr()),
-                        ),
+                        (b"inode".as_slice(), le4_to_long(block.inode)),
                     ] {
                         value::reovim_tv_dict_add_nr(d, key.as_ptr(), key.len(), n);
                     }

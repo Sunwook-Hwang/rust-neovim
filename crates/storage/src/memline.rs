@@ -790,25 +790,25 @@ pub const fn allocate_lines() -> bool {
 }
 /// Encodes the low 32 bits of `n` as little-endian bytes for swap headers.
 #[inline]
-pub(crate) fn long_to_le4(n: i64) -> [u8; 4] {
+pub const fn long_to_le4(n: i64) -> [u8; 4] {
     (n as u32).to_le_bytes()
 }
 
 /// Decodes 4 little-endian bytes into an unsigned 32-bit value widened to `i64`.
 #[inline]
-pub(crate) fn le4_to_long(bytes: [u8; 4]) -> i64 {
-    i64::from(u32::from_le_bytes(bytes))
+pub const fn le4_to_long(bytes: [u8; 4]) -> i64 {
+    u32::from_le_bytes(bytes) as i64
 }
 
 /// Validates the swap header discriminator bytes (`"b0"`).
 #[inline]
-pub(crate) fn zero_block_has_valid_id(z: &ZeroBlock) -> bool {
+pub fn zero_block_has_valid_id(z: &ZeroBlock) -> bool {
     z.id == *b"b0"
 }
 
 /// Validates that all fixed-width C string fields in `ZeroBlock` are NUL-terminated.
 #[inline]
-pub(crate) fn zero_block_has_valid_strings(z: &ZeroBlock) -> bool {
+pub fn zero_block_has_valid_strings(z: &ZeroBlock) -> bool {
     z.version.contains(&0)
         && z.user.contains(&0)
         && z.hostname.contains(&0)
@@ -817,7 +817,7 @@ pub(crate) fn zero_block_has_valid_strings(z: &ZeroBlock) -> bool {
 
 /// Returns `1` if any magic sentinel in `ZeroBlock` mismatches, `0` if all match.
 #[inline]
-pub(crate) fn zero_block_magic_wrong(z: &ZeroBlock) -> i32 {
+pub fn zero_block_magic_wrong(z: &ZeroBlock) -> i32 {
     i32::from(
         z.magic_long != 0x30313233
             || z.magic_int != 0x20212223
@@ -2026,38 +2026,6 @@ pub struct ZeroBlock {
     pub magic_int: i32,
     pub magic_short: i16,
     pub magic_char: i8,
-}
-/// # Safety
-/// Output has four writable bytes and may be unaligned.
-pub unsafe extern "C" fn reovim_ml_long_to_bytes(n: i64, s: *mut u8) {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe {
-        ptr::copy_nonoverlapping(long_to_le4(n).as_ptr(), s, 4);
-    }
-}
-/// # Safety
-/// Input has four readable bytes and may be unaligned.
-pub unsafe extern "C" fn reovim_ml_bytes_to_long(s: *const u8) -> i64 {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { le4_to_long(ptr::read_unaligned(s.cast::<[u8; 4]>())) }
-}
-/// # Safety
-/// ZeroBlock is the exact Native swap-header layout with initialized discriminator bytes.
-pub unsafe extern "C" fn reovim_ml_check_id(z: *const ZeroBlock) -> bool {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { zero_block_has_valid_id(&*z) }
-}
-/// # Safety
-/// Only initialized bounded byte arrays of the disk header are inspected.
-pub unsafe extern "C" fn reovim_ml_check_strings(z: *const ZeroBlock) -> bool {
-    // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
-    unsafe { zero_block_has_valid_strings(&*z) }
-}
-/// # Safety
-/// Initialized magic fields use the Native ABI; signed short conversion preserves the format.
-pub unsafe extern "C" fn reovim_ml_magic_wrong(z: *const ZeroBlock) -> i32 {
-    // SAFETY: Caller provides a valid, initialized `ZeroBlock` pointer.
-    unsafe { zero_block_magic_wrong(&*z) }
 }
 /// # Safety
 /// Native current buffer is live and line numbers follow ml_get's contract.

@@ -111,7 +111,7 @@ pub fn select_swap(
                         differ = lifecycle::reovim_storage_compare_inode(
                             (!full.is_null()).then(|| CStr::from_ptr(full.cast())),
                             Some(CStr::from_ptr(expanded.as_ptr().cast())),
-                            reovim_ml_bytes_to_long(block.inode.as_ptr()),
+                            le4_to_long(block.inode),
                         );
                     }
                 }
