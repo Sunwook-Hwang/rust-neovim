@@ -1,11 +1,12 @@
 //! Binary spell sections and tries keep the Native stream and dictionary ownership contracts.
 use crate::{
+    spell_affix::{FormatArg, semsg_fmt, smsg_fmt},
     spell_characters::{Table, did_set_spelltab, spelltab},
     spell_dictionary as dictionary,
     spell_models::{RepEntry, SalRule, SalTable, Slang, SpellTrie},
+    spell_wordfile::{CFileGuard, verbose_level},
     upcalls::{
-        reovim_upcall_l0_semsg_bytes as semsg_bytes_raw, reovim_upcall_l2_undo_global_ptr,
-        reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_verbose_enter as verbose_enter,
+        reovim_upcall_l3_verbose_enter as verbose_enter,
         reovim_upcall_l3_verbose_leave as verbose_leave,
         reovim_upcall_l3_vim_regcomp as vim_regcomp, reovim_upcall_rt_estack_pop as estack_pop,
         reovim_upcall_rt_estack_push as estack_push,
@@ -15,11 +16,10 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-use reovim_base::paths::path_tail_cstr as path_tail;
-use reovim_base::upcalls::emsg_cstr as emsg;
+use reovim_base::paths::{HOST_PATH_FLAGS, tail_bytes};
 use reovim_base::{
     grapheme,
-    libc_ext::{fclose, ferror, fread, strerror},
+    libc_ext::{ferror, fread, strerror},
     unicode, utf8, utf8proc,
 };
 
@@ -44,16 +44,16 @@ impl Reader {
         }
     }
     pub(crate) fn read_all(fd: *mut c_void) -> Self {
+        const CHUNK: usize = 1 << 16;
         let mut data = Vec::<u8>::new();
         loop {
-            data.reserve(1 << 16);
-            let spare = data.capacity() - data.len();
-            // SAFETY: `fd` is an open stream from `reovim_os_fopen`; the write target is the
-            // `spare` bytes of reserved, unused capacity right after `data.len()`.
-            let n = unsafe { fread(data.as_mut_ptr().add(data.len()).cast(), 1, spare, fd) };
-            // SAFETY: `fread` initialized exactly `n <= spare` of those reserved bytes.
-            unsafe { data.set_len(data.len() + n) };
-            if n < spare {
+            let old_len = data.len();
+            data.resize(old_len + CHUNK, 0);
+            // SAFETY: `fd` is an open stream from `reovim_os_fopen`, and `&mut data[old_len..]`
+            // is a valid initialized `CHUNK`-byte buffer.
+            let n = unsafe { fread(data[old_len..].as_mut_ptr().cast(), 1, CHUNK, fd) };
+            data.truncate(old_len + n);
+            if n < CHUNK {
                 break;
             }
         }
@@ -282,23 +282,21 @@ fn build_charflags_table(flags: &[u8], mut fol: &[u8], arabic: bool) -> Table {
 }
 
 fn finish_table(t: &Table) -> i32 {
-    // SAFETY: `spelltab` and `did_set_spelltab` are main-thread globals; `emsg` expects a NUL-terminated C string.
-    unsafe {
+    // SAFETY: `spelltab` and `did_set_spelltab` are main-thread globals.
+    let mismatch = unsafe {
         if *did_set_spelltab.get() {
-            if *spelltab.get() != *t {
-                emsg(
-                    c"E763: Word characters differ between spell files"
-                        .as_ptr()
-                        .cast(),
-                );
-                return 0;
-            }
+            *spelltab.get() != *t
         } else {
             *spelltab.get() = *t;
             *did_set_spelltab.get() = true;
+            false
         }
-        1
+    };
+    if mismatch {
+        semsg_fmt(b"E763: Word characters differ between spell files", &[]);
+        return 0;
     }
+    1
 }
 fn read_charflags(r: &mut Reader) -> i32 {
     let f = match read_cnt_vec(r, 1) {
@@ -736,10 +734,7 @@ fn apply_map_bytes(slang: &mut Slang, bytes: &[u8]) {
     slang.sl_has_map = true;
     let dupes = parse_map_entries(bytes, &mut slang.sl_map_array, &mut slang.sl_map_hash);
     for _ in 0..dupes {
-        // SAFETY: Static NUL-terminated error message on the main editor thread.
-        unsafe {
-            emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
-        }
+        semsg_fmt(b"E783: Duplicate char in MAP entry", &[]);
     }
 }
 const SHARED: i32 = 0x08000000;
@@ -889,57 +884,37 @@ pub fn spell_file_read_error_message(code: i32) -> Option<&'static core::ffi::CS
 
 fn error_result(r: i32) -> bool {
     if let Some(msg) = spell_file_read_error_message(r) {
-        // SAFETY: `msg` is a static NUL-terminated ASCII C string.
-        unsafe {
-            emsg(msg.as_ptr().cast());
-        }
+        semsg_fmt(msg.to_bytes(), &[]);
     }
     r != 0
 }
 fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
     match magic(r) {
         FORM | TRUNC => {
-            let b: &[u8] = b"E757: This does not look like a spell file";
-            // SAFETY: `b` is a valid UTF-8 byte slice on the main editor thread.
-            unsafe {
-                semsg_bytes_raw(b.as_ptr(), b.len());
-            }
+            semsg_fmt(b"E757: This does not look like a spell file", &[]);
             return false;
         }
         OTHER => {
             // SAFETY: `strerror(r.error)` returns a valid NUL-terminated C string.
-            unsafe {
-                crate::spell_affix::semsg_fmt(
-                    b"E5042: Failed to read spell file %s: %s",
-                    &[
-                        crate::spell_affix::FormatArg::Bytes(name.to_bytes()),
-                        crate::spell_affix::FormatArg::Bytes(
-                            CStr::from_ptr(strerror(r.error).cast()).to_bytes(),
-                        ),
-                    ],
-                );
-            }
+            let err_bytes = unsafe { CStr::from_ptr(strerror(r.error).cast()).to_bytes() };
+            semsg_fmt(
+                b"E5042: Failed to read spell file %s: %s",
+                &[
+                    FormatArg::Bytes(name.to_bytes()),
+                    FormatArg::Bytes(err_bytes),
+                ],
+            );
             return false;
         }
         _ => {}
     }
     let version = r.byte();
     if version < 50 {
-        // SAFETY: Static NUL-terminated C string passed to `emsg`.
-        unsafe {
-            emsg(c"E771: Old spell file, needs to be updated".as_ptr().cast());
-        }
+        semsg_fmt(b"E771: Old spell file, needs to be updated", &[]);
         return false;
     }
     if version > 50 {
-        // SAFETY: Static NUL-terminated C string passed to `emsg`.
-        unsafe {
-            emsg(
-                c"E772: Spell file is for newer version of Vim"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
+        semsg_fmt(b"E772: Spell file is for newer version of Vim", &[]);
         return false;
     }
     loop {
@@ -1020,10 +995,7 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
             }
             _ => {
                 if flags & 1 != 0 {
-                    // SAFETY: Static NUL-terminated C string passed to `emsg`.
-                    unsafe {
-                        emsg(c"E770: Unsupported section in spell file".as_ptr().cast());
-                    }
+                    semsg_fmt(b"E770: Unsupported section in spell file", &[]);
                     return false;
                 }
                 if r.take(n as usize).is_err() {
@@ -1048,74 +1020,91 @@ fn contents(r: &mut Reader, slang: &mut Slang, name: &CStr) -> bool {
     let res = read_tree(r, &mut slang.sl_ptrie, true, slang.sl_prefprog.len() as i32);
     !error_result(res)
 }
-fn load(name: &CStr, lang: Option<&CStr>, old: Option<&mut Slang>, silent: bool) -> *mut Slang {
-    let name_ptr: *const u8 = name.as_ptr().cast();
-    // SAFETY: `name` is a valid NUL-terminated path and FFI upcalls run on the main editor thread.
-    unsafe {
-        let fd = os_fopen(name_ptr, c"r".as_ptr().cast());
-        let mut p: *mut Slang = ptr::null_mut();
-        let mut owned = false;
-        let mut stack = false;
-        let ok = if fd.is_null() {
-            if !silent {
-                crate::spell_affix::semsg_fmt(
-                    b"E484: Can't open file %s",
-                    &[crate::spell_affix::FormatArg::Bytes(name.to_bytes())],
-                );
-            } else if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
-                verbose_enter();
-                crate::spell_affix::smsg_fmt(
-                    0,
-                    b"E484: Can't open file %s",
-                    &[crate::spell_affix::FormatArg::Bytes(name.to_bytes())],
-                );
-                verbose_leave();
-            }
-            false
-        } else {
-            if *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() > 2 {
-                verbose_enter();
-                crate::spell_affix::smsg_fmt(
-                    0,
-                    b"Reading spell file \"%s\"",
-                    &[crate::spell_affix::FormatArg::Bytes(name.to_bytes())],
-                );
-                verbose_leave();
-            }
-            p = match old {
-                Some(existing) => existing,
-                None => {
-                    owned = true;
-                    let q = dictionary::alloc(lang.map(CStr::to_bytes));
-                    (*q).set_fname_bytes(name.to_bytes());
-                    (*q).sl_add = is_spell_add_filename(
-                        CStr::from_ptr(path_tail(name_ptr).cast()).to_bytes(),
-                    );
-                    q
-                }
-            };
-            let _ = estack_push(9, name_ptr.cast_mut(), 0);
-            stack = true;
-            contents(&mut Reader::read_all(fd), &mut *p, name)
-        };
-        if ok {
-            if owned && lang.is_some() {
-                (*p).sl_next = dictionary::first_lang_get();
-                dictionary::first_lang_set(p);
-            }
-        } else {
-            if !p.is_null() && owned {
-                dictionary::free(p);
-            }
-            p = ptr::null_mut();
+struct EStackGuard;
+
+impl EStackGuard {
+    fn push(name: &CStr) -> Self {
+        // SAFETY: `name` is NUL-terminated and `estack_push`/`estack_pop` are paired on the main thread.
+        unsafe {
+            let _ = estack_push(9, name.as_ptr().cast_mut().cast(), 0);
         }
-        if !fd.is_null() {
-            fclose(fd);
-        }
-        if stack {
+        Self
+    }
+}
+
+impl Drop for EStackGuard {
+    fn drop(&mut self) {
+        // SAFETY: Pairs with `estack_push` in `EStackGuard::push`.
+        unsafe {
             estack_pop();
         }
-        p
+    }
+}
+
+fn verbose_msg(fmt: &[u8], arg: &[u8]) {
+    if verbose_level() > 2 {
+        // SAFETY: `verbose_enter`/`verbose_leave` bracket `smsg_fmt` on the main editor thread.
+        unsafe {
+            verbose_enter();
+            smsg_fmt(0, fmt, &[FormatArg::Bytes(arg)]);
+            verbose_leave();
+        }
+    }
+}
+
+fn load(name: &CStr, lang: Option<&CStr>, old: Option<&mut Slang>, silent: bool) -> *mut Slang {
+    let name_bytes = name.to_bytes();
+    let Some(file) = CFileGuard::open(name) else {
+        if !silent {
+            semsg_fmt(b"E484: Can't open file %s", &[FormatArg::Bytes(name_bytes)]);
+        } else {
+            verbose_msg(b"E484: Can't open file %s", name_bytes);
+        }
+        return ptr::null_mut();
+    };
+    verbose_msg(b"Reading spell file \"%s\"", name_bytes);
+
+    let mut owned_slang = if old.is_none() {
+        let mut q = dictionary::alloc_box(lang.map(CStr::to_bytes));
+        q.set_fname_bytes(name_bytes);
+        let tail = tail_bytes(name_bytes, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
+        q.sl_add = is_spell_add_filename(tail);
+        Some(q)
+    } else {
+        None
+    };
+
+    let _estack = EStackGuard::push(name);
+    let mut reader = Reader::read_all(file.as_ptr());
+    drop(file);
+
+    let (ok, old_ptr) = match (old, owned_slang.as_deref_mut()) {
+        (Some(existing), _) => {
+            let ok = contents(&mut reader, existing, name);
+            (ok, Some(core::ptr::from_mut(existing)))
+        }
+        (None, Some(owned)) => (contents(&mut reader, owned, name), None),
+        (None, None) => unreachable!(),
+    };
+
+    if let Some(mut owned) = owned_slang {
+        if ok {
+            if lang.is_some() {
+                owned.sl_next = dictionary::first_lang_get();
+                let raw = Box::into_raw(owned);
+                dictionary::first_lang_set(raw);
+                raw
+            } else {
+                Box::into_raw(owned)
+            }
+        } else {
+            dictionary::clear(&mut owned);
+            ptr::null_mut()
+        }
+    } else if ok {
+        old_ptr.unwrap_or(ptr::null_mut())
+    } else {
+        ptr::null_mut()
     }
 }
 /// Pure Safe Rust check for whether a byte terminates a SAL rule's leading characters.

@@ -2,6 +2,7 @@
 //! of affixed words. Words go into the Native-visible word tree; nothing is cached across calls.
 use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_affix::{self as affix, AFT_NUM, AH_KEY_LEN, AffFile, MAXLINELEN, MAXWLEN};
+use crate::spell_characters as characters;
 use crate::spell_models::SpellInfo;
 use crate::spell_wordtree as wordtree;
 use crate::upcalls::{
@@ -10,7 +11,6 @@ use crate::upcalls::{
     reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
     reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
     reovim_upcall_l3_spell_wordfile_progress as reovim_spell_wordfile_progress,
-    reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
     reovim_upcall_l3_vim_fgets as vim_fgets,
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
@@ -62,13 +62,17 @@ enum MessageKind {
 }
 
 /// Unwind-safe RAII owner for a C `FILE *` opened with `os_fopen`.
-struct CFileGuard(*mut c_void);
+pub(crate) struct CFileGuard(*mut c_void);
 
 impl CFileGuard {
-    fn open(fname: &CStr) -> Option<Self> {
+    pub(crate) fn open(fname: &CStr) -> Option<Self> {
         // SAFETY: `fname` and the mode literal are valid NUL-terminated C strings.
         let fd = unsafe { os_fopen(fname.as_ptr().cast(), c"r".as_ptr().cast()) };
         if fd.is_null() { None } else { Some(Self(fd)) }
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut c_void {
+        self.0
     }
 
     /// Read the next line into `buf`; returns `true` at EOF (matching `vim_fgets`).
@@ -99,17 +103,17 @@ impl Drop for XFreeGuard {
     }
 }
 
-fn got_int() -> bool {
+pub(crate) fn got_int() -> bool {
     // SAFETY: Slot 20 is the global `got_int: bool` flag exported by the core runtime.
     unsafe { *reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() }
 }
 
-fn verbose_level() -> i64 {
+pub(crate) fn verbose_level() -> i64 {
     // SAFETY: Slot 4 is the global `p_verbose: i64` option exported by the core runtime.
     unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() }
 }
 
-fn check_interrupt() {
+pub(crate) fn check_interrupt() {
     // SAFETY: `line_breakcheck` polls pending user interrupts without requiring caller invariants.
     unsafe {
         line_breakcheck();
@@ -338,8 +342,51 @@ fn report_message(kind: MessageKind, fname: &CStr, lnum: i32, text: Option<&CStr
     }
 }
 
+/// Byte offset after skipping `count` grapheme clusters from the start of `bytes`.
+fn skip_prefix_clusters(bytes: &[u8], count: usize, arabic: bool) -> usize {
+    if count == 0 || bytes.is_empty() {
+        return 0;
+    }
+    if bytes.iter().all(|&b| b < 0x80) {
+        return count.min(bytes.len());
+    }
+    let mut off = 0usize;
+    for _ in 0..count {
+        if off >= bytes.len() {
+            break;
+        }
+        let step = characters::cluster_len_spell(&bytes[off..], arabic).max(1);
+        off = (off + step).min(bytes.len());
+    }
+    off
+}
+
+/// Byte length remaining after dropping `count` grapheme clusters from the end of `bytes`.
+fn drop_suffix_clusters(bytes: &[u8], count: usize, arabic: bool) -> usize {
+    if count == 0 || bytes.is_empty() {
+        return bytes.len();
+    }
+    if bytes.iter().all(|&b| b < 0x80) {
+        return bytes.len().saturating_sub(count);
+    }
+    let mut total = 0usize;
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let step = characters::cluster_len_spell(&bytes[pos..], arabic).max(1);
+        pos = (pos + step).min(bytes.len());
+        total += 1;
+    }
+    let keep = total.saturating_sub(count);
+    let mut end = 0usize;
+    for _ in 0..keep {
+        let step = characters::cluster_len_spell(&bytes[end..], arabic).max(1);
+        end = (end + step).min(bytes.len());
+    }
+    end
+}
+
 /// Safe Rust equivalent of `xstrlcpy(dst, src, MAXWLEN)` into a fixed buffer.
-fn copy_cstr_buf(dst: &mut [u8], src: &[u8]) {
+pub(crate) fn copy_cstr_buf(dst: &mut [u8], src: &[u8]) {
     if dst.is_empty() {
         return;
     }
@@ -592,6 +639,7 @@ fn aff_word(
             }
 
             // Match. Remove the chop and add the affix.
+            let arabic = characters::arabic_shaping();
             if !combine_pref {
                 // prefix: chop/add at the start of the word
                 if let Some(add) = e.add.as_deref() {
@@ -599,32 +647,16 @@ fn aff_word(
                 } else {
                     newword[0] = 0;
                 }
-                let mut off = 0usize;
-                if let Some(chop) = e.chop.as_deref() {
-                    let mut i = utf8_char_count(chop);
-                    while i > 0 && off < wordlen {
-                        // SAFETY: `word_z` is NUL-terminated and `off < wordlen`.
-                        let step = unsafe { utfc_ptr2len(word_z.as_ptr().add(off)) as usize };
-                        off = (off + step.max(1)).min(wordlen);
-                        i -= 1;
-                    }
-                }
+                let off = e.chop.as_deref().map_or(0, |chop| {
+                    skip_prefix_clusters(word_bytes, utf8_char_count(chop), arabic)
+                });
                 append_cstr_buf(&mut newword, &word_bytes[off..]);
             } else {
                 // suffix: chop/add at the end of the word
                 copy_cstr_buf(&mut newword, word_bytes);
                 if let Some(chop) = e.chop.as_deref() {
-                    let mut end = cstr_bytes(&newword).len();
-                    let mut i = utf8_char_count(chop);
-                    while i > 0 && end > 0 {
-                        // SAFETY: `end - 1 < newword.len()` and `newword` is a valid byte buffer.
-                        let back = unsafe {
-                            utf_head_off(newword.as_ptr(), newword.as_ptr().add(end - 1)) as usize
-                                + 1
-                        };
-                        end = end.saturating_sub(back);
-                        i -= 1;
-                    }
+                    let end =
+                        drop_suffix_clusters(cstr_bytes(&newword), utf8_char_count(chop), arabic);
                     newword[end] = 0;
                 }
                 if let Some(add) = e.add.as_deref() {
@@ -1303,5 +1335,22 @@ mod spell_wordfile_safe_tests {
         assert_eq!(new_pfxlen, 2);
         assert_eq!(&out[..2], &[11, 12]);
         assert_eq!(&out[2..6], &[22, 33, 44, 0]);
+    }
+
+    #[test]
+    fn prefix_and_suffix_cluster_chopping_handles_ascii_and_combining_marks() {
+        assert_eq!(super::skip_prefix_clusters(b"unhappy", 2, false), 2);
+        assert_eq!(super::skip_prefix_clusters(b"hi", 5, false), 2);
+        let decomposed = "e\u{0301}clair".as_bytes();
+        // First cluster is "e\u{0301}" (3 bytes), second is "c" (1 byte).
+        assert_eq!(super::skip_prefix_clusters(decomposed, 1, false), 3);
+        assert_eq!(super::skip_prefix_clusters(decomposed, 2, false), 4);
+
+        assert_eq!(super::drop_suffix_clusters(b"walking", 3, false), 4);
+        assert_eq!(super::drop_suffix_clusters(b"hi", 5, false), 0);
+        let cafe = "cafe\u{0301}".as_bytes();
+        // Dropping 1 cluster removes "e\u{0301}" (3 bytes), leaving "caf" (3 bytes).
+        assert_eq!(&cafe[..super::drop_suffix_clusters(cafe, 1, false)], b"caf");
+        assert_eq!(super::drop_suffix_clusters(cafe, 4, false), 0);
     }
 }

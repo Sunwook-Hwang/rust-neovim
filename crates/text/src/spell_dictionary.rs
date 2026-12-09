@@ -2,9 +2,7 @@
 use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_language::reovim_spell_language_parse_direct;
 use crate::{
-    spell_characters::{
-        self as characters, OFF_B_P_SPL, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB, OFF_W_P_SPELL,
-    },
+    spell_characters::{self as characters, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB},
     spell_models::*,
     upcalls::{
         reovim_upcall_l2s_ml_open as storage_open,
@@ -18,6 +16,9 @@ use crate::{
 use core::sync::atomic::{AtomicPtr, Ordering};
 use core::{ffi::c_void, ptr};
 use reovim_base::allocation;
+use reovim_base::typed_refs::{
+    LiveBuffer, LiveBufferMut, LiveWindow, SynBlockTag, buf, synblock, win,
+};
 use reovim_base::{garray, grapheme, render, utf8proc};
 use std::sync::Mutex;
 
@@ -103,7 +104,6 @@ pub(crate) fn clone_repl_pair() -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 const OFF_B_SPELL: usize = 11171;
-const OFF_B_P_SWF: usize = 10672;
 pub const OFF_B_NEXT: usize = 120;
 pub const OFF_BUF_LANGP: usize = 12056;
 pub const OFF_W_NEXT: usize = 112;
@@ -128,12 +128,12 @@ fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
 pub fn field<T>(p: *const c_void, n: usize) -> *mut T {
     p.wrapping_byte_add(n).cast_mut().cast()
 }
-pub(crate) fn alloc(lang: Option<&[u8]>) -> *mut Slang {
+pub(crate) fn alloc_box(lang: Option<&[u8]>) -> Box<Slang> {
     let mut slang = Box::new(Slang::new());
     if let Some(bytes) = lang {
         slang.set_name_bytes(bytes);
     }
-    Box::into_raw(slang)
+    slang
 }
 pub(crate) fn close_buffer(b: *mut c_void) {
     // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
@@ -183,22 +183,21 @@ fn reset_rust_fields(slang: &mut Slang) {
     slang.sl_regions[0] = 0;
 }
 
-pub(crate) fn clear(slang: &mut Slang) {
-    for prog in slang.sl_prefprog.drain(..) {
-        if !prog.is_null() {
-            // SAFETY: Each non-null `sl_prefprog` entry was compiled by `vim_regcomp`.
-            unsafe {
-                regex_free_program(prog);
-            }
-        }
-    }
-    if !slang.sl_compprog.is_null() {
-        // SAFETY: `sl_compprog` was compiled by `vim_regcomp`.
+fn free_regex_program(prog: &mut *mut crate::regex_types::Prog) {
+    if !(*prog).is_null() {
+        // SAFETY: Each non-null prefix/compound program pointer was compiled by `vim_regcomp`.
         unsafe {
-            regex_free_program(slang.sl_compprog);
+            regex_free_program(*prog);
         }
-        slang.sl_compprog = ptr::null_mut();
+        *prog = ptr::null_mut();
     }
+}
+
+pub(crate) fn clear(slang: &mut Slang) {
+    for mut prog in slang.sl_prefprog.drain(..) {
+        free_regex_program(&mut prog);
+    }
+    free_regex_program(&mut slang.sl_compprog);
     clear_suggestion(slang);
     reset_rust_fields(slang);
 }
@@ -331,8 +330,11 @@ pub(crate) fn count_syllables_bytes(slang: &Slang, mut word: &[u8], arabic: bool
 pub(crate) fn clear_midword(w: *mut c_void) {
     // SAFETY: Caller passes a live window pointer `w` whose syntax buffer has valid midword fields.
     unsafe {
-        let s = characters::syntax(w);
-        ptr::write_bytes(field::<bool>(s, OFF_B_SPELL_ISMW), false as u8, 256);
+        let Some(win) = LiveWindow::from_raw(w) else {
+            return;
+        };
+        let s = win.read(win::SYNTAX);
+        (&mut *field::<[bool; 256]>(s, OFF_B_SPELL_ISMW)).fill(false);
         let mb_slot = field::<*mut u8>(s, OFF_B_SPELL_ISMW_MB);
         allocation::xfree((*mb_slot).cast());
         *mb_slot = ptr::null_mut();
@@ -366,7 +368,10 @@ pub(crate) fn midword(slang: &Slang, w: *mut c_void) {
     };
     // SAFETY: Caller passes a live window pointer `w` on the main editor thread.
     unsafe {
-        let syntax = characters::syntax(w);
+        let Some(win) = LiveWindow::from_raw(w) else {
+            return;
+        };
+        let syntax = win.read(win::SYNTAX);
         let ascii = &mut *field::<[bool; 256]>(syntax, OFF_B_SPELL_ISMW);
         let mut added_mb = Vec::new();
         partition_midword_bytes(mid, arabic_shaping(), ascii, &mut added_mb);
@@ -524,8 +529,10 @@ pub(crate) fn open_buffer() -> *mut c_void {
     // SAFETY: Allocates and initializes a spell scratch buffer on the main editor thread.
     unsafe {
         let b = allocation::reovim_xcalloc(1, BUF_SIZE);
-        *field::<bool>(b, OFF_B_SPELL) = true;
-        *field::<i32>(b, OFF_B_P_SWF) = 1;
+        if let Some(mut buf) = LiveBufferMut::from_raw(b) {
+            *field::<bool>(buf.as_ptr(), OFF_B_SPELL) = true;
+            buf.write(buf::SWAPFILE, 1);
+        }
         if storage_open(b) == 0 {
             log_open_memline_err(line!());
         }
@@ -573,11 +580,12 @@ pub(crate) fn delete_wordlist() {
 pub(crate) fn free_all() {
     // SAFETY: Traverses live buffer list and loaded `first_lang` chain during dictionary teardown.
     unsafe {
-        let mut b =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(22).cast::<*mut core::ffi::c_void>();
-        while !b.is_null() {
-            garray::ga_clear(field(b, OFF_BUF_LANGP));
-            b = *field(b, OFF_B_NEXT);
+        let mut cur = LiveBuffer::from_raw(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(22).cast::<*mut core::ffi::c_void>(),
+        );
+        while let Some(b) = cur {
+            garray::ga_clear(field(b.as_ptr(), OFF_BUF_LANGP));
+            cur = b.next();
         }
         while !first_lang_get().is_null() {
             let p = first_lang_get();
@@ -593,15 +601,18 @@ pub(crate) fn reload() {
     unsafe {
         characters::reovim_spell_table_init();
         free_all();
-        let mut w =
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>();
-        while !w.is_null() {
-            let s = characters::syntax(w);
-            if **field::<*const u8>(s, OFF_B_P_SPL) != 0 && *field::<i32>(w, OFF_W_P_SPELL) != 0 {
-                reovim_spell_language_parse_direct(w);
+        let mut cur = LiveWindow::from_raw(
+            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(23).cast::<*mut core::ffi::c_void>(),
+        );
+        while let Some(w) = cur {
+            let has_spl = w
+                .read_linked::<SynBlockTag>(win::SYNTAX)
+                .is_some_and(|syn| !syn.read_cstr_bytes(synblock::SPELL_LANGUAGE).is_empty());
+            if has_spl && w.read(win::SPELL) != 0 {
+                reovim_spell_language_parse_direct(w.as_ptr());
                 break;
             }
-            w = *field(w, OFF_W_NEXT);
+            cur = w.next();
         }
     }
 }
