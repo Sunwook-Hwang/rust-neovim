@@ -243,8 +243,9 @@ fn has_pending_untyped_input() -> bool {
     avail && !reovim_base::editor_globals::key_typed()
 }
 fn schedule(window: Option<&mut LiveWindowMut<'_>>, kind: i32) {
-    // SAFETY: `EXITING` and `FORBIDDEN` globals are live on the main editor thread.
-    let (exiting, forbidden) = unsafe { (*EXITING, *FORBIDDEN) };
+    let exiting = reovim_base::editor_globals::exiting();
+    // SAFETY: `FORBIDDEN` global is live on the main editor thread.
+    let forbidden = unsafe { *FORBIDDEN };
     debug_assert!(window.is_some() || exiting);
     let Some(w) = window else {
         return;

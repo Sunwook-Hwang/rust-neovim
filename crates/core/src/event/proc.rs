@@ -632,7 +632,7 @@ unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
             legacy::start_timer(timer, legacy::process_exit_delay, 0, 0);
             return;
         }
-        if !*proc_host::proc_hf::exiting() {
+        if !reovim_base::editor_globals::exiting() {
             if reovim_base::editor_globals::ui_client_channel_id() != 0 {
                 reovim_base::editor_globals::set_ui_client_exit_status(status);
                 crate::startup::main_retired::os_exit(status);

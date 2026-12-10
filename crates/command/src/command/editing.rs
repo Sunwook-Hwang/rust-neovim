@@ -44,9 +44,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
             super::ex_docmd_retired::text_locked_msg();
             return;
         }
-        let saved = *super::buffer_commands::exiting();
+        let saved = reovim_base::editor_globals::exiting();
         if reovim_cmd_check_more(false, (*e).forceit != 0) == 1 && only_one_window() {
-            *super::buffer_commands::exiting() = true;
+            reovim_base::editor_globals::set_exiting(true);
         }
         if (((*e).cmdidx == id(1)
             || super::ex_cmds_retired::bufIsChanged(*super::ranges::buffer()))
@@ -106,9 +106,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
         {
             return;
         }
-        let saved = *super::buffer_commands::exiting();
+        let saved = reovim_base::editor_globals::exiting();
         if reovim_cmd_check_more(false, (*e).forceit != 0) == 1 && only_one_window() {
-            *super::buffer_commands::exiting() = true;
+            reovim_base::editor_globals::set_exiting(true);
         }
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::BUFFER);
@@ -148,8 +148,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_quitall(e: *mut Exarg) {
         if reovim_cmd_before_quit_all(e) == 0 {
             return;
         }
-        let saved = *super::buffer_commands::exiting();
-        *super::buffer_commands::exiting() = true;
+        let saved = reovim_base::editor_globals::exiting();
+        reovim_base::editor_globals::set_exiting(true);
         if (*e).forceit != 0 || !reovim_cmd_changed_any(false, false) {
             getout(0);
         }

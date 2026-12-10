@@ -414,17 +414,17 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
     unsafe {
         let mut errors = 0;
         let force = (*e).forceit;
-        let exiting = *super::buffer_commands::exiting();
+        let exiting = reovim_base::editor_globals::exiting();
         if matches_command((*e).cmdidx, &[11, 12]) {
             if reovim_cmd_before_quit_all(e) == 0 {
                 return;
             }
-            *super::buffer_commands::exiting() = true;
+            reovim_base::editor_globals::set_exiting(true);
         }
         let mut buffer = *super::ranges::first_buffer();
         while !buffer.is_null() {
             let buf_ref = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer);
-            if *super::buffer_commands::exiting()
+            if reovim_base::editor_globals::exiting()
                 && (*e).forceit == 0
                 && !buf_ref
                     .read(reovim_state::typed_refs::buf::TERMINAL)
@@ -476,7 +476,7 @@ pub(crate) fn reovim_do_wqall(e: *mut Exarg) {
             buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
                 .read(reovim_state::typed_refs::buf::NEXT);
         }
-        if *super::buffer_commands::exiting() {
+        if reovim_base::editor_globals::exiting() {
             if errors == 0 {
                 crate::event::lifecycle::leave::getout(0);
             }

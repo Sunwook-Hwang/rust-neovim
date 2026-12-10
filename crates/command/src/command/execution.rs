@@ -49,12 +49,6 @@ fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_command_execution_ids[i]
 }
 // Native globals formerly reached through ExecutionHost; casts match the retired initializer.
-fn exiting() -> *const bool {
-    crate::startup::globals_retired::exiting
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
 const TERMINAL_OFFSET: usize = 12480;
 /// Copy `source` bytes into NUL-terminated `dst`, truncating to `dst.len() - 1`.
 fn copy_error_bytes(source: &[u8], dst: &mut [u8]) {
@@ -117,7 +111,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 as i32;
             let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast());
             reovim_ex_profile_command(&e, stack.cast(), getter, cookie);
-            if !*exiting() {
+            if !reovim_base::editor_globals::exiting() {
                 super::ex_docmd_retired::dbg_check_breakpoint((&mut e as *mut Exarg).cast());
             }
             if e.skip == 0 && reovim_base::editor_globals::got_int() {

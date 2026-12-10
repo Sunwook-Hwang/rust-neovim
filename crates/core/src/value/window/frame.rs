@@ -2281,7 +2281,7 @@ pub(super) fn win_set_inner_size_ref(live_win: &mut LiveWindowMut<'_>, valid_cur
             }
             live_win.write(win::VIEW_HEIGHT, height);
             win_comp_scroll_mut(live_win);
-            if valid_cursor && !*super::EXITING && keep_cursor_or_float {
+            if valid_cursor && !reovim_base::editor_globals::exiting() && keep_cursor_or_float {
                 live_win.write(win::SKIPCOL, 0);
                 scroll_to_fraction_live(live_win, previous_height);
             }

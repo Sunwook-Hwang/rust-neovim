@@ -278,12 +278,12 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
     REFRESH_PENDING.store(false, Ordering::Relaxed);
     WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
     let mut flushed_damage = false;
-    // SAFETY: `EXITING` is a valid process-lifetime global, `dirty` holds live `Terminal`
-    // handles queued on the main thread, and `block_autocmds`/`unblock_autocmds` are paired.
+    if reovim_base::editor_globals::exiting() {
+        return;
+    }
+    // SAFETY: `dirty` holds live `Terminal` handles queued on the main thread, and
+    // `block_autocmds`/`unblock_autocmds` are paired.
     unsafe {
-        if *EXITING {
-            return;
-        }
         block_autocmds();
         // Buffer callbacks may deliver new damage while this batch is refreshing.
         let dirty = retired::take_dirty_terminals();

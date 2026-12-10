@@ -926,7 +926,6 @@ pub(crate) use crate::startup::globals_retired::default_grid;
 use crate::startup::globals_retired::default_gridview;
 pub(crate) use crate::startup::globals_retired::e_invarg;
 use crate::startup::globals_retired::empty_string_option;
-pub(crate) use crate::startup::globals_retired::exiting;
 use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;

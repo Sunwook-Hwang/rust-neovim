@@ -55,7 +55,6 @@ const CURBUF: *mut *mut c_void = globals::curbuf.get().cast();
 /// `&State`
 const STATE: *mut i32 = globals::State.get().cast();
 /// `&exiting`
-const EXITING: *const bool = globals::exiting.get().cast_const().cast();
 /// `&main_loop`
 const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
@@ -205,12 +204,12 @@ unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
     if argv.is_null() {
         return;
     }
-    // SAFETY: `EXITING` is a main-thread global `bool`, `argv[0]` encodes a buffer handle, and
+    if reovim_base::editor_globals::exiting() {
+        return;
+    }
+    // SAFETY: `argv[0]` encodes a buffer handle, and
     // `find_buffer` / `LiveBuffer::from_raw` / `h.refresh` run on the main thread.
     unsafe {
-        if *EXITING {
-            return;
-        }
         let h = retired::transport();
         let buf_handle = *argv as isize as i32;
         if let Some(buf) = reovim_base::typed_refs::LiveBuffer::from_raw(

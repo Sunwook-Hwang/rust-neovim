@@ -34,16 +34,6 @@ fn resolve_exit_status(
 }
 
 #[inline]
-fn set_exiting(val: bool) {
-    // SAFETY: Accessed on the editor main thread during process exit.
-    unsafe {
-        *crate::startup::globals_retired::exiting
-            .get()
-            .cast::<bool>() = val;
-    }
-}
-
-#[inline]
 fn ui_client_channel_id() -> u64 {
     reovim_base::editor_globals::ui_client_channel_id()
 }
@@ -130,7 +120,7 @@ pub fn reovim_event_teardown() -> bool {
 pub fn reovim_os_exit(status: i32, teardown: fn() -> bool, drain_output: fn()) -> i32 {
     // SAFETY: Called once during process exit on the main thread with valid teardown callbacks.
     unsafe {
-        set_exiting(true);
+        reovim_base::editor_globals::set_exiting(true);
         let client_id = ui_client_channel_id();
         let client_status = if client_id != 0 {
             ui_client_stop();

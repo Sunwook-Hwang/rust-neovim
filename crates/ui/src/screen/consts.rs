@@ -33,11 +33,6 @@ pub(crate) const VIRTUALEDIT_BLOCK: u32 = 5;
 pub(crate) const MATCH_NEXT: usize = 0;
 /// `offsetof(matchitem_T, mit_match.regprog)`
 pub(crate) const MATCH_PROGRAM: usize = 24;
-/// `&exiting`
-pub(crate) const EXITING: *const bool = crate::startup::globals_retired::exiting
-    .get()
-    .cast_const()
-    .cast();
 /// `&redraw_not_allowed`
 pub(crate) const FORBIDDEN: *const bool = crate::startup::globals_retired::redraw_not_allowed
     .get()

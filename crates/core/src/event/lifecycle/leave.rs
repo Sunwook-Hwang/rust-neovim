@@ -118,7 +118,7 @@ fn vim_leave(pre: bool) {
 pub fn reovim_getout(mut status: i32) -> i32 {
     // SAFETY: Main-thread process exit sequence with exclusive editor global ownership.
     unsafe {
-        super::set_exiting(true);
+        reovim_base::editor_globals::set_exiting(true);
         time_finish();
         if reovim_base::editor_globals::exmode_active() {
             status = status.wrapping_add(reovim_base::editor_globals::ex_exitval());

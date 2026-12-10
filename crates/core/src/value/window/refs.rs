@@ -38,11 +38,6 @@ pub(crate) const SPLIT_KEEP: *const *mut u8 = crate::value::window::eval_retired
     .get()
     .cast_const()
     .cast();
-/// `&exiting`
-pub(crate) const EXITING: *const bool = crate::value::window::eval_retired::exiting
-    .get()
-    .cast_const()
-    .cast();
 /// `&State`
 pub(crate) const STATE: *const i32 = crate::value::window::eval_retired::State
     .get()

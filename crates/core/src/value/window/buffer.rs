@@ -2188,7 +2188,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         let count = buf_mut.read(buf::LINES);
         super::host::close_memline(buf_mut.as_ref());
         buf_mut.write(buf::LINES, 0);
-        if bt_nofilename_live(buf_mut.as_ref()) && !*super::EXITING {
+        if bt_nofilename_live(buf_mut.as_ref()) && !reovim_base::editor_globals::exiting() {
             super::host::adjust_cleared_marks(buf_mut.as_ref(), count);
         }
         if flags & 4 == 0 {

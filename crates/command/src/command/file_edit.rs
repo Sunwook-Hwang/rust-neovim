@@ -575,7 +575,7 @@ pub unsafe fn reovim_do_ecmd(
                 let saved = reovim_base::editor_globals::msg_scroll();
                 if super::ex_cmds_retired::shortmess(id(17))
                     && reovim_base::editor_globals::msg_listdo_overwrite() == 0
-                    && !*super::buffer_commands::exiting()
+                    && !reovim_base::editor_globals::exiting()
                     && *crate::ex_eval::retired::life::verbose() == 0
                 {
                     reovim_base::editor_globals::set_msg_scroll(0);

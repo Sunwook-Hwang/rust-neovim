@@ -252,7 +252,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
         let buf = crate::api::helpers::find_buffer(reovim_terminal_buf(term));
         let only_destroy = !reovim_terminal_running(term);
         if !only_destroy {
-            if !*EXITING {
+            if !reovim_base::editor_globals::exiting() {
                 block_autocmds();
                 refresh::reovim_terminal_refresh_terminal(term);
                 unblock_autocmds();
@@ -264,7 +264,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_close(
         } else {
             read::<i32>(buf, h.buf_lines) - 1
         };
-        if status == -1 || *EXITING {
+        if status == -1 || reovim_base::editor_globals::exiting() {
             write(term, t.buf_handle, 0i32);
             if !buf.is_null() {
                 write(buf, t.buf_term, ptr::null_mut::<c_void>());

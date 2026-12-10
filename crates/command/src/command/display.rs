@@ -41,12 +41,6 @@ pub(crate) fn lazy() -> *mut i32 {
     crate::startup::globals_retired::p_lz.get().cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn exiting() -> *mut bool {
-    crate::startup::globals_retired::exiting
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn check_cursor(wp: *mut c_void) {
     // SAFETY: `wp` is a live `win_T*` on the editor main thread.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
@@ -200,7 +194,7 @@ pub unsafe extern "C" fn reovim_update_topline_cursor() {
 pub fn reovim_not_exiting(saved: bool) {
     // SAFETY: Main-thread exiting flag and v:dying variable are initialized.
     unsafe {
-        *self::exiting() = saved;
+        reovim_base::editor_globals::set_exiting(saved);
         crate::value::expression::evaluator::direct::set_vim_var_string(id(5), ptr::null(), -1);
     }
 }

@@ -243,6 +243,7 @@ static KEY_TYPED: AtomicBool = AtomicBool::new(false);
 static CMDLINE_ROW: AtomicI32 = AtomicI32::new(0);
 static SECURE: AtomicI32 = AtomicI32::new(0);
 static SANDBOX: AtomicI32 = AtomicI32::new(0);
+static EXITING: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3210,6 +3211,18 @@ pub fn adjust_sandbox(delta: i32) {
     SANDBOX.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// Whether the editor is exiting (`exiting`).
+#[inline]
+pub fn exiting() -> bool {
+    EXITING.load(Ordering::Relaxed)
+}
+
+/// Mark whether the editor is exiting (`exiting`).
+#[inline]
+pub fn set_exiting(value: bool) {
+    EXITING.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4440,6 +4453,16 @@ mod tests {
         assert_eq!(sandbox(), base + 3);
         set_sandbox(base);
         assert_eq!(sandbox(), base);
+    }
+
+    #[test]
+    fn exiting_set_clear_roundtrip() {
+        let base = exiting();
+        set_exiting(true);
+        assert!(exiting());
+        set_exiting(false);
+        assert!(!exiting());
+        set_exiting(base);
     }
 
     #[test]

@@ -140,7 +140,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
         }
         reovim_ex_detach(ptr::null_mut());
         if stop {
-            *native::exiting() = true;
+            reovim_base::editor_globals::set_exiting(true);
             getout(0);
         }
     }

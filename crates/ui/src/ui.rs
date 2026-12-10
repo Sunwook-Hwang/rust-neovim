@@ -962,12 +962,7 @@ pub unsafe extern "C" fn reovim_ui_detach_impl(ui: *mut RemoteUi, channel: u64) 
     // SAFETY: `ui` is a live attached `RemoteUi` pointer on the main editor thread.
     unsafe {
         *ui_hf::count() = new_count;
-        if new_count != 0
-            && !*crate::startup::globals_retired::exiting
-                .get()
-                .cast_const()
-                .cast::<bool>()
-        {
+        if new_count != 0 && !reovim_base::editor_globals::exiting() {
             reovim_ui_schedule_refresh();
         }
         if !ui_ext[6] && !ui_ext[9] {

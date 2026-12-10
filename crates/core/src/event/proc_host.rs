@@ -42,10 +42,6 @@ pub mod proc_hf {
         &crate::event::libuv_proc::retired::REOVIM_EXIT_NEED_DELAY
     }
     #[inline(always)]
-    pub fn exiting() -> *mut bool {
-        crate::startup::globals_retired::exiting.get().cast()
-    }
-    #[inline(always)]
     pub fn main_loop() -> *mut c_void {
         crate::startup::globals_retired::main_loop.get().cast()
     }

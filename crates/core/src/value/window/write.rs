@@ -1397,7 +1397,7 @@ fn buf_write(
             live_buf.write(buf::OP_END, original_end);
         }
         reovim_base::editor_globals::set_msg_scroll(i32::from(
-            !(super::host::write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*super::EXITING),
+            !(super::host::write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !reovim_base::editor_globals::exiting()),
         ));
         if !filtering {
             let msg_name = if cfg!(unix) { filename } else { short_name };
@@ -1518,7 +1518,7 @@ fn buf_write(
             if live_buf.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
                 start = end + 1;
             }
-            if reset_changed && !new_file && overwriting && !(*super::EXITING && !backup.is_null())
+            if reset_changed && !new_file && overwriting && !(reovim_base::editor_globals::exiting() && !backup.is_null())
             {
                 let fsync = live_buf.read(buf::FSYNC);
                 super::host::write_preserve(

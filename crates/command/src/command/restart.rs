@@ -390,7 +390,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg) {
                 if err.kind != -1 {
                     restart_error(5, err.message);
                     api_clear_error((&mut err as *mut ApiError).cast());
-                } else if !*super::ex_docmd_retired::ui_native::exiting() {
+                } else if !reovim_base::editor_globals::exiting() {
                     restart_error(0, quit);
                 }
                 reovim_xfree(quit_copy.cast());

@@ -70,12 +70,6 @@ pub(crate) fn modifier_tab() -> *mut i32 {
         .cast()
 }
 #[inline(always)]
-pub(crate) fn exiting() -> *mut bool {
-    crate::startup::globals_retired::exiting
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn previous_window() -> *const *mut c_void {
     crate::startup::globals_retired::prevwin
         .get()
@@ -552,7 +546,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
         let Some(found_live) = found else {
             return false;
         };
-        *exiting() = false;
+        reovim_base::editor_globals::set_exiting(false);
         if !confirmed() {
             if reovim_base::editor_globals::vgetc_busy() > 0 {
                 reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());

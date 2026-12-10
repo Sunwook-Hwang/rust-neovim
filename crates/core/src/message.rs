@@ -2882,7 +2882,7 @@ fn should_wait_return_on_end(
 
 fn end() -> bool {
     if should_wait_return_on_end(
-        host::exiting_val(),
+        reovim_base::editor_globals::exiting(),
         host::wait_return_val(),
         host::state_val(),
         host::command_mode(),
@@ -5592,11 +5592,6 @@ pub mod host {
     #[inline]
     pub(super) fn testing_val() -> bool {
         read_global(testing())
-    }
-
-    #[inline]
-    pub(super) fn exiting_val() -> bool {
-        read_global(exiting())
     }
 
     #[inline]

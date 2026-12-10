@@ -1859,11 +1859,6 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<u64>()
     }
-    pub(crate) fn exiting() -> *mut bool {
-        crate::startup::globals_retired::exiting
-            .get()
-            .cast::<bool>()
-    }
     pub(crate) fn modifiers() -> *mut c_void {
         (crate::startup::globals_retired::cmdmod
             .get()
