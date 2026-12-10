@@ -239,7 +239,7 @@ pub(super) fn apply(
             }
             *crate::autocmd::execution::MATCHED.cast_mut() = fname;
             FIRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            *REDRAW_DISABLED += 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(1);
             super::retired::estack_push(STACK_TYPE, ptr::null_mut(), 0);
             let stack_length = (*crate::autocmd::registration::STACK).len;
             let saved_script = *crate::autocmd::execution::SCRIPT;
@@ -328,7 +328,7 @@ pub(super) fn apply(
                     *active = apc.next;
                 }
             }
-            *REDRAW_DISABLED -= 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(-1);
             reovim_base::editor_globals::set_autocmd_busy(saved_busy);
             super::retired::set_shell_busy(false);
             super::retired::set_nested(saved_nested);
@@ -431,10 +431,6 @@ pub(crate) const PENDING_WINDOW: *mut *mut c_void =
     crate::startup::globals_retired::au_pending_free_win
         .get()
         .cast();
-/// `&RedrawingDisabled`
-pub(crate) const REDRAW_DISABLED: *mut i32 = crate::startup::globals_retired::RedrawingDisabled
-    .get()
-    .cast();
 /// `&KeyTyped`
 pub(crate) const KEY_TYPED: *mut bool = crate::startup::globals_retired::KeyTyped.get().cast();
 /// `&did_emsg`

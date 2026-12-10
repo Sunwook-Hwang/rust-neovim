@@ -235,16 +235,12 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         reovim_base::editor_globals::set_stop_insert_mode(false);
         refresh::reovim_terminal_check_size(term);
         let saved = *STATE;
-        s.save_rd = *crate::startup::globals_retired::RedrawingDisabled
-            .get()
-            .cast::<i32>();
+        s.save_rd = reovim_base::editor_globals::redrawing_disabled();
         *STATE = 0x80;
         reovim_base::editor_globals::set_mapped_ctrl_c(
             reovim_base::editor_globals::mapped_ctrl_c() | 0x80,
         );
-        *crate::startup::globals_retired::RedrawingDisabled
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_redrawing_disabled(0);
         reovim_terminal_set_terminal_winopts(&mut s);
         write(term, h.want_cursor, true);
         refresh::reovim_terminal_adjust_topline_cursor(term, buf, 0);
@@ -264,9 +260,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
             reovim_base::editor_globals::set_restart_edit(0);
         }
         *STATE = saved;
-        *crate::startup::globals_retired::RedrawingDisabled
-            .get()
-            .cast::<i32>() = s.save_rd;
+        reovim_base::editor_globals::set_redrawing_disabled(s.save_rd);
         if !s.visible {
             ui_busy_stop();
         }

@@ -205,6 +205,7 @@ static NORMAL_FG: AtomicI32 = AtomicI32::new(-1);
 static NORMAL_BG: AtomicI32 = AtomicI32::new(-1);
 static INCLUDE_DEFAULT: AtomicI32 = AtomicI32::new(0);
 static DID_CURSORHOLD: AtomicBool = AtomicBool::new(true);
+static REDRAWING_DISABLED: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2649,6 +2650,24 @@ pub fn set_did_cursorhold(value: bool) {
     DID_CURSORHOLD.store(value, Ordering::Relaxed);
 }
 
+/// Nesting count of "do not redraw" sections (`RedrawingDisabled`); non-zero suppresses redraw.
+#[inline]
+pub fn redrawing_disabled() -> i32 {
+    REDRAWING_DISABLED.load(Ordering::Relaxed)
+}
+
+/// Set `RedrawingDisabled` (used to save/restore around a forced redraw).
+#[inline]
+pub fn set_redrawing_disabled(value: i32) {
+    REDRAWING_DISABLED.store(value, Ordering::Relaxed);
+}
+
+/// Add `delta` to `RedrawingDisabled` (wrapping, like the C `int` counter it replaces).
+#[inline]
+pub fn adjust_redrawing_disabled(delta: i32) {
+    REDRAWING_DISABLED.fetch_add(delta, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3520,6 +3539,19 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn redrawing_disabled_nesting_roundtrip() {
+        let base = redrawing_disabled();
+        adjust_redrawing_disabled(1);
+        adjust_redrawing_disabled(1);
+        assert_eq!(redrawing_disabled(), base + 2);
+        adjust_redrawing_disabled(-2);
+        assert_eq!(redrawing_disabled(), base);
+        set_redrawing_disabled(7);
+        assert_eq!(redrawing_disabled(), 7);
+        set_redrawing_disabled(base);
     }
 
     #[test]

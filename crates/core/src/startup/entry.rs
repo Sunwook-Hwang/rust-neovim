@@ -275,7 +275,7 @@ fn prepare_screen(params: &mut Params) -> bool {
         if params.diff_mode != 0 && params.window_count == -1 {
             params.window_count = 0;
         }
-        *globals_retired::RedrawingDisabled.get().cast::<i32>() += 1;
+        reovim_base::editor_globals::adjust_redrawing_disabled(1);
         host::entry_unbuffer_stdout();
         reovim_base::editor_globals::set_full_screen(!reovim_base::editor_globals::silent_mode());
         win_init_size();
@@ -441,7 +441,7 @@ fn enter(params: &Params, remote: bool) {
     // SAFETY: Caller passes scanned `StartupParams` on the main thread entering the main loop.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = 0;
-        *globals_retired::RedrawingDisabled.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_redrawing_disabled(0);
         host::entry_redraw_all();
         *globals_retired::no_wait_return.get().cast::<i32>() = 0;
         do_autochdir();

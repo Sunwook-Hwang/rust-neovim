@@ -905,7 +905,6 @@ use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::KeyTyped;
 pub(crate) use crate::startup::globals_retired::NameBuff;
-use crate::startup::globals_retired::RedrawingDisabled;
 use crate::startup::globals_retired::Rows;
 pub(crate) use crate::startup::globals_retired::State;
 use crate::startup::globals_retired::VIsual;
@@ -1250,10 +1249,6 @@ pub mod host_fns {
             .get()
             .wrapping_byte_add(offset_of!(CmdModHeader, cmod_tab))
             .cast()
-    }
-    #[inline(always)]
-    pub fn redrawing_disabled() -> *mut i32 {
-        super::RedrawingDisabled.get().cast()
     }
     #[inline(always)]
     pub fn cmdwin_buffer() -> *mut *mut c_void {

@@ -1231,7 +1231,7 @@ pub(crate) mod host {
                     requested: *requested(),
                     popup_wants_active: *popup_wants_active(),
                     popup_wants_insert: *popup_wants_insert(),
-                    redraw_disabled: *redraw_disabled(),
+                    redraw_disabled: reovim_base::editor_globals::redrawing_disabled(),
                     text_lock: *text_lock(),
                     input_mode: *crate::input::state::state_hf::mode(),
                     submode: *submode(),
@@ -1274,7 +1274,9 @@ pub(crate) mod host {
                 GlobalI32::SmartCase => *smart_case() = value,
                 GlobalI32::WrapScan => *wrap_scan() = value,
                 GlobalI32::TextLock => *text_lock() = value,
-                GlobalI32::RedrawDisabled => *redraw_disabled() = value,
+                GlobalI32::RedrawDisabled => {
+                    reovim_base::editor_globals::set_redrawing_disabled(value)
+                }
                 GlobalI32::InputMode => {
                     *crate::input::state::state_hf::mode().cast_mut() = value;
                 }

@@ -108,7 +108,7 @@ pub(crate) fn reovim_tag_jump(
                 super::retired::set_nofile_fname(fname_bytes);
                 break 'work;
             }
-            *crate::value::window::host::redrawing_disabled() += 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(1);
             let mut saved_window = ptr::null_mut();
             let mut getfile = 8;
             if preview != 0 {
@@ -163,7 +163,7 @@ pub(crate) fn reovim_tag_jump(
                     *super::retired::postponed_split_flags_ptr(),
                 ) == 0
                 {
-                    *crate::value::window::host::redrawing_disabled() -= 1;
+                    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
                     break 'work;
                 }
                 *slot::<i32>(
@@ -370,9 +370,9 @@ pub(crate) fn reovim_tag_jump(
                     );
                     crate::value::window::control::reovim_win_enter(saved_window, true);
                 }
-                *crate::value::window::host::redrawing_disabled() -= 1;
+                reovim_base::editor_globals::adjust_redrawing_disabled(-1);
             } else {
-                *crate::value::window::host::redrawing_disabled() -= 1;
+                reovim_base::editor_globals::adjust_redrawing_disabled(-1);
                 if reovim_base::editor_globals::postponed_split() != 0 {
                     crate::value::window::reovim_win_close(
                         *crate::value::window::host::current_win(),

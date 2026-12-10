@@ -389,7 +389,7 @@ pub unsafe fn reovim_do_ecmd(
                 }
                 old_buffer = flags & 4 != 0;
             }
-            *super::display::disabled() += 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(1);
             redraw_inc = true;
             let buffer = *super::ranges::buffer();
             if flags & 2 != 0 || reovim_base::editor_globals::keep_help_flag() {
@@ -601,7 +601,7 @@ pub unsafe fn reovim_do_ecmd(
             {
                 super::ex_cmds_retired::keymap_init();
             }
-            *super::display::disabled() -= 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(-1);
             redraw_inc = false;
             if !reovim_base::editor_globals::skip_redraw() {
                 let saved = *so;
@@ -640,7 +640,7 @@ pub unsafe fn reovim_do_ecmd(
             }
         }
         if redraw_inc {
-            *super::display::disabled() -= 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(-1);
         }
         if swap_command {
             super::ex_cmds_retired::set_vim_var_string(id(20), ptr::null(), -1);

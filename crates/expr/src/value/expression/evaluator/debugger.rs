@@ -1061,7 +1061,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
         let saved_state = *retired::State();
         let saved_silent_error = *retired::emsg_silent();
         let saved_redirection = *retired::redir_off();
-        (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_add(1);
+        reovim_base::editor_globals::adjust_redrawing_disabled(1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
         reovim_base::editor_globals::set_cmd_silent(false);
         reovim_base::editor_globals::set_msg_silent(0);
@@ -1127,7 +1127,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
             }
             reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
         }
-        (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_sub(1);
+        reovim_base::editor_globals::adjust_redrawing_disabled(-1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
         retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
         (*retired::need_wait_return()) = false;

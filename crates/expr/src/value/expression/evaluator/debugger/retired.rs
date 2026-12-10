@@ -58,13 +58,6 @@ pub(super) fn did_emsg() -> *mut i32 {
 pub(super) fn emsg_silent() -> *mut i32 {
     crate::startup::globals_retired::emsg_silent.get().cast()
 }
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn RedrawingDisabled() -> *mut i32 {
-    crate::startup::globals_retired::RedrawingDisabled
-        .get()
-        .cast()
-}
 #[inline]
 pub(super) fn no_wait_return() -> *mut i32 {
     crate::startup::globals_retired::no_wait_return.get().cast()

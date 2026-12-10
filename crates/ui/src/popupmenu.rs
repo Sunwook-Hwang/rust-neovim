@@ -1850,7 +1850,7 @@ pub fn reovim_pum_set_info(selected: i32, info: Option<&CStr>) -> *mut c_void {
     // SAFETY: `info` is an optional `&CStr`; preview window operations run on the main editor thread.
     unsafe {
         crate::autocmd::retired::block_autocmds();
-        *crate::value::window::host::redrawing_disabled() += 1;
+        reovim_base::editor_globals::adjust_redrawing_disabled(1);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         let mut window = crate::value::window::reovim_win_float_find_preview();
         let created = window.is_null();
@@ -1871,7 +1871,7 @@ pub fn reovim_pum_set_info(selected: i32, info: Option<&CStr>) -> *mut c_void {
         let mut width = 0;
         preview_text(&mut live_win, info, &mut line, &mut width);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() - 1);
-        *crate::value::window::host::redrawing_disabled() -= 1;
+        reovim_base::editor_globals::adjust_redrawing_disabled(-1);
         crate::screen::redraw_live_later(&mut live_win, REDRAW_NOT_VALID);
         if !adjust_info(win_ref, width) {
             window = ptr::null_mut();
@@ -2308,7 +2308,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                     if p_pvh > 0 && p_pvh < reovim_base::editor_globals::g_do_tagpreview() as i64 {
                         reovim_base::editor_globals::set_g_do_tagpreview(p_pvh as i32);
                     }
-                    *crate::value::window::host::redrawing_disabled() += 1;
+                    reovim_base::editor_globals::adjust_redrawing_disabled(1);
                     with_no_u_sync(|| {
                         if !floating {
                             resized = crate::command::printing::reovim_tag_prepare_preview(false);
@@ -2325,7 +2325,7 @@ fn set_selected(selected: i32, repeat: i32) -> bool {
                             }
                         }
                     });
-                    *crate::value::window::host::redrawing_disabled() -= 1;
+                    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
                     reovim_base::editor_globals::set_g_do_tagpreview(0);
                     let cur_win = crate::value::window::host::curwin_live().expect("live curwin");
                     if cur_win.read(win::PREVIEW) != 0 || cur_win.read(win::FLOAT_INFO) {

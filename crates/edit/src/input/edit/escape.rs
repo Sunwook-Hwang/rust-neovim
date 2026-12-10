@@ -21,9 +21,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
         super::arrow::reovim_check_spell_redraw();
         let column = (*cursor()).col;
         if super::with_edit_state(|s| core::mem::replace(&mut s.escape_disabled, false)) {
-            *crate::startup::globals_retired::RedrawingDisabled
-                .get()
-                .cast::<i32>() -= 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(-1);
         }
         if !reovim_base::editor_globals::arrow_used() {
             if !matches!(command, 114 | 118) {
@@ -52,9 +50,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
                 if matches!(command, 114 | 118) {
                     super::super::buffer::reovim_stuffRedoReadbuff(c"\x1b".as_ptr().cast());
                 }
-                *crate::startup::globals_retired::RedrawingDisabled
-                    .get()
-                    .cast::<i32>() += 1;
+                reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 super::with_edit_state(|s| s.escape_disabled = true);
                 return false;
             }

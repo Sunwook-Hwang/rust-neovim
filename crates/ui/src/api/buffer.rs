@@ -1184,14 +1184,14 @@ fn set_name(id: i32, name: String, e: &mut Error) {
         unsafe {
             let acd = *crate::value::window::host::acd();
             if !is_current {
-                *crate::value::window::host::redrawing_disabled() += 1;
+                reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 *crate::value::window::host::acd().cast_mut() = 0;
             }
             aucmd_prepbuf(&mut scratch, b.as_ptr());
             let ret = write_commands::reovim_write_rename(name.data);
             aucmd_restbuf(&mut scratch);
             if !is_current {
-                *crate::value::window::host::redrawing_disabled() -= 1;
+                reovim_base::editor_globals::adjust_redrawing_disabled(-1);
                 *crate::value::window::host::acd().cast_mut() = acd;
             }
             ret

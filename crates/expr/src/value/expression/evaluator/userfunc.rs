@@ -3712,7 +3712,6 @@ pub struct SavedRedo {
 #[repr(C)]
 pub struct UserRuntime {
     max_depth: *const i64,
-    redraw_disabled: *mut i32,
     try_level: *const i32,
     no_wait: *mut i32,
 }
@@ -3864,7 +3863,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             }
             index+=1;
         }
-        *r.redraw_disabled+=1;let sandbox=(*fp).flags & FC_SANDBOX != 0;if sandbox{*super::eval_host::sandbox().cast_mut()+=1;}
+        reovim_base::editor_globals::adjust_redrawing_disabled(1);let sandbox=(*fp).flags & FC_SANDBOX != 0;if sandbox{*super::eval_host::sandbox().cast_mut()+=1;}
         retired::estack_push_ufunc(fp.cast(),1);
         if host_verbose()>=12{
             *r.no_wait+=1;retired::verbose_enter_scroll();retired::print_message(0,None,0);
@@ -3903,7 +3902,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         if let Some(cur) = fn_host::current_call().as_mut() {
             handle_defer_one(cur);
         }
-        *r.redraw_disabled-=1;
+        reovim_base::editor_globals::adjust_redrawing_disabled(-1);
         if (did_emsg()!=0 && (*fp).flags & FC_ABORT != 0) || (*result).kind==UNKNOWN{TypvalMut::from_mut(&mut *result).clear();*result = number_value(-1);}
         if profile_call{
             let elapsed=retired::profile_sub_wait(wait_start,retired::profile_end(call_start));

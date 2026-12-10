@@ -212,12 +212,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub fn redrawing_disabled(&self) -> *mut i32 {
-        crate::startup::globals_retired::RedrawingDisabled
-            .get()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn show_mode_option(&self) -> *const i32 {
         crate::startup::globals_retired::p_smd
             .get()
@@ -1521,10 +1515,10 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
                 if !(*h.message_grid()).chars.is_null() {
                     SCREEN_FLAGS.with(|f| f.msg_grid_invalid.set(true));
                 }
-                *h.redrawing_disabled() += 1;
+                reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 crate::value::window::reovim_win_new_screensize();
                 reovim_comp_col();
-                *h.redrawing_disabled() -= 1;
+                reovim_base::editor_globals::adjust_redrawing_disabled(-1);
                 retries += 1;
                 if retries > 3 {
                     break;
@@ -3982,8 +3976,7 @@ pub fn reovim_msg_pos_mode() {
 }
 /// Reports whether screen redrawing is currently permitted.
 pub fn reovim_redrawing(lazy: i32, redraw: bool) -> bool {
-    // SAFETY: Main-thread redrawing flag global is initialized.
-    let disabled = unsafe { *Screen.redrawing_disabled() != 0 };
+    let disabled = reovim_base::editor_globals::redrawing_disabled() != 0;
     !disabled && !(lazy != 0 && !redraw && has_pending_untyped_input())
 }
 /// Moves the cursor to the active position in the current window if redrawing.

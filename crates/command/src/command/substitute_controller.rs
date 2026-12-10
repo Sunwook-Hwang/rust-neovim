@@ -936,8 +936,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         let fold =
                                             cur_win.read(reovim_state::typed_refs::win::FOLDENABLE);
                                         cur_win.write(reovim_state::typed_refs::win::FOLDENABLE, 0);
-                                        let disabled = *super::display::disabled();
-                                        *super::display::disabled() = 0;
+                                        let disabled =
+                                            reovim_base::editor_globals::redrawing_disabled();
+                                        reovim_base::editor_globals::set_redrawing_disabled(0);
                                         (*crate::startup::globals_retired::p_lz
                                             .get()
                                             .cast::<i32>()) = 0;
@@ -1012,7 +1013,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         (*crate::startup::globals_retired::p_lz
                                             .get()
                                             .cast::<i32>()) = lazy as i32;
-                                        *super::display::disabled() = disabled;
+                                        reovim_base::editor_globals::set_redrawing_disabled(
+                                            disabled,
+                                        );
                                         if !original_line.is_null() {
                                             crate::storage::memline::reovim_ml_replace_current(
                                                 line,

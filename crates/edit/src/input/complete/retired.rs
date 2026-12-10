@@ -476,12 +476,6 @@ pub mod host_retired {
         68
     }
     #[inline(always)]
-    pub fn redraw_disabled() -> *mut i32 {
-        crate::startup::globals_retired::RedrawingDisabled
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn popup_flags() -> [u32; 4] {
         [64, 256, 32, 1]
     }

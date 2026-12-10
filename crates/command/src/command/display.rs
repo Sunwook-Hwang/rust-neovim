@@ -37,12 +37,6 @@ pub(crate) fn preview() -> *const bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn disabled() -> *mut i32 {
-    crate::startup::globals_retired::RedrawingDisabled
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn lazy() -> *mut i32 {
     crate::startup::globals_retired::p_lz.get().cast::<i32>()
 }
@@ -115,9 +109,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         if *self::preview() {
             return;
         }
-        let disabled = *self::disabled();
+        let disabled = reovim_base::editor_globals::redrawing_disabled();
         let lazy = *self::lazy();
-        *self::disabled() = 0;
+        reovim_base::editor_globals::set_redrawing_disabled(0);
         *self::lazy() = 0;
         super::ex_docmd_retired::validate_cursor(window());
         super::ex_docmd_retired::update_topline(window());
@@ -131,7 +125,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         if reovim_base::editor_globals::need_maketitle() != 0 {
             super::ex_docmd_retired::maketitle();
         }
-        *self::disabled() = disabled;
+        reovim_base::editor_globals::set_redrawing_disabled(disabled);
         *self::lazy() = lazy;
         reovim_base::editor_globals::set_msg_didout(false);
         reovim_base::editor_globals::set_msg_col(0);
@@ -145,14 +139,14 @@ pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
         if *self::preview() {
             return;
         }
-        let disabled = *self::disabled();
+        let disabled = reovim_base::editor_globals::redrawing_disabled();
         let lazy = *self::lazy();
         if (*e).forceit != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all();
         } else {
             super::ex_docmd_retired::status_redraw_curbuf();
         }
-        *self::disabled() = 0;
+        reovim_base::editor_globals::set_redrawing_disabled(0);
         *self::lazy() = 0;
         if *self::state() & self::command_mode() != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
@@ -162,7 +156,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
             }
             crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         }
-        *self::disabled() = disabled;
+        reovim_base::editor_globals::set_redrawing_disabled(disabled);
         *self::lazy() = lazy;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
@@ -170,12 +164,12 @@ pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        let disabled = *self::disabled();
+        let disabled = reovim_base::editor_globals::redrawing_disabled();
         let lazy = *self::lazy();
-        *self::disabled() = 0;
+        reovim_base::editor_globals::set_redrawing_disabled(0);
         *self::lazy() = 0;
         super::ex_docmd_retired::draw_tabline();
-        *self::disabled() = disabled;
+        reovim_base::editor_globals::set_redrawing_disabled(disabled);
         *self::lazy() = lazy;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }

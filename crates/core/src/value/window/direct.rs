@@ -1722,10 +1722,7 @@ pub mod host_fns {
     impl RedrawingDisabledGuard {
         #[inline]
         fn adjust(delta: i32) {
-            // SAFETY: Updates the main-thread `RedrawingDisabled` counter.
-            unsafe {
-                *super::host::redrawing_disabled() += delta;
-            }
+            reovim_base::editor_globals::adjust_redrawing_disabled(delta);
         }
     }
 

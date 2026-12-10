@@ -1984,8 +1984,8 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             flush_ui = true;
         }
         let saved_lazy = *s.lazyredraw() != 0;
-        let saved_disabled = *s.redrawing_disabled();
-        *s.redrawing_disabled() = 0;
+        let saved_disabled = reovim_base::editor_globals::redrawing_disabled();
+        reovim_base::editor_globals::set_redrawing_disabled(0);
         *s.lazyredraw().cast_mut() = 0;
         if opts.statuscolumn || opts.statusline || opts.winbar {
             let mut flush_flag = opts.flush;
@@ -2028,7 +2028,7 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         if flush_ui {
             crate::ui::reovim_ui_flush();
         }
-        *s.redrawing_disabled() = saved_disabled;
+        reovim_base::editor_globals::set_redrawing_disabled(saved_disabled);
         *s.lazyredraw().cast_mut() = i32::from(saved_lazy);
     }
 }

@@ -175,9 +175,9 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             }
             let acd = *AUTO_DIR;
             *AUTO_DIR = 0;
-            *crate::autocmd::engine::REDRAW_DISABLED += 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(1);
             super::retired::win_enter(temporary, false);
-            *crate::autocmd::engine::REDRAW_DISABLED -= 1;
+            reovim_base::editor_globals::adjust_redrawing_disabled(-1);
             *AUTO_DIR = acd;
             dispatch::reovim_autocmd_unblock();
             *current = temporary;

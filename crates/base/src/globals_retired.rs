@@ -40,7 +40,6 @@ pub static Insstart: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static Insstart_orig: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static KeyTyped: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static NameBuff: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
-pub static RedrawingDisabled: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 #[unsafe(no_mangle)]
 pub static Rows: SyncCell<Align8<4>> = SyncCell::new(Align8([24, 0, 0, 0]));
 #[unsafe(no_mangle)]
