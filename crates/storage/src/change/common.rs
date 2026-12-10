@@ -165,7 +165,9 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 let win_ptr = win.as_ptr();
                 if win.read(win::BUFFER) == buffer {
                     let redraw = win.field(win::REDRAW_TYPE);
-                    if !*glob::REDRAW_NOT_ALLOWED.ptr() && *redraw < views::UPD_VALID {
+                    if !reovim_base::editor_globals::redraw_not_allowed()
+                        && *redraw < views::UPD_VALID
+                    {
                         *redraw = views::UPD_VALID;
                     }
                     if extra != 0 && win.read(win::REDRAW_TOP) != 0 {

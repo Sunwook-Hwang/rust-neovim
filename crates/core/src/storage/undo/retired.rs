@@ -591,7 +591,6 @@ fn undo_global_slot(which: i32) -> Option<*mut core::ffi::c_void> {
         133 => Some((g::last_cursormoved_win.get()).cast()),
         135 => Some((g::p_paste.get()).cast()),
         136 => Some((g::p_sr.get()).cast()),
-        137 => Some((g::redraw_not_allowed.get()).cast()),
         _ => None,
     }
 }
@@ -936,17 +935,20 @@ mod undo_global_slot_tests {
     #[test]
     fn retired_slots_are_unmapped_not_aliased() {
         // Slots of globals retired to `editor_globals` must not fall back to another global.
-        for slot in [1, 2, 8, 10, 20, 117, 118, 200] {
+        for slot in [1, 2, 8, 10, 20, 117, 118, 137, 200] {
             assert!(undo_global_slot(slot).is_none(), "slot {slot}");
         }
     }
 
     #[test]
     fn mapped_slots_are_distinct_globals() {
-        let redraw = undo_global_slot(137).expect("redraw_not_allowed slot");
-        for slot in [4, 5, 6, 12, 19, 21, 23, 105, 111, 122, 127] {
-            let ptr = undo_global_slot(slot).expect("mapped slot");
-            assert_ne!(ptr, redraw, "slot {slot}");
+        let slots = [4, 5, 6, 12, 19, 21, 23, 105, 111, 122, 127, 136];
+        let ptrs: Vec<_> = slots
+            .iter()
+            .map(|&slot| undo_global_slot(slot).expect("mapped slot"))
+            .collect();
+        for (i, ptr) in ptrs.iter().enumerate() {
+            assert!(!ptrs[i + 1..].contains(ptr), "slot {} aliases", slots[i]);
         }
     }
 }

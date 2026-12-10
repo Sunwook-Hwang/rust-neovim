@@ -252,6 +252,7 @@ static REDIR_OFF: AtomicBool = AtomicBool::new(false);
 static NVIM_TESTING: AtomicBool = AtomicBool::new(false);
 static SUPPRESS_ERRTHROW: AtomicBool = AtomicBool::new(false);
 static WILD_MENU_SHOWING: AtomicI32 = AtomicI32::new(0);
+static REDRAW_NOT_ALLOWED: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3327,6 +3328,18 @@ pub fn set_wild_menu_showing(value: i32) {
     WILD_MENU_SHOWING.store(value, Ordering::Relaxed);
 }
 
+/// Whether redraw requests are suppressed (set while the status line is built during a screen update).
+#[inline]
+pub fn redraw_not_allowed() -> bool {
+    REDRAW_NOT_ALLOWED.load(Ordering::Relaxed)
+}
+
+/// Set whether redraw requests are suppressed.
+#[inline]
+pub fn set_redraw_not_allowed(value: bool) {
+    REDRAW_NOT_ALLOWED.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4646,6 +4659,16 @@ mod tests {
         assert_eq!(wild_menu_showing(), base + 5);
         set_wild_menu_showing(base);
         assert_eq!(wild_menu_showing(), base);
+    }
+
+    #[test]
+    fn redraw_not_allowed_set_clear_roundtrip() {
+        let base = redraw_not_allowed();
+        set_redraw_not_allowed(true);
+        assert!(redraw_not_allowed());
+        set_redraw_not_allowed(false);
+        assert!(!redraw_not_allowed());
+        set_redraw_not_allowed(base);
     }
 
     #[test]

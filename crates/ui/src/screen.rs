@@ -244,8 +244,7 @@ fn has_pending_untyped_input() -> bool {
 }
 fn schedule(window: Option<&mut LiveWindowMut<'_>>, kind: i32) {
     let exiting = reovim_base::editor_globals::exiting();
-    // SAFETY: `FORBIDDEN` global is live on the main editor thread.
-    let forbidden = unsafe { *FORBIDDEN };
+    let forbidden = reovim_base::editor_globals::redraw_not_allowed();
     debug_assert!(window.is_some() || exiting);
     let Some(w) = window else {
         return;
@@ -261,8 +260,7 @@ fn schedule(window: Option<&mut LiveWindowMut<'_>>, kind: i32) {
     }
 }
 fn must_redraw(kind: i32) {
-    // SAFETY: `FORBIDDEN` redraw flag global is live on the main thread.
-    if unsafe { !*FORBIDDEN } {
+    if !reovim_base::editor_globals::redraw_not_allowed() {
         reovim_base::editor_globals::set_must_redraw(
             reovim_base::editor_globals::must_redraw().max(kind),
         );

@@ -126,7 +126,6 @@ pub(super) mod glob {
     pub(in super::super) const LAST_CURSORMOVED_WIN: GlobalKey<*mut c_void> = GlobalKey::new(33);
     pub(in super::super) const PASTE: GlobalKey<i32> = GlobalKey::new(35);
     pub(in super::super) const SHIFTROUND: GlobalKey<i32> = GlobalKey::new(36);
-    pub(in super::super) const REDRAW_NOT_ALLOWED: GlobalKey<bool> = GlobalKey::new(37);
 }
 
 /// `extern "C"` bridge for `grapheme::reovim_utfc_ptr2len*` callbacks.

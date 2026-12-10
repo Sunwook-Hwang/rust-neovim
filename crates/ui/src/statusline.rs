@@ -197,12 +197,6 @@ pub(crate) mod status_hf {
         retired::builder_ptr()
     }
     #[inline(always)]
-    pub(crate) fn redraw_forbidden() -> *mut bool {
-        crate::startup::globals_retired::redraw_not_allowed
-            .get()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn lines() -> *const crate::drawline::LineDeps {
         (&raw const crate::drawline::retired::reovim_line_host).cast()
     }
@@ -2848,10 +2842,10 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let state = builder_guard.get_mut();
     let mut temporary = [0u8; 70];
     let mut used_format = format;
-    let saved_forbidden = *status_hf::redraw_forbidden();
+    let saved_forbidden = reovim_base::editor_globals::redraw_not_allowed();
     let saved_typed_key = reovim_base::editor_globals::key_typed();
     let saved_errors = reovim_base::editor_globals::did_emsg();
-    if reovim_base::editor_globals::updating_screen() { *status_hf::redraw_forbidden() = true; }
+    if reovim_base::editor_globals::updating_screen() { reovim_base::editor_globals::set_redraw_not_allowed(true); }
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
         let win_id = WindowRef::from_raw_unchecked(win).as_live().handle() as i64;
@@ -3072,7 +3066,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         (output_length, maximum, fill), (!highlights.is_null(), !clicks.is_null()),
         (!statuscolumn.is_null(), arabic));
     if !highlight_length.is_null() { *highlight_length = count as usize; }
-    *status_hf::redraw_forbidden() = saved_forbidden;
+    reovim_base::editor_globals::set_redraw_not_allowed(saved_forbidden);
     if option != INVALID_OPTION && reovim_base::editor_globals::did_emsg() > saved_errors {
         let default = crate::options::reovim_get_option_default(option, scope);
         crate::options::reovim_set_option_direct(option, default, scope, ERROR_SCRIPT_ID);
