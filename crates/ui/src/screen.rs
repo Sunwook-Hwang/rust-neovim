@@ -15,9 +15,6 @@ const WIN_GRIDVIEW: FieldOffset<WindowTag, crate::grid::controller::View> =
 /// `offsetof(win_T, w_grid)` (`ScreenGrid`).
 const WIN_GRID: FieldOffset<WindowTag, crate::compositor::Grid> =
     FieldOffset::new(win::GRID.offset());
-/// `offsetof(win_T, w_match_head)` (`*mut matchitem_T`).
-const WIN_MATCH_HEAD: FieldOffset<WindowTag, *mut crate::matches::Item> =
-    FieldOffset::new(win::MATCH_HEAD.offset());
 
 const CMDLINE_OFFSET_COUNT: usize = 25;
 const CMDLINE_ONE_KEY_INDEX: usize = 23;
@@ -2327,21 +2324,11 @@ pub(crate) fn reovim_win_update_modified_range(
                 *modified_bottom = bottom;
             }
             let program = *SEARCH_PROGRAM;
-            if !program.is_null()
-                && crate::regex::boundaries::reovim_regex_multiline(program.cast()) != 0
+            if (!program.is_null()
+                && crate::regex::boundaries::reovim_regex_multiline(program.cast()) != 0)
+                || crate::matches::any_multiline(win.as_ref())
             {
                 *top_to_modified = true;
-            } else {
-                let mut cur = win.read(WIN_MATCH_HEAD).cast_const();
-                while let Some(item) = cur.as_ref() {
-                    if !item.regexp.prog.is_null()
-                        && crate::regex::boundaries::reovim_regex_multiline(item.regexp.prog) != 0
-                    {
-                        *top_to_modified = true;
-                        break;
-                    }
-                    cur = item.next.cast_const();
-                }
             }
         }
         let cursor_line = reovim_base::editor_globals::search_hl_has_cursor_lnum();
@@ -3363,7 +3350,7 @@ fn win_update_rows(
                                 && ((crate::fold::reovim_fold_method_syntax(win_ptr)
                                     && crate::fold::reovim_fold_any(win_ptr) != 0)
                                     || crate::syntax::reovim_syntax_check_changed(state.line)))
-                            || (!win.read(win::MATCH_HEAD).is_null()
+                            || (crate::matches::has_matches(win.as_ref())
                                 && buffer.read(buf::MOD_SET)
                                 && buffer.read(buf::MOD_XLINES) != 0)))));
             let cursor_lnum = win.read(win::CURSOR).line;
@@ -3420,7 +3407,7 @@ fn win_update_rows(
                     state.row = view_height + 1;
                 } else {
                     crate::matches::prepare_search_hl(
-                        win.raw(),
+                        win.as_ref(),
                         &mut *SEARCH_HIGHLIGHT,
                         state.line,
                     );
@@ -3824,7 +3811,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         }
         h.validate_virtual_column(win.raw());
         redraw_type = win.read(win::REDRAW_TYPE);
-        crate::matches::init_search_hl(win.raw(), &mut *SEARCH_HIGHLIGHT);
+        crate::matches::init_search_hl(win.as_ref(), &mut *SEARCH_HIGHLIGHT);
         reovim_win_update_skip_column(&mut win);
         let number_width_before = win.read(win::NRWIDTH);
         reovim_win_update_modified_range(&mut win, buf_ref, &mut redraw_type, &mut rows);

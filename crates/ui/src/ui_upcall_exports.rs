@@ -136,9 +136,10 @@ e!(
 /// Link-time L3->L6 downcall for `clear_matches`.
 #[unsafe(export_name = "reovim_upcall_l3_match_clear_matches")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void) {
-    // SAFETY: caller upholds valid window pointer for `clear_matches`.
-    let win = unsafe { reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp) };
-    crate::matches::abi::reovim_match_clear_matches(win);
+    // SAFETY: caller upholds a valid, unaliased window pointer for `clear_matches`.
+    if let Some(mut win) = unsafe { reovim_state::typed_refs::LiveWindowMut::from_raw(wp) } {
+        crate::matches::abi::reovim_match_clear_matches(&mut win);
+    }
 }
 
 macro_rules! syn_upcall {

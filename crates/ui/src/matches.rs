@@ -12,7 +12,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-use reovim_state::typed_refs::{LiveWindow, WindowRef, win};
+use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, WindowRef, win};
 use std::ffi::CString;
 pub mod abi;
 pub mod builtins;
@@ -45,21 +45,111 @@ pub struct Position {
     pub col: i32,
     pub len: i32,
 }
-#[repr(C)]
+/// One `matchadd()`/`matchaddpos()`/`:match` entry; owns its pattern text, positions and
+/// compiled program (`search.regexp` only borrows the same program while drawing).
 pub struct Item {
-    pub next: *mut Item,
     pub id: i32,
     pub priority: i32,
-    pub pattern: *mut u8,
+    pub pattern: Option<CString>,
     pub regexp: MultiMatch,
-    pub positions: *mut Position,
-    pub count: i32,
+    pub positions: Vec<Position>,
     pub position: i32,
     pub top: i32,
     pub bottom: i32,
     pub search: Search,
     pub group: i32,
     pub conceal: i32,
+}
+
+impl Drop for Item {
+    fn drop(&mut self) {
+        if !self.regexp.prog.is_null() {
+            // SAFETY: a non-null `regexp.prog` is the `vim_regcomp` program this item owns.
+            unsafe { crate::regex::entry_vim_regfree(self.regexp.prog) }
+        }
+    }
+}
+
+/// One window's matches in ascending priority, equal priorities in insertion order.
+/// Owned through `w_match_head`, which is null exactly when the window has no matches.
+struct MatchList {
+    items: Vec<Item>,
+}
+
+fn list_ptr(win: LiveWindow<'_>) -> *mut MatchList {
+    win.read(win::MATCH_HEAD).cast()
+}
+
+/// Whether `win` has any match (the redraw code's cheap "window has matches" test).
+pub(crate) fn has_matches(win: LiveWindow<'_>) -> bool {
+    !list_ptr(win).is_null()
+}
+
+/// The matches of `win`, empty when it has none.
+fn items<'w>(win: LiveWindow<'w>) -> &'w [Item] {
+    // SAFETY: a non-null `w_match_head` is the `Box<MatchList>` owned by the live window.
+    unsafe { list_ptr(win).as_ref() }.map_or(&[], |list| &list.items)
+}
+
+/// Mutable view of the matches of `win`, empty when it has none.
+///
+/// # Safety
+/// No other borrow of the match list of `win` may be used while the result is alive.
+unsafe fn items_mut<'w>(win: LiveWindow<'w>) -> &'w mut [Item] {
+    // SAFETY: a non-null `w_match_head` is the `Box<MatchList>` owned by the live window;
+    // the caller guarantees the borrow is unique.
+    unsafe { list_ptr(win).as_mut() }.map_or(&mut [], |list| &mut list.items)
+}
+
+/// Number of leading matches drawn below the global search highlight (priority <= 0).
+fn global_rank(items: &[Item]) -> usize {
+    items.partition_point(|item| item.priority <= 0)
+}
+
+/// Moves the match list out of `win`, leaving the window without matches.
+fn take_items(win: &mut LiveWindowMut<'_>) -> Vec<Item> {
+    let raw = list_ptr(win.as_ref());
+    if raw.is_null() {
+        return Vec::new();
+    }
+    win.write(win::MATCH_HEAD, ptr::null_mut());
+    // SAFETY: a non-null `w_match_head` is a `Box<MatchList>` the window owned; the field
+    // was just cleared, so this is the only owner.
+    unsafe { Box::from_raw(raw) }.items
+}
+
+/// Hands `items` to the match-less `win`; an empty list keeps the field null.
+fn store_items(win: &mut LiveWindowMut<'_>, items: Vec<Item>) {
+    debug_assert!(list_ptr(win.as_ref()).is_null());
+    if !items.is_empty() {
+        let raw = Box::into_raw(Box::new(MatchList { items }));
+        win.write(win::MATCH_HEAD, raw.cast());
+    }
+}
+
+/// Whether any match pattern of `win` can match across lines.
+pub(crate) fn any_multiline(win: LiveWindow<'_>) -> bool {
+    items(win).iter().any(|item| {
+        !item.regexp.prog.is_null()
+            // SAFETY: a non-null item program is a live `regprog_T` the item owns.
+            && unsafe { crate::regex::boundaries::reovim_regex_multiline(item.regexp.prog) } != 0
+    })
+}
+
+fn redraw_later(win: LiveWindow<'_>, kind: i32) {
+    // SAFETY: `win` is a live window on the main editor thread.
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win.as_ptr(), kind) }
+}
+
+fn redraw_range_later(win: LiveWindow<'_>, top: i32, bottom: i32) {
+    // SAFETY: `win` is a live window on the main editor thread.
+    unsafe {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later(
+            win.as_ptr(),
+            top,
+            bottom,
+        )
+    }
 }
 #[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
@@ -219,15 +309,6 @@ impl<'a> SearchTarget<'a> {
     }
 }
 
-fn head_live(win: LiveWindow<'_>) -> *mut Item {
-    win.read(win::MATCH_HEAD).cast()
-}
-
-pub(crate) fn head(w: WindowRef) -> *mut Item {
-    // SAFETY: `w` is a live `WindowRef` on the main editor thread.
-    unsafe { w.as_live() }.read(win::MATCH_HEAD).cast()
-}
-
 unsafe fn line(win: LiveWindow<'_>, n: i32) -> *mut u8 {
     // SAFETY: `win` has a valid `w_buffer` and `n` is a valid line number.
     unsafe { memline::reovim_ml_get_buf(win.read(win::BUFFER), n) }
@@ -274,25 +355,11 @@ fn window_attr(win: LiveWindow<'_>, n: i32) -> i32 {
     table.get(n as usize).copied().unwrap_or(0)
 }
 
-unsafe fn free_program(p: *mut Prog) {
-    if !p.is_null() {
-        // SAFETY: Caller transfers ownership of a live `regprog_T` allocated by `vim_regcomp`.
-        unsafe { crate::regex::entry_vim_regfree(p) }
-    }
+pub(crate) fn get_match(win: LiveWindow<'_>, id: i32) -> Option<&Item> {
+    items(win).iter().find(|item| item.id == id)
 }
 
-pub(crate) fn get_match(w: WindowRef, id: i32) -> *mut Item {
-    let mut item = head(w);
-    // SAFETY: Match list nodes owned by live `w` form a valid null-terminated singly-linked list.
-    unsafe {
-        while !item.is_null() && (*item).id != id {
-            item = (*item).next
-        }
-    }
-    item
-}
-
-pub(crate) fn match_delete(w: WindowRef, id: i32, report: bool) -> i32 {
+pub(crate) fn match_delete(win: &mut LiveWindowMut<'_>, id: i32, report: bool) -> i32 {
     if id < 1 {
         if report {
             report_match_error(
@@ -302,82 +369,37 @@ pub(crate) fn match_delete(w: WindowRef, id: i32, report: bool) -> i32 {
         }
         return -1;
     }
-    // SAFETY: `w` is a live `WindowRef` whose match list nodes are exclusively owned on the main thread.
-    unsafe {
-        let mut win = w.as_live_mut();
-        let mut item = head_live(win.as_ref());
-        let mut previous = item;
-        while !item.is_null() && (*item).id != id {
-            previous = item;
-            item = (*item).next
+    let mut items = take_items(win);
+    let found = items.iter().position(|item| item.id == id);
+    let removed = found.map(|index| items.remove(index));
+    store_items(win, items);
+    let Some(item) = removed else {
+        if report {
+            report_match_error(MatchError::IdNotFound, MatchErrorArg::Number(id as i64));
         }
-        if item.is_null() {
-            if report {
-                report_match_error(MatchError::IdNotFound, MatchErrorArg::Number(id as i64));
-            }
-            return -1;
-        }
-        if item == previous {
-            win.write(win::MATCH_HEAD, (*item).next.cast());
-        } else {
-            (*previous).next = (*item).next
-        }
-        let mut redraw = UPD_SOME_VALID;
-        if (*item).top != 0 {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later(
-                w.as_ptr(),
-                (*item).top,
-                (*item).bottom,
-            );
-            redraw = UPD_VALID
-        }
-        free_program((*item).regexp.prog);
-        if !(*item).pattern.is_null() {
-            drop(CString::from_raw((*item).pattern.cast()));
-        }
-        if !(*item).positions.is_null() {
-            drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
-                (*item).positions,
-                (*item).count.max(0) as usize,
-            )));
-        }
-        drop(Box::from_raw(item));
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w.as_ptr(), redraw);
-        0
+        return -1;
+    };
+    let mut redraw = UPD_SOME_VALID;
+    if item.top != 0 {
+        redraw_range_later(win.as_ref(), item.top, item.bottom);
+        redraw = UPD_VALID
     }
+    drop(item);
+    redraw_later(win.as_ref(), redraw);
+    0
 }
 
-pub(crate) fn clear_matches(w: WindowRef) {
-    // SAFETY: `w` is a live `WindowRef` whose match list nodes are exclusively owned on the main thread.
-    unsafe {
-        let mut win = w.as_live_mut();
-        while !head_live(win.as_ref()).is_null() {
-            let item = head_live(win.as_ref());
-            let next = (*item).next;
-            free_program((*item).regexp.prog);
-            if !(*item).pattern.is_null() {
-                drop(CString::from_raw((*item).pattern.cast()));
-            }
-            if !(*item).positions.is_null() {
-                drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
-                    (*item).positions,
-                    (*item).count.max(0) as usize,
-                )));
-            }
-            drop(Box::from_raw(item));
-            win.write(win::MATCH_HEAD, next.cast());
-        }
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w.as_ptr(), UPD_SOME_VALID)
-    }
+pub(crate) fn clear_matches(win: &mut LiveWindowMut<'_>) {
+    drop(take_items(win));
+    redraw_later(win.as_ref(), UPD_SOME_VALID)
 }
 
-pub(crate) fn init_search_hl(w: WindowRef, search: &mut Search) {
-    // SAFETY: `w` is a live `WindowRef` with valid `w_buffer` and match list on the main thread.
+pub(crate) fn init_search_hl(win: LiveWindow<'_>, search: &mut Search) {
+    // SAFETY: the match list of the live `win` is borrowed once; `redraw_time()` is a live
+    // option and the group/profile calls run on the main editor thread.
     unsafe {
-        let win = w.as_live();
         let buffer = win.read(win::BUFFER);
-        let mut cur = head_live(win);
-        while let Some(item) = cur.as_mut() {
+        for item in items_mut(win) {
             item.search.regexp = copy_multimatch(&item.regexp);
             item.search.attr = if item.group == 0 {
                 0
@@ -389,7 +411,6 @@ pub(crate) fn init_search_hl(w: WindowRef, search: &mut Search) {
             item.search.first = 0;
             item.search.deadline =
                 crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(*redraw_time(), clock());
-            cur = item.next;
         }
         search.buffer = buffer;
         search.line = 0;
@@ -571,7 +592,11 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
                     || timeout != 0
                 {
                     if is_global {
-                        free_program(s.regexp.prog);
+                        // The global search owns its program; a match item's copy is
+                        // freed when the item drops.
+                        if !s.regexp.prog.is_null() {
+                            crate::regex::entry_vim_regfree(s.regexp.prog);
+                        }
                         crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(true);
                     }
                     s.regexp.prog = ptr::null_mut();
@@ -580,14 +605,13 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
                     break;
                 }
             } else if let SearchTarget::Match(item) = &mut target {
-                let count = item.count.max(0) as usize;
-                let positions = if item.positions.is_null() || count == 0 {
-                    &mut []
-                } else {
-                    core::slice::from_raw_parts_mut(item.positions, count)
-                };
-                matched =
-                    next_search_hl_pos(&mut item.search, n, positions, &mut item.position, col);
+                matched = next_search_hl_pos(
+                    &mut item.search,
+                    n,
+                    &mut item.positions,
+                    &mut item.position,
+                    col,
+                );
             }
             let s = target.search_mut();
             if matched == 0 {
@@ -601,10 +625,10 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
     }
 }
 
-pub(crate) fn prepare_search_hl(w: WindowRef, global: &mut Search, n: i32) {
-    // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
+pub(crate) fn prepare_search_hl(win: LiveWindow<'_>, global: &mut Search, n: i32) {
+    // SAFETY: `win` is live, its match list is borrowed once, and a non-null program is a
+    // live `regprog_T` on the main editor thread.
     unsafe {
-        let win = w.as_live();
         let topline = win.topline();
         let prepare_target = |mut target: SearchTarget<'_>| {
             let is_global = target.is_global();
@@ -613,7 +637,7 @@ pub(crate) fn prepare_search_hl(w: WindowRef, global: &mut Search, n: i32) {
                 if s.first == 0 {
                     s.first = n;
                     while s.first > topline {
-                        if (folding())(w.as_ptr(), s.first - 1) {
+                        if (folding())(win.as_ptr(), s.first - 1) {
                             break;
                         }
                         s.first -= 1;
@@ -646,11 +670,8 @@ pub(crate) fn prepare_search_hl(w: WindowRef, global: &mut Search, n: i32) {
         };
 
         prepare_target(SearchTarget::Global(global));
-        let mut cur = head_live(win);
-        while let Some(item_ref) = cur.as_mut() {
-            let next = item_ref.next;
-            prepare_target(SearchTarget::Match(item_ref));
-            cur = next;
+        for item in items_mut(win) {
+            prepare_target(SearchTarget::Match(item));
         }
     }
 }
@@ -711,7 +732,7 @@ fn apply_prepared_line_bounds(win: LiveWindow<'_>, s: &mut Search, n: i32, is_gl
 }
 
 pub(crate) fn prepare_search_hl_line(
-    w: WindowRef,
+    win: LiveWindow<'_>,
     n: i32,
     min: i32,
     text: &mut *mut u8,
@@ -719,9 +740,9 @@ pub(crate) fn prepare_search_hl_line(
     attr: &mut i32,
     from_match: &mut bool,
 ) -> bool {
-    // SAFETY: `w` is a live `WindowRef` and `global` is a valid `Search` on the main thread.
+    // SAFETY: `win` is live, its match list is borrowed once, and buffer lines are
+    // NUL-terminated on the main editor thread.
     unsafe {
-        let win = w.as_live();
         let mut area = false;
         let mut prepare_line_target = |mut target: SearchTarget<'_>| {
             let is_global = target.is_global();
@@ -748,18 +769,15 @@ pub(crate) fn prepare_search_hl_line(
         };
 
         prepare_line_target(SearchTarget::Global(global));
-        let mut cur = head_live(win);
-        while let Some(item_ref) = cur.as_mut() {
-            let next = item_ref.next;
-            prepare_line_target(SearchTarget::Match(item_ref));
-            cur = next;
+        for item in items_mut(win) {
+            prepare_line_target(SearchTarget::Match(item));
         }
         area
     }
 }
 
 pub(crate) fn update_search_hl(
-    w: WindowRef,
+    win: LiveWindow<'_>,
     n: i32,
     col: i32,
     text: &mut *mut u8,
@@ -770,10 +788,9 @@ pub(crate) fn update_search_hl(
     last: &mut bool,
     from_match: &mut bool,
 ) -> i32 {
-    // SAFETY: `w` is a live `WindowRef`, `global` is a valid `Search`, and `*text` is a
+    // SAFETY: `win` is live, its match list is borrowed once, and `*text` is a
     // NUL-terminated buffer line on the main editor thread.
     unsafe {
-        let win = w.as_live();
         // These calculations are pure until a search step may run external services.
         // Invalidate both caches at that boundary, even for a positional search.
         let mut char_length = None;
@@ -850,20 +867,14 @@ pub(crate) fn update_search_hl(
                 }
             };
 
-            let mut cur = head_live(win);
-            while let Some(item_ref) = cur.as_mut() {
-                if item_ref.priority > 0 {
-                    break;
-                }
-                let next = item_ref.next;
-                update_target(SearchTarget::Match(item_ref));
-                cur = next;
+            let list = items_mut(win);
+            let (below, above) = list.split_at_mut(global_rank(list));
+            for item in below {
+                update_target(SearchTarget::Match(item));
             }
             update_target(SearchTarget::Global(global));
-            while let Some(item_ref) = cur.as_mut() {
-                let next = item_ref.next;
-                update_target(SearchTarget::Match(item_ref));
-                cur = next;
+            for item in above {
+                update_target(SearchTarget::Match(item));
             }
         }
 
@@ -878,18 +889,13 @@ pub(crate) fn update_search_hl(
                 }
             };
 
-            let mut cur = head_live(win);
-            while let Some(item_ref) = cur.as_ref() {
-                if item_ref.priority > 0 {
-                    break;
-                }
-                collect_attr(&item_ref.search, false);
-                cur = item_ref.next;
+            let (below, above) = items(win).split_at(global_rank(items(win)));
+            for item in below {
+                collect_attr(&item.search, false);
             }
             collect_attr(global, true);
-            while let Some(item_ref) = cur.as_ref() {
-                collect_attr(&item_ref.search, false);
-                cur = item_ref.next;
+            for item in above {
+                collect_attr(&item.search, false);
             }
         }
 
@@ -919,46 +925,28 @@ fn search_has_prevcol_hl(s: &Search, previous: i32) -> bool {
     !s.positional && (previous == s.start || (previous > s.start && s.end == MAXCOL))
 }
 
-pub(crate) fn get_prevcol_hl_flag(w: WindowRef, global: &Search, col: i32) -> bool {
-    // SAFETY: `w` is a live `WindowRef` with valid `w_p_wrap`, `w_skipcol`, `w_leftcol`, and match list.
-    unsafe {
-        let win = w.as_live();
-        let previous = prevcol_adjusted(win, col);
-        if search_has_prevcol_hl(global, previous) {
-            return true;
-        }
-        let mut cur = head_live(win);
-        while let Some(item) = cur.as_ref() {
-            if search_has_prevcol_hl(&item.search, previous) {
-                return true;
-            }
-            cur = item.next;
-        }
-        false
-    }
+pub(crate) fn get_prevcol_hl_flag(win: LiveWindow<'_>, global: &Search, col: i32) -> bool {
+    let previous = prevcol_adjusted(win, col);
+    search_has_prevcol_hl(global, previous)
+        || items(win)
+            .iter()
+            .any(|item| search_has_prevcol_hl(&item.search, previous))
 }
 
-pub(crate) fn get_search_match_hl(w: WindowRef, global: &Search, col: i32, attr: &mut i32) {
-    // SAFETY: `w` is a live `WindowRef` with a valid match list on the main thread.
-    unsafe {
-        let mut apply_hl = |s: &Search, is_global: bool| {
-            if col.wrapping_sub(1) == s.start && (is_global || !s.positional) {
-                *attr = s.attr;
-            }
-        };
-        let mut cur = head_live(w.as_live());
-        while let Some(item) = cur.as_ref() {
-            if item.priority > 0 {
-                break;
-            }
-            apply_hl(&item.search, false);
-            cur = item.next;
+pub(crate) fn get_search_match_hl(win: LiveWindow<'_>, global: &Search, col: i32, attr: &mut i32) {
+    let mut apply_hl = |s: &Search, is_global: bool| {
+        if col.wrapping_sub(1) == s.start && (is_global || !s.positional) {
+            *attr = s.attr;
         }
-        apply_hl(global, true);
-        while let Some(item) = cur.as_ref() {
-            apply_hl(&item.search, false);
-            cur = item.next;
-        }
+    };
+    let list = items(win);
+    let (below, above) = list.split_at(global_rank(list));
+    for item in below {
+        apply_hl(&item.search, false);
+    }
+    apply_hl(global, true);
+    for item in above {
+        apply_hl(&item.search, false);
     }
 }
 
@@ -975,17 +963,99 @@ fn conceal_char(conceal: Option<&CStr>) -> i32 {
     conceal.map_or(0, |c| crate::utf8::decode_with_length_slice(c.to_bytes()).1)
 }
 
-fn positions_to_raw(positions: Vec<Position>) -> (*mut Position, i32) {
-    if positions.is_empty() {
-        return (ptr::null_mut(), 0);
+/// `matchaddpos()` positions with the redraw range `(top, bottom)` they cover; `None`
+/// after an error was reported.
+fn parse_positions(list: &List) -> Option<(Vec<Position>, i32, i32)> {
+    let mut positions = Vec::with_capacity(list.len.max(0) as usize);
+    let (mut top, mut bottom) = (0, 0);
+    // SAFETY: `list` is a live Vimscript `List`; its items and nested lists are valid
+    // null-terminated chains on the main editor thread.
+    unsafe {
+        let mut li = list.first;
+        let mut index = 0i64;
+        while !li.is_null() {
+            let next = (*li).next;
+            let tv = &(*li).value;
+            let mut n = 0;
+            if tv.kind == 4 {
+                let sub = tv.data.list;
+                let mut entry = if sub.is_null() {
+                    ptr::null_mut()
+                } else {
+                    (*sub).first
+                };
+                if entry.is_null() {
+                    report_match_error(MatchError::EmptyListAtPos, MatchErrorArg::Number(index));
+                    return None;
+                }
+                let mut error = false;
+                n = value::reovim_tv_get_number_chk(ptr::addr_of!((*entry).value), &mut error)
+                    as i32;
+                if error {
+                    return None;
+                }
+                if n <= 0 {
+                    li = next;
+                    index += 1;
+                    continue;
+                }
+                let mut col = 0;
+                let mut len = 1;
+                entry = (*entry).next;
+                if !entry.is_null() {
+                    col = value::reovim_tv_get_number_chk(ptr::addr_of!((*entry).value), &mut error)
+                        as i32;
+                    if error {
+                        return None;
+                    }
+                    if col < 0 {
+                        li = next;
+                        index += 1;
+                        continue;
+                    }
+                    entry = (*entry).next;
+                    if !entry.is_null() {
+                        len = value::reovim_tv_get_number_chk(
+                            ptr::addr_of!((*entry).value),
+                            &mut error,
+                        ) as i32;
+                        if len < 0 {
+                            li = next;
+                            index += 1;
+                            continue;
+                        }
+                        if error {
+                            return None;
+                        }
+                    }
+                }
+                positions.push(Position { line: n, col, len });
+            } else if tv.kind == 1 {
+                if tv.data.number <= 0 {
+                    li = next;
+                    index += 1;
+                    continue;
+                }
+                positions.push(Position {
+                    line: tv.data.number as i32,
+                    col: 0,
+                    len: 0,
+                });
+            } else {
+                report_match_error(MatchError::ListOrNumAtPos, MatchErrorArg::Number(index));
+                return None;
+            }
+            // Native whole-line number entries deliberately leave local n zero.
+            update_redraw_range(&mut top, &mut bottom, n);
+            index += 1;
+            li = next;
+        }
     }
-    let boxed = positions.into_boxed_slice();
-    let count = boxed.len() as i32;
-    (Box::into_raw(boxed) as *mut Position, count)
+    Some((positions, top, bottom))
 }
 
 pub(crate) fn match_add(
-    w: WindowRef,
+    win: &mut LiveWindowMut<'_>,
     name: &CStr,
     pattern: Option<&CStr>,
     priority: i32,
@@ -1001,176 +1071,64 @@ pub(crate) fn match_add(
         return -1;
     }
     let conceal_code = conceal_char(conceal);
-    // SAFETY: `w` is a live `WindowRef` and `positions` (if `Some`) is a valid Vimscript `List`.
-    unsafe {
-        let mut win = w.as_live_mut();
-        if id == -1 {
-            id = win.read(win::NEXT_MATCH_ID);
-            win.write(win::NEXT_MATCH_ID, id.wrapping_add(1));
-        } else {
-            if !get_match(w, id).is_null() {
-                report_match_error(MatchError::IdTaken, MatchErrorArg::Number(id as i64));
-                return -1;
-            }
-            if win.read(win::NEXT_MATCH_ID) < id.wrapping_add(100) {
-                win.write(win::NEXT_MATCH_ID, id.wrapping_add(100));
-            }
-        }
-        let group =
-            highlight_group::reovim_syn_check_group(name.as_ptr().cast(), name.to_bytes().len());
-        if group == 0 {
+    if id == -1 {
+        id = win.read(win::NEXT_MATCH_ID);
+        win.write(win::NEXT_MATCH_ID, id.wrapping_add(1));
+    } else {
+        if get_match(win.as_ref(), id).is_some() {
+            report_match_error(MatchError::IdTaken, MatchErrorArg::Number(id as i64));
             return -1;
         }
-        let program = match pattern {
-            None => ptr::null_mut(),
-            Some(pat) => {
-                let p = regex::reovim_vim_regcomp(pat.as_ptr().cast(), 1);
-                if p.is_null() {
-                    report_match_error(MatchError::InvalidArg2, MatchErrorArg::Text(pat));
-                    return -1;
-                }
-                p
-            }
-        };
-        let mut parsed_positions = Vec::new();
-        let (mut top, mut bottom) = (0, 0);
-        if let Some(list) = positions {
-            parsed_positions.reserve(list.len.max(0) as usize);
-            let mut li = list.first;
-            let mut index = 0i64;
-            while !li.is_null() {
-                let next = (*li).next;
-                let tv = &(*li).value;
-                let mut n = 0;
-                if tv.kind == 4 {
-                    let sub = tv.data.list;
-                    let mut entry = if sub.is_null() {
-                        ptr::null_mut()
-                    } else {
-                        (*sub).first
-                    };
-                    if entry.is_null() {
-                        report_match_error(
-                            MatchError::EmptyListAtPos,
-                            MatchErrorArg::Number(index),
-                        );
-                        free_program(program);
-                        return -1;
-                    }
-                    let mut error = false;
-                    n = value::reovim_tv_get_number_chk(ptr::addr_of!((*entry).value), &mut error)
-                        as i32;
-                    if error {
-                        free_program(program);
-                        return -1;
-                    }
-                    if n <= 0 {
-                        li = next;
-                        index += 1;
-                        continue;
-                    }
-                    let mut col = 0;
-                    let mut len = 1;
-                    entry = (*entry).next;
-                    if !entry.is_null() {
-                        col = value::reovim_tv_get_number_chk(
-                            ptr::addr_of!((*entry).value),
-                            &mut error,
-                        ) as i32;
-                        if error {
-                            free_program(program);
-                            return -1;
-                        }
-                        if col < 0 {
-                            li = next;
-                            index += 1;
-                            continue;
-                        }
-                        entry = (*entry).next;
-                        if !entry.is_null() {
-                            len = value::reovim_tv_get_number_chk(
-                                ptr::addr_of!((*entry).value),
-                                &mut error,
-                            ) as i32;
-                            if len < 0 {
-                                li = next;
-                                index += 1;
-                                continue;
-                            }
-                            if error {
-                                free_program(program);
-                                return -1;
-                            }
-                        }
-                    }
-                    parsed_positions.push(Position { line: n, col, len });
-                } else if tv.kind == 1 {
-                    if tv.data.number <= 0 {
-                        li = next;
-                        index += 1;
-                        continue;
-                    }
-                    parsed_positions.push(Position {
-                        line: tv.data.number as i32,
-                        col: 0,
-                        len: 0,
-                    });
-                } else {
-                    report_match_error(MatchError::ListOrNumAtPos, MatchErrorArg::Number(index));
-                    free_program(program);
-                    return -1;
-                }
-                // Native whole-line number entries deliberately leave local n zero.
-                update_redraw_range(&mut top, &mut bottom, n);
-                index += 1;
-                li = next;
-            }
+        if win.read(win::NEXT_MATCH_ID) < id.wrapping_add(100) {
+            win.write(win::NEXT_MATCH_ID, id.wrapping_add(100));
         }
-        let (positions_ptr, count) = positions_to_raw(parsed_positions);
-        let pattern_ptr =
-            pattern.map_or(ptr::null_mut(), |pat| CString::from(pat).into_raw().cast());
-        let mut regexp = empty_multimatch();
-        regexp.prog = program;
-        let item = Box::into_raw(Box::new(Item {
-            next: ptr::null_mut(),
-            id,
-            priority,
-            pattern: pattern_ptr,
-            regexp,
-            positions: positions_ptr,
-            count,
-            position: 0,
-            top,
-            bottom,
-            search: empty_search(),
-            group,
-            conceal: conceal_code,
-        }));
-        let redraw = if top != 0 {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later(
-                w.as_ptr(),
-                top,
-                bottom,
-            );
-            UPD_VALID
-        } else {
-            UPD_SOME_VALID
-        };
-        let mut current = head_live(win.as_ref());
-        let mut previous = current;
-        while !current.is_null() && priority >= (*current).priority {
-            previous = current;
-            current = (*current).next;
-        }
-        if current == previous {
-            win.write(win::MATCH_HEAD, item.cast());
-        } else {
-            (*previous).next = item;
-        }
-        (*item).next = current;
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w.as_ptr(), redraw);
-        id
     }
+    // SAFETY: `name` is a NUL-terminated group name of the given length.
+    let group = unsafe {
+        highlight_group::reovim_syn_check_group(name.as_ptr().cast(), name.to_bytes().len())
+    };
+    if group == 0 {
+        return -1;
+    }
+    let mut item = Item {
+        id,
+        priority,
+        pattern: pattern.map(CString::from),
+        regexp: empty_multimatch(),
+        positions: Vec::new(),
+        position: 0,
+        top: 0,
+        bottom: 0,
+        search: empty_search(),
+        group,
+        conceal: conceal_code,
+    };
+    if let Some(pat) = pattern {
+        // SAFETY: `pat` is a NUL-terminated pattern; the program returned is owned by `item`.
+        item.regexp.prog = unsafe { regex::reovim_vim_regcomp(pat.as_ptr().cast(), 1) };
+        if item.regexp.prog.is_null() {
+            report_match_error(MatchError::InvalidArg2, MatchErrorArg::Text(pat));
+            return -1;
+        }
+    }
+    if let Some(list) = positions {
+        let Some((parsed, top, bottom)) = parse_positions(list) else {
+            return -1;
+        };
+        (item.positions, item.top, item.bottom) = (parsed, top, bottom);
+    }
+    let redraw = if item.top != 0 {
+        redraw_range_later(win.as_ref(), item.top, item.bottom);
+        UPD_VALID
+    } else {
+        UPD_SOME_VALID
+    };
+    let mut items = take_items(win);
+    let at = items.partition_point(|other| other.priority <= priority);
+    items.insert(at, item);
+    store_items(win, items);
+    redraw_later(win.as_ref(), redraw);
+    id
 }
 
 pub(crate) enum MatchErrorArg<'a> {
@@ -1219,7 +1177,7 @@ mod matches_safe_tests {
     use super::{
         MAXCOL, MatchError, Position, Search, active_match_covers, advance_empty_match,
         cluster_len, conceal_char, copy_multimatch, empty_search, is_cursor_in_match, line_tail,
-        match_reaches_min, positions_to_raw, search_has_prevcol_hl, update_redraw_range,
+        match_reaches_min, search_has_prevcol_hl, update_redraw_range,
     };
     use crate::regex::Pos;
 
@@ -1306,10 +1264,6 @@ mod matches_safe_tests {
         assert_eq!(conceal_char(Some(c"")), 0);
         assert_eq!(conceal_char(Some(c"*")), b'*' as i32);
         assert_eq!(conceal_char(Some(c"»")), '»' as i32);
-
-        let (ptr, count) = positions_to_raw(Vec::<Position>::new());
-        assert!(ptr.is_null());
-        assert_eq!(count, 0);
 
         let mut src = dummy_search(3, 7, false).regexp;
         src.ic = 1;

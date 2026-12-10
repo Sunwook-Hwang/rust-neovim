@@ -5,8 +5,7 @@ use crate::{
     value::{Dict, Value},
 };
 fn number(tv: &Value) -> i32 {
-    // SAFETY: `tv` is a live Vimscript `Value` on the main editor thread.
-    unsafe { value::reovim_tv_get_number_chk(tv, ptr::null_mut()) as i32 }
+    tv.get_number(None) as i32
 }
 
 fn string(tv: &Value, buf: &mut [u8; 65]) -> *const u8 {
@@ -19,12 +18,8 @@ fn string(tv: &Value, buf: &mut [u8; 65]) -> *const u8 {
     }
 }
 
-fn dictionary_item(dict: Option<&Dict>, key: &CStr) -> *mut value::DictItem {
-    let Some(dict) = dict else {
-        return ptr::null_mut();
-    };
-    // SAFETY: `dict` is a valid `Dict` on the main editor thread; `key` is a valid `&CStr`.
-    unsafe { value::reovim_tv_dict_find(dict, key.as_ptr().cast(), -1) }
+fn dict_value<'d>(dict: Option<&'d Dict>, key: &[u8]) -> Option<&'d Value> {
+    dict?.find_value(key)
 }
 
 use crate::signs::put_text;
@@ -74,16 +69,15 @@ pub(crate) fn matchadd_dict_arg(
     // SAFETY: `tv.kind == 5` guarantees `tv.data.dict` is a valid (or null) Vimscript `Dict`.
     unsafe {
         let dict = tv.data.dict.as_ref();
-        let item = dictionary_item(dict, c"conceal");
-        if !item.is_null() {
-            *conceal = string(&(*item).value, conceal_buf);
+        if let Some(conceal_arg) = dict_value(dict, b"conceal") {
+            *conceal = string(conceal_arg, conceal_buf);
         }
-        let item = dictionary_item(dict, c"window");
-        if item.is_null() {
+        let Some(window_arg) = dict_value(dict, b"window") else {
             return true;
-        }
+        };
+        // `find_win_by_nr_or_id` only reads its argument.
         match WindowRef::from_raw(value::window::reovim_find_win_by_nr_or_id(
-            ptr::addr_of_mut!((*item).value),
+            ptr::from_ref(window_arg).cast_mut(),
         )) {
             Some(w) => {
                 *window = w;
@@ -98,16 +92,19 @@ pub(crate) fn matchadd_dict_arg(
 }
 
 pub(crate) fn f_clearmatches(args: &mut [Value], _ret: &mut Value) {
-    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice on the main editor thread.
-    let raw: *mut c_void = unsafe {
-        reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(
-            args.as_mut_ptr(),
-            0,
+    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice on the main editor thread;
+    // a non-null result is a live window.
+    let window = unsafe {
+        LiveWindowMut::from_raw(
+            reovim_expr::value::expression::evaluator::cursor::reovim_get_optional_window(
+                args.as_mut_ptr(),
+                0,
+            )
+            .cast(),
         )
-        .cast()
     };
-    if let Some(w) = WindowRef::from_raw(raw) {
-        clear_matches(w);
+    if let Some(mut window) = window {
+        clear_matches(&mut window);
     }
 }
 
@@ -124,17 +121,10 @@ pub(crate) fn f_getmatches(args: &mut [Value], ret: &mut Value) {
         let Some(w) = WindowRef::from_raw(raw) else {
             return;
         };
-        let mut item = head(w);
-        while !item.is_null() {
+        for item in items(w.as_live()) {
             let dict = value::reovim_tv_dict_alloc();
-            if (*item).regexp.prog.is_null() {
-                let count = (*item).count.max(0) as usize;
-                let positions = if (*item).positions.is_null() || count == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts((*item).positions, count)
-                };
-                for (i, &p) in positions.iter().enumerate() {
+            if item.regexp.prog.is_null() {
+                for (i, &p) in item.positions.iter().enumerate() {
                     if p.line == 0 {
                         break;
                     }
@@ -148,29 +138,28 @@ pub(crate) fn f_getmatches(args: &mut [Value], ret: &mut Value) {
                     let len = position_key((i + 1) as i32, &mut key);
                     value::reovim_tv_dict_add_list(dict, key.as_ptr(), len, list);
                 }
-            } else {
-                put_text(dict, c"pattern", (*item).pattern)
+            } else if let Some(pattern) = &item.pattern {
+                put_text(dict, c"pattern", pattern.as_ptr().cast())
             }
             put_text(
                 dict,
                 c"group",
-                boundary::reovim_group_syn_id2name((*item).group),
+                boundary::reovim_group_syn_id2name(item.group),
             );
             value::reovim_tv_dict_add_nr(
                 dict,
                 c"priority".as_ptr().cast(),
                 8,
-                (*item).priority as i64,
+                item.priority as i64,
             );
-            value::reovim_tv_dict_add_nr(dict, c"id".as_ptr().cast(), 2, (*item).id as i64);
-            if (*item).conceal != 0 {
+            value::reovim_tv_dict_add_nr(dict, c"id".as_ptr().cast(), 2, item.id as i64);
+            if item.conceal != 0 {
                 let mut buf = [0u8; 7];
-                let len = crate::unicode::reovim_utf_char2bytes((*item).conceal, buf.as_mut_ptr());
+                let len = crate::unicode::reovim_utf_char2bytes(item.conceal, buf.as_mut_ptr());
                 buf[len as usize] = 0;
                 put_text(dict, c"conceal", buf.as_ptr())
             }
             value::reovim_tv_list_append_dict(ret.data.list, dict);
-            item = (*item).next;
         }
     }
 }
@@ -209,11 +198,10 @@ pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
                 return;
             }
             let dict = tv.data.dict.as_ref();
-            if dictionary_item(dict, c"group").is_null()
-                || (dictionary_item(dict, c"pattern").is_null()
-                    && dictionary_item(dict, c"pos1").is_null())
-                || dictionary_item(dict, c"priority").is_null()
-                || dictionary_item(dict, c"id").is_null()
+            if dict_value(dict, b"group").is_none()
+                || (dict_value(dict, b"pattern").is_none() && dict_value(dict, b"pos1").is_none())
+                || dict_value(dict, b"priority").is_none()
+                || dict_value(dict, b"id").is_none()
             {
                 report_match_error(MatchError::ListItemMissingKey, MatchErrorArg::Number(index));
                 return;
@@ -221,7 +209,8 @@ pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
             index += 1;
             li = (*li).next;
         }
-        clear_matches(window);
+        let mut window = window.as_live_mut();
+        clear_matches(&mut window);
         let mut failed = false;
         let mut positions: *mut List = ptr::null_mut();
         li = if list.is_null() {
@@ -232,24 +221,22 @@ pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
         while !li.is_null() {
             let dict = (*li).value.data.dict;
             let dict_ref = dict.as_ref();
-            let pattern = dictionary_item(dict_ref, c"pattern");
             let mut i = 0;
-            if pattern.is_null() {
+            if dict_value(dict_ref, b"pattern").is_none() {
                 if positions.is_null() {
                     positions = value::reovim_tv_list_alloc(9)
                 }
                 i = 1;
                 while i < 9 {
                     let mut key = [0u8; 30];
-                    position_key(i, &mut key);
-                    let pos = dictionary_item(dict_ref, CStr::from_ptr(key.as_ptr().cast()));
-                    if pos.is_null() {
+                    let len = position_key(i, &mut key);
+                    let Some(pos) = dict_value(dict_ref, &key[..len]) else {
                         break;
-                    }
-                    if (*pos).value.kind != 4 {
+                    };
+                    if pos.kind != 4 {
                         return;
                     }
-                    value::reovim_tv_list_append_tv(positions, ptr::addr_of!((*pos).value));
+                    value::reovim_tv_list_append_tv(positions, pos);
                     (*positions).refs += 1;
                     i += 1;
                 }
@@ -265,9 +252,8 @@ pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
                 value::reovim_tv_dict_get_number_def(dict, c"priority".as_ptr().cast(), 0) as i32;
             let id = value::reovim_tv_dict_get_number_def(dict, c"id".as_ptr().cast(), 0) as i32;
             let mut conceal_buf = [0u8; 65];
-            let conceal_item = dictionary_item(dict_ref, c"conceal");
-            let conceal = (!conceal_item.is_null())
-                .then(|| CStr::from_ptr(string(&(*conceal_item).value, &mut conceal_buf).cast()));
+            let conceal = dict_value(dict_ref, b"conceal")
+                .map(|conceal_arg| CStr::from_ptr(string(conceal_arg, &mut conceal_buf).cast()));
             if i == 0 {
                 let mut pattern_buf = [0u8; 65];
                 let text = value::reovim_tv_dict_get_string_buf(
@@ -277,7 +263,7 @@ pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
                 );
                 let text_cstr = CStr::from_ptr(text.cast());
                 if match_add(
-                    window,
+                    &mut window,
                     group_cstr,
                     Some(text_cstr),
                     priority,
@@ -290,7 +276,7 @@ pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
                 }
             } else {
                 if match_add(
-                    window,
+                    &mut window,
                     group_cstr,
                     None,
                     priority,
@@ -357,7 +343,7 @@ pub(crate) fn f_matchadd(args: &[Value], ret: &mut Value) {
         }
         let conceal_cstr = (!conceal.is_null()).then(|| CStr::from_ptr(conceal.cast()));
         ret.data.number = match_add(
-            window,
+            &mut window.as_live_mut(),
             CStr::from_ptr(name.cast()),
             Some(CStr::from_ptr(pattern.cast())),
             priority,
@@ -419,7 +405,7 @@ pub(crate) fn f_matchaddpos(args: &[Value], ret: &mut Value) {
         }
         let conceal_cstr = (!conceal.is_null()).then(|| CStr::from_ptr(conceal.cast()));
         ret.data.number = match_add(
-            window,
+            &mut window.as_live_mut(),
             CStr::from_ptr(name.cast()),
             None,
             priority,
@@ -440,15 +426,19 @@ pub(crate) fn f_matcharg(args: &[Value], ret: &mut Value) {
         let valid = (1..=3).contains(&id);
         value::reovim_tv_list_alloc_ret(ret, if valid { 2 } else { 0 });
         if valid {
-            let item = get_match(WindowRef::from_raw_unchecked(*current_window()), id);
+            let window = WindowRef::from_raw_unchecked(*current_window()).as_live();
             let list = ret.data.list;
-            if !item.is_null() {
+            if let Some(item) = get_match(window, id) {
                 value::reovim_tv_list_append_string(
                     list,
-                    boundary::reovim_group_syn_id2name((*item).group),
+                    boundary::reovim_group_syn_id2name(item.group),
                     -1,
                 );
-                value::reovim_tv_list_append_string(list, (*item).pattern, -1)
+                let pattern = item
+                    .pattern
+                    .as_ref()
+                    .map_or(ptr::null(), |p| p.as_ptr().cast());
+                value::reovim_tv_list_append_string(list, pattern, -1)
             } else {
                 value::reovim_tv_list_append_string(list, ptr::null(), 0);
                 value::reovim_tv_list_append_string(list, ptr::null(), 0)
@@ -467,7 +457,9 @@ pub(crate) fn f_matchdelete(args: &mut [Value], ret: &mut Value) {
             )
             .cast();
         ret.data.number = match (WindowRef::from_raw(raw_win), args.first()) {
-            (Some(window), Some(arg0)) => match_delete(window, number(arg0), true) as i64,
+            (Some(window), Some(arg0)) => {
+                match_delete(&mut window.as_live_mut(), number(arg0), true) as i64
+            }
             _ => -1,
         };
     }
@@ -481,9 +473,9 @@ pub(crate) fn ex_match(e: &mut Exarg) {
             return;
         }
         let id = e.line2;
-        let curwin_ref = WindowRef::from_raw_unchecked(*current_window());
+        let mut curwin = WindowRef::from_raw_unchecked(*current_window()).as_live_mut();
         if e.skip == 0 {
-            match_delete(curwin_ref, id, false);
+            match_delete(&mut curwin, id, false);
         }
         let arg = e.arg;
         let ends = |c: u8| reovim_base::text::ends_excmd_byte(c as i8 as i32);
@@ -537,7 +529,7 @@ pub(crate) fn ex_match(e: &mut Exarg) {
                 let delimiter = *end;
                 *end = 0;
                 match_add(
-                    curwin_ref,
+                    &mut curwin,
                     CStr::from_ptr(group.cast()),
                     Some(CStr::from_ptr(p.add(1).cast())),
                     10,

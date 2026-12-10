@@ -277,7 +277,7 @@ pub(crate) fn reovim_win_line(
         if column_rows == 0 && draw_text && !foldtext {
             let offset = position.offset_from(text) as i32;
             visual.area |= crate::matches::prepare_search_hl_line(
-                win_ref,
+                win_ref.as_live(),
                 n,
                 offset,
                 &mut text,
@@ -566,7 +566,7 @@ pub(crate) fn reovim_win_line(
                     if !foldtext && (*line).extra_count == 0 {
                         let offset = position.offset_from(text) as i32;
                         area.search = crate::matches::update_search_hl(
-                            win_ref,
+                            win_ref.as_live(),
                             n,
                             offset,
                             &mut text,
