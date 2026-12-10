@@ -541,14 +541,16 @@ pub(crate) extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
                 if trailing_invalid {
                     emsg_cstr(filename_error_cstr(13));
                 } else if ex.skip == 0 {
-                    *native::postponed_flags() = *native::modifier_split();
+                    reovim_base::editor_globals::set_postponed_split_flags(
+                        *native::modifier_split(),
+                    );
                     reovim_base::editor_globals::set_postponed_split_tab(*native::modifier_tab());
                     super::ex_docmd_retired::do_window(
                         cmd,
                         if ex.addr_count > 0 { ex.line2 } else { 0 },
                         extra,
                     );
-                    *native::postponed_flags() = 0;
+                    reovim_base::editor_globals::set_postponed_split_flags(0);
                     reovim_base::editor_globals::set_postponed_split_tab(0);
                 }
             }

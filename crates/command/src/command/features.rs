@@ -218,10 +218,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
     unsafe {
         let ex = &*e;
         let cmd_name = CStr::from_ptr(name(ex).cast()).to_bytes();
-        *native::postponed_flags() = *super::navigation::split();
+        reovim_base::editor_globals::set_postponed_split_flags(*super::navigation::split());
         reovim_base::editor_globals::set_postponed_split_tab(*native::split_tab());
         tag_command(ex, cmd_name.get(1..).unwrap_or_default());
-        *native::postponed_flags() = 0;
+        reovim_base::editor_globals::set_postponed_split_flags(0);
     }
     reovim_base::editor_globals::set_postponed_split_tab(0);
 }

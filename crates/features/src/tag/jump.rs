@@ -160,7 +160,7 @@ pub(crate) fn reovim_tag_jump(
                 }
                 if crate::value::window::reovim_win_split(
                     (reovim_base::editor_globals::postponed_split()).max(0),
-                    *super::retired::postponed_split_flags_ptr(),
+                    reovim_base::editor_globals::postponed_split_flags(),
                 ) == 0
                 {
                     reovim_base::editor_globals::adjust_redrawing_disabled(-1);

@@ -1920,7 +1920,6 @@ pub static p_wop: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_write: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static p_ws: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static p_ww: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static postponed_split_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static prevwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static provider_caller_scope: SyncCell<Align8<88>> = SyncCell::new(Align8([0; 88]));
 pub static pum_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([

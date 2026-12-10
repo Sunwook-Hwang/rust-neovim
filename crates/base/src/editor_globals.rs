@@ -215,6 +215,7 @@ static MSG_ROW: AtomicI32 = AtomicI32::new(0);
 static FORCE_ABORT: AtomicBool = AtomicBool::new(false);
 static DID_EMSG: AtomicI32 = AtomicI32::new(0);
 static GOT_INT: AtomicBool = AtomicBool::new(false);
+static POSTPONED_SPLIT_FLAGS: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2815,6 +2816,18 @@ pub fn take_got_int() -> bool {
     GOT_INT.swap(false, Ordering::Relaxed)
 }
 
+/// Window-split flags (`WSP_*`) the next tag/window command opens its split with.
+#[inline]
+pub fn postponed_split_flags() -> i32 {
+    POSTPONED_SPLIT_FLAGS.load(Ordering::Relaxed)
+}
+
+/// Set the postponed window-split flags.
+#[inline]
+pub fn set_postponed_split_flags(value: i32) {
+    POSTPONED_SPLIT_FLAGS.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3764,6 +3777,15 @@ mod tests {
         set_got_int(false);
         assert!(!got_int());
         set_got_int(base);
+    }
+
+    #[test]
+    fn postponed_split_flags_roundtrip() {
+        let base = postponed_split_flags();
+        set_postponed_split_flags(base + 5);
+        assert_eq!(postponed_split_flags(), base + 5);
+        set_postponed_split_flags(base);
+        assert_eq!(postponed_split_flags(), base);
     }
 
     #[test]

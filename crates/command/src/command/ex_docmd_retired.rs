@@ -1561,11 +1561,6 @@ pub(crate) mod feature_native {
     pub(crate) fn split_tab() -> *const i32 {
         cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
     }
-    pub(crate) fn postponed_flags() -> *mut i32 {
-        crate::startup::globals_retired::postponed_split_flags
-            .get()
-            .cast::<i32>()
-    }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn find(
         ptr: *mut u8,
@@ -1842,12 +1837,6 @@ pub mod normal_native {
             .get()
             .cast_const()
             .cast::<i64>()
-    }
-    #[inline]
-    pub(crate) fn postponed_flags() -> *mut i32 {
-        crate::startup::globals_retired::postponed_split_flags
-            .get()
-            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn modifier_split() -> *const i32 {
