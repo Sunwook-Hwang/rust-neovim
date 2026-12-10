@@ -56,7 +56,8 @@ fn namespaces(buf: LiveBuffer<'_>) -> *mut Map {
 fn lines(buf: LiveBuffer<'_>) -> *mut memline::Lines {
     buf.field_ptr(BUF_LINES)
 }
-fn decor(key: Key) -> InlineDecoration {
+/// The decoration of marktree `key`: the one bridge from storage's `DecorData` to `InlineData`.
+pub fn decor(key: Key) -> InlineDecoration {
     // SAFETY: `marktree::DecorData` and `decoration::InlineData` have identical repr(C) layout.
     let data = unsafe { mem::transmute::<marktree::DecorData, decoration::InlineData>(key.decor) };
     InlineDecoration {

@@ -267,7 +267,6 @@ const NS_WINS_BIT: u64 = 1 << 1;
 
 const MARK_FLAG_NO_UNDO: u16 = 1 << 4;
 const MARK_FLAG_INVALIDATE: u16 = 1 << 5;
-const MARK_FLAG_EXT: u16 = 1 << 7;
 
 const DECOR_FLAG_HL: u16 = 1 << 8;
 const DECOR_FLAG_SIGN_TEXT: u16 = 1 << 9;
@@ -793,13 +792,9 @@ fn mark_to_array(mark: Pair, id: bool, details: bool, hl_name: bool, arena: *mut
             pairs.push((c"invalid", boolean(true)));
         }
         let mut dict = arena_dict_from_pairs(arena, 36usize, &pairs);
-        // SAFETY: `marktree::DecorData` and `InlineData` share identical `#[repr(C)]` layout;
-        // `dict` has capacity 36 and `arena` is caller-owned on the main editor thread.
+        let decor = crate::extmark::decor(start);
+        // SAFETY: `dict` has capacity 36 and `arena` is caller-owned on the main editor thread.
         unsafe {
-            let decor = InlineDecoration {
-                ext: start.flags & MARK_FLAG_EXT != 0,
-                data: mem::transmute::<marktree::DecorData, InlineData>(start.decor),
-            };
             decoration::reovim_decor_to_dict_legacy(&mut dict, decor, hl_name, arena.cast());
         }
         out.push(dictionary(dict));

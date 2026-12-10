@@ -12,7 +12,7 @@ use core::{
     cell::{Cell, RefCell},
     cmp::Ordering,
     ffi::{CStr, c_void},
-    mem, ptr,
+    ptr,
 };
 use reovim_state::typed_refs::BufferRef;
 
@@ -749,20 +749,10 @@ fn lookup_sign_mark(buffer: BufferRef, ns: u32, id: u32) -> crate::marktree::Key
     })
 }
 
-pub(crate) fn mark_decor(mark: crate::marktree::Key) -> crate::decoration::InlineDecoration {
-    // SAFETY: `marktree::DecorData` and `decoration::InlineData` share the identical C union layout.
-    let data = unsafe {
-        mem::transmute::<crate::marktree::DecorData, crate::decoration::InlineData>(mark.decor)
-    };
-    crate::decoration::InlineDecoration {
-        ext: mark.flags & (1 << 7) != 0,
-        data,
-    }
-}
-
 /// The sign item of a placed sign mark (`is_sign(mark)`).
 pub(crate) fn placed_sign(mark: crate::marktree::Key) -> SignHighlight {
-    crate::decoration::decor_sign(mark_decor(mark)).expect("sign mark names a live sign item")
+    crate::decoration::decor_sign(crate::extmark::decor(mark))
+        .expect("sign mark names a live sign item")
 }
 
 pub(crate) fn is_sign(mark: crate::marktree::Key) -> bool {
