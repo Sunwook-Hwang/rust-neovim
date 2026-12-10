@@ -89,7 +89,9 @@ pub fn language(character: i32, condition: bool) -> i32 {
             return character;
         }
         if character < 256 {
-            *super::mapping::host::language_characters().add(character as usize) as i32
+            i32::from(reovim_base::editor_globals::langmap_mapchar(
+                character as u8,
+            ))
         } else {
             mapping::reovim_langmap_adjust_mb(character)
         }

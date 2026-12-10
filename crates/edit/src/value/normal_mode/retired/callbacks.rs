@@ -70,9 +70,9 @@ impl Drop for NoMappingGuard {
 }
 
 /// Pure Safe Rust ASCII langmap lookup for `LANGMAP_ADJUST` when `0 <= reg < 256`.
-fn adjust_langmap_ascii(reg: i32, mapchar: &[u8; 256]) -> i32 {
+fn adjust_langmap_ascii(reg: i32, mapchar: impl Fn(u8) -> u8) -> i32 {
     if (0..256).contains(&reg) {
-        i32::from(mapchar[reg as usize])
+        i32::from(mapchar(reg as u8))
     } else {
         reg
     }
@@ -783,8 +783,7 @@ pub(in crate::value::normal_mode) fn read_select_register() {
         reovim_base::editor_globals::key_stuffed(),
     ) {
         reg = if reg < 256 {
-            let mapchar = read_global::<[u8; 256], 256>(&globals::langmap_mapchar);
-            adjust_langmap_ascii(reg, &mapchar)
+            adjust_langmap_ascii(reg, reovim_base::editor_globals::langmap_mapchar)
         } else {
             langmap_adjust_mb(reg)
         };
@@ -1156,10 +1155,11 @@ mod callbacks_safe_tests {
             *slot = i as u8;
         }
         map[b'a' as usize] = b'z';
-        assert_eq!(adjust_langmap_ascii(b'a' as i32, &map), b'z' as i32);
-        assert_eq!(adjust_langmap_ascii(b'b' as i32, &map), b'b' as i32);
-        assert_eq!(adjust_langmap_ascii(300, &map), 300);
-        assert_eq!(adjust_langmap_ascii(-1, &map), -1);
+        let lookup = |c: u8| map[usize::from(c)];
+        assert_eq!(adjust_langmap_ascii(b'a' as i32, lookup), b'z' as i32);
+        assert_eq!(adjust_langmap_ascii(b'b' as i32, lookup), b'b' as i32);
+        assert_eq!(adjust_langmap_ascii(300, lookup), 300);
+        assert_eq!(adjust_langmap_ascii(-1, lookup), -1);
 
         assert!(langmap_should_adjust(
             b'a' as i32,

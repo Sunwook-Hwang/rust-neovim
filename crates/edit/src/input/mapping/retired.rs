@@ -105,10 +105,6 @@ pub(crate) mod host_retired {
         globals::curbuf.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn language_characters() -> *mut u8 {
-        globals::langmap_mapchar.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn language_option() -> *const *mut u8 {
         globals::p_langmap.get().cast_const().cast()
     }

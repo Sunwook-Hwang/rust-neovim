@@ -454,7 +454,7 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
             && key >= 0
         {
             key = if let Some(idx) = langmap_key_in_ascii_table(key) {
-                i32::from(*langmap_mapchar.get().cast_const().cast::<u8>().add(idx))
+                i32::from(reovim_base::editor_globals::langmap_mapchar(idx as u8))
             } else {
                 langmap_adjust_mb(key)
             };
@@ -930,7 +930,6 @@ use crate::startup::globals_retired::firstwin;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::globaldir;
 pub(crate) use crate::startup::globals_retired::jop_flags;
-use crate::startup::globals_retired::langmap_mapchar;
 pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;

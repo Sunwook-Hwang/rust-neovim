@@ -159,6 +159,28 @@ pub fn update_showcmd_buf<R>(f: impl FnOnce(&mut [u8; SHOWCMD_BUF_LEN]) -> R) ->
     result
 }
 
+static LANGMAP_MAPCHAR: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+
+/// `'langmap'` translation of the single-byte character `c` (`langmap_mapchar[c]`).
+#[inline]
+pub fn langmap_mapchar(c: u8) -> u8 {
+    LANGMAP_MAPCHAR[usize::from(c)].load(Ordering::Relaxed)
+}
+
+/// Make `'langmap'` translate the single-byte character `from` to `to`.
+#[inline]
+pub fn set_langmap_mapchar(from: u8, to: u8) {
+    LANGMAP_MAPCHAR[usize::from(from)].store(to, Ordering::Relaxed);
+}
+
+/// Reset the single-byte `'langmap'` table to identity (`langmap_init()`).
+#[inline]
+pub fn reset_langmap_mapchar() {
+    for (c, cell) in (0..=u8::MAX).zip(&LANGMAP_MAPCHAR) {
+        cell.store(c, Ordering::Relaxed);
+    }
+}
+
 /// One part of the Insert-mode submode message that showmode draws as
 /// `-- {Pre}{Mode} {Extra}` (`edit_submode`, `edit_submode_pre`, `edit_submode_extra`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4020,6 +4042,17 @@ mod tests {
         assert_eq!(prev.as_c_str(), c"a.txt");
         assert_eq!(cell.get().unwrap().as_c_str(), c"/full/a.txt");
         assert_eq!(old.as_c_str(), c"a.txt");
+    }
+
+    #[test]
+    fn langmap_mapchar_identity_then_entry() {
+        reset_langmap_mapchar();
+        assert_eq!(langmap_mapchar(b'a'), b'a');
+        assert_eq!(langmap_mapchar(255), 255);
+        set_langmap_mapchar(b'q', b'w');
+        assert_eq!(langmap_mapchar(b'q'), b'w');
+        reset_langmap_mapchar();
+        assert_eq!(langmap_mapchar(b'q'), b'q');
     }
 
     #[test]

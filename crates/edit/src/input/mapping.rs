@@ -1353,10 +1353,11 @@ pub fn reovim_langmap_set_entry(from: i32, to: i32) {
 pub fn reovim_langmap_adjust_mb(character: i32) -> i32 {
     LANGMAP_TABLE.with(|t| t.borrow().adjust_mb(character))
 }
-export!(safe reovim_langmap_init,()->(),h,{
-    for index in 0..256 { *host::language_characters().add(index)=index as u8; }
+/// Resets `'langmap'` to no translation (`langmap_init()`).
+pub fn reovim_langmap_init() {
+    reovim_base::editor_globals::reset_langmap_mapchar();
     LANGMAP_TABLE.with(|t| t.borrow_mut().clear());
-});
+}
 
 fn advance_cluster(text: &CStr) -> usize {
     // SAFETY: `text` is NUL-terminated and editor globals are live on the main thread.
@@ -1492,7 +1493,7 @@ export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*cons
                         .min(pair.to_bytes.len());
                     host::warn_mapping(&pair.from_bytes[..from_len], &pair.to_bytes[..to_len]);
                 }
-                *host::language_characters().add((pair.from & 255) as usize) = pair.to as u8;
+                reovim_base::editor_globals::set_langmap_mapchar(pair.from as u8, pair.to as u8);
             }
         },
     );
