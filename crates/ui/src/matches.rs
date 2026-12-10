@@ -2,9 +2,8 @@
 //! Native owns list nodes, regexp programs and window/buffer state.
 #![allow(clippy::too_many_arguments)]
 use crate::{
-    allocation::{self},
     highlight_group::{self, boundary},
-    regex::{self, MultiMatch, Prog},
+    regex::{self, MultiMatch},
     storage::memline,
     value::{self, List},
 };

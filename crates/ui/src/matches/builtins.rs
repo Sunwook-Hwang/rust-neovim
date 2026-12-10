@@ -417,89 +417,107 @@ pub(crate) fn f_matchdelete(args: &mut [Value], ret: &mut Value) {
     };
 }
 
+/// Length of the run of spaces and tabs that starts `bytes`.
+fn white_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
+}
+
 pub(crate) fn ex_match(e: &mut Exarg) {
-    // SAFETY: `e` is a live `Exarg` with writable NUL-terminated `arg` on the main editor thread.
+    if e.line2 > 3 {
+        report_match_error(MatchError::InvalidCmd, MatchErrorArg::Plain);
+        return;
+    }
+    let id = e.line2;
+    // SAFETY: `curwin` is a live window and `e.arg` the NUL-terminated argument of a live
+    // `Exarg` on the main editor thread; nothing writes to the argument, and every offset
+    // passed back as a pointer is at most its length.
     unsafe {
-        if e.line2 > 3 {
-            report_match_error(MatchError::InvalidCmd, MatchErrorArg::Plain);
-            return;
-        }
-        let id = e.line2;
         let mut curwin = WindowRef::from_raw_unchecked(*current_window()).as_live_mut();
         if e.skip == 0 {
             match_delete(&mut curwin, id, false);
         }
         let arg = e.arg;
+        let arg_text = CStr::from_ptr(arg.cast());
+        let text = arg_text.to_bytes();
+        let at = |offset: usize| text.get(offset).copied().unwrap_or(0);
         let ends = |c: u8| reovim_base::text::ends_excmd_byte(c as i8 as i32);
-        let end;
-        if ends(*arg) {
-            end = arg
-        } else if is_ex_match_none(CStr::from_ptr(arg.cast()).to_bytes()) {
-            end = arg.add(4)
+        let end = if ends(at(0)) {
+            0
+        } else if is_ex_match_none(text) {
+            4
         } else {
-            let mut split = arg;
-            while *split != 0 && !matches!(*split, b' ' | b'\t') {
-                split = split.add(1)
-            }
-            let group: *mut u8 = if e.skip != 0 {
-                ptr::null_mut()
-            } else {
-                allocation::reovim_xmemdupz(arg.cast(), split.offset_from(arg) as usize).cast()
-            };
-            let p = crate::text::reovim_text_skipwhite(split);
-            if *p == 0 {
-                allocation::reovim_xfree(group.cast());
-                report_match_error(
-                    MatchError::InvalidArg2,
-                    MatchErrorArg::Text(CStr::from_ptr(arg.cast())),
-                );
+            let split = text
+                .iter()
+                .position(|&b| matches!(b, b' ' | b'\t'))
+                .unwrap_or(text.len());
+            let delimiter_at = split + white_len(&text[split..]);
+            if delimiter_at == text.len() {
+                report_match_error(MatchError::InvalidArg2, MatchErrorArg::Text(arg_text));
                 return;
             }
-            end = regex::reovim_skip_regexp_ex(
-                p.add(1),
-                *p as i8 as i32,
+            let delimiter = text[delimiter_at];
+            let end = regex::reovim_skip_regexp_ex(
+                arg.add(delimiter_at + 1),
+                delimiter as i8 as i32,
                 1,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-            );
+            )
+            .offset_from(arg) as usize;
             if e.skip == 0 {
-                if *end != 0 && !ends(*crate::text::reovim_text_skipwhite(end.add(1))) {
-                    allocation::reovim_xfree(group.cast());
-                    e.errmsg =
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(trailing_error(), end);
-                    return;
-                }
-                if *end != *p {
-                    allocation::reovim_xfree(group.cast());
-                    report_match_error(
-                        MatchError::InvalidArg2,
-                        MatchErrorArg::Text(CStr::from_ptr(p.cast())),
+                let after = text.get(end + 1..).unwrap_or(&[]);
+                if at(end) != 0 && !ends(at(end + 1 + white_len(after))) {
+                    e.errmsg = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
+                        trailing_error(),
+                        arg.add(end),
                     );
                     return;
                 }
-                let delimiter = *end;
-                *end = 0;
+                if at(end) != delimiter {
+                    report_match_error(
+                        MatchError::InvalidArg2,
+                        MatchErrorArg::Text(&owned_text(&text[delimiter_at..])),
+                    );
+                    return;
+                }
                 match_add(
                     &mut curwin,
-                    CStr::from_ptr(group.cast()),
-                    Some(CStr::from_ptr(p.add(1).cast())),
+                    &owned_text(&text[..split]),
+                    Some(&owned_text(&text[delimiter_at + 1..end])),
                     10,
                     id,
                     None,
                     None,
                 );
-                allocation::reovim_xfree(group.cast());
-                *end = delimiter;
             }
-        }
-        e.nextcmd = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(end);
+            end
+        };
+        e.nextcmd = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(arg.add(end));
     }
+}
+
+/// NUL-terminated copy of a slice of NUL-free argument text.
+fn owned_text(bytes: &[u8]) -> CString {
+    CString::new(bytes).expect("argument text has no interior NUL")
 }
 
 #[cfg(test)]
 mod matches_builtins_safe_tests {
-    use super::{is_ex_match_none, position_key};
+    use super::{is_ex_match_none, owned_text, position_key, white_len};
+
+    #[test]
+    fn white_len_and_owned_text_cover_match_argument_slices() {
+        assert_eq!(white_len(b""), 0);
+        assert_eq!(white_len(b"x"), 0);
+        assert_eq!(white_len(b" \t /x/"), 3);
+        assert_eq!(white_len(b"  "), 2);
+        assert_eq!(owned_text(b"Error").as_bytes(), b"Error");
+        assert_eq!(owned_text(b"").as_bytes(), b"");
+    }
 
     #[test]
     fn position_key_formats_indices() {
