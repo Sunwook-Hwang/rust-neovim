@@ -744,35 +744,40 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
         return ptr::null_mut();
     }
     // SAFETY: Caller passes valid NUL-terminated `text` and `pattern` C strings.
+    let (text_bytes, pattern_bytes) = unsafe {
+        (
+            CStr::from_ptr(text.cast()).to_bytes(),
+            CStr::from_ptr(pattern.cast()).to_bytes(),
+        )
+    };
+    let Some(positions) = fuzzy_match_str_positions(text_bytes, pattern_bytes) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `output` is a fresh `GArray` of `u32` grown to hold `positions.len()` more items.
     unsafe {
-        let text_bytes = CStr::from_ptr(text.cast()).to_bytes();
-        let pattern_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-        let mut matches = [0u32; MAX];
-        let env = EditorFuzzyEnv::capture();
-        let (ok, score, matched) = fuzzy_match_bytes(
-            text_bytes,
-            pattern_bytes,
-            false,
-            Some(&mut matches),
-            MAX,
-            &env,
-        );
-        if !ok || score == i32::MIN {
-            return ptr::null_mut();
-        }
         let output = crate::codec::allocate(core::mem::size_of::<GArray>()).cast::<GArray>();
         crate::garray::reovim_ga_init(output, core::mem::size_of::<u32>() as i32, 10);
-        if matched > 0 {
-            crate::garray::reovim_ga_grow(output, matched as i32);
+        if !positions.is_empty() {
+            crate::garray::reovim_ga_grow(output, positions.len() as i32);
             let dst = core::slice::from_raw_parts_mut(
                 (*output).data.cast::<u32>().add((*output).len as usize),
-                matched,
+                positions.len(),
             );
-            dst.copy_from_slice(&matches[..matched]);
-            (*output).len += matched as i32;
+            dst.copy_from_slice(&positions);
+            (*output).len += positions.len() as i32;
         }
         output
     }
+}
+
+/// Safe `fuzzy_match_str_with_pos`: byte-character positions of `pattern` matched in
+/// `text`, or `None` when `pattern` does not fuzzy-match `text`.
+pub fn fuzzy_match_str_positions(text: &[u8], pattern: &[u8]) -> Option<Vec<u32>> {
+    let mut matches = [0u32; MAX];
+    let env = EditorFuzzyEnv::capture();
+    let (ok, score, matched) =
+        fuzzy_match_bytes(text, pattern, false, Some(&mut matches), MAX, &env);
+    (ok && score != i32::MIN).then(|| matches[..matched].to_vec())
 }
 #[repr(C)]
 pub struct Item {

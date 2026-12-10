@@ -798,7 +798,7 @@ fn window_attribute(kind: i32) -> i32 {
         *attrs.offset(kind as isize)
     }
 }
-use crate::highlight::core::hl_combine_attr as combine;
+use crate::highlight::core::hl_combine_attr_safe as combine_safe;
 thread_local! {
     /// Per-cell attributes of the row segment being drawn. `text_attrs` refills it for
     /// each segment instead of allocating an array per drawn row.
@@ -1069,12 +1069,8 @@ fn text_attrs(text: &CStr, kind: i32, user: i32) -> bool {
         normal_match: window_attribute(normal_match),
         selected_match: window_attribute(selected_match),
     };
-    let combine_hl = |low, high| {
-        // SAFETY: `hl_combine_attr` is safe on the main editor thread.
-        unsafe { combine(low, high) }
-    };
-    let unmatched_attr = compute_match_attr(false, is_selected, palette, user, combine_hl);
-    let matched_attr = compute_match_attr(true, is_selected, palette, user, combine_hl);
+    let unmatched_attr = compute_match_attr(false, is_selected, palette, user, combine_safe);
+    let matched_attr = compute_match_attr(true, is_selected, palette, user, combine_safe);
     fill_text_attrs(text, leader, in_fuzzy, unmatched_attr, matched_attr)
 }
 /// Rows whose fuzzy match positions were computed for `leader`. Moving the selection
@@ -1103,23 +1099,8 @@ fn fuzzy_positions(text: &CStr, leader: &CStr) -> bool {
         let index = match cache.rows.iter().position(|(row, _)| row == text_bytes) {
             Some(index) => index,
             None => {
-                // SAFETY: `text` and `leader` are valid NUL-terminated `&CStr`s; `reovim_fuzzy_match_str_with_pos` returns null or a heap `GArray` of `u32` positions.
-                let positions = unsafe {
-                    let matches = reovim_display::fuzzy::reovim_fuzzy_match_str_with_pos(
-                        text.as_ptr().cast::<u8>().cast_mut(),
-                        leader.as_ptr().cast(),
-                    );
-                    (!matches.is_null()).then(|| {
-                        let found = core::slice::from_raw_parts(
-                            (*matches).data.cast::<u32>(),
-                            (*matches).len as usize,
-                        )
-                        .to_vec();
-                        crate::garray::reovim_ga_clear(matches);
-                        crate::allocation::reovim_xfree(matches.cast());
-                        found
-                    })
-                };
+                let positions =
+                    reovim_display::fuzzy::fuzzy_match_str_positions(text_bytes, leader_bytes);
                 cache.rows.push((text_bytes.to_vec(), positions));
                 cache.rows.len() - 1
             }
@@ -1213,8 +1194,7 @@ fn user_attribute(index: i32, kind: i32, attr: i32) -> i32 {
         })
     });
     if user > 0 {
-        // SAFETY: `hl_combine_attr` is safe on the main editor thread.
-        unsafe { combine(attr, user) }
+        combine_safe(attr, user)
     } else {
         attr
     }
@@ -2908,7 +2888,7 @@ fn redraw() {
                 } else {
                     highlights[2]
                 });
-                let attr = combine(window_attribute(highlights[2]), window_attribute(hlfs[0]));
+                let attr = combine_safe(window_attribute(highlights[2]), window_attribute(hlfs[0]));
                 grid::reovim_grid_screengrid_line_start(pum_grid(), row, 0);
                 if extra_space {
                     crate::grid::controller::grid_line_put_schar(
@@ -2932,7 +2912,8 @@ fn redraw() {
                 for j in 0..3 {
                     let kind = order[j];
                     let hlf = hlfs[kind as usize];
-                    let mut attr = combine(window_attribute(highlights[2]), window_attribute(hlf));
+                    let mut attr =
+                        combine_safe(window_attribute(highlights[2]), window_attribute(hlf));
                     original_attr = attr;
                     if kind < 2 {
                         attr = user_attribute(index, kind, attr);
