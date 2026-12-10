@@ -105,10 +105,6 @@ pub mod host {
         }
     }
     #[inline(always)]
-    pub fn keymodel_start() -> *mut bool {
-        crate::startup::globals_retired::km_startsel.get().cast()
-    }
-    #[inline(always)]
     pub fn global_scrolloff() -> *const i64 {
         crate::startup::globals_retired::p_so
             .get()

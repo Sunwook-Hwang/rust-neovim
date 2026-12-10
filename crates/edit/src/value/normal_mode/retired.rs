@@ -1759,10 +1759,6 @@ pub(crate) mod host_retired {
         (&raw const NV_CMDS).cast()
     }
     #[inline(always)]
-    pub(crate) fn start_selection_keys() -> *const bool {
-        globals::km_startsel.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn foldopen_flags() -> *const u32 {
         globals::fdo_flags.get().cast_const().cast()
     }

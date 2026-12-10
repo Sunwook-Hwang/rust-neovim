@@ -36,7 +36,6 @@ use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 pub(crate) use crate::startup::globals_retired::escape_chars;
-use crate::startup::globals_retired::km_startsel;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::new_last_cmdline;
 use crate::startup::globals_retired::no_mapping;
@@ -1582,10 +1581,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn breakat_flags() -> *mut u8 {
         super::breakat_flags.get().cast()
-    }
-    #[inline(always)]
-    pub fn keymodel_start() -> *mut bool {
-        km_startsel.get().cast()
     }
     #[inline(always)]
     pub fn preview_active() -> *const bool {

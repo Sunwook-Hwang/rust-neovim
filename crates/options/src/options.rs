@@ -408,7 +408,7 @@ option_cb!(reovim_did_set_keymodel, (args:*mut OptionSet) -> *const u8, {
     if !error.is_null() { return error; }
     let value = bytes(*KEYMODEL);
     reovim_base::editor_globals::set_km_stopsel(value.contains(&b'o'));
-    *crate::options::host::keymodel_start() = value.contains(&b'a');
+    reovim_base::editor_globals::set_km_startsel(value.contains(&b'a'));
     ptr::null()
 });
 option_cb!(reovim_did_set_lispoptions, (args:*mut OptionSet) -> *const u8, {

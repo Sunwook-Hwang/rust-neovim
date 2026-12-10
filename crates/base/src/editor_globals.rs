@@ -233,6 +233,7 @@ static TYPEBUF_WAS_FILLED: AtomicBool = AtomicBool::new(false);
 static MOUSE_PAST_EOL: AtomicBool = AtomicBool::new(false);
 static DID_SWAPWRITE_MSG: AtomicBool = AtomicBool::new(false);
 static REG_RECORDED: AtomicI32 = AtomicI32::new(0);
+static KM_STARTSEL: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3055,6 +3056,18 @@ pub fn set_reg_recorded(value: i32) {
     REG_RECORDED.store(value, Ordering::Relaxed);
 }
 
+/// Whether `'keymodel'` includes `startsel` (`km_startsel`).
+#[inline]
+pub fn km_startsel() -> bool {
+    KM_STARTSEL.load(Ordering::Relaxed)
+}
+
+/// Set `km_startsel`.
+#[inline]
+pub fn set_km_startsel(value: bool) {
+    KM_STARTSEL.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4183,6 +4196,16 @@ mod tests {
         assert_eq!(reg_recorded(), base + 5);
         set_reg_recorded(base);
         assert_eq!(reg_recorded(), base);
+    }
+
+    #[test]
+    fn km_startsel_set_clear_roundtrip() {
+        let base = km_startsel();
+        set_km_startsel(true);
+        assert!(km_startsel());
+        set_km_startsel(false);
+        assert!(!km_startsel());
+        set_km_startsel(base);
     }
 
     #[test]

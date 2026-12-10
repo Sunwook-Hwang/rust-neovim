@@ -219,7 +219,7 @@ pub fn reovim_del_char_after_col(limit: i32) -> bool {
 pub fn reovim_ins_start_select(character: i32) -> bool {
     // SAFETY: Single-threaded editor runtime; selection services and input state are live.
     unsafe {
-        if !*super::retired::km_startsel() {
+        if !reovim_base::editor_globals::km_startsel() {
             return false;
         }
         let shifted_navigation = reovim_base::editor_globals::mod_mask() & 2 != 0

@@ -1072,7 +1072,6 @@ pub static jop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static kTVCstring: Align8<8> = Align8([254, 255, 255, 255, 255, 255, 255, 255]);
 pub static kTVTranslate: Align8<8> = Align8([255, 255, 255, 255, 255, 255, 255, 255]);
 pub static keep_msg: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static km_startsel: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static langmap_mapchar: SyncCell<Align8<256>> = SyncCell::new(Align8([0; 256]));
 pub static last_chdir_reason: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

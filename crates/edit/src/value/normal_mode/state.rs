@@ -246,7 +246,7 @@ pub(super) fn keys_table() -> &'static [i32; KEYS_LEN] {
 }
 
 fn start_selection_keys_enabled() -> bool {
-    read_global::<bool, _>(&globals::km_startsel)
+    reovim_base::editor_globals::km_startsel()
 }
 
 fn needs_additional_char_for(

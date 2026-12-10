@@ -334,7 +334,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         }
         s.old_pos = *cursor();
         if !*crate::value::normal_mode::host::visual_active()
-            && *crate::value::normal_mode::host::start_selection_keys()
+            && reovim_base::editor_globals::km_startsel()
         {
             let flags = command_flags(s.idx);
             if flags & NV_SS != 0 {
