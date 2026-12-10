@@ -1,5 +1,5 @@
 //! Menu completion preserves the two independent Native iteration cursors.
-use super::ownership::{Menu, reovim_menu_name_skip};
+use super::ownership::{Menu, Siblings, menu_path_parts, with_root_menus};
 use super::retired;
 use crate::options::bytes;
 use core::{cell::RefCell, ptr};
@@ -126,6 +126,22 @@ fn format_submenu_label(out: &mut [u8], text: &[u8]) -> usize {
     }
     end
 }
+/// The first entry of the submenu the dotted `path` before the completed name leads to, or
+/// `None` when a part is missing, is not a submenu or does not exist in `modes`.
+fn completion_level(path: &[u8], modes: i32) -> Option<*mut Menu> {
+    let parts = menu_path_parts(path);
+    with_root_menus(|mut roots| {
+        let mut menu = roots.next();
+        for (index, part) in parts.iter().enumerate() {
+            let found = Siblings::from_first(menu).find(|menu| menu.matches(part))?;
+            if (index + 1 < parts.len() && !found.has_children()) || found.modes & modes == 0 {
+                return None;
+            }
+            menu = found.first_child();
+        }
+        Some(menu.map_or(ptr::null_mut(), |menu| ptr::from_ref(menu).cast_mut()))
+    })
+}
 /// # Safety
 /// Arguments, context/pattern fields and completion state follow Native contracts.
 pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
@@ -153,44 +169,14 @@ pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
                 modes = 127;
             }
             MENU_EXPAND_STATE.with_borrow_mut(|st| st.modes = modes);
-            let mut menu = *crate::startup::globals_retired::root_menu
-                .get()
-                .cast_const()
-                .cast::<*mut Menu>();
-            let mut path_buf = if parsed.after_dot > parsed.arg_start {
-                let mut v = Vec::with_capacity(parsed.after_dot - parsed.arg_start);
-                v.extend_from_slice(&arg_bytes[parsed.arg_start..parsed.after_dot - 1]);
-                v.push(0);
-                Some(v)
+            let path = if parsed.after_dot > parsed.arg_start {
+                &arg_bytes[parsed.arg_start..parsed.after_dot - 1]
             } else {
-                None
+                &[][..]
             };
-            let mut name = path_buf.as_mut().map_or(ptr::null_mut(), Vec::as_mut_ptr);
-            while !name.is_null() && *name != 0 {
-                let next_name = reovim_menu_name_skip(name);
-                while !menu.is_null() {
-                    if super::reovim_menu_name_equal(
-                        name,
-                        (*menu).name,
-                        (*menu).displayed,
-                        (*menu).english,
-                        (*menu).english_displayed,
-                    ) {
-                        if (*next_name != 0 && (*menu).children.is_null())
-                            || (*menu).modes & modes == 0
-                        {
-                            return ptr::null_mut();
-                        }
-                        break;
-                    }
-                    menu = (*menu).next;
-                }
-                if menu.is_null() {
-                    return ptr::null_mut();
-                }
-                name = next_name;
-                menu = (*menu).children;
-            }
+            let Some(menu) = completion_level(path, modes) else {
+                return ptr::null_mut();
+            };
             *context = if parsed.names_only {
                 retired::EXPAND_MENUNAMES
             } else {

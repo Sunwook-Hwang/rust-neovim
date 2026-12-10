@@ -105,40 +105,56 @@ pub(super) static menu_mode_chars: ModeChars = ModeChars([
 // `static` C callbacks of the retired file, ported one to one. `save` and `restore` only
 // cast the argument for `save_current_state` / `restore_current_state`, so the table names
 // those functions.
-pub unsafe extern "C-unwind" fn reovim_menu_native_tree_error(kind: i32, argument: *const u8) {
-    unsafe {
-        match kind {
-            0 => {
-                emsg(s(c"E327: Part of menu-item path is not sub-menu"));
-            }
-            1 => {
-                emsg((&raw const globals_retired::e_menu_only_exists_in_another_mode).cast());
-            }
-            2 => {
+/// Errors of menu tree lookups and changes.
+#[derive(Clone, Copy)]
+pub(crate) enum MenuTreeError<'a> {
+    /// E327
+    NotSubmenu,
+    /// E328
+    OtherMode,
+    /// E329, naming the missing path component.
+    NoMenu(&'a [u8]),
+    /// E333
+    NotItem,
+    /// E334, naming the whole path.
+    NotFound(&'a [u8]),
+    /// E336
+    PathNotSubmenu,
+    /// E337
+    NotFoundCheckNames,
+    /// E1310
+    Locked,
+}
+impl MenuTreeError<'_> {
+    pub(crate) fn report(self) {
+        let fixed = |text: &CStr| {
+            crate::message::emsg_cstr(text);
+        };
+        let shared = |text: &'static [u8]| CStr::from_bytes_until_nul(text).unwrap_or_default();
+        let named = |format: &CStr, text: &[u8]| {
+            let text = text.split(|&b| b == 0).next().unwrap_or_default();
+            let text = std::ffi::CString::new(text).unwrap_or_default();
+            // SAFETY: `format` has one `%s`, matched by the NUL-terminated `text`.
+            unsafe {
                 crate::message::semsg_fmt(
-                    s(c"E329: No menu \"%s\""),
-                    &[crate::message::FormatArg::Str(argument)],
-                );
-            }
-            3 => {
-                emsg(s(c"E333: Menu path must lead to a menu item"));
-            }
-            4 => {
-                crate::message::semsg_fmt(
-                    s(c"E334: Menu not found: %s"),
-                    &[crate::message::FormatArg::Str(argument)],
-                );
-            }
-            5 => {
-                emsg(s(c"E336: Menu path must lead to a sub-menu"));
-            }
-            6 => {
-                emsg(s(c"E337: Menu not found - check menu names"));
-            }
-            7 => {
-                emsg((&raw const globals_retired::e_cannot_change_menus_while_listing).cast());
-            }
-            _ => {}
+                    s(format),
+                    &[crate::message::FormatArg::Str(text.as_ptr().cast())],
+                )
+            };
+        };
+        match self {
+            Self::NotSubmenu => fixed(c"E327: Part of menu-item path is not sub-menu"),
+            Self::OtherMode => fixed(shared(
+                &globals_retired::e_menu_only_exists_in_another_mode.0,
+            )),
+            Self::NoMenu(part) => named(c"E329: No menu \"%s\"", part),
+            Self::NotItem => fixed(c"E333: Menu path must lead to a menu item"),
+            Self::NotFound(path) => named(c"E334: Menu not found: %s", path),
+            Self::PathNotSubmenu => fixed(c"E336: Menu path must lead to a sub-menu"),
+            Self::NotFoundCheckNames => fixed(c"E337: Menu not found - check menu names"),
+            Self::Locked => fixed(shared(
+                &globals_retired::e_cannot_change_menus_while_listing.0,
+            )),
         }
     }
 }

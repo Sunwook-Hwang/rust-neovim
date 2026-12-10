@@ -1,7 +1,6 @@
 //! Menu string allocation, translations and alias-aware destruction.
 use super::{retired, translation};
 use crate::allocation::reovim_xmemdupz;
-use crate::options::bytes;
 use core::ptr;
 #[repr(C)]
 pub struct Menu {
@@ -57,7 +56,38 @@ impl<'a> Iterator for Siblings<'a> {
         Some(menu)
     }
 }
+/// The menus of one sibling list, mutably. Their links are not changed through it.
+pub(crate) struct SiblingsMut<'a> {
+    next: *mut Menu,
+    _tree: core::marker::PhantomData<&'a mut Menu>,
+}
+impl<'a> Iterator for SiblingsMut<'a> {
+    type Item = &'a mut Menu;
+    fn next(&mut self) -> Option<&'a mut Menu> {
+        // SAFETY: Tree links are null or point at distinct live nodes, each yielded once, which
+        // the exclusive borrow this iterator came from keeps alive and unlinked.
+        let menu = unsafe { self.next.as_mut() }?;
+        self.next = menu.next;
+        Some(menu)
+    }
+}
+impl<'a> SiblingsMut<'a> {
+    /// `first` and the menus after it in its sibling list.
+    pub(crate) fn from_first(first: Option<&'a mut Menu>) -> Self {
+        Self {
+            next: first.map_or(ptr::null_mut(), ptr::from_mut),
+            _tree: core::marker::PhantomData,
+        }
+    }
+}
 impl Menu {
+    /// The submenus and items of this menu, mutably.
+    pub(crate) fn children_mut(&mut self) -> SiblingsMut<'_> {
+        SiblingsMut {
+            next: self.children,
+            _tree: core::marker::PhantomData,
+        }
+    }
     /// The submenus and items of this menu, in display order.
     pub(crate) fn children(&self) -> Siblings<'_> {
         Siblings {
@@ -76,6 +106,81 @@ impl Menu {
         (!self.displayed.is_null())
             .then(|| unsafe { core::ffi::CStr::from_ptr(self.displayed.cast()) })
     }
+}
+impl Menu {
+    /// The first submenu or item of this menu.
+    pub(crate) fn first_child(&self) -> Option<&Menu> {
+        self.children().next()
+    }
+    pub(crate) fn has_children(&self) -> bool {
+        !self.children.is_null()
+    }
+    /// Whether one menu path component names this menu (translated, displayed or English
+    /// spelling, ignoring any `<Tab>` accelerator text).
+    pub(crate) fn matches(&self, part: &[u8]) -> bool {
+        let english = (!self.english.is_null()).then(|| {
+            // SAFETY: A non-null `english` and its `english_displayed` are NUL-terminated
+            // strings owned by the node.
+            unsafe {
+                (
+                    core::ffi::CStr::from_ptr(self.english.cast()).to_bytes(),
+                    core::ffi::CStr::from_ptr(self.english_displayed.cast()).to_bytes(),
+                )
+            }
+        });
+        let displayed = self
+            .displayed_cstr()
+            .map_or(&[][..], core::ffi::CStr::to_bytes);
+        super::menu_name_equal_bytes(part, self.name_bytes(), displayed, english)
+    }
+}
+/// Splits a menu path at its unescaped dots and drops the backslash and CTRL-V escapes, as
+/// `menu_name_skip` did part by part. A trailing dot ends the path; inner empty parts stay.
+pub(crate) fn menu_path_parts(path: &[u8]) -> Vec<Vec<u8>> {
+    let mut rest = path.split(|&b| b == 0).next().unwrap_or_default();
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let mut parts = Vec::new();
+    while !rest.is_empty() {
+        let (part, end) = unescape_part(rest, b"\\\x16", arabic);
+        parts.push(part);
+        rest = rest.get(end + 1..).unwrap_or_default();
+    }
+    parts
+}
+/// The menu name `text` with the backslashes of its first path part removed (the rest kept
+/// as is), up to its NUL.
+pub(crate) fn menu_unescape_name(text: &[u8]) -> Vec<u8> {
+    let text = text.split(|&b| b == 0).next().unwrap_or_default();
+    let (mut name, end) = unescape_part(text, b"\\", crate::value::mbyte::arabic_shaping());
+    name.extend_from_slice(&text[end..]);
+    name
+}
+/// The first part of `text` up to an unescaped dot, without its `escapes` bytes, and the index
+/// of that dot (or `text.len()`). An escape keeps the whole character cluster after it.
+fn unescape_part(text: &[u8], escapes: &[u8], arabic: bool) -> (Vec<u8>, usize) {
+    let mut part = Vec::new();
+    let mut at = 0;
+    while let Some(&byte) = text.get(at)
+        && byte != b'.'
+    {
+        if escapes.contains(&byte) {
+            at += 1;
+            if at == text.len() {
+                break;
+            }
+        }
+        let rest = &text[at..];
+        let len = match rest {
+            [a, b, ..] if *a < 0x80 && *b < 0x80 => 1,
+            _ => crate::grapheme::cluster_len_slice::<false>(rest, arabic, |a, b, state| {
+                crate::utf8proc::grapheme_break_stateful(a, b, Some(state))
+            })
+            .clamp(1, rest.len()),
+        };
+        part.extend_from_slice(&rest[..len]);
+        at += len;
+    }
+    (part, at)
 }
 impl<'a> Siblings<'a> {
     /// `first` and the menus after it in its sibling list.
@@ -99,54 +204,6 @@ pub(crate) fn with_root_menus<R>(f: impl FnOnce(Siblings<'_>) -> R) -> R {
         next: head,
         _tree: core::marker::PhantomData,
     })
-}
-unsafe fn cluster_length(p: *const u8) -> i32 {
-    unsafe {
-        if *p == 0 {
-            0
-        } else if *p < 0x80 && *p.add(1) < 0x80 {
-            1
-        } else {
-            retired::utfc_ptr2len(p)
-        }
-    }
-}
-unsafe fn shift_left(p: *mut u8) {
-    unsafe { ptr::copy(p.add(1), p, bytes(p.add(1)).len() + 1) }
-}
-/// # Safety
-/// Mutable Native name and Unicode cluster service obey menu_name_skip's contract.
-pub(crate) unsafe fn reovim_menu_name_skip(name: *mut u8) -> *mut u8 {
-    unsafe {
-        let mut p = name;
-        while *p != 0 && *p != b'.' {
-            if matches!(*p, b'\\' | 22) {
-                shift_left(p);
-                if *p == 0 {
-                    break;
-                }
-            }
-            p = p.add(cluster_length(p) as usize);
-        }
-        if *p != 0 {
-            *p = 0;
-            p = p.add(1);
-        }
-        p
-    }
-}
-/// # Safety
-/// Mutable Native translation name and cluster service obey the original contract.
-pub(crate) unsafe fn reovim_menu_unescape_name(name: *mut u8) {
-    unsafe {
-        let mut p = name;
-        while *p != 0 && *p != b'.' {
-            if *p == b'\\' {
-                shift_left(p);
-            }
-            p = p.add(cluster_length(p) as usize);
-        }
-    }
 }
 /// Pure Safe Rust parser for menu item text (`menu_text`):
 /// splits on the first `\t` into `(displayed_without_ampersands, mnemonic, accelerator)`.

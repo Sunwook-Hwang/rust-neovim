@@ -1,7 +1,9 @@
 //! Menu tree navigation and recursive mode changes keep Native error services.
-use super::ownership::{Menu, reovim_free_menu, reovim_free_menu_string, reovim_menu_name_skip};
-use super::registry::equal;
-use super::retired;
+use super::ownership::{
+    Menu, Siblings, SiblingsMut, menu_path_parts, reovim_free_menu, reovim_free_menu_string,
+    with_root_menus,
+};
+use super::retired::MenuTreeError;
 use core::{cell::Cell, ffi::CStr, ptr};
 
 std::thread_local! {
@@ -32,93 +34,95 @@ pub(crate) fn is_menus_locked() -> bool {
 /// Host carries the Native menu error service.
 pub(crate) fn reovim_is_menus_locked() -> i32 {
     if is_menus_locked() {
-        // SAFETY: Caller invokes on the editor thread where error reporting is valid.
-        unsafe { retired::reovim_menu_native_tree_error(7, ptr::null()) };
+        MenuTreeError::Locked.report();
         1
     } else {
         0
     }
 }
-/// # Safety
-/// Menu is a live Native tree; mutable path and host obey original enable contract.
-pub(crate) unsafe fn reovim_menu_enable_recurse(
-    mut menu: *mut Menu,
-    name: *mut u8,
+/// Enables or disables `modes` on the menus `parts` names in the sibling list starting at
+/// `first`. An empty part or one starting with `*` names every menu of its level.
+pub(crate) fn menu_enable_recurse(
+    first: Option<&mut Menu>,
+    parts: &[Vec<u8>],
     modes: i32,
-    enable: i32,
-) -> i32 {
-    unsafe {
-        if menu.is_null() {
-            return 1;
+    enable: bool,
+) -> bool {
+    let Some(first) = first else {
+        return true;
+    };
+    let (part, rest) = parts
+        .split_first()
+        .map_or((&[][..], &[][..]), |(part, rest)| (part.as_slice(), rest));
+    let every = part.first().is_none_or(|&byte| byte == b'*');
+    for menu in SiblingsMut::from_first(Some(first)) {
+        if !every && !menu.matches(part) {
+            continue;
         }
-        let next = reovim_menu_name_skip(name);
-        while !menu.is_null() {
-            if *name == 0 || *name == b'*' || equal(name, menu) {
-                if *next != 0 {
-                    if (*menu).children.is_null() {
-                        retired::reovim_menu_native_tree_error(0, ptr::null());
-                        return 0;
-                    }
-                    if reovim_menu_enable_recurse((*menu).children, next, modes, enable) == 0 {
-                        return 0;
-                    }
-                } else if enable != 0 {
-                    (*menu).enabled |= modes;
-                } else {
-                    (*menu).enabled &= !modes;
-                }
-                if *name != 0 && *name != b'*' {
-                    break;
-                }
+        if !rest.is_empty() {
+            if !menu.has_children() {
+                MenuTreeError::NotSubmenu.report();
+                return false;
             }
-            menu = (*menu).next;
+            if !menu_enable_recurse(menu.children_mut().next(), rest, modes, enable) {
+                return false;
+            }
+        } else if enable {
+            menu.enabled |= modes;
+        } else {
+            menu.enabled &= !modes;
         }
-        if *name != 0 && *name != b'*' && menu.is_null() {
-            retired::reovim_menu_native_tree_error(2, name);
-            return 0;
+        if !every {
+            return true;
         }
-        1
     }
+    if !every {
+        MenuTreeError::NoMenu(part).report();
+        return false;
+    }
+    true
 }
 /// # Safety
-/// Link points into a live owned Native tree and mutable path follows remove_menu's contract.
+/// Link points into a live owned Native tree.
 pub(crate) unsafe fn reovim_remove_menu(
     mut link: *mut *mut Menu,
-    name: *mut u8,
+    parts: &[Vec<u8>],
     modes: i32,
     silent: bool,
 ) -> i32 {
+    let (part, rest) = parts
+        .split_first()
+        .map_or((&[][..], &[][..]), |(part, rest)| (part.as_slice(), rest));
     unsafe {
         if (*link).is_null() {
             return 1;
         }
-        let next = reovim_menu_name_skip(name);
         let mut menu;
         loop {
             menu = *link;
             if menu.is_null() {
                 break;
             }
-            if *name == 0 || equal(name, menu) {
-                if *next != 0 && (*menu).children.is_null() {
+            if part.is_empty() || (*menu).matches(part) {
+                if !rest.is_empty() && (*menu).children.is_null() {
                     if !silent {
-                        retired::reovim_menu_native_tree_error(0, ptr::null());
+                        MenuTreeError::NotSubmenu.report();
                     }
                     return 0;
                 }
                 if (*menu).modes & modes != 0 {
-                    if reovim_remove_menu(ptr::addr_of_mut!((*menu).children), next, modes, silent)
+                    if reovim_remove_menu(ptr::addr_of_mut!((*menu).children), rest, modes, silent)
                         == 0
                     {
                         return 0;
                     }
-                } else if *name != 0 {
+                } else if !part.is_empty() {
                     if !silent {
-                        retired::reovim_menu_native_tree_error(1, ptr::null());
+                        MenuTreeError::OtherMode.report();
                     }
                     return 0;
                 }
-                if *name != 0 {
+                if !part.is_empty() {
                     break;
                 }
                 (*menu).modes &= !modes;
@@ -134,20 +138,16 @@ pub(crate) unsafe fn reovim_remove_menu(
                 link = ptr::addr_of_mut!((*menu).next);
             }
         }
-        if *name != 0 {
+        if !part.is_empty() {
             if menu.is_null() {
                 if !silent {
-                    retired::reovim_menu_native_tree_error(2, name);
+                    MenuTreeError::NoMenu(part).report();
                 }
                 return 0;
             }
-            let mut remaining_modes = (*menu).modes & !modes;
-            let mut child = (*menu).children;
-            while !child.is_null() {
-                remaining_modes |= (*child).modes;
-                child = (*child).next;
-            }
-            (*menu).modes = remaining_modes;
+            (*menu).modes = (*menu)
+                .children()
+                .fold((*menu).modes & !modes, |acc, child| acc | child.modes);
             if modes & 128 != 0 {
                 reovim_free_menu_string(&mut *menu, 7);
             }
@@ -159,122 +159,108 @@ pub(crate) unsafe fn reovim_remove_menu(
         1
     }
 }
-pub(crate) fn reovim_find_menu(menu: Option<&Menu>, path: &CStr, modes: i32) -> *mut Menu {
+/// The menu `path` names below the sibling list starting at `first`, reporting E327, E328 or
+/// E329 when the walk fails.
+pub(crate) fn reovim_find_menu<'a>(
+    first: Option<&'a Menu>,
+    path: &CStr,
+    modes: i32,
+) -> Option<&'a Menu> {
     debug_assert!(!path.to_bytes().is_empty());
-    let mut menu: *mut Menu = menu.map_or(ptr::null_mut(), |menu| ptr::from_ref(menu).cast_mut());
-    let mut saved = path.to_bytes_with_nul().to_vec();
-    // SAFETY: `saved` is a NUL-terminated mutable buffer; `menu` traverses live main-thread `Menu` nodes.
-    unsafe {
-        let mut name = saved.as_mut_ptr();
-        'path: while *name != 0 {
-            let next = reovim_menu_name_skip(name);
-            while !menu.is_null() {
-                if equal(name, menu) {
-                    if *next != 0 && (*menu).children.is_null() {
-                        retired::reovim_menu_native_tree_error(0, ptr::null());
-                        menu = ptr::null_mut();
-                        break 'path;
-                    } else if (*menu).modes & modes == 0 {
-                        retired::reovim_menu_native_tree_error(1, ptr::null());
-                        menu = ptr::null_mut();
-                        break 'path;
-                    } else if *next == 0 {
-                        break 'path;
-                    }
-                    break;
-                }
-                menu = (*menu).next;
-            }
-            if menu.is_null() {
-                retired::reovim_menu_native_tree_error(2, name);
-                break;
-            }
-            name = next;
-            debug_assert!(*name != 0);
-            menu = (*menu).children;
+    let parts = menu_path_parts(path.to_bytes());
+    let mut menu = first;
+    for (index, part) in parts.iter().enumerate() {
+        let last = index + 1 == parts.len();
+        let Some(found) = Siblings::from_first(menu).find(|menu| menu.matches(part)) else {
+            MenuTreeError::NoMenu(part).report();
+            return None;
+        };
+        if !last && !found.has_children() {
+            MenuTreeError::NotSubmenu.report();
+            return None;
         }
-        menu
+        if found.modes & modes == 0 {
+            MenuTreeError::OtherMode.report();
+            return None;
+        }
+        if last {
+            return Some(found);
+        }
+        menu = found.first_child();
     }
+    menu
 }
 
+fn as_raw(menu: &Menu) -> *mut Menu {
+    ptr::from_ref(menu).cast_mut()
+}
+
+/// The menu item `path` names, for `:emenu` (E327, E333 or E334 when there is none).
 pub(crate) fn reovim_menu_getbyname(path: &CStr) -> *mut Menu {
-    let mut saved = path.to_bytes_with_nul().to_vec();
-    // SAFETY: `saved` is a NUL-terminated mutable buffer; `root_menu` is the main-thread menu tree.
-    unsafe {
-        let mut menu = *crate::startup::globals_retired::root_menu
-            .get()
-            .cast_const()
-            .cast::<*mut Menu>();
-        let mut name = saved.as_mut_ptr();
-        let mut gave_error = false;
-        while *name != 0 {
-            let next = reovim_menu_name_skip(name);
-            while !menu.is_null() {
-                if equal(name, menu) {
-                    if *next == 0 && !(*menu).children.is_null() {
-                        retired::reovim_menu_native_tree_error(3, ptr::null());
-                        gave_error = true;
-                        menu = ptr::null_mut();
-                    } else if *next != 0 && (*menu).children.is_null() {
-                        retired::reovim_menu_native_tree_error(0, ptr::null());
-                        menu = ptr::null_mut();
-                    }
-                    break;
-                }
-                menu = (*menu).next;
+    let parts = menu_path_parts(path.to_bytes());
+    let found = with_root_menus(|mut roots| {
+        let mut menu = roots.next();
+        for (index, part) in parts.iter().enumerate() {
+            let last = index + 1 == parts.len();
+            let Some(found) = Siblings::from_first(menu).find(|menu| menu.matches(part)) else {
+                return Ok(None);
+            };
+            if last && found.has_children() {
+                MenuTreeError::NotItem.report();
+                return Err(());
             }
-            if menu.is_null() || *next == 0 {
-                break;
+            if !last && !found.has_children() {
+                MenuTreeError::NotSubmenu.report();
+                return Ok(None);
             }
-            menu = (*menu).children;
-            name = next;
+            if last {
+                return Ok(Some(as_raw(found)));
+            }
+            menu = found.first_child();
         }
-        if menu.is_null() && !gave_error {
-            retired::reovim_menu_native_tree_error(4, path.as_ptr().cast());
+        Ok(menu.map(as_raw))
+    });
+    match found {
+        Ok(Some(menu)) => menu,
+        Ok(None) => {
+            MenuTreeError::NotFound(path.to_bytes()).report();
+            ptr::null_mut()
         }
-        menu
+        Err(()) => ptr::null_mut(),
     }
 }
 
+/// The submenu `path` names, for the popup menu (E327, E336 or E337 when there is none).
 pub fn reovim_menu_find(path: &CStr) -> *mut Menu {
-    let mut saved = path.to_bytes_with_nul().to_vec();
-    // SAFETY: `saved` is a NUL-terminated mutable buffer; `root_menu` is the main-thread menu tree.
-    unsafe {
-        let mut menu = *crate::startup::globals_retired::root_menu
-            .get()
-            .cast_const()
-            .cast::<*mut Menu>();
-        let mut name = saved.as_mut_ptr();
-        let mut path_error = false;
-        'path: while *name != 0 {
-            let next = reovim_menu_name_skip(name);
-            while !menu.is_null() {
-                if equal(name, menu) {
-                    if (*menu).children.is_null() {
-                        retired::reovim_menu_native_tree_error(
-                            if *next == 0 { 5 } else { 0 },
-                            ptr::null(),
-                        );
-                        menu = ptr::null_mut();
-                        path_error = true;
-                        break 'path;
-                    }
-                    if *next == 0 {
-                        break 'path;
-                    }
-                    break;
+    let parts = menu_path_parts(path.to_bytes());
+    let found = with_root_menus(|mut roots| {
+        let mut menu = roots.next();
+        for (index, part) in parts.iter().enumerate() {
+            let last = index + 1 == parts.len();
+            let Some(found) = Siblings::from_first(menu).find(|menu| menu.matches(part)) else {
+                return Ok(None);
+            };
+            if !found.has_children() {
+                if last {
+                    MenuTreeError::PathNotSubmenu.report();
+                } else {
+                    MenuTreeError::NotSubmenu.report();
                 }
-                menu = (*menu).next;
+                return Err(());
             }
-            if menu.is_null() {
-                break;
+            if last {
+                return Ok(Some(as_raw(found)));
             }
-            menu = (*menu).children;
-            name = next;
+            menu = found.first_child();
         }
-        if menu.is_null() && !path_error {
-            retired::reovim_menu_native_tree_error(6, ptr::null());
+        Ok(menu.map(as_raw))
+    });
+    match found {
+        Ok(Some(menu)) => menu,
+        Ok(None) => {
+            MenuTreeError::NotFoundCheckNames.report();
+            ptr::null_mut()
         }
-        menu
+        Err(()) => ptr::null_mut(),
     }
 }

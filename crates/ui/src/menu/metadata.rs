@@ -1,5 +1,5 @@
 //! Menu metadata traversal composes the existing Rust Vimscript containers.
-use super::ownership::{Menu, reovim_menu_name_skip};
+use super::ownership::{Menu, Siblings};
 use super::retired;
 use super::tree::reovim_find_menu;
 use crate::allocation::reovim_xstrdup;
@@ -126,14 +126,10 @@ pub(crate) fn reovim_menu_get(path: &CStr, modes: i32, list: &mut List) -> bool 
         super::ownership::with_root_menus(|menus| menus.for_each(&mut append));
         return true;
     }
-    let found =
-        super::ownership::with_root_menus(|mut menus| reovim_find_menu(menus.next(), path, modes));
-    // SAFETY: `reovim_find_menu` returns null or a live node of the menu tree.
-    let Some(menu) = (unsafe { found.as_ref() }) else {
-        return false;
-    };
-    append(menu);
-    true
+    super::ownership::with_root_menus(|mut menus| {
+        reovim_find_menu(menus.next(), path, modes).map(append)
+    })
+    .is_some()
 }
 
 pub(crate) fn reovim_menuitem_getinfo(
@@ -220,38 +216,23 @@ pub(crate) fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
             ptr::null_mut(),
             ptr::null_mut(),
         );
-        let mut menu = *crate::startup::globals_retired::root_menu
-            .get()
-            .cast_const()
-            .cast::<*mut Menu>();
-        let name_cstr = CStr::from_ptr(name.cast());
-        let mut saved = name_cstr.to_bytes_with_nul().to_vec();
-        let mut component = saved.as_mut_ptr();
-        while *component != 0 {
-            let next = reovim_menu_name_skip(component);
-            while !menu.is_null() {
-                if super::reovim_menu_name_equal(
-                    component,
-                    (*menu).name,
-                    (*menu).displayed,
-                    (*menu).english,
-                    (*menu).english_displayed,
-                ) {
-                    break;
+        let name = CStr::from_ptr(name.cast());
+        let parts = super::ownership::menu_path_parts(name.to_bytes());
+        super::ownership::with_root_menus(|mut roots| {
+            let mut menu = roots.next();
+            for (index, part) in parts.iter().enumerate() {
+                menu = Siblings::from_first(menu).find(|menu| menu.matches(part));
+                match menu {
+                    Some(found) if index + 1 < parts.len() => menu = found.first_child(),
+                    _ => break,
                 }
-                menu = (*menu).next;
             }
-            if menu.is_null() || *next == 0 {
-                break;
+            if let Some(menu) = menu
+                && menu.modes & modes != 0
+            {
+                reovim_menuitem_getinfo(name, Some(menu), modes, dict);
             }
-            menu = (*menu).children;
-            component = next;
-        }
-        if let Some(menu_ref) = menu.as_ref()
-            && menu_ref.modes & modes != 0
-        {
-            reovim_menuitem_getinfo(name_cstr, Some(menu_ref), modes, dict);
-        }
+        });
     }
 }
 

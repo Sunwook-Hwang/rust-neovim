@@ -1,11 +1,11 @@
 //! Menu listing retains Native message services and interruption order.
-use super::ownership::Menu;
+use super::ownership::{Menu, Siblings, with_root_menus};
 use super::retired;
 use super::tree::reovim_find_menu;
 use core::{ffi::CStr, ptr};
 
-pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, mut depth: i32) {
-    let mut menu: *const Menu = menu.map_or(ptr::null(), core::ptr::from_ref);
+pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, depth: i32) {
+    let menu: *const Menu = menu.map_or(ptr::null(), core::ptr::from_ref);
     // SAFETY: `menu` traverses live main-thread `Menu` nodes; message helpers run on the main thread.
     unsafe {
         if !menu.is_null() && (*menu).modes & modes == 0 {
@@ -69,42 +69,39 @@ pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, mut d
                 }
             }
         } else {
-            if menu.is_null() {
-                menu = *crate::startup::globals_retired::root_menu
-                    .get()
-                    .cast_const()
-                    .cast::<*const Menu>();
-                depth -= 1;
-            } else {
-                menu = (*menu).children;
-            }
-            while !menu.is_null() && !reovim_base::editor_globals::got_int() {
-                if !super::reovim_menu_is_hidden((*menu).displayed) {
-                    reovim_show_menus_recursive(menu.as_ref(), modes, depth + 1);
+            let list = |children: Siblings<'_>, depth: i32| {
+                for child in children {
+                    if reovim_base::editor_globals::got_int() {
+                        break;
+                    }
+                    let displayed = child.displayed_cstr().map_or(&[][..], CStr::to_bytes);
+                    if !super::menu_is_hidden_bytes(displayed) {
+                        reovim_show_menus_recursive(Some(child), modes, depth + 1);
+                    }
                 }
-                menu = (*menu).next;
+            };
+            match menu.as_ref() {
+                Some(menu) => list(menu.children(), depth),
+                None => with_root_menus(|roots| list(roots, depth - 1)),
             }
         }
     }
 }
 
 pub(crate) fn reovim_show_menus(path: &CStr, modes: i32) -> i32 {
-    // SAFETY: Main-thread menu tree traversal and message output obey Neovim's menu lock contract.
-    unsafe {
-        let mut menu: *mut Menu = ptr::null_mut();
-        if !path.to_bytes().is_empty() {
-            let root = *crate::startup::globals_retired::root_menu
-                .get()
-                .cast_const()
-                .cast::<*mut Menu>();
-            menu = reovim_find_menu(root.as_ref(), path, modes);
-            if menu.is_null() {
+    with_root_menus(|mut roots| {
+        let menu = if path.to_bytes().is_empty() {
+            None
+        } else {
+            let Some(menu) = reovim_find_menu(roots.next(), path, modes) else {
                 return 0;
-            }
-        }
+            };
+            Some(menu)
+        };
         let _lock = super::tree::MenuLockGuard::enter();
-        retired::msg_puts_title(retired::s(c"\n--- Menus ---"));
-        reovim_show_menus_recursive(menu.as_ref(), modes, 0);
+        // SAFETY: Main-thread message output.
+        unsafe { retired::msg_puts_title(retired::s(c"\n--- Menus ---")) };
+        reovim_show_menus_recursive(menu, modes, 0);
         1
-    }
+    })
 }

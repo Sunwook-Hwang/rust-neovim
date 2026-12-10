@@ -1,6 +1,6 @@
 //! Translation registration composes owned Safe Rust storage with menu string kernels.
 use super::{
-    ownership::{parse_menu_text_bytes, reovim_menu_unescape_name},
+    ownership::{menu_unescape_name, parse_menu_text_bytes},
     registry::skipwhite,
     retired,
 };
@@ -68,12 +68,6 @@ pub(super) fn lookup_translation_without_ampersand(displayed: &[u8]) -> Option<*
     MENU_TRANSLATIONS.with_borrow(|table| table.lookup_without_ampersand(displayed))
 }
 
-fn truncate_at_nul(buf: &mut Vec<u8>) {
-    if let Some(pos) = buf.iter().position(|&b| b == 0) {
-        buf.truncate(pos);
-    }
-}
-
 /// # Safety
 /// Mutable Ex argument obeys the original Native `:menutranslate` registration contract.
 pub unsafe fn ex_menutranslate_impl(mut arg: *mut u8, error: unsafe extern "C-unwind" fn()) {
@@ -107,10 +101,8 @@ pub unsafe fn ex_menutranslate_impl(mut arg: *mut u8, error: unsafe extern "C-un
 
                 super::reovim_menu_translate_tab_and_shift(from_buf.as_mut_ptr());
                 super::reovim_menu_translate_tab_and_shift(to_buf.as_mut_ptr());
-                reovim_menu_unescape_name(from_buf.as_mut_ptr());
-                reovim_menu_unescape_name(to_buf.as_mut_ptr());
-                truncate_at_nul(&mut from_buf);
-                truncate_at_nul(&mut to_buf);
+                let from_buf = menu_unescape_name(&from_buf);
+                let to_buf = menu_unescape_name(&to_buf);
 
                 MENU_TRANSLATIONS.with_borrow_mut(|table| {
                     table.push(from_buf, without_ampersand, to_buf);
@@ -144,15 +136,5 @@ mod tests {
         table.clear();
         assert!(table.lookup_from(b"&File").is_none());
         assert!(table.lookup_without_ampersand(b"File").is_none());
-    }
-
-    #[test]
-    fn truncate_at_nul_stops_at_first_zero() {
-        let mut buf = b"abc\0def\0".to_vec();
-        truncate_at_nul(&mut buf);
-        assert_eq!(buf, b"abc");
-        let mut no_nul = b"xyz".to_vec();
-        truncate_at_nul(&mut no_nul);
-        assert_eq!(no_nul, b"xyz");
     }
 }

@@ -1919,7 +1919,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
             }
             state.size.set(entries.items.len() as i32);
             if entries.items.is_empty() {
-                crate::menu::retired::reovim_menu_native_tree_error(1, ptr::null());
+                crate::menu::retired::MenuTreeError::OtherMode.report();
                 return;
             }
             state.array.set(entries.items.as_mut_ptr());
