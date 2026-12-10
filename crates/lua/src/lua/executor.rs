@@ -837,7 +837,7 @@ runtime!(reovim_lua_init_packages,(_h,state:*mut State,standalone:bool)->bool,{
         lua.push_integer(index as isize);
         lua.push_raw_cclosure(retired::nlua_module_preloader, 1);
         lua.set_field(-2, name);
-        if *crate::startup::globals_retired::nlua_disable_preload.get().cast_const().cast::<bool>()
+        if reovim_base::editor_globals::nlua_disable_preload()
             && !standalone
             && name.to_bytes() == b"vim.inspect"
         {
@@ -1179,14 +1179,7 @@ fn try_load_embedded_stdlib(lua: LuaStack, path_bytes: &[u8]) -> bool {
     if embedded_stdlib::EMBEDDED_STDLIB.is_empty() {
         return false;
     }
-    // SAFETY: `nlua_disable_preload` is a live process-wide bool global.
-    let preload_disabled = unsafe {
-        *crate::startup::globals_retired::nlua_disable_preload
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    };
-    if preload_disabled {
+    if reovim_base::editor_globals::nlua_disable_preload() {
         return false;
     }
     let Ok(path_str) = core::str::from_utf8(path_bytes) else {

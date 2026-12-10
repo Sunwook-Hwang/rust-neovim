@@ -1096,7 +1096,6 @@ pub static new_last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]))
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static next_namespace_id: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
-pub static nlua_disable_preload: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static nlua_global_refs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static no_lines_msg: Align8<24> = Align8([
     45, 45, 78, 111, 32, 108, 105, 110, 101, 115, 32, 105, 110, 32, 98, 117, 102, 102, 101, 114,

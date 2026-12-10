@@ -235,8 +235,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                                     host::scan_set_string(host::K_OPT_SHADAFILE, Some(c"NONE"));
                                 }
                                 LongOption::LuaModDev => {
-                                    *globals_retired::nlua_disable_preload.get().cast::<bool>() =
-                                        true;
+                                    reovim_base::editor_globals::set_nlua_disable_preload(true);
                                 }
                                 LongOption::EndOfOptions => {
                                     literal = true;

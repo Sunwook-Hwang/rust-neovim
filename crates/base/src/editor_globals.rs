@@ -264,6 +264,7 @@ static SPELL_REDRAW_LNUM: AtomicI32 = AtomicI32::new(0);
 static UI_EVENT_NS_ID: AtomicU32 = AtomicU32::new(0);
 static REPEAT_LUAREF: AtomicI32 = AtomicI32::new(-2);
 static CURRENT_UI: AtomicU64 = AtomicU64::new(0);
+static NLUA_DISABLE_PRELOAD: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3469,6 +3470,18 @@ pub fn set_current_ui(value: u64) {
     CURRENT_UI.store(value, Ordering::Relaxed);
 }
 
+/// Startup `--luamod-dev`: load the Lua stdlib from runtime files instead of the embedded/preloaded copies (`nlua_disable_preload`).
+#[inline]
+pub fn nlua_disable_preload() -> bool {
+    NLUA_DISABLE_PRELOAD.load(Ordering::Relaxed)
+}
+
+/// Set `nlua_disable_preload`.
+#[inline]
+pub fn set_nlua_disable_preload(value: bool) {
+    NLUA_DISABLE_PRELOAD.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4873,6 +4886,16 @@ mod tests {
         assert_eq!(current_ui(), 7);
         set_current_ui(base);
         assert_eq!(current_ui(), base);
+    }
+
+    #[test]
+    fn nlua_disable_preload_set_clear_roundtrip() {
+        let base = nlua_disable_preload();
+        set_nlua_disable_preload(true);
+        assert!(nlua_disable_preload());
+        set_nlua_disable_preload(false);
+        assert!(!nlua_disable_preload());
+        set_nlua_disable_preload(base);
     }
 
     #[test]
