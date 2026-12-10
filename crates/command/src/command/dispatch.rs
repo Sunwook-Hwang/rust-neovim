@@ -72,7 +72,7 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
             reovim_base::editor_globals::set_msg_silent(0);
         }
         if (*mods).flags & id(3) != 0 {
-            *native::error_silent() += 1;
+            reovim_base::editor_globals::adjust_emsg_silent(1);
             (*mods).error_silent += 1;
         }
         if (*mods).flags & id(4) != 0 && (*mods).saved_eventignore.is_null() {
@@ -110,7 +110,9 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
             {
                 reovim_base::editor_globals::set_msg_silent((*mods).saved_silent - 1);
             }
-            *native::error_silent() = (*native::error_silent() - (*mods).error_silent).max(0);
+            reovim_base::editor_globals::set_emsg_silent(
+                (reovim_base::editor_globals::emsg_silent() - (*mods).error_silent).max(0),
+            );
             reovim_base::editor_globals::set_msg_scroll((*mods).saved_scroll);
             if super::ex_docmd_retired::redirecting() != 0 {
                 reovim_base::editor_globals::set_msg_col(0);
@@ -200,8 +202,10 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd_body(
             }
         }
         if (*e).cmdidx == id(14) && (*native::modifiers()).error_silent > 0 {
-            *native::error_silent() =
-                (*native::error_silent() - (*native::modifiers()).error_silent).max(0);
+            reovim_base::editor_globals::set_emsg_silent(
+                (reovim_base::editor_globals::emsg_silent() - (*native::modifiers()).error_silent)
+                    .max(0),
+            );
             (*native::modifiers()).error_silent = 0;
         }
         if (*e).cmdidx < 0 {

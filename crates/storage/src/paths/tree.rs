@@ -274,12 +274,12 @@ impl Expansion<'_> {
                     return 0;
                 }
                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-                (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(117).cast::<i32>()) += silent;
+                reovim_base::editor_globals::adjust_emsg_silent(silent);
                 let p = crate::upcalls::reovim_upcall_l3_vim_regcomp(
                     pat,
                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 );
-                (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(117).cast::<i32>()) -= silent;
+                reovim_base::editor_globals::adjust_emsg_silent(-(silent));
                 reovim_xfree(pat.cast());
                 if p.is_null() && self.flags & NOTWILD == 0 {
                     return 0;
@@ -324,14 +324,12 @@ impl Expansion<'_> {
                             );
                             if !pat.is_null() {
                                 let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-                                (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(117)
-                                    .cast::<i32>()) += silent;
+                                reovim_base::editor_globals::adjust_emsg_silent(silent);
                                 prog = crate::upcalls::reovim_upcall_l3_vim_regcomp(
                                     pat,
                                     1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                                 );
-                                (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(117)
-                                    .cast::<i32>()) -= silent;
+                                reovim_base::editor_globals::adjust_emsg_silent(-(silent));
                                 reovim_xfree(pat.cast());
                             }
                             if prog.is_null() {

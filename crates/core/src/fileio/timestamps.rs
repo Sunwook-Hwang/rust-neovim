@@ -196,7 +196,7 @@ fn warning(
                 }
                 message::reovim_msg_clr_eos();
                 message::reovim_msg_end();
-                if *crate::message::host::error_silent() == 0
+                if reovim_base::editor_globals::emsg_silent() == 0
                     && !*crate::message::host::assert_fails()
                     && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(retired::K_UI_MESSAGES)
                 {

@@ -35,7 +35,6 @@ pub(crate) use crate::startup::globals_retired::cot_flags;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::exec_from_reg;
 use crate::startup::globals_retired::km_startsel;
@@ -1911,10 +1910,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdpreview_modifiers() -> *mut c_void {
         cmdmod.get().cast()
-    }
-    #[inline(always)]
-    pub fn cmdpreview_errors_silent() -> *mut i32 {
-        emsg_silent.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_color_utf8_lengths() -> *const u8 {

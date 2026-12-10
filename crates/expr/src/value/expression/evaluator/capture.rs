@@ -2,7 +2,6 @@
 #[allow(unused_imports)]
 use self::capture_funcs_retired::*;
 use super::*;
-const ERROR_SILENT: *mut i32 = emsg_silent.get().cast();
 const REDIRECT_OFF: *mut bool = redir_off.get().cast();
 const CAPTURE: *mut *mut GArray = capture_ga.get().cast();
 /// # Safety
@@ -20,7 +19,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
     let saved_column = reovim_base::editor_globals::msg_col();
     // SAFETY: `args` has `offset + 2` valid slots, `ret` is writable, and capture globals live on the main thread.
     unsafe {
-        let saved_error = *ERROR_SILENT;
+        let saved_error = reovim_base::editor_globals::emsg_silent();
         let saved_redirect = *REDIRECT_OFF;
         let saved_capture = *CAPTURE;
         let mut echo = false;
@@ -36,7 +35,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
                 reovim_base::editor_globals::add_msg_silent(1);
             }
             if bytes == b"silent!" {
-                *ERROR_SILENT = 1;
+                reovim_base::editor_globals::set_emsg_silent(1);
                 reovim_base::editor_globals::set_emsg_noredir(true);
             }
         } else {
@@ -63,7 +62,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
             crate::value::reovim_tv_list_unref(list);
         }
         reovim_base::editor_globals::set_msg_silent(saved_message);
-        *ERROR_SILENT = saved_error;
+        reovim_base::editor_globals::set_emsg_silent(saved_error);
         reovim_base::editor_globals::set_emsg_noredir(saved_no_redirect);
         *REDIRECT_OFF = saved_redirect;
         reovim_base::editor_globals::set_msg_col(if echo { 0 } else { saved_column });

@@ -166,7 +166,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
                     return 0;
                 }
             }
-            if other && *native::error_silent() == 0 {
+            if other && reovim_base::editor_globals::emsg_silent() == 0 {
                 let mut dir_buf = if **native::directory() == 0 {
                     vec![b'.', 0]
                 } else {

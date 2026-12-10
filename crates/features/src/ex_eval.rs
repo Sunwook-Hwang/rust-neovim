@@ -38,7 +38,12 @@ pub extern "C-unwind" fn reovim_update_force_abort() {
         reovim_base::editor_globals::set_force_abort(true);
     }
 }
-export_safe!(pub reovim_should_abort,(result:i32)->bool,{(result==0 && reovim_base::editor_globals::trylevel()!=0 && *exc::silent()==0) || reovim_aborting()});
+pub extern "C-unwind" fn reovim_should_abort(result: i32) -> bool {
+    (result == 0
+        && reovim_base::editor_globals::trylevel() != 0
+        && reovim_base::editor_globals::emsg_silent() == 0)
+        || reovim_aborting()
+}
 pub extern "C-unwind" fn reovim_aborted_in_try() -> bool {
     reovim_base::editor_globals::force_abort()
 }

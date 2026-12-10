@@ -216,6 +216,7 @@ static FORCE_ABORT: AtomicBool = AtomicBool::new(false);
 static DID_EMSG: AtomicI32 = AtomicI32::new(0);
 static GOT_INT: AtomicBool = AtomicBool::new(false);
 static POSTPONED_SPLIT_FLAGS: AtomicI32 = AtomicI32::new(0);
+static EMSG_SILENT: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2828,6 +2829,24 @@ pub fn set_postponed_split_flags(value: i32) {
     POSTPONED_SPLIT_FLAGS.store(value, Ordering::Relaxed);
 }
 
+/// Non-zero while error messages are suppressed (`:silent!`, `try` probes, internal silent compiles).
+#[inline]
+pub fn emsg_silent() -> i32 {
+    EMSG_SILENT.load(Ordering::Relaxed)
+}
+
+/// Set the error-silence counter.
+#[inline]
+pub fn set_emsg_silent(value: i32) {
+    EMSG_SILENT.store(value, Ordering::Relaxed);
+}
+
+/// Add `delta` to `emsg_silent` (wrapping, like the C `int` counter it replaces).
+#[inline]
+pub fn adjust_emsg_silent(delta: i32) {
+    EMSG_SILENT.fetch_add(delta, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3786,6 +3805,17 @@ mod tests {
         assert_eq!(postponed_split_flags(), base + 5);
         set_postponed_split_flags(base);
         assert_eq!(postponed_split_flags(), base);
+    }
+
+    #[test]
+    fn emsg_silent_roundtrip() {
+        let base = emsg_silent();
+        set_emsg_silent(base + 5);
+        assert_eq!(emsg_silent(), base + 5);
+        adjust_emsg_silent(-2);
+        assert_eq!(emsg_silent(), base + 3);
+        set_emsg_silent(base);
+        assert_eq!(emsg_silent(), base);
     }
 
     #[test]

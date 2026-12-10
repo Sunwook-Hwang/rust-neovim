@@ -130,7 +130,7 @@ pub fn reovim_cleanup_conditionals(
             if stack.flags[slot] & 256 != 0 && stack.flags[slot] & 16384 != 0 {
                 let element = stack.silent_states;
                 stack.silent_states = (*element).next;
-                *exc::silent().cast_mut() = (*element).saved;
+                reovim_base::editor_globals::set_emsg_silent((*element).saved);
                 reovim_base::allocation::ops::free(element.cast());
                 stack.flags[slot] &= !16384;
             }

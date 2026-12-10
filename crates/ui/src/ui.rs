@@ -1421,11 +1421,7 @@ pub fn reovim_vim_beep(value: u32) {
     reovim_base::editor_globals::set_called_vim_beep(true);
     // SAFETY: Main-thread beep reads initialized editor option globals and dispatches UI bell events.
     unsafe {
-        if *crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
+        if reovim_base::editor_globals::emsg_silent() != 0
             || *crate::startup::globals_retired::in_assert_fails
                 .get()
                 .cast_const()

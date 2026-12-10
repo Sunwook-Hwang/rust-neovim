@@ -356,13 +356,13 @@ command!(reovim_ex_try, e, {
             reovim_base::editor_globals::did_throw(),
         ) {
             (*s).flags[(*s).index as usize] |= 3;
-            if *exc::silent() != 0 {
+            if reovim_base::editor_globals::emsg_silent() != 0 {
                 let element = reovim_xmalloc(size_of::<SilentState>()).cast::<SilentState>();
-                (*element).saved = *exc::silent();
+                (*element).saved = reovim_base::editor_globals::emsg_silent();
                 (*element).next = (*s).silent_states;
                 (*s).silent_states = element;
                 (*s).flags[(*s).index as usize] |= 16384;
-                *exc::silent().cast_mut() = 0;
+                reovim_base::editor_globals::set_emsg_silent(0);
             }
         }
     }

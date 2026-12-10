@@ -1052,13 +1052,13 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
     // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
     unsafe {
         let saved_state = *retired::State();
-        let saved_silent_error = *retired::emsg_silent();
+        let saved_silent_error = reovim_base::editor_globals::emsg_silent();
         let saved_redirection = *retired::redir_off();
         reovim_base::editor_globals::adjust_redrawing_disabled(1);
         reovim_base::editor_globals::adjust_no_wait_return(1);
         reovim_base::editor_globals::set_cmd_silent(false);
         reovim_base::editor_globals::set_msg_silent(0);
-        (*retired::emsg_silent()) = 0;
+        reovim_base::editor_globals::set_emsg_silent(0);
         (*retired::redir_off()) = true;
         (*retired::State()) = MODE_NORMAL;
         reovim_base::editor_globals::set_debug_mode(true);
@@ -1130,7 +1130,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
         reovim_base::editor_globals::set_debug_mode(false);
         reovim_base::editor_globals::set_cmd_silent(saved_silent_command);
         reovim_base::editor_globals::set_msg_silent(saved_silent_message);
-        (*retired::emsg_silent()) = saved_silent_error;
+        reovim_base::editor_globals::set_emsg_silent(saved_silent_error);
         (*retired::redir_off()) = saved_redirection;
         reovim_base::editor_globals::set_debug_did_msg(1);
     }

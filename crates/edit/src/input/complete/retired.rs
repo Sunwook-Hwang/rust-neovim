@@ -556,13 +556,6 @@ pub mod host_retired {
         (&raw const ctrl_x_msgs[1]).cast()
     }
     #[inline(always)]
-    pub fn error_silent() -> *const i32 {
-        crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn assert_failure() -> *const bool {
         crate::startup::globals_retired::in_assert_fails
             .get()

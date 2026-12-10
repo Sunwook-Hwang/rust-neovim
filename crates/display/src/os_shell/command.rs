@@ -139,10 +139,7 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
         } else {
             core::slice::from_raw_parts(input.items, input.size)
         };
-        let emsg_silent = *crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let emsg_silent = reovim_base::editor_globals::emsg_silent();
         let (code, mut output) = run_system(
             reovim_shell_build_argv(cmd, extra),
             input_slice,
@@ -153,10 +150,7 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
         if !output.is_empty() {
             reovim_write_output(&mut output, true);
         }
-        let silent_after = *crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let silent_after = reovim_base::editor_globals::emsg_silent();
         if should_report_shell_error(silent_after, code, flags) {
             message::reovim_msg_ext_set_kind(c"shell_ret".as_ptr().cast());
             if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {

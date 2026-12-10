@@ -2936,7 +2936,7 @@ fn is_messaging() -> bool {
 }
 export!(safe reovim_messaging, () -> bool, { is_messaging() });
 export!(safe reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
-export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && host::error_silent_val()==0 && !host::assert_fails_val() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
+export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && reovim_base::editor_globals::emsg_silent()==0 && !host::assert_fails_val() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
 
 fn screen_size_bytes(bytes: &[u8]) -> i32 {
     let mut offset = 0usize;
@@ -3820,7 +3820,7 @@ fn error_cstr(
                 host::write_global(host::assert_context(), alloc_c_cstr(name_bytes));
             }
             host::v_set_cstr(retired::VV_ERRMSG, text);
-            if host::error_silent_val() != 0 {
+            if reovim_base::editor_globals::emsg_silent() != 0 {
                 redirect_silent_error(text.to_bytes());
                 let loc = current_source_location();
                 retired::reovim_message_error_log(
@@ -5714,11 +5714,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_need_clear(value: bool) {
         write_global(need_clear(), value);
-    }
-
-    #[inline]
-    pub(crate) fn error_silent_val() -> i32 {
-        read_global(error_silent())
     }
 
     #[inline]

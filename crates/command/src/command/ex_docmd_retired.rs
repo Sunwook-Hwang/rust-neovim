@@ -1962,12 +1962,6 @@ pub mod dispatch_native {
             .cast::<i64>()
     }
     #[inline]
-    pub(crate) fn error_silent() -> *mut i32 {
-        crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn eventignore() -> *const *mut u8 {
         crate::startup::globals_retired::p_ei
             .get()

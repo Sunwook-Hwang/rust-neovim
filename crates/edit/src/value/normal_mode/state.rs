@@ -508,10 +508,6 @@ pub(super) fn msg_nowait_get_or_set(next: Option<bool>) -> bool {
     }
 }
 
-fn error_silent_count() -> i32 {
-    read_global::<i32, _>(&globals::emsg_silent)
-}
-
 fn assert_fails_active() -> bool {
     read_global::<bool, _>(&globals::in_assert_fails)
 }
@@ -540,7 +536,7 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
         && s.ca.result & CA_COMMAND_BUSY == 0
         && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
         && crate::value::normal_mode::retired::callbacks::typed()
-        && error_silent_count() == 0
+        && reovim_base::editor_globals::emsg_silent() == 0
         && !assert_fails_active()
         && !reovim_base::editor_globals::did_wait_return()
         && s.oa.operation == OP_NOP

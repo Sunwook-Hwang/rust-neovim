@@ -36,13 +36,6 @@ pub(crate) mod mr_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn error_silent() -> *const i32 {
-        crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn recursive_error_text() -> *const u8 {
         RECURSIVE_ERROR_TEXT
     }
@@ -455,12 +448,9 @@ pub extern "C" fn reovim_using_script() -> i32 {
 
 /// Flush input buffers and beep unless silent.
 pub extern "C" fn reovim_beep_flush() {
-    // SAFETY: Single-threaded editor runtime; input state and beep service are live.
-    unsafe {
-        if *mr_hf::error_silent() == 0 {
-            buffer::reovim_flush_buffers(0);
-            beep();
-        }
+    if reovim_base::editor_globals::emsg_silent() == 0 {
+        buffer::reovim_flush_buffers(0);
+        beep();
     }
 }
 

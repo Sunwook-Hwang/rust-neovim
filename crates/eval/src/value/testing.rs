@@ -85,7 +85,7 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
         let mut result = 0;
         reovim_base::editor_globals::set_called_vim_beep(false);
         (*retired::suppress_errthrow()) = true;
-        (*retired::emsg_silent()) = 0;
+        reovim_base::editor_globals::set_emsg_silent(0);
         retired::do_cmdline_cmd(command);
         if if no_beep {
             reovim_base::editor_globals::called_vim_beep()

@@ -1225,7 +1225,7 @@ pub(crate) mod host {
                     show_mode_option: *show_mode_option(),
                     paste_mode: *paste_mode() != 0,
                     join_spaces: *join_spaces() != 0,
-                    error_silent: *error_silent() != 0,
+                    error_silent: reovim_base::editor_globals::emsg_silent() != 0,
                     assert_failure: *assert_failure(),
                     did_error: reovim_base::editor_globals::did_emsg() != 0,
                     requested: *requested(),

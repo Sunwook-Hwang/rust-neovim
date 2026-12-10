@@ -702,7 +702,7 @@ pub extern "C-unwind" fn reovim_handle_did_throw() {
         let stack_len = (*super::ex_docmd_retired::line_native::stack()).len;
         exception.throw_name = ptr::null_mut();
         crate::ex_eval::lifecycle::reovim_discard_current_exception();
-        if *ex_exc::silent() == 0 {
+        if reovim_base::editor_globals::emsg_silent() == 0 {
             *ex_life::suppress() = true;
             reovim_base::editor_globals::set_force_abort(true);
         }

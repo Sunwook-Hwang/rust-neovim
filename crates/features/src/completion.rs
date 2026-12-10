@@ -4690,7 +4690,7 @@ safe_internal!(reovim_cmdpreview_may_show, (_state:*mut c_void) -> bool, {
     let saved=saved_storage.as_mut_ptr().cast::<c_void>();
     let mut split = **crate::options::host::command_preview_option()==b's';
     let mut buffer=ptr::null_mut();let mut window=ptr::null_mut();
-    *crate::options::host::cmdpreview_errors_silent()+=1;reovim_base::editor_globals::add_msg_silent(1);
+    reovim_base::editor_globals::adjust_emsg_silent(1);reovim_base::editor_globals::add_msg_silent(1);
     crate::options::host::cmdpreview_block_events();
     reovim_cmdpreview_prepare(saved);
     if split {
@@ -4723,7 +4723,7 @@ safe_internal!(reovim_cmdpreview_may_show, (_state:*mut c_void) -> bool, {
     if split && preview==2 && !window.is_null() { reovim_cmdpreview_close_win(); }
     reovim_cmdpreview_restore_state(saved);
     crate::options::host::cmdpreview_unblock_events();
-    reovim_base::editor_globals::add_msg_silent(-(1));*crate::options::host::cmdpreview_errors_silent()-=1;
+    reovim_base::editor_globals::add_msg_silent(-(1));reovim_base::editor_globals::adjust_emsg_silent(-(1));
     reovim_redrawcmdline();
     crate::allocation::xfree(text.cast());
     preview!=0
@@ -5540,9 +5540,9 @@ safe_internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, 
     }
     key=state_load(state,3);
     if (key== *crate::options::host::wild_character() as i32 && !state_load::<bool>(state,18) && *crate::options::host::key_typed()) || key== *crate::options::host::wild_character_mapping() as i32 || key==crate::options::COMMAND_WILD_KEY || key==26 {
-        if key==crate::options::COMMAND_WILD_KEY { *crate::options::host::cmdpreview_errors_silent()+=1; }
+        if key==crate::options::COMMAND_WILD_KEY { reovim_base::editor_globals::adjust_emsg_silent(1); }
         let result=reovim_command_line_wildchar_complete(state);
-        if state_load::<i32>(state,3)==crate::options::COMMAND_WILD_KEY { *crate::options::host::cmdpreview_errors_silent()-=1; }
+        if state_load::<i32>(state,3)==crate::options::COMMAND_WILD_KEY { reovim_base::editor_globals::adjust_emsg_silent(-(1)); }
         if result==2 { return reovim_command_line_changed(state); }
         if state_load::<i32>(state,3)==crate::options::COMMAND_WILD_KEY { return reovim_command_line_not_changed(state); }
     }

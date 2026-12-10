@@ -406,13 +406,6 @@ pub mod exc {
         super::CAUSE_ABORT.store(val, super::Ordering::Relaxed);
     }
     #[inline(always)]
-    pub fn silent() -> *const i32 {
-        crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn messages() -> *mut *mut *mut Message {
         crate::startup::globals_retired::msg_list
             .get()

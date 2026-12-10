@@ -36,10 +36,6 @@ pub(super) fn suppress_errthrow() -> *mut bool {
         .cast()
 }
 #[inline]
-pub(super) fn emsg_silent() -> *mut i32 {
-    crate::startup::globals_retired::emsg_silent.get().cast()
-}
-#[inline]
 pub(super) fn in_assert_fails() -> *mut bool {
     crate::startup::globals_retired::in_assert_fails
         .get()

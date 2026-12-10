@@ -597,12 +597,6 @@ pub(crate) mod write_controller_native {
             .cast_const()
             .cast::<*mut u8>()
     }
-    pub(crate) fn error_silent() -> *const i32 {
-        crate::startup::globals_retired::emsg_silent
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
     pub(crate) const PATH_SIZE: usize = MAXPATHL;
 }
 
