@@ -235,6 +235,7 @@ static DID_SWAPWRITE_MSG: AtomicBool = AtomicBool::new(false);
 static REG_RECORDED: AtomicI32 = AtomicI32::new(0);
 static KM_STARTSEL: AtomicBool = AtomicBool::new(false);
 static MOUSE_DRAGGING: AtomicI32 = AtomicI32::new(0);
+static VISUAL_SELECT: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3081,6 +3082,18 @@ pub fn set_mouse_dragging(value: i32) {
     MOUSE_DRAGGING.store(value, Ordering::Relaxed);
 }
 
+/// Whether Visual mode is Select mode (`VIsual_select`).
+#[inline]
+pub fn visual_select() -> bool {
+    VISUAL_SELECT.load(Ordering::Relaxed)
+}
+
+/// Set `VIsual_select`.
+#[inline]
+pub fn set_visual_select(value: bool) {
+    VISUAL_SELECT.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4228,6 +4241,16 @@ mod tests {
         assert_eq!(mouse_dragging(), base + 5);
         set_mouse_dragging(base);
         assert_eq!(mouse_dragging(), base);
+    }
+
+    #[test]
+    fn visual_select_set_clear_roundtrip() {
+        let base = visual_select();
+        set_visual_select(true);
+        assert!(visual_select());
+        set_visual_select(false);
+        assert!(!visual_select());
+        set_visual_select(base);
     }
 
     #[test]

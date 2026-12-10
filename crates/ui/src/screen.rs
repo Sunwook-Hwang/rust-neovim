@@ -2232,7 +2232,7 @@ pub fn reovim_showmode() -> i32 {
                     }
                     if *crate::value::window::host::visual_active() {
                         put_mode(visual_mode_label(
-                            *VISUAL_SELECT,
+                            reovim_base::editor_globals::visual_select(),
                             reovim_base::editor_globals::visual_mode(),
                         ));
                     }

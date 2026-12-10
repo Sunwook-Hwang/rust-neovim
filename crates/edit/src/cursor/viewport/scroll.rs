@@ -69,10 +69,6 @@ std::thread_local! {
     static CURSORBIND_STATE: core::cell::RefCell<CursorbindState> =
         const { core::cell::RefCell::new(CursorbindState::empty()) };
 }
-#[inline]
-fn visual_select_ptr() -> *mut bool {
-    crate::startup::globals_retired::VIsual_select.get().cast()
-}
 #[repr(C)]
 pub struct LineOffset {
     pub line: i32,
@@ -913,9 +909,9 @@ fn cursor_bind() {
     let old_buffer = curbuf();
     // SAFETY: Single-threaded editor runtime; window list, `curwin`, and visual globals are live.
     unsafe {
-        let old_select = *visual_select_ptr();
+        let old_select = reovim_base::editor_globals::visual_select();
         let old_active = *crate::value::window::host::visual_active();
-        *visual_select_ptr() = false;
+        reovim_base::editor_globals::set_visual_select(false);
         *crate::value::window::host::visual_active() = false;
         let mut w_opt = crate::value::window::host::firstwin_live().map(|w| w.raw());
         while let Some(win) = w_opt {
@@ -952,7 +948,7 @@ fn cursor_bind() {
             }
             w_opt = WindowRef::from_raw(win_read(win, win::NEXT));
         }
-        *visual_select_ptr() = old_select;
+        reovim_base::editor_globals::set_visual_select(old_select);
         *crate::value::window::host::visual_active() = old_active;
         *crate::value::window::host::current_win() = old_window.as_ptr();
         *crate::value::window::host::current_buf() = old_buffer.as_ptr();

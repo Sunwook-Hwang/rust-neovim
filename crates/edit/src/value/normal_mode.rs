@@ -48,13 +48,7 @@ fn set_visual_active(active: bool) {
     retired::callbacks::write_global(&crate::startup::globals_retired::VIsual_active, active);
 }
 
-fn visual_select() -> bool {
-    retired::callbacks::read_global::<bool, _>(&crate::startup::globals_retired::VIsual_select)
-}
-
-fn set_visual_select(select: bool) {
-    retired::callbacks::write_global(&crate::startup::globals_retired::VIsual_select, select);
-}
+use reovim_base::editor_globals::{set_visual_select, visual_select};
 
 fn visual_pos() -> Pos {
     retired::callbacks::visual_pos()

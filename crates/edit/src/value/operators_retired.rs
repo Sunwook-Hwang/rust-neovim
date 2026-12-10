@@ -1461,12 +1461,6 @@ pub(crate) mod ops_hf {
         (&raw mut (*super::finish_op())).cast_const()
     }
     #[inline(always)]
-    pub(crate) fn visual_select() -> *mut bool {
-        crate::startup::globals_retired::VIsual_select
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn key_typed() -> *const bool {
         crate::startup::globals_retired::KeyTyped
             .get()

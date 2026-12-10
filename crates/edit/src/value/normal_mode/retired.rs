@@ -1719,10 +1719,6 @@ pub(crate) mod host_retired {
         globals::VIsual_active.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_select() -> *mut bool {
-        globals::VIsual_select.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn finish_op() -> *mut bool {
         globals::finish_op.get().cast()
     }

@@ -3947,7 +3947,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
     }
 
     // use the register given with CTRL_R, defaults to zero
-    if read_global::<bool, _>(&crate::startup::globals_retired::VIsual_select) && oap.visual {
+    if reovim_base::editor_globals::visual_select() && oap.visual {
         oap.register = reovim_base::editor_globals::visual_select_reg();
     }
 
@@ -4319,7 +4319,7 @@ fn apply_pending_motion_force(oap: &mut OperatorArguments) {
             write_global(&crate::startup::globals_retired::VIsual, oap.start);
         }
         reovim_base::editor_globals::set_visual_mode(CTRL_V);
-        write_global(&crate::startup::globals_retired::VIsual_select, false);
+        reovim_base::editor_globals::set_visual_select(false);
         reovim_base::editor_globals::set_visual_reselect(0);
     }
 }
@@ -4667,7 +4667,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 // In Select mode, a linewise selection is operated upon like a
                 // charwise selection.
                 // Special case: gH<Del> deletes the last line.
-                if read_global::<bool, _>(&crate::startup::globals_retired::VIsual_select)
+                if reovim_base::editor_globals::visual_select()
                     && reovim_base::editor_globals::visual_mode() == i32::from(b'V')
                     && oap.operation != OP_DELETE
                 {

@@ -374,12 +374,6 @@ pub mod buffer_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn visual_select() -> *mut bool {
-        crate::startup::globals_retired::VIsual_select
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn type_buffer() -> *mut TypeBuffer {
         crate::startup::globals_retired::typebuf
             .get()

@@ -141,7 +141,7 @@ pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
                 .cast_const()
                 .cast::<i32>(),
             *crate::value::window::host::visual_active(),
-            *crate::input::buffer::buffer_hf::visual_select(),
+            reovim_base::editor_globals::visual_select(),
             *crate::startup::globals_retired::finish_op
                 .get()
                 .cast_const()
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     return false;
                 }
                 if *crate::value::window::host::visual_active() {
-                    if *crate::input::buffer::buffer_hf::visual_select() {
+                    if reovim_base::editor_globals::visual_select() {
                         input_buffer::reovim_stuffcharReadbuff(7);
                         input_buffer::reovim_stuffReadbuff(c"\"+p".as_ptr().cast());
                     } else {
@@ -718,7 +718,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         } else if reovim_base::editor_globals::mod_mask() & 2 != 0 {
             if *state & 0x10 != 0
                 || (*crate::value::window::host::visual_active()
-                    && *crate::input::buffer::buffer_hf::visual_select())
+                    && reovim_base::editor_globals::visual_select())
             {
                 input_buffer::reovim_stuffcharReadbuff(15);
             }

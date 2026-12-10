@@ -264,7 +264,7 @@ fn normal_finish_command(s: &mut NormalState) {
             && s.oa.register == 0
         {
             if reovim_base::editor_globals::restart_visual_select() == 1 {
-                *crate::value::normal_mode::host::visual_select() = true;
+                reovim_base::editor_globals::set_visual_select(true);
                 reovim_base::editor_globals::set_visual_select_reg(0);
                 crate::value::normal_mode::retired::may_trigger_modechanged();
                 crate::value::normal_mode::retired::callbacks::show_mode();

@@ -286,10 +286,7 @@ pub fn get_menu_mode_flag() -> i32 {
                 .get()
                 .cast_const()
                 .cast::<bool>(),
-            *globals_retired::VIsual_select
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::visual_select(),
             *globals_retired::finish_op.get().cast_const().cast::<bool>(),
         )
     }
@@ -304,10 +301,7 @@ pub fn show_popupmenu() {
                 .get()
                 .cast_const()
                 .cast::<bool>(),
-            *globals_retired::VIsual_select
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::visual_select(),
             *globals_retired::finish_op.get().cast_const().cast::<bool>(),
         )
     };

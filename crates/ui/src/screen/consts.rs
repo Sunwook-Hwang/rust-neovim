@@ -174,11 +174,6 @@ pub(crate) const EDIT_SUBMODE_EXTRA: *const *mut u8 =
         .get()
         .cast_const()
         .cast();
-/// `&VIsual_select`
-pub(crate) const VISUAL_SELECT: *const bool = crate::startup::globals_retired::VIsual_select
-    .get()
-    .cast_const()
-    .cast();
 /// `NameBuff`
 pub(crate) const NAME_BUFFER: *mut u8 = crate::startup::globals_retired::NameBuff.get().cast();
 /// `MAXPATHL`

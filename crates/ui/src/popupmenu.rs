@@ -1920,10 +1920,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                     .get()
                     .cast_const()
                     .cast::<bool>(),
-                *globals_retired::VIsual_select
-                    .get()
-                    .cast_const()
-                    .cast::<bool>(),
+                reovim_base::editor_globals::visual_select(),
                 *globals_retired::finish_op.get().cast_const().cast::<bool>(),
             );
             let mut entries = PopupMenuEntries::new();

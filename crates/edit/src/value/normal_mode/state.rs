@@ -451,7 +451,7 @@ fn count_key(s: &mut NormalState, between_digits: bool) {
 }
 
 fn visual_select_active() -> bool {
-    read_global::<bool, _>(&globals::VIsual_select)
+    reovim_base::editor_globals::visual_select()
 }
 
 fn normal_get_command_count(s: &mut NormalState) -> bool {

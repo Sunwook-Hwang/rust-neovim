@@ -332,10 +332,10 @@ pub unsafe extern "C" fn reovim_handle_mapping(
             return 0;
         }
         if *crate::input::buffer::buffer_hf::visual_active()
-            && *crate::input::buffer::buffer_hf::visual_select()
+            && reovim_base::editor_globals::visual_select()
             && mapping_mode & 2 != 0
         {
-            *crate::input::buffer::buffer_hf::visual_select() = false;
+            reovim_base::editor_globals::set_visual_select(false);
             buffer::reovim_ins_typebuf([128u8, 245, 88, 0].as_ptr().cast_mut(), -1, 0, true, false);
         }
         // An expression can delete/redefine the selected entry. Snapshot before it runs.

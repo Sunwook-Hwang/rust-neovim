@@ -28,7 +28,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             *crate::value::normal_mode::host::finish_op() = false;
             return;
         }
-        *crate::value::normal_mode::host::visual_select() = cap.argument != 0;
+        reovim_base::editor_globals::set_visual_select(cap.argument != 0);
         if *crate::value::normal_mode::host::visual_active() {
             if reovim_base::editor_globals::visual_mode() == mode {
                 end_visual_mode();

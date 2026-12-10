@@ -46,7 +46,6 @@ pub static Rows: SyncCell<Align8<4>> = SyncCell::new(Align8([24, 0, 0, 0]));
 pub static State: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
 pub static VIsual: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static VIsual_active: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
-pub static VIsual_select: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static allow_keys: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static au_new_curbuf: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static au_pending_free_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
