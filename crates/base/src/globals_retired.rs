@@ -1900,7 +1900,6 @@ pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static repeat_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static resize_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static saved_cursor: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static screen_search_hl: SyncCell<Align8<232>> = SyncCell::new(Align8([0; 232]));
 pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]

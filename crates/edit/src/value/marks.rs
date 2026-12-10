@@ -308,8 +308,10 @@ fn with_scratch_mark(f: impl FnOnce(&mut Mark)) -> *mut Mark {
 
 #[inline]
 fn with_saved_cursor<R>(f: impl FnOnce(&mut Position) -> R) -> R {
-    // SAFETY: Single-threaded editor runtime; `saved_cursor` global is live and unaliased for `f`.
-    unsafe { f(&mut *host::saved_cursor()) }
+    let mut saved = reovim_base::editor_globals::SAVED_CURSOR.get();
+    let result = f(&mut saved);
+    reovim_base::editor_globals::SAVED_CURSOR.set(saved);
+    result
 }
 
 /// Safe abstraction over jumplist storage (either a slice/array in tests or a live `win_T`).

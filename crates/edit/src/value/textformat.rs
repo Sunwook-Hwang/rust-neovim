@@ -825,7 +825,7 @@ fn auto_format(trailblank: bool, prev_line: bool) {
         set_cursor_pos(pos);
     }
 
-    // SAFETY: Single-threaded editor runtime; `State`, cursor line, undo state, and `saved_cursor` are live.
+    // SAFETY: Single-threaded editor runtime; `State`, cursor line, and undo state are live.
     unsafe {
         // Also skip formatting when the user just typed whitespace in the
         // middle of the line.  Reformatting would join all paragraph lines and
@@ -875,16 +875,13 @@ fn auto_format(trailblank: bool, prev_line: bool) {
 
         // Do the formatting and restore the cursor position.  "saved_cursor" will
         // be adjusted for the text formatting.
-        (*retired::saved_cursor()) = pos;
+        reovim_base::editor_globals::SAVED_CURSOR.set(pos);
     }
 
     format_lines(-1, false);
 
-    // SAFETY: Single-threaded editor runtime; `saved_cursor` is live.
-    unsafe {
-        set_cursor_pos(*retired::saved_cursor());
-        (*retired::saved_cursor()).line = 0;
-    }
+    set_cursor_pos(reovim_base::editor_globals::SAVED_CURSOR.get());
+    reovim_base::editor_globals::SAVED_CURSOR.update(|p| p.line = 0);
 
     let lines = curbuf_live().line_count();
     let curwin = crate::cursor::curwin();
@@ -1021,7 +1018,7 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
     // can put it back there.
     set_cursor_pos(oap.cursor_start);
 
-    // SAFETY: Single-threaded editor runtime; `curbuf`, `cmdmod`, `saved_cursor`, and redraw queue are live.
+    // SAFETY: Single-threaded editor runtime; `curbuf`, `cmdmod`, and redraw queue are live.
     unsafe {
         if retired::u_save(oap.start.line - 1, oap.end.line + 1) == FAIL {
             return;
@@ -1041,7 +1038,7 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
         // For "gw" remember the cursor position and put it back below (adjusted
         // for joined and split lines).
         if keep_cursor {
-            (*retired::saved_cursor()) = oap.cursor_start;
+            reovim_base::editor_globals::SAVED_CURSOR.set(oap.cursor_start);
         }
     }
 
@@ -1058,7 +1055,7 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
     // SAFETY: Single-threaded editor runtime; message subsystem and buffer state are live.
     unsafe { crate::message::reovim_msgmore(old_line_count) };
 
-    // SAFETY: Single-threaded editor runtime; `cmdmod` and `saved_cursor` are live.
+    // SAFETY: Single-threaded editor runtime; `cmdmod` is live.
     unsafe {
         if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
             // put '] mark on the end of the formatted area
@@ -1066,8 +1063,8 @@ fn op_format(oap: &mut crate::input::buffer::OperatorArguments, keep_cursor: boo
         }
 
         if keep_cursor {
-            set_cursor_pos(*retired::saved_cursor());
-            (*retired::saved_cursor()).line = 0;
+            set_cursor_pos(reovim_base::editor_globals::SAVED_CURSOR.get());
+            reovim_base::editor_globals::SAVED_CURSOR.update(|p| p.line = 0);
 
             // formatting may have made the cursor position invalid
             crate::cursor::check_cursor(crate::cursor::curwin());

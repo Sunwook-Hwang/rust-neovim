@@ -254,10 +254,6 @@ pub mod host_retired {
         globals::first_tabpage.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn saved_cursor() -> *mut Position {
-        globals::saved_cursor.get().cast()
-    }
-    #[inline(always)]
     pub fn columns() -> *const i32 {
         globals::Columns.get().cast_const().cast()
     }

@@ -56,6 +56,10 @@ impl PositionCell {
     }
 }
 
+/// Cursor position kept across text formatting/indenting (`saved_cursor`;
+/// `line == 0` = unused). Mark adjustment shifts it like a mark.
+pub static SAVED_CURSOR: PositionCell = PositionCell::new();
+
 /// Cursor position of a middle-click paste that restarts Insert mode
 /// (`where_paste_started`; `line == 0` = none). Insert mode starts from here.
 pub static WHERE_PASTE_STARTED: PositionCell = PositionCell::new();

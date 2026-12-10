@@ -45,10 +45,6 @@ mod host {
             .cast()
     }
     #[inline(always)]
-    pub(super) fn saved_cursor() -> *mut Position {
-        crate::startup::globals_retired::saved_cursor.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn report() -> *const i64 {
         crate::startup::globals_retired::p_report
             .get()
@@ -1284,13 +1280,16 @@ fn set_indent(size: i32, flags: i32) -> bool {
             if flags & 1 != 0 {
                 retired::changed_bytes((*cursor()).line, 0);
             }
-            if (*host::saved_cursor()).line == (*cursor()).line {
-                if (*host::saved_cursor()).col >= built.old_offset {
-                    (*host::saved_cursor()).col += built.indent_len - built.old_offset;
-                } else if (*host::saved_cursor()).col >= built.new_offset {
-                    (*host::saved_cursor()).col = built.new_offset;
+            let line = (*cursor()).line;
+            reovim_base::editor_globals::SAVED_CURSOR.update(|saved| {
+                if saved.line == line {
+                    if saved.col >= built.old_offset {
+                        saved.col += built.indent_len - built.old_offset;
+                    } else if saved.col >= built.new_offset {
+                        saved.col = built.new_offset;
+                    }
                 }
-            }
+            });
             true
         } else {
             false
