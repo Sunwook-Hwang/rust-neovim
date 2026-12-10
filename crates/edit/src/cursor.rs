@@ -687,16 +687,6 @@ fn selection_first_byte() -> u8 {
         if (*p).is_null() { 0 } else { **p }
     }
 }
-#[inline]
-fn with_visual_pos_mut<R>(f: impl FnOnce(&mut Position) -> R) -> R {
-    // SAFETY: Single-threaded editor runtime; `VIsual` is a live `pos_T` global.
-    let pos = unsafe {
-        &mut *crate::startup::globals_retired::VIsual
-            .get()
-            .cast::<Position>()
-    };
-    f(pos)
-}
 const MAXCOL: i32 = 0x7fffffff;
 pub(crate) unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
     p.cast::<u8>().wrapping_add(offset).cast_mut().cast()
@@ -938,7 +928,7 @@ pub fn reovim_check_visual_pos() {
     let cur = crate::value::window::host::curbuf_live().expect("live curbuf");
     let count = cur.line_count();
     let buf = cur.raw();
-    with_visual_pos_mut(|p| {
+    reovim_base::editor_globals::VISUAL.update(|p| {
         clamp_visual_pos(p, count, |line| buf_line_len(buf, line));
     });
 }

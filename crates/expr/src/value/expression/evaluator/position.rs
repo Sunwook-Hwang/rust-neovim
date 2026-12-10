@@ -188,12 +188,7 @@ pub(crate) unsafe fn reovim_var2fpos(
                     let visual_here = reovim_base::editor_globals::visual_active()
                         && window == hosts::curwin().cast::<u8>();
                     let pos = if visual_here {
-                        from_base_pos(
-                            *hosts::VIsual
-                                .get()
-                                .cast_const()
-                                .cast::<reovim_base::Position>(),
-                        )
+                        from_base_pos(reovim_base::editor_globals::VISUAL.get())
                     } else {
                         window_cursor_pos(win_ref)
                     };

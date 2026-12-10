@@ -139,7 +139,9 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
             }
         }
         if reovim_base::editor_globals::visual_active() {
-            retired::check_pos(current(), retired::global_ptr::<Position>(13));
+            let mut visual = reovim_base::editor_globals::VISUAL.get();
+            retired::check_pos(current(), &mut visual);
+            reovim_base::editor_globals::VISUAL.set(visual);
         }
         retired::reovim_undo_native_summary(
             kind,

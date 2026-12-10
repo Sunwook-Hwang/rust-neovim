@@ -1734,10 +1734,6 @@ pub(crate) mod host_retired {
         globals::curwin.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn visual() -> *mut Pos {
-        globals::VIsual.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn selection() -> *const *const u8 {
         globals::p_sel.get().cast_const().cast()
     }

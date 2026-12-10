@@ -247,7 +247,7 @@ pub(super) fn reovim_winline_visual(
         if visual_active
             && live_win.read(win_fields::BUFFER) == current_win.read(win_fields::BUFFER)
         {
-            let visual = *globals::VIsual.get().cast_const().cast::<Position>();
+            let visual = reovim_base::editor_globals::VISUAL.get();
             let (mut top_pos, mut bottom_pos) = order_positions(current_cursor, visual);
             out.in_visual = n >= top_pos.line && n <= bottom_pos.line;
             let mode = reovim_base::editor_globals::visual_mode();

@@ -849,12 +849,10 @@ pub(crate) fn set_lines(
                         0i32,
                     );
                     if is_visual_active_on(b, reovim_base::editor_globals::visual_active()) {
-                        let visual = crate::startup::globals_retired::VIsual
-                            .get()
-                            .cast::<crate::value::mbyte::Position>();
-                        if (*visual).line >= start as i32 {
-                            if (*visual).line >= end as i32 {
-                                (*visual).line += extra;
+                        let visual = &reovim_base::editor_globals::VISUAL;
+                        if visual.get().line >= start as i32 {
+                            if visual.get().line >= end as i32 {
+                                visual.update(|p| p.line += extra);
                             }
                             cursor::reovim_check_visual_pos();
                         }
@@ -1022,12 +1020,10 @@ fn set_text(
             if is_visual_active_on(b, reovim_base::editor_globals::visual_active())
                 && reovim_base::editor_globals::visual_mode() != 22
             {
-                let visual = &mut *crate::startup::globals_retired::VIsual
-                    .get()
-                    .cast::<crate::value::mbyte::Position>();
+                let mut visual = reovim_base::editor_globals::VISUAL.get();
                 fix_position(
                     b.raw(),
-                    visual,
+                    &mut visual,
                     sr as i32,
                     sc as i32,
                     er as i32,
@@ -1036,6 +1032,7 @@ fn set_text(
                     last_item.size as i32,
                     1,
                 );
+                reovim_base::editor_globals::VISUAL.set(visual);
                 cursor::reovim_check_visual_pos();
             }
             extmark::extmark_splice(

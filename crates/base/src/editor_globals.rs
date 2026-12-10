@@ -56,6 +56,10 @@ impl PositionCell {
     }
 }
 
+/// Start of the Visual area (`VIsual`); the other end is the cursor. Only
+/// meaningful while Visual mode is active or for `gv`-style reselection.
+pub static VISUAL: PositionCell = PositionCell::new();
+
 /// Cursor position when CursorMoved/CursorMovedI last fired (`last_cursormoved`);
 /// `line = 0` forces the next check to fire.
 pub static LAST_CURSORMOVED: PositionCell = PositionCell::new();

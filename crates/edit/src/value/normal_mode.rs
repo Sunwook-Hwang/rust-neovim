@@ -47,7 +47,7 @@ fn visual_pos() -> Pos {
 }
 
 fn set_visual_pos(pos: Pos) {
-    retired::callbacks::write_global(&crate::startup::globals_retired::VIsual, pos);
+    reovim_base::editor_globals::VISUAL.set(pos);
 }
 
 fn selection_first_byte() -> Option<u8> {

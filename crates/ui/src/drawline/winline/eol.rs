@@ -29,11 +29,7 @@ pub(super) fn reovim_winline_eol_highlight(
             && ((area != 0
                 && line.virtual_column == line.from_column
                 && (reovim_base::editor_globals::visual_mode() != 22
-                    || line.line
-                        == (*crate::startup::globals_retired::VIsual
-                            .get()
-                            .cast::<crate::value::mbyte::Position>())
-                        .line
+                    || line.line == reovim_base::editor_globals::VISUAL.get().line
                     || line.line
                         == (*field::<Position>(
                             *crate::value::window::host::current_win(),

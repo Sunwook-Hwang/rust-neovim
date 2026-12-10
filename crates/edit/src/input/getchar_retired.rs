@@ -355,12 +355,6 @@ pub mod buffer_hf {
         READBUF2.with(UnsafeCell::get)
     }
     #[inline(always)]
-    pub(crate) fn visual() -> *mut Position {
-        crate::startup::globals_retired::VIsual
-            .get()
-            .cast::<Position>()
-    }
-    #[inline(always)]
     pub(crate) fn current_window() -> *const *mut c_void {
         (crate::startup::globals_retired::curwin
             .get()

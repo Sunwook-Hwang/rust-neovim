@@ -125,12 +125,12 @@ fn with_option_bytes<R, const N: usize>(
 
 #[inline]
 fn visual_pos() -> Position {
-    read_global(&crate::startup::globals_retired::VIsual)
+    reovim_base::editor_globals::VISUAL.get()
 }
 
 #[inline]
 fn set_visual_pos(pos: Position) {
-    write_global(&crate::startup::globals_retired::VIsual, pos);
+    reovim_base::editor_globals::VISUAL.set(pos);
 }
 
 #[inline]

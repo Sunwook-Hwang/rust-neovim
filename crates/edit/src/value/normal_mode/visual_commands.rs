@@ -41,7 +41,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             return;
         }
         if cap.count > 0 && reovim_base::editor_globals::resel_visual_mode() != 0 {
-            *crate::value::normal_mode::host::visual() = *cursor();
+            reovim_base::editor_globals::VISUAL.set(*cursor());
             reovim_base::editor_globals::set_visual_active(true);
             reovim_base::editor_globals::set_visual_reselect(1);
             if cap.argument == 0 {
@@ -91,7 +91,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
                 crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             } else if reovim_base::editor_globals::visual_mode() == CTRL_V {
                 let line = (*cursor()).line;
-                (*cursor()).line = (*crate::value::normal_mode::host::visual()).line;
+                (*cursor()).line = reovim_base::editor_globals::VISUAL.get().line;
                 viewport::reovim_update_curswant_force();
                 *want = (*want)
                     .wrapping_add(col.wrapping_mul(count))
@@ -145,8 +145,10 @@ pub fn reovim_get_visual_text(
         if reovim_base::editor_globals::visual_mode() != i32::from(b'V') {
             unadjust_for_sel();
         }
+        let mut visual = reovim_base::editor_globals::VISUAL.get();
+        let vis: *mut Pos = &raw mut visual;
         let cur = cursor();
-        if (*crate::value::normal_mode::host::visual()).line != (*cur).line {
+        if (*vis).line != (*cur).line {
             if let Some(cap) = cap {
                 clearopbeep(&mut *cap.operator);
             }
@@ -156,14 +158,10 @@ pub fn reovim_get_visual_text(
             *out = (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast();
             *length = (crate::value::normal_mode::retired::get_cursor_line_len)() as usize;
         } else {
-            let (first, last) = if ((*cur).col, (*cur).extra)
-                < (
-                    (*crate::value::normal_mode::host::visual()).col,
-                    (*crate::value::normal_mode::host::visual()).extra,
-                ) {
-                (cur, crate::value::normal_mode::host::visual())
+            let (first, last) = if ((*cur).col, (*cur).extra) < ((*vis).col, (*vis).extra) {
+                (cur, vis)
             } else {
-                (crate::value::normal_mode::host::visual(), cur)
+                (vis, cur)
             };
             *out = crate::value::normal_mode::retired::ml_get_pos(first);
             *length = if **out == 0 {

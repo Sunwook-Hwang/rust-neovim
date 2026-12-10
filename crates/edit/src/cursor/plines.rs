@@ -18,10 +18,6 @@ fn selection_ptr() -> *const *mut u8 {
         .cast()
 }
 #[inline]
-fn visual_ptr() -> *mut Position {
-    crate::startup::globals_retired::VIsual.get().cast()
-}
-#[inline]
 fn breakat_ptr() -> *const bool {
     crate::startup::globals_retired::breakat_flags
         .get()
@@ -954,7 +950,7 @@ pub(crate) fn vcol(
                 visual_active: reovim_base::editor_globals::visual_active(),
                 sel_exclusive,
                 pos: *pos,
-                visual: *visual_ptr(),
+                visual: reovim_base::editor_globals::VISUAL.get(),
                 cursor_offset,
             });
         }

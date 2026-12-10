@@ -2009,8 +2009,14 @@ pub fn reovim_show_cursor_info_later(force: bool) {
     };
     let global_winbar_nonempty = host::winbar_nonempty();
     let visual_active = reovim_base::editor_globals::visual_active();
-    // SAFETY: `VISUAL_POSITION` global is live on the main thread.
-    let vis_pos = unsafe { *VISUAL_POSITION };
+    let vis_pos = {
+        let v = reovim_base::editor_globals::VISUAL.get();
+        CursorPosition {
+            line: v.line,
+            column: v.col,
+            additional: v.extra,
+        }
+    };
     let recording = reovim_base::editor_globals::reg_recording();
     let visual_mode = reovim_base::editor_globals::visual_mode();
     let snapshot = CursorInfoSnapshot::from_window(
@@ -2835,15 +2841,8 @@ pub(crate) fn reovim_win_update_visual(
     let same_buf_as_curwin = curwin
         .and_then(LiveWindow::buffer)
         .is_some_and(|b| b.as_ptr() == buf_ptr);
-    // SAFETY: `visual()` global is live on the main editor thread.
-    let (visual_active, visual_ptr, visual_pos) = unsafe {
-        let visual = crate::value::window::host::visual();
-        (
-            reovim_base::editor_globals::visual_active(),
-            visual,
-            *visual,
-        )
-    };
+    let visual_active = reovim_base::editor_globals::visual_active();
+    let mut visual_pos = reovim_base::editor_globals::VISUAL.get();
     if (visual_active && same_buf_as_curwin) || (old_cursor != 0 && redraw_type != 40) {
         let (mut from, mut to) = if visual_active {
             let curwin = curwin.expect("visual_active implies live current_win");
@@ -2877,11 +2876,12 @@ pub(crate) fn reovim_win_update_visual(
                         cw.write(win::VIRTUAL_FLAGS, VIRTUALEDIT_ALL);
                     }
                 }
-                // SAFETY: `win_ptr`, `curwin_ptr`, `visual_ptr`, and `buf_ptr` are live on the main thread.
+                // SAFETY: `win_ptr`, `curwin_ptr`, and `buf_ptr` are live on the main thread;
+                // `visual_pos` is a local copy.
                 unsafe {
                     crate::cursor::plines::reovim_getvcols(
                         win_ptr,
-                        visual_ptr,
+                        &raw mut visual_pos,
                         curwin_cursor_ptr,
                         &mut first_column,
                         &mut last_column,

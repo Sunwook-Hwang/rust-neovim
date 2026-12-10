@@ -510,12 +510,6 @@ pub(crate) mod printing_native {
         .cast()
     }
     #[inline(always)]
-    pub(crate) fn visual() -> *mut Position {
-        crate::startup::globals_retired::VIsual
-            .get()
-            .cast::<Position>()
-    }
-    #[inline(always)]
     pub(crate) fn locale_sort() -> *const bool {
         sort_lc_ptr().cast_const()
     }

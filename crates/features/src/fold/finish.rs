@@ -9,42 +9,40 @@ fn visual() {
         if !reovim_base::editor_globals::visual_active() || reovim_fold_any(w) == 0 {
             return;
         }
-        let cursor = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+        let cursor_ptr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::CURSOR);
-        let visual = crate::startup::globals_retired::VIsual
-            .get()
-            .cast::<Position>();
-        let a = *visual;
-        let b = *cursor;
-        let (start, end) = if (a.line, a.col, a.extra) <= (b.line, b.col, b.extra) {
-            (visual, cursor)
-        } else {
-            (cursor, visual)
+        let mut visual = reovim_base::editor_globals::VISUAL.get();
+        let mut cursor = *cursor_ptr;
+        let end_folded = {
+            let visual_first =
+                (visual.line, visual.col, visual.extra) <= (cursor.line, cursor.col, cursor.extra);
+            let (start, end) = if visual_first {
+                (&mut visual, &mut cursor)
+            } else {
+                (&mut cursor, &mut visual)
+            };
+            if has_fold(w, start.line, Some(&mut start.line), None, true, None) {
+                start.col = 0;
+            }
+            let end_folded = has_fold(w, end.line, None, Some(&mut end.line), true, None);
+            if end_folded {
+                end.col = retired::ml_get_len(end.line);
+                if end.col > 0
+                    && **crate::startup::globals_retired::p_sel
+                        .get()
+                        .cast_const()
+                        .cast::<*const u8>()
+                        == b'o'
+                {
+                    end.col -= 1;
+                }
+            }
+            end_folded
         };
-        let start_ref = &mut *start;
-        if has_fold(
-            w,
-            start_ref.line,
-            Some(&mut start_ref.line),
-            None,
-            true,
-            None,
-        ) {
-            start_ref.col = 0;
-        }
-        let end_ref = &mut *end;
-        if !has_fold(w, end_ref.line, None, Some(&mut end_ref.line), true, None) {
+        reovim_base::editor_globals::VISUAL.set(visual);
+        *cursor_ptr = cursor;
+        if !end_folded {
             return;
-        }
-        end_ref.col = retired::ml_get_len(end_ref.line);
-        if end_ref.col > 0
-            && **crate::startup::globals_retired::p_sel
-                .get()
-                .cast_const()
-                .cast::<*const u8>()
-                == b'o'
-        {
-            end_ref.col -= 1;
         }
         retired::mb_adjust_cursor();
     }

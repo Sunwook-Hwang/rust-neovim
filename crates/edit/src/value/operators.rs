@@ -3276,7 +3276,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
             let cur = cursor_pos();
 
             if l_visual_active {
-                let v: Position = read_global(&crate::startup::globals_retired::VIsual);
+                let v: Position = reovim_base::editor_globals::VISUAL.get();
                 if (v.line, v.col, v.extra) < (cur.line, cur.col, cur.extra) {
                     min_pos = v;
                     max_pos = cur;
@@ -4313,7 +4313,7 @@ fn apply_pending_motion_force(oap: &mut OperatorArguments) {
         // Change line- or charwise motion into Visual block mode.
         if !reovim_base::editor_globals::visual_active() {
             reovim_base::editor_globals::set_visual_active(true);
-            write_global(&crate::startup::globals_retired::VIsual, oap.start);
+            reovim_base::editor_globals::VISUAL.set(oap.start);
         }
         reovim_base::editor_globals::set_visual_mode(CTRL_V);
         reovim_base::editor_globals::set_visual_select(false);
@@ -4668,12 +4668,12 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     && reovim_base::editor_globals::visual_mode() == i32::from(b'V')
                     && oap.operation != OP_DELETE
                 {
-                    let vis: Position = read_global(&crate::startup::globals_retired::VIsual);
+                    let vis: Position = reovim_base::editor_globals::VISUAL.get();
                     let cur = cursor_pos();
                     if pos_lt(vis, cur) {
                         let mut v = vis;
                         v.col = 0;
-                        write_global(&crate::startup::globals_retired::VIsual, v);
+                        reovim_base::editor_globals::VISUAL.set(v);
                         let clen = crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line);
                         with_cursor_mut(|c| c.col = clen);
                     } else {
@@ -4681,7 +4681,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                         let vlen = crate::cursor::buf_line_len(crate::cursor::curbuf(), vis.line);
                         let mut v = vis;
                         v.col = vlen;
-                        write_global(&crate::startup::globals_retired::VIsual, v);
+                        reovim_base::editor_globals::VISUAL.set(v);
                     }
                     reovim_base::editor_globals::set_visual_mode(i32::from(b'v'));
                 } else if reovim_base::editor_globals::visual_mode() == i32::from(b'v') {
@@ -4690,7 +4690,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     include_line_break = crate::value::normal_mode::reovim_unadjust_for_sel();
                 }
 
-                oap.start = read_global(&crate::startup::globals_retired::VIsual);
+                oap.start = reovim_base::editor_globals::VISUAL.get();
                 if reovim_base::editor_globals::visual_mode() == i32::from(b'V') {
                     oap.start.col = 0;
                     oap.start.extra = 0;

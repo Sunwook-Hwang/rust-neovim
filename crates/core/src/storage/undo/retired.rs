@@ -559,7 +559,6 @@ fn undo_global_slot(which: i32) -> Option<*mut core::ffi::c_void> {
         7 => Some((g::p_cpo.get()).cast()),
         9 => Some((g::IObuff.get()).cast()),
         11 => Some((g::fdo_flags.get()).cast()),
-        13 => Some((g::VIsual.get()).cast()),
         14 => Some((g::p_ccv.get()).cast()),
         15 => Some((g::p_fencs.get()).cast()),
         16 => Some((g::p_ffs.get()).cast()),
@@ -931,7 +930,7 @@ mod undo_global_slot_tests {
     #[test]
     fn retired_slots_are_unmapped_not_aliased() {
         // Slots of globals retired to `editor_globals` must not fall back to another global.
-        for slot in [1, 2, 8, 10, 12, 17, 20, 117, 118, 123, 132, 137, 200] {
+        for slot in [1, 2, 8, 10, 12, 13, 17, 20, 117, 118, 123, 132, 137, 200] {
             assert!(undo_global_slot(slot).is_none(), "slot {slot}");
         }
     }

@@ -1251,19 +1251,19 @@ fn current_search(count: i32, forward: bool) -> i32 {
     let less = |a: Position, b: Position| (a.line, a.col) < (b.line, b.col);
     // SAFETY: Called on the editor main thread with valid current buffer, window, and visual state.
     unsafe {
-        let visual = crate::regex::visual_pos().cast_mut();
+        let visual = &reovim_base::editor_globals::VISUAL;
         let visual_active = reovim_base::editor_globals::visual_active();
-        let saved_visual = *visual;
+        let saved_visual = visual.get();
         let cur_slot = retired::PatternSlot::from_index(
             retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
         );
         let sel_exclusive = retired::is_selection_exclusive();
-        if visual_active && sel_exclusive && less(*visual, read_cursor()) {
+        if visual_active && sel_exclusive && less(visual.get(), read_cursor()) {
             let mut cur = read_cursor();
             move_position(&mut cur, false, false);
             write_cursor(cur);
         }
-        let skip = forward && visual_active && less(read_cursor(), *visual);
+        let skip = forward && visual_active && less(read_cursor(), visual.get());
         let mut pos = read_cursor();
         let original = pos;
         if visual_active {
@@ -1315,7 +1315,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
             if round == 1 && result == 0 {
                 write_cursor(original);
                 if visual_active {
-                    *visual = saved_visual;
+                    visual.set(saved_visual);
                 }
                 return 0;
             } else if round == 0 && result == 0 {
@@ -1339,10 +1339,10 @@ fn current_search(count: i32, forward: bool) -> i32 {
             }
         }
         if !visual_active {
-            *visual = pos;
+            visual.set(pos);
         }
         write_cursor(end);
-        if less(*visual, end) && forward {
+        if less(visual.get(), end) && forward {
             if skip {
                 write_cursor(pos);
             } else {
@@ -1350,18 +1350,20 @@ fn current_search(count: i32, forward: bool) -> i32 {
                 move_position(&mut cur, false, false);
                 write_cursor(cur);
             }
-        } else if visual_active && less(read_cursor(), *visual) && forward {
+        } else if visual_active && less(read_cursor(), visual.get()) && forward {
             write_cursor(pos);
         }
         reovim_base::editor_globals::set_visual_active(true);
         reovim_base::editor_globals::set_visual_mode(118);
         if sel_exclusive {
-            if forward && !less(read_cursor(), *visual) {
+            if forward && !less(read_cursor(), visual.get()) {
                 let mut cur = read_cursor();
                 move_position(&mut cur, true, false);
                 write_cursor(cur);
-            } else if !forward && !less(*visual, read_cursor()) {
-                move_position(&mut *visual, true, false);
+            } else if !forward && !less(visual.get(), read_cursor()) {
+                visual.update(|v| {
+                    move_position(v, true, false);
+                });
             }
         }
         if retired::fold_flags_val() & FOLD_SEARCH != 0 && reovim_base::editor_globals::key_typed()

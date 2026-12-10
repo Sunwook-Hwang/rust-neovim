@@ -8,7 +8,6 @@ use crate::{
     value::{
         self, Dict, Payload, Value,
         abi_types::{AutoCommandSave, BufferReference},
-        mbyte::Position,
     },
 };
 use core::{
@@ -308,7 +307,9 @@ fn restore(save: &mut AutoCommandSave) {
         reovim_base::editor_globals::set_visual_active(save.visual);
         super::retired::check_cursor(*current);
         if reovim_base::editor_globals::visual_active() {
-            super::retired::check_pos(*buffer, VISUAL_POSITION);
+            let mut visual = reovim_base::editor_globals::VISUAL.get();
+            super::retired::check_pos(*buffer, &mut visual);
+            reovim_base::editor_globals::VISUAL.set(visual);
         }
     }
 }
@@ -564,9 +565,6 @@ pub(crate) const PREVIOUS: *mut *mut c_void = crate::startup::globals_retired::p
 pub(crate) const GLOBAL_DIR: *mut *mut u8 = crate::startup::globals_retired::globaldir.get().cast();
 /// `&p_acd`
 pub(crate) const AUTO_DIR: *mut i32 = crate::startup::globals_retired::p_acd.get().cast();
-/// `&VIsual`
-pub(crate) const VISUAL_POSITION: *mut Position =
-    crate::startup::globals_retired::VIsual.get().cast();
 /// `&firstbuf`
 pub(crate) const BUFFERS: *const *mut c_void = crate::startup::globals_retired::firstbuf
     .get()

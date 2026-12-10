@@ -99,11 +99,6 @@ pub(crate) const WIN_STATUS_CURSOR: usize = 712;
 pub(crate) const WIN_STATUS_EMPTY: usize = 740;
 /// `offsetof(win_T, w_stl_visual_pos)`
 pub(crate) const WIN_STATUS_VISUAL_POSITION: usize = 756;
-/// `&VIsual`
-pub(crate) const VISUAL_POSITION: *const CursorPosition = crate::startup::globals_retired::VIsual
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_ri`
 pub(crate) const REVERSE_INSERT: *const i32 = crate::startup::globals_retired::p_ri
     .get()

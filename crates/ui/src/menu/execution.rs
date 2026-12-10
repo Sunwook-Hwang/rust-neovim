@@ -153,9 +153,12 @@ pub unsafe fn reovim_execute_menu(
                 reovim_base::editor_globals::set_visual_active(true);
                 reovim_base::editor_globals::set_visual_reselect(1);
                 check_cursor(curwin);
-                *crate::startup::globals_retired::VIsual
-                    .get()
-                    .cast::<Position>() = load(curwin, retired::EXECUTION_OFFSETS[4]);
+                let start: Position = load(curwin, retired::EXECUTION_OFFSETS[4]);
+                reovim_base::editor_globals::VISUAL.set(reovim_base::Position {
+                    line: start.line,
+                    col: start.column,
+                    extra: start.added,
+                });
                 store(curwin, retired::EXECUTION_OFFSETS[4], end);
                 check_cursor(curwin);
                 if **crate::startup::globals_retired::p_sel

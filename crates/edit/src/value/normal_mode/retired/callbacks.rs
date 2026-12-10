@@ -356,7 +356,7 @@ pub(in crate::value::normal_mode) fn cursor_pos() -> Pos {
 }
 
 pub(in crate::value::normal_mode) fn visual_pos() -> Pos {
-    read_global::<Pos, _>(&globals::VIsual)
+    reovim_base::editor_globals::VISUAL.get()
 }
 
 pub(in crate::value::normal_mode) fn set_cursor() {

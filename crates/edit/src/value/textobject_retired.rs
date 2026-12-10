@@ -58,11 +58,6 @@ pub(crate) fn p_para() -> *mut *const u8 {
 pub(crate) fn p_sel() -> *mut *const u8 {
     crate::startup::globals_retired::p_sel.get().cast()
 }
-#[allow(non_snake_case)]
-#[inline]
-pub(crate) fn VIsual() -> *mut Position {
-    crate::startup::globals_retired::VIsual.get().cast()
-}
 #[inline]
 pub(crate) fn p_ws() -> *mut i32 {
     crate::startup::globals_retired::p_ws.get().cast()

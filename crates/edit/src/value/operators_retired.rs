@@ -623,7 +623,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void
 }
 
 pub(crate) fn reovim_ops_save_visual_for_gv() {
-    let visual_pos: Position = super::read_global(&crate::startup::globals_retired::VIsual);
+    let visual_pos: Position = reovim_base::editor_globals::VISUAL.get();
     let win = super::curwin_live();
     let cursor = win.read(win::CURSOR);
     let curswant = win.read(win::CURSWANT);
@@ -1483,20 +1483,14 @@ pub(crate) mod ops_hf {
     pub(crate) use super::coladvance_force;
     pub(crate) use super::getviscol;
     pub(crate) use super::getviscol2;
-    pub(crate) use super::reovim_ops_extmark_splice as extmark_splice;
-    pub(crate) use super::reovim_ops_update_screen as update_screen;
-    pub(crate) use super::utf_char2bytes as char2bytes;
-    #[inline(always)]
-    pub(crate) fn visual() -> *mut Position {
-        crate::startup::globals_retired::VIsual
-            .get()
-            .cast::<Position>()
-    }
     pub(crate) use super::os_breakcheck;
     pub(crate) use super::reovim_ops_bomb_size as bomb_size;
+    pub(crate) use super::reovim_ops_extmark_splice as extmark_splice;
     pub(crate) use super::reovim_ops_getvcols_no_showbreak as getvcols_no_showbreak;
     pub(crate) use super::reovim_ops_pos_info_dict as pos_info_dict;
     pub(crate) use super::reovim_ops_pos_info_message as pos_info_message;
+    pub(crate) use super::reovim_ops_update_screen as update_screen;
+    pub(crate) use super::utf_char2bytes as char2bytes;
     #[inline(always)]
     pub(crate) fn win_buffer() -> usize {
         WIN_BUFFER

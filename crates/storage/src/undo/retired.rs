@@ -143,7 +143,7 @@ pub(super) fn format_leaf_saved(dst: &mut [u8], saved: i32) {
 /// Global pointers:
 /// 0=p_ul, 1=no_u_sync, 2=(retired), 3=textlock, 4=p_verbose, 5=p_udir,
 /// 6=p_fs, 7=p_cpo, 8=(retired), 9=IObuff, 10=global_busy, 11=fdo_flags,
-/// 12=(retired), 13=VIsual
+/// 12=(retired), 13=(retired)
 #[inline]
 pub(super) fn global_ptr<T>(which: i32) -> *mut T {
     // SAFETY: `reovim_upcall_l2_undo_global_ptr` returns a valid static global pointer.

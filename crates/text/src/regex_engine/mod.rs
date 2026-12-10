@@ -1825,11 +1825,6 @@ pub(crate) fn matched_set(v: i32) {
     REOVIM_NFA_MATCH.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub fn visual_pos() -> *const Position {
-    // SAFETY: returns process-lifetime `VIsual` pointer.
-    unsafe { reovim_upcall_l2_undo_global_ptr(13).cast() }
-}
-#[inline(always)]
 pub fn option_engine() -> *mut i64 {
     ptr::null_mut()
 }
@@ -5241,7 +5236,7 @@ fn reg_match_visual() -> bool {
         if (*rex).buf
             != *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
                 .cast::<*mut core::ffi::c_void>()
-            || (*visual_pos()).line == 0
+            || reovim_base::editor_globals::VISUAL.get().line == 0
             || !(*rex).single.is_null()
         {
             return false;
@@ -5256,7 +5251,7 @@ fn reg_match_visual() -> bool {
         let mode;
         let want;
         if reovim_base::editor_globals::visual_active() {
-            top = *visual_pos();
+            top = reovim_base::editor_globals::VISUAL.get();
             bottom = ptr::read(win.cast::<u8>().add(window_cursor()).cast::<Position>());
             mode = reovim_base::editor_globals::visual_mode();
             want = ptr::read(win.cast::<u8>().add(window_curswant()).cast::<i32>());

@@ -526,11 +526,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_visual_select(
         if !reovim_base::editor_globals::visual_active() {
             return 0;
         }
-        let visual = *crate::startup::globals_retired::VIsual
-            .get()
-            .cast_const()
-            .cast::<reovim_text::spell_suggest_command::Pos>();
-        if cursor_lnum != visual.lnum {
+        let visual = reovim_base::editor_globals::VISUAL.get();
+        if cursor_lnum != visual.line {
             crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(
                 crate::message::host::shell_bell() << 1,
             );

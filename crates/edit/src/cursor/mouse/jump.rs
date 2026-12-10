@@ -488,7 +488,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             reovim_base::editor_globals::set_mouse_past_bottom(true);
         }
         if flags & 2 != 0 && !reovim_base::editor_globals::visual_active() {
-            *crate::value::window::host::visual() = old_cursor;
+            reovim_base::editor_globals::VISUAL.set(old_cursor);
             reovim_base::editor_globals::set_visual_active(true);
             reovim_base::editor_globals::set_visual_reselect(1);
             super::retired::may_start_select(i32::from(b'o'));
