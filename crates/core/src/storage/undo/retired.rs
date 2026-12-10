@@ -545,57 +545,65 @@ entry!("f_undotree",entry_f_undotree,(args:*mut Value,result:*mut Value,_data:*c
     metadata::tree_result(&*args,&mut *result));
 entry!("u_force_get_undo_header",entry_u_force_get_undo_header,(b:*mut c_void)->*mut Header,reovim_undo_force_header(b));
 
+/// Address of the editor global behind undo/change slot `which`, or `None` for an
+/// unmapped slot. Retiring a global must delete its slot here *and* every
+/// `global_ptr(which)` / `GlobalKey` reader, never leave the slot to a fallback.
+fn undo_global_slot(which: i32) -> Option<*mut core::ffi::c_void> {
+    use crate::startup::globals_retired as g;
+    match which {
+        0 => Some((g::p_ul.get()).cast()),
+        3 => Some(g::textlock.get().cast()),
+        4 => Some((g::p_verbose.get()).cast()),
+        5 => Some((g::p_udir.get()).cast()),
+        6 => Some((g::p_fs.get()).cast()),
+        7 => Some((g::p_cpo.get()).cast()),
+        9 => Some((g::IObuff.get()).cast()),
+        11 => Some((g::fdo_flags.get()).cast()),
+        12 => Some((g::VIsual_active.get()).cast()),
+        13 => Some((g::VIsual.get()).cast()),
+        14 => Some((g::p_ccv.get()).cast()),
+        15 => Some((g::p_fencs.get()).cast()),
+        16 => Some((g::p_ffs.get()).cast()),
+        17 => Some((g::starting.get()).cast()),
+        18 => Some((g::p_ic.get()).cast()),
+        19 => Some((g::curwin.get()).cast()),
+        21 => Some((g::curbuf.get()).cast()),
+        22 => Some((g::firstbuf.get()).cast()),
+        23 => Some((g::firstwin.get()).cast()),
+        24 => Some((g::p_enc.get()).cast()),
+        25 => Some((g::p_arshape.get()).cast()),
+        26 => Some((g::p_tbidi.get()).cast()),
+        27 => Some((g::p_sps.get()).cast()),
+        28 => Some((g::p_msm.get()).cast()),
+        29 => Some((g::p_sel.get()).cast()),
+        30 => Some((g::p_ws.get()).cast()),
+        103 => Some((g::p_deco.get()).cast()),
+        105 => Some(g::State.get().cast()),
+        106 => Some((g::p_sm.get()).cast()),
+        107 => Some((g::p_ri.get()).cast()),
+        109 => Some((g::p_cpo.get()).cast()),
+        111 => Some(g::Rows.get().cast()),
+        121 => Some((g::first_tabpage.get()).cast()),
+        122 => Some((g::curtab.get()).cast()),
+        123 => Some((g::Insstart.get()).cast()),
+        127 => Some((g::cmdmod.get()).cast()),
+        132 => Some((g::last_cursormoved.get()).cast()),
+        133 => Some((g::last_cursormoved_win.get()).cast()),
+        135 => Some((g::p_paste.get()).cast()),
+        136 => Some((g::p_sr.get()).cast()),
+        137 => Some((g::redraw_not_allowed.get()).cast()),
+        _ => None,
+    }
+}
+
 mod l2_upcall_exports {
     use super::*;
     use core::ffi::c_void;
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_global_ptr")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void {
-        use crate::startup::globals_retired as g;
-        match which {
-            0 => (g::p_ul.get()).cast(),
-            3 => g::textlock.get().cast(),
-            4 => (g::p_verbose.get()).cast(),
-            5 => (g::p_udir.get()).cast(),
-            6 => (g::p_fs.get()).cast(),
-            7 => (g::p_cpo.get()).cast(),
-            9 => (g::IObuff.get()).cast(),
-            11 => (g::fdo_flags.get()).cast(),
-            12 => (g::VIsual_active.get()).cast(),
-            13 => (g::VIsual.get()).cast(),
-            14 => (g::p_ccv.get()).cast(),
-            15 => (g::p_fencs.get()).cast(),
-            16 => (g::p_ffs.get()).cast(),
-            17 => (g::starting.get()).cast(),
-            18 => (g::p_ic.get()).cast(),
-            19 => (g::curwin.get()).cast(),
-            21 => (g::curbuf.get()).cast(),
-            22 => (g::firstbuf.get()).cast(),
-            23 => (g::firstwin.get()).cast(),
-            24 => (g::p_enc.get()).cast(),
-            25 => (g::p_arshape.get()).cast(),
-            26 => (g::p_tbidi.get()).cast(),
-            27 => (g::p_sps.get()).cast(),
-            28 => (g::p_msm.get()).cast(),
-            29 => (g::p_sel.get()).cast(),
-            30 => (g::p_ws.get()).cast(),
-            103 => (g::p_deco.get()).cast(),
-            105 => g::State.get().cast(),
-            106 => (g::p_sm.get()).cast(),
-            107 => (g::p_ri.get()).cast(),
-            109 => (g::p_cpo.get()).cast(),
-            111 => g::Rows.get().cast(),
-            121 => (g::first_tabpage.get()).cast(),
-            122 => (g::curtab.get()).cast(),
-            123 => (g::Insstart.get()).cast(),
-            127 => (g::cmdmod.get()).cast(),
-            132 => (g::last_cursormoved.get()).cast(),
-            133 => (g::last_cursormoved_win.get()).cast(),
-            135 => (g::p_paste.get()).cast(),
-            136 => (g::p_sr.get()).cast(),
-            100.. => (g::redraw_not_allowed.get()).cast(),
-            _ => (g::VIsual.get()).cast(),
-        }
+        super::undo_global_slot(which)
+            .unwrap_or_else(|| panic!("undo global slot {which} is not mapped"))
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_bt_dontwrite")]
@@ -918,5 +926,27 @@ mod tests {
             .to_bytes(),
             b"E825: Corrupted undo file (hdr): [NULL]"
         );
+    }
+}
+
+#[cfg(test)]
+mod undo_global_slot_tests {
+    use super::undo_global_slot;
+
+    #[test]
+    fn retired_slots_are_unmapped_not_aliased() {
+        // Slots of globals retired to `editor_globals` must not fall back to another global.
+        for slot in [1, 2, 8, 10, 20, 117, 118, 200] {
+            assert!(undo_global_slot(slot).is_none(), "slot {slot}");
+        }
+    }
+
+    #[test]
+    fn mapped_slots_are_distinct_globals() {
+        let redraw = undo_global_slot(137).expect("redraw_not_allowed slot");
+        for slot in [4, 5, 6, 12, 19, 21, 23, 105, 111, 122, 127] {
+            let ptr = undo_global_slot(slot).expect("mapped slot");
+            assert_ne!(ptr, redraw, "slot {slot}");
+        }
     }
 }
