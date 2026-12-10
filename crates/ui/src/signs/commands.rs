@@ -151,25 +151,22 @@ pub(crate) fn sign_list_by_name(name: &CStr) {
 
 /// Sign marks of `buffer` in namespace `ns` (`u32::MAX`: every namespace), in row order.
 fn placed_sign_marks(buffer: BufferRef, ns: i64) -> Vec<crate::marktree::Key> {
-    use crate::marktree::iterator::*;
+    use crate::marktree::iterator::{itr_current, itr_get, itr_next};
     let mut signs = Vec::new();
-    let mut itr = crate::marktree::Iter::default();
-    let t = tree(buffer);
-    // SAFETY: `buffer` is a live buffer whose marktree is initialized; the walk does
-    // not mutate it.
-    unsafe {
-        marktree_itr_get(t, 0, 0, &mut itr);
+    with_buf_tree(buffer, |t| {
+        let mut itr = crate::marktree::Iter::default();
+        itr_get(t, 0, 0, &mut itr);
         while !itr.node.is_null() {
-            let mark = marktree_itr_current(&itr);
+            let mark = itr_current(t, &itr);
             if mark.flags & crate::marktree::END == 0
                 && is_sign(mark)
                 && (ns == u32::MAX as i64 || ns == mark.namespace as i64)
             {
                 signs.push(mark);
             }
-            marktree_itr_next(t, &mut itr);
+            itr_next(t, &mut itr);
         }
-    }
+    });
     signs.sort_unstable_by(sign_row_cmp);
     signs
 }

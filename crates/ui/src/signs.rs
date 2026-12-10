@@ -1090,25 +1090,22 @@ pub(crate) fn sign_get_placed_info_dict(mark: crate::marktree::Key) -> *mut Dict
 
 const SIGN_META_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
 
-fn visit_buffer_sign_marks(
-    buffer: BufferRef,
-    line: i32,
-    id: i32,
-    ns: i64,
-    mut visit: impl FnMut(crate::marktree::Key),
-) {
-    use crate::marktree::iterator::*;
-    let t = tree(buffer);
-    let mut itr = crate::marktree::Iter::default();
+/// Sign marks of `buffer` in namespace `ns` (`u32::MAX`: every namespace), restricted to
+/// `line` and `id` when non-zero, in tree order.
+fn buffer_sign_marks(buffer: BufferRef, line: i32, id: i32, ns: i64) -> Vec<crate::marktree::Key> {
+    use crate::marktree::iterator::{
+        itr_current, itr_get, itr_get_filter, itr_next, itr_next_filter,
+    };
     let start_row = if line != 0 { line - 1 } else { 0 };
     let stop_row = if line != 0 { line } else { i32::MAX };
     let stop_col = if line != 0 { 0 } else { i32::MAX };
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree on the main thread.
-    unsafe {
+    let mut marks = Vec::new();
+    with_buf_tree(buffer, |t| {
+        let mut itr = crate::marktree::Iter::default();
         if crate::marktree::has_invalidated_mark() {
-            marktree_itr_get(t, start_row, 0, &mut itr);
+            itr_get(t, start_row, 0, &mut itr);
             while !itr.node.is_null() {
-                let mark = marktree_itr_current(&itr);
+                let mark = itr_current(t, &itr);
                 if line != 0 && mark.pos.row >= line {
                     break;
                 }
@@ -1116,44 +1113,39 @@ fn visit_buffer_sign_marks(
                     && sign_matches_filter(mark, ns, line, id)
                     && is_sign(mark)
                 {
-                    visit(mark);
+                    marks.push(mark);
                 }
-                marktree_itr_next(t, &mut itr);
+                itr_next(t, &mut itr);
             }
         } else {
-            let mut has = marktree_itr_get_filter(
+            let mut has = itr_get_filter(
                 t,
                 start_row,
                 0,
                 stop_row,
                 stop_col,
-                SIGN_META_FILTER.as_ptr(),
+                &SIGN_META_FILTER,
                 &mut itr,
             );
             while has {
-                let mark = marktree_itr_current(&itr);
+                let mark = itr_current(t, &itr);
                 if sign_matches_filter(mark, ns, line, id) {
-                    visit(mark);
+                    marks.push(mark);
                 }
-                has = marktree_itr_next_filter(
-                    t,
-                    &mut itr,
-                    stop_row,
-                    stop_col,
-                    SIGN_META_FILTER.as_ptr(),
-                );
+                has = itr_next_filter(t, &mut itr, stop_row, stop_col, &SIGN_META_FILTER);
             }
         }
-    }
+    });
+    marks
 }
 
 pub(crate) fn get_buffer_signs(buffer: BufferRef) -> *mut List {
     // SAFETY: `reovim_tv_list_alloc(-3)` returns a live `List` on the main editor thread.
     let mut list = unsafe { value::ListMut::from_raw(value::reovim_tv_list_alloc(-3)) }
         .expect("buffer signs list alloc");
-    visit_buffer_sign_marks(buffer, 0, 0, u32::MAX as i64, |mark| {
+    for mark in buffer_sign_marks(buffer, 0, 0, u32::MAX as i64) {
         list.append_dict(sign_get_placed_info_dict_mut(mark));
-    });
+    }
     list.as_ptr()
 }
 
@@ -1177,7 +1169,7 @@ pub(crate) fn sign_get_placed_in_buf(
     dict.add_number(b"bufnr", i64::from(nr));
     let mut signs = Vec::new();
     if buf_has_signs(buffer) && ns >= 0 {
-        visit_buffer_sign_marks(buffer, line, id, ns, |mark| signs.push(mark));
+        signs = buffer_sign_marks(buffer, line, id, ns);
         signs.sort_unstable_by(sign_row_cmp);
     }
     dict.add_new_list(b"signs", -3, |list| {

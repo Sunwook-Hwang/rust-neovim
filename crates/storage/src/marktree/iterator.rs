@@ -161,7 +161,7 @@ pub(crate) fn itr_pos(tree: &Tree, itr: &Iter) -> Pos {
 }
 
 /// Returns the key at `itr` with its absolute position, or `invalid_key()` if exhausted.
-pub(crate) fn itr_current(tree: &Tree, itr: &Iter) -> Key {
+pub fn itr_current(tree: &Tree, itr: &Iter) -> Key {
     let Some(node) = NodeRef::from_iter(tree, itr) else {
         return invalid_key();
     };
@@ -270,21 +270,16 @@ pub fn marktree_itr_get_ext(
         true
     }
 }
+/// Positions `itr` at the first key at or after `(row, col)`.
+pub fn itr_get(tree: &mut Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
+    marktree_itr_get_ext(tree, Pos { row, col }, itr, false, false, None, None)
+}
 /// # Safety
 /// Tree and iterator follow the Native iterator contract.
 pub unsafe fn marktree_itr_get(tree: *mut Tree, row: i32, col: i32, itr: *mut Iter) -> bool {
     // SAFETY: Caller guarantees `tree` and `itr` are valid mutable pointers.
-    unsafe {
-        marktree_itr_get_ext(
-            &mut *tree,
-            Pos { row, col },
-            &mut *itr,
-            false,
-            false,
-            None,
-            None,
-        )
-    }
+    let (tree, itr) = unsafe { (&mut *tree, &mut *itr) };
+    itr_get(tree, row, col, itr)
 }
 /// Advances `itr` to the next key, optionally skipping subtrees or applying a metadata filter.
 pub(crate) fn marktree_itr_next_skip(
@@ -360,11 +355,16 @@ pub(crate) fn marktree_itr_next_skip(
     }
     true
 }
+/// Advances `itr` to the next key of `tree`.
+pub fn itr_next(tree: &Tree, itr: &mut Iter) -> bool {
+    marktree_itr_next_skip(tree, itr, false, false, None, None)
+}
 /// # Safety
 /// Iterator is initialized for this live tree.
 pub unsafe fn marktree_itr_next(tree: *mut Tree, itr: *mut Iter) -> bool {
     // SAFETY: Caller guarantees `tree` and `itr` are live and `itr` belongs to `tree`.
-    unsafe { marktree_itr_next_skip(&*tree, &mut *itr, false, false, None, None) }
+    let (tree, itr) = unsafe { (&*tree, &mut *itr) };
+    itr_next(tree, itr)
 }
 /// Steps `itr` backward to the preceding key in the tree.
 pub fn marktree_itr_prev(itr: &mut Iter) -> bool {
@@ -444,6 +444,32 @@ pub(crate) fn marktree_itr_check_filter(
         }
     }
 }
+/// Positions `itr` at the first non-end key at or after `(row, col)` and before
+/// `(stop_row, stop_col)` whose flags match `filter`.
+pub fn itr_get_filter(
+    tree: &mut Tree,
+    row: i32,
+    col: i32,
+    stop_row: i32,
+    stop_col: i32,
+    filter: &[u32; META_COUNT],
+    itr: &mut Iter,
+) -> bool {
+    if !meta_matches_filter(&tree.meta, filter)
+        || !marktree_itr_get_ext(
+            tree,
+            Pos { row, col },
+            itr,
+            false,
+            false,
+            None,
+            Some(filter),
+        )
+    {
+        return false;
+    }
+    marktree_itr_check_filter(tree, itr, stop_row, stop_col, filter)
+}
 /// # Safety
 /// Tree metadata and five-element filter are live; iterator is writable.
 pub unsafe fn marktree_itr_get_filter(
@@ -456,25 +482,20 @@ pub unsafe fn marktree_itr_get_filter(
     itr: *mut Iter,
 ) -> bool {
     // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
-    unsafe {
-        let tree_ref = &mut *tree;
-        let itr_ref = &mut *itr;
-        let filter_ref = &*filter.cast::<[u32; META_COUNT]>();
-        if !meta_matches_filter(&tree_ref.meta, filter_ref)
-            || !marktree_itr_get_ext(
-                tree_ref,
-                Pos { row, col },
-                itr_ref,
-                false,
-                false,
-                None,
-                Some(filter_ref),
-            )
-        {
-            return false;
-        }
-        marktree_itr_check_filter(tree_ref, itr_ref, stop_row, stop_col, filter_ref)
-    }
+    let (tree, itr, filter) =
+        unsafe { (&mut *tree, &mut *itr, &*filter.cast::<[u32; META_COUNT]>()) };
+    itr_get_filter(tree, row, col, stop_row, stop_col, filter, itr)
+}
+/// Advances `itr` to the next non-end key before `(stop_row, stop_col)` matching `filter`.
+pub fn itr_next_filter(
+    tree: &Tree,
+    itr: &mut Iter,
+    stop_row: i32,
+    stop_col: i32,
+    filter: &[u32; META_COUNT],
+) -> bool {
+    marktree_itr_next_skip(tree, itr, false, false, None, Some(filter))
+        && marktree_itr_check_filter(tree, itr, stop_row, stop_col, filter)
 }
 /// # Safety
 /// Iterator is initialized for this tree and filter has five entries.
@@ -486,13 +507,8 @@ pub unsafe fn marktree_itr_next_filter(
     filter: *const u32,
 ) -> bool {
     // SAFETY: Caller guarantees `tree`, `itr`, and 5-element `filter` are live.
-    unsafe {
-        let tree_ref = &*tree;
-        let itr_ref = &mut *itr;
-        let filter_ref = &*filter.cast::<[u32; META_COUNT]>();
-        marktree_itr_next_skip(tree_ref, itr_ref, false, false, None, Some(filter_ref))
-            && marktree_itr_check_filter(tree_ref, itr_ref, stop_row, stop_col, filter_ref)
-    }
+    let (tree, itr, filter) = unsafe { (&*tree, &mut *itr, &*filter.cast::<[u32; META_COUNT]>()) };
+    itr_next_filter(tree, itr, stop_row, stop_col, filter)
 }
 /// Steps `itr` out of subtrees whose metadata does not match `filter`.
 pub fn marktree_itr_step_out_filter(
