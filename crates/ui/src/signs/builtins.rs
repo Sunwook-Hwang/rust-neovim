@@ -87,7 +87,7 @@ fn append_sign_info_dicts(out: &mut value::ListMut<'_>, name: Option<&[u8]>) {
     }
 }
 
-fn map_dict_list(args: &[Value], ret: &mut Value, mut f: impl FnMut(Option<&Dict>) -> i32) {
+fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&Dict>) -> i32) {
     let mut ret_val = ValueMut::from_value(ret);
     let Some(mut out) = ret_val.alloc_list(-3) else {
         return;
@@ -99,7 +99,17 @@ fn map_dict_list(args: &[Value], ret: &mut Value, mut f: impl FnMut(Option<&Dict
         report_plain_error(SignError::ListRequired);
         return;
     }
-    let Some(list) = as_list(arg0) else {
+    append_dict_results(as_list(arg0), &mut out, f);
+}
+
+/// Appends `f(dict)` for each `Dict` item of `list` to `out`; any other item reports E715 and
+/// appends -1. A null `Dict` item is passed as `None`.
+fn append_dict_results(
+    list: Option<&List>,
+    out: &mut value::ListMut<'_>,
+    mut f: impl FnMut(Option<&Dict>) -> i32,
+) {
+    let Some(list) = list else {
         return;
     };
     for tv in ListRef::from_ref(list).iter() {
@@ -120,10 +130,9 @@ pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
     let arg1 = args.get(1).map(TypvalRef::from_ref);
     if arg0.kind() == TypvalKind::List && arg1.is_none_or(|v| v.is_unknown()) {
         if let Some(mut out) = ValueMut::from_value(ret).alloc_list(-3) {
-            // SAFETY: `out.as_ptr()` is a freshly allocated live `List` on the main editor thread.
-            unsafe {
-                sign_define_multiple(as_list(arg0), &mut *out.as_ptr());
-            }
+            append_dict_results(as_list(arg0), &mut out, |dict| {
+                sign_define_from_dict(None, dict)
+            });
         }
         return;
     }

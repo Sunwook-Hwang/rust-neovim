@@ -715,26 +715,6 @@ pub(crate) fn sign_define_from_dict(name: Option<&CStr>, dict: Option<&Dict>) ->
     ) - 1
 }
 
-pub(crate) fn sign_define_multiple(list: Option<&List>, out: &mut List) {
-    let Some(list) = list else {
-        return;
-    };
-    for tv in reovim_features::safe_facade::ListRef::from_ref(list).iter() {
-        // SAFETY: `tv` is a live `List` item and `out` is a live writable `List` on the main editor thread.
-        unsafe {
-            let result = if let Some(dict_ptr) = tv.as_dict_ptr() {
-                sign_define_from_dict(None, Some(&*dict_ptr))
-            } else if tv.kind() == reovim_features::safe_facade::TypvalKind::Dict {
-                sign_define_from_dict(None, None)
-            } else {
-                report_plain_error(SignError::DictRequired);
-                -1
-            };
-            value::reovim_tv_list_append_number(out, result as i64);
-        }
-    }
-}
-
 pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut value::ListMut<'_>) {
     let Some(list) = list else {
         return;
@@ -752,11 +732,6 @@ pub(crate) fn sign_undefine_multiple(list: Option<&List>, out: &mut value::ListM
         out.append_number(result);
     }
 }
-pub(crate) fn tree(buffer: BufferRef) -> *mut crate::marktree::Tree {
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree.
-    unsafe { buffer.field(reovim_state::typed_refs::buf::MARKTREE).cast() }
-}
-
 fn with_buf_tree<R>(buffer: BufferRef, f: impl FnOnce(&mut crate::marktree::Tree) -> R) -> R {
     // SAFETY: `buffer` is a live `BufferRef` with an initialized inline `MARKTREE` on the main editor thread.
     let tree_ref = unsafe {
