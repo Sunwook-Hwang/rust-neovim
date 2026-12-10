@@ -410,16 +410,13 @@ pub(super) fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
             }
             131..=139 => {
                 cleanup_zsubexpr();
-                let ext = *super::super::ext_in();
-                if !ext.is_null() {
-                    let text = (*ext).matches[(op - 130) as usize];
-                    if !text.is_null() {
-                        let mut n = garray::string_len(text) as i32;
-                        if cstrncmp(text, (*r).input, &mut n) != 0 {
-                            status = NO;
-                        } else {
-                            (*r).input = (*r).input.offset(n as isize);
-                        }
+                let groups = super::super::ext_in();
+                if let Some(text) = groups.as_deref().and_then(|g| g.group((op - 130) as usize)) {
+                    let mut n = text.count_bytes() as i32;
+                    if cstrncmp(text.as_ptr().cast_mut().cast(), (*r).input, &mut n) != 0 {
+                        status = NO;
+                    } else {
+                        (*r).input = (*r).input.offset(n as isize);
                     }
                 }
             }

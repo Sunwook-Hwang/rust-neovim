@@ -540,16 +540,15 @@ fn match_backref(sub: &Sub, idx: i32, length: &mut i32) -> i32 {
 }
 fn match_zref(idx: i32, length: &mut i32) -> i32 {
     cleanup_zsubexpr();
-    // SAFETY: `ext_in()` and `rex().input` point to valid C strings for active `\z1`-`\z9` matching.
+    let groups = ext_in();
+    let Some(text) = groups.as_deref().and_then(|g| g.group(idx as usize)) else {
+        *length = 0;
+        return 1;
+    };
+    let mut len = text.count_bytes() as i32;
+    // SAFETY: `rex().input` points into the live line being matched.
     unsafe {
-        let m = *ext_in();
-        if m.is_null() || (*m).matches[idx as usize].is_null() {
-            *length = 0;
-            return 1;
-        }
-        let start = (*m).matches[idx as usize];
-        let mut len = garray::string_len(start) as i32;
-        if cstrncmp(start, (*rex()).input, &mut len) == 0 {
+        if cstrncmp(text.as_ptr().cast_mut().cast(), (*rex()).input, &mut len) == 0 {
             *length = len;
             1
         } else {
@@ -619,11 +618,10 @@ pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out
                 *(*rex()).endp = (*rex()).input;
             }
         }
-        unref_extmatch(*ext_out());
-        *ext_out() = ptr::null_mut();
+        set_ext_out(None);
         if (*prog).zgroups == 1 {
             cleanup_zsubexpr();
-            *ext_out() = make_extmatch();
+            let mut groups = ExtMatch::default();
             for i in 1..subs.syntax.used as usize {
                 if (*rex()).single.is_null() {
                     let pos = subs.syntax.positions.multi[i];
@@ -632,21 +630,28 @@ pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out
                         && pos.end_col >= pos.start_col
                     {
                         let line = super::line(pos.start_line);
-                        (**ext_out()).matches[i] = duplicate(core::slice::from_raw_parts(
-                            line.offset(pos.start_col as isize),
-                            (pos.end_col - pos.start_col) as usize,
-                        ));
+                        groups.set_group(
+                            i,
+                            core::slice::from_raw_parts(
+                                line.offset(pos.start_col as isize),
+                                (pos.end_col - pos.start_col) as usize,
+                            ),
+                        );
                     }
                 } else {
                     let pos = subs.syntax.positions.single[i];
                     if !pos.start.is_null() && !pos.end.is_null() {
-                        (**ext_out()).matches[i] = duplicate(core::slice::from_raw_parts(
-                            pos.start,
-                            pos.end.offset_from(pos.start) as usize,
-                        ));
+                        groups.set_group(
+                            i,
+                            core::slice::from_raw_parts(
+                                pos.start,
+                                pos.end.offset_from(pos.start) as usize,
+                            ),
+                        );
                     }
                 }
             }
+            set_ext_out(Some(std::rc::Rc::new(groups)));
         }
         1 + (*rex()).line_number
     }

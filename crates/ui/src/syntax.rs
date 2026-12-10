@@ -8,6 +8,7 @@ use core::mem;
 use core::ptr;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 type IdList = Arc<[i16]>;
@@ -699,7 +700,7 @@ pub struct StateItem {
     cchar: i32,
     cont_list: ContList,
     next_list: Option<IdList>,
-    extmatch: *mut ExtMatch,
+    extmatch: Option<Rc<ExtMatch>>,
 }
 impl Default for StateItem {
     fn default() -> Self {
@@ -721,28 +722,17 @@ impl Default for StateItem {
             cchar: 0,
             cont_list: ContList::None,
             next_list: None,
-            extmatch: ptr::null_mut(),
+            extmatch: None,
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 struct BufState {
     idx: i32,
     flags: i32,
     seqnr: i32,
     cchar: i32,
-    extmatch: *mut ExtMatch,
-}
-impl Default for BufState {
-    fn default() -> Self {
-        Self {
-            idx: 0,
-            flags: 0,
-            seqnr: 0,
-            cchar: 0,
-            extmatch: ptr::null_mut(),
-        }
-    }
+    extmatch: Option<Rc<ExtMatch>>,
 }
 const FIXED_SAVED_STATE_CAP: usize = 7;
 
@@ -758,7 +748,7 @@ enum StateStorage {
 impl Default for StateStorage {
     fn default() -> Self {
         Self::Inline {
-            buf: [BufState::default(); FIXED_SAVED_STATE_CAP],
+            buf: Default::default(),
             len: 0,
         }
     }
@@ -776,37 +766,25 @@ impl StateStorage {
         *self = Self::default();
     }
 
-    fn replace_from<F>(&mut self, items: &[StateItem], mut ref_extmatch: F)
-    where
-        F: FnMut(*mut ExtMatch) -> *mut ExtMatch,
-    {
+    fn replace_from(&mut self, items: &[StateItem]) {
+        let saved = |si: &StateItem| BufState {
+            idx: si.idx,
+            flags: si.flags,
+            seqnr: si.seqnr,
+            cchar: si.cchar,
+            extmatch: si.extmatch.clone(),
+        };
         if items.len() <= FIXED_SAVED_STATE_CAP {
-            let mut buf = [BufState::default(); FIXED_SAVED_STATE_CAP];
+            let mut buf: [BufState; FIXED_SAVED_STATE_CAP] = Default::default();
             for (dst, si) in buf.iter_mut().zip(items.iter()) {
-                *dst = BufState {
-                    idx: si.idx,
-                    flags: si.flags,
-                    seqnr: si.seqnr,
-                    cchar: si.cchar,
-                    extmatch: ref_extmatch(si.extmatch),
-                };
+                *dst = saved(si);
             }
             *self = Self::Inline {
                 buf,
                 len: items.len() as u8,
             };
         } else {
-            let vec = items
-                .iter()
-                .map(|si| BufState {
-                    idx: si.idx,
-                    flags: si.flags,
-                    seqnr: si.seqnr,
-                    cchar: si.cchar,
-                    extmatch: ref_extmatch(si.extmatch),
-                })
-                .collect();
-            *self = Self::Heap(vec);
+            *self = Self::Heap(items.iter().map(saved).collect());
         }
     }
 }
@@ -861,58 +839,32 @@ fn syn_id_attr(id: i32) -> i32 {
 }
 
 #[inline]
-fn syn_ref_extmatch(em: *mut ExtMatch) -> *mut ExtMatch {
-    // SAFETY: `em` is null or a valid ref-counted `ExtMatch` on the main editor thread.
-    unsafe { crate::regex::reovim_ref_extmatch(em) }
-}
-
-#[inline]
-fn syn_unref_extmatch(em: *mut ExtMatch) {
-    // SAFETY: `em` is null or a valid ref-counted `ExtMatch` owned by syntax state.
-    unsafe { crate::regex::reovim_unref_extmatch(em) }
-}
-
-#[inline]
 fn syn_buf_line_count(buf: *mut c_void) -> i32 {
     // SAFETY: `buf` is null or a live `buf_T` on the main editor thread.
     unsafe { LiveBuffer::from_raw(buf) }.map_or(0, LiveBuffer::line_count)
 }
 
-#[inline]
-fn syn_set_ext_in(em: *mut ExtMatch) {
-    // SAFETY: `ext_in` and `em` are valid on the main editor thread.
-    unsafe {
-        crate::regex::reovim_unref_extmatch(*crate::regex::ext_in());
-        *crate::regex::ext_in() = crate::regex::reovim_ref_extmatch(em);
-    }
-}
-
-fn syn_extmatch_equal(ic: bool, left: *mut ExtMatch, right: *mut ExtMatch) -> bool {
-    if left.is_null() || right.is_null() {
+fn syn_extmatch_equal(ic: bool, left: Option<&ExtMatch>, right: Option<&ExtMatch>) -> bool {
+    let (Some(left), Some(right)) = (left, right) else {
         return false;
-    }
-    // SAFETY: `left` and `right` are non-null `ExtMatch` pointers with live NUL-terminated matches.
-    unsafe {
-        for j in 0..10 {
-            let a = (*left).matches[j];
-            let b = (*right).matches[j];
-            if a != b
-                && (a.is_null()
-                    || b.is_null()
-                    || crate::value::mbyte::reovim_mb_strcmp_ic(
-                        ic,
-                        a,
-                        b,
-                        1 << 10,
-                        utf8proc_decompose_char,
-                        strcmp,
-                    ) != 0)
-            {
-                return false;
+    };
+    (0..10).all(|j| match (left.group(j), right.group(j)) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            // SAFETY: `a` and `b` are NUL-terminated group strings owned by live `ExtMatch`es.
+            unsafe {
+                crate::value::mbyte::reovim_mb_strcmp_ic(
+                    ic,
+                    a.as_ptr().cast(),
+                    b.as_ptr().cast(),
+                    1 << 10,
+                    utf8proc_decompose_char,
+                    strcmp,
+                ) == 0
             }
         }
-    }
-    true
+        _ => false,
+    })
 }
 
 fn syn_foldcase_into<'a>(src: &[u8], dst: &'a mut [u8]) -> &'a [u8] {
@@ -936,17 +888,12 @@ fn syn_translated_msg(msg: &'static core::ffi::CStr) {
 }
 
 fn clear_syn_state(p: &mut SynState) {
-    for item in p.storage.as_slice() {
-        syn_unref_extmatch(item.extmatch);
-    }
     p.storage.clear();
     p.next_list = None;
 }
 fn clear_current_state() {
     let mut items = with_rt_mut(|rt| mem::take(&mut rt.current_state));
-    for item in items.drain(..) {
-        syn_unref_extmatch(item.extmatch);
-    }
+    items.clear();
     with_rt_mut(|rt| {
         if rt.current_state.capacity() < items.capacity() {
             rt.current_state = items;
@@ -979,7 +926,7 @@ impl SynRuntime {
             next_match_eos_pos: Pos { line: 0, col: 0 },
             next_match_eoe_pos: Pos { line: 0, col: 0 },
             next_match_end_idx: 0,
-            next_match_extmatch: ptr::null_mut(),
+            next_match_extmatch: None,
             current_lnum: 0,
             current_col: 0,
             current_state_stored: false,
@@ -1431,9 +1378,7 @@ fn store_current_state() -> Option<i32> {
             clear_syn_state(&mut prev_state);
             let tick = syn_hf::display_tick();
             with_rt(|rt| {
-                prev_state
-                    .storage
-                    .replace_from(&rt.current_state, syn_ref_extmatch);
+                prev_state.storage.replace_from(&rt.current_state);
                 prev_state.next_flags = rt.current_next_flags;
                 prev_state.next_list = rt.current_next_list.clone();
             });
@@ -1464,7 +1409,7 @@ fn load_current_state_from_store(patterns: &[SynPattern], from: &SynState) {
                 si.flags = source.flags;
                 si.seqnr = source.seqnr;
                 si.cchar = source.cchar;
-                si.extmatch = syn_ref_extmatch(source.extmatch);
+                si.extmatch = source.extmatch.clone();
                 if rt.keepend_level < 0 && si.flags & HL_KEEPEND != 0 {
                     rt.keepend_level = i as i32;
                 }
@@ -1488,7 +1433,7 @@ fn syn_stack_equal_slices(
     current_items: &[StateItem],
     saved_next: Option<&IdList>,
     current_next: Option<&IdList>,
-    mut extmatch_eq: impl FnMut(i32, *mut ExtMatch, *mut ExtMatch) -> bool,
+    mut extmatch_eq: impl FnMut(i32, Option<&ExtMatch>, Option<&ExtMatch>) -> bool,
 ) -> bool {
     if saved_items.len() != current_items.len() || !id_list_opt_ptr_eq(saved_next, current_next) {
         return false;
@@ -1497,7 +1442,12 @@ fn syn_stack_equal_slices(
         if source.idx != si.idx {
             return false;
         }
-        if source.extmatch != si.extmatch && !extmatch_eq(si.idx, source.extmatch, si.extmatch) {
+        let same = match (&source.extmatch, &si.extmatch) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same && !extmatch_eq(si.idx, source.extmatch.as_deref(), si.extmatch.as_deref()) {
             return false;
         }
     }
@@ -1702,7 +1652,7 @@ fn update_si_end(si: &mut StateItem, startcol: i32, force: bool) {
             end_end: &mut end_end,
             end_index: &mut end_index,
         },
-        si.extmatch,
+        si.extmatch.as_ref(),
     );
     if end.line == 0 {
         let oneline = with_patterns(block_key(syn_block), |pats| {
@@ -1739,9 +1689,7 @@ fn pop_current_state() {
         rt.pop_state_bookkeeping_after_pop();
         last
     });
-    if let Some(last) = popped {
-        syn_unref_extmatch(last.extmatch);
-    }
+    drop(popped);
 }
 fn syn_update_ends(start_of_line: bool) {
     if start_of_line {
@@ -2152,7 +2100,7 @@ fn push_next_match() {
             rt.next_match_eos_pos,
             rt.next_match_eoe_pos,
             rt.next_match_end_idx,
-            rt.next_match_extmatch,
+            rt.next_match_extmatch.clone(),
         )
     });
     let key = block_key(syn_block);
@@ -2175,7 +2123,7 @@ fn push_next_match() {
         si.seqnr = seqnr;
         si.cchar = pat.cchar;
         si.next_list = pat.next_list.clone();
-        si.extmatch = syn_ref_extmatch(match_extmatch);
+        si.extmatch = match_extmatch;
         si.clone()
     });
     if pat.kind == 2 && pat.flags & HL_ONELINE == 0 {
@@ -4152,7 +4100,12 @@ fn put_pattern(name: &core::ffi::CStr, delimiter: i32, pat: &SynPattern, hl_id: 
         syn_hf::putchar(i32::from(b' '));
     }
 }
-fn find_endpos(mut index: i32, start: &Pos, out: EndPosTarget<'_>, start_ext: *mut ExtMatch) {
+fn find_endpos(
+    mut index: i32,
+    start: &Pos,
+    out: EndPosTarget<'_>,
+    start_ext: Option<&Rc<ExtMatch>>,
+) {
     let (syn_block, syn_buf) = with_rt(|rt| (rt.syn_block, rt.syn_buf));
     let key = block_key(syn_block);
     if index < 0 {
@@ -4177,7 +4130,7 @@ fn find_endpos(mut index: i32, start: &Pos, out: EndPosTarget<'_>, start_ext: *m
             None
         }
     });
-    syn_set_ext_in(start_ext);
+    crate::regex::set_ext_in(start_ext.cloned());
     let mut column = start.col;
     let first_end = index;
     let mut best = empty_multi_match();
@@ -4270,7 +4223,7 @@ fn find_endpos(mut index: i32, start: &Pos, out: EndPosTarget<'_>, start_ext: *m
         out.match_end.line = 0;
     }
     drop(chartab_guard);
-    syn_set_ext_in(ptr::null_mut());
+    crate::regex::set_ext_in(None);
 }
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 struct KeywordListState {
@@ -6372,7 +6325,7 @@ fn syn_current_attr(
         let chartab_guard = ChartabGuard::install();
         let mut cur_idx: Option<usize>;
         let mut zero_next = false;
-        let mut external = ptr::null_mut();
+        let mut external: Option<Rc<ExtMatch>> = None;
         let mut first_iteration = true;
         let mut m = empty_multi_match();
         loop {
@@ -6553,9 +6506,7 @@ fn syn_current_attr(
                             let mut eos = Pos { line: 0, col: 0 };
                             syn_apply_match_offset(&mut hl_start, &m, &pat, 2, -1, true);
                             syn_apply_match_offset(&mut eos, &m, &pat, 4, 0, false);
-                            crate::regex::reovim_unref_extmatch(external);
-                            external = *crate::regex::ext_out();
-                            *crate::regex::ext_out() = ptr::null_mut();
+                            external = crate::regex::take_ext_out();
                             let mut flags = 0;
                             let mut eoe = Pos { line: 0, col: 0 };
                             let mut end_idx = 0;
@@ -6572,7 +6523,7 @@ fn syn_current_attr(
                                         end_end: &mut eoe,
                                         end_index: &mut end_idx,
                                     },
-                                    external,
+                                    external.as_ref(),
                                 );
                                 if end.line == 0 {
                                     continue;
@@ -6601,10 +6552,9 @@ fn syn_current_attr(
                                 rt.next_match_eos_pos = eos;
                                 rt.next_match_eoe_pos = eoe;
                                 rt.next_match_end_idx = end_idx;
-                                mem::replace(&mut rt.next_match_extmatch, external)
+                                mem::replace(&mut rt.next_match_extmatch, external.take())
                             });
-                            crate::regex::reovim_unref_extmatch(old_ext);
-                            external = ptr::null_mut();
+                            drop(old_ext);
                         }
                     }
                     let (next_match_idx, next_match_col, m_endpos, cur_lnum, cur_col) =
@@ -6744,9 +6694,8 @@ fn syn_current_attr(
                 with_rt_mut(|rt| rt.current_next_list = None);
             }
         }
-        crate::regex::reovim_unref_extmatch(*crate::regex::ext_out());
-        *crate::regex::ext_out() = ptr::null_mut();
-        crate::regex::reovim_unref_extmatch(external);
+        drop(crate::regex::take_ext_out());
+        drop(external);
         with_rt(|rt| rt.current_attr)
     }
 }
@@ -6769,7 +6718,7 @@ pub struct SynRuntime {
     pub next_match_eos_pos: Pos,
     pub next_match_eoe_pos: Pos,
     pub next_match_end_idx: i32,
-    pub next_match_extmatch: *mut ExtMatch,
+    pub next_match_extmatch: Option<Rc<ExtMatch>>,
     pub current_lnum: i32,
     pub current_col: i32,
     pub current_state_stored: bool,
@@ -7121,7 +7070,7 @@ mod tests {
             cchar: 0,
             cont_list: ContList::None,
             next_list: None,
-            extmatch: ptr::null_mut(),
+            extmatch: None,
         }
     }
 
@@ -7347,7 +7296,7 @@ mod tests {
             flags: 0,
             seqnr: 1,
             cchar: 0,
-            extmatch: ptr::null_mut(),
+            extmatch: None,
         }];
         let cur = [blank_state_item(3, 0)];
         assert!(syn_stack_equal_slices(
@@ -7457,7 +7406,7 @@ mod tests {
             next_match_eos_pos: Pos { line: 0, col: 0 },
             next_match_eoe_pos: Pos { line: 0, col: 0 },
             next_match_end_idx: 0,
-            next_match_extmatch: ptr::null_mut(),
+            next_match_extmatch: None,
             current_lnum: 0,
             current_col: 0,
             current_state_stored: false,
@@ -7503,7 +7452,7 @@ mod tests {
                 ..StateItem::default()
             })
             .collect();
-        storage.replace_from(&small, |em| em);
+        storage.replace_from(&small);
         assert!(matches!(storage, StateStorage::Inline { len: 3, .. }));
         assert_eq!(storage.as_slice().len(), 3);
         assert_eq!(storage.as_slice()[2].idx, 2);
@@ -7518,7 +7467,7 @@ mod tests {
                 ..StateItem::default()
             })
             .collect();
-        storage.replace_from(&large, |em| em);
+        storage.replace_from(&large);
         assert!(matches!(storage, StateStorage::Heap(_)));
         assert_eq!(storage.as_slice().len(), 10);
         assert_eq!(storage.as_slice()[9].idx, 109);
@@ -8104,7 +8053,7 @@ mod tests {
         assert_eq!(step3, 11);
         assert_eq!(next_syn_item_token(&input[step1 + step2 + step3..]), None);
 
-        assert!(!syn_extmatch_equal(false, ptr::null_mut(), ptr::null_mut()));
+        assert!(!syn_extmatch_equal(false, None, None));
     }
 
     #[test]

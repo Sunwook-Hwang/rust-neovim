@@ -428,11 +428,10 @@ fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32
                 *(*r).endp = (*r).input;
             }
         }
-        unref_extmatch(*super::ext_out());
-        *super::ext_out() = ptr::null_mut();
+        super::set_ext_out(None);
         if (*prog).zgroups == 1 {
             cleanup_zsubexpr();
-            *super::ext_out() = make_extmatch();
+            let mut groups = super::ExtMatch::default();
             for i in 0..10 {
                 let (start, len) = if (*r).single.is_null() {
                     let a = super::zsub_get_pos(false, i);
@@ -452,9 +451,9 @@ fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32
                     }
                     (a, b.offset_from(a) as usize)
                 };
-                (**super::ext_out()).matches[i] =
-                    super::duplicate(core::slice::from_raw_parts(start, len));
+                groups.set_group(i, core::slice::from_raw_parts(start, len));
             }
+            super::set_ext_out(Some(std::rc::Rc::new(groups)));
         }
         1 + (*r).line_number
     }

@@ -18,7 +18,7 @@ mod bt;
 mod nfa;
 mod substitute;
 use core::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     mem::{offset_of, size_of},
     ptr,
     sync::atomic::{
@@ -30,6 +30,7 @@ use reovim_base::{
     libc_ext::{malloc, strnlen},
     text, text_unicode, unicode, utf8,
 };
+use std::{ffi::CString, rc::Rc};
 
 pub use crate::regex_types::Position;
 
@@ -102,7 +103,6 @@ pub(crate) use crate::upcalls::reovim_upcall_l3_regex_mb_tolower as case_lower;
 pub(crate) use crate::upcalls::reovim_upcall_l3_regex_virtual_width as reovim_regex_virtual_width;
 pub(crate) use crate::upcalls::reovim_upcall_l4e_t_vim_iswordp_buf as word_text;
 pub(crate) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as poll_breakcheck;
-pub(crate) use allocation::reovim_xcalloc as calloc;
 pub use allocation::reovim_xfree as free;
 pub use allocation::reovim_xmalloc as alloc;
 pub(crate) use boundaries::reovim_regex_cpo_flags as cpo;
@@ -365,10 +365,24 @@ pub struct MultiMatch {
     pub ic: i32,
     pub maxcol: i32,
 }
-#[repr(C)]
+/// The `\z(...\)` groups a syntax start pattern captured, shared by the syntax
+/// states that matched it and read back by `\z1`..`\z9` in its end pattern.
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct ExtMatch {
-    pub refs: i16,
-    pub matches: [*mut u8; 10],
+    matches: [Option<CString>; 10],
+}
+
+impl ExtMatch {
+    /// Group `index` (`0..10`), `None` when it did not participate.
+    pub fn group(&self, index: usize) -> Option<&CStr> {
+        self.matches[index].as_deref()
+    }
+
+    /// Stores `bytes` (up to a NUL, as the C string it replaces) as group `index`.
+    fn set_group(&mut self, index: usize, bytes: &[u8]) {
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        self.matches[index] = CString::new(&bytes[..end]).ok();
+    }
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1794,13 +1808,20 @@ pub(crate) fn add_depth_inc() -> i32 {
 pub(crate) fn add_depth_sub(delta: i32) {
     REOVIM_ADDSTATE_DEPTH.fetch_sub(delta, Ordering::Relaxed);
 }
-#[inline(always)]
-pub fn ext_in() -> *mut *mut ExtMatch {
-    RE_EXTMATCH_IN.with(core::cell::Cell::as_ptr)
+/// Sets the `\z(...\)` groups that `\z1`..`\z9` match against.
+pub fn set_ext_in(groups: Option<Rc<ExtMatch>>) {
+    RE_EXTMATCH_IN.with(|slot| *slot.borrow_mut() = groups);
 }
-#[inline(always)]
-pub fn ext_out() -> *mut *mut ExtMatch {
-    RE_EXTMATCH_OUT.with(core::cell::Cell::as_ptr)
+/// Takes the `\z(...\)` groups the last syntax match captured.
+pub fn take_ext_out() -> Option<Rc<ExtMatch>> {
+    RE_EXTMATCH_OUT.with(|slot| slot.borrow_mut().take())
+}
+fn set_ext_out(groups: Option<Rc<ExtMatch>>) {
+    RE_EXTMATCH_OUT.with(|slot| *slot.borrow_mut() = groups);
+}
+/// The groups set by [`set_ext_in`], for `\z1`..`\z9`.
+fn ext_in() -> Option<Rc<ExtMatch>> {
+    RE_EXTMATCH_IN.with(|slot| slot.borrow().clone())
 }
 #[inline(always)]
 pub(crate) fn time_count_reset() {
@@ -2694,26 +2715,6 @@ fn line(n: i32) -> *mut u8 {
 fn line_len(n: i32) -> i32 {
     getline_len(n, false)
 }
-safe_kernel!(make_extmatch,()->*mut ExtMatch, {
-    let p = calloc(1, size_of::<ExtMatch>()).cast::<ExtMatch>();
-    (*p).refs = 1;
-    p
-});
-#[inline]
-fn ref_extmatch(p: &mut ExtMatch) {
-    p.refs = p.refs.wrapping_add(1);
-}
-kernel!(unref_extmatch,(p:*mut ExtMatch)->(), {
-    if !p.is_null() {
-        (*p).refs = (*p).refs.wrapping_sub(1);
-        if (*p).refs <= 0 {
-            for s in (*p).matches {
-                free(s.cast())
-            }
-            free(p.cast());
-        }
-    }
-});
 safe_kernel!(reg_prev_class,()->i32, {
     let r = &*rex();
     if r.input > r.line {
@@ -4346,24 +4347,6 @@ pub unsafe extern "C" fn reovim_skip_regexp_ex(
     // SAFETY: Caller passes valid host and regexp pointers.
     unsafe { skip_regexp_ex(startp, dirc, magic, newp, dropped, magic_val) }
 }
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_ref_extmatch(em: *mut ExtMatch) -> *mut ExtMatch {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    let em_opt = unsafe { em.as_mut() };
-    if let Some(em_ref) = em_opt {
-        ref_extmatch(em_ref);
-    }
-    em
-}
-/// # Safety
-/// Pointers and host state follow the original C function contract.
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_unref_extmatch(em: *mut ExtMatch) {
-    // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
-    unsafe { unref_extmatch(em) }
-}
 pub use self::shape as reovim_arabic_shape;
 
 static ARABIC_TABLE: [AChar; 54] = [
@@ -4776,7 +4759,6 @@ mod layout_tests {
         assert_eq!(offset_of!(Prog, engine), 0);
         assert_eq!(offset_of!(Match, prog), 0);
         assert_eq!(offset_of!(MultiMatch, prog), 0);
-        assert_eq!(offset_of!(ExtMatch, refs), 0);
         assert_eq!(offset_of!(Rex, single), 0);
         assert_eq!(offset_of!(SubMatch, single), 0);
         assert_eq!(offset_of!(State, c), 0);
@@ -6138,10 +6120,10 @@ thread_local! {
     static RC_DID_EMSG: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     static REX: core::cell::Cell<Rex> = const { core::cell::Cell::new(Rex::zeroed()) };
     static RSM: core::cell::Cell<SubMatch> = const { core::cell::Cell::new(SubMatch::zeroed()) };
-    static RE_EXTMATCH_IN: core::cell::Cell<*mut ExtMatch> =
-        const { core::cell::Cell::new(ptr::null_mut()) };
-    static RE_EXTMATCH_OUT: core::cell::Cell<*mut ExtMatch> =
-        const { core::cell::Cell::new(ptr::null_mut()) };
+    static RE_EXTMATCH_IN: core::cell::RefCell<Option<Rc<ExtMatch>>> =
+        const { core::cell::RefCell::new(None) };
+    static RE_EXTMATCH_OUT: core::cell::RefCell<Option<Rc<ExtMatch>>> =
+        const { core::cell::RefCell::new(None) };
     static REG_DO_EXTMATCH: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
 }
 
@@ -7233,5 +7215,41 @@ mod posix_char_class_tests {
         };
         let subs = super::Subs::default();
         assert!(super::state_in_list(&sl, &st, &subs));
+    }
+}
+
+#[cfg(test)]
+mod ext_match_tests {
+    use super::{ExtMatch, set_ext_in, set_ext_out, take_ext_out};
+    use std::rc::Rc;
+
+    #[test]
+    fn groups_keep_bytes_up_to_nul_and_absent_groups_are_none() {
+        let mut groups = ExtMatch::default();
+        groups.set_group(1, b"EOF");
+        groups.set_group(2, b"");
+        groups.set_group(3, b"ab\0cd");
+        assert_eq!(groups.group(0), None);
+        assert_eq!(groups.group(1), Some(c"EOF"));
+        assert_eq!(groups.group(2), Some(c""));
+        assert_eq!(groups.group(3), Some(c"ab"));
+        assert_eq!(groups.group(9), None);
+    }
+
+    #[test]
+    fn ext_out_is_taken_once_and_ext_in_shares_the_groups() {
+        let mut groups = ExtMatch::default();
+        groups.set_group(1, b"x");
+        set_ext_out(Some(Rc::new(groups)));
+        let taken = take_ext_out().expect("groups set");
+        assert!(take_ext_out().is_none());
+        set_ext_in(Some(Rc::clone(&taken)));
+        assert_eq!(Rc::strong_count(&taken), 2);
+        assert_eq!(
+            super::ext_in().as_deref().and_then(|g| g.group(1)),
+            Some(c"x")
+        );
+        set_ext_in(None);
+        assert_eq!(Rc::strong_count(&taken), 1);
     }
 }
