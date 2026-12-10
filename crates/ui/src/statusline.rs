@@ -1708,106 +1708,44 @@ fn stl_postprocess_buf(
     })
 }
 
-/// # Safety
-/// All item/output arrays and their native allocations remain live through post-processing.
-/// Output includes the native builder's reserved terminator and fill capacity.
-pub unsafe extern "C" fn reovim_stl_postprocess(
-    out: *mut u8,
-    capacity: usize,
-    output_length: usize,
-    maximum: i32,
-    fill: u32,
-    statuscolumn: *mut StatusColumn,
-    items: *mut StatusItem,
+/// Post-processes the formatted `out_buf` for the `count` builder items starting at `start`:
+/// truncation, separator fill, highlight and click records. Click commands of truncated items
+/// are freed and `count` shrinks to the native absolute cut index. Returns the display width.
+fn stl_postprocess(
+    out_buf: &mut [u8],
+    state: &mut retired::StatusBuilder,
     start: i32,
-    count: *mut i32,
-    highlight_records: *mut HighlightRecord,
-    highlights: *mut *mut HighlightRecord,
-    highlight_length: *mut usize,
-    click_records: *mut ClickRecord,
-    clicks: *mut *mut ClickRecord,
-    separators: *mut i32,
+    count: &mut i32,
+    (output_length, maximum, fill): (usize, i32, u32),
+    (want_highlights, want_clicks): (bool, bool),
+    (is_statuscolumn, arabic): (bool, bool),
 ) -> i32 {
-    let start_usize = start.max(0) as usize;
-    // SAFETY: Caller satisfies the statusline postprocess buffer and pointer ABI contracts.
-    let (out_buf, active_items, sep_slice, hl_out, click_out, count_slot, hl_len_slot, arabic) = unsafe {
-        let active_len = (*count).max(0) as usize;
-        let out_buf = core::slice::from_raw_parts_mut(out, capacity);
-        let active_items = if active_len == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(items.add(start_usize), active_len)
-        };
-        let sep_slice = if active_len == 0 {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(separators, active_len)
-        };
-        let hl_out = if highlights.is_null() {
-            None
-        } else {
-            *highlights = highlight_records;
-            Some(core::slice::from_raw_parts_mut(
-                highlight_records,
-                active_len + 1,
-            ))
-        };
-        let click_out = if clicks.is_null() {
-            None
-        } else {
-            *clicks = click_records;
-            Some(core::slice::from_raw_parts_mut(
-                click_records,
-                active_len + 1,
-            ))
-        };
-        let hl_len_slot = if highlight_length.is_null() {
-            None
-        } else {
-            Some(&mut *highlight_length)
-        };
-        let arabic = *crate::options::host::arabic_shape() != 0
-            && *crate::options::host::terminal_bidi() == 0;
-        (
-            out_buf,
-            active_items,
-            sep_slice,
-            hl_out,
-            click_out,
-            &mut *count,
-            hl_len_slot,
-            arabic,
-        )
-    };
+    let (active_items, separators, highlights, clicks) =
+        state.postprocess_views(start.max(0) as usize, (*count).max(0) as usize);
     let outcome = stl_postprocess_buf(
         out_buf,
         active_items,
         StlPostprocessRecords {
             start,
-            separators: sep_slice,
-            highlights: hl_out,
-            clicks: click_out,
+            separators,
+            highlights: want_highlights.then_some(highlights),
+            clicks: want_clicks.then_some(clicks),
         },
         output_length,
         maximum,
         fill,
-        (!statuscolumn.is_null(), arabic),
+        (is_statuscolumn, arabic),
     );
     if let Some(cut) = outcome.truncated_cut {
-        // SAFETY: `item.command` on `kind == 9` items was allocated by `reovim_xmemdupz`.
-        unsafe {
-            for item in &mut active_items[cut..] {
-                if item.kind == 9 {
-                    crate::allocation::reovim_xfree(item.command.cast());
-                    item.command = ptr::null_mut();
-                }
+        for item in &mut active_items[cut..] {
+            if item.kind == 9 {
+                // SAFETY: `kind == 9` commands are owned `reovim_xmemdupz` copies of click labels.
+                unsafe { crate::allocation::reovim_xfree(item.command.cast()) };
+                item.command = ptr::null_mut();
             }
         }
         // Preserve the native recursive-index assignment, including its absolute index.
-        *count_slot = start + cut as i32;
-    }
-    if let Some(hl_len) = hl_len_slot {
-        *hl_len = *count_slot as usize;
+        *count = start + cut as i32;
     }
     outcome.width
 }
@@ -1909,42 +1847,6 @@ fn stl_close_group_buf(
             (table, arabic),
         );
     });
-}
-
-/// # Safety
-/// Native builder item storage and output pointers remain live, with space for the terminator.
-pub unsafe extern "C" fn reovim_stl_close_group(
-    output: *mut *mut u8,
-    output_end: *mut u8,
-    items: *mut StatusItem,
-    group: i32,
-    current: i32,
-    fill: u32,
-) {
-    let group_idx = group as usize;
-    let current_idx = current.max(group + 1) as usize;
-    // SAFETY: Caller satisfies the statusline group-closing buffer and item array contracts.
-    let (out_slot, items_slice, begin, out_buf, mut out_pos, arabic) = unsafe {
-        let items_slice = core::slice::from_raw_parts_mut(items, current_idx);
-        let begin = items_slice[group_idx].start;
-        let out_slot = &mut *output;
-        let out_pos = (*out_slot).offset_from(begin) as usize;
-        let buf_len = output_end.offset_from(begin) as usize + 1;
-        let out_buf = core::slice::from_raw_parts_mut(begin, buf_len);
-        let arabic = *crate::options::host::arabic_shape() != 0
-            && *crate::options::host::terminal_bidi() == 0;
-        (out_slot, items_slice, begin, out_buf, out_pos, arabic)
-    };
-    stl_close_group_buf(
-        out_buf,
-        &mut out_pos,
-        items_slice,
-        group_idx,
-        begin,
-        fill,
-        arabic,
-    );
-    *out_slot = begin.wrapping_add(out_pos);
 }
 
 #[repr(C)]
@@ -3162,9 +3064,14 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let mut count = state.current - evaluation_start;
     state.current = evaluation_start;
     if used_format != format { crate::allocation::reovim_xfree(used_format.cast()); }
-    let width = reovim_stl_postprocess(out, capacity, output_length, maximum, fill,
-        statuscolumn, state.items_ptr(), evaluation_start, &mut count, state.highlights_ptr(),
-        highlights, highlight_length, state.clicks_ptr(), clicks, state.separators_ptr());
+    if !highlights.is_null() { *highlights = state.highlights_ptr(); }
+    if !clicks.is_null() { *clicks = state.clicks_ptr(); }
+    let arabic = *crate::options::host::arabic_shape() != 0
+        && *crate::options::host::terminal_bidi() == 0;
+    let width = stl_postprocess(out_buf, state, evaluation_start, &mut count,
+        (output_length, maximum, fill), (!highlights.is_null(), !clicks.is_null()),
+        (!statuscolumn.is_null(), arabic));
+    if !highlight_length.is_null() { *highlight_length = count as usize; }
     *status_hf::redraw_forbidden() = saved_forbidden;
     if option != INVALID_OPTION && reovim_base::editor_globals::did_emsg() > saved_errors {
         let default = crate::options::reovim_get_option_default(option, scope);
@@ -3446,9 +3353,59 @@ mod layout_tests {
         assert!(initial_cap >= 20);
         builder.grow();
         assert!(builder.capacity > initial_cap);
-        assert!(!builder.items_ptr().is_null());
-        assert!(!builder.highlights_ptr().is_null());
-        assert!(!builder.clicks_ptr().is_null());
+        assert_eq!(builder.items_mut().len(), builder.capacity);
+        assert_eq!(builder.groups_mut().len(), builder.capacity);
+        let (items, separators, highlights, clicks) = builder.postprocess_views(2, 3);
+        assert_eq!((items.len(), separators.len()), (3, 3));
+        assert_eq!((highlights.len(), clicks.len()), (4, 4));
+    }
+
+    #[test]
+    fn item_prefix_records_groups_clicks_and_eval_end() {
+        let mut guard = retired::StatusBuilderGuard::take();
+        let state = guard.get_mut();
+        state.current = 0;
+        let (mut depth, mut eval_depth) = (0, 1);
+        let output = ptr::null_mut();
+        let (used, prefix, action) =
+            apply_stl_item_prefix(b"-5.9(x", output, state, &mut depth, &mut eval_depth);
+        assert_eq!(used, 5);
+        assert_eq!((prefix.minimum, prefix.maximum), (-5, 9));
+        assert_eq!(
+            action,
+            ParsedStlPrefix::GroupStart {
+                minimum: -5,
+                maximum: 9
+            }
+        );
+        assert_eq!((state.current, depth, state.groups_mut()[0]), (1, 1, 0));
+        assert_eq!(
+            (state.items_mut()[0].kind, state.items_mut()[0].maximum),
+            (2, 9)
+        );
+        let (used, _, action) =
+            apply_stl_item_prefix(b"@Fn@", output, state, &mut depth, &mut eval_depth);
+        assert_eq!(used, 4);
+        assert!(matches!(
+            action,
+            ParsedStlPrefix::ClickLabel {
+                label_start: 1,
+                label_len: 2,
+                ..
+            }
+        ));
+        assert_eq!(state.items_mut()[1].kind, 9);
+        assert!(state.items_mut()[1].command.is_null());
+        let (used, _, action) =
+            apply_stl_item_prefix(b"}", output, state, &mut depth, &mut eval_depth);
+        assert_eq!(
+            (used, action, eval_depth, state.current),
+            (1, ParsedStlPrefix::EvalEnd, 0, 2)
+        );
+        let (used, _, action) =
+            apply_stl_item_prefix(b"f", output, state, &mut depth, &mut eval_depth);
+        assert_eq!((used, action, state.current), (0, ParsedStlPrefix::Item, 2));
+        state.current = 0;
     }
 
     #[test]

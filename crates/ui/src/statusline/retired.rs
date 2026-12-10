@@ -82,9 +82,24 @@ impl StatusBuilder {
     pub(super) fn items_mut(&mut self) -> &mut [StatusItem] {
         &mut self.items
     }
-    #[inline(always)]
-    pub(super) fn items_ptr(&mut self) -> *mut StatusItem {
-        self.items.as_mut_ptr()
+    /// Disjoint views for post-processing `len` items from `start`: those items, and the
+    /// separator, highlight and click record arrays (`len + 1` records, terminator included).
+    pub(super) fn postprocess_views(
+        &mut self,
+        start: usize,
+        len: usize,
+    ) -> (
+        &mut [StatusItem],
+        &mut [i32],
+        &mut [HighlightRecord],
+        &mut [ClickRecord],
+    ) {
+        (
+            &mut self.items[start..start + len],
+            &mut self.separators[..len],
+            &mut self.highlights[..len + 1],
+            &mut self.clicks[..len + 1],
+        )
     }
     #[inline(always)]
     pub(super) fn groups_mut(&mut self) -> &mut [i32] {
@@ -97,10 +112,6 @@ impl StatusBuilder {
     #[inline(always)]
     pub(super) fn clicks_ptr(&mut self) -> *mut ClickRecord {
         self.clicks.as_mut_ptr()
-    }
-    #[inline(always)]
-    pub(super) fn separators_ptr(&mut self) -> *mut i32 {
-        self.separators.as_mut_ptr()
     }
 }
 
