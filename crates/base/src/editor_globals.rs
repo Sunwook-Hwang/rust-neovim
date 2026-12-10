@@ -262,6 +262,7 @@ static VISUAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicI32 = AtomicI32::new(2);
 static SPELL_REDRAW_LNUM: AtomicI32 = AtomicI32::new(0);
 static UI_EVENT_NS_ID: AtomicU32 = AtomicU32::new(0);
+static REPEAT_LUAREF: AtomicI32 = AtomicI32::new(-2);
 static CURRENT_UI: AtomicU64 = AtomicU64::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -3442,6 +3443,19 @@ pub fn set_ui_event_ns_id(value: u32) {
     UI_EVENT_NS_ID.store(value, Ordering::Relaxed);
 }
 
+/// Lua function ref replayed by `.` after a `<Cmd>lua` mapping (`repeat_luaref`;
+/// default `LUA_NOREF` = `-2`).
+#[inline]
+pub fn repeat_luaref() -> i32 {
+    REPEAT_LUAREF.load(Ordering::Relaxed)
+}
+
+/// Set `repeat_luaref`.
+#[inline]
+pub fn set_repeat_luaref(value: i32) {
+    REPEAT_LUAREF.store(value, Ordering::Relaxed);
+}
+
 /// Channel id of the UI that last attached, gained focus or sent input
 /// (`current_ui`; `0` = none). Used by `:detach`/`:connect`.
 #[inline]
@@ -4841,6 +4855,15 @@ mod tests {
         assert_eq!(spell_redraw_lnum(), base + 5);
         set_spell_redraw_lnum(base);
         assert_eq!(spell_redraw_lnum(), base);
+    }
+
+    #[test]
+    fn repeat_luaref_defaults_to_noref() {
+        let base = repeat_luaref();
+        set_repeat_luaref(42);
+        assert_eq!(repeat_luaref(), 42);
+        set_repeat_luaref(base);
+        assert_eq!(repeat_luaref(), base);
     }
 
     #[test]

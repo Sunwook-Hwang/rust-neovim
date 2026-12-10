@@ -615,8 +615,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void
                 xfree(cmdline.cast());
             }
         } else if cmdchar == K_LUA {
-            let luaref =
-                super::read_global::<i32, _>(&crate::startup::globals_retired::repeat_luaref);
+            let luaref = reovim_base::editor_globals::repeat_luaref();
             crate::input::buffer::reovim_AppendNumberToRedobuff(luaref);
             AppendToRedobuff(s(c"\n"));
         }

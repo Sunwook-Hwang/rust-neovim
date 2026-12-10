@@ -122,11 +122,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn repeat_lua() -> MutGlobal<i32> {
-        MutGlobal(buffer_hf::repeat_lua())
-    }
-
-    #[inline(always)]
     pub(super) fn visual() -> MutGlobal<Position> {
         MutGlobal(buffer_hf::visual())
     }
@@ -2279,7 +2274,7 @@ export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     }
     let reference = parse_c_atoi(&buf[..len]);
     if may_repeat {
-        host::repeat_lua().set(reference);
+        reovim_base::editor_globals::set_repeat_luaref(reference);
     }
     host::call_lua_and_report(reference);
     true

@@ -463,12 +463,6 @@ pub mod buffer_hf {
         [-21328, -17744, -22783]
     }
     #[inline(always)]
-    pub(crate) fn repeat_lua() -> *mut i32 {
-        crate::startup::globals_retired::repeat_luaref
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn modifier_flags() -> [i32; 3] {
         [8, 2, 4]
     }

@@ -1901,8 +1901,6 @@ pub static pum_want: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static rdb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static repeat_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static repeat_luaref: SyncCell<Align8<8>> =
-    SyncCell::new(Align8([254, 255, 255, 255, 0, 0, 0, 0]));
 pub static resize_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static saved_cursor: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
