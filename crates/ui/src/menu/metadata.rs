@@ -100,13 +100,11 @@ pub(crate) fn reovim_menu_get_recursive(menu: Option<&Menu>, modes: i32) -> *mut
             }
         } else {
             let children = value::reovim_tv_list_alloc(-3);
-            let mut child = menu.children;
-            while !child.is_null() {
-                let item = reovim_menu_get_recursive(child.as_ref(), modes);
+            for child in menu.children() {
+                let item = reovim_menu_get_recursive(Some(child), modes);
                 if nonempty(item.as_ref()) {
                     value::reovim_tv_list_append_dict(children, item);
                 }
-                child = (*child).next;
             }
             add_list(dict, c"submenus", &mut *children);
         }
@@ -115,31 +113,27 @@ pub(crate) fn reovim_menu_get_recursive(menu: Option<&Menu>, modes: i32) -> *mut
 }
 
 pub(crate) fn reovim_menu_get(path: &CStr, modes: i32, list: &mut List) -> bool {
-    // SAFETY: `root_menu` is the live main-thread menu tree; `list` is a live mutable `List`.
-    unsafe {
-        let mut menu = *crate::startup::globals_retired::root_menu
-            .get()
-            .cast_const()
-            .cast::<*mut Menu>();
-        let has_path = !path.to_bytes().is_empty();
-        if has_path {
-            menu = reovim_find_menu(menu.as_mut(), path, modes);
-            if menu.is_null() {
-                return false;
-            }
-        }
-        while !menu.is_null() {
-            let item = reovim_menu_get_recursive(menu.as_ref(), modes);
+    let mut append = |menu: &Menu| {
+        let item = reovim_menu_get_recursive(Some(menu), modes);
+        // SAFETY: `item` is null or a fresh dict that `list` takes over.
+        unsafe {
             if nonempty(item.as_ref()) {
                 value::reovim_tv_list_append_dict(list, item);
             }
-            if has_path {
-                break;
-            }
-            menu = (*menu).next;
         }
-        true
+    };
+    if path.to_bytes().is_empty() {
+        super::ownership::with_root_menus(|menus| menus.for_each(&mut append));
+        return true;
     }
+    let found =
+        super::ownership::with_root_menus(|mut menus| reovim_find_menu(menus.next(), path, modes));
+    // SAFETY: `reovim_find_menu` returns null or a live node of the menu tree.
+    let Some(menu) = (unsafe { found.as_ref() }) else {
+        return false;
+    };
+    append(menu);
+    true
 }
 
 pub(crate) fn reovim_menuitem_getinfo(
@@ -153,12 +147,10 @@ pub(crate) fn reovim_menuitem_getinfo(
         if name.to_bytes().is_empty() {
             let list = value::reovim_tv_list_alloc(-3);
             add_list(dict, c"submenus", &mut *list);
-            let mut top: *const Menu = menu.map_or(ptr::null(), core::ptr::from_ref);
-            while !top.is_null() {
-                if !super::reovim_menu_is_hidden((*top).displayed) {
-                    value::reovim_tv_list_append_string(list, (*top).displayed, -1);
+            for top in super::ownership::Siblings::from_first(menu) {
+                if !super::reovim_menu_is_hidden(top.displayed) {
+                    value::reovim_tv_list_append_string(list, top.displayed, -1);
                 }
-                top = (*top).next;
             }
             return;
         }
@@ -196,10 +188,8 @@ pub(crate) fn reovim_menuitem_getinfo(
         } else {
             let list = value::reovim_tv_list_alloc(-3);
             add_list(dict, c"submenus", &mut *list);
-            let mut child = menu.children;
-            while !child.is_null() {
-                value::reovim_tv_list_append_string(list, (*child).displayed, -1);
-                child = (*child).next;
+            for child in menu.children() {
+                value::reovim_tv_list_append_string(list, child.displayed, -1);
             }
         }
     }

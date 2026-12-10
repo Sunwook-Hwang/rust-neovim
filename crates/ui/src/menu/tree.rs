@@ -159,9 +159,9 @@ pub(crate) unsafe fn reovim_remove_menu(
         1
     }
 }
-pub(crate) fn reovim_find_menu(menu: Option<&mut Menu>, path: &CStr, modes: i32) -> *mut Menu {
+pub(crate) fn reovim_find_menu(menu: Option<&Menu>, path: &CStr, modes: i32) -> *mut Menu {
     debug_assert!(!path.to_bytes().is_empty());
-    let mut menu: *mut Menu = menu.map_or(ptr::null_mut(), core::ptr::from_mut);
+    let mut menu: *mut Menu = menu.map_or(ptr::null_mut(), |menu| ptr::from_ref(menu).cast_mut());
     let mut saved = path.to_bytes_with_nul().to_vec();
     // SAFETY: `saved` is a NUL-terminated mutable buffer; `menu` traverses live main-thread `Menu` nodes.
     unsafe {

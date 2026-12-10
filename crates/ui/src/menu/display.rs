@@ -97,7 +97,7 @@ pub(crate) fn reovim_show_menus(path: &CStr, modes: i32) -> i32 {
                 .get()
                 .cast_const()
                 .cast::<*mut Menu>();
-            menu = reovim_find_menu(root.as_mut(), path, modes);
+            menu = reovim_find_menu(root.as_ref(), path, modes);
             if menu.is_null() {
                 return 0;
             }

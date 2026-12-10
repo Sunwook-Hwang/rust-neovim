@@ -66,22 +66,18 @@ pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: boo
             false,
             crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| b.as_ptr()),
         );
-        let mut menu = *crate::startup::globals_retired::root_menu
-            .get()
-            .cast_const()
-            .cast::<*mut Menu>();
-        while !menu.is_null() {
-            if super::reovim_menu_is_popup((*menu).name)
-                && super::prefix(
-                    (*menu).name.add(5),
-                    core::slice::from_raw_parts(name, mode_length),
-                )
-            {
-                break;
-            }
-            menu = (*menu).next;
-        }
-        if !menu.is_null() && !(*menu).children.is_null() {
+        let mode_name = core::slice::from_raw_parts(name, mode_length);
+        let popup = super::ownership::with_root_menus(|mut menus| {
+            menus
+                .find(|menu| {
+                    menu.name_bytes()
+                        .strip_prefix(b"PopUp")
+                        .is_some_and(|rest| rest.starts_with(mode_name))
+                })
+                .filter(|menu| !menu.children.is_null())
+                .map(|menu| core::ptr::from_ref(menu).cast_mut())
+        });
+        if let Some(menu) = popup {
             retired::pum_show_popupmenu(menu);
         }
     }

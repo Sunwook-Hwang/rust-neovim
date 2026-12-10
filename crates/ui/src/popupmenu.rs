@@ -1411,28 +1411,21 @@ pub fn reovim_pum_set_event_info(dictionary: Option<&mut crate::value::Dict>) {
     });
 }
 fn execute_menu(menu: &mut crate::menu::ownership::Menu, mode: i32) {
-    // SAFETY: `menu` is a live `Menu` tree on the main editor thread.
+    let selected = pum_state(|s| s.selected.get());
+    let Some(entry) = usize::try_from(selected).ok().and_then(|selected| {
+        menu.children()
+            .filter(|entry| entry.modes & entry.enabled & mode != 0)
+            .nth(selected)
+            .map(|entry| ptr::from_ref(entry).cast_mut())
+    }) else {
+        return;
+    };
+    let mut eap = Scratch::<EXARG_SIZE>::new();
+    let mut saved = Scratch::<SAVE_STATE_SIZE>::new();
+    // SAFETY: `entry` is a live node of `menu`'s tree; the scratch buffers are sized for
+    // `exarg_T` and `save_state_T`.
     unsafe {
-        let mut index = 0;
-        let mut entry = menu.children;
-        while !entry.is_null() {
-            if (*entry).modes & (*entry).enabled & mode != 0 {
-                let current = index;
-                index += 1;
-                if current == pum_state(|s| s.selected.get()) {
-                    let mut eap = Scratch::<EXARG_SIZE>::new();
-                    let mut saved = Scratch::<SAVE_STATE_SIZE>::new();
-                    crate::menu::execution::reovim_execute_menu(
-                        eap.as_ptr(),
-                        entry,
-                        -1,
-                        saved.as_ptr(),
-                    );
-                    break;
-                }
-            }
-            entry = (*entry).next;
-        }
+        crate::menu::execution::reovim_execute_menu(eap.as_ptr(), entry, -1, saved.as_ptr());
     }
 }
 fn show_external<'a>(
@@ -1914,24 +1907,15 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                 reovim_base::editor_globals::finish_op(),
             );
             let mut entries = PopupMenuEntries::new();
-            let mut entry = menu.children;
-            while let Some(entry_ref) = entry.as_ref() {
-                let displayed = entry_ref.displayed;
-                let is_sep = !displayed.is_null()
-                    && crate::text::menu_is_separator_bytes(
-                        CStr::from_ptr(displayed.cast()).to_bytes(),
-                    );
-                let text = if is_sep {
-                    c"".as_ptr().cast()
-                } else if entry_ref.modes & entry_ref.enabled & mode != 0 {
-                    displayed
-                } else {
-                    ptr::null_mut()
-                };
-                if !text.is_null() {
-                    entries.push(CStr::from_ptr(text.cast()).to_bytes_with_nul());
+            for entry in menu.children() {
+                let displayed = entry.displayed_cstr();
+                if displayed.is_some_and(|d| crate::text::menu_is_separator_bytes(d.to_bytes())) {
+                    entries.push(c"".to_bytes_with_nul());
+                } else if entry.modes & entry.enabled & mode != 0
+                    && let Some(text) = displayed
+                {
+                    entries.push(text.to_bytes_with_nul());
                 }
-                entry = entry_ref.next;
             }
             state.size.set(entries.items.len() as i32);
             if entries.items.is_empty() {

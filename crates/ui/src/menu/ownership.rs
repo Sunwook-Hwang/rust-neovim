@@ -42,6 +42,64 @@ impl Default for Menu {
         }
     }
 }
+/// The menus of one sibling list, following `next` from its first node.
+pub(crate) struct Siblings<'a> {
+    next: *mut Menu,
+    _tree: core::marker::PhantomData<&'a Menu>,
+}
+impl<'a> Iterator for Siblings<'a> {
+    type Item = &'a Menu;
+    fn next(&mut self) -> Option<&'a Menu> {
+        // SAFETY: Tree links are null or point at live nodes of the same tree, which the borrow
+        // this iterator came from keeps alive and unchanged.
+        let menu = unsafe { self.next.as_ref() }?;
+        self.next = menu.next;
+        Some(menu)
+    }
+}
+impl Menu {
+    /// The submenus and items of this menu, in display order.
+    pub(crate) fn children(&self) -> Siblings<'_> {
+        Siblings {
+            next: self.children,
+            _tree: core::marker::PhantomData,
+        }
+    }
+    /// The menu path component (`name` is always set on a tree node).
+    pub(crate) fn name_bytes(&self) -> &[u8] {
+        // SAFETY: Tree nodes own a NUL-terminated `name` for their whole life.
+        unsafe { core::ffi::CStr::from_ptr(self.name.cast()) }.to_bytes()
+    }
+    /// The displayed text, when the node has one.
+    pub(crate) fn displayed_cstr(&self) -> Option<&core::ffi::CStr> {
+        // SAFETY: A non-null `displayed` is a NUL-terminated string owned by the node.
+        (!self.displayed.is_null())
+            .then(|| unsafe { core::ffi::CStr::from_ptr(self.displayed.cast()) })
+    }
+}
+impl<'a> Siblings<'a> {
+    /// `first` and the menus after it in its sibling list.
+    pub(crate) fn from_first(first: Option<&'a Menu>) -> Self {
+        Self {
+            next: first.map_or(ptr::null_mut(), |menu| ptr::from_ref(menu).cast_mut()),
+            _tree: core::marker::PhantomData,
+        }
+    }
+}
+/// Runs `f` on the top-level menus. `f` must not change the menu tree.
+pub(crate) fn with_root_menus<R>(f: impl FnOnce(Siblings<'_>) -> R) -> R {
+    // SAFETY: `root_menu` is the main-thread head link of the menu tree.
+    let head = unsafe {
+        *crate::startup::globals_retired::root_menu
+            .get()
+            .cast_const()
+            .cast::<*mut Menu>()
+    };
+    f(Siblings {
+        next: head,
+        _tree: core::marker::PhantomData,
+    })
+}
 unsafe fn cluster_length(p: *const u8) -> i32 {
     unsafe {
         if *p == 0 {
