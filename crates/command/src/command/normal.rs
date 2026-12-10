@@ -413,8 +413,8 @@ pub(crate) extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
             super::ex_docmd_retired::beep_flush();
             return;
         }
-        let old = *native::from_register();
-        *native::from_register() = true;
+        let old = reovim_base::editor_globals::exec_from_reg();
+        reovim_base::editor_globals::set_exec_from_reg(true);
         loop {
             if super::ex_docmd_retired::stuff_empty() && (*native::type_buffer()).length <= old_len
             {
@@ -422,7 +422,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
             }
             super::services::command(ptr::null_mut(), native::ex_getter(), ptr::null_mut(), id(1));
         }
-        *native::from_register() = old;
+        reovim_base::editor_globals::set_exec_from_reg(old);
     }
 }
 /// # Safety

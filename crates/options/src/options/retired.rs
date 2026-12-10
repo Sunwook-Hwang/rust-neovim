@@ -36,7 +36,6 @@ use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 pub(crate) use crate::startup::globals_retired::escape_chars;
-use crate::startup::globals_retired::exec_from_reg;
 use crate::startup::globals_retired::km_startsel;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::new_last_cmdline;
@@ -1925,10 +1924,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn completion_default_grid_view() -> *mut c_void {
         default_gridview.get().cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_register_executing() -> *const bool {
-        (exec_from_reg.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_input_options_error() -> *const u8 {

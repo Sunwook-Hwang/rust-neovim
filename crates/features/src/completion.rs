@@ -5297,7 +5297,7 @@ safe_internal!(reovim_f_setcmdpos, (arguments:*mut crate::value::Value,result:*m
     }
 });
 safe_internal!(reovim_getexline, (character:i32,_cookie:*mut c_void,indent:i32,_concat:bool) -> *mut u8, {
-    if *crate::options::host::cmdline_register_executing() && crate::options::host::completion_peek_character()==b':' as i32 { crate::options::host::cmdline_get_character(); }
+    if reovim_base::editor_globals::exec_from_reg() && crate::options::host::completion_peek_character()==b':' as i32 { crate::options::host::cmdline_get_character(); }
     reovim_command_line_enter(character,1,indent,true)
 });
 

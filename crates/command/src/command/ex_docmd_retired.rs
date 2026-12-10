@@ -1826,12 +1826,6 @@ pub mod normal_native {
         .cast()
     }
     #[inline]
-    pub(crate) fn from_register() -> *mut bool {
-        crate::startup::globals_retired::exec_from_reg
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn maximum_depth() -> *const i64 {
         crate::startup::globals_retired::p_mmd
             .get()

@@ -928,7 +928,6 @@ pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4
 pub static emsg_assert_fails_context: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static emsg_assert_fails_msg: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static escape_chars: SyncCell<MutPtr> = SyncCell::new(cstr_mut(b" \t\\\"|\0"));
-pub static exec_from_reg: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static exiting: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static fdo_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static fenc_default: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

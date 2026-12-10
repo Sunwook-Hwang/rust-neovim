@@ -221,6 +221,7 @@ static IN_ASSERT_FAILS: AtomicBool = AtomicBool::new(false);
 static NEED_CLR_EOS: AtomicBool = AtomicBool::new(false);
 static MSG_NOWAIT: AtomicBool = AtomicBool::new(false);
 static MSG_NO_MORE: AtomicBool = AtomicBool::new(false);
+static EXEC_FROM_REG: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2899,6 +2900,18 @@ pub fn set_msg_no_more(value: bool) {
     MSG_NO_MORE.store(value, Ordering::Relaxed);
 }
 
+/// True while `:@r` executes register lines as Ex commands (a leading `:` is skipped on read).
+#[inline]
+pub fn exec_from_reg() -> bool {
+    EXEC_FROM_REG.load(Ordering::Relaxed)
+}
+
+/// Set the executing-register-as-Ex flag.
+#[inline]
+pub fn set_exec_from_reg(value: bool) {
+    EXEC_FROM_REG.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3908,6 +3921,16 @@ mod tests {
         set_msg_no_more(false);
         assert!(!msg_no_more());
         set_msg_no_more(base);
+    }
+
+    #[test]
+    fn exec_from_reg_set_clear_roundtrip() {
+        let base = exec_from_reg();
+        set_exec_from_reg(true);
+        assert!(exec_from_reg());
+        set_exec_from_reg(false);
+        assert!(!exec_from_reg());
+        set_exec_from_reg(base);
     }
 
     #[test]
