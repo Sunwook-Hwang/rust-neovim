@@ -87,7 +87,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         if reovim_base::editor_globals::no_check_timestamps() > 0 {
             return 0;
         }
-        if focus != 0 && *retired::did_check_timestamps_ptr() {
+        if focus != 0 && reovim_base::editor_globals::did_check_timestamps() {
             reovim_base::editor_globals::set_need_check_timestamps(true);
             return 0;
         }
@@ -103,7 +103,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             return 0;
         }
         reovim_base::editor_globals::adjust_no_wait_return(1);
-        *retired::did_check_timestamps_ptr() = true;
+        reovim_base::editor_globals::set_did_check_timestamps(true);
         ALREADY_WARNED.store(false, Ordering::Relaxed);
         let mut did = 0;
         let mut b = *crate::value::window::host::first_buffer();

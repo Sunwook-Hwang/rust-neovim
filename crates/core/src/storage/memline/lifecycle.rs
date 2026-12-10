@@ -29,12 +29,6 @@ pub(crate) fn directory() -> *mut *mut u8 {
     crate::startup::globals_retired::p_dir.get().cast()
 }
 #[inline(always)]
-pub(crate) fn did_check() -> *mut bool {
-    crate::startup::globals_retired::did_check_timestamps
-        .get()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn version() -> *const *mut u8 {
     crate::value::abi_types::Versions.get().cast_const().cast()
 }
@@ -716,7 +710,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                     })
             {
                 preserve(buf_ref, false, fsync, false);
-                *did_check() = false;
+                reovim_base::editor_globals::set_did_check_timestamps(false);
                 reovim_base::editor_globals::set_need_check_timestamps(true);
             }
             if let Some(mf_now) = buf_ref.read_linked::<MemfileTag>(buf::MEMFILE)

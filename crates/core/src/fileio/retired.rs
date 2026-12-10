@@ -481,10 +481,6 @@ pub(super) fn undo_limit() -> i64 {
     unsafe { *globals_retired::p_ur.get().cast_const().cast::<i64>() }
 }
 
-pub(super) fn did_check_timestamps_ptr() -> *mut bool {
-    globals_retired::did_check_timestamps.get().cast()
-}
-
 pub(super) fn autoread_ptr() -> *const i32 {
     globals_retired::p_ar.get().cast_const().cast()
 }

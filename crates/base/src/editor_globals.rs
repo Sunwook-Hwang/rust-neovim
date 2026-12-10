@@ -227,6 +227,7 @@ static QUIT_MORE: AtomicBool = AtomicBool::new(false);
 static STDERR_ISATTY: AtomicBool = AtomicBool::new(true);
 static RECOVERYMODE: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_FORWARD_STDIN: AtomicBool = AtomicBool::new(false);
+static DID_CHECK_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2977,6 +2978,18 @@ pub fn set_ui_client_forward_stdin(value: bool) {
     UI_CLIENT_FORWARD_STDIN.store(value, Ordering::Relaxed);
 }
 
+/// True once file timestamps were checked for the current command (avoids re-checking on every focus/stuff-empty event).
+#[inline]
+pub fn did_check_timestamps() -> bool {
+    DID_CHECK_TIMESTAMPS.load(Ordering::Relaxed)
+}
+
+/// Set the timestamps-already-checked flag.
+#[inline]
+pub fn set_did_check_timestamps(value: bool) {
+    DID_CHECK_TIMESTAMPS.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4046,6 +4059,16 @@ mod tests {
         set_ui_client_forward_stdin(false);
         assert!(!ui_client_forward_stdin());
         set_ui_client_forward_stdin(base);
+    }
+
+    #[test]
+    fn did_check_timestamps_set_clear_roundtrip() {
+        let base = did_check_timestamps();
+        set_did_check_timestamps(true);
+        assert!(did_check_timestamps());
+        set_did_check_timestamps(false);
+        assert!(!did_check_timestamps());
+        set_did_check_timestamps(base);
     }
 
     #[test]

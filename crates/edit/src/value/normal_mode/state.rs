@@ -329,10 +329,6 @@ fn normal_invert_horizontal(s: &mut NormalState) {
     refresh_index(s);
 }
 
-fn clear_did_timestamps() {
-    write_global(&globals::did_check_timestamps, false);
-}
-
 fn check_timestamps_now() {
     // SAFETY: Single-threaded editor runtime; fileio timestamp state is initialized.
     unsafe {
@@ -355,7 +351,7 @@ fn normal_check_stuff_buffer() {
     if !buffer::reovim_stuff_empty() {
         return;
     }
-    clear_did_timestamps();
+    reovim_base::editor_globals::set_did_check_timestamps(false);
     if reovim_base::editor_globals::need_check_timestamps() {
         check_timestamps_now();
     }

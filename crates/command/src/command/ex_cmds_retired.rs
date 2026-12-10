@@ -625,11 +625,6 @@ pub(crate) mod shell_native {
             .cast_const()
             .cast::<i32>()
     }
-    pub(crate) fn did_timestamps() -> *mut bool {
-        crate::startup::globals_retired::did_check_timestamps
-            .get()
-            .cast::<bool>()
-    }
     pub(crate) fn temp_files() -> *const i32 {
         crate::startup::globals_retired::p_stmp
             .get()

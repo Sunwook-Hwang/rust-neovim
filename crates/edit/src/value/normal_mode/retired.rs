@@ -1763,10 +1763,6 @@ pub(crate) mod host_retired {
         globals::km_startsel.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn did_timestamps() -> *mut bool {
-        globals::did_check_timestamps.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn foldopen_flags() -> *const u32 {
         globals::fdo_flags.get().cast_const().cast()
     }

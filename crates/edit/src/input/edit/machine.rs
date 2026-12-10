@@ -249,9 +249,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
                 .cast::<bool>() = true;
         }
         if buffer::reovim_stuff_empty() {
-            *crate::startup::globals_retired::did_check_timestamps
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_did_check_timestamps(false);
             if reovim_base::editor_globals::need_check_timestamps() {
                 crate::input::edit::retired::reovim_insert_timestamps(0);
             }
