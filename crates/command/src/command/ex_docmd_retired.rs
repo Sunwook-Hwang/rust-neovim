@@ -1989,24 +1989,6 @@ pub(crate) mod commandline_native {
         commandline_recursive_ptr()
     }
     #[inline]
-    pub(crate) fn repeat() -> *mut *mut u8 {
-        crate::startup::globals_retired::repeat_cmdline
-            .get()
-            .cast::<*mut u8>()
-    }
-    #[inline]
-    pub(crate) fn last() -> *mut *mut u8 {
-        crate::startup::globals_retired::last_cmdline
-            .get()
-            .cast::<*mut u8>()
-    }
-    #[inline]
-    pub(crate) fn new_last() -> *mut *mut u8 {
-        crate::startup::globals_retired::new_last_cmdline
-            .get()
-            .cast::<*mut u8>()
-    }
-    #[inline]
     pub(crate) fn find_breakpoint(file: bool, name: *const u8, line: i32) -> i32 {
         // SAFETY: `dbg_find_breakpoint` accepts a NUL-terminated name on the editor main thread.
         unsafe { dbg_find_breakpoint(file, name.cast_mut(), line) }

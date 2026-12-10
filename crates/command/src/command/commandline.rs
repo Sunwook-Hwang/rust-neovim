@@ -268,9 +268,11 @@ pub unsafe fn reovim_do_cmdline(
                 };
                 if count == 1 && equal(ex_getter) {
                     if super::ex_docmd_retired::reovim_commandline_has_ui() {
+                        let last = reovim_base::editor_globals::LAST_CMDLINE.get();
                         super::ex_docmd_retired::ui_ext_cmdline_block_append(
                             0,
-                            *commandline_native::last(),
+                            last.as_deref()
+                                .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast()),
                         );
                         did_block = true;
                     }
@@ -296,12 +298,9 @@ pub unsafe fn reovim_do_cmdline(
                     super::ex_docmd_retired::ui_ext_cmdline_block_append(indent as usize, next);
                 }
                 if flags & 0x20 != 0 {
-                    reovim_xfree((*commandline_native::repeat()).cast());
-                    *commandline_native::repeat() = if count == 0 {
-                        reovim_xstrdup(next)
-                    } else {
-                        ptr::null_mut()
-                    };
+                    reovim_base::editor_globals::REPEAT_CMDLINE.replace(
+                        (count == 0).then(|| core::ffi::CStr::from_ptr(next.cast()).to_owned()),
+                    );
                 }
             } else if copy.is_null() {
                 next = reovim_xstrdup(next);
@@ -357,10 +356,10 @@ pub unsafe fn reovim_do_cmdline(
             if next.is_null() {
                 reovim_xfree(copy.cast());
                 copy = ptr::null_mut();
-                if equal(ex_getter) && !(*commandline_native::new_last()).is_null() {
-                    reovim_xfree((*commandline_native::last()).cast());
-                    *commandline_native::last() = *commandline_native::new_last();
-                    *commandline_native::new_last() = ptr::null_mut();
+                if equal(ex_getter)
+                    && let Some(new_last) = reovim_base::editor_globals::NEW_LAST_CMDLINE.take()
+                {
+                    reovim_base::editor_globals::LAST_CMDLINE.replace(Some(new_last));
                 }
             } else {
                 ptr::copy(next, copy, string_len(next) + 1);

@@ -5846,7 +5846,7 @@ safe_internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_
             let history=state_load::<i32>(state,15);let length=command_load::<i32>(line,2);
             if history!=constants[0] && length!=0 && first!=0 && (state_load::<bool>(state,4) || history==constants[1]) {
                 crate::options::host::cmdline_history_add(history,command_load(line,0),length as usize,true,if history==constants[1] { first } else { 0 });
-                if first==b':' as i32 { crate::allocation::xfree((*crate::options::host::cmdline_last_command()).cast());*crate::options::host::cmdline_last_command()=command_copy_bounded(command_load(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),0),command_load::<i32>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),2) as usize); }
+                if first==b':' as i32 { let copy=command_copy_bounded(command_load(line,0),length as usize);reovim_base::editor_globals::NEW_LAST_CMDLINE.replace(Some(core::ffi::CStr::from_ptr(copy.cast()).to_owned()));crate::allocation::xfree(copy.cast()); }
             }
             if state_load::<bool>(state,18) { reovim_abandon_cmdline(); }
         }

@@ -217,19 +217,6 @@ pub mod reg_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn last_command() -> *const *mut u8 {
-        crate::startup::globals_retired::last_cmdline
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn new_command() -> *mut *mut u8 {
-        crate::startup::globals_retired::new_last_cmdline
-            .get()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn command_height() -> *const i64 {
         crate::startup::globals_retired::p_ch
             .get()
@@ -1040,9 +1027,9 @@ export!(safe reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->
     REG_STATE.with(|s| s.last_executed.set(name));
     if name==95 {return 1;}
     if name==58 {
-        if (*reg_hf::last_command()).is_null() {host::execution_error(1);return 0;}
-        crate::input::free((*reg_hf::new_command()).cast());*reg_hf::new_command()=ptr::null_mut();
-        let escaped=crate::text_unicode::reovim_text_escape(*reg_hf::last_command(),
+        let Some(last)=reovim_base::editor_globals::LAST_CMDLINE.get() else {host::execution_error(1);return 0;};
+        reovim_base::editor_globals::NEW_LAST_CMDLINE.take();
+        let escaped=crate::text_unicode::reovim_text_escape(last.as_ptr().cast(),
             c"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f".as_ptr().cast(),
             22,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0,crate::options::retired::xmalloc);
         let text=if reovim_base::editor_globals::visual_active() && CStr::from_ptr(escaped.cast()).to_bytes().starts_with(b"'<,'>") {escaped.add(5)} else {escaped};
@@ -1111,7 +1098,10 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
         37=>{if error {host::check_filename();}*output= *(*reg_hf::current_buffer()).cast::<u8>().add(FILENAME_OFFSET).cast::<*mut u8>();}
         35=>*output=host::alternate_filename(error),
         61=>{*output=reovim_get_expr_line();*allocated=true;}
-        58=>{if (*reg_hf::last_command()).is_null() && error {host::execution_error(1);}*output= *reg_hf::last_command();}
+        58=>match reovim_base::editor_globals::LAST_CMDLINE.get() {
+            Some(last)=>{*output=duplicate(last.to_bytes());*allocated=true;}
+            None=>if error {host::execution_error(1);},
+        },
         47=>{if retired::last_search_pat().is_null() && error {host::execution_error(3);}*output=retired::last_search_pat();}
         46=>{*output=super::edit::reovim_get_last_insert_save();*allocated=true;if (*output).is_null() && error {host::execution_error(2);}}
         6|16=>{

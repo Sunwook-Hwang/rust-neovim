@@ -599,20 +599,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void
             }
             AppendToRedobuff(s(c"\n"));
         } else if cmdchar == i32::from(b':') || cmdchar == K_COMMAND {
-            let cmdline = super::swap_global(
-                &crate::startup::globals_retired::repeat_cmdline,
-                ptr::null_mut::<u8>(),
-            );
-            if cmdline.is_null() {
-                crate::input::buffer::reovim_ResetRedobuff();
-            } else {
+            if let Some(repeat) = reovim_base::editor_globals::REPEAT_CMDLINE.take() {
+                let text = repeat.as_ptr().cast::<u8>();
                 if cmdchar == i32::from(b':') {
-                    AppendToRedobuffLit(cmdline, -1);
+                    AppendToRedobuffLit(text, -1);
                 } else {
-                    AppendToRedobuffSpec(cmdline);
+                    AppendToRedobuffSpec(text);
                 }
                 AppendToRedobuff(s(c"\n"));
-                xfree(cmdline.cast());
+            } else {
+                crate::input::buffer::reovim_ResetRedobuff();
             }
         } else if cmdchar == K_LUA {
             let luaref = reovim_base::editor_globals::repeat_luaref();

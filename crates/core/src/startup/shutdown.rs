@@ -207,18 +207,8 @@ pub(crate) fn reovim_free_all_mem() {
         }
         clear_sb_text(true);
         let allocation = &reovim_allocation_host;
-        (allocation.free)(
-            (*crate::startup::globals_retired::last_cmdline
-                .get()
-                .cast::<*mut u8>())
-            .cast(),
-        );
-        (allocation.free)(
-            (*crate::startup::globals_retired::new_last_cmdline
-                .get()
-                .cast::<*mut u8>())
-            .cast(),
-        );
+        reovim_base::editor_globals::LAST_CMDLINE.take();
+        reovim_base::editor_globals::NEW_LAST_CMDLINE.take();
         set_keep_msg(ptr::null(), 0);
         *crate::startup::globals_retired::p_hi.get().cast::<i64>() = 0;
         init_history();

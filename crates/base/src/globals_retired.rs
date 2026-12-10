@@ -445,7 +445,6 @@ pub static hlf_names: [MutPtr; 76] = [
 ];
 pub static jop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static langmap_mapchar: SyncCell<Align8<256>> = SyncCell::new(Align8([0; 256]));
-pub static last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static last_cursormoved_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lastbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lastused_tabpage: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -465,7 +464,6 @@ pub static msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
 pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
 pub static namespace_ids: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
-pub static new_last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static next_namespace_id: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
@@ -1271,7 +1269,6 @@ pub static pum_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
 ]));
 pub static rdb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static repeat_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static resize_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static screen_search_hl: SyncCell<Align8<232>> = SyncCell::new(Align8([0; 232]));

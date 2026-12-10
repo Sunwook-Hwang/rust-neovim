@@ -571,12 +571,15 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
             }
         }
         let insert = super::super::edit::reovim_get_last_insert();
+        let last_cmdline = reovim_base::editor_globals::LAST_CMDLINE.get();
         for index in 0..3 {
             let (name, text, skip, prefix) = match index {
                 0 => (b'.', insert.data, true, c"\n  c  \".   ".as_ptr()),
                 1 => (
                     b':',
-                    *super::reg_hf::last_command(),
+                    last_cmdline
+                        .as_deref()
+                        .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast()),
                     false,
                     c"\n  c  \":   ".as_ptr(),
                 ),

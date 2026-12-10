@@ -242,6 +242,56 @@ pub static HIGHLIGHT_USER: UserHlAttrs = UserHlAttrs::new();
 /// status lines (`highlight_stlnc`).
 pub static HIGHLIGHT_STLNC: UserHlAttrs = UserHlAttrs::new();
 
+/// An owned, optional C string global (a C `char *` that is either NULL or
+/// an allocated string). Values are copied in and out; no borrow outlives a call.
+pub struct CStringCell(std::sync::Mutex<Option<std::ffi::CString>>);
+
+impl CStringCell {
+    const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<std::ffi::CString>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Copy of the current string.
+    #[inline]
+    pub fn get(&self) -> Option<std::ffi::CString> {
+        self.lock().clone()
+    }
+
+    /// Whether a string is set.
+    #[inline]
+    pub fn is_set(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// Store `value`, returning the previous string.
+    #[inline]
+    pub fn replace(&self, value: Option<std::ffi::CString>) -> Option<std::ffi::CString> {
+        core::mem::replace(&mut *self.lock(), value)
+    }
+
+    /// Clear the string, returning it.
+    #[inline]
+    pub fn take(&self) -> Option<std::ffi::CString> {
+        self.lock().take()
+    }
+}
+
+/// Last executed `:` command line, the `":` register (`last_cmdline`).
+pub static LAST_CMDLINE: CStringCell = CStringCell::new();
+
+/// Command line just entered; becomes [`LAST_CMDLINE`] once it has run
+/// (`new_last_cmdline`).
+pub static NEW_LAST_CMDLINE: CStringCell = CStringCell::new();
+
+/// `:` command line that `.` repeats (`repeat_cmdline`).
+pub static REPEAT_CMDLINE: CStringCell = CStringCell::new();
+
 /// Start of the Visual area (`VIsual`); the other end is the cursor. Only
 /// meaningful while Visual mode is active or for `gv`-style reselection.
 pub static VISUAL: PositionCell = PositionCell::new();
@@ -3843,6 +3893,20 @@ mod tests {
         table.set(0, 7);
         table.set(8, 42);
         assert_eq!((table.get(0), table.get(1), table.get(8)), (7, 0, 42));
+    }
+
+    #[test]
+    fn cstring_cell_replace_take() {
+        let cell = CStringCell::new();
+        assert!(!cell.is_set());
+        assert_eq!(cell.replace(Some(c"echo 1".into())), None);
+        assert_eq!(cell.get().as_deref(), Some(c"echo 1"));
+        assert_eq!(
+            cell.replace(Some(c"echo 2".into())).as_deref(),
+            Some(c"echo 1")
+        );
+        assert_eq!(cell.take().as_deref(), Some(c"echo 2"));
+        assert!(!cell.is_set());
     }
 
     #[test]

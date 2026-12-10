@@ -34,7 +34,6 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::msg_grid_adj;
-use crate::startup::globals_retired::new_last_cmdline;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::opt_bkc_values;
 pub(crate) use crate::startup::globals_retired::opt_bt_values;
@@ -1928,10 +1927,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_enter_constants() -> *const i32 {
         CMDLINE_ENTER_CONSTANTS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_last_command() -> *mut *mut u8 {
-        new_last_cmdline.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_tabline() -> *const *mut u8 {
