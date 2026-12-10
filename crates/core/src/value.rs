@@ -572,6 +572,12 @@ impl<'a> ListMut<'a> {
         unsafe { ptr.as_mut().map(Self) }
     }
 
+    /// Allocates a new empty list with capacity hint `len` (`tv_list_alloc`).
+    #[inline]
+    pub fn alloc(len: isize) -> Option<ListMut<'static>> {
+        List::alloc_new(len).map(ListMut)
+    }
+
     /// Returns the raw `*mut List` pointer for interop.
     #[inline]
     pub fn as_ptr(&mut self) -> *mut List {

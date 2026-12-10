@@ -1121,9 +1121,7 @@ fn buffer_sign_marks(buffer: BufferRef, line: i32, id: i32, ns: i64) -> Vec<crat
 }
 
 pub(crate) fn get_buffer_signs(buffer: BufferRef) -> *mut List {
-    // SAFETY: `reovim_tv_list_alloc(-3)` returns a live `List` on the main editor thread.
-    let mut list = unsafe { value::ListMut::from_raw(value::reovim_tv_list_alloc(-3)) }
-        .expect("buffer signs list alloc");
+    let mut list = value::ListMut::alloc(-3).expect("buffer signs list alloc");
     for mark in buffer_sign_marks(buffer, 0, 0, u32::MAX as i64) {
         list.append_dict(sign_get_placed_info_dict_mut(mark));
     }
@@ -1136,16 +1134,11 @@ pub(crate) fn sign_get_placed_in_buf(
     line: i32,
     id: i32,
     group: Option<&CStr>,
-    out: &mut List,
+    out: &mut value::ListMut<'_>,
 ) {
     let ns = group_get_ns(group);
-    // SAFETY: `buffer` is a live `BufferRef` and `out` is a live writable `List` on the main thread.
-    let (nr, mut out_list) = unsafe {
-        (
-            buffer.number(),
-            value::ListMut::from_raw(out).expect("non-null List"),
-        )
-    };
+    // SAFETY: `buffer` is a live `BufferRef` on the main editor thread.
+    let nr = unsafe { buffer.number() };
     let mut dict = value::DictMut::alloc().expect("sign placed buf dict alloc");
     dict.add_number(b"bufnr", i64::from(nr));
     let mut signs = Vec::new();
@@ -1158,7 +1151,7 @@ pub(crate) fn sign_get_placed_in_buf(
             list.append_dict(sign_get_placed_info_dict_mut(mark));
         }
     });
-    out_list.append_dict(dict);
+    out.append_dict(dict);
 }
 
 pub(crate) fn sign_get_placed(
@@ -1166,7 +1159,7 @@ pub(crate) fn sign_get_placed(
     line: i32,
     id: i32,
     group: Option<&CStr>,
-    out: &mut List,
+    out: &mut value::ListMut<'_>,
 ) {
     if let Some(buf) = buffer {
         sign_get_placed_in_buf(buf, line, id, group, out);

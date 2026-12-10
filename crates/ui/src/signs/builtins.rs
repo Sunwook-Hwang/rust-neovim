@@ -213,10 +213,7 @@ pub(crate) fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
             }
         }
     }
-    // SAFETY: `out.as_ptr()` is a freshly allocated live `List` on the main editor thread.
-    unsafe {
-        sign_get_placed(buf, line, id, group, &mut *out.as_ptr());
-    }
+    sign_get_placed(buf, line, id, group, &mut out);
 }
 
 pub(crate) fn f_sign_jump(args: &mut [Value], ret: &mut Value) {
