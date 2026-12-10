@@ -731,10 +731,6 @@ pub fn message_row() -> *const i32 {
     globals::msg_row.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn message_scrolled() -> *const i32 {
-    globals::msg_scrolled.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn match_position() -> *mut crate::value::mbyte::Position {
     reovim_search_match_position.with(|cell| cell.as_ptr())
 }
@@ -850,10 +846,6 @@ pub(super) fn columns_val() -> i32 {
 #[inline(always)]
 pub(super) fn message_row_val() -> i32 {
     read_global(&globals::msg_row)
-}
-#[inline(always)]
-pub(super) fn message_scrolled_val() -> i32 {
-    read_global(&globals::msg_scrolled)
 }
 #[inline(always)]
 pub(super) fn is_interrupted() -> bool {

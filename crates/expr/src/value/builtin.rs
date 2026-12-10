@@ -81,7 +81,7 @@ fn read_state_flags() -> StateFlags {
             crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending(),
             crate::value::expression::evaluator::funcs_retired::native::ins_compl_active(),
             !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state(),
-            *bfr::message_scrolled() > 0,
+            reovim_base::editor_globals::msg_scrolled() > 0,
         )
     };
     StateFlags {

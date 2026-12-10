@@ -93,7 +93,7 @@ pub(super) fn report(
         }
         if internal
             || reovim_base::editor_globals::restart_edit() != 0
-            || (*crate::message::host::scrolled() != 0
+            || (reovim_base::editor_globals::msg_scrolled() != 0
                 && !reovim_base::editor_globals::need_wait_return())
         {
             reovim_set_keep_msg(shown, 0);

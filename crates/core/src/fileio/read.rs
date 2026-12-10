@@ -404,7 +404,7 @@ impl Reader {
             self.i.formats = self.read_formats();
             if !self.i.buffer() {
                 let saved = reovim_base::editor_globals::msg_scroll();
-                let n = *crate::message::host::scrolled();
+                let n = reovim_base::editor_globals::msg_scrolled();
                 if !self.i.stdin() {
                     close(self.i.fd);
                 }
@@ -440,7 +440,7 @@ impl Reader {
                 {
                     cur.write(buf::OP_START, old);
                 }
-                if *crate::message::host::scrolled() == n {
+                if reovim_base::editor_globals::msg_scrolled() == n {
                     reovim_base::editor_globals::set_msg_scroll(saved);
                 }
                 if reovim_upcall_feat_ex_aborting() {

@@ -770,7 +770,7 @@ safe_internal!(reovim_cmd_screencol, (position:i32) -> i32, {
     column
 });
 safe_internal!(reovim_compute_cmdrow, () -> (), {
-    let row = if reovim_base::editor_globals::exmode_active() || *crate::value::window::host::msg_scrolled() != 0 { *crate::value::window::host::rows() - 1 }
+    let row = if reovim_base::editor_globals::exmode_active() || reovim_base::editor_globals::msg_scrolled() != 0 { *crate::value::window::host::rows() - 1 }
         else {
             let window = core::iter::successors(lastwin_live(), |w| w.prev())
                 .find(|w| !w.is_floating())
@@ -907,7 +907,7 @@ safe_internal!(reovim_cmdline_screen_cleared, () -> (), {
 });
 safe_internal!(reovim_abandon_cmdline, () -> (), {
     reovim_dealloc_cmdbuff();
-    if *crate::value::window::host::msg_scrolled() == 0 { reovim_compute_cmdrow(); }
+    if reovim_base::editor_globals::msg_scrolled() == 0 { reovim_compute_cmdrow(); }
     if !command_load::<bool>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),23) {
         crate::options::host::empty_message();
         reovim_base::editor_globals::set_redraw_cmdline(true);
@@ -5256,8 +5256,8 @@ safe_export!(reovim_redraw_wildmenu, (xp:*mut c_void,count:i32,matches:*mut *mut
     let mut row = *crate::value::window::host::cmdline_row()-1;
     if row>=0 {
         if *crate::options::host::wildmenu_showing()==0 {
-            if *crate::value::window::host::msg_scrolled()>0 {
-                if *crate::value::window::host::cmdline_row()== *crate::value::window::host::rows()-1 { crate::options::host::completion_message_scroll_up(false,false);*crate::value::window::host::msg_scrolled().cast_mut()+=1; }
+            if reovim_base::editor_globals::msg_scrolled()>0 {
+                if *crate::value::window::host::cmdline_row()== *crate::value::window::host::rows()-1 { crate::options::host::completion_message_scroll_up(false,false);reovim_base::editor_globals::adjust_msg_scrolled(1); }
                 else { *crate::value::window::host::cmdline_row()+=1;row+=1; }
                 *crate::options::host::wildmenu_showing()=2;
             } else {

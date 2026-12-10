@@ -210,6 +210,7 @@ static TRYLEVEL: AtomicI32 = AtomicI32::new(0);
 static DID_THROW: AtomicBool = AtomicBool::new(false);
 static NEED_WAIT_RETURN: AtomicBool = AtomicBool::new(false);
 static NO_WAIT_RETURN: AtomicI32 = AtomicI32::new(0);
+static MSG_SCROLLED: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2726,6 +2727,24 @@ pub fn adjust_no_wait_return(delta: i32) {
     NO_WAIT_RETURN.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// Number of screen lines the message area scrolled up (`msg_scrolled`).
+#[inline]
+pub fn msg_scrolled() -> i32 {
+    MSG_SCROLLED.load(Ordering::Relaxed)
+}
+
+/// Set `msg_scrolled` (reset after a redraw clears the scrolled messages).
+#[inline]
+pub fn set_msg_scrolled(value: i32) {
+    MSG_SCROLLED.store(value, Ordering::Relaxed);
+}
+
+/// Add `delta` to `msg_scrolled` (wrapping, like the C `int` counter it replaces).
+#[inline]
+pub fn adjust_msg_scrolled(delta: i32) {
+    MSG_SCROLLED.fetch_add(delta, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3597,6 +3616,16 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn msg_scrolled_count_roundtrip() {
+        let base = msg_scrolled();
+        adjust_msg_scrolled(3);
+        assert_eq!(msg_scrolled(), base + 3);
+        set_msg_scrolled(0);
+        assert_eq!(msg_scrolled(), 0);
+        set_msg_scrolled(base);
     }
 
     #[test]

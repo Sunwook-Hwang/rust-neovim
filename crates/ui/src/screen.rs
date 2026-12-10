@@ -1632,7 +1632,9 @@ pub fn reovim_update_screen() -> i32 {
         if kind >= 50 || !(*h.default_grid()).valid {
             crate::compositor::reovim_ui_comp_set_screen_valid(false);
         }
-        if *MESSAGE_SCROLLED != 0 || SCREEN_FLAGS.with(|f| f.msg_grid_invalid.get()) {
+        if reovim_base::editor_globals::msg_scrolled() != 0
+            || SCREEN_FLAGS.with(|f| f.msg_grid_invalid.get())
+        {
             reovim_base::editor_globals::set_clear_cmdline(true);
             let rows = host::rows_val();
             let columns = host::columns_val();
@@ -1659,7 +1661,10 @@ pub fn reovim_update_screen() -> i32 {
             }
             (*msg_grid).throttled = false;
             let mut invalidated = false;
-            if kind == 40 && !crate::ui::reovim_ui_has(6) && *MESSAGE_SCROLLED != 0 {
+            if kind == 40
+                && !crate::ui::reovim_ui_has(6)
+                && reovim_base::editor_globals::msg_scrolled() != 0
+            {
                 invalidated = crate::compositor::reovim_ui_comp_set_screen_valid(false);
                 let def_grid = h.default_grid();
                 if !(*def_grid).line_offset.is_null() && (*def_grid).rows > 0 {
@@ -1704,7 +1709,7 @@ pub fn reovim_update_screen() -> i32 {
             if invalidated {
                 crate::compositor::reovim_ui_comp_set_screen_valid(true);
             }
-            *MESSAGE_SCROLLED = 0;
+            reovim_base::editor_globals::set_msg_scrolled(0);
             reovim_base::editor_globals::set_msg_scrolled_at_flush(0);
             reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
             reovim_base::editor_globals::set_need_wait_return(false);

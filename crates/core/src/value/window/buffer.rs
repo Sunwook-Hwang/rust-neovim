@@ -4088,7 +4088,7 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         } else if let Some(message) = super::host::fileinfo_truncate(out_slice)
             && (reovim_base::editor_globals::restart_edit() != 0
-                || (*super::host::msg_scrolled() != 0 && !reovim_base::editor_globals::need_wait_return()))
+                || (reovim_base::editor_globals::msg_scrolled() != 0 && !reovim_base::editor_globals::need_wait_return()))
         {
             super::host::fileinfo_keep_message(message);
         }

@@ -79,10 +79,6 @@ pub(crate) fn typebuf_length() -> *const i32 {
         .cast()
 }
 #[inline(always)]
-pub(crate) fn message_scrolled() -> *const i32 {
-    msg_scrolled.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn wild_menu() -> *const i32 {
     wild_menu_showing.get().cast_const().cast()
 }

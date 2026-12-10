@@ -134,9 +134,6 @@ pub(crate) const DISPLAY_TICK: *mut u64 =
 /// `&msg_did_scroll`
 pub(crate) const MESSAGE_DID_SCROLL: *mut bool =
     crate::startup::globals_retired::msg_did_scroll.get().cast();
-/// `&msg_scrolled`
-pub(crate) const MESSAGE_SCROLLED: *mut i32 =
-    crate::startup::globals_retired::msg_scrolled.get().cast();
 /// `offsetof(win_T, w_ns_hl_attr)`
 pub(crate) const WIN_NAMESPACE_ATTRS: usize = 40;
 /// `&must_redraw_pum`

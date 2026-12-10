@@ -2654,13 +2654,13 @@ pub(super) fn win_goto(live_win: Option<LiveWindow<'_>>) {
         && let Some(cur_tab) = super::host::curtab_live()
         && let Some(live_prev) = super::find_tabpage_win_live(cur_tab, prev_raw)
         && live_prev.read(win::CONCEAL) > 0
-        && super::host::msg_scrolled_val() == 0
+        && reovim_base::editor_globals::msg_scrolled() == 0
     {
         super::host::window_redraw_line_live(live_prev, live_prev.read(win::CURSOR).line);
     }
     if let Some(live_cur) = super::host::curwin_live()
         && live_cur.read(win::CONCEAL) > 0
-        && super::host::msg_scrolled_val() == 0
+        && reovim_base::editor_globals::msg_scrolled() == 0
     {
         super::host::window_redraw_line_live(live_cur, live_cur.read(win::CURSOR).line);
     }
@@ -5511,7 +5511,9 @@ fn command_height() {
         super::host::rows_val() - super::host::command_height_val() as i32,
     );
     reovim_base::editor_globals::set_redraw_cmdline(true);
-    if super::host::msg_scrolled_val() == 0 && reovim_base::editor_globals::full_screen() {
+    if reovim_base::editor_globals::msg_scrolled() == 0
+        && reovim_base::editor_globals::full_screen()
+    {
         eval_retired::reovim_window_clear_command_area();
         super::host::set_message_row(super::host::cmdline_row_val());
     }

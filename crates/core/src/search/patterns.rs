@@ -3165,7 +3165,7 @@ unsafe fn do_search(
                     let size = if !short_message(b'S') || silent {
                         let available = if external_messages() {
                             0
-                        } else if retired::message_scrolled_val() != 0 && !silent {
+                        } else if reovim_base::editor_globals::msg_scrolled() != 0 && !silent {
                             ((retired::rows_val() - retired::message_row_val())
                                 * retired::columns_val()
                                 - 1) as usize

@@ -470,13 +470,6 @@ pub(crate) mod printing_native {
         global_need_beginline_ptr()
     }
     #[inline(always)]
-    pub(crate) fn scrolled() -> *const i32 {
-        crate::startup::globals_retired::msg_scrolled
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn report() -> *const i64 {
         crate::startup::globals_retired::p_report
             .get()

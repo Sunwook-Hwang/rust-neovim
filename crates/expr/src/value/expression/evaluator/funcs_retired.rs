@@ -327,7 +327,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::curbuf;
     pub(crate) use crate::startup::globals_retired::curwin;
     pub(crate) use crate::startup::globals_retired::e_invarg;
-    pub(crate) use crate::startup::globals_retired::msg_scrolled;
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::startup::globals_retired::typebuf;

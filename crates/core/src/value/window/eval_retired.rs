@@ -944,7 +944,6 @@ pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_row;
-use crate::startup::globals_retired::msg_scrolled;
 pub(crate) use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::p_acd;
 pub(crate) use crate::startup::globals_retired::p_bdir;
@@ -1200,10 +1199,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn lastused_tab() -> *mut *mut c_void {
         super::lastused_tabpage.get().cast()
-    }
-    #[inline(always)]
-    pub fn msg_scrolled() -> *const i32 {
-        super::msg_scrolled.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn tab_max() -> *const i64 {

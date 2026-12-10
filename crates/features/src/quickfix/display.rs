@@ -297,7 +297,7 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
     // SAFETY: `s`, `e`, and `old` are valid main-thread quickfix/buffer pointers.
     unsafe {
         let mut buf = render::ScratchBuf::take();
-        if *crate::message::host::scrolled() == 0 {
+        if reovim_base::editor_globals::msg_scrolled() == 0 {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(
                 *crate::value::window::host::current_win(),
             );
@@ -331,9 +331,9 @@ pub unsafe extern "C-unwind" fn reovim_qf_display_jump(
                 == line
         {
             reovim_base::editor_globals::set_msg_scroll(1);
-        } else if (*crate::message::host::scrolled() == 0
+        } else if (reovim_base::editor_globals::msg_scrolled() == 0
             || (*crate::message::host::command_height() == 0
-                && *crate::message::host::scrolled() == 1))
+                && reovim_base::editor_globals::msg_scrolled() == 1))
             && crate::options::reovim_shortmess(i32::from(b'O'))
         {
             reovim_base::editor_globals::set_msg_scroll(0);

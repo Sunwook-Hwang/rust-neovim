@@ -3467,11 +3467,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn msg_scrolled_val() -> i32 {
-        read_global(msg_scrolled())
-    }
-
-    #[inline]
     pub(crate) fn buffer_free_count_val() -> i32 {
         // SAFETY: Main-thread L2 storage upcall returns the live `buf_free_count` scalar pointer.
         unsafe { *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count() }

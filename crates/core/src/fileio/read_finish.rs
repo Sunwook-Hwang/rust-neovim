@@ -224,7 +224,7 @@ impl Reader {
             }
             if !i.stdin() && !i.fifo() && (!i.buffer() || !self.short.is_null()) {
                 let saved = reovim_base::editor_globals::msg_scroll();
-                let n = *crate::message::host::scrolled();
+                let n = reovim_base::editor_globals::msg_scrolled();
                 if i.set_options {
                     reovim_change_save_format(*crate::value::window::host::current_buf());
                 }
@@ -261,7 +261,7 @@ impl Reader {
                         None,
                     );
                 }
-                if *crate::message::host::scrolled() == n {
+                if reovim_base::editor_globals::msg_scrolled() == n {
                     reovim_base::editor_globals::set_msg_scroll(saved);
                 }
                 if reovim_upcall_feat_ex_aborting() {
