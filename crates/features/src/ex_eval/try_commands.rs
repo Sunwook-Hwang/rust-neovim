@@ -109,7 +109,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
             }
             if caught {
                 (*s).flags[index as usize] |= 2 | 4096;
-                *exc::errors() = 0;
+                reovim_base::editor_globals::set_did_emsg(0);
                 *exc::interrupted().cast_mut() = false;
                 reovim_base::editor_globals::set_did_throw(false);
                 reovim_catch_exception(&mut *(*s).values[index as usize].cast::<Exception>());
@@ -153,7 +153,7 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
             }
             reovim_cleanup_conditionals(&mut *s, 256, 0);
             if pending == 1
-                || *exc::errors() != 0
+                || reovim_base::editor_globals::did_emsg() != 0
                 || *exc::interrupted()
                 || reovim_base::editor_globals::did_throw()
             {
@@ -161,7 +161,7 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
                     reovim_report_discard_pending(24, (*s).values[(*s).index as usize]);
                     reovim_discard_pending_return((*s).values[(*s).index as usize].cast());
                 }
-                if pending == 1 && *exc::errors() == 0 {
+                if pending == 1 && reovim_base::editor_globals::did_emsg() == 0 {
                     pending |= if (retired::pend::errors_throw())() {
                         4
                     } else {
@@ -174,7 +174,11 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
                         0
                     };
                 }
-                pending |= if *exc::errors() != 0 { 1 } else { 0 };
+                pending |= if reovim_base::editor_globals::did_emsg() != 0 {
+                    1
+                } else {
+                    0
+                };
                 pending |= if *exc::interrupted() { 2 } else { 0 };
                 (*s).pending[(*s).index as usize] = pending;
                 if reovim_base::editor_globals::did_throw()
@@ -202,7 +206,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
             error(e, 21);
             return;
         }
-        let mut skipped = *exc::errors() != 0
+        let mut skipped = reovim_base::editor_globals::did_emsg() != 0
             || *exc::interrupted()
             || reovim_base::editor_globals::did_throw()
             || (*s).flags[(*s).index as usize] & 1 == 0;
@@ -213,7 +217,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
             if reovim_base::editor_globals::did_throw() {
                 reovim_discard_current_exception();
             }
-            *exc::errors() = 0;
+            reovim_base::editor_globals::set_did_emsg(0);
         } else {
             index = (*s).index;
             if reovim_base::editor_globals::did_throw()
@@ -268,7 +272,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
                 32 => retired::reovim_ex_try_finish(e),
                 _ => {
                     if pending & 1 != 0 {
-                        *exc::errors() = 1;
+                        reovim_base::editor_globals::set_did_emsg(1);
                     }
                     if pending & 2 != 0 {
                         *exc::interrupted().cast_mut() = true;

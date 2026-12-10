@@ -294,10 +294,6 @@ pub mod user_host {
         REOVIM_FUNCCAL_MADE_COPY.with(|c| c.set(v));
     }
     #[inline(always)]
-    pub fn did_emsg() -> *const i32 {
-        globals_retired::did_emsg.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn funcargs() -> *mut GArray {
         FUNCARGS.with(core::cell::UnsafeCell::get)
     }

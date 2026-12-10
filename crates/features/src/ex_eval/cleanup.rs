@@ -70,7 +70,10 @@ pub fn reovim_cleanup_conditionals(
         while index >= 0 {
             let slot = index as usize;
             if stack.flags[slot] & 256 != 0 {
-                if *exc::errors() != 0 || *exc::interrupted() || stack.flags[slot] & 512 != 0 {
+                if reovim_base::editor_globals::did_emsg() != 0
+                    || *exc::interrupted()
+                    || stack.flags[slot] & 512 != 0
+                {
                     match stack.pending[slot] as i32 {
                         0 => {}
                         16 | 8 | 32 => {
@@ -142,12 +145,12 @@ pub fn reovim_cleanup_conditionals(
 pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
     // SAFETY: Exception globals are valid on the editor main thread.
     unsafe {
-        if *exc::errors() != 0
+        if reovim_base::editor_globals::did_emsg() != 0
             || *exc::interrupted()
             || reovim_base::editor_globals::did_throw()
             || reovim_base::editor_globals::need_rethrow()
         {
-            cleanup.pending = i32::from(*exc::errors() != 0)
+            cleanup.pending = i32::from(reovim_base::editor_globals::did_emsg() != 0)
                 | (i32::from(*exc::interrupted()) << 1)
                 | (i32::from(
                     reovim_base::editor_globals::did_throw()
@@ -160,7 +163,7 @@ pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
                 *exc::current() = ptr::null_mut();
             } else {
                 cleanup.exception = ptr::null_mut();
-                if *exc::errors() != 0 {
+                if reovim_base::editor_globals::did_emsg() != 0 {
                     reovim_base::editor_globals::set_force_abort(
                         reovim_base::editor_globals::force_abort() | exc::get_cause_abort(),
                     );
@@ -170,7 +173,7 @@ pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
             reovim_base::editor_globals::set_need_rethrow(false);
             reovim_base::editor_globals::set_did_throw(false);
             *exc::interrupted().cast_mut() = false;
-            *exc::errors() = 0;
+            reovim_base::editor_globals::set_did_emsg(0);
             // Native intentionally reports the local CSTP_NONE, not cleanup.pending.
             reovim_report_make_pending(0, cleanup.exception.cast());
         } else {
@@ -203,7 +206,7 @@ pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
                 reovim_base::editor_globals::set_force_abort(false);
             }
             if pending & 1 != 0 {
-                *exc::errors() = 1;
+                reovim_base::editor_globals::set_did_emsg(1);
             }
             if pending & 2 != 0 {
                 *exc::interrupted().cast_mut() = true;
@@ -226,9 +229,12 @@ pub fn reovim_do_throw(stack: &mut ConditionalStack) {
     // SAFETY: Exception globals are valid on the editor main thread.
     unsafe {
         let mut inactivate = false;
-        if clean::policy_checks() & 1 != 0 && *exc::errors() != 0 && !(pend::errors_throw())() {
+        if clean::policy_checks() & 1 != 0
+            && reovim_base::editor_globals::did_emsg() != 0
+            && !(pend::errors_throw())()
+        {
             inactivate = true;
-            *exc::errors() = 0;
+            reovim_base::editor_globals::set_did_emsg(0);
         }
         if clean::policy_checks() & 2 != 0 && *exc::interrupted() && !(life::interrupt_throws())() {
             inactivate = true;

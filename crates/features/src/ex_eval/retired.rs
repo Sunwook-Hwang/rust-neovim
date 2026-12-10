@@ -398,12 +398,6 @@ pub mod exc {
             .cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub fn errors() -> *mut i32 {
-        crate::startup::globals_retired::did_emsg
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn get_cause_abort() -> bool {
         super::CAUSE_ABORT.load(super::Ordering::Relaxed)
     }

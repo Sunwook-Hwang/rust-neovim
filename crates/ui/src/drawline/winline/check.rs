@@ -86,8 +86,8 @@ pub(super) unsafe fn kernel_check(
         let column = state.position.offset_from(state.text) as i32;
         let previous_column = state.previous.offset_from(state.text);
         if state.has_syntax && column > 0 {
-            let saved_error = *globals::did_emsg.get().cast_const().cast::<i32>();
-            *globals::did_emsg.get().cast::<i32>() = 0;
+            let saved_error = reovim_base::editor_globals::did_emsg();
+            reovim_base::editor_globals::set_did_emsg(0);
             state.decoration = crate::syntax::reovim_get_syntax_attr(
                 column - 1,
                 if (*spell).has_spell {
@@ -97,7 +97,7 @@ pub(super) unsafe fn kernel_check(
                 },
                 false,
             );
-            if *globals::did_emsg.get().cast_const().cast::<i32>() != 0 {
+            if reovim_base::editor_globals::did_emsg() != 0 {
                 *field::<bool>(
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                         .field(reovim_state::typed_refs::win::SYNTAX),
@@ -105,7 +105,7 @@ pub(super) unsafe fn kernel_check(
                 ) = true;
                 state.has_syntax = false;
             } else {
-                *globals::did_emsg.get().cast::<i32>() = saved_error;
+                reovim_base::editor_globals::set_did_emsg(saved_error);
             }
             if *field::<bool>(
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)

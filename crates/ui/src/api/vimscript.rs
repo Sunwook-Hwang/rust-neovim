@@ -132,7 +132,7 @@ fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
                 .get()
                 .cast::<bool>() = false;
             reovim_base::editor_globals::set_did_throw(false);
-            *crate::api::helpers::helpers_hf::emsg() = 0;
+            reovim_base::editor_globals::set_did_emsg(0);
         }
     }
     guard

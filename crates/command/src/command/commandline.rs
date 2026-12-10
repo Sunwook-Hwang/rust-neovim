@@ -187,7 +187,7 @@ pub unsafe fn reovim_do_cmdline(
         }
         let initial_try = reovim_base::editor_globals::trylevel();
         reovim_base::editor_globals::set_did_throw(false);
-        *ex_exc::errors() = 0;
+        reovim_base::editor_globals::set_did_emsg(0);
         let ex_getter = normal_native::ex_getter().map_or(ptr::null(), |g| g as *const c_void);
         if flags & 8 == 0 && !equal(ex_getter) {
             *super::ex_docmd_retired::line_native::key_typed() = false;
@@ -200,7 +200,7 @@ pub unsafe fn reovim_do_cmdline(
                 && stack.index < 0
                 && !(is_function && super::ex_docmd_retired::func_has_abort(real_cookie) != 0)
             {
-                *ex_exc::errors() = 0;
+                reovim_base::editor_globals::set_did_emsg(0);
             }
             if stack.loop_level > 0 && current_line < lines.len {
                 reovim_xfree(copy.cast());
@@ -366,18 +366,18 @@ pub unsafe fn reovim_do_cmdline(
                 ptr::copy(next, copy, string_len(next) + 1);
                 next = copy;
             }
-            if *ex_exc::errors() != 0
+            if reovim_base::editor_globals::did_emsg() != 0
                 && !reovim_base::editor_globals::force_abort()
                 && equal(normal_native::function_getter())
                 && super::ex_docmd_retired::func_has_abort(real_cookie) == 0
             {
-                *ex_exc::errors() = 0;
+                reovim_base::editor_globals::set_did_emsg(0);
             }
             if stack.loop_level > 0 {
                 current_line += 1;
                 if stack.loop_flags & 6 != 0 {
                     stack.loop_flags &= !6;
-                    if *ex_exc::errors() == 0
+                    if reovim_base::editor_globals::did_emsg() == 0
                         && !*ex_exc::interrupted()
                         && !reovim_base::editor_globals::did_throw()
                         && stack.index >= 0
@@ -428,14 +428,14 @@ pub unsafe fn reovim_do_cmdline(
                         ptr::null_mut()
                     },
                 );
-                *ex_exc::errors() = 0;
+                reovim_base::editor_globals::set_did_emsg(0);
                 *commandline_native::interrupted() = false;
                 reovim_base::editor_globals::set_did_throw(false);
                 stack.flags[stack.index as usize] |= 514;
             }
             reovim_base::editor_globals::set_trylevel(initial_try + stack.try_level);
             if reovim_base::editor_globals::trylevel() == 0
-                && *ex_exc::errors() == 0
+                && reovim_base::editor_globals::did_emsg() == 0
                 && !*ex_exc::interrupted()
                 && !reovim_base::editor_globals::did_throw()
             {
@@ -443,10 +443,11 @@ pub unsafe fn reovim_do_cmdline(
             }
             reovim_do_intthrow((&mut stack as *mut ConditionalStack).cast());
             if ((*ex_exc::interrupted()
-                || (*ex_exc::errors() != 0 && reovim_base::editor_globals::force_abort())
+                || (reovim_base::editor_globals::did_emsg() != 0
+                    && reovim_base::editor_globals::force_abort())
                 || reovim_base::editor_globals::did_throw())
                 && stack.try_level == 0)
-                || (*ex_exc::errors() != 0
+                || (reovim_base::editor_globals::did_emsg() != 0
                     && (stack.try_level == 0 || reovim_base::editor_globals::did_emsg_syntax())
                     && used_getter
                     && equal(ex_getter))
@@ -503,7 +504,8 @@ pub unsafe fn reovim_do_cmdline(
             if reovim_base::editor_globals::did_throw() {
                 reovim_handle_did_throw();
             } else if *ex_exc::interrupted()
-                || (*ex_exc::errors() != 0 && reovim_base::editor_globals::force_abort())
+                || (reovim_base::editor_globals::did_emsg() != 0
+                    && reovim_base::editor_globals::force_abort())
             {
                 *ex_life::suppress() = true;
             }
@@ -557,7 +559,7 @@ pub unsafe fn reovim_do_cmdline(
             if result == 0
                 || (reovim_base::editor_globals::did_endif()
                     && *super::ex_docmd_retired::line_native::key_typed()
-                    && *ex_exc::errors() == 0)
+                    && reovim_base::editor_globals::did_emsg() == 0)
             {
                 reovim_base::editor_globals::set_need_wait_return(false);
                 reovim_base::editor_globals::set_msg_didany(false);
@@ -642,7 +644,7 @@ impl CompiledBody {
             }
             body.initial_try = reovim_base::editor_globals::trylevel();
             reovim_base::editor_globals::set_did_throw(false);
-            *ex_exc::errors() = 0;
+            reovim_base::editor_globals::set_did_emsg(0);
             *super::ex_docmd_retired::line_native::key_typed() = false;
             Some(body)
         }
@@ -677,15 +679,15 @@ impl CompiledBody {
             reovim_do_errthrow(stack, name);
             reovim_base::editor_globals::add_ex_nesting_level(-1);
             *commandline_native::recursive() -= 1;
-            if *ex_exc::errors() != 0
+            if reovim_base::editor_globals::did_emsg() != 0
                 && !reovim_base::editor_globals::force_abort()
                 && super::ex_docmd_retired::func_has_abort(self.cookie) == 0
             {
-                *ex_exc::errors() = 0;
+                reovim_base::editor_globals::set_did_emsg(0);
             }
             reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
             if reovim_base::editor_globals::trylevel() == 0
-                && *ex_exc::errors() == 0
+                && reovim_base::editor_globals::did_emsg() == 0
                 && !*ex_exc::interrupted()
                 && !reovim_base::editor_globals::did_throw()
             {
@@ -693,7 +695,8 @@ impl CompiledBody {
             }
             reovim_do_intthrow(stack);
             *ex_exc::interrupted()
-                || (*ex_exc::errors() != 0 && reovim_base::editor_globals::force_abort())
+                || (reovim_base::editor_globals::did_emsg() != 0
+                    && reovim_base::editor_globals::force_abort())
                 || reovim_base::editor_globals::did_throw()
         }
     }
@@ -709,7 +712,7 @@ impl CompiledBody {
         // SAFETY: Main-thread exception globals are initialized.
         unsafe {
             PendingTry {
-                errors: mem::replace(&mut *ex_exc::errors(), 0),
+                errors: reovim_base::editor_globals::take_did_emsg(),
                 interrupted: mem::replace(&mut *commandline_native::interrupted(), false),
                 thrown: {
                     let thrown = reovim_base::editor_globals::did_throw();
@@ -734,11 +737,11 @@ impl CompiledBody {
             self.stack.try_level -= 1;
             reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
             if let Some(pending) = pending {
-                let own = *ex_exc::errors() != 0
+                let own = reovim_base::editor_globals::did_emsg() != 0
                     || *ex_exc::interrupted()
                     || reovim_base::editor_globals::did_throw();
                 if resume && !own {
-                    *ex_exc::errors() = pending.errors;
+                    reovim_base::editor_globals::set_did_emsg(pending.errors);
                     *commandline_native::interrupted() = pending.interrupted;
                     reovim_base::editor_globals::set_did_throw(pending.thrown);
                     if pending.thrown {
@@ -752,7 +755,8 @@ impl CompiledBody {
                 }
             }
             *ex_exc::interrupted()
-                || (*ex_exc::errors() != 0 && reovim_base::editor_globals::force_abort())
+                || (reovim_base::editor_globals::did_emsg() != 0
+                    && reovim_base::editor_globals::force_abort())
                 || reovim_base::editor_globals::did_throw()
         }
     }
@@ -767,7 +771,8 @@ impl CompiledBody {
                 if reovim_base::editor_globals::did_throw() {
                     reovim_handle_did_throw();
                 } else if *ex_exc::interrupted()
-                    || (*ex_exc::errors() != 0 && reovim_base::editor_globals::force_abort())
+                    || (reovim_base::editor_globals::did_emsg() != 0
+                        && reovim_base::editor_globals::force_abort())
                 {
                     *ex_life::suppress() = true;
                 }

@@ -1,5 +1,5 @@
 //! Context builtin type selection and transactional context replacement.
-use self::context_builtins_funcs_retired::{did_emsg, kCtxAll};
+use self::context_builtins_funcs_retired::kCtxAll;
 use super::*;
 use crate::allocation::{self, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
@@ -9,7 +9,6 @@ use reovim_features::safe_facade::{TypvalKind, TypvalRef};
 
 const DICTIONARY_KIND: i32 = 6;
 const NO_ERROR: i32 = -1;
-const DID_EMSG: *mut i32 = did_emsg.get().cast();
 
 /// Pure Safe Rust mapping from `ctxpush()` type name to Neovim context flag bit.
 #[inline]
@@ -151,10 +150,10 @@ pub(crate) fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
         kind: NO_ERROR,
         message: ptr::null_mut(),
     };
-    // SAFETY: `ctx` is a valid `Context*` from `ctx_get`; `args[0]` is a `DICT` and `DID_EMSG` is main-thread global.
+    // SAFETY: `ctx` is a valid `Context*` from `ctx_get`; `args[0]` is a `DICT`.
     unsafe {
-        let saved = *DID_EMSG;
-        *DID_EMSG = 0;
+        let saved = reovim_base::editor_globals::did_emsg();
+        reovim_base::editor_globals::set_did_emsg(0);
         let dict =
             funcs_retired::native::reovim_api_vim_to_object_native(&mut args[0], &mut arena, true)
                 .data
@@ -173,7 +172,7 @@ pub(crate) fn reovim_f_ctxset(args: &mut [Value], _ret: &mut Value) {
         let memory = allocation::reovim_arena_finish(&mut arena);
         allocation::reovim_arena_mem_free(memory);
         funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
-        *DID_EMSG = saved;
+        reovim_base::editor_globals::set_did_emsg(saved);
     }
 }
 

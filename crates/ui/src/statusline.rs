@@ -214,13 +214,6 @@ pub(crate) mod status_hf {
         crate::startup::globals_retired::KeyTyped.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn message_error_count() -> *const i32 {
-        crate::startup::globals_retired::did_emsg
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn lines() -> *const crate::drawline::LineDeps {
         (&raw const crate::drawline::retired::reovim_line_host).cast()
     }
@@ -3008,7 +3001,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let mut used_format = format;
     let saved_forbidden = *status_hf::redraw_forbidden();
     let saved_typed_key = *status_hf::typed_key();
-    let saved_errors = *status_hf::message_error_count();
+    let saved_errors = reovim_base::editor_globals::did_emsg();
     if reovim_base::editor_globals::updating_screen() { *status_hf::redraw_forbidden() = true; }
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
@@ -3217,7 +3210,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         statuscolumn, state.items_ptr(), evaluation_start, &mut count, state.highlights_ptr(),
         highlights, highlight_length, state.clicks_ptr(), clicks, state.separators_ptr());
     *status_hf::redraw_forbidden() = saved_forbidden;
-    if option != INVALID_OPTION && *status_hf::message_error_count() > saved_errors {
+    if option != INVALID_OPTION && reovim_base::editor_globals::did_emsg() > saved_errors {
         let default = crate::options::reovim_get_option_default(option, scope);
         crate::options::reovim_set_option_direct(option, default, scope, ERROR_SCRIPT_ID);
     }

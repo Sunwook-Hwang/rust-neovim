@@ -31,7 +31,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
     // SAFETY: `command` is a live `ExCommand` from the ex dispatcher on the main thread.
     let empty_initial = unsafe {
         let mut arg = command.arg;
-        let before = *hosts::did_emsg_ptr();
+        let before = reovim_base::editor_globals::did_emsg();
         let called = hosts::called_emsg();
         reovim_fill_evalarg_from_eap(
             &mut context,
@@ -44,7 +44,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
             let mut ret = userfunc::empty_value();
             if reovim_eval1(&mut arg, &mut ret, &mut context) == 0 {
                 if !safe_tv::is_aborting()
-                    && *hosts::did_emsg_ptr() == before
+                    && reovim_base::editor_globals::did_emsg() == before
                     && hosts::called_emsg() == called
                 {
                     (crate::value::typval_retired::reovim_value_string_error)(
@@ -157,10 +157,10 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
                 hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());
                 hosts::msg(ptr, hosts::echo_hl_id_get());
             } else if command.index == CMD_ECHOERR {
-                let saved = *hosts::did_emsg_ptr();
+                let saved = reovim_base::editor_globals::did_emsg();
                 hosts::reovim_message_error(ptr);
                 if !reovim_base::editor_globals::force_abort() {
-                    *hosts::did_emsg_ptr() = saved;
+                    reovim_base::editor_globals::set_did_emsg(saved);
                 }
             } else if command.index == CMD_EXECUTE {
                 hosts::reovim_message_execute_line(ptr, ptr::from_mut(command).cast());

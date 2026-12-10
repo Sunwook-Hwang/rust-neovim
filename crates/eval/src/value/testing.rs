@@ -860,7 +860,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         reovim_base::editor_globals::set_trylevel(saved);
         (*retired::suppress_errthrow()) = false;
         (*retired::in_assert_fails()) = false;
-        (*retired::did_emsg()) = 0;
+        reovim_base::editor_globals::set_did_emsg(0);
         (*retired::got_int()) = false;
         reovim_base::editor_globals::set_msg_col(0);
         reovim_base::editor_globals::adjust_no_wait_return(-1);

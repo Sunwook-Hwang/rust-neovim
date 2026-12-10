@@ -372,13 +372,6 @@ pub mod host_retired {
         -25195
     }
     #[inline(always)]
-    pub fn did_error() -> *const i32 {
-        crate::startup::globals_retired::did_emsg
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn adjusted_leader() -> *mut ApiString {
         super::super::compl_state(|s| s.adjusted_leader.get())
     }

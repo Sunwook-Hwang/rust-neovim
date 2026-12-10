@@ -579,11 +579,7 @@ impl<'a> SavedKeyValScope<'a> {
                 &mut saved_key,
             );
         }
-        let saved_error = frame.with_did_emsg(|d| {
-            let prev = *d;
-            *d = 0;
-            prev
-        });
+        let saved_error = reovim_base::editor_globals::take_did_emsg();
         Self {
             frame,
             saved_val,
@@ -607,7 +603,9 @@ impl Drop for SavedKeyValScope<'_> {
                 &mut self.saved_val,
             );
         }
-        self.frame.with_did_emsg(|d| *d |= self.saved_error);
+        reovim_base::editor_globals::set_did_emsg(
+            reovim_base::editor_globals::did_emsg() | self.saved_error,
+        );
     }
 }
 

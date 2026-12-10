@@ -29,13 +29,6 @@ pub(crate) mod mr_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn did_error() -> *const i32 {
-        crate::startup::globals_retired::did_emsg
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn command_row() -> *const i32 {
         crate::startup::globals_retired::cmdline_row
             .get()
@@ -368,7 +361,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         if expression {
             let busy = reovim_base::editor_globals::vgetc_busy();
             let collect = reovim_base::editor_globals::may_garbage_collect();
-            let previous_error = *mr_hf::did_error();
+            let previous_error = reovim_base::editor_globals::did_emsg();
             reovim_base::editor_globals::set_vgetc_busy(0);
             reovim_base::editor_globals::set_may_garbage_collect(false);
             saved_keys =
@@ -379,7 +372,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
             }
             replacement = mapping::reovim_eval_map_expr(selected, 0);
             if replacement.is_null() || *replacement == 0 {
-                if previous_error != *mr_hf::did_error() {
+                if previous_error != reovim_base::editor_globals::did_emsg() {
                     crate::input::free(replacement.cast());
                     replacement = crate::input::save_string([128u8, 253, 53, 0].as_ptr(), 3);
                     if *crate::input::state::state_hf::mode() & 8 != 0 {

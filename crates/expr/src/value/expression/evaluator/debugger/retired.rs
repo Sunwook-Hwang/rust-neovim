@@ -51,10 +51,6 @@ pub(super) fn State() -> *mut i32 {
     crate::startup::globals_retired::State.get().cast()
 }
 #[inline]
-pub(super) fn did_emsg() -> *mut i32 {
-    crate::startup::globals_retired::did_emsg.get().cast()
-}
-#[inline]
 pub(super) fn emsg_silent() -> *mut i32 {
     crate::startup::globals_retired::emsg_silent.get().cast()
 }

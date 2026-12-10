@@ -78,7 +78,7 @@ command!(reovim_ex_if, e, {
         (*s).flags[(*s).index as usize] = 0;
         let skipped = should_skip_cond(
             &*s,
-            *exc::errors(),
+            reovim_base::editor_globals::did_emsg(),
             *exc::interrupted(),
             reovim_base::editor_globals::did_throw(),
         );
@@ -116,7 +116,7 @@ command!(reovim_ex_else, e, {
     let s = stack(e);
     let mut skipped = should_skip_cond(
         &*s,
-        *exc::errors(),
+        reovim_base::editor_globals::did_emsg(),
         *exc::interrupted(),
         reovim_base::editor_globals::did_throw(),
     );
@@ -191,7 +191,7 @@ command!(reovim_ex_while, e, {
         };
         let skipped = should_skip_cond(
             &*s,
-            *exc::errors(),
+            reovim_base::editor_globals::did_emsg(),
             *exc::interrupted(),
             reovim_base::editor_globals::did_throw(),
         );
@@ -351,7 +351,7 @@ command!(reovim_ex_try, e, {
         (*s).pending[(*s).index as usize] = 0;
         if !should_skip_cond(
             &*s,
-            *exc::errors(),
+            reovim_base::editor_globals::did_emsg(),
             *exc::interrupted(),
             reovim_base::editor_globals::did_throw(),
         ) {

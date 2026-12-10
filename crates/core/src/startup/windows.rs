@@ -64,7 +64,7 @@ fn quit_if_last() {
     // SAFETY: Checks `got_int`/`only_one_window` and exits editor on the main thread if fatal.
     unsafe {
         if *globals_retired::got_int.get().cast_const().cast::<bool>() || only_one_window() {
-            *globals_retired::did_emsg.get().cast::<i32>() = 0;
+            reovim_base::editor_globals::set_did_emsg(0);
             ui_call_error_exit(1);
             super::getout(1);
         }

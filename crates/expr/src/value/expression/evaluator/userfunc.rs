@@ -317,18 +317,8 @@ pub(super) fn host_verbose() -> i64 {
 #[inline]
 pub(super) fn func_aborted(fp: &Function) -> bool {
     fp.flags & FC_ABORT != 0
-        && did_emsg() != 0
+        && reovim_base::editor_globals::did_emsg() != 0
         && !reovim_features::reovim_upcall_feat_ex_aborted_in_try()
-}
-
-#[inline]
-fn did_emsg() -> i32 {
-    crate::value::expression::ExpressionFrame::new().with_did_emsg(|d| *d)
-}
-
-#[inline]
-fn with_did_emsg_mut<R>(f: impl FnOnce(&mut i32) -> R) -> R {
-    crate::value::expression::ExpressionFrame::new().with_did_emsg(f)
 }
 
 /// Duplicates non-scalar payloads in-place and clears `lock` (equivalent to `tv_copy(v, v)`).
@@ -3211,7 +3201,7 @@ unsafe fn get_function_body(
                                 *to_free = ptr::null_mut();
                             }
                         }
-                        if did_emsg() == 0 {
+                        if reovim_base::editor_globals::did_emsg() == 0 {
                             result = true;
                         }
                         break 'body;
@@ -3895,15 +3885,15 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let mut wait_start: u64 = 0;if profiling{retired::script_prof_save(&mut wait_start);}
         let context = *fn_host::script_context();
         *fn_host::script_context().cast_mut() = (*fp).script;
-        let saved_error = with_did_emsg_mut(|d| core::mem::replace(d, 0));
-        if failed_default && ((*fp).flags & FC_ABORT != 0 || reovim_base::editor_globals::trylevel()>0){with_did_emsg_mut(|d| *d = 1);}
+        let saved_error = reovim_base::editor_globals::take_did_emsg();
+        if failed_default && ((*fp).flags & FC_ABORT != 0 || reovim_base::editor_globals::trylevel()>0){reovim_base::editor_globals::set_did_emsg(1);}
         else if lambda{if let Some(&line_ptr) = ga_ptrs::<u8>(&(*fp).lines).first() {let mut expression=line_ptr.add(7);reovim_base::editor_globals::add_ex_nesting_level(1);let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(&mut expression,result,&mut eval);reovim_base::editor_globals::add_ex_nesting_level(-1);}}
         else if !vm::try_run(&mut *fc, &*fp, if count <= 0 || args.is_null() { &[] } else { core::slice::from_raw_parts(args, count as usize) }){crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(ptr::null_mut(), Some(reovim_user_get_func_line), fc.cast(), retired::DOCMD_FUNC_FLAGS);}
         if let Some(cur) = fn_host::current_call().as_mut() {
             handle_defer_one(cur);
         }
         reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-        if (did_emsg()!=0 && (*fp).flags & FC_ABORT != 0) || (*result).kind==UNKNOWN{TypvalMut::from_mut(&mut *result).clear();*result = number_value(-1);}
+        if (reovim_base::editor_globals::did_emsg()!=0 && (*fp).flags & FC_ABORT != 0) || (*result).kind==UNKNOWN{TypvalMut::from_mut(&mut *result).clear();*result = number_value(-1);}
         if profile_call{
             let elapsed=retired::profile_sub_wait(wait_start,retired::profile_end(call_start));
             let caller = if (*fc).caller.is_null() {
@@ -3928,7 +3918,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         if profiling{retired::script_prof_restore(&wait_start);}
         if sandbox{*super::eval_host::sandbox().cast_mut()-=1;}
         if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
-        with_did_emsg_mut(|d| *d |= saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);
+        reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);
         (*fp).calls-=1;if (*fp).calls<=0 && (*fp).refs<=0{func_clear_free(fp,false);}
         if saved_redo{retired::restoreRedobuff(ptr::addr_of_mut!(redo).cast());}crate::search::patterns::retired::entry_restore_search_patterns();
     }
@@ -4003,7 +3993,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             }
             cmd.skip = 1;
         }
-        let saved_error = with_did_emsg_mut(|d| core::mem::replace(d, 0));
+        let saved_error = reovim_base::editor_globals::take_did_emsg();
         let mut fp = ptr::null_mut();
         let mut overwrite = false;
         let mut show = false;
@@ -4100,7 +4090,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             if input.is_null()
                 && !matches!(*cursor, 0 | b'"')
                 && cmd.skip == 0
-                && did_emsg() == 0
+                && reovim_base::editor_globals::did_emsg() == 0
             {
                 safe_tv::emit_string_error(
                     c"E488: Trailing characters: %s",
@@ -4118,7 +4108,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                         );
                     }
                 }
-                if cmd.skip == 0 && did_emsg() != 0 {
+                if cmd.skip == 0 && reovim_base::editor_globals::did_emsg() != 0 {
                     break 'define;
                 }
                 if !retired::reovim_userfunc_command_ui() {
@@ -4291,7 +4281,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             (*fp).script.line += top;
             retired::reovim_userfunc_lua_context(ptr::addr_of_mut!((*fp).script));
         }
-        with_did_emsg_mut(|d| *d |= saved_error);
+        reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);
         if show {
             crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave();
         }

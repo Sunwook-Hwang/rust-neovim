@@ -115,7 +115,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::capture_ga;
     pub(crate) use crate::startup::globals_retired::cmdline_row;
     pub(crate) use crate::startup::globals_retired::curtab;
-    pub(crate) use crate::startup::globals_retired::did_emsg;
     pub(crate) use crate::startup::globals_retired::e_api_error;
     pub(crate) use crate::startup::globals_retired::e_buffer_is_not_loaded;
     pub(crate) use crate::startup::globals_retired::e_invalid_column_number_nr;

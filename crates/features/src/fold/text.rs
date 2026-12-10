@@ -214,18 +214,13 @@ pub(super) fn get_text(
     unsafe {
         let mut result = ptr::null_mut();
         let mut state = retired::text_state();
-        let saved_error = *crate::startup::globals_retired::did_emsg
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let saved_error = reovim_base::editor_globals::did_emsg();
         if state.window.is_null() || state.window != w || state.line > first || state.line == 0 {
             state.error = false;
             retired::set_text_state(state);
         }
         if !state.error {
-            *crate::startup::globals_retired::did_emsg
-                .get()
-                .cast::<i32>() = 0;
+            reovim_base::editor_globals::set_did_emsg(0);
         }
         if **reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::FOLDTEXT)
@@ -294,13 +289,7 @@ pub(super) fn get_text(
                 }
                 crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(object);
                 reovim_base::editor_globals::add_emsg_off(-(1));
-                if result.is_null()
-                    || *crate::startup::globals_retired::did_emsg
-                        .get()
-                        .cast_const()
-                        .cast::<i32>()
-                        != 0
-                {
+                if result.is_null() || reovim_base::editor_globals::did_emsg() != 0 {
                     retired::update_text_state(|s| s.error = true);
                 }
                 *current = saved_window;
@@ -323,16 +312,8 @@ pub(super) fn get_text(
                 ptr::null(),
                 -1,
             );
-            if *crate::startup::globals_retired::did_emsg
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                == 0
-                && saved_error != 0
-            {
-                *crate::startup::globals_retired::did_emsg
-                    .get()
-                    .cast::<i32>() = saved_error;
+            if reovim_base::editor_globals::did_emsg() == 0 && saved_error != 0 {
+                reovim_base::editor_globals::set_did_emsg(saved_error);
             }
             if !result.is_null() {
                 let mut p = result;

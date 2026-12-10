@@ -276,14 +276,14 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
     let mut argv = [Value::unknown(); 2];
     let mut ret = Value::unknown();
     ValueMut::from_value(&mut argv[0]).set_number(i64::from(timer.id));
-    let saved = ExpressionFrame::new().with_did_emsg(|d| *d);
+    let saved = reovim_base::editor_globals::did_emsg();
     let before = hosts::called_emsg();
     let mut cb = timer.callback.get();
     // SAFETY: `cb`, `argv`, and `ret` are live on the editor main thread; restores `pressedreturn` after callback.
     unsafe {
         let pressed = hosts::get_pressedreturn();
         reovim_callback_call(&mut cb, 1, argv.as_mut_ptr(), &mut ret);
-        if hosts::called_emsg() > before && ExpressionFrame::new().with_did_emsg(|d| *d != 0) {
+        if hosts::called_emsg() > before && reovim_base::editor_globals::did_emsg() != 0 {
             timer.errors.set(timer.errors.get() + 1);
             if reovim_base::editor_globals::did_throw() {
                 crate::upcalls_features::reovim_upcall_feat_ex_discard_current_exception();
@@ -291,7 +291,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
         }
         hosts::set_pressedreturn(pressed);
     }
-    ExpressionFrame::new().with_did_emsg(|d| *d = saved);
+    reovim_base::editor_globals::set_did_emsg(saved);
     if timer.errors.get() >= 3 {
         reovim_timer_stop(&timer);
     }

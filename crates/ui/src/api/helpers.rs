@@ -147,12 +147,6 @@ pub mod helpers_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn emsg() -> *mut i32 {
-        crate::startup::globals_retired::did_emsg
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn script() -> *mut ScriptContext {
         crate::startup::globals_retired::current_sctx
             .get()
@@ -1488,14 +1482,14 @@ pub(crate) fn try_enter(s: &mut TryState) {
             interrupted: i32::from(*helpers_hf::interrupted()),
             throwing: reovim_base::editor_globals::did_throw(),
             rethrow: i32::from(reovim_base::editor_globals::need_rethrow()),
-            emsg: *helpers_hf::emsg(),
+            emsg: reovim_base::editor_globals::did_emsg(),
         };
         *helpers_hf::messages() = ptr::addr_of_mut!(s.private_messages);
         *helpers_hf::exception() = ptr::null_mut();
         *helpers_hf::interrupted() = false;
         reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_need_rethrow(false);
-        *helpers_hf::emsg() = 0;
+        reovim_base::editor_globals::set_did_emsg(0);
         reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() + 1);
     }
 }
@@ -1504,7 +1498,7 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
     unsafe {
         assert!(reovim_base::editor_globals::trylevel() > 0);
         reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() - 1);
-        *helpers_hf::emsg() = 0;
+        reovim_base::editor_globals::set_did_emsg(0);
         reovim_base::editor_globals::set_force_abort(false);
         if *helpers_hf::interrupted() {
             if reovim_base::editor_globals::did_throw() {
@@ -1548,7 +1542,7 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
         *helpers_hf::interrupted() = s.interrupted != 0;
         reovim_base::editor_globals::set_did_throw(s.throwing);
         reovim_base::editor_globals::set_need_rethrow(s.rethrow != 0);
-        *helpers_hf::emsg() = s.emsg;
+        reovim_base::editor_globals::set_did_emsg(s.emsg);
     }
 }
 pub unsafe fn find_buffer(handle: i32) -> *mut c_void {

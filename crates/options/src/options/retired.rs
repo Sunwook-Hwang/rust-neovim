@@ -34,7 +34,6 @@ use crate::startup::globals_retired::cmdpreview;
 pub(crate) use crate::startup::globals_retired::cot_flags;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
-use crate::startup::globals_retired::did_emsg;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
@@ -1881,10 +1880,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn command_quit_more() -> *mut bool {
         quit_more.get().cast()
-    }
-    #[inline(always)]
-    pub fn command_did_error() -> *mut i32 {
-        did_emsg.get().cast()
     }
     #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {

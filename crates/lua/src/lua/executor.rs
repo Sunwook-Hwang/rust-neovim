@@ -1746,7 +1746,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         reovim_base::editor_globals::set_force_abort(false);
         *crate::startup::globals_retired::suppress_errthrow.get().cast::<bool>() = false;
         reovim_base::editor_globals::set_did_throw(false);
-        *crate::startup::globals_retired::did_emsg.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_did_emsg(0);
         let mut result = Value {
             kind: 1,
             lock: 0,

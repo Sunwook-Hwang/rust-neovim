@@ -105,7 +105,7 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
                 .cast(),
         );
         if (*mods).saved_silent > 0 {
-            if *native::errors() == 0
+            if reovim_base::editor_globals::did_emsg() == 0
                 || reovim_base::editor_globals::msg_silent() > (*mods).saved_silent - 1
             {
                 reovim_base::editor_globals::set_msg_silent((*mods).saved_silent - 1);

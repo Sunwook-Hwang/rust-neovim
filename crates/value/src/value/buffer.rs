@@ -5,10 +5,6 @@ use reovim_base::typed_refs::{
 };
 pub mod retired;
 pub const BUF_VARS: usize = reovim_base::typed_refs::buf::VARS.offset();
-#[inline(always)]
-fn did_emsg() -> *mut i32 {
-    crate::startup::globals_retired::did_emsg.get().cast()
-}
 
 /// 8-byte-aligned 56-byte autocmd save storage embedded in `CobState`.
 #[repr(C)]
@@ -415,10 +411,10 @@ fn getbufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, retlist: bool) {
         return;
     };
     let arg2 = args.get(2);
-    let before = retired::did_emsg_count();
+    let before = reovim_base::editor_globals::did_emsg();
     let live_buf = retired::native_buf_arg(arg0);
     let start = retired::native_lnum_buf(arg1, live_buf);
-    if retired::did_emsg_count() > before {
+    if reovim_base::editor_globals::did_emsg() > before {
         return;
     }
     let end = match arg2 {
@@ -452,12 +448,12 @@ fn f_deletebufline(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         return;
     };
     let arg2 = args.get(2);
-    let before = retired::did_emsg_count();
+    let before = reovim_base::editor_globals::did_emsg();
     let Some(live_b) = retired::native_get_buf(arg0, false) else {
         return;
     };
     let first = retired::native_lnum_buf(arg1, Some(live_b));
-    if retired::did_emsg_count() > before {
+    if reovim_base::editor_globals::did_emsg() > before {
         return;
     }
     let mut last = match arg2 {
@@ -632,13 +628,13 @@ fn buf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append: bo
         result.set_number(1);
         return;
     };
-    let before = retired::did_emsg_count();
+    let before = reovim_base::editor_globals::did_emsg();
     let Some(live_buf) = retired::native_get_buf(arg0, false) else {
         result.set_number(1);
         return;
     };
     let number = retired::native_lnum_buf(arg1, Some(live_buf));
-    if retired::did_emsg_count() == before {
+    if reovim_base::editor_globals::did_emsg() == before {
         set_buffer_lines(live_buf, number, append, arg2, result);
     }
 }
@@ -646,9 +642,9 @@ fn curbuf_set_append_line(args: EvalArgs<'_>, result: &mut ValueMut<'_>, append:
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
         return;
     };
-    let before = retired::did_emsg_count();
+    let before = reovim_base::editor_globals::did_emsg();
     let number = retired::native_lnum(arg0);
-    if retired::did_emsg_count() == before {
+    if reovim_base::editor_globals::did_emsg() == before {
         if let Some(cur) = crate::value::window::host::curbuf_live() {
             set_buffer_lines(cur, number, append, arg1, result);
         } else {
@@ -752,7 +748,7 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
     let (Some(arg0), Some(arg1)) = (args.get(0), args.get(1)) else {
         return;
     };
-    let before = retired::did_emsg_count();
+    let before = reovim_base::editor_globals::did_emsg();
     let Some(live_ro) = retired::native_buf_arg(arg0) else {
         return;
     };
@@ -797,7 +793,7 @@ fn f_prompt_appendbuf(args: EvalArgs<'_>, result: &mut ValueMut<'_>) {
             }
         }
         let mut ok = false;
-        if retired::did_emsg_count() == before {
+        if reovim_base::editor_globals::did_emsg() == before {
             if concatenated && (*(*lines).data.list).len > 1 {
                 let list = (*lines).data.list;
                 let item = (*list).first;

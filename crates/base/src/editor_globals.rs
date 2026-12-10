@@ -213,6 +213,7 @@ static NO_WAIT_RETURN: AtomicI32 = AtomicI32::new(0);
 static MSG_SCROLLED: AtomicI32 = AtomicI32::new(0);
 static MSG_ROW: AtomicI32 = AtomicI32::new(0);
 static FORCE_ABORT: AtomicBool = AtomicBool::new(false);
+static DID_EMSG: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2771,6 +2772,30 @@ pub fn set_force_abort(value: bool) {
     FORCE_ABORT.store(value, Ordering::Relaxed);
 }
 
+/// Count of error messages given since it was last reset (`did_emsg`).
+#[inline]
+pub fn did_emsg() -> i32 {
+    DID_EMSG.load(Ordering::Relaxed)
+}
+
+/// Set `did_emsg` (cleared before a check, restored after a saved scope).
+#[inline]
+pub fn set_did_emsg(value: i32) {
+    DID_EMSG.store(value, Ordering::Relaxed);
+}
+
+/// Add `delta` to `did_emsg` (wrapping, like the C `int` counter it replaces).
+#[inline]
+pub fn adjust_did_emsg(delta: i32) {
+    DID_EMSG.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Reset `did_emsg` to 0 and return the previous count (save-and-clear around a nested scope).
+#[inline]
+pub fn take_did_emsg() -> i32 {
+    DID_EMSG.swap(0, Ordering::Relaxed)
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3694,6 +3719,19 @@ mod tests {
         set_force_abort(false);
         assert!(!force_abort());
         set_force_abort(base);
+    }
+
+    #[test]
+    fn did_emsg_roundtrip() {
+        let base = did_emsg();
+        set_did_emsg(base + 5);
+        assert_eq!(did_emsg(), base + 5);
+        adjust_did_emsg(-2);
+        assert_eq!(did_emsg(), base + 3);
+        assert_eq!(take_did_emsg(), base + 3);
+        assert_eq!(did_emsg(), 0);
+        set_did_emsg(base);
+        assert_eq!(did_emsg(), base);
     }
 
     #[test]

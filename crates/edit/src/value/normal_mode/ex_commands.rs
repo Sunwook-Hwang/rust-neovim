@@ -39,7 +39,7 @@ pub fn reovim_nv_colon(cap: &mut Command) {
             && ((*oa).start.line > line_count()
                 || (*oa).start.col
                     > crate::value::normal_mode::retired::callbacks::line_len((*oa).start.line)
-                || *crate::message::host::did_error() != 0)
+                || reovim_base::editor_globals::did_emsg() != 0)
         {
             clearopbeep(&mut *oa);
         }

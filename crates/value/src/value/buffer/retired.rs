@@ -44,10 +44,6 @@ const EXTMARK_NO_UNDO: i32 = 2;
 pub(super) const COB_SIZE: usize = 72;
 
 // Static C callbacks of the retired file, ported.
-pub(super) fn did_emsg_count() -> i32 {
-    // SAFETY: `did_emsg` is a main-thread editor global counter.
-    unsafe { *super::did_emsg() }
-}
 pub(super) fn native_find_nr(n: i32) -> Option<reovim_base::typed_refs::LiveBuffer<'static>> {
     let raw = crate::value::window::reovim_buflist_findnr(n);
     // SAFETY: `reovim_buflist_findnr` returns null or a live `buf_T*` on the editor main thread.

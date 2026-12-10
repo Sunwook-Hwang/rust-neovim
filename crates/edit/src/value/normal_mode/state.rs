@@ -656,10 +656,6 @@ fn shortmess_has(flag: u8) -> bool {
     callbacks::with_option_bytes(&globals::p_shm, |bytes| shortmess_has_bytes(bytes, flag))
 }
 
-fn clear_did_error() {
-    write_global(&globals::did_emsg, 0i32);
-}
-
 fn show_fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     // SAFETY: Single-threaded editor runtime; `curbuf` and message state are live.
     unsafe {
@@ -698,7 +694,7 @@ fn normal_redraw() {
         reovim_base::editor_globals::set_need_fileinfo(false);
     }
     reovim_base::editor_globals::set_emsg_on_display(false);
-    clear_did_error();
+    reovim_base::editor_globals::set_did_emsg(0);
     reovim_base::editor_globals::set_msg_didany(false);
     may_clear_sb_text();
     callbacks::set_cursor();

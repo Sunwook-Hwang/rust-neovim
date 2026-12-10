@@ -2229,7 +2229,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
             return 0;
         }
         let before = reovim_base::editor_globals::called_emsg();
-        *e.expression.did_emsg() = 0;
+        reovim_base::editor_globals::set_did_emsg(0);
         let mut tv = Value {
             kind: STRING,
             lock: 0,

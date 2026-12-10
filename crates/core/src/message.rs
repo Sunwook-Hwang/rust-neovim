@@ -3793,7 +3793,7 @@ fn error_cstr(
                 &raw mut ignore,
             ) {
                 if !ignore {
-                    host::inc_did_error();
+                    reovim_base::editor_globals::adjust_did_emsg(1);
                 }
                 return true;
             }
@@ -3846,7 +3846,7 @@ fn error_cstr(
                     retired::FLUSH_MINIMAL,
                 );
             }
-            host::inc_did_error();
+            reovim_base::editor_globals::adjust_did_emsg(1);
         }
     }
     reovim_base::editor_globals::set_emsg_on_display(true);
@@ -5727,11 +5727,6 @@ pub mod host {
     #[inline]
     pub(crate) fn assert_fails_val() -> bool {
         read_global(assert_fails())
-    }
-
-    #[inline]
-    pub(super) fn inc_did_error() {
-        write_global(did_error(), read_global(did_error()) + 1);
     }
 
     #[inline]

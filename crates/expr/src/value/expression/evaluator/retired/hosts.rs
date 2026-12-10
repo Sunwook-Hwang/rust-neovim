@@ -39,10 +39,6 @@ pub(crate) use crate::runtime::retired::exestack;
 pub(crate) use globals::{VIsual, current_sctx, provider_caller_scope};
 
 #[inline]
-pub(crate) const fn did_emsg_ptr() -> *mut i32 {
-    globals::did_emsg.get().cast()
-}
-#[inline]
 pub(crate) fn called_emsg() -> i32 {
     reovim_base::editor_globals::called_emsg()
 }

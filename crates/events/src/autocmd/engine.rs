@@ -307,7 +307,7 @@ pub(super) fn apply(
                 } else {
                     super::retired::check_lnums_nested(true);
                 }
-                let errors = *DID_EMSG;
+                let errors = reovim_base::editor_globals::did_emsg();
                 let pressed = super::retired::get_pressedreturn();
                 super::retired::do_cmdline(
                     ptr::null_mut(),
@@ -315,7 +315,7 @@ pub(super) fn apply(
                     ptr::addr_of_mut!(apc).cast(),
                     CMD_FLAGS,
                 );
-                *DID_EMSG += errors;
+                reovim_base::editor_globals::adjust_did_emsg(errors);
                 super::retired::set_pressedreturn(pressed);
                 if super::retired::nesting() == 1 {
                     super::retired::reset_lnums();
@@ -433,8 +433,6 @@ pub(crate) const PENDING_WINDOW: *mut *mut c_void =
         .cast();
 /// `&KeyTyped`
 pub(crate) const KEY_TYPED: *mut bool = crate::startup::globals_retired::KeyTyped.get().cast();
-/// `&did_emsg`
-pub(crate) const DID_EMSG: *mut i32 = crate::startup::globals_retired::did_emsg.get().cast();
 /// `MAXPATHL`
 pub(crate) const MAX_PATH: usize = 4096;
 /// `ETYPE_AUCMD`

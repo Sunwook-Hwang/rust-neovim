@@ -27,14 +27,14 @@ pub(super) fn reovim_winline_prepare(
                 && !*field::<bool>(block, SYNTAX_SLOW)
                 && !foldtext
             {
-                let saved = *globals::did_emsg.get().cast_const().cast::<i32>();
-                *globals::did_emsg.get().cast::<i32>() = 0;
+                let saved = reovim_base::editor_globals::did_emsg();
+                reovim_base::editor_globals::set_did_emsg(0);
                 crate::syntax::reovim_syntax_start(w.as_ptr(), line.line);
                 let block = *w.field(reovim_state::typed_refs::win::SYNTAX);
-                if *globals::did_emsg.get().cast_const().cast::<i32>() != 0 {
+                if reovim_base::editor_globals::did_emsg() != 0 {
                     *field::<bool>(block, SYNTAX_ERROR) = true;
                 } else {
-                    *globals::did_emsg.get().cast::<i32>() = saved;
+                    reovim_base::editor_globals::set_did_emsg(saved);
                     if !*field::<bool>(block, SYNTAX_SLOW) {
                         out.syntax = true;
                         out.extra = true;

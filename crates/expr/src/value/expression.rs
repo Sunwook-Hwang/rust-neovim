@@ -31,15 +31,6 @@ impl ExpressionFrame {
             ],
         }
     }
-    #[inline(always)]
-    fn did_emsg(&self) -> *mut i32 {
-        crate::startup::globals_retired::did_emsg.get().cast()
-    }
-    #[inline]
-    pub(crate) fn with_did_emsg<R>(&self, f: impl FnOnce(&mut i32) -> R) -> R {
-        // SAFETY: `did_emsg` points to the initialized global error flag on the main thread.
-        f(unsafe { &mut *self.did_emsg() })
-    }
     #[inline]
     fn variable(&self, which: usize) -> *mut Value {
         let slot = &self.variables[which];
@@ -658,10 +649,9 @@ expression!(tv_get_lnum_raw, reovim_tv_get_lnum, (_e, tv: *const Value) -> i32, 
 });
 /// `tv_get_lnum()`: the line number `tv` names, resolving `"."`, `"$"` and marks like `line()`.
 pub fn tv_get_lnum(tv: &Value) -> i32 {
-    let e = ExpressionFrame::new();
-    let before = e.with_did_emsg(|d| *d);
+    let before = reovim_base::editor_globals::did_emsg();
     let mut line = safe_tv::get_number(tv) as i32;
-    if line <= 0 && before == e.with_did_emsg(|d| *d) && tv.kind != NUMBER {
+    if line <= 0 && before == reovim_base::editor_globals::did_emsg() && tv.kind != NUMBER {
         // SAFETY: `tv` is a live `Value` reference on the editor main thread.
         let resolved = unsafe {
             crate::value::expression::evaluator::retired::hosts::reovim_expression_line_position(tv)
@@ -2859,7 +2849,7 @@ fn filter_map_eval_body<const MODE: i32>(
         unsafe {
             crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(cmd);
         }
-        e.with_did_emsg(|d| *d == 0)
+        reovim_base::editor_globals::did_emsg() == 0
     } else {
         let mut argv = [e.read_var(0), e.read_var(1), empty_value()];
         if !eval_expr(expr, false, &mut argv, newtv) {
@@ -2926,7 +2916,7 @@ fn filter_map_list_mode<const MODE: i32>(
             let mut newtv = empty_value();
             let mut remove = false;
             if !filter_map_one_mode::<MODE>(e, &(*item).value, expr, &mut newtv, &mut remove)
-                || e.with_did_emsg(|d| *d != 0)
+                || reovim_base::editor_globals::did_emsg() != 0
             {
                 clear_val(&mut newtv);
                 break;
@@ -2998,7 +2988,7 @@ fn filter_map_dict_mode<const MODE: i32>(
             let mut remove = false;
             let ok = filter_map_one_mode::<MODE>(e, &(*di).value, expr, &mut newtv, &mut remove);
             e.clear_var(0);
-            if !ok || e.with_did_emsg(|d| *d != 0) {
+            if !ok || reovim_base::editor_globals::did_emsg() != 0 {
                 clear_val(&mut newtv);
                 return false;
             }
@@ -3081,7 +3071,7 @@ fn filter_map_blob_mode<const MODE: i32>(
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_one_mode::<MODE>(e, &tv, expr, &mut newtv, &mut remove)
-            || e.with_did_emsg(|d| *d != 0)
+            || reovim_base::editor_globals::did_emsg() != 0
         {
             clear_val(&mut newtv);
             break;
@@ -3128,7 +3118,7 @@ fn filter_map_string_mode<const MODE: i32>(
         let mut newtv = empty_value();
         let mut remove = false;
         if !filter_map_one_str::<MODE>(e, cluster_bytes, expr, &mut newtv, &mut remove)
-            || e.with_did_emsg(|d| *d != 0)
+            || reovim_base::editor_globals::did_emsg() != 0
         {
             clear_val(&mut newtv);
             break;

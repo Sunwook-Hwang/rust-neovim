@@ -705,7 +705,7 @@ evaluation!(clear_evalarg, reovim_clear_evalarg, (e, arg: *mut EvalArg, command:
 evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
     // SAFETY: recursive kernels advance the borrowed source; errors retain original command boundaries.
     unsafe {
-        let before = e.expression.with_did_emsg(|d| *d);
+        let before = reovim_base::editor_globals::did_emsg();
         let called = reovim_base::editor_globals::called_emsg();
         let mut p = whitespace(arg);
         let result = eval1(e, &mut p, ret, context);
@@ -715,7 +715,7 @@ evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mu
                 safe_tv::clear_val(&mut *ret);
             }
             if !safe_tv::is_aborting()
-                && e.expression.with_did_emsg(|d| *d) == before
+                && reovim_base::editor_globals::did_emsg() == before
                 && reovim_base::editor_globals::called_emsg() == called
             {
                 (crate::value::typval_retired::reovim_value_string_error)(
@@ -1488,7 +1488,7 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Valu
     // SAFETY: context owns temporary source lines; diagnostics are emitted only when none were raised.
     unsafe {
         let start = *arg;
-        let before = e.expression.with_did_emsg(|d| *d);
+        let before = reovim_base::editor_globals::did_emsg();
         let called = reovim_base::editor_globals::called_emsg();
         let mut context = EvalArg::parsing();
         fill_evalarg_from_eap(
@@ -1500,7 +1500,7 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Valu
         let result = eval1(e, arg, ret, &mut context);
         if result == 0
             && !safe_tv::is_aborting()
-            && e.expression.with_did_emsg(|d| *d) == before
+            && reovim_base::editor_globals::did_emsg() == before
             && reovim_base::editor_globals::called_emsg() == called
         {
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::invexpr(), start);
@@ -3717,14 +3717,9 @@ pub(crate) fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
     let rest = args.get(1..).unwrap_or(&[]);
     let n = rest.len().min(20);
     tvs[..n].copy_from_slice(&rest[..n]);
-    let frame = EvaluatorFrame::new();
     // SAFETY: `fmt` is NUL-terminated and `tvs` is `UNKNOWN`-terminated; two formatting passes preserve `did_emsg`.
     unsafe {
-        let saved = frame.expression.with_did_emsg(|d| {
-            let prev = *d;
-            *d = 0;
-            prev
-        });
+        let saved = reovim_base::editor_globals::take_did_emsg();
         let len = crate::format::output::reovim_vsnprintf_typval(
             ptr::null_mut(),
             0,
@@ -3732,7 +3727,7 @@ pub(crate) fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
             ptr::null_mut(),
             tvs.as_mut_ptr(),
         );
-        if frame.expression.with_did_emsg(|d| *d == 0) {
+        if reovim_base::editor_globals::did_emsg() == 0 {
             let out =
                 crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
             ValueMut::from_value(ret).set_owned_string(out);
@@ -3744,7 +3739,7 @@ pub(crate) fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
                 tvs.as_mut_ptr(),
             );
         }
-        frame.expression.with_did_emsg(|d| *d |= saved);
+        reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved);
     }
 }
 pub fn reovim_f_str2float(args: &mut [Value], ret: &mut Value) {
@@ -5862,7 +5857,6 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     let Some(mut output) = ret_val.alloc_list(-1) else {
         return;
     };
-    let frame = EvaluatorFrame::new();
     let mut patbuf = [0u8; 65];
     let pattern = safe_tv::get_string_buf(&args[1], &mut patbuf).unwrap_or(c"");
     let Ok(sub) = submatches(args.get(4)) else {
@@ -5870,13 +5864,13 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
     };
     // SAFETY: buffer and line numbers are validated before reading buffer lines for regex matching.
     let (buffer, mut start, end) = unsafe {
-        let before = frame.expression.with_did_emsg(|d| *d);
+        let before = reovim_base::editor_globals::did_emsg();
         let buffer =
             crate::value::expression::evaluator::vars::retired::reovim_evaluator_value_buffer(
                 &args[0], false,
             );
         if buffer.is_null() {
-            if frame.expression.with_did_emsg(|d| *d) == before {
+            if reovim_base::editor_globals::did_emsg() == before {
                 let mut buf = [0u8; 65];
                 safe_tv::emit_string_error(
                     c"E158: Invalid buffer name: %s",
@@ -5891,9 +5885,9 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
             safe_tv::emit_error(c"E681: Buffer is not loaded");
             return;
         }
-        let before = frame.expression.with_did_emsg(|d| *d);
+        let before = reovim_base::editor_globals::did_emsg();
         let start = tv_get_lnum_buf(&args[2], LiveBuffer::from_raw(buffer));
-        if frame.expression.with_did_emsg(|d| *d) > before {
+        if reovim_base::editor_globals::did_emsg() > before {
             return;
         }
         if start < 1 {
@@ -5901,7 +5895,7 @@ pub(crate) fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
             return;
         }
         let mut end = tv_get_lnum_buf(&args[3], LiveBuffer::from_raw(buffer));
-        if frame.expression.with_did_emsg(|d| *d) > before {
+        if reovim_base::editor_globals::did_emsg() > before {
             return;
         }
         if end < 1 || end < start {

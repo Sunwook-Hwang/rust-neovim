@@ -528,15 +528,13 @@ fn load_context(d: Dict, err: &mut Error) -> Object {
     // SAFETY: Context restore and `emsg` globals run on the main thread.
     unsafe {
         let mut ctx: Context = mem::zeroed();
-        let emsg = crate::api::helpers::helpers_hf::emsg();
-        let saved = *emsg;
-        *emsg = 0;
+        let saved = reovim_base::editor_globals::take_did_emsg();
         context::ctx_from_dict(d, &mut ctx, err);
         if err.kind == -1 {
             context::ctx_restore(&mut ctx, crate::value::context::kCtxAll);
         }
         context::ctx_free(&mut ctx);
-        *emsg = saved;
+        reovim_base::editor_globals::set_did_emsg(saved);
         helpers::nil()
     }
 }

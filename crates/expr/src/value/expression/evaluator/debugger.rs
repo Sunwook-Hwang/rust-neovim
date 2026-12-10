@@ -1054,8 +1054,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
     let mut typeahead = empty_typeahead();
     let mut typeahead_saved = false;
     let mut saved_ignore = false;
-    let saved_error = crate::value::expression::ExpressionFrame::new()
-        .with_did_emsg(|d| core::mem::replace(d, 0));
+    let saved_error = reovim_base::editor_globals::take_did_emsg();
     // SAFETY: Debugger loop runs on the main editor thread with live editor globals and valid `cmd_cstr`.
     unsafe {
         let saved_state = *retired::State();
@@ -1141,7 +1140,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
         (*retired::redir_off()) = saved_redirection;
         reovim_base::editor_globals::set_debug_did_msg(1);
     }
-    crate::value::expression::ExpressionFrame::new().with_did_emsg(|d| *d = saved_error);
+    reovim_base::editor_globals::set_did_emsg(saved_error);
 }
 
 crate::foundations::layout!(

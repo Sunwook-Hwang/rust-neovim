@@ -602,7 +602,7 @@ fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
         let mut arg = EvalArg::parsing();
         arg.flags = 1;
         let (did, called) = (
-            super::did_emsg(),
+            reovim_base::editor_globals::did_emsg(),
             reovim_base::editor_globals::called_emsg(),
         );
         let mut p = start;
@@ -618,7 +618,7 @@ fn eval_raw_expr(src: &[u8], out: &mut Value) -> bool {
                 TypvalMut::from_mut(out).clear();
             }
             if !safe_tv::is_aborting()
-                && super::did_emsg() == did
+                && reovim_base::editor_globals::did_emsg() == did
                 && reovim_base::editor_globals::called_emsg() == called
             {
                 let (msg, at) = if trailing {

@@ -140,11 +140,7 @@ pub fn reovim_getout(mut status: i32) -> i32 {
             vim_leave(false);
         }
         profile_dump();
-        if *crate::startup::globals_retired::did_emsg
-            .get()
-            .cast::<i32>()
-            != 0
-        {
+        if reovim_base::editor_globals::did_emsg() != 0 {
             reovim_base::editor_globals::set_no_wait_return(0);
             wait_return(0);
         }
