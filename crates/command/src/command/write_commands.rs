@@ -114,11 +114,10 @@ fn getfile_ecmd_flags(hide: bool, force: bool) -> i32 {
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
 pub extern "C-unwind" fn reovim_write_secure() -> bool {
-    // SAFETY: Main-thread secure/sandbox globals are initialized.
+    // SAFETY: Main-thread `sandbox` global is initialized.
     let err = unsafe {
-        let sec = super::ex_cmds_retired::write_native::secure();
-        if *sec != 0 {
-            *sec = 2;
+        if reovim_base::editor_globals::secure() != 0 {
+            reovim_base::editor_globals::set_secure(2);
             Some(WriteError::SecureMode)
         } else if *super::ex_cmds_retired::write_native::sandbox() != 0 {
             Some(WriteError::Sandbox)

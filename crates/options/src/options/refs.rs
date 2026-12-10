@@ -4,8 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-/// `&secure`
-pub(crate) const SECURE: *const i32 = (crate::options::retired::secure.get().cast_const()).cast();
 /// `e_unclosed_expression_sequence`
 pub(crate) const UNCLOSED_EXPRESSION: *const u8 =
     crate::options::retired::E_UNCLOSED_EXPRESSION_SEQUENCE

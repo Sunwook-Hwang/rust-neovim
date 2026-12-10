@@ -153,9 +153,6 @@ pub(crate) const MODELINE_LINES: *const i64 = crate::value::window::eval_retired
     .get()
     .cast_const()
     .cast();
-/// `&secure`
-pub(crate) const MODELINE_SECURE: *mut i32 =
-    crate::value::window::eval_retired::secure.get().cast();
 /// `&current_sctx`
 pub(crate) const MODELINE_CONTEXT: *mut crate::value::abi_types::ScriptContext =
     crate::value::window::eval_retired::current_sctx

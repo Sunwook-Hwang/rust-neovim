@@ -544,10 +544,6 @@ pub(crate) mod write_native {
         (&raw const reovim_write_ids).cast()
     }
     #[inline(always)]
-    pub(crate) fn secure() -> *mut i32 {
-        crate::startup::globals_retired::secure.get().cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn sandbox() -> *const i32 {
         crate::startup::globals_retired::sandbox
             .get()

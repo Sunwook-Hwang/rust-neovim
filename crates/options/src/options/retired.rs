@@ -146,7 +146,6 @@ use crate::startup::globals_retired::redir_off;
 pub(crate) use crate::startup::globals_retired::sandbox;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
-pub(crate) use crate::startup::globals_retired::secure;
 pub(crate) use crate::startup::globals_retired::spo_flags;
 pub(crate) use crate::startup::globals_retired::ssop_flags;
 pub(crate) use crate::startup::globals_retired::starting;

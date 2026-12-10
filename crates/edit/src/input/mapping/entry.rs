@@ -80,8 +80,8 @@ pub unsafe fn reovim_mapping_ex(command: *mut c_void, kind: i32, _host: *const c
             reovim_mapping_clear(text, argument, force, i32::from(kind == 1));
             return;
         }
-        if kind == 2 && *crate::startup::globals_retired::secure.get().cast::<i32>() != 0 {
-            *crate::startup::globals_retired::secure.get().cast::<i32>() = 2;
+        if kind == 2 && reovim_base::editor_globals::secure() != 0 {
+            reovim_base::editor_globals::set_secure(2);
             let text = *command
                 .cast::<u8>()
                 .add(crate::options::COMPLETION_EX_COMMAND)

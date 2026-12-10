@@ -118,8 +118,8 @@ fn tag_command(ex: &Exarg, cmd_name: &[u8]) {
 pub(crate) extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if *native::secure() != 0 {
-            *native::secure() = 2;
+        if reovim_base::editor_globals::secure() != 0 {
+            reovim_base::editor_globals::set_secure(2);
             (*e).errmsg = c"E12: Command not allowed in secure mode in current dir or tag search"
                 .as_ptr()
                 .cast_mut()

@@ -241,6 +241,7 @@ static ALLOW_KEYS: AtomicI32 = AtomicI32::new(0);
 static T_COLORS: AtomicI32 = AtomicI32::new(256);
 static KEY_TYPED: AtomicBool = AtomicBool::new(false);
 static CMDLINE_ROW: AtomicI32 = AtomicI32::new(0);
+static SECURE: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3178,6 +3179,18 @@ pub fn adjust_cmdline_row(delta: i32) {
     CMDLINE_ROW.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// Secure-mode level: non-zero while sourcing an untrusted exrc/modeline/tag command; 2 once a forbidden command was attempted (`secure`).
+#[inline]
+pub fn secure() -> i32 {
+    SECURE.load(Ordering::Relaxed)
+}
+
+/// Set the secure-mode level (`secure`).
+#[inline]
+pub fn set_secure(value: i32) {
+    SECURE.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4388,6 +4401,15 @@ mod tests {
         assert_eq!(cmdline_row(), base + 3);
         set_cmdline_row(base);
         assert_eq!(cmdline_row(), base);
+    }
+
+    #[test]
+    fn secure_roundtrip() {
+        let base = secure();
+        set_secure(base + 5);
+        assert_eq!(secure(), base + 5);
+        set_secure(base);
+        assert_eq!(secure(), base);
     }
 
     #[test]

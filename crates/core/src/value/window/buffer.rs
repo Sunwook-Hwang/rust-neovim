@@ -1666,15 +1666,15 @@ fn chk_modeline(line_number: i32, flags: i32) -> i32 {
         let depth = super::host::modeline_push(line_number);
         let mut status = 1;
         for mut cmd in commands {
-            let secure = *super::MODELINE_SECURE;
+            let secure = reovim_base::editor_globals::secure();
             let context = *super::MODELINE_CONTEXT;
             (*super::MODELINE_CONTEXT).id = super::MODELINE_SID;
             (*super::MODELINE_CONTEXT).sequence = 0;
             (*super::MODELINE_CONTEXT).line = line_number;
-            *super::MODELINE_SECURE = 1;
+            reovim_base::editor_globals::set_secure(1);
             status =
                 super::host::modeline_do_set(cmd.as_mut_ptr(), super::MODELINE_SET_FLAGS | flags);
-            *super::MODELINE_SECURE = secure;
+            reovim_base::editor_globals::set_secure(secure);
             *super::MODELINE_CONTEXT = context;
             if status == 0 {
                 break;

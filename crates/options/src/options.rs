@@ -198,7 +198,7 @@ export!(reovim_did_set_option_listflag, (value:*const u8, allowed:*const u8, buf
     ptr::null()
 });
 export!(reovim_check_illegal_path_names, (value:*const u8, flags:u32) -> bool, {
-    parse::has_illegal_path_bytes(bytes(value), flags, *SECURE != 0)
+    parse::has_illegal_path_bytes(bytes(value), flags, reovim_base::editor_globals::secure() != 0)
 });
 export!(reovim_check_signcolumn, (value:*mut u8, window:*mut c_void) -> i32, {
     let win = WindowRef::from_raw(window);
@@ -2081,10 +2081,10 @@ option_cb!(reovim_did_set_keymap, (args:*mut OptionSet) -> *const u8, {
     let buffer = (*args).buffer;
     let flags = (*args).flags;
     if !parse::is_valid_option_name(bytes(option_text(args)), b".-_") { return crate::options::host::invalid_argument(); }
-    let secure = *SECURE;
-    *SECURE.cast_mut() = 0;
+    let secure = reovim_base::editor_globals::secure();
+    reovim_base::editor_globals::set_secure(0);
     let result = crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init();
-    *SECURE.cast_mut() = secure;
+    reovim_base::editor_globals::set_secure(secure);
     (*args).value_checked = true;
     if result.is_null() {
         let insert = BufferRef::from_raw_unchecked(buffer).field(buf::INSERT_MODE);
@@ -3069,7 +3069,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
     let mut checked = false;
     let mut args = OptionSet{variable,index,flags,old:old.data,new:new.data,value_checked:false,value_changed:false,restore_chartab:false,error,error_capacity:capacity,window:*crate::value::window::host::current_win(),buffer:*crate::value::window::host::current_buf()};
     if direct {} else if load::<bool>(option,OPTION_IMMUTABLE) && !reovim_optval_equal(old,new) { result = crate::options::host::unsupported_option(); }
-    else if (*SECURE != 0 || *SANDBOX != 0) && load::<u32>(option,OPTION_FLAGS) & (1<<14) != 0 { result = crate::options::host::secure_error(); }
+    else if (reovim_base::editor_globals::secure() != 0 || *SANDBOX != 0) && load::<u32>(option,OPTION_FLAGS) & (1<<14) != 0 { result = crate::options::host::secure_error(); }
     else if new.kind == 2 && reovim_check_illegal_path_names(*variable.cast::<*mut u8>(),load(option,OPTION_FLAGS)) { result = crate::options::host::invalid_argument(); }
     else if let Some(callback) = load::<Option<unsafe extern "C" fn(*mut OptionSet)->*const u8>>(option,OPTION_SET_CALLBACK) {
         result = callback(&mut args);
@@ -3120,7 +3120,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
         *field::<u32>(option,OPTION_FLAGS) |= 1<<3;
         let primary = reovim_insecure_flag(*crate::value::window::host::current_win(),index,flags);
         let local = if both { reovim_insecure_flag(*crate::value::window::host::current_win(),index,2) } else { ptr::null_mut() };
-        if !checked && (*SECURE != 0 || *SANDBOX != 0 || flags & 4 != 0) {
+        if !checked && (reovim_base::editor_globals::secure() != 0 || *SANDBOX != 0 || flags & 4 != 0) {
             *primary |= 1<<18;
             if !local.is_null() { *local |= 1<<18; }
         } else if replaced {
@@ -3171,11 +3171,11 @@ export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i
         if saved_old.is_some() { 3 } else { 0 } + u64::from(saved_new.is_some()),
         core::sync::atomic::Ordering::Relaxed);
     let insecure = reovim_insecure_flag(*crate::value::window::host::current_win(),index,flags);
-    let saved_secure = *SECURE;
-    if flags & 4 != 0 || *SANDBOX != 0 || (!replaced && *insecure & (1<<18) != 0) { *SECURE.cast_mut() = 1; }
+    let saved_secure = reovim_base::editor_globals::secure();
+    if flags & 4 != 0 || *SANDBOX != 0 || (!replaced && *insecure & (1<<18) != 0) { reovim_base::editor_globals::set_secure(1); }
     reovim_set_option_varp(index,variable,value,false);
     let result = reovim_did_set_option(index,variable,old,value,flags,script_id,direct,replaced,error,capacity);
-    *SECURE.cast_mut() = saved_secure;
+    reovim_base::editor_globals::set_secure(saved_secure);
     if result.is_null() && let Some(new) = saved_new {
         if let Some([used,global,local]) = saved_old { reovim_apply_optionset_autocmd(index,flags,used,global,local,new,result); }
         if ui_option {

@@ -1550,9 +1550,6 @@ pub(crate) mod feature_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_ex_feature_ids[i]
     }
-    pub(crate) fn secure() -> *mut i32 {
-        crate::startup::globals_retired::secure.get().cast::<i32>()
-    }
     pub(crate) fn split_tab() -> *const i32 {
         cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
     }

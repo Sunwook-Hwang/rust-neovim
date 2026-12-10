@@ -154,8 +154,8 @@ export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
     if retired::reovim_autocmd_filetype_recursive.load(Ordering::Relaxed) > 0 && !force {
         return false;
     }
-    let saved = *SECURE;
-    *SECURE = 0;
+    let saved = reovim_base::editor_globals::secure();
+    reovim_base::editor_globals::set_secure(0);
     let guard = DepthGuard::enter(&retired::reovim_autocmd_filetype_recursive);
     *field::<bool>(buf, crate::autocmd::engine::BUFFER[1]) = true;
     let ret = dispatch::apply(
@@ -167,7 +167,7 @@ export!(reovim_autocmd_filetype,(buf:*mut c_void,force:bool)->bool,{
         ptr::null_mut(),
     );
     drop(guard);
-    *SECURE = saved;
+    reovim_base::editor_globals::set_secure(saved);
     ret
 });
 crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});
@@ -179,8 +179,6 @@ pub(crate) const STARTING: *const i32 = crate::startup::globals_retired::startin
     .get()
     .cast_const()
     .cast();
-/// `&secure`
-pub(crate) const SECURE: *mut i32 = crate::startup::globals_retired::secure.get().cast();
 /// `{EVENT_VIMRESUME, EVENT_VIMSUSPEND, EVENT_UIENTER, EVENT_UILEAVE, EVENT_FOCUSGAINED, EVENT_FOCUSLOST, EVENT_FILETYPE}`
 pub(crate) const EVENTS: [i32; 7] = [136, 137, 129, 130, 66, 67, 58];
 /// `NO_SCREEN`

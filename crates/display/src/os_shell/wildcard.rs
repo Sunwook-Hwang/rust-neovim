@@ -456,10 +456,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             .get()
             .cast_const()
             .cast::<i32>();
-        let secure_val = *crate::startup::globals_retired::secure
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let secure_val = reovim_base::editor_globals::secure();
         if check_sandbox_or_backtick_secure(sandbox_val, secure_val, &pat_slices) && check_secure()
         {
             return 0;
