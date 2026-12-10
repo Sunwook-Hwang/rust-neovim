@@ -1923,7 +1923,6 @@ pub static spell_redraw_lnum: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8])
 pub static spo_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static ssop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static starting: SyncCell<Align8<4>> = SyncCell::new(Align8([2, 0, 0, 0]));
-pub static suppress_errthrow: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static swb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static sys_menu: Align8<8> = Align8([0; 8]);
 pub static tab_page_click_defs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

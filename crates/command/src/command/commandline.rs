@@ -179,7 +179,7 @@ pub unsafe fn reovim_do_cmdline(
         }
         if *commandline_native::recursive() == 0 {
             reovim_base::editor_globals::set_force_abort(false);
-            *ex_life::suppress() = false;
+            reovim_base::editor_globals::set_suppress_errthrow(false);
         }
         if flags & 0x10 != 0 {
             reovim_save_debug(&mut saved_debug);
@@ -507,7 +507,7 @@ pub unsafe fn reovim_do_cmdline(
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && reovim_base::editor_globals::force_abort())
             {
-                *ex_life::suppress() = true;
+                reovim_base::editor_globals::set_suppress_errthrow(true);
             }
         }
         if reovim_base::editor_globals::did_throw() {
@@ -640,7 +640,7 @@ impl CompiledBody {
             }
             if *commandline_native::recursive() == 0 {
                 reovim_base::editor_globals::set_force_abort(false);
-                *ex_life::suppress() = false;
+                reovim_base::editor_globals::set_suppress_errthrow(false);
             }
             body.initial_try = reovim_base::editor_globals::trylevel();
             reovim_base::editor_globals::set_did_throw(false);
@@ -774,7 +774,7 @@ impl CompiledBody {
                     || (reovim_base::editor_globals::did_emsg() != 0
                         && reovim_base::editor_globals::force_abort())
                 {
-                    *ex_life::suppress() = true;
+                    reovim_base::editor_globals::set_suppress_errthrow(true);
                 }
             }
             if reovim_base::editor_globals::did_throw() {

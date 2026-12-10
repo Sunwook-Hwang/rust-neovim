@@ -204,7 +204,7 @@ pub(crate) fn reovim_throw_exception(value: *mut c_void, kind: i32, command: *co
         let mut owned = false;
         let exc_value = reovim_get_exception_string(value, kind, command, &mut owned);
         if exc_value.is_null() && owned {
-            *life::suppress() = true;
+            reovim_base::editor_globals::set_suppress_errthrow(true);
             (life::error())((life::text())(TEXT_OUT_OF_MEMORY));
             *exc::current() = ptr::null_mut();
             return 0;

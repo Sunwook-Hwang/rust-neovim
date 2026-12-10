@@ -29,12 +29,6 @@ pub(super) use crate::value::typval_retired::{
     entry_tv_get_string_chk as tv_get_string_chk,
 };
 
-#[inline]
-pub(super) fn suppress_errthrow() -> *mut bool {
-    crate::startup::globals_retired::suppress_errthrow
-        .get()
-        .cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {

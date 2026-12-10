@@ -250,6 +250,7 @@ static MUST_REDRAW_PUM: AtomicBool = AtomicBool::new(false);
 static NEED_DIFF_REDRAW: AtomicBool = AtomicBool::new(false);
 static REDIR_OFF: AtomicBool = AtomicBool::new(false);
 static NVIM_TESTING: AtomicBool = AtomicBool::new(false);
+static SUPPRESS_ERRTHROW: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3301,6 +3302,18 @@ pub fn set_nvim_testing(value: bool) {
     NVIM_TESTING.store(value, Ordering::Relaxed);
 }
 
+/// Whether an error must not be turned into an exception (`suppress_errthrow`).
+#[inline]
+pub fn suppress_errthrow() -> bool {
+    SUPPRESS_ERRTHROW.load(Ordering::Relaxed)
+}
+
+/// Suppress (or allow) converting errors into exceptions (`suppress_errthrow`).
+#[inline]
+pub fn set_suppress_errthrow(value: bool) {
+    SUPPRESS_ERRTHROW.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4601,6 +4614,16 @@ mod tests {
         set_nvim_testing(false);
         assert!(!nvim_testing());
         set_nvim_testing(base);
+    }
+
+    #[test]
+    fn suppress_errthrow_set_clear_roundtrip() {
+        let base = suppress_errthrow();
+        set_suppress_errthrow(true);
+        assert!(suppress_errthrow());
+        set_suppress_errthrow(false);
+        assert!(!suppress_errthrow());
+        set_suppress_errthrow(base);
     }
 
     #[test]

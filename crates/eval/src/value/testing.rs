@@ -84,7 +84,7 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
         let command = reovim_tv_get_string_buf_chk(args, number.as_mut_ptr());
         let mut result = 0;
         reovim_base::editor_globals::set_called_vim_beep(false);
-        (*retired::suppress_errthrow()) = true;
+        reovim_base::editor_globals::set_suppress_errthrow(true);
         reovim_base::editor_globals::set_emsg_silent(0);
         retired::do_cmdline_cmd(command);
         if if no_beep {
@@ -106,7 +106,7 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
             retired::assert_error(&msg_garray(&mut msg));
             result = 1;
         }
-        (*retired::suppress_errthrow()) = false;
+        reovim_base::editor_globals::set_suppress_errthrow(false);
         reovim_base::editor_globals::set_emsg_on_display(false);
         result
     }
@@ -724,13 +724,13 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
             return;
         }
         reovim_base::editor_globals::set_trylevel(0);
-        (*retired::suppress_errthrow()) = true;
+        reovim_base::editor_globals::set_suppress_errthrow(true);
         reovim_base::editor_globals::set_in_assert_fails(true);
         reovim_base::editor_globals::adjust_no_wait_return(1);
         let command = retired::tv_get_string_chk(args);
         retired::do_cmdline_cmd(command);
         reovim_base::editor_globals::set_trylevel(saved);
-        (*retired::suppress_errthrow()) = false;
+        reovim_base::editor_globals::set_suppress_errthrow(false);
         let mut wrong = 0;
         let mut allocated = ptr::null_mut();
         'check: {
@@ -858,7 +858,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
             }
         }
         reovim_base::editor_globals::set_trylevel(saved);
-        (*retired::suppress_errthrow()) = false;
+        reovim_base::editor_globals::set_suppress_errthrow(false);
         reovim_base::editor_globals::set_in_assert_fails(false);
         reovim_base::editor_globals::set_did_emsg(0);
         reovim_base::editor_globals::set_got_int(false);

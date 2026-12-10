@@ -453,12 +453,6 @@ pub mod life {
         IOSIZE
     }
     #[inline(always)]
-    pub fn suppress() -> *mut bool {
-        crate::startup::globals_retired::suppress_errthrow
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn source_name() -> extern "C-unwind" fn() -> *mut u8 {
         reovim_exception_source
     }

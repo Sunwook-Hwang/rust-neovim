@@ -35,7 +35,7 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
 ) -> bool {
     // SAFETY: Caller passes valid `message` and `ignore` pointers on the editor main thread.
     unsafe {
-        if *life::suppress() {
+        if reovim_base::editor_globals::suppress_errthrow() {
             return false;
         }
         if reovim_base::editor_globals::did_emsg() == 0 {

@@ -381,7 +381,7 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
     // SAFETY: `saved` came from `reovim_save_debug` on the editor main thread.
     unsafe {
         let saved = &*saved;
-        *ex_life::suppress() = false;
+        reovim_base::editor_globals::set_suppress_errthrow(false);
         reovim_base::editor_globals::set_trylevel(saved.try_level);
         reovim_base::editor_globals::set_force_abort(saved.force_abort != 0);
         *ex_life::caught() = saved.caught.cast();
@@ -704,7 +704,7 @@ pub extern "C-unwind" fn reovim_handle_did_throw() {
         exception.throw_name = ptr::null_mut();
         crate::ex_eval::lifecycle::reovim_discard_current_exception();
         if reovim_base::editor_globals::emsg_silent() == 0 {
-            *ex_life::suppress() = true;
+            reovim_base::editor_globals::set_suppress_errthrow(true);
             reovim_base::editor_globals::set_force_abort(true);
         }
         match payload {
