@@ -262,6 +262,7 @@ static VISUAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicI32 = AtomicI32::new(2);
 static SPELL_REDRAW_LNUM: AtomicI32 = AtomicI32::new(0);
 static UI_EVENT_NS_ID: AtomicU32 = AtomicU32::new(0);
+static CURRENT_UI: AtomicU64 = AtomicU64::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3441,6 +3442,19 @@ pub fn set_ui_event_ns_id(value: u32) {
     UI_EVENT_NS_ID.store(value, Ordering::Relaxed);
 }
 
+/// Channel id of the UI that last attached, gained focus or sent input
+/// (`current_ui`; `0` = none). Used by `:detach`/`:connect`.
+#[inline]
+pub fn current_ui() -> u64 {
+    CURRENT_UI.load(Ordering::Relaxed)
+}
+
+/// Set `current_ui`.
+#[inline]
+pub fn set_current_ui(value: u64) {
+    CURRENT_UI.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4827,6 +4841,15 @@ mod tests {
         assert_eq!(spell_redraw_lnum(), base + 5);
         set_spell_redraw_lnum(base);
         assert_eq!(spell_redraw_lnum(), base);
+    }
+
+    #[test]
+    fn current_ui_roundtrip() {
+        let base = current_ui();
+        set_current_ui(7);
+        assert_eq!(current_ui(), 7);
+        set_current_ui(base);
+        assert_eq!(current_ui(), base);
     }
 
     #[test]

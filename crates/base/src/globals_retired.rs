@@ -91,7 +91,6 @@ pub static cot_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static curbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static current_exception: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static current_sctx: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
-pub static current_ui: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static curtab: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
 pub static curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

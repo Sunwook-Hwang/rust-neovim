@@ -1764,9 +1764,7 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
     // SAFETY: `ui_ptr` is owned by `CONNECTED_UIS` and channel attachment runs on the main thread.
     unsafe {
         (*ui_ptr).packer.data = ui_ptr.cast();
-        *crate::startup::globals_retired::current_ui
-            .get()
-            .cast::<u64>() = id;
+        reovim_base::editor_globals::set_current_ui(id);
         crate::ui::reovim_ui_attach_impl(ui_ptr.cast(), id);
         let ch = crate::event::channel::find(id);
         if !ch.is_null() {
@@ -1800,12 +1798,10 @@ fn focus(id: u64, gained: bool, e: &mut ApiError) {
     if lookup(id, Some(e)).is_none() {
         return;
     }
-    // SAFETY: `current_ui` and FocusGained/FocusLost autocmds run on the main thread.
+    // SAFETY: FocusGained/FocusLost autocmds run on the main thread.
     unsafe {
         if gained {
-            *crate::startup::globals_retired::current_ui
-                .get()
-                .cast::<u64>() = id;
+            reovim_base::editor_globals::set_current_ui(id);
             may_trigger_vim_suspend_resume(false);
         }
         do_autocmd_focusgained(gained);

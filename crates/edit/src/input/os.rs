@@ -376,12 +376,6 @@ pub(crate) mod os_hf {
         [retired::EVENT_CURSORHOLD, retired::EVENT_CURSORHOLDI]
     }
     #[inline(always)]
-    pub(crate) fn current_ui() -> *mut u64 {
-        crate::startup::globals_retired::current_ui
-            .get()
-            .cast::<u64>()
-    }
-    #[inline(always)]
     pub(crate) fn mouse_time() -> *const i64 {
         crate::startup::globals_retired::p_mouset
             .get()
@@ -574,7 +568,7 @@ pub unsafe fn reovim_input_enqueue_raw(data: *const u8, size: usize) {
     OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(slice));
 }
 export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->usize,h,{
-    *os_hf::current_ui()=channel;let mut text=keys.data.cast_const();let end=text.add(keys.size);
+    reovim_base::editor_globals::set_current_ui(channel);let mut text=keys.data.cast_const();let end=text.add(keys.size);
     let key_bytes=os_hf::key_bytes();
     while reovim_input_space()>=19 && text<end {
         let mut bytes=[0u8;19];let mut size=crate::keycodes::reovim_trans_special(&mut text,end.offset_from(text) as usize,bytes.as_mut_ptr(),INPUT_FLAGS,true,ptr::null_mut());

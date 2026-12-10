@@ -1853,12 +1853,6 @@ pub(crate) mod ui_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_ui_command_ids[i]
     }
-    pub(crate) fn current_ui() -> *const u64 {
-        crate::startup::globals_retired::current_ui
-            .get()
-            .cast_const()
-            .cast::<u64>()
-    }
     pub(crate) fn modifiers() -> *mut c_void {
         (crate::startup::globals_retired::cmdmod
             .get()

@@ -88,11 +88,13 @@ pub(crate) extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
             );
             return;
         }
-        if *native::current_ui() == 0 {
+        if reovim_base::editor_globals::current_ui() == 0 {
             super::ex_docmd_retired::reovim_ui_command_error(0, c"UI not attached".as_ptr().cast());
             return;
         }
-        let channel = super::ex_docmd_retired::reovim_channel_find_native(*native::current_ui());
+        let channel = super::ex_docmd_retired::reovim_channel_find_native(
+            reovim_base::editor_globals::current_ui(),
+        );
         if channel.is_null() {
             super::ex_docmd_retired::reovim_ui_command_error(1, ptr::null());
             return;
@@ -129,7 +131,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg) {
         let stop = (*e).forceit != 0 && super::ex_docmd_retired::ui_active() == 1;
         let mut error = empty_error();
         super::ex_docmd_retired::reovim_api_direct_remote_ui_connect(
-            *native::current_ui(),
+            reovim_base::editor_globals::current_ui(),
             (*e).arg,
             &mut error,
         );
