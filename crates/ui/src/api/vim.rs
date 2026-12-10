@@ -680,77 +680,68 @@ fn color(name: String) -> i64 {
         highlight_group::reovim_name_to_color(name.data, &mut index) as i64
     }
 }
-fn color_map(arena: *mut Arena) -> Dict {
-    // SAFETY: `highlight_group::colors()` has `COLORS_COUNT` entries; `arena_dict` zero-initializes `COLORS_COUNT` slots.
-    unsafe {
-        let mut out = helpers::reovim_api_arena_dict(arena, highlight_group::COLORS_COUNT);
-        let colors =
-            core::slice::from_raw_parts(highlight_group::colors(), highlight_group::COLORS_COUNT);
-        let dst = core::slice::from_raw_parts_mut(out.items, highlight_group::COLORS_COUNT);
-        for (slot, c) in dst
-            .iter_mut()
-            .zip(colors.iter().take_while(|c| !c.name.is_null()))
-        {
-            *slot = Pair {
-                key: cstring(c.name),
-                value: integer(c.color as i64),
-            };
-            out.size += 1;
-        }
-        out
-    }
+fn color_map(arena: Option<&mut Arena>) -> Dict {
+    let pairs: Vec<Pair> = highlight_group::colors()
+        .iter()
+        .map(|c| helpers::pair(c.name, integer(c.color as i64)))
+        .collect();
+    helpers::arena_dict_of(arena, highlight_group::COLORS_COUNT, &pairs)
 }
 fn lua_exec(code: String, args: Array, arena: *mut Arena, err: &mut Error) -> Object {
     // SAFETY: Lua executor runs on the main thread with caller-owned `code`/`args`/`arena`.
     unsafe { executor::reovim_lua_exec(code, ptr::null(), args, 0, arena, err) }
 }
-fn proc_children(pid: i64, arena: *mut Arena, err: &mut Error) -> Array {
+/// Lists the child pids of `pid` with the OS query's status code (0 on success).
+fn os_children(pid: i32) -> (i32, Vec<i32>) {
+    let mut processes = ptr::null_mut();
+    let mut n = 0;
+    // SAFETY: Both out-params are writable locals; on return `processes` is null or an owned
+    // `xmalloc` buffer of `n` pids, copied out and then freed exactly once.
+    unsafe {
+        let rv = os_proc_children(pid, &mut processes, &mut n);
+        if processes.is_null() {
+            return (rv, Vec::new());
+        }
+        let children = core::slice::from_raw_parts(processes, n).to_vec();
+        allocation::reovim_xfree(processes.cast());
+        (rv, children)
+    }
+}
+fn proc_children(pid: i64, arena: Option<&mut Arena>, err: &mut Error) -> Array {
     if pid <= 0 || pid > i32::MAX as i64 {
         invalid_integer(err, c"pid", pid);
         return helpers::empty_array();
     }
-    // SAFETY: Process query and arena allocation run on the main thread.
-    unsafe {
-        let mut out = helpers::empty_array();
-        let mut processes = ptr::null_mut();
-        let mut n = 0;
-        let rv = os_proc_children(pid as i32, &mut processes, &mut n);
-        if rv == 2 {
-            process_fallback_log();
-            let mut arg = integer(pid);
-            let args = Array {
-                size: 1,
-                capacity: 1,
-                items: &mut arg,
-            };
-            let o = lua_exec(
-                cstr_literal(c"return vim._os_proc_children(...)"),
-                args,
-                arena,
-                err,
-            );
-            if o.kind == 5 {
-                out = o.data.array;
-            } else if err.kind == -1 {
-                helpers::set_error(
-                    err,
-                    0,
-                    format!("Failed to get process children. pid={pid} error={rv}").as_bytes(),
-                );
-            }
-        } else {
-            out = helpers::arena_array(arena, n);
-            if n > 0 {
-                for &child in core::slice::from_raw_parts(processes, n) {
-                    append(&mut out, integer(child as i64));
-                }
-            }
-        }
-        if !processes.is_null() {
-            allocation::reovim_xfree(processes.cast());
-        }
-        out
+    let (rv, children) = os_children(pid as i32);
+    if rv != 2 {
+        let items: Vec<Object> = children.iter().map(|&c| integer(c as i64)).collect();
+        return helpers::arena_array_of(arena, &items);
     }
+    process_fallback_log();
+    let mut arg = integer(pid);
+    let args = Array {
+        size: 1,
+        capacity: 1,
+        items: &mut arg,
+    };
+    let o = lua_exec(
+        cstr_literal(c"return vim._os_proc_children(...)"),
+        args,
+        helpers::arena_ptr(arena),
+        err,
+    );
+    if o.kind == 5 {
+        // SAFETY: `kind == 5` tags the `array` variant of `o.data`.
+        return unsafe { o.data.array };
+    }
+    if err.kind == -1 {
+        helpers::set_error(
+            err,
+            0,
+            format!("Failed to get process children. pid={pid} error={rv}").as_bytes(),
+        );
+    }
+    helpers::empty_array()
 }
 fn proc_info(pid: i64, arena: *mut Arena, err: &mut Error) -> Object {
     if pid <= 0 || pid > i32::MAX as i64 {
@@ -1340,9 +1331,8 @@ fn current_dir(dir_bytes: &[u8], scratch: &mut [u8], err: &mut Error) {
     helpers::try_leave(&saved, err);
 }
 
-fn list_uis(arena: *mut Arena) -> Array {
-    // SAFETY: UI list enumeration runs on the main thread with valid `arena`.
-    unsafe { crate::ui::reovim_ui_array(arena.cast()) }
+fn list_uis(arena: Option<&mut Arena>) -> Array {
+    crate::ui::ui_info_array(arena)
 }
 fn select_popup(item: i64, insert: bool, finish: bool, _opts: *mut c_void, _err: *mut Error) {
     crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
@@ -2459,7 +2449,7 @@ fn eval_statusline(
         pairs.push(helpers::pair(c"width", integer(width as i64)));
         win_mut.write(win::CURSORBIND, saved);
         if opts.highlights {
-            let mut values = helpers::arena_array(arena, n + 1);
+            let mut values = Vec::with_capacity(n + 1);
             let default_window = (!opts.tabline).then_some(win_live.raw());
             let default = helpers::stl(default_window, opts.winbar, stc_id);
             let record_slice = if records.is_null() || n == 0 {
@@ -2471,10 +2461,7 @@ fn eval_statusline(
                 .first()
                 .is_none_or(|first| first.start.is_null() || first.start != buffer)
             {
-                append(
-                    &mut values,
-                    statusline_highlight(arena, 0, default, default, false),
-                );
+                values.push(statusline_highlight(arena, 0, default, default, false));
             }
             for r in record_slice.iter().take_while(|r| !r.start.is_null()) {
                 let group = if r.user_highlight == 0 {
@@ -2493,33 +2480,28 @@ fn eval_statusline(
                 } else {
                     default
                 };
-                append(
-                    &mut values,
-                    statusline_highlight(
-                        arena,
-                        r.start.offset_from(buffer) as i64,
-                        group,
-                        combine,
-                        combine != group,
-                    ),
-                );
+                values.push(statusline_highlight(
+                    arena,
+                    r.start.offset_from(buffer) as i64,
+                    group,
+                    combine,
+                    combine != group,
+                ));
             }
             pairs.push(helpers::pair(
                 c"highlights",
                 Object {
                     kind: 5,
-                    data: ApiData { array: values },
+                    data: ApiData {
+                        array: helpers::arena_array_of(arena.as_mut(), &values),
+                    },
                 },
             ));
         }
-        let rendered = cstring(buffer);
-        let dup = allocation::reovim_arena_memdupz(arena, rendered.data, rendered.size);
+        let rendered = CStr::from_bytes_until_nul(&scratch).map_or(&scratch[..0], CStr::to_bytes);
         pairs.push(helpers::pair(
             c"str",
-            string(String {
-                data: dup,
-                size: rendered.size,
-            }),
+            string(helpers::arena_bytes(arena.as_mut(), rendered)),
         ));
         helpers::arena_dict_of(arena.as_mut(), 3, &pairs)
     }
@@ -2732,7 +2714,7 @@ api_entry!("nvim_set_current_tabpage",nvim_set_current_tabpage,(id:i32,err:*mut 
 api_entry!("nvim_paste",nvim_paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool,paste(id,data,crlf,phase,arena,&mut *err));
 api_entry!("nvim_put",nvim_put,(lines:Array,type_:String,after:bool,follow:bool,arena:*mut Arena,err:*mut Error)->(),put_text(lines,type_,after,follow,arena,&mut *err));
 api_entry!("nvim_get_color_by_name",nvim_get_color_by_name,safe,(name:String)->i64,color(name));
-api_entry!("nvim_get_color_map",nvim_get_color_map,safe,(arena:*mut Arena)->Dict,color_map(arena));
+api_entry!("nvim_get_color_map",nvim_get_color_map,(arena:*mut Arena)->Dict,color_map(arena.as_mut()));
 api_entry!("nvim_get_context",nvim_get_context,(opts:*const ContextOptions,arena:*mut Arena,err:*mut Error)->Dict,get_context(&*opts,arena,&mut *err));
 api_entry!("nvim_load_context",nvim_load_context,(d:Dict,err:*mut Error)->Object,load_context(d,&mut *err));
 api_entry_export!("nvim_get_mode",nvim_get_mode,safe,(arena:*mut Arena)->Dict,get_mode(arena));
@@ -2749,8 +2731,8 @@ api_entry!("nvim__id_array",nvim__id_array,(a:Array,arena:*mut Arena)->Array,ide
 api_entry!("nvim__id_dict",nvim__id_dict,(d:Dict,arena:*mut Arena)->Dict,identity_dict(d,arena));
 api_entry!("nvim__id_float",nvim__id_float,safe,(f:f64)->f64,identity_float(f));
 api_entry!("nvim__stats",nvim__stats,safe,(arena:*mut Arena)->Dict,stats(arena));
-api_entry_export!("nvim_list_uis",nvim_list_uis,safe,(arena:*mut Arena)->Array,list_uis(arena));
-api_entry!("nvim_get_proc_children",nvim_get_proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array,proc_children(pid,arena,&mut *err));
+api_entry_export!("nvim_list_uis",nvim_list_uis,(arena:*mut Arena)->Array,list_uis(arena.as_mut()));
+api_entry!("nvim_get_proc_children",nvim_get_proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array,proc_children(pid,arena.as_mut(),&mut *err));
 api_entry!("nvim_get_proc",nvim_get_proc,(pid:i64,arena:*mut Arena,err:*mut Error)->Object,proc_info(pid,arena,&mut *err));
 api_entry_export!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,safe,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->(),select_popup(item,insert,finish,opts,err));
 api_entry!("nvim__inspect_cell",nvim__inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array,inspect_cell(grid,row,col,arena,&mut *err));

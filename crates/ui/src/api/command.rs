@@ -1550,7 +1550,7 @@ fn execute(
                         ea.addr_count = 1;
                         ea.line1 = count as i32;
                         ea.line2 = count as i32;
-                        args = helpers::arena_array(a, 0);
+                        args = helpers::arena_array_of(a.as_mut(), &[]);
                     }
                 }
                 if !count_arg {

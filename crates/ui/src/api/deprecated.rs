@@ -81,14 +81,6 @@ fn expect(e: &mut Error, key: &CStr, want: &[u8], kind: i32) {
         .to_bytes();
     helpers::expect_cstr_bytes(e, key, want, Some(actual));
 }
-fn add(a: &mut Array, o: Object) {
-    assert!(!a.items.is_null() && a.size < a.capacity);
-    // SAFETY: `a.items` is non-null and `a.size < a.capacity` is checked above.
-    unsafe {
-        a.items.add(a.size).write(o);
-        a.size += 1;
-    }
-}
 fn exec(id: u64, src: String, output: bool, e: &mut Error) -> String {
     vimscript::exec_impl(id, src, &vimscript::ExecOptions { output }, e)
 }
@@ -503,8 +495,7 @@ local_options!(
 fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
     // SAFETY: Caller supplies valid `calls` array and `a` arena on the main thread.
     unsafe {
-        let mut rv = helpers::arena_array(a, 2);
-        let mut results = helpers::arena_array(a, calls.size);
+        let mut results = Vec::with_capacity(calls.size);
         let mut nested = Error {
             kind: -1,
             message: ptr::null_mut(),
@@ -569,35 +560,29 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
             if nested.kind != -1 {
                 break;
             }
-            add(&mut results, helpers::copy_object(result, a));
+            results.push(helpers::copy_object(result, a));
             if handler.allocated {
                 helpers::free_object(result);
             }
         }
+        let mut a = a.as_mut();
+        let mut rv = Vec::with_capacity(2);
         if !malformed {
-            add(&mut rv, array(results));
+            rv.push(array(helpers::arena_array_of(a.as_deref_mut(), &results)));
             if nested.kind != -1 {
-                let mut error = helpers::arena_array(a, 3);
-                add(&mut error, integer(failed_idx as i64));
-                add(&mut error, integer(nested.kind as i64));
                 let text = CStr::from_ptr(nested.message.cast()).to_bytes();
-                add(
-                    &mut error,
-                    string(helpers::arena_string(
-                        a,
-                        String {
-                            data: nested.message,
-                            size: text.len(),
-                        },
-                    )),
-                );
-                add(&mut rv, array(error));
+                let error = [
+                    integer(failed_idx as i64),
+                    integer(nested.kind as i64),
+                    string(helpers::arena_bytes(a.as_deref_mut(), text)),
+                ];
+                rv.push(array(helpers::arena_array_of(a.as_deref_mut(), &error)));
             } else {
-                add(&mut rv, NIL);
+                rv.push(NIL);
             }
         }
         helpers::reovim_api_api_clear_error_native(&mut nested);
-        rv
+        helpers::arena_array_of(a, &rv)
     }
 }
 fn noop(_id: u64, _event: String) {}

@@ -1293,22 +1293,14 @@ fn dict_obj(dict: ApiDict) -> ApiObject {
         data: crate::decoration::ApiData { dict },
     }
 }
-fn push_info(dict: &mut ApiDict, items: &mut [ApiPair], key: &core::ffi::CStr, value: ApiObject) {
-    items[dict.size] = ApiPair {
-        key: api_string(key),
-        value,
-    };
-    dict.size += 1;
-}
-
 /// Pure Safe Rust snapshot of a `RemoteUi`'s exported capability fields.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct UiInfoSnapshot {
     width: i32,
     height: i32,
     rgb: bool,
     override_capabilities: bool,
-    term_name: *mut u8,
+    term_name: Option<std::ffi::CString>,
     term_colors: i32,
     stdin_tty: bool,
     stdout_tty: bool,
@@ -1318,12 +1310,16 @@ struct UiInfoSnapshot {
 
 impl UiInfoSnapshot {
     fn from_ui(ui: &RemoteUi) -> Self {
+        let term_name = (!ui.term_name.is_null()).then(|| {
+            // SAFETY: A non-null `term_name` is the UI's owned NUL-terminated `xmalloc` copy.
+            unsafe { core::ffi::CStr::from_ptr(ui.term_name.cast()) }.to_owned()
+        });
         Self {
             width: ui.width,
             height: ui.height,
             rgb: ui.rgb,
             override_capabilities: ui.override_capabilities,
-            term_name: ui.term_name,
+            term_name,
             term_colors: ui.term_colors,
             stdin_tty: ui.stdin_tty,
             stdout_tty: ui.stdout_tty,
@@ -1333,75 +1329,52 @@ impl UiInfoSnapshot {
     }
 }
 
-/// Pure Safe Rust encoder for a single attached UI's `nvim_list_uis()` dictionary.
-fn populate_ui_info_dict(
-    ui: &UiInfoSnapshot,
-    term_name: ApiString,
-    info: &mut ApiDict,
-    items: &mut [ApiPair],
-) {
-    push_info(info, items, c"width", integer(i64::from(ui.width)));
-    push_info(info, items, c"height", integer(i64::from(ui.height)));
-    push_info(info, items, c"rgb", boolean(ui.rgb));
-    push_info(info, items, c"override", boolean(ui.override_capabilities));
-    push_info(info, items, c"term_name", string_obj(term_name));
-    push_info(info, items, c"term_background", string_obj(api_string(c"")));
-    push_info(
-        info,
-        items,
-        c"term_colors",
-        integer(i64::from(ui.term_colors)),
-    );
-    push_info(info, items, c"stdin_tty", boolean(ui.stdin_tty));
-    push_info(info, items, c"stdout_tty", boolean(ui.stdout_tty));
+/// Pure Safe Rust encoder for a single attached UI's `nvim_list_uis()` dictionary pairs.
+fn ui_info_pairs(ui: &UiInfoSnapshot, term_name: ApiString) -> Vec<ApiPair> {
+    let pair = crate::api::helpers::pair;
+    let mut pairs = vec![
+        pair(c"width", integer(i64::from(ui.width))),
+        pair(c"height", integer(i64::from(ui.height))),
+        pair(c"rgb", boolean(ui.rgb)),
+        pair(c"override", boolean(ui.override_capabilities)),
+        pair(c"term_name", string_obj(term_name)),
+        pair(c"term_background", string_obj(api_string(c""))),
+        pair(c"term_colors", integer(i64::from(ui.term_colors))),
+        pair(c"stdin_tty", boolean(ui.stdin_tty)),
+        pair(c"stdout_tty", boolean(ui.stdout_tty)),
+    ];
     for (j, &key) in UI_EXT_NAMES.iter().enumerate() {
         if key.to_bytes().first() != Some(&b'_') || ui.extensions[j] {
-            push_info(info, items, key, boolean(ui.extensions[j]));
+            pairs.push(pair(key, boolean(ui.extensions[j])));
         }
     }
-    push_info(info, items, c"chan", integer(ui.channel as i64));
+    pairs.push(pair(c"chan", integer(ui.channel as i64)));
+    pairs
 }
 
-/// # Safety
-/// Arena is native-owned and outlives the returned UI dictionaries.
-pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena) -> ApiArray {
+/// Builds the `nvim_list_uis()` array in `arena` (the editor heap when `None`).
+pub(crate) fn ui_info_array(mut arena: Option<&mut crate::allocation::Arena>) -> ApiArray {
+    use crate::api::helpers::{arena_array_of, arena_bytes, arena_dict_of};
     let snapshots: Vec<UiInfoSnapshot> = with_ui_clients(|clients| {
         clients
             .iter()
             .map(|ui| UiInfoSnapshot::from_ui(ui))
             .collect()
     });
-    // SAFETY: `arena` is a valid arena and each `term_name` pointer comes from a live `RemoteUi`.
-    unsafe {
-        let mut all =
-            crate::api::incoming::reovim_api_direct_arena_array(arena.cast(), snapshots.len());
-        if snapshots.is_empty() {
-            return all;
-        }
-        let all_items = if all.capacity == 0 || all.items.is_null() {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(all.items, all.capacity)
-        };
-        for (slot, snapshot) in all_items.iter_mut().zip(&snapshots) {
-            let mut info =
-                crate::api::incoming::reovim_api_direct_arena_dict(arena.cast(), 10 + EXT_COUNT);
-            let items = if info.capacity == 0 || info.items.is_null() {
-                &mut []
-            } else {
-                core::slice::from_raw_parts_mut(info.items, info.capacity)
-            };
-            let term_name = if snapshot.term_name.is_null() {
-                EMPTY_API_STRING
-            } else {
-                api_string(core::ffi::CStr::from_ptr(snapshot.term_name.cast()))
-            };
-            populate_ui_info_dict(snapshot, term_name, &mut info, items);
-            *slot = dict_obj(info);
-            all.size += 1;
-        }
-        all
-    }
+    let infos: Vec<ApiObject> = snapshots
+        .iter()
+        .map(|snapshot| {
+            let term_name = snapshot
+                .term_name
+                .as_deref()
+                .map_or(EMPTY_API_STRING, |name| {
+                    arena_bytes(arena.as_deref_mut(), name.to_bytes())
+                });
+            let pairs = ui_info_pairs(snapshot, term_name);
+            dict_obj(arena_dict_of(arena.as_deref_mut(), 10 + EXT_COUNT, &pairs))
+        })
+        .collect();
+    arena_array_of(arena, &infos)
 }
 
 /// Triggers the editor beep or visual bell according to `'belloff'` and `'visualbell'`.
@@ -2048,7 +2021,7 @@ mod tests {
     }
 
     #[test]
-    fn populate_ui_info_dict_encodes_capabilities_and_omits_inactive_debug_float() {
+    fn ui_info_pairs_encode_capabilities_and_omits_inactive_debug_float() {
         let mut exts = [false; EXT_COUNT];
         exts[5] = true;
         let mut ui = test_ui(100, 40, true, exts);
@@ -2056,35 +2029,12 @@ mod tests {
         ui.term_colors = 256;
         let snapshot = UiInfoSnapshot::from_ui(&ui);
 
-        let empty_pair = ApiPair {
-            key: EMPTY_API_STRING,
-            value: boolean(false),
-        };
-        let mut pairs = [empty_pair; 10 + EXT_COUNT];
-        let mut dict = ApiDict {
-            size: 0,
-            capacity: pairs.len(),
-            items: core::ptr::null_mut(),
-        };
-        populate_ui_info_dict(&snapshot, EMPTY_API_STRING, &mut dict, &mut pairs);
-        // 10 scalar fields + 9 public extensions (`_debug_float` omitted when false) = 19 entries.
-        assert_eq!(dict.size, 19);
+        assert_eq!(ui_info_pairs(&snapshot, EMPTY_API_STRING).len(), 19);
 
         let mut exts_with_debug = exts;
         exts_with_debug[9] = true;
         let snapshot_debug = UiInfoSnapshot::from_ui(&test_ui(100, 40, false, exts_with_debug));
-        let mut dict_debug = ApiDict {
-            size: 0,
-            capacity: pairs.len(),
-            items: core::ptr::null_mut(),
-        };
-        populate_ui_info_dict(
-            &snapshot_debug,
-            EMPTY_API_STRING,
-            &mut dict_debug,
-            &mut pairs,
-        );
-        assert_eq!(dict_debug.size, 20);
+        assert_eq!(ui_info_pairs(&snapshot_debug, EMPTY_API_STRING).len(), 20);
     }
 
     #[test]

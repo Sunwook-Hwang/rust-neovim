@@ -727,6 +727,18 @@ pub(crate) fn arena_array_of(arena: Option<&mut Arena>, items: &[Object]) -> Arr
         items: dst,
     }
 }
+/// Runs `f` with a fresh arena, then frees everything allocated in it: objects built in the
+/// arena must be consumed (e.g. sent as a UI event) before `f` returns.
+pub(crate) fn with_scratch_arena(f: impl FnOnce(&mut Arena)) {
+    let mut arena = Arena {
+        block: ptr::null_mut(),
+        position: 0,
+        size: 0,
+    };
+    f(&mut arena);
+    // SAFETY: `arena` only holds blocks from the arena allocator and is finished exactly once.
+    unsafe { allocation::reovim_arena_mem_free(allocation::reovim_arena_finish(&mut arena)) };
+}
 /// A dictionary pair whose key borrows `key`'s bytes: the key must outlive the `Dict` holding it
 /// (a literal or an editor-owned name), and the `Dict` must not be freed with `api_free_dict`.
 pub(crate) const fn pair(key: &CStr, value: Object) -> Pair {
@@ -973,41 +985,40 @@ fn replace_nul_with_newline(bytes: &mut [u8]) {
 /// # Safety
 /// Retains Neovim's `string_to_array` C entry point contract (`s` is valid for `s.size` bytes, `arena` is null or valid writable `Arena`).
 pub unsafe extern "C" fn lines(s: String, crlf: bool, arena: *mut Arena) -> Array {
-    // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`, and `arena` is valid or null.
-    unsafe {
+    // SAFETY: `s.data` is valid for `s.size` bytes when non-empty, and `arena` is null or an
+    // exclusively owned live `Arena`.
+    let (input, arena) = unsafe {
         let input = if s.size == 0 || s.data.is_null() {
-            &[]
+            &[][..]
         } else {
             core::slice::from_raw_parts(s.data, s.size)
         };
-        let collected = LineSpans::collect(input, crlf);
-        let spans = collected.as_slice();
-        let mut out = arena_array(arena, spans.len());
-        if !spans.is_empty() {
-            let dst = core::slice::from_raw_parts_mut(out.items, spans.len());
-            for (slot, &(start, n)) in dst.iter_mut().zip(spans.iter()) {
-                let text = if start == input.len() {
-                    empty_string()
-                } else {
-                    let slice = &input[start..start + n];
-                    let copied = arena_string(
-                        arena,
-                        String {
-                            data: slice.as_ptr().cast_mut(),
-                            size: n,
-                        },
-                    );
-                    if n > 0 && !copied.data.is_null() {
-                        replace_nul_with_newline(core::slice::from_raw_parts_mut(copied.data, n));
-                    }
-                    copied
-                };
-                *slot = string(text);
+        (input, arena.as_mut())
+    };
+    lines_of(input, crlf, arena)
+}
+/// Splits `input` into lines (embedded NULs become `'\n'`) as an `Array` of strings in `arena`
+/// (the editor heap when `None`).
+pub(crate) fn lines_of(input: &[u8], crlf: bool, mut arena: Option<&mut Arena>) -> Array {
+    let collected = LineSpans::collect(input, crlf);
+    let items: Vec<Object> = collected
+        .as_slice()
+        .iter()
+        .map(|&(start, n)| {
+            if start == input.len() {
+                return string(empty_string());
             }
-            out.size = spans.len();
-        }
-        out
-    }
+            let line = &input[start..start + n];
+            if line.contains(&0) {
+                let mut owned = line.to_vec();
+                replace_nul_with_newline(&mut owned);
+                string(arena_bytes(arena.as_deref_mut(), &owned))
+            } else {
+                string(arena_bytes(arena.as_deref_mut(), line))
+            }
+        })
+        .collect();
+    arena_array_of(arena, &items)
 }
 pub(crate) fn normalize(buf: BufferRef, index: i64, end: bool, oob: &mut bool) -> i64 {
     // SAFETY: `buf` is a live `buf_T` pointer.

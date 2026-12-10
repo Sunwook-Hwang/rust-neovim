@@ -310,24 +310,6 @@ pub(crate) fn slice_cluster_cells(bytes: &[u8]) -> i32 {
         crate::grid::controller::slice_ptr2cells(bytes, table)
     })
 }
-const _: () = {
-    use crate::{allocation::Arena as AllocationArena, ui::Arena as UiArena};
-    use core::mem::{align_of, offset_of, size_of};
-    assert!(size_of::<AllocationArena>() == size_of::<UiArena>());
-    assert!(align_of::<AllocationArena>() == align_of::<UiArena>());
-    assert!(offset_of!(AllocationArena, block) == offset_of!(UiArena, current_block));
-    assert!(offset_of!(AllocationArena, position) == offset_of!(UiArena, position));
-    assert!(offset_of!(AllocationArena, size) == offset_of!(UiArena, size));
-};
-fn finish_arena(arena: &mut crate::ui::Arena) {
-    // SAFETY: `arena` is a live `UiArena` with layout verified identical to `AllocationArena`.
-    unsafe {
-        // Both borrowed repr(C) views describe the Native Arena storage.
-        let memory =
-            crate::allocation::reovim_arena_finish((arena as *mut crate::ui::Arena).cast());
-        crate::allocation::reovim_arena_mem_free(memory);
-    }
-}
 fn number_value(number: i64) -> crate::value::Value {
     crate::value::Value {
         kind: 1,
@@ -1011,55 +993,39 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
 });
 
 export!(reovim_ui_ext_tabline_update, () -> (), {
-    use crate::decoration::{ApiData, ApiObject, ApiPair, ApiString};
-    let mut arena = crate::ui::Arena { current_block: ptr::null_mut(), position: 0, size: 0 };
-    let arena_pointer = ptr::addr_of_mut!(arena);
-    let count = tabpages_live_iter().count();
-    let mut tabs = crate::api::incoming::reovim_api_direct_arena_array(arena_pointer.cast(), count);
-    let cur_tab_ptr = curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-    let cur_win = curwin_live();
-    for tab in tabpages_live_iter() {
-        let mut info = crate::api::incoming::reovim_api_direct_arena_dict(arena_pointer.cast(), 2);
-        info.items.write(ApiPair {
-            key: ApiString { data: c"tab".as_ptr().cast_mut().cast(), size: 3 },
-            value: ApiObject { kind: 10, data: ApiData { integer: tab.handle() as i64 } },
-        });
-        let win = if tab.as_ptr() == cur_tab_ptr { cur_win } else { tab.current_win() };
-        if let Some(w) = win && let Some(b) = w.buffer() {
-            reovim_get_trans_bufname(b.as_ptr());
-        }
-        let name = crate::decoration_retired::arena_text(arena_pointer.cast(), status_hf::name_buffer());
-        info.items.add(1).write(ApiPair {
-            key: ApiString { data: c"name".as_ptr().cast_mut().cast(), size: 4 }, value: name,
-        });
-        info.size = 2;
-        tabs.items.add(tabs.size).write(ApiObject { kind: 6, data: ApiData { dict: info } });
-        tabs.size += 1;
-    }
-    let count = buffers_live_iter().filter(|b| b.read(buf::LISTED) != 0).count();
-    let mut buffers = crate::api::incoming::reovim_api_direct_arena_array(arena_pointer.cast(), count);
-    for buffer in buffers_live_iter().filter(|b| b.read(buf::LISTED) != 0) {
-        let mut info = crate::api::incoming::reovim_api_direct_arena_dict(arena_pointer.cast(), 2);
-        info.items.write(ApiPair {
-            key: ApiString { data: c"buffer".as_ptr().cast_mut().cast(), size: 6 },
-            value: ApiObject { kind: 8, data: ApiData { integer: buffer.number() as i64 } },
-        });
-        reovim_get_trans_bufname(buffer.as_ptr());
-        let name = crate::decoration_retired::arena_text(arena_pointer.cast(), status_hf::name_buffer());
-        info.items.add(1).write(ApiPair {
-            key: ApiString { data: c"name".as_ptr().cast_mut().cast(), size: 4 }, value: name,
-        });
-        info.size = 2;
-        buffers.items.add(buffers.size).write(ApiObject { kind: 6, data: ApiData { dict: info } });
-        buffers.size += 1;
-    }
-    retired::reovim_status_tabline_event(
-        curtab_live().map_or(0, |t| t.handle()) as i64,
-        tabs,
-        curbuf_live().map_or(0, |b| b.number()) as i64,
-        buffers,
-    );
-    finish_arena(&mut *arena_pointer);
+    use crate::api::helpers::{arena_array_of, arena_dict_of, dictionary, pair, with_scratch_arena};
+    use crate::decoration::{ApiData, ApiObject};
+    let handle = |kind, handle: i64| ApiObject { kind, data: ApiData { integer: handle } };
+    with_scratch_arena(|arena| {
+        let cur_tab_ptr = curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
+        let cur_win = curwin_live();
+        let tabs: Vec<ApiObject> = tabpages_live_iter()
+            .map(|tab| {
+                let win = if tab.as_ptr() == cur_tab_ptr { cur_win } else { tab.current_win() };
+                if let Some(w) = win && let Some(b) = w.buffer() {
+                    reovim_get_trans_bufname(b.as_ptr());
+                }
+                let name = crate::decoration_retired::arena_text(ptr::from_mut(arena).cast(), status_hf::name_buffer());
+                let info = [pair(c"tab", handle(10, tab.handle() as i64)), pair(c"name", name)];
+                dictionary(arena_dict_of(Some(arena), 2, &info))
+            })
+            .collect();
+        let buffers: Vec<ApiObject> = buffers_live_iter()
+            .filter(|b| b.read(buf::LISTED) != 0)
+            .map(|buffer| {
+                reovim_get_trans_bufname(buffer.as_ptr());
+                let name = crate::decoration_retired::arena_text(ptr::from_mut(arena).cast(), status_hf::name_buffer());
+                let info = [pair(c"buffer", handle(8, buffer.number() as i64)), pair(c"name", name)];
+                dictionary(arena_dict_of(Some(arena), 2, &info))
+            })
+            .collect();
+        retired::reovim_status_tabline_event(
+            curtab_live().map_or(0, |t| t.handle()) as i64,
+            arena_array_of(Some(arena), &tabs),
+            curbuf_live().map_or(0, |b| b.number()) as i64,
+            arena_array_of(Some(arena), &buffers),
+        );
+    });
 });
 
 /// Trims leading grapheme clusters from `name_bytes` until its display width fits within

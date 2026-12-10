@@ -97,12 +97,11 @@ impl Group {
             && self.parent == other.parent
     }
 }
-#[repr(C)]
 pub struct ColorName {
-    pub name: *const u8,
+    pub name: &'static core::ffi::CStr,
     pub color: i32,
 }
-pub const COLORS_COUNT: usize = 708;
+pub const COLORS_COUNT: usize = 707;
 pub use host::colors;
 pub(crate) use host::*;
 pub(crate) mod host {
@@ -137,8 +136,8 @@ pub(crate) mod host {
         retired::truncate_groups(len);
     }
     #[inline(always)]
-    pub fn colors() -> *const ColorName {
-        (&raw const retired::color_name_table).cast::<ColorName>()
+    pub fn colors() -> &'static [ColorName] {
+        &retired::color_name_table
     }
     #[inline(always)]
     pub(crate) fn background() -> *const *mut u8 {
@@ -472,23 +471,18 @@ pub unsafe extern "C" fn reovim_name_to_color(name: *const u8, index: *mut i32) 
             *index = color_idx;
             return color;
         }
-        let mut low = 0;
-        let mut high = retired::color_name_table.len() - 1;
-        while low < high {
-            let mid = (low + high) / 2;
-            let entry = &retired::color_name_table[mid];
-            let table_name = core::ffi::CStr::from_ptr(entry.name.cast()).to_bytes();
-            match cmp_ascii_ignore_case(name_bytes, table_name) {
-                core::cmp::Ordering::Less => high = mid,
-                core::cmp::Ordering::Greater => low = mid + 1,
-                core::cmp::Ordering::Equal => {
-                    *index = mid as i32;
-                    return entry.color;
-                }
+        match retired::color_name_table
+            .binary_search_by(|entry| cmp_ascii_ignore_case(entry.name.to_bytes(), name_bytes))
+        {
+            Ok(mid) => {
+                *index = mid as i32;
+                retired::color_name_table[mid].color
+            }
+            Err(_) => {
+                *index = -1;
+                -1
             }
         }
-        *index = -1;
-        -1
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -525,7 +519,7 @@ pub unsafe extern "C" fn reovim_coloridx_to_name(
     // SAFETY: Nonnegative `index` is within `host::colors()`; `hex` has 8 writable bytes for `-2`.
     unsafe {
         match classify_color_index(index) {
-            ColorIndexTarget::TableIndex(i) => retired::color_name_table[i].name,
+            ColorIndexTarget::TableIndex(i) => retired::color_name_table[i].name.as_ptr().cast(),
             ColorIndexTarget::None => ptr::null(),
             ColorIndexTarget::Fg => c"fg".as_ptr().cast(),
             ColorIndexTarget::Bg => c"bg".as_ptr().cast(),
