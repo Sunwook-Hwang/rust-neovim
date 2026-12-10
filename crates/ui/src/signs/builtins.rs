@@ -81,15 +81,9 @@ fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&D
     Some(as_dict(arg_ref))
 }
 
-fn append_sign_info_dict(out: &mut value::ListMut<'_>, sp: *const Definition) {
-    if sp.is_null() {
-        return;
-    }
-    // SAFETY: `sp` is a live `Definition` pointer and `sign_get_info_dict` returns a live `Dict`.
-    unsafe {
-        if let Some(dict) = value::DictMut::from_raw(sign_get_info_dict(&*sp)) {
-            out.append_dict(dict);
-        }
+fn append_sign_info_dicts(out: &mut value::ListMut<'_>, name: Option<&[u8]>) {
+    for sign in defined_signs(name) {
+        out.append_dict(sign_get_info_dict(&sign));
     }
 }
 
@@ -155,14 +149,12 @@ pub(crate) fn f_sign_getdefined(args: &[Value], ret: &mut Value) {
     match args.first().map(TypvalRef::from_ref) {
         None => {}
         Some(arg0) if arg0.is_unknown() => {
-            for sp in all_sign_definitions() {
-                append_sign_info_dict(&mut out, sp);
-            }
+            append_sign_info_dicts(&mut out, None);
         }
         Some(arg0) => {
             let mut name_buf = [0u8; 65];
             let name = get_cstr(arg0, &mut name_buf).map_or(b"".as_slice(), CStr::to_bytes);
-            append_sign_info_dict(&mut out, lookup_bytes(name));
+            append_sign_info_dicts(&mut out, Some(name));
         }
     }
 }

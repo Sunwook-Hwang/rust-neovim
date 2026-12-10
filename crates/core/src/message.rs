@@ -1297,16 +1297,16 @@ fn out_long_bytes(bytes: &[u8], highlight: i32) {
     };
     outtrans_bytes(&bytes[(length - shown) as usize..], highlight, false);
 }
-pub(crate) fn msg_puts_hl_bytes(bytes: &[u8], highlight: i32, history: bool) {
+pub fn msg_puts_hl_bytes(bytes: &[u8], highlight: i32, history: bool) {
     puts_bytes(bytes, highlight, history);
 }
-pub(crate) fn msg_outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
+pub fn msg_outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
     outtrans_bytes(bytes, highlight, history)
 }
 pub(crate) fn msg_ext_set_kind_cstr(kind: &core::ffi::CStr) {
     set_kind(kind.as_ptr().cast());
 }
-pub(crate) fn msg_putchar_safe(code: i32) {
+pub fn msg_putchar_safe(code: i32) {
     put_character(code, 0);
 }
 pub(crate) fn msg_delay(milliseconds: u64, ignore: bool) {
@@ -1318,10 +1318,17 @@ export!(reovim_msg_puts,(text:*const u8)->(), {
 export!(reovim_msg_puts_hl,(text:*const u8,highlight:i32,history:bool)->(), {
     puts_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight, history);
 });
-export!(reovim_msg_puts_title,(text:*const u8)->(), {
-    let offset = usize::from(host::ui_ext_messages() && *text == b'\n');
-    let bytes = core::ffi::CStr::from_ptr(text.add(offset).cast()).to_bytes();
+/// Puts a title message; an external message UI drops its leading newline.
+pub fn msg_puts_title_bytes(bytes: &[u8]) {
+    let bytes = if host::ui_ext_messages() {
+        bytes.strip_prefix(b"\n").unwrap_or(bytes)
+    } else {
+        bytes
+    };
     puts_bytes(bytes, host::highlights()[1], false);
+}
+export!(reovim_msg_puts_title,(text:*const u8)->(), {
+    msg_puts_title_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes());
 });
 export!(safe reovim_msg_putchar,(code:i32)->(), {put_character(code,0)});
 export!(safe reovim_msg_putchar_hl,(code:i32,highlight:i32)->(), {put_character(code,highlight)});

@@ -112,137 +112,108 @@ fn parse_sign_place_key(arg: &[u8]) -> Option<(SignPlaceKey, usize)> {
         .find(|(prefix, _)| arg.starts_with(prefix))
         .map(|(prefix, key)| (*key, prefix.len()))
 }
-unsafe fn message(code: i32, text: *const u8) {
-    // SAFETY: Caller passes null or a valid NUL-terminated C string for message code `code`.
-    unsafe { show_message(code, text, ptr::null(), 0, 0, 0) }
-}
-
-pub(crate) fn sign_list_defined(sp: &Definition) {
-    // SAFETY: `sp` is a live `Definition` with valid NUL-terminated `name`/`icon` on the main thread.
-    unsafe {
-        message(4, sp.name);
-        if !sp.icon.is_null() {
-            message(5, ptr::null());
-            message(6, sp.icon);
-            message(7, ptr::null());
-        }
-        if sp.text[0] != 0 {
-            message(8, ptr::null());
-            let mut buffer = [0u8; 64];
-            describe_sign_text_into(&mut buffer, &sp.text);
-            message(6, buffer.as_ptr());
-        }
-        if sp.priority > 0 {
-            show_message(9, ptr::null(), ptr::null(), 0, 0, sp.priority);
-        }
-        for (key, id) in [
-            (c" linehl=", sp.line),
-            (c" texthl=", sp.highlight),
-            (c" culhl=", sp.cursorline),
-            (c" numhl=", sp.number),
-        ] {
-            if id > 0 {
-                message(10, key.as_ptr().cast());
-                let name =
-                    highlight_group::reovim_get_highlight_name_ext(ptr::null_mut(), id - 1, false);
-                message(
-                    10,
-                    if name.is_null() {
-                        c"NONE".as_ptr().cast()
-                    } else {
-                        name
-                    },
-                );
-            }
+pub(crate) fn sign_list_defined(sign: &DefinedSign) {
+    let sp = &sign.def;
+    show_message(SignMessage::Defined(&sign.name));
+    if let Some(icon) = &sign.icon {
+        show_message(SignMessage::IconLabel);
+        show_message(SignMessage::Translated(icon));
+        show_message(SignMessage::NotSupported);
+    }
+    if sp.text[0] != 0 {
+        show_message(SignMessage::TextLabel);
+        let mut buffer = [0u8; 64];
+        let len = describe_sign_text_into(&mut buffer, &sp.text);
+        show_message(SignMessage::Translated(&buffer[..len]));
+    }
+    if sp.priority > 0 {
+        show_message(SignMessage::Priority(sp.priority));
+    }
+    for (key, id) in [
+        (b" linehl=".as_slice(), sp.line),
+        (b" texthl=", sp.highlight),
+        (b" culhl=", sp.cursorline),
+        (b" numhl=", sp.number),
+    ] {
+        if id > 0 {
+            show_message(SignMessage::Plain(key));
+            show_message(SignMessage::Plain(&highlight_name(id)));
         }
     }
 }
 
 pub(crate) fn sign_list_by_name(name: &CStr) {
-    let sp = lookup_bytes(name.to_bytes());
-    if !sp.is_null() {
-        // SAFETY: `sp` points to a pinned `OwnedSignDef::def` alive in `SIGN_DEFINITIONS`.
-        sign_list_defined(unsafe { &*sp });
-    } else {
-        report_sign_error(SignError::UnknownSign, name);
+    match defined_signs(Some(name.to_bytes())).first() {
+        Some(sign) => sign_list_defined(sign),
+        None => report_sign_error(SignError::UnknownSign, name),
     }
 }
 
-pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr>) {
+/// Sign marks of `buffer` in namespace `ns` (`u32::MAX`: every namespace), in row order.
+fn placed_sign_marks(buffer: BufferRef, ns: i64) -> Vec<crate::marktree::Key> {
     use crate::marktree::iterator::*;
-    // SAFETY: `requested` (if `Some`) and `firstbuf` buffers are live main-thread buffers with marktrees.
+    let mut signs = Vec::new();
+    let mut itr = crate::marktree::Iter::default();
+    let t = tree(buffer);
+    // SAFETY: `buffer` is a live buffer whose marktree is initialized; the walk does
+    // not mutate it.
     unsafe {
-        let mut buffer = match requested {
-            Some(buf) => buf.as_ptr(),
-            None => *host_first_buffer(),
-        };
-        let ns = group_get_ns(group);
-        message(0, ptr::null());
-        while let Some(buf_ref) = BufferRef::from_raw(buffer)
-            && !reovim_base::editor_globals::got_int()
-        {
-            if buf_has_signs(buf_ref) {
-                message(1, ptr::null());
-                let name = *buffer
-                    .cast::<u8>()
-                    .add(super::BUFFER_NAME)
-                    .cast::<*const u8>();
-                message(2, name);
+        marktree_itr_get(t, 0, 0, &mut itr);
+        while !itr.node.is_null() {
+            let mark = marktree_itr_current(&itr);
+            if mark.flags & crate::marktree::END == 0
+                && is_sign(mark)
+                && (ns == u32::MAX as i64 || ns == mark.namespace as i64)
+            {
+                signs.push(mark);
             }
-            if ns >= 0 {
-                let mut signs: Vec<crate::marktree::Key> = Vec::new();
-                let mut itr = crate::marktree::Iter::default();
-                let t = tree(buf_ref);
-                marktree_itr_get(t, 0, 0, &mut itr);
-                while !itr.node.is_null() {
-                    let mark = marktree_itr_current(&itr);
-                    if mark.flags & crate::marktree::END == 0
-                        && is_sign(mark)
-                        && (ns == u32::MAX as i64 || ns == mark.namespace as i64)
-                    {
-                        signs.push(mark);
-                    }
-                    marktree_itr_next(t, &mut itr);
-                }
-                if !signs.is_empty() {
-                    signs.sort_unstable_by(sign_row_cmp);
-                    message(1, ptr::null());
-                    for (i, mark) in signs.iter().enumerate() {
-                        let sign = &*crate::decoration::reovim_decor_find_sign(mark_decor(*mark));
-                        let name = if sign.sign_name.is_null() {
-                            ptr::null()
-                        } else {
-                            sign_get_name(sign)
-                        };
-                        let group = if mark.namespace == 0 {
-                            ptr::null()
-                        } else {
-                            crate::api::extmark::describe(
-                                mark.namespace as i32,
-                                c"".as_ptr().cast(),
-                            )
-                        };
-                        show_message(
-                            3,
-                            name,
-                            group,
-                            (mark.pos.row + 1) as i64,
-                            mark.id,
-                            sign.priority as i32,
-                        );
-                        if i + 1 < signs.len() {
-                            message(1, ptr::null());
-                        }
-                    }
-                }
+            marktree_itr_next(t, &mut itr);
+        }
+    }
+    signs.sort_unstable_by(sign_row_cmp);
+    signs
+}
+
+pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr>) {
+    let ns = group_get_ns(group);
+    show_message(SignMessage::Title);
+    let buffers = crate::value::window::host::buffers_live_iter()
+        .filter(|buf| requested.is_none_or(|requested| buf.raw() == requested));
+    for buf in buffers {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        let buf_ref = buf.raw();
+        if buf_has_signs(buf_ref) {
+            show_message(SignMessage::Newline);
+            let fname = reovim_state::typed_refs::buf::FNAME;
+            let name = (!buf.read(fname).is_null()).then(|| buf.read_cstr_bytes(fname));
+            show_message(SignMessage::BufferHeader(name));
+        }
+        if ns < 0 {
+            continue;
+        }
+        let signs = placed_sign_marks(buf_ref, ns);
+        if signs.is_empty() {
+            continue;
+        }
+        show_message(SignMessage::Newline);
+        for (i, mark) in signs.iter().enumerate() {
+            // SAFETY: `mark` is a sign marktree key whose decoration names a live sign item.
+            let sign = unsafe { &*crate::decoration::reovim_decor_find_sign(mark_decor(*mark)) };
+            let group = (mark.namespace != 0).then(|| {
+                crate::api::extmark::namespace_name(mark.namespace as i32).unwrap_or_default()
+            });
+            show_message(SignMessage::Placed {
+                name: sign_display_name(sign),
+                group: group.as_deref(),
+                line: i64::from(mark.pos.row + 1),
+                id: mark.id,
+                priority: sign.priority as i32,
+            });
+            if i + 1 < signs.len() {
+                show_message(SignMessage::Newline);
             }
-            if requested.is_some() {
-                return;
-            }
-            buffer = *buffer
-                .cast::<u8>()
-                .add(super::BUFFER_NEXT)
-                .cast::<*mut c_void>();
         }
     }
 }
@@ -615,9 +586,8 @@ fn sign_command(arg: &CStr) {
     let rest_bytes = rest.to_bytes();
     if index <= 2 {
         if index == 2 && rest_bytes.is_empty() {
-            for sp in all_sign_definitions() {
-                // SAFETY: `sp` points to a pinned `OwnedSignDef::def` alive in `SIGN_DEFINITIONS`.
-                sign_list_defined(unsafe { &*sp });
+            for sign in defined_signs(None) {
+                sign_list_defined(&sign);
             }
         } else if rest_bytes.is_empty() {
             report_plain_error(SignError::MissingSignName);

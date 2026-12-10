@@ -230,9 +230,14 @@ impl NamespaceTable {
     }
 
     fn describe_ptr(&self, ns: i32) -> Option<*const u8> {
+        self.name_bytes(ns).map(<[u8]>::as_ptr)
+    }
+
+    /// Name of namespace `ns` without its NUL; `None` when unknown or anonymous.
+    fn name_bytes(&self, ns: i32) -> Option<&[u8]> {
         let &idx = self.by_id.get(&ns)?;
         let (name_nul, _) = &self.entries[idx];
-        (name_nul.len() > 1).then_some(name_nul.as_ptr())
+        (name_nul.len() > 1).then(|| &name_nul[..name_nul.len() - 1])
     }
 
     fn entries(&self) -> &[(Box<[u8]>, i32)] {
@@ -701,6 +706,11 @@ fn namespaces(arena: *mut Arena) -> Dict {
 
 pub(crate) fn describe(ns: i32, unknown: *const u8) -> *const u8 {
     NAMESPACES.with(|table| table.borrow().describe_ptr(ns).unwrap_or(unknown))
+}
+
+/// Copy of the name of namespace `ns`; `None` when it is unknown or anonymous.
+pub(crate) fn namespace_name(ns: i32) -> Option<Vec<u8>> {
+    NAMESPACES.with(|table| table.borrow().name_bytes(ns).map(<[u8]>::to_vec))
 }
 
 fn hl_name_or_id(id: i32, hl_name: bool) -> Object {
