@@ -218,6 +218,7 @@ static GOT_INT: AtomicBool = AtomicBool::new(false);
 static POSTPONED_SPLIT_FLAGS: AtomicI32 = AtomicI32::new(0);
 static EMSG_SILENT: AtomicI32 = AtomicI32::new(0);
 static IN_ASSERT_FAILS: AtomicBool = AtomicBool::new(false);
+static NEED_CLR_EOS: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2860,6 +2861,18 @@ pub fn set_in_assert_fails(value: bool) {
     IN_ASSERT_FAILS.store(value, Ordering::Relaxed);
 }
 
+/// True when the message area must be cleared to end-of-screen before the next message (set by `:echo` with a pending clear).
+#[inline]
+pub fn need_clr_eos() -> bool {
+    NEED_CLR_EOS.load(Ordering::Relaxed)
+}
+
+/// Set the pending clear-to-end-of-screen flag.
+#[inline]
+pub fn set_need_clr_eos(value: bool) {
+    NEED_CLR_EOS.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3839,6 +3852,16 @@ mod tests {
         set_in_assert_fails(false);
         assert!(!in_assert_fails());
         set_in_assert_fails(base);
+    }
+
+    #[test]
+    fn need_clr_eos_set_clear_roundtrip() {
+        let base = need_clr_eos();
+        set_need_clr_eos(true);
+        assert!(need_clr_eos());
+        set_need_clr_eos(false);
+        assert!(!need_clr_eos());
+        set_need_clr_eos(base);
     }
 
     #[test]

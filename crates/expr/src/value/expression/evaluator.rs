@@ -3698,7 +3698,7 @@ pub(crate) fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
                     start,
                 );
             }
-            *eval_host::need_clear_eos() = false;
+            reovim_base::editor_globals::set_need_clr_eos(false);
             ValueMut::from_value(ret).set_number(0);
         } else if *p != 0 {
             (crate::value::typval_retired::reovim_value_string_error)(eval_host::trailing_arg(), p);

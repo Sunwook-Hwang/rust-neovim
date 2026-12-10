@@ -668,10 +668,6 @@ pub mod eval_host_fns {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn need_clear_eos() -> *mut bool {
-        globals_retired::need_clr_eos.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn unknown_func() -> *const u8 {
         c"E117: Unknown function: %s".as_ptr().cast()
     }

@@ -39,7 +39,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
             command.skip != 0,
         );
         while !is_ex_arg_end(*arg) && !reovim_base::editor_globals::got_int() {
-            *super::eval_host::need_clear_eos() = true;
+            reovim_base::editor_globals::set_need_clr_eos(true);
             let previous = arg;
             let mut ret = userfunc::empty_value();
             if reovim_eval1(&mut arg, &mut ret, &mut context) == 0 {
@@ -52,10 +52,10 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
                         previous,
                     );
                 }
-                *super::eval_host::need_clear_eos() = false;
+                reovim_base::editor_globals::set_need_clr_eos(false);
                 break;
             }
-            *super::eval_host::need_clear_eos() = false;
+            reovim_base::editor_globals::set_need_clr_eos(false);
             if command.skip == 0 {
                 if start {
                     start = false;

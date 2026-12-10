@@ -1113,7 +1113,6 @@ pub static must_redraw_pum: SyncCell<Align8<6>> = SyncCell::new(Align8([0; 6]));
 pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
 pub static namespace_ids: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
-pub static need_clr_eos: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static need_diff_redraw: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
 pub static need_start_insertmode: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
 pub static new_last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

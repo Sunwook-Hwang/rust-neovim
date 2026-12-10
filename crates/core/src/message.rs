@@ -2811,10 +2811,10 @@ fn start() {
         // SAFETY: Main-thread highlight-group change notification upcall.
         unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed() };
     }
-    if host::need_clear_val()
+    if reovim_base::editor_globals::need_clr_eos()
         || (host::command_height_val() == 0 && reovim_base::editor_globals::redrawing_cmdline())
     {
-        host::set_need_clear(false);
+        reovim_base::editor_globals::set_need_clr_eos(false);
         if reovim_base::editor_globals::msg_silent() == 0 {
             clear_eos();
         }
@@ -5706,16 +5706,6 @@ pub mod host {
                 .cast::<*mut core::ffi::c_void>(),
             ptr,
         );
-    }
-
-    #[inline]
-    pub(super) fn need_clear_val() -> bool {
-        read_global(need_clear())
-    }
-
-    #[inline]
-    pub(super) fn set_need_clear(value: bool) {
-        write_global(need_clear(), value);
     }
 
     #[inline]
