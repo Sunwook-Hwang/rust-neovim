@@ -379,12 +379,6 @@ pub mod host_retired {
         [-30059, -25707, -20075, -13643, -1533, -20587, -13131, -1277]
     }
     #[inline(always)]
-    pub fn extra_submode() -> *mut *mut u8 {
-        crate::startup::globals_retired::edit_submode_extra
-            .get()
-            .cast::<*mut u8>()
-    }
-    #[inline(always)]
     pub fn maximum_column() -> i32 {
         i32::MAX
     }
@@ -503,18 +497,6 @@ pub mod host_retired {
         ]
     }
     #[inline(always)]
-    pub fn submode() -> *mut *mut u8 {
-        crate::startup::globals_retired::edit_submode
-            .get()
-            .cast::<*mut u8>()
-    }
-    #[inline(always)]
-    pub fn previous_submode() -> *mut *mut u8 {
-        crate::startup::globals_retired::edit_submode_pre
-            .get()
-            .cast::<*mut u8>()
-    }
-    #[inline(always)]
     pub fn ctrl_x_message() -> *const *const u8 {
         (&raw const ctrl_x_msgs[1]).cast()
     }
@@ -576,10 +558,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn status_errors() -> [*const u8; 2] {
         [s(c"Hit end of paragraph"), s(c"Pattern not found")]
-    }
-    #[inline(always)]
-    pub fn match_reference() -> *mut u8 {
-        super::super::compl_state(|s| s.match_reference.get().cast())
     }
     #[inline(always)]
     pub fn show_mode_option() -> *const i32 {

@@ -208,13 +208,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn edit_submode(&self) -> *const *mut u8 {
-        crate::startup::globals_retired::edit_submode
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn lazyredraw(&self) -> *const i32 {
         crate::startup::globals_retired::p_lz
             .get()
@@ -2153,8 +2146,11 @@ pub fn reovim_showmode() -> i32 {
             reovim_base::editor_globals::set_lines_left(0);
             if do_mode {
                 crate::message::reovim_msg_puts_hl(c"--".as_ptr().cast(), highlight, false);
-                if !(*h.edit_submode()).is_null() && !crate::options::reovim_shortmess(b'c' as i32)
+                if let Some(sub) = reovim_base::editor_globals::edit_submode(EditSubmode::Mode)
+                    && !crate::options::reovim_shortmess(b'c' as i32)
                 {
+                    let pre = reovim_base::editor_globals::edit_submode(EditSubmode::Pre);
+                    let extra = reovim_base::editor_globals::edit_submode(EditSubmode::Extra);
                     let available = if crate::ui::reovim_ui_has(4) {
                         i32::MAX
                     } else {
@@ -2162,31 +2158,31 @@ pub fn reovim_showmode() -> i32 {
                             * host::columns_val()
                             - 3
                     };
-                    let extra_width = if !(*EDIT_SUBMODE_EXTRA).is_null() {
-                        crate::statusline::string_width(*EDIT_SUBMODE_EXTRA)
-                    } else {
-                        0
+                    let width = |text: &Option<std::ffi::CString>| {
+                        text.as_deref()
+                            .map_or(0, |t| crate::statusline::string_width(t.as_ptr().cast()))
                     };
-                    let pre_width = if !(*EDIT_SUBMODE_PRE).is_null() {
-                        crate::statusline::string_width(*EDIT_SUBMODE_PRE)
-                    } else {
-                        0
-                    };
-                    let sub_width = crate::statusline::string_width(*h.edit_submode());
+                    let extra_width = width(&extra);
+                    let pre_width = width(&pre);
+                    let sub_width = crate::statusline::string_width(sub.as_ptr().cast());
                     let (remaining, fits_main) =
                         submode_fits(available, sub_width, pre_width, extra_width);
                     if remaining > 0 {
                         if fits_main {
-                            if !(*EDIT_SUBMODE_PRE).is_null() {
+                            if let Some(pre) = &pre {
                                 crate::message::reovim_msg_puts_hl(
-                                    *EDIT_SUBMODE_PRE,
+                                    pre.as_ptr().cast(),
                                     highlight,
                                     false,
                                 );
                             }
-                            crate::message::reovim_msg_puts_hl(*h.edit_submode(), highlight, false);
+                            crate::message::reovim_msg_puts_hl(
+                                sub.as_ptr().cast(),
+                                highlight,
+                                false,
+                            );
                         }
-                        if !(*EDIT_SUBMODE_EXTRA).is_null() {
+                        if let Some(extra) = &extra {
                             crate::message::reovim_msg_puts_hl(
                                 c" ".as_ptr().cast(),
                                 highlight,
@@ -2197,7 +2193,7 @@ pub fn reovim_showmode() -> i32 {
                                 highlight,
                             );
                             crate::message::reovim_msg_puts_hl(
-                                *EDIT_SUBMODE_EXTRA,
+                                extra.as_ptr().cast(),
                                 extra_highlight,
                                 false,
                             );
@@ -2247,7 +2243,9 @@ pub fn reovim_showmode() -> i32 {
                 }
                 need_clear = true;
             }
-            if reovim_base::editor_globals::reg_recording() != 0 && (*h.edit_submode()).is_null() {
+            if reovim_base::editor_globals::reg_recording() != 0
+                && !reovim_base::editor_globals::has_edit_submode(EditSubmode::Mode)
+            {
                 recording_mode(h, highlight);
                 need_clear = true;
             }
@@ -4032,6 +4030,7 @@ mod consts;
 pub mod retired;
 pub mod upcall_exports;
 pub(crate) use consts::*;
+use reovim_base::editor_globals::EditSubmode;
 
 #[cfg(test)]
 mod tests {

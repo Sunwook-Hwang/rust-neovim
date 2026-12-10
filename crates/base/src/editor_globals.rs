@@ -159,6 +159,42 @@ pub fn update_showcmd_buf<R>(f: impl FnOnce(&mut [u8; SHOWCMD_BUF_LEN]) -> R) ->
     result
 }
 
+/// One part of the Insert-mode submode message that showmode draws as
+/// `-- {Pre}{Mode} {Extra}` (`edit_submode`, `edit_submode_pre`, `edit_submode_extra`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditSubmode {
+    /// Main submode text, e.g. ` Keyword completion (^N^P)`; showmode only
+    /// draws the submode line while this is set.
+    Mode = 0,
+    /// Prefix drawn before [`EditSubmode::Mode`], e.g. ` Adding`.
+    Pre = 1,
+    /// Status drawn after it, e.g. `match 1 of 3`.
+    Extra = 2,
+}
+
+std::thread_local! {
+    static EDIT_SUBMODE_TEXT: core::cell::RefCell<[Option<std::ffi::CString>; 3]> =
+        const { core::cell::RefCell::new([None, None, None]) };
+}
+
+/// Copy of one submode message part, `None` when unset.
+#[inline]
+pub fn edit_submode(part: EditSubmode) -> Option<std::ffi::CString> {
+    EDIT_SUBMODE_TEXT.with_borrow(|parts| parts[part as usize].clone())
+}
+
+/// Whether a submode message part is set.
+#[inline]
+pub fn has_edit_submode(part: EditSubmode) -> bool {
+    EDIT_SUBMODE_TEXT.with_borrow(|parts| parts[part as usize].is_some())
+}
+
+/// Set (`Some`) or clear (`None`) a submode message part; the text is copied.
+#[inline]
+pub fn set_edit_submode(part: EditSubmode, text: Option<&core::ffi::CStr>) {
+    EDIT_SUBMODE_TEXT.with_borrow_mut(|parts| parts[part as usize] = text.map(Into::into));
+}
+
 /// Start of the Visual area (`VIsual`); the other end is the cursor. Only
 /// meaningful while Visual mode is active or for `gv`-style reselection.
 pub static VISUAL: PositionCell = PositionCell::new();
@@ -3716,6 +3752,32 @@ mod tests {
         assert_eq!(&showcmd_buf()[..3], b"2d\0");
         update_showcmd_buf(|b| *b = saved);
         assert_eq!(showcmd_buf(), saved);
+    }
+
+    #[test]
+    fn edit_submode_parts_are_independent_copies() {
+        let saved = [EditSubmode::Mode, EditSubmode::Pre, EditSubmode::Extra].map(edit_submode);
+        set_edit_submode(EditSubmode::Mode, Some(c" Keyword completion"));
+        set_edit_submode(EditSubmode::Extra, Some(c"match 1 of 2"));
+        set_edit_submode(EditSubmode::Pre, None);
+        assert!(has_edit_submode(EditSubmode::Mode));
+        assert!(!has_edit_submode(EditSubmode::Pre));
+        assert_eq!(
+            edit_submode(EditSubmode::Extra).as_deref(),
+            Some(c"match 1 of 2")
+        );
+        set_edit_submode(EditSubmode::Extra, None);
+        assert_eq!(edit_submode(EditSubmode::Extra), None);
+        assert_eq!(
+            edit_submode(EditSubmode::Mode).as_deref(),
+            Some(c" Keyword completion")
+        );
+        for (part, text) in [EditSubmode::Mode, EditSubmode::Pre, EditSubmode::Extra]
+            .into_iter()
+            .zip(saved)
+        {
+            set_edit_submode(part, text.as_deref());
+        }
     }
 
     #[test]

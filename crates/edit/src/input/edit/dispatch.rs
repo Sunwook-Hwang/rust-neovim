@@ -231,7 +231,10 @@ fn popup(s: &mut InsertState) {
         let s: *mut InsertState = core::ptr::from_mut(s);
         if reovim_base::editor_globals::PUM_WANT.get().active {
             if crate::input::complete::host::popup_visible() {
-                *super::retired::edit_submode_extra() = core::ptr::null_mut();
+                reovim_base::editor_globals::set_edit_submode(
+                    reovim_base::editor_globals::EditSubmode::Extra,
+                    None,
+                );
                 super::controller::reovim_insert_do_complete(&*s);
                 if reovim_base::editor_globals::PUM_WANT.get().finish {
                     complete::reovim_ins_compl_prep(25);

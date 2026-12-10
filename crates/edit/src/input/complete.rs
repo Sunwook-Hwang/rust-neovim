@@ -116,7 +116,6 @@ pub(super) struct CompleteRuntimeState {
     pub(super) cfu_cb: StateCell<Callback>,
     pub(super) ofu_cb: StateCell<Callback>,
     pub(super) tsrfu_cb: StateCell<Callback>,
-    pub(super) match_reference: StateCell<[u8; 81]>,
     pub(super) next_state: StateCell<NextState>,
     next_source_buf: RefCell<Vec<u8>>,
     next_source_offset: Cell<usize>,
@@ -191,7 +190,6 @@ impl CompleteRuntimeState {
             cfu_cb: StateCell::new(retired::EMPTY_CALLBACK),
             ofu_cb: StateCell::new(retired::EMPTY_CALLBACK),
             tsrfu_cb: StateCell::new(retired::EMPTY_CALLBACK),
-            match_reference: StateCell::new([0; 81]),
             next_state: StateCell::new(NextState {
                 source_copy: ptr::null_mut(),
                 source: ptr::null_mut(),
@@ -1186,8 +1184,6 @@ pub(crate) mod host {
         pub(super) redraw_disabled: i32,
         pub(super) text_lock: i32,
         pub(super) input_mode: i32,
-        pub(super) submode: *mut u8,
-        pub(super) extra_submode: *mut u8,
         pub(super) global_dict_bytes: &'static [u8],
         pub(super) global_tsr_bytes: &'static [u8],
         pub(super) global_thesaurus_bytes: &'static [u8],
@@ -1235,8 +1231,6 @@ pub(crate) mod host {
                     redraw_disabled: reovim_base::editor_globals::redrawing_disabled(),
                     text_lock: *text_lock(),
                     input_mode: *crate::input::state::state_hf::mode(),
-                    submode: *submode(),
-                    extra_submode: *extra_submode(),
                     global_dict_bytes: cstr_bytes_opt(*dictionary_globals()[0]).unwrap_or(&[]),
                     global_tsr_bytes: cstr_bytes_opt(*dictionary_globals()[1]).unwrap_or(&[]),
                     global_thesaurus_bytes: cstr_bytes_opt(g_tsrfu).unwrap_or(&[]),
@@ -1260,13 +1254,6 @@ pub(crate) mod host {
         IgnoreCase,
     }
 
-    #[derive(Clone, Copy)]
-    pub(super) enum GlobalPtr {
-        Submode,
-        ExtraSubmode,
-        PreviousSubmode,
-    }
-
     #[inline]
     pub(super) fn set_global_i32(slot: GlobalI32, value: i32) {
         // SAFETY: Single-threaded editor runtime; target slot points to a live global `i32`.
@@ -1282,18 +1269,6 @@ pub(crate) mod host {
                     *crate::input::state::state_hf::mode().cast_mut() = value;
                 }
                 GlobalI32::IgnoreCase => *ignore_case().cast_mut() = value,
-            }
-        }
-    }
-
-    #[inline]
-    pub(super) fn set_global_ptr(slot: GlobalPtr, value: *mut u8) {
-        // SAFETY: Single-threaded editor runtime; target slot points to a live global `*mut u8`.
-        unsafe {
-            match slot {
-                GlobalPtr::Submode => *submode() = value,
-                GlobalPtr::ExtraSubmode => *extra_submode() = value,
-                GlobalPtr::PreviousSubmode => *previous_submode() = value,
             }
         }
     }
@@ -1662,10 +1637,14 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(crate) fn format_reference(number: i32, count: i32) {
-        let mut out = super::compl_state(|s| s.match_reference.read());
+    pub(crate) fn show_match_reference(number: i32, count: i32) {
+        let mut out = [0u8; 81];
         let _ = super::format_match_reference_into(&mut out, number, count);
-        super::compl_state(|s| s.match_reference.write(out));
+        let text = CStr::from_bytes_until_nul(&out).unwrap_or(c"");
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Extra,
+            Some(text),
+        );
     }
 
     #[inline]
@@ -2047,11 +2026,6 @@ pub(crate) mod host {
                 CStr::from_ptr(ptr.cast())
             }
         }
-    }
-
-    #[inline]
-    pub(super) fn translate_cstr_ptr(msg: &CStr) -> *mut u8 {
-        translate_cstr(msg).as_ptr().cast_mut().cast()
     }
 
     #[inline]
@@ -2907,11 +2881,8 @@ pub(crate) mod host {
     }
 
     #[inline]
-    pub(super) fn submode_message_translated(mode: usize) -> *mut u8 {
-        match CTRL_X_MSGS.get(mode).copied().flatten() {
-            Some(msg) => translate_cstr_ptr(msg),
-            None => ptr::null_mut(),
-        }
+    pub(super) fn submode_message_translated(mode: usize) -> Option<&'static CStr> {
+        CTRL_X_MSGS.get(mode).copied().flatten().map(translate_cstr)
     }
 
     #[inline]
@@ -4949,7 +4920,10 @@ pub fn reovim_ins_compl_clear() {
         s.best_count.set(0);
     });
     host::clear_leader_api();
-    host::set_global_ptr(host::GlobalPtr::ExtraSubmode, ptr::null_mut());
+    reovim_base::editor_globals::set_edit_submode(
+        reovim_base::editor_globals::EditSubmode::Extra,
+        None,
+    );
     clear_extmarks();
     host::clear_original_api();
     reovim_cpt_sources_clear();
@@ -7333,11 +7307,14 @@ pub fn reovim_ins_ctrl_x() {
             compl_state(|s| s.continuation.set(0));
         }
         compl_state(|s| s.mode.set(1));
-        host::set_global_ptr(
-            host::GlobalPtr::Submode,
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Mode,
             host::submode_message_translated(1),
         );
-        host::set_global_ptr(host::GlobalPtr::PreviousSubmode, ptr::null_mut());
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Pre,
+            None,
+        );
         reovim_base::editor_globals::set_redraw_mode(true);
     } else {
         compl_state(|s| s.mode.set(17));
@@ -7367,7 +7344,10 @@ pub fn reovim_check_compl_option(dictionary: bool) -> bool {
     };
     if local_empty && global_empty && fallback_empty {
         compl_state(|s| s.mode.set(0));
-        host::set_global_ptr(host::GlobalPtr::Submode, ptr::null_mut());
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Mode,
+            None,
+        );
         let message = if dictionary {
             c"'dictionary' option is empty"
         } else {
@@ -7722,7 +7702,10 @@ fn get_userdefined_compl_info(
             return 0;
         }
         compl_state(|s| s.mode.set(0));
-        host::set_global_ptr(host::GlobalPtr::Submode, ptr::null_mut());
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Mode,
+            None,
+        );
         if !host::suppress_menu() {
             host::clear_command_line();
         }
@@ -7787,8 +7770,14 @@ fn set_ctrl_x_mode(character: i32) -> bool {
             } else {
                 c" (replace) Scroll (^E/^Y)"
             };
-            host::set_global_ptr(host::GlobalPtr::Submode, host::translate_cstr_ptr(message));
-            host::set_global_ptr(host::GlobalPtr::PreviousSubmode, ptr::null_mut());
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Mode,
+                Some(host::translate_cstr(message)),
+            );
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Pre,
+                None,
+            );
             reovim_base::editor_globals::set_redraw_mode(true);
         }
         12 => compl_state(|s| s.mode.set(3)),
@@ -7814,7 +7803,10 @@ fn set_ctrl_x_mode(character: i32) -> bool {
         22 | 17 => compl_state(|s| s.mode.set(11)),
         26 => {
             compl_state(|s| s.mode.set(0));
-            host::set_global_ptr(host::GlobalPtr::Submode, ptr::null_mut());
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Mode,
+                None,
+            );
             reovim_base::editor_globals::set_redraw_mode(true);
             result = true;
         }
@@ -7835,7 +7827,10 @@ fn set_ctrl_x_mode(character: i32) -> bool {
                 }
             }
             compl_state(|s| s.mode.set(0));
-            host::set_global_ptr(host::GlobalPtr::Submode, ptr::null_mut());
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Mode,
+                None,
+            );
             reovim_base::editor_globals::set_redraw_mode(true);
         }
     }
@@ -7949,8 +7944,12 @@ pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: boo
         s.best_count.set(0);
         s.insertion_end.set(0);
     });
-    if !host::ComplGlobals::read().submode.is_null() {
-        host::set_global_ptr(host::GlobalPtr::Submode, ptr::null_mut());
+    if reovim_base::editor_globals::has_edit_submode(reovim_base::editor_globals::EditSubmode::Mode)
+    {
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Mode,
+            None,
+        );
         reovim_base::editor_globals::set_redraw_mode(true);
     }
     if character == 3 && reovim_base::editor_globals::cmdwin_type() != 0 {
@@ -7967,7 +7966,10 @@ pub fn reovim_ins_compl_prep(character: i32) -> bool {
     let mut result = false;
     let previous = compl_state(|s| s.mode.get());
     if character != 18 && reovim_vim_is_ctrl_x_key(character) {
-        host::set_global_ptr(host::GlobalPtr::ExtraSubmode, ptr::null_mut());
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Extra,
+            None,
+        );
     }
     if host::ignore_prep_keys().contains(&character) {
         return false;
@@ -8001,7 +8003,10 @@ pub fn reovim_ins_compl_prep(character: i32) -> bool {
     } else if m1 != 0 {
         if !reovim_vim_is_ctrl_x_key(character) {
             compl_state(|s| s.mode.set(if m1 == 2 { 0 } else { 8 }));
-            host::set_global_ptr(host::GlobalPtr::Submode, ptr::null_mut());
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Mode,
+                None,
+            );
         }
         reovim_base::editor_globals::set_redraw_mode(true);
     }
@@ -8078,9 +8083,9 @@ fn ins_compl_start() -> i32 {
     }
     if compl_state(|s| s.continuation.get()) & 1 != 0 {
         if !host::suppress_menu() {
-            host::set_global_ptr(
-                host::GlobalPtr::PreviousSubmode,
-                host::translate_cstr_ptr(c" Adding"),
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Pre,
+                Some(host::translate_cstr(c" Adding")),
             );
         }
         if matches!(mode, 3 | 16) {
@@ -8103,7 +8108,10 @@ fn ins_compl_start() -> i32 {
             });
         }
     } else {
-        host::set_global_ptr(host::GlobalPtr::PreviousSubmode, ptr::null_mut());
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Pre,
+            None,
+        );
         compl_state(|s| {
             let col = s.column.get();
             s.update_start_position(|p| p.col = col);
@@ -8115,8 +8123,8 @@ fn ins_compl_start() -> i32 {
         } else {
             (mode & !256).max(0) as usize
         };
-        host::set_global_ptr(
-            host::GlobalPtr::Submode,
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Mode,
             host::submode_message_translated(msg_mode),
         );
     }
@@ -8148,13 +8156,16 @@ fn ins_compl_start() -> i32 {
         return 0;
     }
     if !host::suppress_menu() && !compl_state(|s| s.autocomplete.get()) {
-        host::set_global_ptr(
-            host::GlobalPtr::ExtraSubmode,
-            host::translate_cstr_ptr(c"-- Searching..."),
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Extra,
+            Some(host::translate_cstr(c"-- Searching...")),
         );
         reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);
         host::show_mode();
-        host::set_global_ptr(host::GlobalPtr::ExtraSubmode, ptr::null_mut());
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Extra,
+            None,
+        );
         host::flush_ui();
     }
     reovim_base::editor_globals::set_did_ai(did_indent);
@@ -8168,31 +8179,32 @@ fn ins_compl_show_statusmsg() {
         } else {
             c"Pattern not found"
         };
-        host::set_global_ptr(
-            host::GlobalPtr::ExtraSubmode,
-            host::translate_cstr_ptr(message),
+        reovim_base::editor_globals::set_edit_submode(
+            reovim_base::editor_globals::EditSubmode::Extra,
+            Some(host::translate_cstr(message)),
         );
         reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[0]);
     }
-    if host::ComplGlobals::read().extra_submode.is_null()
-        && let Some(curr) = curr_match()
+    if !reovim_base::editor_globals::has_edit_submode(
+        reovim_base::editor_globals::EditSubmode::Extra,
+    ) && let Some(curr) = curr_match()
     {
         if curr.is_original() {
-            host::set_global_ptr(
-                host::GlobalPtr::ExtraSubmode,
-                host::translate_cstr_ptr(c"Back at original"),
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Extra,
+                Some(host::translate_cstr(c"Back at original")),
             );
             reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[1]);
         } else if compl_state(|s| s.continuation.get()) & 8 != 0 {
-            host::set_global_ptr(
-                host::GlobalPtr::ExtraSubmode,
-                host::translate_cstr_ptr(c"Word from other line"),
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Extra,
+                Some(host::translate_cstr(c"Word from other line")),
             );
             reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);
         } else if curr.next() == curr.previous() {
-            host::set_global_ptr(
-                host::GlobalPtr::ExtraSubmode,
-                host::translate_cstr_ptr(c"The only match"),
+            reovim_base::editor_globals::set_edit_submode(
+                reovim_base::editor_globals::EditSubmode::Extra,
+                Some(host::translate_cstr(c"The only match")),
             );
             reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[2]);
             curr.update(|m| m.number = 1);
@@ -8202,8 +8214,7 @@ fn ins_compl_show_statusmsg() {
             }
             let n = curr.get().number;
             if n != -1 {
-                host::format_reference(n, compl_state(|s| s.matches.get()));
-                host::set_global_ptr(host::GlobalPtr::ExtraSubmode, host::match_reference());
+                host::show_match_reference(n, compl_state(|s| s.matches.get()));
                 reovim_base::editor_globals::set_edit_submode_highl(host::highlights()[3]);
                 if reovim_base::editor_globals::dollar_vcol() >= 0 {
                     host::cursor_columns(curwin(), 0);
@@ -8214,7 +8225,9 @@ fn ins_compl_show_statusmsg() {
     reovim_base::editor_globals::set_redraw_mode(true);
     let g = host::ComplGlobals::read();
     if !host::suppress_menu() {
-        if !g.extra_submode.is_null() {
+        if let Some(extra) = reovim_base::editor_globals::edit_submode(
+            reovim_base::editor_globals::EditSubmode::Extra,
+        ) {
             if g.show_mode_option == 0 {
                 let _guard = MsgHistOffGuard::enter();
                 host::set_message_kind(c"completion");
@@ -8224,7 +8237,7 @@ fn ins_compl_show_statusmsg() {
                 } else {
                     0
                 };
-                host::message_cstr_ptr(g.extra_submode, attribute);
+                host::message_cstr_ptr(extra.as_ptr().cast_mut().cast(), attribute);
             }
         } else {
             host::clear_command_line();
@@ -10390,7 +10403,6 @@ mod arena_tests {
         assert_eq!(state.cfu_cb.get_mut().kind, 0);
         assert_eq!(state.ofu_cb.get_mut().kind, 0);
         assert_eq!(state.tsrfu_cb.get_mut().kind, 0);
-        assert_eq!(state.match_reference.get_mut()[0], 0);
         assert!(!state.next_state.get_mut().found_all);
 
         let ev = crate::input::empty_saved_event();

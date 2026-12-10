@@ -109,18 +109,6 @@ pub(crate) const PASTE: *const i32 = crate::startup::globals_retired::p_paste
     .get()
     .cast_const()
     .cast();
-/// `&edit_submode_pre`
-pub(crate) const EDIT_SUBMODE_PRE: *const *mut u8 =
-    crate::startup::globals_retired::edit_submode_pre
-        .get()
-        .cast_const()
-        .cast();
-/// `&edit_submode_extra`
-pub(crate) const EDIT_SUBMODE_EXTRA: *const *mut u8 =
-    crate::startup::globals_retired::edit_submode_extra
-        .get()
-        .cast_const()
-        .cast();
 /// `NameBuff`
 pub(crate) const NAME_BUFFER: *mut u8 = crate::startup::globals_retired::NameBuff.get().cast();
 /// `MAXPATHL`

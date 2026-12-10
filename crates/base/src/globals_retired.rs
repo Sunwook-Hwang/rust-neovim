@@ -342,9 +342,6 @@ pub static e_zerocount: Align8<30> = Align8([
     69, 57, 51, 57, 58, 32, 80, 111, 115, 105, 116, 105, 118, 101, 32, 99, 111, 117, 110, 116, 32,
     114, 101, 113, 117, 105, 114, 101, 100, 0,
 ]);
-pub static edit_submode: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static edit_submode_extra: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static edit_submode_pre: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static emsg_assert_fails_context: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static emsg_assert_fails_msg: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

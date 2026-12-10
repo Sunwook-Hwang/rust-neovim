@@ -1259,7 +1259,7 @@ export!(reovim_redraw_ruler, () -> (), {
     let cursor = win_live.read(win::CURSOR);
     let buf_live = win_live.buffer().expect("window has buffer");
     if cursor.line > buf_live.line_count() { return; }
-    if win_live.status_height() == 0 && !global && !(*s.edit_submode()).is_null() { return; }
+    if win_live.status_height() == 0 && !global && reovim_base::editor_globals::has_edit_submode(reovim_base::editor_globals::EditSubmode::Mode) { return; }
     let part_of_status = win_live.status_height() != 0 || global;
     if **status_hf::ruler_format() != 0 && (*crate::value::window::host::command_height() > 0 || (crate::ui::reovim_ui_has(4) && !part_of_status)) {
         reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4));
