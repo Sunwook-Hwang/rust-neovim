@@ -102,7 +102,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             reovim_base::editor_globals::set_need_check_timestamps(true);
             return 0;
         }
-        *crate::value::window::host::no_wait_return() += 1;
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         *retired::did_check_timestamps_ptr() = true;
         ALREADY_WARNED.store(false, Ordering::Relaxed);
         let mut did = 0;
@@ -119,7 +119,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             }
             b = LiveBuffer::from_raw(b).map_or(ptr::null_mut(), |lb| lb.read(buf::NEXT));
         }
-        *crate::value::window::host::no_wait_return() -= 1;
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
         reovim_base::editor_globals::set_need_check_timestamps(false);
         if reovim_base::editor_globals::need_wait_return() && did == 2 {
             message::reovim_msg_puts(c"\n".as_ptr().cast());

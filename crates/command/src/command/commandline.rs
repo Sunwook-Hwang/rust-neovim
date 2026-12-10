@@ -133,7 +133,7 @@ pub unsafe fn reovim_do_cmdline(
                     }
                     if *self.did_inc {
                         reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-                        *commandline_native::no_wait() -= 1;
+                        reovim_base::editor_globals::adjust_no_wait_return(-1);
                         reovim_base::editor_globals::set_msg_scroll(0);
                     }
                     if *self.did_block {
@@ -335,7 +335,7 @@ pub unsafe fn reovim_do_cmdline(
                 reovim_base::editor_globals::set_msg_didany(false);
                 super::ex_docmd_retired::msg_start();
                 reovim_base::editor_globals::set_msg_scroll(1);
-                *commandline_native::no_wait() += 1;
+                reovim_base::editor_globals::adjust_no_wait_return(1);
                 reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 did_inc = true;
             }
@@ -550,7 +550,7 @@ pub unsafe fn reovim_do_cmdline(
         }
         if did_inc {
             reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-            *commandline_native::no_wait() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             reovim_base::editor_globals::set_msg_scroll(0);
             if result == 0
                 || (reovim_base::editor_globals::did_endif()

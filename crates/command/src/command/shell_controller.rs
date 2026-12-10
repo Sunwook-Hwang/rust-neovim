@@ -309,7 +309,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     }
                 }
             }
-            *super::buffer_commands::no_wait() += 1;
+            reovim_base::editor_globals::adjust_no_wait_return(1);
             if !itmp.is_null()
                 && super::ex_cmds_retired::buf_write(
                     *super::ranges::buffer(),
@@ -327,7 +327,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 if !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4) {
                     crate::message::msg_putchar(10);
                 }
-                *super::buffer_commands::no_wait() -= 1;
+                reovim_base::editor_globals::adjust_no_wait_return(-1);
                 if !crate::ex_eval::aborting() {
                     shell_error(1, itmp);
                 }
@@ -440,7 +440,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     (*cursor()).line = end_line;
                 }
                 crate::command::ex_docmd_retired::beginline(id(12));
-                *super::buffer_commands::no_wait() -= 1;
+                reovim_base::editor_globals::adjust_no_wait_return(-1);
                 if i64::from(count) > *super::ex_cmds_retired::printing_native::report() {
                     if input {
                         let formatted = format!("{} lines filtered", i64::from(count));
@@ -469,12 +469,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
         }
         if restore_cursor {
             *cursor() = saved_cursor;
-            *super::buffer_commands::no_wait() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             crate::message::reovim_wait_return(0);
         }
         *modifier = saved_modifiers;
         if *super::ranges::buffer() != original {
-            *super::buffer_commands::no_wait() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             shell_error(3, ptr::null());
         } else if *modifier & id(2) != 0 {
             let cur_buf =

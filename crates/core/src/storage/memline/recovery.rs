@@ -508,10 +508,10 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             if got_int {
                 native::recovery_message(RecoveryMessage::Interrupted);
             } else if errors != 0 {
-                *lifecycle::no_wait() += 1;
+                reovim_base::editor_globals::adjust_no_wait_return(1);
                 native::recovery_kind(RecoveryMsgKind::Error);
                 native::recovery_message(RecoveryMessage::ErrorsDetectedHeader);
-                *lifecycle::no_wait() -= 1;
+                reovim_base::editor_globals::adjust_no_wait_return(-1);
                 native::recovery_message(RecoveryMessage::ErrorsDetectedFooter);
             } else {
                 native::recovery_kind(RecoveryMsgKind::Warning);

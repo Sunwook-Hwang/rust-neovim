@@ -95,10 +95,6 @@ pub(crate) mod retired;
 pub mod prompt_hf {
     use crate::startup::globals_retired as globals;
     #[inline(always)]
-    pub(crate) fn no_wait() -> *mut i32 {
-        globals::no_wait_return.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
         globals::cmdline_row.get().cast()
     }
@@ -142,7 +138,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
     unsafe {
         let mode = crate::input::state::state_hf::mode().cast_mut();
         let saved = *mode;
-        *prompt_hf::no_wait() += 1;
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         let format = prompt_hf::translate(c"%s (y/n)?".as_ptr().cast());
         let io_buf = core::slice::from_raw_parts_mut(
             crate::input::input_hf::io_buffer(),
@@ -171,7 +167,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
             }
         }
         reovim_base::editor_globals::set_need_wait_return(*crate::message::host::scrolled() != 0);
-        *prompt_hf::no_wait() -= 1;
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
         *mode = saved;
         set_mouse();
         allocation::reovim_xfree(prompt.cast());

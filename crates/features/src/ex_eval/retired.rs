@@ -467,12 +467,6 @@ pub mod life {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub fn no_wait() -> *mut i32 {
-        crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn command_row() -> *mut i32 {
         crate::startup::globals_retired::cmdline_row
             .get()

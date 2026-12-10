@@ -3714,7 +3714,6 @@ pub struct SavedRedo {
 #[repr(C)]
 pub struct UserRuntime {
     max_depth: *const i64,
-    no_wait: *mut i32,
 }
 fn verbose_value(value: &mut Value, returning: bool) {
     // SAFETY: `value` is a valid mutable Value on the main editor thread.
@@ -3867,7 +3866,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         reovim_base::editor_globals::adjust_redrawing_disabled(1);let sandbox=(*fp).flags & FC_SANDBOX != 0;if sandbox{*super::eval_host::sandbox().cast_mut()+=1;}
         retired::estack_push_ufunc(fp.cast(),1);
         if host_verbose()>=12{
-            *r.no_wait+=1;retired::verbose_enter_scroll();retired::print_message(0,None,0);
+            reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(0,None,0);
             if host_verbose() >= 14 {
                 let arg_slice = if count <= 0 || args.is_null() {
                     &mut []
@@ -3887,7 +3886,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
                 }
                 crate::message::reovim_msg_puts(c")".as_ptr().cast());
             }
-            crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();*r.no_wait-=1;
+            crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         let profiling=reovim_base::editor_globals::do_profiling()==1;let start_profile=profiling && (*fp).profiling==0 && crate::value::expression::evaluator::debugger::retired::entry_has_profiling(false, name(fp), ptr::null_mut());
         if start_profile{crate::profile::reovim_profile_function_init(fp.cast());}
@@ -3920,15 +3919,15 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             record_profile_call_timing(&mut *fp, caller, elapsed, start_profile);
         }
         if host_verbose()>=12{
-            *r.no_wait+=1;retired::verbose_enter_scroll();
+            reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();
             if safe_tv::is_aborting(){retired::print_message(1,None,0);}else if let Some(crate::value::ScalarSnapshot::Number(n)) = (*(*fc).result).scalar_snapshot(){retired::print_message(2,None,n);}else{verbose_value(&mut *(*fc).result,true);}
-            crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();*r.no_wait-=1;
+            crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         retired::estack_pop();
         *fn_host::script_context().cast_mut() = context;
         if profiling{retired::script_prof_restore(&wait_start);}
         if sandbox{*super::eval_host::sandbox().cast_mut()-=1;}
-        if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){*r.no_wait+=1;retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();*r.no_wait-=1;}
+        if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
         with_did_emsg_mut(|d| *d |= saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);
         (*fp).calls-=1;if (*fp).calls<=0 && (*fp).refs<=0{func_clear_free(fp,false);}
         if saved_redo{retired::restoreRedobuff(ptr::addr_of_mut!(redo).cast());}crate::search::patterns::retired::entry_restore_search_patterns();

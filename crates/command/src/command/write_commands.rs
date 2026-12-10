@@ -387,7 +387,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             number != curbuf_live().number()
         };
         if other {
-            *super::buffer_commands::no_wait() += 1;
+            reovim_base::editor_globals::adjust_no_wait_return(1);
         }
         if other
             && !force
@@ -400,14 +400,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
                 reovim_cmd_dialog_changed(curbuf_live().as_ptr(), false);
             }
             if crate::value::window::host::is_buffer_changed(curbuf_live()) {
-                *super::buffer_commands::no_wait() -= 1;
+                reovim_base::editor_globals::adjust_no_wait_return(-1);
                 super::ex_cmds_retired::no_write_message();
                 reovim_xfree(owned.cast());
                 return id(8);
             }
         }
         if other {
-            *super::buffer_commands::no_wait() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         if set_mark {
             crate::command::ex_docmd_retired::setpcmark();

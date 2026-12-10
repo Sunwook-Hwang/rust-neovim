@@ -162,7 +162,7 @@ pub fn select_swap(
                     }
                     native::set_proc_running(0);
                     if choice == SwapExistsChoice::None {
-                        *lifecycle::no_wait() += 1;
+                        reovim_base::editor_globals::adjust_no_wait_return(1);
                         let mut message = Vec::with_capacity(native::IOSIZE);
                         let display = native::home_name(CStr::from_ptr(name.cast()));
                         report::attention(
@@ -193,7 +193,7 @@ pub fn select_swap(
                         } else {
                             native::swap_multiline(&message);
                         }
-                        *lifecycle::no_wait() -= 1;
+                        reovim_base::editor_globals::adjust_no_wait_return(-1);
                         allocation::reovim_xfree(display.cast());
                     }
                     match choice {

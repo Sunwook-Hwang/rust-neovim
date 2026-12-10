@@ -209,6 +209,7 @@ static REDRAWING_DISABLED: AtomicI32 = AtomicI32::new(0);
 static TRYLEVEL: AtomicI32 = AtomicI32::new(0);
 static DID_THROW: AtomicBool = AtomicBool::new(false);
 static NEED_WAIT_RETURN: AtomicBool = AtomicBool::new(false);
+static NO_WAIT_RETURN: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2707,6 +2708,24 @@ pub fn set_need_wait_return(value: bool) {
     NEED_WAIT_RETURN.store(value, Ordering::Relaxed);
 }
 
+/// Nesting count of sections that must not call `wait_return()` (`no_wait_return`).
+#[inline]
+pub fn no_wait_return() -> i32 {
+    NO_WAIT_RETURN.load(Ordering::Relaxed)
+}
+
+/// Set `no_wait_return` (startup/exit forcing, or save/restore around a forced prompt).
+#[inline]
+pub fn set_no_wait_return(value: i32) {
+    NO_WAIT_RETURN.store(value, Ordering::Relaxed);
+}
+
+/// Add `delta` to `no_wait_return` (wrapping, like the C `int` counter it replaces).
+#[inline]
+pub fn adjust_no_wait_return(delta: i32) {
+    NO_WAIT_RETURN.fetch_add(delta, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3578,6 +3597,19 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn no_wait_return_nesting_roundtrip() {
+        let base = no_wait_return();
+        adjust_no_wait_return(1);
+        adjust_no_wait_return(1);
+        assert_eq!(no_wait_return(), base + 2);
+        adjust_no_wait_return(-2);
+        assert_eq!(no_wait_return(), base);
+        set_no_wait_return(5);
+        assert_eq!(no_wait_return(), 5);
+        set_no_wait_return(base);
     }
 
     #[test]

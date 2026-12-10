@@ -100,7 +100,7 @@ pub(super) fn read_stdin() {
     // SAFETY: Main-thread startup stdin buffer creation and readfile invariants.
     unsafe {
         reovim_base::editor_globals::set_swap_exists_action(1);
-        *globals_retired::no_wait_return.get().cast::<c_int>() = 1;
+        reovim_base::editor_globals::set_no_wait_return(1);
         let didany = reovim_base::editor_globals::msg_didany();
         let Some(curbuf) = crate::value::window::host::curbuf_live() else {
             return;
@@ -147,7 +147,7 @@ pub(super) fn read_stdin() {
                 do_cmdline_cmd(c"silent! bwipeout 1".as_ptr().cast());
             }
         }
-        *globals_retired::no_wait_return.get().cast::<c_int>() = 0;
+        reovim_base::editor_globals::set_no_wait_return(0);
         reovim_base::editor_globals::set_msg_didany(didany);
         host::startup_time_msg(c"reading stdin");
         check_swap_exists_action();

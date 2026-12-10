@@ -147,7 +147,7 @@ fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
         } else {
             (life::verbose_enter())();
         }
-        *life::no_wait() += 1;
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         if reovim_base::editor_globals::debug_break_level() > 0 || **life::verbose_file() == 0 {
             reovim_base::editor_globals::set_msg_scroll(1);
         }
@@ -156,7 +156,7 @@ fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
         if reovim_base::editor_globals::debug_break_level() > 0 || **life::verbose_file() == 0 {
             *life::command_row() = *life::message_row();
         }
-        *life::no_wait() -= 1;
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
         if reovim_base::editor_globals::debug_break_level() > 0 {
             reovim_base::editor_globals::set_msg_silent(silent);
         } else {

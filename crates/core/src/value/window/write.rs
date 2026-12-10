@@ -907,7 +907,7 @@ fn buf_write_do_autocmds(
                 live_buf.write(buf::OP_START, original_start);
                 live_buf.write(buf::OP_END, original_end);
             }
-            *super::host::no_wait_return() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
             if nofile_error {
                 let bt_str = super::host::curbuf_live().map_or("", |b| {
@@ -964,7 +964,7 @@ fn buf_write_do_autocmds(
             } else {
                 *end -= old_count - count;
                 if *end < start {
-                    *super::host::no_wait_return() -= 1;
+                    reovim_base::editor_globals::adjust_no_wait_return(-1);
                     reovim_base::editor_globals::set_msg_scroll(saved_scroll);
                     super::host::write_event_error(2, "");
                     return 0;
@@ -1360,7 +1360,7 @@ fn buf_write(
         let original_name = live_buf.read(buf::FULL_NAME);
         let overwriting = !original_name.is_null()
             && super::host::compare_filename(full_name, original_name) == 0;
-        *super::host::no_wait_return() += 1;
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         let original_start = live_buf.read(buf::OP_START);
         let original_end = live_buf.read(buf::OP_END);
         let mut start_position = original_start;
@@ -2191,7 +2191,7 @@ fn buf_write(
                 break 'operation false;
             }
             line -= start;
-            *super::host::no_wait_return() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             #[cfg(not(unix))]
             {
                 filename = short_name;
@@ -2348,7 +2348,7 @@ fn buf_write(
             true
         };
         if !success {
-            *super::host::no_wait_return() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         live_buf.write(buf::SAVING, false);
         crate::allocation::xfree(backup.cast());

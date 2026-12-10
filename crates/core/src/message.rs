@@ -3463,7 +3463,7 @@ fn wait_return(redraw: i32) {
             return;
         }
         host::set_wait_return(true);
-        if host::no_wait_return_val() != 0 {
+        if reovim_base::editor_globals::no_wait_return() != 0 {
             if !reovim_base::editor_globals::exmode_active() {
                 host::set_command_row(host::message_row_val());
             }
@@ -3697,7 +3697,7 @@ fn source(highlight: i32) {
         return;
     }
     host::source_recursive().store(true, core::sync::atomic::Ordering::Relaxed);
-    host::no_wait_return_add(1);
+    reovim_base::editor_globals::adjust_no_wait_return(1);
     if let Some(text) = error_source_bytes() {
         reovim_base::editor_globals::set_msg_scroll(1);
         let cstr = core::ffi::CStr::from_bytes_until_nul(&text).unwrap_or(c"");
@@ -3723,7 +3723,7 @@ fn source(highlight: i32) {
             }
         }
     }
-    host::no_wait_return_add(-1);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
     host::source_recursive().store(false, core::sync::atomic::Ordering::Relaxed);
 }
 export!(safe reovim_msg_source,(highlight:i32)->(), {source(highlight)});
@@ -4086,7 +4086,7 @@ unsafe fn multihl(
             *clear = true;
             return id;
         }
-        host::no_wait_return_add(1);
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         start();
         if reovim_base::editor_globals::msg_silent() == 0 {
             clear_eos();
@@ -4182,7 +4182,7 @@ unsafe fn multihl(
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(false);
         host::multihl().store(0, core::sync::atomic::Ordering::Relaxed);
-        host::no_wait_return_add(-1);
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
         end();
         id
     }
@@ -4295,7 +4295,7 @@ fn array_object(
 }
 fn emit_history_entry_chunks(entry: &HistoryEntry) {
     let id = integer(host::next_id().fetch_add(1, core::sync::atomic::Ordering::Relaxed));
-    host::no_wait_return_add(1);
+    reovim_base::editor_globals::adjust_no_wait_return(1);
     start();
     if reovim_base::editor_globals::msg_silent() == 0 {
         clear_eos();
@@ -4316,7 +4316,7 @@ fn emit_history_entry_chunks(entry: &HistoryEntry) {
     }
     reovim_base::editor_globals::set_msg_ext_skip_flush(false);
     host::multihl().store(0, core::sync::atomic::Ordering::Relaxed);
-    host::no_wait_return_add(-1);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
     end();
 }
 
@@ -4497,7 +4497,7 @@ fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
     }
     let saved = reovim_base::editor_globals::msg_hist_off();
     reovim_base::editor_globals::set_msg_hist_off(!history);
-    host::no_wait_return_add(1);
+    reovim_base::editor_globals::adjust_no_wait_return(1);
     host::v_set_cstr(host::warning_index(), text);
     host::clear_kept();
     reovim_base::editor_globals::set_keep_msg_hl_id(if highlight {
@@ -4526,7 +4526,7 @@ fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
     reovim_base::editor_globals::set_msg_didout(false);
     host::set_nowait(true);
     reovim_base::editor_globals::set_msg_col(0);
-    host::no_wait_return_add(-1);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
     reovim_base::editor_globals::set_msg_hist_off(saved);
 }
 fn confirm_message() {
@@ -4745,7 +4745,7 @@ fn dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32, ex_comman
     let saved_silent = reovim_base::editor_globals::msg_silent();
     let old_state = host::state_val();
     reovim_base::editor_globals::set_msg_silent(0);
-    host::no_wait_return_add(1);
+    reovim_base::editor_globals::adjust_no_wait_return(1);
     let hotkeys = show_dialog_bytes(text_bytes, buttons_bytes, default);
     let result;
     // SAFETY: Main-thread dialog input loop invokes L5 input upcalls with live prompt buffers.
@@ -4801,7 +4801,7 @@ fn dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32, ex_comman
     reovim_base::editor_globals::set_msg_silent(saved_silent);
     host::set_state(old_state);
     host::set_mouse();
-    host::no_wait_return_add(-1);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
     host::set_wait_return(false);
     reovim_base::editor_globals::set_emsg_on_display(false);
     host::set_command_row(host::message_row_val());
@@ -5680,15 +5680,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn no_wait_return_val() -> i32 {
-        read_global(
-            crate::startup::globals_retired::no_wait_return
-                .get()
-                .cast::<i32>(),
-        )
-    }
-
-    #[inline]
     pub(super) fn no_mapping_add(delta: i32) {
         let slot = crate::startup::globals_retired::no_mapping
             .get()
@@ -5809,14 +5800,6 @@ pub mod host {
     #[inline]
     pub(super) fn clear_kept() {
         set_kept(None);
-    }
-
-    #[inline]
-    pub(super) fn no_wait_return_add(delta: i32) {
-        let slot = crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>();
-        write_global(slot, read_global(slot) + delta);
     }
 
     #[inline]

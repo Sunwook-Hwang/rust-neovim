@@ -102,7 +102,7 @@ impl Reader {
                 reovim_os_remove(s.temp);
                 reovim_xfree(s.temp.cast());
             }
-            *crate::value::window::host::no_wait_return() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             if !super::retired::recoverymode() {
                 let mut before = i.lines_before;
                 if i.newfile()

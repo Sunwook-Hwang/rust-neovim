@@ -2087,12 +2087,6 @@ pub(crate) mod commandline_native {
             .cast::<bool>()
     }
     #[inline]
-    pub(crate) fn no_wait() -> *mut i32 {
-        crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn repeat() -> *mut *mut u8 {
         crate::startup::globals_retired::repeat_cmdline
             .get()

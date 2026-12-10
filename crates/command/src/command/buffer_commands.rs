@@ -87,12 +87,6 @@ pub(crate) fn command_row() -> *const i32 {
         .cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn no_wait() -> *mut i32 {
-    crate::startup::globals_retired::no_wait_return
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn interrupted() -> *const bool {
     crate::startup::globals_retired::got_int
         .get()
@@ -600,10 +594,10 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
                 buffer_message(BufferMessage::NoWriteSinceLastChange(name))
             };
             if emitted && reovim_base::editor_globals::msg_didany() {
-                let saved = *no_wait();
-                *no_wait() = 0;
+                let saved = reovim_base::editor_globals::no_wait_return();
+                reovim_base::editor_globals::set_no_wait_return(0);
                 crate::message::reovim_wait_return(0);
-                *no_wait() = saved;
+                reovim_base::editor_globals::set_no_wait_return(saved);
             }
         }
         let mut live = true;

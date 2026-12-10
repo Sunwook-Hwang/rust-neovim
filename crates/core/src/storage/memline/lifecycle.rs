@@ -29,10 +29,6 @@ pub(crate) fn directory() -> *mut *mut u8 {
     crate::startup::globals_retired::p_dir.get().cast()
 }
 #[inline(always)]
-pub(crate) fn no_wait() -> *mut i32 {
-    crate::startup::globals_retired::no_wait_return.get().cast()
-}
-#[inline(always)]
 pub(crate) fn did_check() -> *mut bool {
     crate::startup::globals_retired::did_check_timestamps
         .get()
@@ -431,11 +427,11 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
         }
         if **self::directory() != 0 && (*m).name.is_null() {
             reovim_base::editor_globals::set_need_wait_return(true);
-            *no_wait() += 1;
+            reovim_base::editor_globals::adjust_no_wait_return(1);
             super::native::storage_error(super::native::StorageError::UnableToOpen(
                 buf_mut.as_ref(),
             ));
-            *no_wait() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
         }
         buf_mut.write(buf::MAY_SWAP, false);
     }

@@ -145,9 +145,7 @@ pub fn reovim_getout(mut status: i32) -> i32 {
             .cast::<i32>()
             != 0
         {
-            *crate::startup::globals_retired::no_wait_return
-                .get()
-                .cast::<i32>() = 0;
+            reovim_base::editor_globals::set_no_wait_return(0);
             wait_return(0);
         }
         if *crate::startup::globals_retired::p_title.get().cast::<i32>() != 0

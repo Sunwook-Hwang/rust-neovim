@@ -222,7 +222,7 @@ pub fn reovim_do_exmode() {
         }
         let saved = reovim_base::editor_globals::msg_scroll();
         reovim_base::editor_globals::adjust_redrawing_disabled(1);
-        *super::buffer_commands::no_wait() += 1; // message dispatch uses the Native text, without error severity.
+        reovim_base::editor_globals::adjust_no_wait_return(1); // message dispatch uses the Native text, without error severity.
         super::ex_docmd_retired::msg(editing_error_text(0), 0);
         while reovim_base::editor_globals::exmode_active() {
             if reovim_base::editor_globals::ex_normal_busy() > 0
@@ -289,7 +289,7 @@ pub fn reovim_do_exmode() {
             }
         }
         reovim_base::editor_globals::adjust_redrawing_disabled(-1);
-        *super::buffer_commands::no_wait() -= 1;
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
         crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         reovim_base::editor_globals::set_need_wait_return(false);
@@ -384,8 +384,8 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                     }
                     let disabled = reovim_base::editor_globals::redrawing_disabled();
                     reovim_base::editor_globals::set_redrawing_disabled(0);
-                    let wait = *super::buffer_commands::no_wait();
-                    *super::buffer_commands::no_wait() = 0;
+                    let wait = reovim_base::editor_globals::no_wait_return();
+                    reovim_base::editor_globals::set_no_wait_return(0);
                     reovim_base::editor_globals::set_need_wait_return(false);
                     let scroll = reovim_base::editor_globals::msg_scroll();
                     reovim_base::editor_globals::set_msg_scroll(0);
@@ -394,7 +394,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                     super::ex_docmd_retired::normal_enter(false, true);
                     reovim_base::editor_globals::set_pending_exmode_active(false);
                     reovim_base::editor_globals::set_redrawing_disabled(disabled);
-                    *super::buffer_commands::no_wait() = wait;
+                    reovim_base::editor_globals::set_no_wait_return(wait);
                     reovim_base::editor_globals::set_msg_scroll(scroll);
                 }
                 return;

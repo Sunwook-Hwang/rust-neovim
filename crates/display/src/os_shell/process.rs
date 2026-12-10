@@ -139,13 +139,9 @@ fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
             display::reovim_out_data_ring_flush();
         }
         if forward {
-            *crate::startup::globals_retired::no_wait_return
-                .get()
-                .cast::<i32>() += 1;
+            reovim_base::editor_globals::adjust_no_wait_return(1);
             msg::reovim_msg_end();
-            *crate::startup::globals_retired::no_wait_return
-                .get()
-                .cast::<i32>() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             *crate::startup::globals_retired::msg_no_more
                 .get()
                 .cast::<bool>() = false;

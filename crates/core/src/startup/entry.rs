@@ -287,7 +287,7 @@ fn prepare_screen(params: &mut Params) -> bool {
         set_init_2(reovim_base::editor_globals::headless_mode());
         host::startup_time_msg(c"inits 2");
         reovim_base::editor_globals::set_msg_scroll(1);
-        *globals_retired::no_wait_return.get().cast::<i32>() = 1;
+        reovim_base::editor_globals::set_no_wait_return(1);
         init_highlight(true, false);
         ui_comp_syn_init();
         host::startup_time_msg(c"init highlight");
@@ -390,7 +390,7 @@ fn open_buffers(params: &mut Params) {
     // SAFETY: Caller passes scanned `StartupParams` on the main thread during startup buffer open.
     unsafe {
         *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
-        *globals_retired::no_wait_return.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_no_wait_return(0);
         if !reovim_base::editor_globals::exmode_active() {
             reovim_base::editor_globals::set_msg_scroll(0);
         }
@@ -404,7 +404,7 @@ fn open_buffers(params: &mut Params) {
         }
         setmouse();
         host::entry_redraw_window();
-        *globals_retired::no_wait_return.get().cast::<i32>() = 1;
+        reovim_base::editor_globals::set_no_wait_return(1);
         windows::create_windows(params);
         host::startup_time_msg(c"opening buffers");
         host::entry_clear_swap_command();
@@ -443,7 +443,7 @@ fn enter(params: &Params, remote: bool) {
         *globals_retired::starting.get().cast::<i32>() = 0;
         reovim_base::editor_globals::set_redrawing_disabled(0);
         host::entry_redraw_all();
-        *globals_retired::no_wait_return.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_no_wait_return(0);
         do_autochdir();
         host::entry_vim_enter();
         host::startup_time_msg(c"VimEnter autocommands");

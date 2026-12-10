@@ -726,7 +726,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         reovim_base::editor_globals::set_trylevel(0);
         (*retired::suppress_errthrow()) = true;
         (*retired::in_assert_fails()) = true;
-        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         let command = retired::tv_get_string_chk(args);
         retired::do_cmdline_cmd(command);
         reovim_base::editor_globals::set_trylevel(saved);
@@ -863,7 +863,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         (*retired::did_emsg()) = 0;
         (*retired::got_int()) = false;
         reovim_base::editor_globals::set_msg_col(0);
-        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
         reovim_base::editor_globals::set_need_wait_return(false);
         reovim_base::editor_globals::set_emsg_on_display(false);
         retired::msg_reset_scroll();

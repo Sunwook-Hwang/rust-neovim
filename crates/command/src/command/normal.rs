@@ -611,7 +611,7 @@ pub extern "C" fn reovim_ex_syncbind() {
 pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) {
     // SAFETY: `cmd` is a NUL-terminated command string and main-thread message globals are live.
     unsafe {
-        *ex_life::no_wait() += 1;
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         super::ex_docmd_retired::verbose_enter_scroll();
         if line == 0 {
             smsg_fmt(0, c"Executing: %s".as_ptr().cast(), &[FormatArg::Str(cmd)]);
@@ -626,7 +626,7 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) 
             super::ex_docmd_retired::msg_puts(c"\n".as_ptr().cast());
         }
         super::ex_docmd_retired::verbose_leave_scroll();
-        *ex_life::no_wait() -= 1;
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
     }
 }
 /// # Safety

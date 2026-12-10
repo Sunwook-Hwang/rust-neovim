@@ -399,7 +399,7 @@ impl Reader {
                 }
                 return Err(0);
             }
-            *crate::value::window::host::no_wait_return() += 1;
+            reovim_base::editor_globals::adjust_no_wait_return(1);
             let old = set_start(*crate::value::window::host::current_buf());
             self.i.formats = self.read_formats();
             if !self.i.buffer() {
@@ -444,7 +444,7 @@ impl Reader {
                     reovim_base::editor_globals::set_msg_scroll(saved);
                 }
                 if reovim_upcall_feat_ex_aborting() {
-                    *crate::value::window::host::no_wait_return() -= 1;
+                    reovim_base::editor_globals::adjust_no_wait_return(-1);
                     reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                     if let Some(mut cur) =
                         LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
@@ -459,7 +459,7 @@ impl Reader {
                         self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);
                     }
                     if changed || self.i.fd < 0 {
-                        *crate::value::window::host::no_wait_return() -= 1;
+                        reovim_base::editor_globals::adjust_no_wait_return(-1);
                         reovim_base::editor_globals::set_msg_scroll(self.saved_scroll);
                         reovim_emsg(
                             if self.i.fd < 0 {

@@ -222,12 +222,6 @@ pub mod vim_hf {
         ([512, 1])
     }
     #[inline(always)]
-    pub(crate) fn no_wait_return() -> *mut i32 {
-        (crate::startup::globals_retired::no_wait_return
-            .get()
-            .cast::<i32>())
-    }
-    #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
         (crate::startup::globals_retired::textlock
             .get()
@@ -1814,7 +1808,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
         );
         let mut needs_clear = !history;
         if opts.truncate {
-            *vim_hf::no_wait_return() += 1;
+            reovim_base::editor_globals::adjust_no_wait_return(1);
             reovim_base::editor_globals::set_lines_left(0);
             reovim_base::editor_globals::set_msg_didany(true);
             *crate::message::host::no_more().cast_mut() = true;
@@ -1832,7 +1826,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             *crate::message::host::no_more().cast_mut() = false;
             reovim_base::editor_globals::set_msg_didany(saved_any);
             reovim_base::editor_globals::set_lines_left(saved_lines);
-            *vim_hf::no_wait_return() -= 1;
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
             reovim_base::editor_globals::set_need_wait_return(saved_wait);
         }
         if opts.verbose {

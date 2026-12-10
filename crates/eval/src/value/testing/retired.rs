@@ -46,10 +46,6 @@ pub(super) fn in_assert_fails() -> *mut bool {
         .cast()
 }
 #[inline]
-pub(super) fn no_wait_return() -> *mut i32 {
-    crate::startup::globals_retired::no_wait_return.get().cast()
-}
-#[inline]
 pub(super) fn did_emsg() -> *mut i32 {
     crate::startup::globals_retired::did_emsg.get().cast()
 }

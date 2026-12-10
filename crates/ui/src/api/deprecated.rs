@@ -665,7 +665,7 @@ fn write(message: String, error: bool, writeln: bool) {
     // SAFETY: Caller supplies a valid `message` slice (`message.data` readable for `message.size`)
     // on the main editor thread.
     unsafe {
-        *crate::api::vim::vim_hf::no_wait_return() += 1;
+        reovim_base::editor_globals::adjust_no_wait_return(1);
         let bytes = if message.size == 0 {
             &[]
         } else {
@@ -680,7 +680,7 @@ fn write(message: String, error: bool, writeln: bool) {
         if writeln {
             emit_byte(error, b'\n');
         }
-        *crate::api::vim::vim_hf::no_wait_return() -= 1;
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
         crate::message::reovim_msg_end();
     }
 }

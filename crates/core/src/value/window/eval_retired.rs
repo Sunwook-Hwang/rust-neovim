@@ -946,7 +946,6 @@ use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_row;
 use crate::startup::globals_retired::msg_scrolled;
 pub(crate) use crate::startup::globals_retired::no_mapping;
-use crate::startup::globals_retired::no_wait_return;
 pub(crate) use crate::startup::globals_retired::p_acd;
 pub(crate) use crate::startup::globals_retired::p_bdir;
 pub(crate) use crate::startup::globals_retired::p_bex;
@@ -1280,10 +1279,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn buffer_cpoptions() -> *mut *mut u8 {
         super::p_cpo.get().cast()
-    }
-    #[inline(always)]
-    pub fn no_wait_return() -> *mut i32 {
-        super::no_wait_return.get().cast()
     }
 }
 
