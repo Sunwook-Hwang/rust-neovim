@@ -225,6 +225,7 @@ static EXEC_FROM_REG: AtomicBool = AtomicBool::new(false);
 static CHECK_CSTACK: AtomicBool = AtomicBool::new(false);
 static QUIT_MORE: AtomicBool = AtomicBool::new(false);
 static STDERR_ISATTY: AtomicBool = AtomicBool::new(true);
+static RECOVERYMODE: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2951,6 +2952,18 @@ pub fn set_stderr_isatty(value: bool) {
     STDERR_ISATTY.store(value, Ordering::Relaxed);
 }
 
+/// True while `-r` / `:recover` recovers a swap file (no swap file is created, read messages change).
+#[inline]
+pub fn recoverymode() -> bool {
+    RECOVERYMODE.load(Ordering::Relaxed)
+}
+
+/// Set the swap-file recovery mode flag.
+#[inline]
+pub fn set_recoverymode(value: bool) {
+    RECOVERYMODE.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4000,6 +4013,16 @@ mod tests {
         set_stderr_isatty(false);
         assert!(!stderr_isatty());
         set_stderr_isatty(base);
+    }
+
+    #[test]
+    fn recoverymode_set_clear_roundtrip() {
+        let base = recoverymode();
+        set_recoverymode(true);
+        assert!(recoverymode());
+        set_recoverymode(false);
+        assert!(!recoverymode());
+        set_recoverymode(base);
     }
 
     #[test]

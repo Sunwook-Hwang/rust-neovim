@@ -99,11 +99,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
         } else {
             p.window_count = 1;
         }
-        if *globals_retired::recoverymode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::recoverymode() {
             use reovim_base::typed_refs::buf as bf;
             reovim_base::editor_globals::set_msg_scroll(1);
             ml_recover(true);

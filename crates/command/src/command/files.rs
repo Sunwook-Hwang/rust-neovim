@@ -15,12 +15,6 @@ fn shada() -> *mut *mut u8 {
         .cast::<*mut u8>()
 }
 #[inline(always)]
-fn recovery() -> *mut bool {
-    crate::startup::globals_retired::recoverymode
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 fn autowrite() -> *const i32 {
     crate::startup::globals_retired::p_awa
         .get()
@@ -68,7 +62,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        *recovery() = true;
+        reovim_base::editor_globals::set_recoverymode(true);
         let flags =
             if *autowrite() != 0 { 1 } else { 0 } | 2 | if (*e).forceit != 0 { 4 } else { 0 } | 16;
         if !super::ex_docmd_retired::check_changed(buffer(), flags)
@@ -82,7 +76,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
         {
             recover(true);
         }
-        *recovery() = false;
+        reovim_base::editor_globals::set_recoverymode(false);
     }
 }
 pub(crate) extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {

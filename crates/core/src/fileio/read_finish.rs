@@ -103,7 +103,7 @@ impl Reader {
                 reovim_xfree(s.temp.cast());
             }
             reovim_base::editor_globals::adjust_no_wait_return(-1);
-            if !super::retired::recoverymode() {
+            if !reovim_base::editor_globals::recoverymode() {
                 let mut before = i.lines_before;
                 if i.newfile()
                     && self.was_empty
@@ -268,7 +268,9 @@ impl Reader {
                     return 0;
                 }
             }
-            self.end(i32::from(!(super::retired::recoverymode() && s.error)))
+            self.end(i32::from(
+                !(reovim_base::editor_globals::recoverymode() && s.error),
+            ))
         }
     }
 }

@@ -483,7 +483,7 @@ impl Reader {
             let cur_ro = LiveBuffer::from_raw(*crate::value::window::host::current_buf());
             self.was_empty = cur_ro
                 .is_some_and(|lb| lb.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0);
-            if !retired::recoverymode()
+            if !reovim_base::editor_globals::recoverymode()
                 && !self.i.filter()
                 && self.i.flags & 0x10 == 0
                 && !self.silent

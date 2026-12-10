@@ -225,12 +225,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> *mut c_char {
         } else {
             ptr::null_mut()
         };
-        if *globals_retired::recoverymode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            && fname.is_null()
-        {
+        if reovim_base::editor_globals::recoverymode() && fname.is_null() {
             reovim_base::editor_globals::set_headless_mode(true);
         }
         let builtin = host::entry_has_terminal()
@@ -351,12 +346,7 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         load_plugins();
         params.window_layout =
             super::set_window_layout(params.diff_mode != 0, params.window_layout);
-        if *globals_retired::recoverymode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            && fname.is_null()
-        {
+        if reovim_base::editor_globals::recoverymode() && fname.is_null() {
             host::entry_list_swap_files();
             host::os_exit(0);
         }
@@ -394,12 +384,7 @@ fn open_buffers(params: &mut Params) {
         if !reovim_base::editor_globals::exmode_active() {
             reovim_base::editor_globals::set_msg_scroll(0);
         }
-        if params.edit_type == EDIT_STDIN
-            && !*globals_retired::recoverymode
-                .get()
-                .cast_const()
-                .cast::<bool>()
-        {
+        if params.edit_type == EDIT_STDIN && !reovim_base::editor_globals::recoverymode() {
             buffers::read_stdin();
         }
         setmouse();

@@ -77,10 +77,7 @@ pub fn select_swap(
             }
             let name_bytes = core::slice::from_raw_parts(name, length);
             if is_swp_extension(name_bytes)
-                && !*crate::startup::globals_retired::recoverymode
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
+                && !reovim_base::editor_globals::recoverymode()
                 && !buffer_name.is_null()
                 && !buf_mut.read(buf::HELP)
                 && buf_mut.read(buf::FLAGS) & DUMMY_FLAG == 0

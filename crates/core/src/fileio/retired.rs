@@ -111,16 +111,6 @@ pub(super) fn stdin_fd() -> i32 {
     reovim_base::editor_globals::stdin_fd()
 }
 #[inline]
-pub(super) fn recoverymode() -> bool {
-    // SAFETY: Accessed on the editor main thread where global recovery state is initialized.
-    unsafe {
-        *globals_retired::recoverymode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-}
-#[inline]
 pub(super) fn cmdmod() -> i32 {
     // SAFETY: Accessed on the editor main thread where global command modifier state is initialized.
     unsafe { *globals_retired::cmdmod.get().cast_const().cast::<i32>() }

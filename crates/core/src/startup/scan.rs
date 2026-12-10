@@ -304,7 +304,7 @@ pub(super) unsafe fn command_line_scan(p: &mut StartupParams) {
                             *globals_retired::p_uc.get().cast::<i64>() = 10000;
                         }
                         b'r' | b'L' => {
-                            *globals_retired::recoverymode.get().cast::<bool>() = true;
+                            reovim_base::editor_globals::set_recoverymode(true);
                         }
                         b's' if reovim_base::editor_globals::exmode_active() => {
                             reovim_base::editor_globals::set_silent_mode(true);

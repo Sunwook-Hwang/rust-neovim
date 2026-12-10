@@ -56,9 +56,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
         let mut used = ptr::null_mut();
         let mut block: *mut Block = ptr::null_mut();
         let mut serious = true;
-        *crate::startup::globals_retired::recoverymode
-            .get()
-            .cast::<bool>() = true;
+        reovim_base::editor_globals::set_recoverymode(true);
         let called_main = (*lines(*super::current())).file.is_null();
         'recover: {
             let mut name = crate::value::window::host::curbuf_live()
@@ -495,9 +493,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             native::check_cursor(*crate::value::window::host::current_win());
             let got_int = reovim_base::editor_globals::got_int();
             reovim_base::editor_globals::set_msg_ext_skip_flush(!got_int);
-            *crate::startup::globals_retired::recoverymode
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_recoverymode(false);
             if got_int {
                 native::recovery_message(RecoveryMessage::Interrupted);
             } else if errors != 0 {
@@ -538,9 +534,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
         }
         reovim_base::editor_globals::set_msg_ext_skip_flush(false);
         allocation::reovim_xfree(used.cast());
-        *crate::startup::globals_retired::recoverymode
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_recoverymode(false);
         if !file.is_null() {
             if !block.is_null() {
                 memfile::reovim_mf_put(file, block, false, false);
