@@ -503,7 +503,7 @@ pub(super) fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                     32767i64 << 16
                 };
                 let count = i64::from(regrepeat(operand, max));
-                if super::super::got_int() {
+                if reovim_base::editor_globals::got_int() {
                     return FAIL;
                 }
                 if count < min.min(max) {
@@ -615,7 +615,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
             reg_breakcheck();
             let mut status;
             loop {
-                if super::super::got_int() || scan.is_null() {
+                if reovim_base::editor_globals::got_int() || scan.is_null() {
                     status = FAIL;
                     break;
                 }
@@ -859,7 +859,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
                                         }
                                         star.count += 1;
                                     }
-                                    if super::super::got_int() {
+                                    if reovim_base::editor_globals::got_int() {
                                         break;
                                     }
                                 } else {

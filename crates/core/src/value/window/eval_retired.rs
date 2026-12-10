@@ -935,7 +935,6 @@ use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::globaldir;
-use crate::startup::globals_retired::got_int;
 pub(crate) use crate::startup::globals_retired::jop_flags;
 use crate::startup::globals_retired::langmap_mapchar;
 pub(crate) use crate::startup::globals_retired::last_chdir_reason;
@@ -1261,10 +1260,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
         super::p_fic.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn buffer_interrupt() -> *const bool {
-        super::got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn buffer_cpoptions() -> *mut *mut u8 {

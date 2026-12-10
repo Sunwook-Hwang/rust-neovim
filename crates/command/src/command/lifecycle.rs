@@ -21,13 +21,6 @@ pub(crate) fn quit_more() -> *mut i32 {
     super::ex_docmd_retired::quitmore_ptr()
 }
 #[inline(always)]
-pub(crate) fn interrupted() -> *const bool {
-    crate::startup::globals_retired::got_int
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn loop_() -> *mut c_void {
     (crate::startup::globals_retired::main_loop
         .get()
@@ -205,7 +198,7 @@ pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
         };
         loop {
             // Native polling/command callbacks can mutate the shared interrupt flag.
-            if *self::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let queue = *self::events();
@@ -225,7 +218,7 @@ pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
                 }
             }
         }
-        if *self::interrupted() {
+        if reovim_base::editor_globals::got_int() {
             super::ex_docmd_retired::vpeekc();
         }
         if hide {

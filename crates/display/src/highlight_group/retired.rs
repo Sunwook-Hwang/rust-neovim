@@ -3400,10 +3400,6 @@ pub(super) mod host_fns {
         HLF_D
     }
     #[inline(always)]
-    pub(crate) fn interrupted() -> *const bool {
-        globals_retired::got_int.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn verbose() -> *const i64 {
         globals_retired::p_verbose.get().cast_const().cast()
     }

@@ -85,7 +85,9 @@ fn file(list: *mut List, name: *mut u8, m: &mut Match) {
         }
         let mut line = 1i32;
         let io = crate::startup::globals_retired::IObuff.get().cast::<u8>();
-        while !crate::fileio::stdio::vim_fgets(io, 1025, fd) && !*retired::got_int_ptr() {
+        while !crate::fileio::stdio::vim_fgets(io, 1025, fd)
+            && !reovim_base::editor_globals::got_int()
+        {
             if regex::reovim_vim_regexec_string(m, io, 0, false) {
                 let io_slice = core::slice::from_raw_parts_mut(io, 1025);
                 trim_trailing_signed_ws(io_slice);
@@ -108,7 +110,7 @@ fn file(list: *mut List, name: *mut u8, m: &mut Match) {
                     1,
                 ) == 0
                 {
-                    *retired::got_int_ptr() = true;
+                    reovim_base::editor_globals::set_got_int(true);
                     break;
                 }
             }
@@ -139,7 +141,7 @@ fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&[u8]>) 
             && count > 0
         {
             for &name in core::slice::from_raw_parts(names, count as usize) {
-                if *retired::got_int_ptr() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
@@ -159,7 +161,7 @@ fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
             .get()
             .cast_const()
             .cast::<*mut u8>();
-        while *p != 0 && !*retired::got_int_ptr() {
+        while *p != 0 && !reovim_base::editor_globals::got_int() {
             options::reovim_copy_option_part(
                 &mut p,
                 crate::startup::globals_retired::NameBuff.get().cast::<u8>(),

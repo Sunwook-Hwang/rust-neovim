@@ -123,7 +123,7 @@ pub(crate) fn reovim_qf_adjust(
             if l.count > 0 {
                 let mut e = l.first;
                 let mut n = 1;
-                while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
+                while !reovim_base::editor_globals::got_int() && n <= l.count && !e.is_null() {
                     if (*e).buffer == target_buf {
                         found = true;
                         adjust_entry_line(&mut *e, first, last, amount, after);

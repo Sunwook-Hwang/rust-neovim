@@ -74,12 +74,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
         };
 
         for (i, current_slot) in current.iter_mut().enumerate() {
-            if (crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>())
-            .read_volatile()
-            {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let dir_len = reovim_path_directory_end(
@@ -158,12 +153,7 @@ pub unsafe extern "C-unwind" fn reovim_path_uniquefy(
 
         // A previous shortening can change whether a later basename is unique.
         for (i, slot) in current.iter().enumerate() {
-            if (crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>())
-            .read_volatile()
-            {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let Some(saved) = slot.as_ref() else {

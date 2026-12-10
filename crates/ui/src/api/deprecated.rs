@@ -672,7 +672,7 @@ fn write(message: String, error: bool, writeln: bool) {
             core::slice::from_raw_parts(message.data, message.size)
         };
         for &byte in bytes {
-            if *crate::message::host::interrupt() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             emit_byte(error, byte);

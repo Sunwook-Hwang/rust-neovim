@@ -206,11 +206,6 @@ pub(crate) fn report_pattern_error(kind: i32, magic: bool, c: i32, set_rc_did_em
     }
 }
 #[inline]
-pub(crate) fn got_int() -> bool {
-    // SAFETY: Global interrupt flag pointer is valid on the editor thread.
-    unsafe { *reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() }
-}
-#[inline]
 pub(crate) fn verbose_level() -> i64 {
     // SAFETY: Global `'verbose'` option pointer is valid on the editor thread.
     unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() }
@@ -2828,7 +2823,7 @@ safe_kernel!(match_with_backref,(start_line:i32,start_col:i32,end_line:i32,end_c
         *bytes = 0;
         n += 1;
         col = 0;
-        if got_int() {
+        if reovim_base::editor_globals::got_int() {
             return 1;
         }
     }

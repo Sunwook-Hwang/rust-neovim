@@ -330,11 +330,6 @@ fn clone_value_in_place(value: &mut Value) {
 }
 
 #[inline]
-pub(super) fn host_got_int() -> bool {
-    safe_tv::got_int_flag()
-}
-
-#[inline]
 pub(super) fn tv_copy(src: &Value, dst: &mut Value) {
     safe_tv::copy_temporary(src, dst);
 }
@@ -1564,7 +1559,7 @@ function!(safe set_ref_in_call_stack,reovim_user_set_ref_in_call_stack,(id:i32)-
 });
 function!(safe set_ref_in_functions,reovim_user_set_ref_in_functions,(id:i32)->bool,{
     for_each_user_func(|fp, key_cstr| {
-        if host_got_int() {
+        if reovim_base::editor_globals::got_int() {
             core::ops::ControlFlow::Break(false)
         } else if !is_refcounted_func_name_bytes(key_cstr.to_bytes())
             && set_ref_in_func_scoped(fp, id)
@@ -3385,7 +3380,7 @@ fn list_functions(mut regexp: Option<&mut RegMatch>) {
         let changed = (*fn_host::table()).changed;
         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         for_each_user_func(|fp, key_cstr| {
-            if host_got_int() {
+            if reovim_base::editor_globals::got_int() {
                 return core::ops::ControlFlow::Break(false);
             }
             let key_bytes = key_cstr.to_bytes();
@@ -3444,7 +3439,7 @@ unsafe fn list_one_function(
         if !command.next.is_null() {
             *cursor = 0;
         }
-        if command.skip != 0 || host_got_int() {
+        if command.skip != 0 || reovim_base::editor_globals::got_int() {
             return ptr::null_mut();
         }
         let fp = find_func(key);
@@ -3458,7 +3453,7 @@ unsafe fn list_one_function(
             return fp;
         }
         for (idx, &line_ptr) in ga_ptrs::<u8>(&(*fp).lines).iter().enumerate() {
-            if host_got_int() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             if !line_ptr.is_null() {
@@ -3477,7 +3472,7 @@ unsafe fn list_one_function(
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             }
         }
-        if !host_got_int() {
+        if !reovim_base::editor_globals::got_int() {
             crate::message::reovim_msg_putchar(i32::from(b'\n'));
             if function_list_modified(changed) == 0 {
                 crate::message::reovim_msg_puts(if command.force != 0 {

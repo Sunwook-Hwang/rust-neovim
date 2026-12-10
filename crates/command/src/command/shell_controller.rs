@@ -360,7 +360,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             *native::did_timestamps() = false;
             reovim_base::editor_globals::set_need_check_timestamps(true);
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-            *super::operations::interrupted() = false;
+            reovim_base::editor_globals::set_got_int(false);
             if output {
                 if !otmp.is_null() {
                     if super::ex_cmds_retired::readfile(

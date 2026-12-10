@@ -115,7 +115,7 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdline_row, cmdmod, default_grid, dy_flags,
-    e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, emsg_silent, exiting, got_int,
+    e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, emsg_silent, exiting,
     in_assert_fails, keep_msg, main_loop, msg_did_scroll, msg_grid_adj, msg_grid_pos, msg_no_more,
     msg_nowait, need_clr_eos, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt,
     p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, resize_events,
@@ -328,10 +328,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn uhex_mask() -> u32 {
         K_OPT_DY_FLAG_UHEX
-    }
-    #[inline(always)]
-    pub fn interrupt() -> *mut bool {
-        super::got_int.get().cast()
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {

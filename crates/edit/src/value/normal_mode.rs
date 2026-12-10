@@ -70,14 +70,6 @@ fn selection_first_byte() -> Option<u8> {
     })
 }
 
-pub(crate) fn got_int_active() -> bool {
-    retired::callbacks::read_global::<bool, _>(&crate::startup::globals_retired::got_int)
-}
-
-fn clear_got_int() {
-    retired::callbacks::write_global(&crate::startup::globals_retired::got_int, false);
-}
-
 fn finish_op_active() -> bool {
     retired::callbacks::read_global::<bool, _>(&crate::startup::globals_retired::finish_op)
 }
@@ -738,7 +730,7 @@ pub fn reovim_nv_regreplay(cap: &mut Command) {
     loop {
         let more = cap.count_one != 0;
         cap.count_one -= 1;
-        if !more || got_int_active() {
+        if !more || reovim_base::editor_globals::got_int() {
             break;
         }
         if !retired::callbacks::exec_recorded() {
@@ -2268,7 +2260,7 @@ pub fn reovim_nv_at(cap: &mut Command) {
     loop {
         let more = cap.count_one != 0;
         cap.count_one -= 1;
-        if !more || got_int_active() {
+        if !more || reovim_base::editor_globals::got_int() {
             break;
         }
         if !retired::callbacks::exec_register(cap.next) {
@@ -2658,7 +2650,7 @@ pub fn reovim_nv_esc(cap: &mut Command) {
 
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             reovim_base::editor_globals::set_cmdwin_result(keys_table()[K_IGNORE]);
-            clear_got_int(); // don't stop executing autocommands et al.
+            reovim_base::editor_globals::set_got_int(false); // don't stop executing autocommands et al.
             return;
         }
     } else if reovim_base::editor_globals::cmdwin_type() != 0

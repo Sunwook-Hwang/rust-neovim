@@ -564,7 +564,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         line,
                         win_end,
                         sp,
-                        crate::ex_eval::retired::exc::interrupted(),
                         Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
                         deadline,
                     ) {
@@ -619,7 +618,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     out_buf.extend_from_slice(sub_bytes);
                     let mut pos = first_pos + pat_bytes.len();
                     if do_all {
-                        while !*crate::ex_eval::retired::exc::interrupted() {
+                        while !reovim_base::editor_globals::got_int() {
                             let Some(mpos) = find_next(raw, line_bytes, pos) else {
                                 break;
                             };
@@ -1265,7 +1264,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             }
                         }
                         let last = skip_match
-                            || *crate::ex_eval::retired::exc::interrupted()
+                            || reovim_base::editor_globals::got_int()
                             || quit
                             || line > line2
                             || !((*flags_ptr()).do_all || again)
@@ -1484,7 +1483,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 );
             }
         } else if reovim_base::editor_globals::global_busy() == 0 {
-            if *crate::ex_eval::retired::exc::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 sub_error(7, ptr::null(), 0);
             } else if got_match {
                 if (*crate::startup::globals_retired::p_ch

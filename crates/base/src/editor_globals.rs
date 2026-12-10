@@ -214,6 +214,7 @@ static MSG_SCROLLED: AtomicI32 = AtomicI32::new(0);
 static MSG_ROW: AtomicI32 = AtomicI32::new(0);
 static FORCE_ABORT: AtomicBool = AtomicBool::new(false);
 static DID_EMSG: AtomicI32 = AtomicI32::new(0);
+static GOT_INT: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2796,6 +2797,24 @@ pub fn take_did_emsg() -> i32 {
     DID_EMSG.swap(0, Ordering::Relaxed)
 }
 
+/// The user interrupted the current operation with CTRL-C (`got_int`).
+#[inline]
+pub fn got_int() -> bool {
+    GOT_INT.load(Ordering::Relaxed)
+}
+
+/// Set `got_int` (raised by the interrupt check, cleared once the interrupt is handled).
+#[inline]
+pub fn set_got_int(value: bool) {
+    GOT_INT.store(value, Ordering::Relaxed);
+}
+
+/// Clear `got_int` and return whether it was set (consume a pending interrupt).
+#[inline]
+pub fn take_got_int() -> bool {
+    GOT_INT.swap(false, Ordering::Relaxed)
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3732,6 +3751,19 @@ mod tests {
         assert_eq!(did_emsg(), 0);
         set_did_emsg(base);
         assert_eq!(did_emsg(), base);
+    }
+
+    #[test]
+    fn got_int_set_clear_roundtrip() {
+        let base = got_int();
+        set_got_int(true);
+        assert!(got_int());
+        assert!(take_got_int());
+        assert!(!got_int());
+        set_got_int(true);
+        set_got_int(false);
+        assert!(!got_int());
+        set_got_int(base);
     }
 
     #[test]

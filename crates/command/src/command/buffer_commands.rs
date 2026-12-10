@@ -83,13 +83,6 @@ pub(crate) fn command_row() -> *const i32 {
         .cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn interrupted() -> *const bool {
-    crate::startup::globals_retired::got_int
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn previous_window() -> *const *mut c_void {
     crate::startup::globals_retired::prevwin
         .get()
@@ -985,7 +978,7 @@ pub(crate) fn reovim_ex_listdo(e: *mut Exarg) {
                 super::ex_cmds_retired::setpcmark();
             }
             reovim_base::editor_globals::set_listcmd_busy(true);
-            while !*interrupted() && has_target {
+            while !reovim_base::editor_globals::got_int() && has_target {
                 let mut execute = true;
                 if (*e).cmdidx == id(6) {
                     if i == argument_count() {

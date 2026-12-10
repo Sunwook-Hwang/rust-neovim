@@ -227,7 +227,7 @@ pub(crate) fn save_common(
             let lines = core::slice::from_raw_parts_mut((*e).lines, size as usize);
             for (i, slot) in lines.iter_mut().enumerate() {
                 super::retired::fast_breakcheck();
-                if *crate::memfile::interrupt() {
+                if reovim_base::editor_globals::got_int() {
                     reovim_undo_free_entry(e, i as i32);
                     return 0;
                 }

@@ -131,7 +131,7 @@ fn delete_arglist_patterns(names: &[*mut u8], h: &Host) {
             ic: *crate::value::window::host::file_ignore_case() != 0,
         };
         for &name in names {
-            if h.interrupted.read_volatile() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let pat = crate::fileio::patterns::translate(name, ptr::null(), ptr::null_mut(), 0);

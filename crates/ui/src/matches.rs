@@ -66,10 +66,6 @@ pub(crate) fn current_window() -> *mut *mut c_void {
     retired::curwin.get().cast()
 }
 #[inline(always)]
-pub(crate) fn interrupted() -> *mut bool {
-    retired::got_int.get().cast()
-}
-#[inline(always)]
 pub(crate) fn redraw_time() -> *const i64 {
     retired::p_rdt.get().cast_const().cast()
 }
@@ -571,7 +567,7 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
                 }
                 let s = target.search_mut();
                 if reovim_base::editor_globals::called_emsg() > before
-                    || *interrupted()
+                    || reovim_base::editor_globals::got_int()
                     || timeout != 0
                 {
                     if is_global {
@@ -580,7 +576,7 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
                     }
                     s.regexp.prog = ptr::null_mut();
                     s.line = 0;
-                    *interrupted() = false;
+                    reovim_base::editor_globals::set_got_int(false);
                     break;
                 }
             } else if let SearchTarget::Match(item) = &mut target {

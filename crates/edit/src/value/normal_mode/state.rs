@@ -364,14 +364,6 @@ fn normal_check_stuff_buffer() {
     }
 }
 
-fn got_int_active() -> bool {
-    read_global::<bool, _>(&globals::got_int)
-}
-
-fn clear_got_int() {
-    write_global(&globals::got_int, false);
-}
-
 fn quit_more_get_or_clear(clear: bool) -> bool {
     if clear {
         swap_global(&globals::quit_more, false)
@@ -381,7 +373,7 @@ fn quit_more_get_or_clear(clear: bool) -> bool {
 }
 
 fn normal_check_interrupt(s: &mut NormalState) {
-    if !got_int_active() {
+    if !reovim_base::editor_globals::got_int() {
         s.previous_got_int = false;
         return;
     }
@@ -398,7 +390,7 @@ fn normal_check_interrupt(s: &mut NormalState) {
         if !quit_more_get_or_clear(false) {
             buffer::reovim_vgetc();
         }
-        clear_got_int();
+        reovim_base::editor_globals::set_got_int(false);
     }
     s.previous_got_int = true;
 }

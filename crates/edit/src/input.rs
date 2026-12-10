@@ -1336,7 +1336,7 @@ fn print_history_entry_row(is_newest: bool, number: i32, text: &CStr) {
 
 fn run_ex_history(args: ExHistoryArgs) {
     for kind_num in args.kind_first..=args.kind_last {
-        if crate::value::normal_mode::got_int_active() {
+        if reovim_base::editor_globals::got_int() {
             break;
         }
         let Some(kind) = HistoryKind::from_i32(kind_num) else {
@@ -1362,7 +1362,7 @@ fn run_ex_history(args: ExHistoryArgs) {
                 return;
             }
             let mut index = ring_next(newest_idx, table_slice.len());
-            while !crate::value::normal_mode::got_int_active() {
+            while !reovim_base::editor_globals::got_int() {
                 let entry = &table_slice[index];
                 if let Some((text, _)) = entry_cstr_and_sep(entry, false)
                     && entry.number >= first

@@ -29,7 +29,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
             }
             if *count > 0 {
                 super::super::os::reovim_line_breakcheck();
-                if *crate::input::state::state_hf::interrupted() {
+                if reovim_base::editor_globals::got_int() {
                     *count = 0;
                 }
             }
@@ -123,7 +123,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
             .cast_const()
             .cast::<i32>())
             != 0
-            && (*crate::input::state::state_hf::interrupted() || !skip_mode())
+            && (reovim_base::editor_globals::got_int() || !skip_mode())
             && !(*super::retired::p_ch() == 0 && !external_messages())
         {
             unshow(false);

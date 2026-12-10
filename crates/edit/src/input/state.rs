@@ -51,7 +51,7 @@ impl StateGlobals {
             Self {
                 mode: *state_hf::mode(),
                 wait_return: reovim_base::editor_globals::need_wait_return(),
-                interrupted: *state_hf::interrupted(),
+                interrupted: reovim_base::editor_globals::got_int(),
                 virtual_operation: *state_hf::virtual_operation(),
                 visual_active: *state_hf::visual_active(),
                 visual_select: *state_hf::visual_select(),

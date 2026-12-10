@@ -101,10 +101,7 @@ pub(crate) fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_interrupt(_ret: &mut Value) {
-    // SAFETY: `got_int` is a main-thread editor global flag.
-    unsafe {
-        *crate::value::host::got_int().cast_mut() = true;
-    }
+    reovim_base::editor_globals::set_got_int(true);
 }
 
 #[path = "text_builtins_funcs_retired.rs"]

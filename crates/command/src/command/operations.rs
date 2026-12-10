@@ -99,13 +99,6 @@ fn visual_active() -> *mut bool {
         .cast::<bool>()
 }
 
-#[inline(always)]
-pub(crate) fn interrupted() -> *mut bool {
-    crate::startup::globals_retired::got_int
-        .get()
-        .cast::<bool>()
-}
-
 use crate::storage::undo::retired::entry_u_write_undo as write;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -690,7 +683,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
         let ex = &*e;
         let mode = PrintMode::for_command(ex.cmdidx, PrintFlags::from_raw(ex.flags));
         let mut line = ex.line1;
-        while line <= ex.line2 && !*interrupted() {
+        while line <= ex.line2 && !reovim_base::editor_globals::got_int() {
             super::printing::reovim_print_line(line, mode.number, mode.list, line == ex.line1);
             line += 1;
             super::ex_docmd_retired::os_breakcheck();

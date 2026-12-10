@@ -192,7 +192,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
             return 0;
         }
         fast_breakcheck();
-        if *super::ex_cmds_retired::printing_native::interrupted() {
+        if reovim_base::editor_globals::got_int() {
             SORT_ABORT.store(true, core::sync::atomic::Ordering::Relaxed);
         }
         let result = if SORT_NR.load(core::sync::atomic::Ordering::Relaxed) {
@@ -395,7 +395,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                 if !(*regexp).prog.is_null() {
                     fast_breakcheck();
                 }
-                if *super::ex_cmds_retired::printing_native::interrupted() {
+                if reovim_base::editor_globals::got_int() {
                     break 'sort;
                 }
                 line += 1;
@@ -451,7 +451,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                     new_bytes = new_bytes.wrapping_add(bytes);
                 }
                 fast_breakcheck();
-                if *super::ex_cmds_retired::printing_native::interrupted() {
+                if reovim_base::editor_globals::got_int() {
                     break 'sort;
                 }
                 i += 1;
@@ -499,7 +499,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
         reovim_xfree((*SORTBUF1.get()).cast());
         reovim_xfree((*SORTBUF2.get()).cast());
         vim_regfree((*regexp).prog.cast());
-        if *super::ex_cmds_retired::printing_native::interrupted() {
+        if reovim_base::editor_globals::got_int() {
             sort_error(3, ptr::null());
         }
     }
@@ -588,7 +588,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
             }
             for line in (*e).line1..=(*e).line2 {
                 maximum = maximum.max(crate::storage::memline::reovim_ml_length(line));
-                if *super::ex_cmds_retired::printing_native::interrupted() {
+                if reovim_base::editor_globals::got_int() {
                     break 'uniq;
                 }
             }
@@ -673,7 +673,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                     changed = true;
                 }
                 fast_breakcheck();
-                if *super::ex_cmds_retired::printing_native::interrupted() {
+                if reovim_base::editor_globals::got_int() {
                     break 'uniq;
                 }
                 i += 1;
@@ -701,7 +701,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
         }
         reovim_xfree((*SORTBUF1.get()).cast());
         vim_regfree((*regexp).prog.cast());
-        if *super::ex_cmds_retired::printing_native::interrupted() {
+        if reovim_base::editor_globals::got_int() {
             sort_error(3, ptr::null());
         }
     }

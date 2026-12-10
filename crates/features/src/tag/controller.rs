@@ -659,7 +659,7 @@ pub(crate) fn reovim_tag_control(
                             false,
                             ptr::null_mut(),
                         );
-                        if n <= 0 || n > (*cache).count || *crate::message::host::interrupt() {
+                        if n <= 0 || n > (*cache).count || reovim_base::editor_globals::got_int() {
                             if use_stack {
                                 ptr::copy_nonoverlapping(
                                     saved,

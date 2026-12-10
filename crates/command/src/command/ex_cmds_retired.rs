@@ -484,13 +484,6 @@ pub(crate) mod printing_native {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn interrupted() -> *const bool {
-        crate::startup::globals_retired::got_int
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn message_buffer() -> *mut u8 {
         crate::startup::globals_retired::msg_buf.get().cast::<u8>()
     }

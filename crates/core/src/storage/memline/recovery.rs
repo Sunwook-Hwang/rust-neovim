@@ -289,11 +289,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 .is_null();
             serious = false;
             loop {
-                if *crate::startup::globals_retired::got_int
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 if !block.is_null() {
@@ -497,10 +493,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
             let flags = cur_buf.read(buf::FLAGS);
             cur_buf.write(buf::FLAGS, flags | 1i32);
             native::check_cursor(*crate::value::window::host::current_win());
-            let got_int = *crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>();
+            let got_int = reovim_base::editor_globals::got_int();
             reovim_base::editor_globals::set_msg_ext_skip_flush(!got_int);
             *crate::startup::globals_retired::recoverymode
                 .get()

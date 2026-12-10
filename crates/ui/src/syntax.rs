@@ -131,11 +131,6 @@ pub(crate) mod syn_hf {
         unsafe { *globals_retired::curbuf.get().cast::<*mut c_void>() = buf };
     }
     #[inline(always)]
-    pub(crate) fn got_int() -> bool {
-        // SAFETY: `got_int` is a main-thread `SyncCell<Align8<1>>` holding a `bool`.
-        unsafe { *globals_retired::got_int.get().cast_const().cast::<bool>() }
-    }
-    #[inline(always)]
     pub(crate) fn depth() -> i32 {
         REOVIM_SYNTAX_DEPTH.with(Cell::get)
     }
@@ -2492,7 +2487,7 @@ fn syntax_start(window: &mut LiveWindowMut<'_>, line: i32) {
                 }
             }
             syn_hf::poll();
-            if syn_hf::got_int() {
+            if reovim_base::editor_globals::got_int() {
                 with_rt_mut(|rt| rt.current_lnum = line);
                 break;
             }
@@ -2605,7 +2600,7 @@ fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum
                     break;
                 }
                 syn_hf::poll();
-                if syn_hf::got_int() {
+                if reovim_base::editor_globals::got_int() {
                     invalidate_current_state();
                     with_rt_mut(|rt| rt.current_lnum = start_line);
                     break;
@@ -4314,11 +4309,11 @@ fn syn_list_keywords(key: usize, id: i32, ic: bool, mut did_header: bool, hl_id:
         }
         let mut prev = KeywordListState::default();
         for entries in table.values() {
-            if syn_hf::got_int() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             for entry in entries.iter().rev() {
-                if syn_hf::got_int() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 if i32::from(entry.syn.id) != id {
@@ -4402,7 +4397,7 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
         }
         let pat_len = with_patterns(key, |pats| pats.len() as i32);
         let mut index = 0;
-        while index < pat_len && !syn_hf::got_int() {
+        while index < pat_len && !reovim_base::editor_globals::got_int() {
             let pat = with_patterns(key, |pats| pats[index as usize].clone());
             if i32::from(pat.syn.id) != id || pat.syncing != syncing {
                 index += 1;
@@ -4492,7 +4487,9 @@ fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
             }
             index += 1;
         }
-        if reovim_syntax_group_link(id - 1) != 0 && (did_header || link_only) && !syn_hf::got_int()
+        if reovim_syntax_group_link(id - 1) != 0
+            && (did_header || link_only)
+            && !reovim_base::editor_globals::got_int()
         {
             reovim_syntax_list_header(did_header, 0, id, true);
             syn_hf::puts_hl(c"links to".as_ptr().cast(), hl_id, false);
@@ -4537,7 +4534,7 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                     syn_print_sync_info(&*window_block(), true);
                 }
                 let mut id = 1;
-                while id <= reovim_syntax_group_count() && !syn_hf::got_int() {
+                while id <= reovim_syntax_group_count() && !reovim_base::editor_globals::got_int() {
                     syn_list_one(id, true, false);
                     id += 1;
                 }
@@ -4560,20 +4557,20 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
         syn_hf::title(syn_hf::translate(c"\n--- Syntax items ---".as_ptr().cast()));
         if ends_command(*arg) {
             let mut id = 1;
-            while id <= reovim_syntax_group_count() && !syn_hf::got_int() {
+            while id <= reovim_syntax_group_count() && !reovim_base::editor_globals::got_int() {
                 syn_list_one(id, false, false);
                 id += 1;
             }
             let cluster_len = with_clusters(block_key(window_block()), |c| c.len() as i32);
             id = 0;
-            while id < cluster_len && !syn_hf::got_int() {
+            while id < cluster_len && !reovim_base::editor_globals::got_int() {
                 syn_list_cluster(id);
                 id += 1;
             }
         } else {
             let rest_bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
             let mut pos = 0usize;
-            while !syn_hf::got_int()
+            while !reovim_base::editor_globals::got_int()
                 && let Some((token, next_pos)) = next_syn_item_token(&rest_bytes[pos..])
             {
                 let cur_arg = arg.add(pos);
@@ -4817,7 +4814,7 @@ fn syntime_report() {
         ));
         syn_hf::puts(c"\n".as_ptr().cast());
         for entry in &entries {
-            if syn_hf::got_int() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             syn_hf::puts(reovim_features::profile::reovim_profile_msg(
@@ -4859,7 +4856,7 @@ fn syntime_report() {
             syn_hf::msg_outtrans_len(pat_ptr, length, 0, false);
             syn_hf::puts(c"\n".as_ptr().cast());
         }
-        if !syn_hf::got_int() {
+        if !reovim_base::editor_globals::got_int() {
             syn_hf::puts(c"\n".as_ptr().cast());
             syn_hf::puts(reovim_features::profile::reovim_profile_msg(
                 total,

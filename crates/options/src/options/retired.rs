@@ -38,7 +38,6 @@ use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::exec_from_reg;
-use crate::startup::globals_retired::got_int;
 use crate::startup::globals_retired::km_startsel;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_no_more;
@@ -1820,10 +1819,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn completion_special_contexts() -> *const i32 {
         COMPLETION_SPECIAL_CONTEXTS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn completion_interrupt() -> *mut bool {
-        got_int.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_paste_mode() -> *const i32 {

@@ -83,13 +83,6 @@ fn height() -> *const i64 {
         .cast_const()
         .cast::<i64>()
 }
-#[inline(always)]
-fn interrupted() -> *const bool {
-    crate::startup::globals_retired::got_int
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
 enum HelpError<'a> {
     NoIdentifier,
     NoLangHelp { lang: &'a [u8], subject: &'a [u8] },
@@ -917,7 +910,7 @@ fn helptags_one(dir: &CStr, extension: &[u8], tagfile: &[u8], add: bool, ignore:
         let result =
             retired::gen_expand_wildcards(1, patterns.as_mut_ptr(), &mut count, &mut files, id(14));
         if result == 0 || count == 0 {
-            if !*interrupted() {
+            if !reovim_base::editor_globals::got_int() {
                 emit_help_error(HelpError::NoMatch {
                     pattern: CStr::from_ptr(name().cast()).to_bytes(),
                 });
@@ -964,7 +957,7 @@ fn helptags_one(dir: &CStr, extension: &[u8], tagfile: &[u8], add: bool, ignore:
             tag_entries.push(format_help_tags_header(tagfile));
         }
         for &file in core::slice::from_raw_parts(files, count as usize) {
-            if *interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let input = retired::os_fopen(file, c"r".as_ptr().cast());
@@ -977,7 +970,9 @@ fn helptags_one(dir: &CStr, extension: &[u8], tagfile: &[u8], add: bool, ignore:
             let file_bytes = CStr::from_ptr(file.cast()).to_bytes();
             let filename_bytes = relative_help_filename(file_bytes, dirlen);
             let mut in_example = false;
-            while !retired::vim_fgets(io(), IO_SIZE as i32, input) && !*interrupted() {
+            while !retired::vim_fgets(io(), IO_SIZE as i32, input)
+                && !reovim_base::editor_globals::got_int()
+            {
                 let line_bytes = CStr::from_ptr(io().cast()).to_bytes();
                 process_help_tag_line(
                     line_bytes,
@@ -990,7 +985,7 @@ fn helptags_one(dir: &CStr, extension: &[u8], tagfile: &[u8], add: bool, ignore:
             retired::fclose(input);
         }
         retired::FreeWild(count, files);
-        if !*interrupted() && !tag_entries.is_empty() {
+        if !reovim_base::editor_globals::got_int() && !tag_entries.is_empty() {
             tag_entries.sort();
             report_duplicate_help_tags(dir_bytes, &tag_entries);
             for entry in &tag_entries {

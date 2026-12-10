@@ -136,13 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
                 }
             }
         }
-        if *num_files > 1
-            && !(crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>())
-            .read_volatile()
-        {
+        if *num_files > 1 && !reovim_base::editor_globals::got_int() {
             let mut primary = 0;
             let su = option_str(K_OPT_SUFFIXES);
             let list = slice::from_raw_parts_mut(*files, *num_files as usize);

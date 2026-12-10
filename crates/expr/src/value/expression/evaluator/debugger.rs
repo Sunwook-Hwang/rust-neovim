@@ -225,7 +225,7 @@ fn show_backtrace(command: &CStr) {
         let maximum = (frames.len().saturating_sub(1)) as i32;
         let active_idx = maximum.wrapping_sub(reovim_base::editor_globals::debug_backtrace_level());
         for (idx, frame) in frames.into_iter().enumerate() {
-            if retired::got_int_get() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let Ok(cframe) = CString::new(frame) else {
@@ -340,12 +340,6 @@ pub(crate) fn reovim_debug_check_breakpoint(command: &ExCommand) {
 }
 
 #[inline]
-fn set_got_int(val: bool) {
-    // SAFETY: `got_int` is a live main-thread boolean editor global.
-    unsafe { *retired::got_int() = val };
-}
-
-#[inline]
 fn command_arg_cstr(command: &ExCommand) -> &CStr {
     // SAFETY: `command.arg` is a valid NUL-terminated C string from the Ex parser.
     unsafe { CStr::from_ptr(command.arg.cast()) }
@@ -391,14 +385,14 @@ pub(crate) fn reovim_debug_check_skipped(command: &mut ExCommand) -> bool {
     if !retired::debug_skipped_get() {
         return false;
     }
-    let interrupted = retired::got_int_get();
-    set_got_int(false);
+    let interrupted = reovim_base::editor_globals::got_int();
+    reovim_base::editor_globals::set_got_int(false);
     retired::debug_breakpoint_name_set(retired::debug_skipped_name_get());
     command.skip = 0;
     reovim_debug_check_breakpoint(command);
     command.skip = 1;
     if interrupted {
-        set_got_int(true);
+        reovim_base::editor_globals::set_got_int(true);
     }
     true
 }
@@ -484,8 +478,8 @@ fn find_in_table(
                     let Some(prog) = entry.program.as_mut() else {
                         return;
                     };
-                    let interrupted = retired::got_int_get();
-                    set_got_int(false);
+                    let interrupted = reovim_base::editor_globals::got_int();
+                    reovim_base::editor_globals::set_got_int(false);
                     // SAFETY: `prog` is a live `vim_regcomp` program and `match_name` is NUL-terminated.
                     let matched = unsafe {
                         retired::vim_regexec_prog(
@@ -496,7 +490,7 @@ fn find_in_table(
                         )
                     };
                     if interrupted {
-                        set_got_int(true);
+                        reovim_base::editor_globals::set_got_int(true);
                     }
                     if matched {
                         best_line = entry.key.line;
@@ -1116,7 +1110,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
                     dispatch_debug_prompt_action(action, cmd_cstr, line.as_cstr())
                 {
                     if interrupt {
-                        set_got_int(true);
+                        reovim_base::editor_globals::set_got_int(true);
                     }
                     break;
                 }

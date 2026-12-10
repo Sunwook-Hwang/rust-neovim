@@ -1238,7 +1238,7 @@ variable!(reovim_vars_list_table,(table:*mut HashTable,prefix:*const u8,empty:i3
     let removed = crate::hashtab::removed();
     let prefix_bytes = core::ffi::CStr::from_ptr(prefix.cast()).to_bytes();
     for slot in slots {
-        if remaining == 0 || safe_tv::got_int_flag() {
+        if remaining == 0 || reovim_base::editor_globals::got_int() {
             break;
         }
         if !slot.is_live(removed) {
@@ -1490,7 +1490,7 @@ variable!(reovim_vars_heredoc,(command:*mut userfunc::ExCommand,cmd:*mut u8,scri
 variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*const u8,first:*mut i32)->*const u8,{
     let mut arg = arg;
         let mut error = false;
-        while !super::eval_host::ends_command(i32::from(*arg)) && !safe_tv::got_int_flag() {
+        while !super::eval_host::ends_command(i32::from(*arg)) && !reovim_base::editor_globals::got_int() {
             if error || (*command).skip != 0 {
                 arg = reovim_find_name_end(arg, ptr::null_mut(), ptr::null_mut(), 3);
                 if !is_ws_or_cmd_end(*arg) {

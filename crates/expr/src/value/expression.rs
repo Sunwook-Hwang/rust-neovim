@@ -12,8 +12,8 @@ use reovim_state::typed_refs::LiveBuffer;
 use safe_tv::{
     ListIter, SavedKeyValScope, blob_bytes, blob_bytes_mut, blob_insert_byte_at, blob_remove_val,
     clear_val, copy_temporary, dict_lock_val, emit_invalid_arg_val, eval_expr, for_each_dict,
-    got_int_flag, is_null_container, list_append_val, list_index_err_fmt, list_insert_at,
-    list_lock_val, values_equal, with_blob_mut,
+    is_null_container, list_append_val, list_index_err_fmt, list_insert_at, list_lock_val,
+    values_equal, with_blob_mut,
 };
 // Cache addresses only: callbacks may replace values, but the C variable slots
 // remain at fixed addresses. Nested kernels share a frame; reentrant exports
@@ -2708,7 +2708,7 @@ fn collect_join_parts(list_val: &Value, sep_len: usize) -> Option<(JoinParts, us
     };
     let mut sum = 0usize;
     for item_val in ListIter::from_val(list_val) {
-        if got_int_flag() {
+        if reovim_base::editor_globals::got_int() {
             break;
         }
         let mut len = 0;
@@ -2760,7 +2760,7 @@ expression!(tv_list_join, reovim_tv_list_join, (_e, gap: *mut GArray, l: *mut Li
         };
         garray::grow(gap, (sum as i32).wrapping_add(2));
         for (i, &(start, end)) in parts.spans.iter().enumerate() {
-            if got_int_flag() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             if i != 0 {
@@ -2800,7 +2800,7 @@ pub fn reovim_f_join(args: &mut [Value], ret: &mut Value) {
     };
     let mut out = Vec::with_capacity(sum);
     for (i, &(start, end)) in parts.spans.iter().enumerate() {
-        if got_int_flag() {
+        if reovim_base::editor_globals::got_int() {
             break;
         }
         if i != 0 {

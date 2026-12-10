@@ -31,7 +31,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             return;
         }
         if *crate::value::normal_mode::host::visual_active() {
-            *crate::value::normal_mode::host::got_int() = false;
+            reovim_base::editor_globals::set_got_int(false);
             if literal != 0 {
                 cap.next = match c {
                     13 => -1,

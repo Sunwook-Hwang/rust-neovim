@@ -178,7 +178,7 @@ fn jump_flags() -> u32 {
 
 #[inline]
 fn got_int() -> bool {
-    crate::value::normal_mode::got_int_active()
+    reovim_base::editor_globals::got_int()
 }
 
 #[inline]

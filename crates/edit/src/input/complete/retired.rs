@@ -376,13 +376,6 @@ pub mod host_retired {
         super::super::compl_state(|s| s.adjusted_leader.get())
     }
     #[inline(always)]
-    pub fn interrupted() -> *const bool {
-        crate::startup::globals_retired::got_int
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn nearest() -> u32 {
         1024
     }

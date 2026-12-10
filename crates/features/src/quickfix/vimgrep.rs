@@ -346,7 +346,7 @@ fn match_line_regex(
                 maximum,
                 found,
             ) {
-                *retired::got_int_ptr() = true;
+                reovim_base::editor_globals::set_got_int(true);
                 break;
             }
             if *maximum == 0 {
@@ -395,12 +395,11 @@ fn matches(
                 1,
                 total_lines,
                 sp,
-                retired::got_int_ptr().cast_const(),
                 Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
             ) {
                 crate::storage::parallel_search::ScanOutcome::Done(hits) => {
                     for hit in hits {
-                        if *maximum <= 0 || retired::got_int() {
+                        if *maximum <= 0 || reovim_base::editor_globals::got_int() {
                             break;
                         }
                         match_line_regex(
@@ -449,7 +448,7 @@ fn matches(
                         maximum,
                         &mut found,
                     ) {
-                        *retired::got_int_ptr() = true;
+                        reovim_base::editor_globals::set_got_int(true);
                         break;
                     }
                     if *maximum == 0 || flags & VGR_GLOBAL == 0 {
@@ -464,7 +463,7 @@ fn matches(
                 }
             }
             crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-            if retired::got_int() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             line = line.wrapping_add(1);
@@ -549,7 +548,7 @@ fn files(
         let mut id = s.as_ref().and_then(Stack::current_slot).map_or(0, |l| l.id);
         crate::filesystem::operations::reovim_os_dirname(start.as_mut_ptr(), start.len());
         for i in 0..a.count {
-            if retired::got_int() || a.maximum <= 0 {
+            if reovim_base::editor_globals::got_int() || a.maximum <= 0 {
                 break;
             }
             let raw_name = *a.names.add(i as usize);
@@ -576,7 +575,7 @@ fn files(
             }
             id = stack.current_slot().map_or(0, |l| l.id);
             let Some(buf_live) = LiveBuffer::from_raw(b) else {
-                if !retired::got_int() {
+                if !reovim_base::editor_globals::got_int() {
                     let fname_bytes = if fname.is_null() {
                         &b"[NULL]"[..]
                     } else {

@@ -69,8 +69,7 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
     let fbyts_len = slang.sl_ftrie.len();
     curi[0] = 1;
     let mut depth = 0isize;
-    // SAFETY: Main-thread read of `got_int` global slot 20.
-    while depth >= 0 && !unsafe { *reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() } {
+    while depth >= 0 && !reovim_base::editor_globals::got_int() {
         let d = depth as usize;
         if curi[d] > i32::from(slang.sl_ftrie.byts[arridx[d] as usize]) {
             // Done all bytes at this node, go up one level.

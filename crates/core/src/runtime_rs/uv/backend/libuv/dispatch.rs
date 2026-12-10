@@ -78,22 +78,18 @@ pub fn poll_main(timeout_ms: i64) -> UvResult<bool> {
             {
                 return Err(UvError::BUSY);
             }
-            let interrupt = crate::startup::globals_retired::got_int
-                .get()
-                .cast::<bool>();
             let queue = editor_loop
                 .byte_add(runtime::LOOP_FAST_EVENTS)
                 .cast::<*mut multiqueue::Queue>()
                 .read();
-            if !*interrupt {
+            if !reovim_base::editor_globals::got_int() {
                 if multiqueue::entry_multiqueue_empty(queue) {
                     loop_state::entry_loop_poll_events(editor_loop, timeout_ms);
                 } else {
                     multiqueue::entry_multiqueue_process_events(queue);
                 }
             }
-            if *interrupt {
-                *interrupt = false;
+            if reovim_base::editor_globals::take_got_int() {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc();
                 return Ok(false);
             }

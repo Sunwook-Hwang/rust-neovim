@@ -1321,7 +1321,7 @@ fn buf_write(
         if super::host::write_check_secure() {
             return 0;
         }
-        let mut previous_interrupt = *super::host::buffer_interrupt();
+        let mut previous_interrupt = reovim_base::editor_globals::got_int();
         let backup_options = super::host::write_get_backup_options(buffer);
         if live_buf_init.read(buf::FULL_NAME).is_null()
             && reset_changed
@@ -1464,8 +1464,8 @@ fn buf_write(
             {
                 do_backup = false;
             }
-            previous_interrupt = *super::host::buffer_interrupt();
-            *super::host::buffer_interrupt().cast_mut() = false;
+            previous_interrupt = reovim_base::editor_globals::got_int();
+            reovim_base::editor_globals::set_got_int(false);
             live_buf.write(buf::SAVING, true);
             if !(append && **super::WRITE_PATCH_MODE == 0)
                 && !filtering
@@ -1529,7 +1529,7 @@ fn buf_write(
                         *super::WRITE_FSYNC_ENABLED
                     } != 0,
                 );
-                if *super::host::buffer_interrupt() {
+                if reovim_base::editor_globals::got_int() {
                     error.set_translated(Some(super::host::write_error_text(0)), None);
                     if restore_write_backup(
                         (!backup.is_null()).then(|| CStr::from_ptr(backup.cast())),
@@ -1965,7 +1965,7 @@ fn buf_write(
                         }
                         characters = characters.wrapping_add((size - state.len) as i64);
                         super::host::buffer_poll();
-                        if *super::host::buffer_interrupt() {
+                        if reovim_base::editor_globals::got_int() {
                             end = 0;
                             break;
                         }
@@ -2162,7 +2162,7 @@ fn buf_write(
                     } else {
                         error.set_translated(
                             Some(super::host::write_error_text(
-                                if *super::host::buffer_interrupt() {
+                                if reovim_base::editor_globals::got_int() {
                                     0
                                 } else {
                                     3
@@ -2174,7 +2174,7 @@ fn buf_write(
                 }
                 if !backup.is_null() {
                     if backup_copy {
-                        if *super::host::buffer_interrupt() {
+                        if reovim_base::editor_globals::got_int() {
                             super::host::write_interrupt_message();
                         }
                         if super::host::copy_file(
@@ -2402,7 +2402,7 @@ fn buf_write(
                 status = 0;
             }
         }
-        *super::host::buffer_interrupt().cast_mut() |= previous_interrupt;
+        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | previous_interrupt);
         status
     }
 }

@@ -4055,7 +4055,7 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
     let title = crate::options::retired::translate(if flags & 1 != 0 { c"\n--- Global option values ---".as_ptr().cast() } else if flags & 2 != 0 { c"\n--- Local option values ---".as_ptr().cast() } else { c"\n--- Options ---".as_ptr().cast() });
     crate::message::reovim_msg_puts_title(title);
     for run in 1..=2 {
-        if *crate::value::window::host::buffer_interrupt() { break; }
+        if reovim_base::editor_globals::got_int() { break; }
         items.clear();
         for index in 0..OPTION_COUNT as i32 {
             let option = lifecycle::reovim_get_option(index);
@@ -4085,9 +4085,9 @@ export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
             (items.len() as i32+columns-1)/columns
         } else { items.len() as i32 };
         for row in 0..rows {
-            if *crate::value::window::host::buffer_interrupt() { break; }
+            if reovim_base::editor_globals::got_int() { break; }
             crate::options::host::message_character(10);
-            if *crate::value::window::host::buffer_interrupt() { break; }
+            if reovim_base::editor_globals::got_int() { break; }
             let mut column = 0;
             let mut index = row as usize;
             while index < items.len() {

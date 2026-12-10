@@ -13,11 +13,7 @@ pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, mut d
         }
         if !menu.is_null() {
             retired::msg_putchar(i32::from(b'\n'));
-            if *crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            if reovim_base::editor_globals::got_int() {
                 return;
             }
             for _ in 0..depth {
@@ -39,11 +35,7 @@ pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, mut d
                 let bit = remaining.trailing_zeros() as usize;
                 next = bit + 1;
                 retired::msg_putchar(i32::from(b'\n'));
-                if *crate::startup::globals_retired::got_int
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if reovim_base::editor_globals::got_int() {
                     return;
                 }
                 for _ in 0..depth + 2 {
@@ -86,12 +78,7 @@ pub(crate) fn reovim_show_menus_recursive(menu: Option<&Menu>, modes: i32, mut d
             } else {
                 menu = (*menu).children;
             }
-            while !menu.is_null()
-                && !*crate::startup::globals_retired::got_int
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-            {
+            while !menu.is_null() && !reovim_base::editor_globals::got_int() {
                 if !super::reovim_menu_is_hidden((*menu).displayed) {
                     reovim_show_menus_recursive(menu.as_ref(), modes, depth + 1);
                 }

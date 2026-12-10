@@ -186,7 +186,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 };
             }
 
-            if !error && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+            if !error && !reovim_base::editor_globals::got_int() {
                 // Combine tails in the tree.
                 sugfile::say(&spin, c"Compressing word tree...");
                 for (root, label) in [
@@ -198,7 +198,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
                 }
             }
 
-            if !error && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+            if !error && !reovim_base::editor_globals::got_int() {
                 // Write the info in the spell file.
                 let wf_cstr = CStr::from_ptr(wf.cast());
                 let mut msg = b"Writing spell file ".to_vec();
@@ -226,10 +226,7 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
 
             // If there is soundfolding info and no NOSUGFILE item create the .sug file with
             // the soundfolded word trie.
-            if spin.sugtime != 0
-                && !error
-                && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
-            {
+            if spin.sugtime != 0 && !error && !reovim_base::editor_globals::got_int() {
                 let wf_cstr = CStr::from_ptr(wf.cast());
                 sugfile::make(&mut spin, wf_cstr);
             }

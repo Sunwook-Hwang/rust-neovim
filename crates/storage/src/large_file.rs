@@ -150,18 +150,6 @@ pub fn has_active() -> bool {
     ACTIVE_COUNT.load(Ordering::Relaxed) != 0
 }
 
-#[inline(always)]
-fn is_interrupted() -> bool {
-    // SAFETY: `got_int` is a global 1-byte flag updated by the main thread / signal handler.
-    unsafe {
-        crate::startup::globals_retired::got_int
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            .read_volatile()
-    }
-}
-
 /// Returns whether `buf` is currently backed by a `LargeFileStore`.
 #[inline]
 pub unsafe fn is_active(buf: *mut c_void) -> bool {
@@ -1986,7 +1974,7 @@ impl LargeFileStore {
                          out_len: &mut usize,
                          total_written: &mut u64|
          -> Result<(), ()> {
-            if is_interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 return Err(());
             }
             if *out_len > 0 {
@@ -2009,7 +1997,7 @@ impl LargeFileStore {
                         return Some(Err(()));
                     }
                     while byte_start < byte_end {
-                        if is_interrupted() {
+                        if reovim_base::editor_globals::got_int() {
                             return Some(Err(()));
                         }
                         let to_read = ((byte_end - byte_start) as usize).min(SCAN_CHUNK_BYTES);

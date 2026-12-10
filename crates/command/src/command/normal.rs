@@ -360,8 +360,9 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
             .write(super::ex_docmd_retired::v_throwpoint(ptr::null_mut()));
         ptr::addr_of_mut!((*saved).errors).write(reovim_base::editor_globals::did_emsg());
         reovim_base::editor_globals::set_did_emsg(0);
-        ptr::addr_of_mut!((*saved).interrupted).write(i32::from(*ex_exc::interrupted()));
-        *ex_exc::interrupted().cast_mut() = false;
+        ptr::addr_of_mut!((*saved).interrupted)
+            .write(i32::from(reovim_base::editor_globals::got_int()));
+        reovim_base::editor_globals::set_got_int(false);
         ptr::addr_of_mut!((*saved).thrown).write(reovim_base::editor_globals::did_throw());
         reovim_base::editor_globals::set_did_throw(false);
         ptr::addr_of_mut!((*saved).rethrow)
@@ -386,7 +387,7 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
         super::ex_docmd_retired::v_exception(saved.exception);
         super::ex_docmd_retired::v_throwpoint(saved.throwpoint);
         reovim_base::editor_globals::set_did_emsg(saved.errors);
-        *ex_exc::interrupted().cast_mut() = saved.interrupted != 0;
+        reovim_base::editor_globals::set_got_int(saved.interrupted != 0);
         reovim_base::editor_globals::set_did_throw(saved.thrown);
         reovim_base::editor_globals::set_need_rethrow(saved.rethrow != 0);
         *native::check_stack() = saved.check_stack != 0;
@@ -439,7 +440,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
                     let c = super::ex_docmd_retired::vpeekc();
                     c != 0 && c != 3
                 });
-            if !available || *ex_exc::interrupted() {
+            if !available || reovim_base::editor_globals::got_int() {
                 break;
             }
             super::ex_docmd_retired::update_topline_cursor();
@@ -501,7 +502,10 @@ pub(crate) extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
                 }
                 let cmd_ptr = escaped_arg.as_mut().map_or(ex.arg, Vec::as_mut_ptr);
                 reovim_execute_normal_command(cmd_ptr, remap, false);
-                if ex.addr_count <= 0 || ex.line1 > ex.line2 || *ex_exc::interrupted() {
+                if ex.addr_count <= 0
+                    || ex.line1 > ex.line2
+                    || reovim_base::editor_globals::got_int()
+                {
                     break;
                 }
             }
@@ -646,7 +650,7 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
         let ex = &*e;
         let cstack = &*stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
         let exc_aborting = reovim_base::editor_globals::did_emsg() != 0
-            || *ex_exc::interrupted()
+            || reovim_base::editor_globals::got_int()
             || reovim_base::editor_globals::did_throw();
         if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
             let getter = getter.map_or(ptr::null(), |f| f as *const c_void);

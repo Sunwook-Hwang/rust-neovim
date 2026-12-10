@@ -39,7 +39,7 @@ fn composing(character: i32) -> bool {
 }
 #[inline]
 fn is_interrupted() -> bool {
-    crate::value::normal_mode::got_int_active()
+    reovim_base::editor_globals::got_int()
 }
 #[inline]
 fn output_msg(text: &CStr, hl: i32) {

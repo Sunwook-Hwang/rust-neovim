@@ -547,7 +547,7 @@ export!(safe reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut(
 pub fn reovim_os_isatty(descriptor: i32) -> bool {
     retired::reovim_os_is_terminal(descriptor)
 }
-export!(safe reovim_os_breakcheck,()->(),_h,{if *crate::input::state::state_hf::interrupted() || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return;}os_hf::poll(os_hf::loop_state(),0);});
+export!(safe reovim_os_breakcheck,()->(),_h,{if reovim_base::editor_globals::got_int() || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return;}os_hf::poll(os_hf::loop_state(),0);});
 fn breakcheck(threshold: i32) {
     if with_os_state(|s| s.record_breakcheck(threshold)) {
         reovim_os_breakcheck();
@@ -707,14 +707,16 @@ export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_d
     reovim_input_enqueue_raw(bytes, count);
     count
 });
-export!(safe reovim_process_ctrl_c,()->(),h,{
-    if !reovim_base::editor_globals::ctrl_c_interrupts() {return;}
-    let key_bytes=os_hf::key_bytes();
+pub fn reovim_process_ctrl_c() {
+    if !reovim_base::editor_globals::ctrl_c_interrupts() {
+        return;
+    }
+    let key_bytes = os_hf::key_bytes();
     let mod_ctrl = crate::input::buffer::buffer_hf::modifier_flags()[2] as u8;
     if OS_INPUT_BUF.with_borrow_mut(|buf| buf.scan_ctrl_c(key_bytes[0], key_bytes[1], mod_ctrl)) {
-        *crate::input::state::state_hf::interrupted().cast_mut() = true;
+        reovim_base::editor_globals::set_got_int(true);
     }
-});
+}
 export!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
     if maximum <= 0 {
         return 0;

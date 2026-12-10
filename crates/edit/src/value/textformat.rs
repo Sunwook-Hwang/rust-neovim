@@ -171,7 +171,7 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
 
         // Repeat breaking lines, until the current line is not too long.
         #[allow(clippy::while_immutable_condition)]
-        while !(*retired::got_int()) {
+        while !(reovim_base::editor_globals::got_int()) {
             let mut startcol: i32; // Cursor column at entry
             let mut foundcol: i32; // column for start of spaces
             let mut end_foundcol: i32 = 0; // column for start of word
@@ -1212,7 +1212,7 @@ fn format_lines(line_count: i32, avoid_fex: bool) {
     // SAFETY: Single-threaded editor runtime; `State`, `got_int`, `p_smd`, undo, and buffer state are live.
     unsafe {
         let old_state = *retired::State();
-        while count != 0 && !(*retired::got_int()) {
+        while count != 0 && !(reovim_base::editor_globals::got_int()) {
             let lines = || curbuf_live().line_count();
             // Advance to next paragraph.
             if advance {

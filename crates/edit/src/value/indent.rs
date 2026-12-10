@@ -53,13 +53,6 @@ mod host {
         crate::startup::globals_retired::saved_cursor.get().cast()
     }
     #[inline(always)]
-    pub(super) fn got_int() -> *const bool {
-        crate::startup::globals_retired::got_int
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(super) fn report() -> *const i64 {
         crate::startup::globals_retired::p_report
             .get()
@@ -1428,7 +1421,7 @@ fn op_reindent(
         );
         if retired::native_edit_undo_lines(start - 1, start + count) == 1 {
             i = count - 1;
-            while i >= 0 && !ptr::read_volatile(host::got_int()) {
+            while i >= 0 && !reovim_base::editor_globals::got_int() {
                 if i > 1 && (i % 50 == 0 || i == count - 1) && i64::from(count) > *host::report() {
                     let line = (*cursor()).line;
                     (*cursor()).line = start;
@@ -1675,7 +1668,8 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
             Some(build_nul_prefix(after_indentonly, ts_len))
         };
         let mut line = load::<i32>(ex, retired::EX_LINE1);
-        while !ptr::read_volatile(host::got_int()) && line <= load::<i32>(ex, retired::EX_LINE2) {
+        while !reovim_base::editor_globals::got_int() && line <= load::<i32>(ex, retired::EX_LINE2)
+        {
             p = retired::native_edit_line(*host::current_buf(), line);
             let mut old_len = retired::native_edit_len(*host::current_buf(), line);
             let mut col = 0;
@@ -1782,7 +1776,7 @@ fn ex_retab(ex: &mut crate::value::abi_types::Exarg) {
             retired::line_breakcheck();
             line += 1;
         }
-        if ptr::read_volatile(host::got_int()) {
+        if reovim_base::editor_globals::got_int() {
             retired::native_edit_interrupted();
         }
         let old_vts: *mut i32 = load(*host::current_buf(), retired::B_P_VTS_ARRAY);

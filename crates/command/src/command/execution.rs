@@ -111,7 +111,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             reovim_apply_cmdmod(dispatch_native::modifiers());
             let after_modifier = e.cmd;
             e.skip = (reovim_base::editor_globals::did_emsg() != 0
-                || *ex_exc::interrupted()
+                || reovim_base::editor_globals::got_int()
                 || reovim_base::editor_globals::did_throw()
                 || ((*stack).index >= 0 && (*stack).flags[(*stack).index as usize] & 2 == 0))
                 as i32;
@@ -120,7 +120,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if !*exiting() {
                 super::ex_docmd_retired::dbg_check_breakpoint((&mut e as *mut Exarg).cast());
             }
-            if e.skip == 0 && *ex_exc::interrupted() {
+            if e.skip == 0 && reovim_base::editor_globals::got_int() {
                 e.skip = 1;
                 reovim_do_intthrow(stack.cast());
             }

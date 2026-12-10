@@ -155,7 +155,7 @@ pub(crate) fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
             *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
                 .field(reovim_state::typed_refs::buf::LOCKED) -= 1;
             if read == 1
-                && !*retired::got_int_ptr()
+                && !reovim_base::editor_globals::got_int()
                 && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::value::window::host::current_buf(),
                 )

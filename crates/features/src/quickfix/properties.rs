@@ -165,7 +165,7 @@ pub(crate) fn reovim_qf_export_errors(
             let Some(node) = cur else {
                 break;
             };
-            if retired::got_int() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             if i == selected {
@@ -177,7 +177,7 @@ pub(crate) fn reovim_qf_export_errors(
     }
     let mut cur = super::adjacent::EntryNode::list_nodes(l).first;
     let mut i = 1;
-    while !retired::got_int() && i <= l.count {
+    while !reovim_base::editor_globals::got_int() && i <= l.count {
         let Some(node) = cur else {
             break;
         };

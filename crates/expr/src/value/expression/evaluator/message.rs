@@ -38,7 +38,7 @@ pub(crate) fn reovim_message_echo(command: &mut ExCommand) {
             ptr::from_mut(command).cast(),
             command.skip != 0,
         );
-        while !is_ex_arg_end(*arg) && !safe_tv::got_int_flag() {
+        while !is_ex_arg_end(*arg) && !reovim_base::editor_globals::got_int() {
             *super::eval_host::need_clear_eos() = true;
             let previous = arg;
             let mut ret = userfunc::empty_value();

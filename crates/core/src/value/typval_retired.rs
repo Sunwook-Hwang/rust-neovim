@@ -317,13 +317,6 @@ pub mod host_fns {
         tv_in_free_unref_items.as_ptr().cast_const()
     }
     #[inline(always)]
-    pub fn got_int() -> *const bool {
-        crate::startup::globals_retired::got_int
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn removed() -> *const u8 {
         &raw const hash_removed
     }

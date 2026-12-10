@@ -219,7 +219,6 @@ fn recurse(
 ) -> i32 {
     // SAFETY: `info.window` is a live main-thread `win_T`; all fold slot accesses are bounds-checked via `FoldList`/`FoldListMut`.
     unsafe {
-        let interrupted = super::host::interrupted();
         let window = info.window;
         let mut fold_idx: Option<usize> = None;
         if matches!(getter, Getter::Marker) && info.start <= info.level - depth && info.level > 0 {
@@ -241,7 +240,7 @@ fn recurse(
             .field(reovim_state::typed_refs::buf::LINES)
             - info.offset;
         info.saved_line = info.line;
-        while !*interrupted {
+        while !reovim_base::editor_globals::got_int() {
             retired::line_breakcheck();
             level = info.level.min(20);
             if info.line > first_line && (depth > level - info.start || depth >= info.previous_end)
@@ -287,7 +286,7 @@ fn recurse(
                     || info.previous_end <= 20
                     || info.line == line_count)
             {
-                while !*interrupted {
+                while !reovim_base::editor_globals::got_int() {
                     let concatenate = i32::from(info.start == 0 && info.previous_end > 20);
                     let lookup = find_reusable_fold(
                         FoldList::from_ref(array).as_slice(),
@@ -468,7 +467,7 @@ fn recurse(
             } else {
                 info.line = info.saved_line;
                 let next_line = info.line + 1;
-                while !*interrupted {
+                while !reovim_base::editor_globals::got_int() {
                     retired::set_prev_level(info.line, info.level);
                     info.line += 1;
                     if info.line > line_count {
@@ -642,7 +641,7 @@ pub(super) fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 }
             }
             info.level = -1;
-            while !*super::host::interrupted() {
+            while !reovim_base::editor_globals::got_int() {
                 info.next_level = -1;
                 get_level(getter, &mut info);
                 if info.level >= 0 {
@@ -683,7 +682,7 @@ pub(super) fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         if start > end && end < buf_lines() {
             end = start;
         }
-        while !*super::host::interrupted() {
+        while !reovim_base::editor_globals::got_int() {
             if info.line > buf_lines() {
                 break;
             }

@@ -147,7 +147,7 @@ fn move_to(
         let saved = decor_state_push();
         let result = 'search: {
             loop {
-                if *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 let mut input = line(w, n);

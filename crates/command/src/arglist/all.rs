@@ -309,7 +309,7 @@ fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
         }
         let mut split_ok = true;
         for i in 0..count {
-            if h.interrupted.read_volatile() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             if s.list == h.global && i == (*h.global).entries.len - 1 {

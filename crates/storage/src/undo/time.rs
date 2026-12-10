@@ -233,7 +233,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
             }
         }
         if !header.is_null() || target == 0 {
-            while !*crate::memfile::interrupt() {
+            while !reovim_base::editor_globals::got_int() {
                 super::retired::change_warning(current(), 0);
                 let mut buf = current_live_mut();
                 header = buf.as_ref().read(buf::U_CURHEAD).cast::<Header>();
@@ -255,7 +255,7 @@ pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: 
                 }
             }
             if target > 0 {
-                while !*crate::memfile::interrupt() {
+                while !reovim_base::editor_globals::got_int() {
                     super::retired::change_warning(current(), 0);
                     header = current_live_mut()
                         .as_ref()

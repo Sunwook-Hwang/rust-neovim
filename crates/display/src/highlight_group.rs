@@ -1795,7 +1795,7 @@ pub unsafe extern "C" fn list_header(
             {
                 crate::message::reovim_msg_putchar(10);
             }
-            if *host::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 return true;
             }
             name_col = crate::message::reovim_msg_outtrans(host::get_group(id - 1).name, 0, false);
@@ -1811,7 +1811,7 @@ pub unsafe extern "C" fn list_header(
             || force_newline
         {
             crate::message::reovim_msg_putchar(10);
-            if *host::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 return true;
             }
         } else if reovim_base::editor_globals::msg_col() >= endcol {
@@ -1894,7 +1894,7 @@ pub unsafe extern "C" fn list_argument(
 ) -> bool {
     // SAFETY: `name` and optional `text` are valid NUL-terminated strings; message globals are live.
     unsafe {
-        if *host::interrupted() {
+        if reovim_base::editor_globals::got_int() {
             return false;
         }
         if (kind == 2 && text.is_null()) || (kind != 2 && integer == 0) {
@@ -1918,7 +1918,7 @@ pub unsafe extern "C" fn list_argument(
             id,
             false,
         );
-        if !*host::interrupted() {
+        if !reovim_base::editor_globals::got_int() {
             if *name != 0 {
                 crate::message::reovim_msg_puts_hl(name, host::display_highlight(), false);
                 crate::message::reovim_msg_puts_hl(
@@ -1998,7 +1998,7 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32) {
             ptr::null(),
             c"blend".as_ptr().cast(),
         );
-        if g.link != 0 && !*host::interrupted() {
+        if g.link != 0 && !reovim_base::editor_globals::got_int() {
             list_header(did_header, 0, id, true);
             did_header = true;
             crate::message::reovim_msg_puts_hl(
@@ -2221,7 +2221,7 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                 HighlightCommandHead::ListAll => {
                     crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
                     let mut id = 1;
-                    while id <= host::groups_len() && !*host::interrupted() {
+                    while id <= host::groups_len() && !reovim_base::editor_globals::got_int() {
                         reovim_highlight_list_one(id);
                         id += 1;
                     }

@@ -1956,7 +1956,7 @@ fn update_search_stat(
                 let cur_live_buf = crate::value::window::host::curbuf_live();
                 // SAFETY: Called on the main thread with live buffer, window, and search pattern state.
                 unsafe {
-                    while !retired::is_interrupted()
+                    while !reovim_base::editor_globals::got_int()
                         && searchit_impl::<true>(
                             SearchQuery {
                                 win: cur_win,
@@ -2004,12 +2004,12 @@ fn update_search_stat(
                     }
                     crate::regex::entry_vim_regfree(reusable.prog);
                 }
-                if retired::is_interrupted() {
+                if reovim_base::editor_globals::got_int() {
                     entry.cache.stat.current = -1;
                 }
                 if indexable
                     && !collected.is_empty()
-                    && !retired::is_interrupted()
+                    && !reovim_base::editor_globals::got_int()
                     && entry.cache.stat.incomplete == 0
                 {
                     // Key on the ignore-case value the count loop actually compiled with.
@@ -2078,7 +2078,7 @@ unsafe fn show_pat_in_path(
         } else if reovim_base::editor_globals::msg_silent() == 0 {
             goto_cmdline(true);
         }
-        if retired::is_interrupted() {
+        if reovim_base::editor_globals::got_int() {
             return;
         }
         loop {
@@ -2096,7 +2096,9 @@ unsafe fn show_pat_in_path(
                 path_numbers(count, *line_number);
             }
             print_line(line_cstr);
-            if retired::is_interrupted() || kind != 2 || !ends_with_backslash(line_cstr.to_bytes())
+            if reovim_base::editor_globals::got_int()
+                || kind != 2
+                || !ends_with_backslash(line_cstr.to_bytes())
             {
                 break;
             }
@@ -2367,7 +2369,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
 
         let from_end = retired::cpo_contains(b'c');
         let aborted = |timed_out_flag: i32| {
-            retired::is_interrupted()
+            reovim_base::editor_globals::got_int()
                 || reovim_base::editor_globals::called_emsg() > errors
                 || timed_out_flag != 0
         };
@@ -2506,7 +2508,6 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                 r_hi,
                                 dir,
                                 sp,
-                                crate::value::host::got_int(),
                                 Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
                                 deadline,
                             ) {
@@ -2537,7 +2538,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                 skipped_fast = skipped_fast.wrapping_add(1);
                                 if skipped_fast & 0xfff == 0 {
                                     crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
-                                    if retired::is_interrupted() {
+                                    if reovim_base::editor_globals::got_int() {
                                         break;
                                     }
                                 }
@@ -2766,7 +2767,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         break;
                     }
                     line_breakcheck();
-                    if retired::is_interrupted() {
+                    if reovim_base::editor_globals::got_int() {
                         break;
                     }
                     if options & 0x800 != 0
@@ -2821,7 +2822,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
             *r = clone_multi_match(&local);
         }
         if !found {
-            if retired::is_interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 search_error(SearchErrorKind::Interrupted);
             } else if options & 0x0c == 0x0c {
                 search_error(SearchErrorKind::for_not_found(
@@ -3630,7 +3631,7 @@ fn findmatchlimit_pos(
     let found = unsafe {
         if state.hash_dir != 0 {
             'hash: {
-                while !retired::is_interrupted() {
+                while !reovim_base::editor_globals::got_int() {
                     if (state.hash_dir > 0 && pos.line == lines())
                         || (state.hash_dir <= 0 && pos.line == 1)
                     {
@@ -3692,7 +3693,7 @@ fn findmatchlimit_pos(
                 lisp_comment = true;
             }
             'find: {
-                while !retired::is_interrupted() {
+                while !reovim_base::editor_globals::got_int() {
                     if backward {
                         if lisp_comment && pos.col < comment_col {
                             break;

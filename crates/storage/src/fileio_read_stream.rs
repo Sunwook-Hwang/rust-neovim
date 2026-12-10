@@ -1048,7 +1048,7 @@ impl<'a> Stream<'a> {
                         break 'retry;
                     }
                 }
-                while !self.state.error && !*reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+                while !self.state.error && !reovim_base::editor_globals::got_int() {
                     match self.refill(can_retry) {
                         Action::Stop => break 'retry,
                         Action::Retry => {

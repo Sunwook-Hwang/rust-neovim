@@ -11,7 +11,7 @@ use super::{
 use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::startup::globals_retired::{
     curwin, e_dictreq, e_invalwindow, e_invarg2, e_invcmd, e_listarg, e_listreq, e_trailing_arg,
-    got_int, p_cpo, p_rdt,
+    p_cpo, p_rdt,
 };
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;

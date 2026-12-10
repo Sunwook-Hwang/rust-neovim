@@ -79,7 +79,7 @@ command!(reovim_ex_if, e, {
         let skipped = should_skip_cond(
             &*s,
             reovim_base::editor_globals::did_emsg(),
-            *exc::interrupted(),
+            reovim_base::editor_globals::got_int(),
             reovim_base::editor_globals::did_throw(),
         );
         let mut failed = false;
@@ -117,7 +117,7 @@ command!(reovim_ex_else, e, {
     let mut skipped = should_skip_cond(
         &*s,
         reovim_base::editor_globals::did_emsg(),
-        *exc::interrupted(),
+        reovim_base::editor_globals::got_int(),
         reovim_base::editor_globals::did_throw(),
     );
     if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
@@ -143,7 +143,7 @@ command!(reovim_ex_else, e, {
     } else {
         (*s).flags[(*s).index as usize] = 2;
     }
-    if !skipped && retired::reovim_ex_command_debug(e) && *exc::interrupted() {
+    if !skipped && retired::reovim_ex_command_debug(e) && reovim_base::editor_globals::got_int() {
         reovim_do_intthrow(s.cast());
         skipped = true;
     }
@@ -192,7 +192,7 @@ command!(reovim_ex_while, e, {
         let skipped = should_skip_cond(
             &*s,
             reovim_base::editor_globals::did_emsg(),
-            *exc::interrupted(),
+            reovim_base::editor_globals::got_int(),
             reovim_base::editor_globals::did_throw(),
         );
         let mut failed = false;
@@ -352,7 +352,7 @@ command!(reovim_ex_try, e, {
         if !should_skip_cond(
             &*s,
             reovim_base::editor_globals::did_emsg(),
-            *exc::interrupted(),
+            reovim_base::editor_globals::got_int(),
             reovim_base::editor_globals::did_throw(),
         ) {
             (*s).flags[(*s).index as usize] |= 3;

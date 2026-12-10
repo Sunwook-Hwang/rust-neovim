@@ -31,15 +31,6 @@ const REGEX_FLAGS: i32 = 3;
 pub(super) use crate::regex::entry_vim_regexec_prog as vim_regexec_prog;
 pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 
-#[inline]
-pub(super) fn got_int() -> *mut bool {
-    crate::startup::globals_retired::got_int.get().cast()
-}
-#[inline]
-pub(super) fn got_int_get() -> bool {
-    // SAFETY: `got_int` is a live main-thread boolean editor global.
-    unsafe { *got_int() }
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {

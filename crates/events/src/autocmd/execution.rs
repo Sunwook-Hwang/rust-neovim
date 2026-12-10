@@ -310,7 +310,7 @@ pub(super) fn next(apc: &mut ActiveCommand) {
         let found = registry::with_event_commands(apc.event, |commands| {
             debug_assert!(apc.size <= commands.len());
             let mut i = apc.index;
-            while i < apc.size && !*INTERRUPTED {
+            while i < apc.size && !reovim_base::editor_globals::got_int() {
                 let pat = commands[i].pattern;
                 if pat.is_null() {
                     i += 1;
@@ -668,11 +668,6 @@ pub fn reovim_autocmd_termresponse(sequence: ApiString, _h: *const c_void) {
 
 // Compile-time values that replaced `ExecutionHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&got_int`
-pub(crate) const INTERRUPTED: *const bool = crate::startup::globals_retired::got_int
-    .get()
-    .cast_const()
-    .cast();
 /// `&current_sctx`
 pub(crate) const SCRIPT: *mut ScriptContext =
     crate::startup::globals_retired::current_sctx.get().cast();

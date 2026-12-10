@@ -983,7 +983,6 @@ pub static global_opt_idx: Align8<1056> = Align8([
     1, 0, 0, 116, 1, 0, 0, 117, 1, 0, 0,
 ]);
 pub static globaldir: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static got_int: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static grid_line_buf_attr: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static grid_line_buf_char: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static highlight_attr: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));

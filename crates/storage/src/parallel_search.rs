@@ -8,7 +8,6 @@
 
 use crate::memline::{self, DataBlock, MASK};
 use core::ffi::c_void;
-use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use memchr::memmem::Finder;
 
@@ -184,20 +183,15 @@ impl<'a> BlockView<'a> {
 }
 
 /// Main-thread interrupt poller (`got_int` + optional `breakcheck` callback).
-/// Intentionally `!Send` / `!Sync` because it holds a raw pointer.
 struct MainInterruptGuard {
-    got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
 }
 
 impl MainInterruptGuard {
-    /// Constructs a main-thread interrupt guard for `got_int` and `breakcheck`.
+    /// Constructs a main-thread interrupt guard polling `got_int` after `breakcheck`.
     #[inline]
-    fn new(got_int: *const bool, breakcheck: Option<unsafe extern "C-unwind" fn()>) -> Self {
-        Self {
-            got_int,
-            breakcheck,
-        }
+    fn new(breakcheck: Option<unsafe extern "C-unwind" fn()>) -> Self {
+        Self { breakcheck }
     }
 
     #[inline]
@@ -206,8 +200,7 @@ impl MainInterruptGuard {
             // SAFETY: Constructed on the main editor thread with a valid breakcheck callback.
             unsafe { f() };
         }
-        // SAFETY: `got_int` is live for the duration of the main-thread scan.
-        !self.got_int.is_null() && unsafe { ptr::read_volatile(self.got_int) }
+        reovim_base::editor_globals::got_int()
     }
 }
 
@@ -974,39 +967,35 @@ fn find_large_file_first(
 /// in strictly ascending `lnum` order.
 ///
 /// # Safety
-/// Must be called on the main editor thread with live `buf`, `ml`, and `got_int`.
+/// Must be called on the main editor thread with live `buf` and `ml`.
 pub unsafe fn scan_matching_lines(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
     pat: SimplePattern<'_>,
-    got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
 ) -> ScanOutcome<Vec<LineHit>> {
-    // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
-    unsafe {
-        scan_matching_lines_with_deadline(buf, start_lnum, end_lnum, pat, got_int, breakcheck, None)
-    }
+    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
+    unsafe { scan_matching_lines_with_deadline(buf, start_lnum, end_lnum, pat, breakcheck, None) }
 }
 
 /// Scans `[start_lnum..=end_lnum]` in parallel with SIMD, aborting early if `deadline` is reached.
 ///
 /// # Safety
-/// Must be called on the main editor thread with live `buf`, `ml`, and `got_int`.
+/// Must be called on the main editor thread with live `buf` and `ml`.
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn scan_matching_lines_with_deadline(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,
     pat: SimplePattern<'_>,
-    got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
     deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Vec<LineHit>> {
     if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
         return ScanOutcome::Interrupted;
     }
-    let main_guard = MainInterruptGuard::new(got_int, breakcheck);
+    let main_guard = MainInterruptGuard::new(breakcheck);
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
         let Some(snap) = take_large_file_snapshot(buf, start_lnum, end_lnum) else {
@@ -1092,7 +1081,7 @@ pub unsafe fn scan_matching_lines_with_deadline(
 /// than an already-found match.
 ///
 /// # Safety
-/// Must be called on the main editor thread with live `buf`, `ml`, and `got_int`.
+/// Must be called on the main editor thread with live `buf` and `ml`.
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn find_first_matching_line(
     buf: *mut c_void,
@@ -1100,14 +1089,13 @@ pub unsafe fn find_first_matching_line(
     end_lnum: i32,
     dir: i32,
     pat: SimplePattern<'_>,
-    got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
     deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
     if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
         return ScanOutcome::Interrupted;
     }
-    let main_guard = MainInterruptGuard::new(got_int, breakcheck);
+    let main_guard = MainInterruptGuard::new(breakcheck);
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
         let Some(snap) = take_large_file_snapshot(buf, start_lnum, end_lnum) else {

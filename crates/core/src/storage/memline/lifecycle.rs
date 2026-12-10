@@ -586,14 +586,14 @@ fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bo
     // SAFETY: `live_b` is a live `buf_T` with an initialized memline on the main thread.
     unsafe {
         let m = live_b.read(buf::MEMFILE).cast::<memfile::MemFile>();
-        let saved = *memfile::interrupt();
+        let saved = reovim_base::editor_globals::got_int();
         if m.is_null() || (*m).name.is_null() {
             if message {
                 super::native::storage_error(super::native::StorageError::CannotPreserve);
             }
             return;
         }
-        *memfile::interrupt() = false;
+        reovim_base::editor_globals::set_got_int(false);
         reovim_ml_flush(b, false);
         // Explicit `:preserve` on a lazy `LargeFileStore` buffer: materialize all lines into
         // `memline` so `mf_sync` writes a complete, recoverable swapfile instead of a 1-line stub.
@@ -638,7 +638,7 @@ fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bo
             preserve_sync_flags(before_write, fsync, (*m).negative != 0);
         let mut status = memfile::reovim_mf_sync(m, pass1_flags);
         (*line_state(b)).top = 0;
-        if memfile::reovim_mf_need_translation(m) && !*memfile::interrupt() {
+        if memfile::reovim_mf_need_translation(m) && !reovim_base::editor_globals::got_int() {
             let mut n = 1;
             let mut failed = false;
             while memfile::reovim_mf_need_translation(m) && n <= live_b.line_count() {
@@ -657,7 +657,7 @@ fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bo
                 (*line_state(b)).top = 0;
             }
         }
-        *memfile::interrupt() |= saved;
+        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
         if message {
             super::native::storage_error(if status == 1 {
                 super::native::StorageError::FilePreserved

@@ -94,10 +94,6 @@ pub(super) fn p_paste() -> *mut i32 {
 pub(super) fn State() -> *mut i32 {
     crate::startup::globals_retired::State.get().cast()
 }
-#[inline]
-pub(super) fn got_int() -> *mut bool {
-    crate::startup::globals_retired::got_int.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Insstart() -> *mut Position {

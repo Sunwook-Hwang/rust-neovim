@@ -103,11 +103,6 @@ impl Drop for XFreeGuard {
     }
 }
 
-pub(crate) fn got_int() -> bool {
-    // SAFETY: Slot 20 is the global `got_int: bool` flag exported by the core runtime.
-    unsafe { *reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() }
-}
-
 pub(crate) fn verbose_level() -> i64 {
     // SAFETY: Slot 4 is the global `p_verbose: i64` option exported by the core runtime.
     unsafe { *reovim_upcall_l2_undo_global_ptr(4).cast::<i64>() }
@@ -822,7 +817,7 @@ pub fn read_dic(spin: &mut SpellInfo, fname: &CStr, affile: &AffFile) -> i32 {
     }
 
     // The words themselves: "word/flags". Every word is stored, also when it has affixes.
-    while !fd.read_line_eof(&mut line) && !got_int() {
+    while !fd.read_line_eof(&mut line) && !reovim_base::editor_globals::got_int() {
         check_interrupt();
         lnum += 1;
         if line[0] == b'#' || line[0] == b'/' {
@@ -980,7 +975,7 @@ pub fn read_words(spin: &mut SpellInfo, fname: &CStr) -> i32 {
     };
     say_bytes(spin, b"Reading word file ", fname.to_bytes(), b"...");
 
-    while !fd.read_line_eof(&mut rline) && !got_int() {
+    while !fd.read_line_eof(&mut rline) && !reovim_base::editor_globals::got_int() {
         check_interrupt();
         lnum += 1;
         if rline[0] == b'#' {

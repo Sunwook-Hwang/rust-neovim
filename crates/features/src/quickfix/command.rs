@@ -107,7 +107,12 @@ pub(crate) fn reovim_qf_command_valid_size(e: *const Exarg) -> usize {
     let first = EntryNode::list_nodes(l).first;
     let cmdidx = exarg_cmdidx(e);
     let by_file = !(cmdidx == IDS[0] || cmdidx == IDS[1]);
-    count_valid_entries(first, l.count, by_file, retired::got_int)
+    count_valid_entries(
+        first,
+        l.count,
+        by_file,
+        reovim_base::editor_globals::got_int,
+    )
 }
 
 pub(crate) fn reovim_qf_command_index(e: *const Exarg) -> usize {

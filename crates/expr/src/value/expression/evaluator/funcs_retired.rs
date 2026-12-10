@@ -125,7 +125,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::empty_string_option;
     pub(crate) use crate::startup::globals_retired::emsg_silent;
     pub(crate) use crate::startup::globals_retired::firstwin;
-    pub(crate) use crate::startup::globals_retired::got_int;
     pub(crate) use crate::startup::globals_retired::lastbuf;
     pub(crate) use crate::startup::globals_retired::main_loop;
     pub(crate) use crate::startup::globals_retired::on_print;

@@ -223,11 +223,11 @@ pub unsafe fn undo_list() {
             retired::msg_start();
             retired::reovim_undo_native_list_message(true);
             for item in &entries {
-                if *crate::memfile::interrupt() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 retired::msg_putchar(10);
-                if *crate::memfile::interrupt() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 retired::msg_puts(item.as_ptr());

@@ -106,7 +106,6 @@ type Expand =
 #[repr(C)]
 pub struct WalkCfg {
     pub options: *const core::ffi::c_void,
-    pub interrupted: *const bool,
     pub breakcheck: unsafe extern "C-unwind" fn(),
     pub expand: Expand,
     pub exists: unsafe extern "C" fn(*const u8) -> bool,
@@ -417,7 +416,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
         'upward: loop {
             loop {
                 (h.breakcheck)();
-                if h.interrupted.read_volatile() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 let Some(mut stack) = ctx.stack.pop() else {
@@ -432,7 +431,7 @@ pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg
                     Err(()) => break 'upward,
                 }
             }
-            if h.interrupted.read_volatile() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let (Some(start), Some(stops)) = (ctx.start.as_mut(), ctx.stops.as_deref()) else {

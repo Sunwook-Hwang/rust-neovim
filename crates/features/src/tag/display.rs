@@ -249,7 +249,7 @@ pub(crate) fn reovim_tag_print_matches(
         super::results::reovim_tag_length_advance(taglen);
         crate::message::reovim_msg_puts_hl(translate(c"file\n".as_ptr().cast()), 23, false);
         let mut i = 0;
-        while i < count && !*crate::message::host::interrupt() {
+        while i < count && !reovim_base::editor_globals::got_int() {
             let record = *matches.add(i as usize);
             super::parse_match(record, t);
             let selected = !new_tag
@@ -286,7 +286,7 @@ pub(crate) fn reovim_tag_print_matches(
             if reovim_base::editor_globals::msg_col() > 0 {
                 crate::message::reovim_msg_putchar(10);
             }
-            if *crate::message::host::interrupt() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             crate::message::reovim_msg_advance(15);
@@ -317,7 +317,7 @@ pub(crate) fn reovim_tag_print_matches(
                             >= *crate::message::host::columns()
                         {
                             crate::message::reovim_msg_putchar(10);
-                            if *crate::message::host::interrupt() {
+                            if reovim_base::editor_globals::got_int() {
                                 break;
                             }
                             crate::message::reovim_msg_advance(15);
@@ -334,7 +334,7 @@ pub(crate) fn reovim_tag_print_matches(
                 }
                 if reovim_base::editor_globals::msg_col() > 15 {
                     crate::message::reovim_msg_putchar(10);
-                    if *crate::message::host::interrupt() {
+                    if reovim_base::editor_globals::got_int() {
                         break;
                     }
                     crate::message::reovim_msg_advance(15);
@@ -362,7 +362,7 @@ pub(crate) fn reovim_tag_print_matches(
                 {
                     crate::message::reovim_msg_putchar(10);
                 }
-                if *crate::message::host::interrupt() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 crate::message::reovim_msg_advance(15);
@@ -390,8 +390,8 @@ pub(crate) fn reovim_tag_print_matches(
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             i += 1;
         }
-        if *crate::message::host::interrupt() {
-            *crate::message::host::interrupt() = false;
+        if reovim_base::editor_globals::got_int() {
+            reovim_base::editor_globals::set_got_int(false);
         }
     }
 }

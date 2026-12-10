@@ -108,10 +108,7 @@ pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
         let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         loop {
             let interrupted = if ignore_input {
-                *crate::startup::globals_retired::got_int
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
+                reovim_base::editor_globals::got_int()
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_input_ready(ptr::null_mut())
             };

@@ -535,7 +535,7 @@ pub(super) fn bt_regexec_both(
                 }
             } else {
                 let mut time_count = 0;
-                while !super::got_int() {
+                while !reovim_base::editor_globals::got_int() {
                     if (*prog).start != 0 {
                         let s = cstrchr((*r).line.offset(col as isize), (*prog).start);
                         if s.is_null() {
@@ -642,7 +642,7 @@ fn repeat_any<const BULK: bool>(maxcount: i64, with_newline: bool) -> i32 {
             reg_nextline();
             scan = (*r).input;
             end = ptr::null_mut();
-            if super::got_int() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
         }
@@ -701,7 +701,7 @@ fn repeat_set<const BITSET: bool>(
                 }
                 reg_nextline();
                 scan = (*r).input;
-                if super::got_int() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
             } else if (*r).linebreak && *scan == 10 && with_newline {
@@ -779,7 +779,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         }
                         reg_nextline();
                         scan = (*r).input;
-                        if super::got_int() {
+                        if reovim_base::editor_globals::got_int() {
                             break;
                         }
                     } else if (*r).linebreak && *scan == 10 && with_newline {
@@ -804,7 +804,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         }
                         reg_nextline();
                         scan = (*r).input;
-                        if super::got_int() {
+                        if reovim_base::editor_globals::got_int() {
                             break;
                         }
                     } else {
@@ -876,7 +876,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                         reg_nextline();
                     }
                     scan = (*r).input;
-                    if super::got_int() {
+                    if reovim_base::editor_globals::got_int() {
                         break;
                     }
                 }

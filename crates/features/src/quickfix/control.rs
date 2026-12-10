@@ -74,8 +74,8 @@ pub(crate) fn reovim_qf_initialize(
             }
             let mut failed = cached.is_none();
             if let Some((_, formats)) = cached.as_mut() {
-                ptr::write_volatile(retired::got_int_ptr(), false);
-                while !retired::got_int() {
+                reovim_base::editor_globals::set_got_int(false);
+                while !reovim_base::editor_globals::got_int() {
                     match flow::reovim_qf_process_line(&mut *list, formats, &mut state, &mut fields)
                     {
                         LineStatus::Eof => break,
@@ -128,7 +128,7 @@ pub(crate) fn reovim_qf_copy_entries(from: *const List, to: *mut List) -> i32 {
     unsafe {
         let mut i = 1;
         let mut entry = (*from).first;
-        while !retired::got_int() && i <= (*from).count && !entry.is_null() {
+        while !reovim_base::editor_globals::got_int() && i <= (*from).count && !entry.is_null() {
             if flow::reovim_qf_add_entry(
                 to,
                 ptr::null_mut(),
@@ -375,7 +375,7 @@ fn get_safe<'a>(
 
 /// Returns `true` if `wanted` is still present in `list`.
 pub(crate) fn reovim_qf_entry_present(list: &List, wanted: *const Entry) -> bool {
-    present_safe(list, wanted, retired::got_int)
+    present_safe(list, wanted, reovim_base::editor_globals::got_int)
 }
 
 /// Returns the `n`-th entry in `list` and writes the resolved 1-based index into `index`.

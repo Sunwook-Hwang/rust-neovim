@@ -366,7 +366,7 @@ pub extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const 
 pub extern "C-unwind" fn reovim_do_intthrow(stack: *mut c_void) -> bool {
     // SAFETY: `stack` is a valid `cstack_T*` on the editor main thread.
     unsafe {
-        if !*exc::interrupted()
+        if !reovim_base::editor_globals::got_int()
             || (reovim_base::editor_globals::trylevel() == 0
                 && !reovim_base::editor_globals::did_throw())
         {

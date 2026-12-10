@@ -79,10 +79,6 @@ pub mod host {
             .cast_const()
             .cast()
     }
-    #[inline(always)]
-    pub(crate) fn interrupted() -> *mut bool {
-        crate::startup::globals_retired::got_int.get().cast()
-    }
 }
 const OPEN: i8 = 0;
 const LEVEL: i8 = 2;
@@ -1817,10 +1813,12 @@ pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
             || window_method(w, 0, b'd')
             || window_method(w, 0, b's')
         {
-            let previous = *host::interrupted();
-            *host::interrupted() = false;
+            let previous = reovim_base::editor_globals::got_int();
+            reovim_base::editor_globals::set_got_int(false);
             engine::update(window, top, bottom);
-            *host::interrupted() |= previous;
+            reovim_base::editor_globals::set_got_int(
+                reovim_base::editor_globals::got_int() | previous,
+            );
         }
     }
 }

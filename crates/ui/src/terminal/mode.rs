@@ -397,9 +397,7 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
                     return 0;
                 }
                 3 => {
-                    *crate::startup::globals_retired::got_int
-                        .get()
-                        .cast::<bool>() = false
+                    reovim_base::editor_globals::set_got_int(false);
                 }
                 28 if !s.got_bsl => {
                     s.got_bsl = true;

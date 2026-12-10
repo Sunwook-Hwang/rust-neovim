@@ -239,7 +239,6 @@ fn trie_walk(
         let ptr2char = utf8::reovim_utf_ptr2char;
         let utfc_ptr2len = |p: *const u8| suggest_score::char_len(p);
         let utf_ptr2len = utf8::reovim_utf_ptr2len;
-        let got_int_ptr = crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>();
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
         let iswordp = |p: *const u8| {
             characters::reovim_spell_isword(
@@ -382,7 +381,7 @@ fn trie_walk(
         // - For the current state try one operation, advance "ts_curi", increase "depth".
         // - When a state is done go to the next, set "ts_state".
         // - When all states are tried decrease "depth".
-        while depth >= 0 && !*got_int_ptr {
+        while depth >= 0 && !reovim_base::editor_globals::got_int() {
             sp = stack.add(depth as usize);
             let mut state = (*sp).state;
             'again: loop {
@@ -1218,7 +1217,7 @@ fn trie_walk(
                         if ptr::eq(byts.as_ptr(), (*slang).sl_ftrie.byts_ptr())
                             && n >= (*slang).sl_ftrie.len()
                         {
-                            *got_int_ptr = true;
+                            reovim_base::editor_globals::set_got_int(true);
                             break 'again;
                         }
                         let c = at(byts, n);
@@ -1593,7 +1592,7 @@ fn trie_walk(
                             breakcheckcount = 1000;
                             if *spell_suggest_timeout.get() > 0 && profile_passed_limit(time_limit)
                             {
-                                *got_int_ptr = true;
+                                reovim_base::editor_globals::set_got_int(true);
                             }
                         }
                     }

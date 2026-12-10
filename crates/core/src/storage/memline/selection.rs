@@ -171,9 +171,7 @@ pub fn select_swap(
                             (!display.is_null()).then(|| CStr::from_ptr(display.cast())),
                             &mut message,
                         );
-                        *crate::startup::globals_retired::got_int
-                            .get()
-                            .cast::<bool>() = false;
+                        reovim_base::editor_globals::set_got_int(false);
                         native::flush_input();
                         if reovim_base::editor_globals::swap_exists_action() != ACTIONS[0] {
                             let display_bytes = if display.is_null() {
@@ -210,9 +208,7 @@ pub fn select_swap(
                         }
                         SwapExistsChoice::Abort => {
                             reovim_base::editor_globals::set_swap_exists_action(ACTIONS[3]);
-                            *crate::startup::globals_retired::got_int
-                                .get()
-                                .cast::<bool>() = true;
+                            reovim_base::editor_globals::set_got_int(true);
                         }
                         SwapExistsChoice::None => {
                             native::selection_message(native::SelectionNotice::Newline);

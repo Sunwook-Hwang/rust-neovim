@@ -106,7 +106,7 @@ fn character_class(state: i32, c: i32) -> bool {
 }
 fn interrupted() -> bool {
     reg_breakcheck();
-    if got_int() {
+    if reovim_base::editor_globals::got_int() {
         return true;
     }
     if !time_limit_get().is_null() && time_count_tick() {
@@ -181,7 +181,7 @@ pub(super) fn nfa_regmatch(
     // SAFETY: `prog`, `start`, `submatch`, and `m` belong to the active main-thread NFA execution frame.
     unsafe {
         reg_breakcheck();
-        if got_int() || nfa_did_time_out() != 0 {
+        if reovim_base::editor_globals::got_int() || nfa_did_time_out() != 0 {
             return 0;
         }
         matched_set(0);

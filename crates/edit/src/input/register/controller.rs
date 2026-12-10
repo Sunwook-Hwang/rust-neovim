@@ -493,7 +493,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         title();
         for index in -1..39 {
-            if *crate::input::input_hf::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let name = super::name(index) as i32;
@@ -590,7 +590,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
             if !text.is_null()
                 && (argument.is_null()
                     || contains(CStr::from_ptr(argument.cast()).to_bytes(), name))
-                && !*crate::input::input_hf::interrupted()
+                && !reovim_base::editor_globals::got_int()
                 && !filter(text)
             {
                 put_string(prefix.cast());
@@ -599,7 +599,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         }
         // Preserve the Native '%' filter for the alternate-name row.
         if (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'%'))
-            && !*crate::input::input_hf::interrupted()
+            && !reovim_base::editor_globals::got_int()
         {
             let mut name = ptr::null_mut();
             if alternate_name(&mut name) && !filter(name) {
@@ -610,7 +610,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
         let search = super::retired::last_search_pat();
         if !search.is_null()
             && (argument.is_null() || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'/'))
-            && !*crate::input::input_hf::interrupted()
+            && !reovim_base::editor_globals::got_int()
             && !filter(search)
         {
             put_string(c"\n  c  \"/   ".as_ptr().cast());
@@ -620,7 +620,7 @@ pub unsafe fn reovim_ex_display(ex: *mut c_void) {
             if let Some(expression) = expr
                 && (argument.is_null()
                     || contains(CStr::from_ptr(argument.cast()).to_bytes(), b'='))
-                && !*crate::input::input_hf::interrupted()
+                && !reovim_base::editor_globals::got_int()
                 && !filter(expression)
             {
                 put_string(c"\n  c  \"=   ".as_ptr().cast());

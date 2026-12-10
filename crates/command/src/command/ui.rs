@@ -225,7 +225,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
         };
         let mut tab = *super::ranges::first_tab();
         while !tab.is_null() {
-            if *native::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             if reovim_base::editor_globals::msg_col() > 0 {
@@ -250,7 +250,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                     .read(reovim_state::typed_refs::tab::FIRST)
             };
             while !w.is_null() {
-                if *native::interrupted() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);

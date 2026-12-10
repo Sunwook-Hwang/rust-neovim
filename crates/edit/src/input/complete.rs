@@ -1214,7 +1214,7 @@ pub(crate) mod host {
                     smart_case: *smart_case(),
                     wrap_scan: *wrap_scan(),
                     infer_case: *infer_case() != 0,
-                    interrupted: *interrupted(),
+                    interrupted: reovim_base::editor_globals::got_int(),
                     autocomplete_delay: *autocomplete_delay(),
                     global_autocomplete: *global_autocomplete() != 0,
                     timeout_option: *timeout_option(),
@@ -1295,12 +1295,6 @@ pub(crate) mod host {
                 GlobalPtr::PreviousSubmode => *previous_submode() = value,
             }
         }
-    }
-
-    #[inline]
-    pub(super) fn clear_interrupted() {
-        // SAFETY: Single-threaded editor runtime; `got_int` global is live.
-        unsafe { *interrupted().cast_mut() = false }
     }
 
     #[inline]
@@ -8278,7 +8272,7 @@ pub fn reovim_ins_complete(character: i32, enable_popup: bool) -> i32 {
     compl_state(|s| s.direction.set(s.shown_direction.get()));
     if host::ComplGlobals::read().interrupted && reovim_base::editor_globals::global_busy() == 0 {
         super::buffer::reovim_vgetc();
-        host::clear_interrupted();
+        reovim_base::editor_globals::set_got_int(false);
     }
     let no_matches = first_match().is_some_and(|f| f.next() == Some(f));
     let mode = compl_state(|s| s.mode.get());

@@ -452,7 +452,7 @@ pub unsafe extern "C" fn reovim_qf_adjacent(
             first: (*l).first.as_ref().map(EntryNode),
             count: (*l).count,
         };
-        let interrupted = || *retired::got_int_ptr();
+        let interrupted = || reovim_base::editor_globals::got_int();
         adjacent_safe(chain, number, &*p, n, direction, linewise, &interrupted)
     }
 }
@@ -466,7 +466,7 @@ pub unsafe extern "C" fn reovim_qf_nth_file_or_entry(l: *mut List, n: usize, fil
             return 1;
         }
         let first = (*l).first.as_ref().map(EntryNode);
-        let interrupted = || *retired::got_int_ptr();
+        let interrupted = || reovim_base::editor_globals::got_int();
         nth_valid_safe(first, (*l).count, n, files, &interrupted)
     }
 }

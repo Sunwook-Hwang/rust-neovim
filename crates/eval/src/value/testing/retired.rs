@@ -45,10 +45,6 @@ pub(super) fn in_assert_fails() -> *mut bool {
         .get()
         .cast()
 }
-#[inline]
-pub(super) fn got_int() -> *mut bool {
-    crate::startup::globals_retired::got_int.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {

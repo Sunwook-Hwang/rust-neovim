@@ -571,7 +571,6 @@ mod l2_upcall_exports {
             17 => (g::starting.get()).cast(),
             18 => (g::p_ic.get()).cast(),
             19 => (g::curwin.get()).cast(),
-            20 => (g::got_int.get()).cast(),
             21 => (g::curbuf.get()).cast(),
             22 => (g::firstbuf.get()).cast(),
             23 => (g::firstwin.get()).cast(),

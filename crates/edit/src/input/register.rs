@@ -1150,13 +1150,13 @@ export!(safe reovim_cmdline_paste_reg,(name:i32,literal:bool,remove_newline:bool
         if index<(*register).count-1 && !remove_newline {
             crate::completion::reovim_cmdline_paste_str(c"\r".as_ptr().cast(),literal);
         }
-        super::os::reovim_os_breakcheck();if *crate::input::input_hf::interrupted() {return false;}index+=1;
+        super::os::reovim_os_breakcheck();if reovim_base::editor_globals::got_int() {return false;}index+=1;
     }
     true
 });
 export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i32,h,{
     let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
-    super::os::reovim_os_breakcheck();if *crate::input::input_hf::interrupted() {return 0;}
+    super::os::reovim_os_breakcheck();if reovim_base::editor_globals::got_int() {return 0;}
     if name!=0 && !reovim_valid_yank_reg(name,false) {return 0;}
     if name==46 {return super::edit::text::reovim_stuff_inserted(0,1,1);}
     let mut text=ptr::null_mut();let mut allocated=false;

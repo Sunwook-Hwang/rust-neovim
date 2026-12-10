@@ -21,7 +21,7 @@ const IOSIZE: usize = 1024 + 1;
 const HIST_COUNT: usize = 5;
 
 use crate::startup::globals_retired::{
-    Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, got_int, p_hi,
+    Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, p_hi,
 };
 
 /// Thread-local runtime state for command-line history tables (0 `SyncCell`s in `cmdhist_retired.rs`).
@@ -168,10 +168,6 @@ pub mod input_hf {
     #[inline(always)]
     pub(crate) fn history_name(index: usize) -> Option<&'static CStr> {
         HISTORY_NAMES.get(index).copied()
-    }
-    #[inline(always)]
-    pub(crate) fn interrupted() -> *const bool {
-        got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn columns() -> *const i32 {

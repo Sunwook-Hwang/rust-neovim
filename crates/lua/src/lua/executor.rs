@@ -937,7 +937,7 @@ runtime!(reovim_lua_wait,(h,state:*mut State)->i32,{
     retired::ui_flush();
     let mut remaining = timeout;
     let mut before = if remaining > 0 { retired::os_hrtime() } else { 0 };
-    while !(*crate::startup::globals_retired::got_int.get().cast::<bool>()
+    while !(reovim_base::editor_globals::got_int()
         || (callable
             && reovim_lua_wait_condition(state, &mut status, &mut callback, &mut results)))
     {
@@ -974,8 +974,8 @@ runtime!(reovim_lua_wait,(h,state:*mut State)->i32,{
         return results + 1;
     }
     lua.push_bool(false);
-    if *crate::startup::globals_retired::got_int.get().cast::<bool>() {
-        *crate::startup::globals_retired::got_int.get().cast::<bool>() = false;
+    if reovim_base::editor_globals::got_int() {
+        reovim_base::editor_globals::set_got_int(false);
         retired::vgetc();
         lua.push_integer(-2);
     } else {
@@ -1260,7 +1260,7 @@ runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
         }
         let mut data = Vec::with_capacity(64);
         loop {
-            if *crate::startup::globals_retired::got_int.get().cast::<bool>() {
+            if reovim_base::editor_globals::got_int() {
                 entry_file_close(file, false);
                 return false;
             }
@@ -1573,8 +1573,8 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     }
     lua.push_bytes(&buffer[..length]);
     lua.push_cstr(core::ffi::CStr::from_ptr(typed.cast()));
-    let interrupted = *crate::startup::globals_retired::got_int.get().cast::<bool>();
-    *crate::startup::globals_retired::got_int.get().cast::<bool>() = false;
+    let interrupted = reovim_base::editor_globals::got_int();
+    reovim_base::editor_globals::set_got_int(false);
     let mut discard = false;
     if lua.pcall(2, 1, 0) != 0 {
         reovim_lua_error(
@@ -1586,7 +1586,7 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
         }
         lua.pop(1);
     }
-    *crate::startup::globals_retired::got_int.get().cast::<bool>() |= interrupted;
+    reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | interrupted);
     *crate::lua::converter::executor::retired::reovim_lua_key_recursive.get().cast::<bool>() = false;
     discard
 });

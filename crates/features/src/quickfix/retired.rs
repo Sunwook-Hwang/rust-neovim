@@ -61,7 +61,6 @@ macro_rules! global_ptr {
 }
 global_ptr!(cell iobuff_ptr, IObuff, u8);
 global_ptr!(cell key_typed_ptr, KeyTyped, bool);
-global_ptr!(cell got_int_ptr, got_int, bool);
 global_ptr!(cell textlock_ptr, textlock, i32);
 global_ptr!(cell p_efm_ptr, p_efm, *mut u8);
 global_ptr!(cell p_qftf_ptr, p_qftf, *mut u8);
@@ -83,13 +82,6 @@ global_ptr!(cell p_ic_ptr, p_ic, i32);
 #[inline]
 pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
     dict_num_buf.get().cast()
-}
-
-/// Safe read of the editor main-thread interrupt flag (`got_int`).
-#[inline]
-pub(super) fn got_int() -> bool {
-    // SAFETY: `got_int` is a live main-thread static flag.
-    unsafe { ptr::read_volatile(got_int_ptr()) }
 }
 
 /// Safe read of the global `firstwin` pointer.

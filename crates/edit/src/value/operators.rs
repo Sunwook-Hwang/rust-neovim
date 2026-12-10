@@ -2338,7 +2338,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
     let oend = oap.end;
     if motion_type == MT_BLOCK_WISE
         && ostart.line != oend.line
-        && !crate::value::normal_mode::got_int_active()
+        && !reovim_base::editor_globals::got_int()
     {
         // Auto-indenting may have changed the indent.  If the cursor was past
         // the indent, exclude that indent change from the inserted text.
@@ -3166,7 +3166,7 @@ fn do_join(
                 (0, 0)
             };
             crate::input::os::reovim_line_breakcheck();
-            if crate::value::normal_mode::got_int_active() {
+            if reovim_base::editor_globals::got_int() {
                 return 0;
             }
         }
@@ -3320,7 +3320,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
                 // Check for a CTRL-C every 100000 characters.
                 if byte_count > last_check {
                     crate::input::os::reovim_os_breakcheck();
-                    if crate::value::normal_mode::got_int_active() {
+                    if reovim_base::editor_globals::got_int() {
                         return;
                     }
                     last_check = byte_count + 100000;
@@ -3796,7 +3796,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     // If user has moved off this line, we don't know what to do, so do
     // nothing.
     // Also don't repeat the insert when Insert mode ended with CTRL-C.
-    if cursor_pos().line != oap.start.line || crate::value::normal_mode::got_int_active() {
+    if cursor_pos().line != oap.start.line || reovim_base::editor_globals::got_int() {
         return;
     }
 

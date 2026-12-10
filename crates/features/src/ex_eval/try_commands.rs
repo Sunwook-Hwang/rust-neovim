@@ -96,13 +96,15 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
                     if program.is_null() {
                         retired::reovim_ex_try_diagnostic(1, pattern);
                     } else {
-                        let interrupted = *exc::interrupted();
-                        *exc::interrupted().cast_mut() = false;
+                        let interrupted = reovim_base::editor_globals::got_int();
+                        reovim_base::editor_globals::set_got_int(false);
                         caught = retired::reovim_ex_try_matches(
                             &mut program,
                             (*(*exc::current()).cast::<Exception>()).value,
                         );
-                        *exc::interrupted().cast_mut() |= interrupted;
+                        reovim_base::editor_globals::set_got_int(
+                            reovim_base::editor_globals::got_int() | interrupted,
+                        );
                         retired::reovim_ex_try_free(program);
                     }
                 }
@@ -110,7 +112,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
             if caught {
                 (*s).flags[index as usize] |= 2 | 4096;
                 reovim_base::editor_globals::set_did_emsg(0);
-                *exc::interrupted().cast_mut() = false;
+                reovim_base::editor_globals::set_got_int(false);
                 reovim_base::editor_globals::set_did_throw(false);
                 reovim_catch_exception(&mut *(*s).values[index as usize].cast::<Exception>());
                 if (*s).values[(*s).index as usize] != *exc::current() {
@@ -154,7 +156,7 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
             reovim_cleanup_conditionals(&mut *s, 256, 0);
             if pending == 1
                 || reovim_base::editor_globals::did_emsg() != 0
-                || *exc::interrupted()
+                || reovim_base::editor_globals::got_int()
                 || reovim_base::editor_globals::did_throw()
             {
                 if (*s).pending[(*s).index as usize] == 24 {
@@ -179,7 +181,11 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
                 } else {
                     0
                 };
-                pending |= if *exc::interrupted() { 2 } else { 0 };
+                pending |= if reovim_base::editor_globals::got_int() {
+                    2
+                } else {
+                    0
+                };
                 (*s).pending[(*s).index as usize] = pending;
                 if reovim_base::editor_globals::did_throw()
                     && (*s).values[(*s).index as usize] != *exc::current()
@@ -207,7 +213,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
             return;
         }
         let mut skipped = reovim_base::editor_globals::did_emsg() != 0
-            || *exc::interrupted()
+            || reovim_base::editor_globals::got_int()
             || reovim_base::editor_globals::did_throw()
             || (*s).flags[(*s).index as usize] & 1 == 0;
         if (*s).flags[(*s).index as usize] & 256 == 0 {
@@ -232,7 +238,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
                 && (*s).flags[index as usize] & 512 == 0
                 && (*s).pending[index as usize] == 0))
             && retired::reovim_ex_command_debug(e)
-            && *exc::interrupted()
+            && reovim_base::editor_globals::got_int()
         {
             skipped = true;
             reovim_do_intthrow(s.cast());
@@ -275,7 +281,7 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
                         reovim_base::editor_globals::set_did_emsg(1);
                     }
                     if pending & 2 != 0 {
-                        *exc::interrupted().cast_mut() = true;
+                        reovim_base::editor_globals::set_got_int(true);
                     }
                     if pending & 4 != 0 {
                         rethrow = true;

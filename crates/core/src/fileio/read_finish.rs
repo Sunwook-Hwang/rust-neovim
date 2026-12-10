@@ -46,7 +46,7 @@ impl Reader {
                 }
             }
             let mut no_eol = 0;
-            if !s.error && !*crate::message::host::interrupt() && s.tail != 0 {
+            if !s.error && !reovim_base::editor_globals::got_int() && s.tail != 0 {
                 if i.set_options
                     && let Some(mut cur) =
                         LiveBufferMut::from_raw(*crate::value::window::host::current_buf())
@@ -142,7 +142,7 @@ impl Reader {
                 } else if lines != 0 {
                     reovim_change_line_marks(i.from, lines, false);
                 }
-                if *crate::message::host::interrupt() {
+                if reovim_base::editor_globals::got_int() {
                     if i.flags & 0x10 == 0 {
                         self.message(
                             (!self.short.is_null()).then(|| CStr::from_ptr(self.short.cast())),

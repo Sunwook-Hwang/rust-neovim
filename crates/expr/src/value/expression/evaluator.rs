@@ -1429,7 +1429,7 @@ fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
             && list.len > 0
         {
             for (i, item) in safe_tv::ListIter::from_val(tv).enumerate() {
-                if safe_tv::got_int_flag() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 if with_encoded_echo(item, |encoded| {

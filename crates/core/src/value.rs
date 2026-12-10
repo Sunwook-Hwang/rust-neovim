@@ -1118,7 +1118,7 @@ impl List {
         unsafe {
             let mut item = self.first;
             while !item.is_null() {
-                if *host::got_int() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 let ni = ListItem::alloc_with(Value::unknown());
@@ -1378,7 +1378,7 @@ impl Dict {
         // SAFETY: copy identity is published before deep recursion; partial-copy and interrupt semantics match C.
         unsafe {
             each_dict(self, |_, di| {
-                if *host::got_int() {
+                if reovim_base::editor_globals::got_int() {
                     return false;
                 }
                 let key = dict_key(di);
@@ -1417,7 +1417,7 @@ impl Dict {
                 true
             });
             copy.refs += 1;
-            if *host::got_int() {
+            if reovim_base::editor_globals::got_int() {
                 dict_unref(copy);
                 ptr::null_mut()
             } else {
@@ -2168,7 +2168,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (l: *mut List, first_item: *mut Li
         let mut item = if first_item.is_null() { (*l).first } else { first_item }; let mut done = 0i32;
         while !item.is_null() && i64::from(done) < maxitems {
             let next = (*item).next;
-            (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)(); if *host::got_int() { return; }
+            (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)(); if reovim_base::editor_globals::got_int() { return; }
             if (*item).value.kind == LIST {
                 let inner = (*item).value.data.list;
                 list_drop(l, item, item); list_extend(l, inner, next);

@@ -71,7 +71,7 @@ pub fn count_words(byts: &[u8], idxs: &mut [i32]) {
                 fast_breakcheck();
                 false
             } else {
-                *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+                reovim_base::editor_globals::got_int()
             }
         }
     });

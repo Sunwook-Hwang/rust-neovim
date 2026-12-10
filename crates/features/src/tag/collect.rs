@@ -315,7 +315,7 @@ fn all(s: &mut State, a: &mut MatchArgs, buffer_file: *mut u8, frame: *mut c_voi
             if s.flags & 64 != 0 {
                 crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false);
             }
-            if ptr::read_volatile(super::retired::got_int_ptr())
+            if reovim_base::editor_globals::got_int()
                 || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
             {
                 s.stop = true;

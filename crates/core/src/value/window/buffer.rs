@@ -2902,7 +2902,7 @@ fn do_bufdel(
     let mut deleted = 0;
     // SAFETY: Runs buffer deletion loop against editor globals on the editor main thread.
     unsafe {
-        while !*super::host::buffer_interrupt() {
+        while !reovim_base::editor_globals::got_int() {
             // Deleting the current buffer first could load the next one only to delete it again.
             if super::host::curbuf_live().is_some_and(|b| number == b.number()) {
                 current_last = number;
@@ -2956,7 +2956,7 @@ fn do_bufdel(
             }
             super::host::buffer_poll();
         }
-        if !*super::host::buffer_interrupt()
+        if !reovim_base::editor_globals::got_int()
             && current_last != 0
             && do_buffer_ext(
                 command,
@@ -3102,7 +3102,7 @@ fn open_buffer(
             );
             super::host::buffer_parse_cino(*super::host::current_buf());
         }
-        if (*super::host::buffer_interrupt()
+        if (reovim_base::editor_globals::got_int()
             && core::ffi::CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
                 .to_bytes()
                 .contains(&b'i'))
@@ -3900,7 +3900,7 @@ fn ex_buffer_all(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                 }
             }
             super::host::buffer_poll();
-            if *super::host::buffer_interrupt() {
+            if reovim_base::editor_globals::got_int() {
                 super::host::buffer_read_key();
                 break;
             }
@@ -4230,7 +4230,7 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
     unsafe {
         let mut index = 0;
         while let Some(live_buf) = LiveBuffer::from_raw(buffer)
-            && !*super::host::buffer_interrupt()
+            && !reovim_base::editor_globals::got_int()
         {
             // Read command options anew each iteration; polling may change editor state.
             let argument = eap.read_cstr_bytes(exarg::ARGUMENT);

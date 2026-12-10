@@ -274,7 +274,7 @@ pub(crate) fn reovim_qf_display_list(e: *mut Exarg) {
         message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         let mut item = (*l).first;
         let mut i = 1;
-        while !*retired::got_int_ptr() && i <= (*l).count && !item.is_null() {
+        while !reovim_base::editor_globals::got_int() && i <= (*l).count && !item.is_null() {
             if ((*item).valid != 0 || all) && first <= i && i <= last {
                 list_entry(&*item, i, i == (*l).index);
             }

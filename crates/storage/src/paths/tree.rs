@@ -225,10 +225,7 @@ impl Expansion<'_> {
             let before = self.gap.len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
                 path_breakcheck();
-                if crate::upcalls::reovim_upcall_l2_undo_global_ptr(20)
-                    .cast::<bool>()
-                    .read_volatile()
-                {
+                if reovim_base::editor_globals::got_int() {
                     return 0;
                 }
             }
@@ -428,22 +425,12 @@ impl Expansion<'_> {
                     let dir_searchable = super::is_dir_searchable(std::path::Path::new(dir_os));
                     if starts_dot {
                         handle_entry(b".", dir_searchable.then_some(true));
-                        if !(crate::startup::globals_retired::got_int
-                            .get()
-                            .cast_const()
-                            .cast::<bool>())
-                        .read_volatile()
-                        {
+                        if !reovim_base::editor_globals::got_int() {
                             handle_entry(b"..", dir_searchable.then_some(true));
                         }
                     }
                     for entry in rd {
-                        if (crate::startup::globals_retired::got_int
-                            .get()
-                            .cast_const()
-                            .cast::<bool>())
-                        .read_volatile()
-                        {
+                        if reovim_base::editor_globals::got_int() {
                             break;
                         }
                         let Ok(entry) = entry else {
@@ -469,12 +456,7 @@ impl Expansion<'_> {
                 let dir_ptr = core::ptr::addr_of_mut!(dir).cast();
                 if os_scandir(dir_ptr, dirpath) {
                     scandir_next_with_dots(ptr::null_mut());
-                    while !(crate::startup::globals_retired::got_int
-                        .get()
-                        .cast_const()
-                        .cast::<bool>())
-                    .read_volatile()
-                    {
+                    while !reovim_base::editor_globals::got_int() {
                         let name = scandir_next_with_dots(dir_ptr);
                         if name.is_null() {
                             break;
@@ -489,13 +471,7 @@ impl Expansion<'_> {
                 crate::upcalls::reovim_upcall_l3_regex_free_program(prog);
             }
             let count = (self.gap.len - before) as usize;
-            if count > 0
-                && !(crate::startup::globals_retired::got_int
-                    .get()
-                    .cast_const()
-                    .cast::<bool>())
-                .read_volatile()
-            {
+            if count > 0 && !reovim_base::editor_globals::got_int() {
                 path_sort(core::slice::from_raw_parts_mut(
                     self.gap.data.cast::<*mut u8>().add(before as usize),
                     count,

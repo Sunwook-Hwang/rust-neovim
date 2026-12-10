@@ -63,10 +63,6 @@ fn e_invarg() -> *const u8 {
 pub(super) fn virtual_op() -> *mut i32 {
     crate::startup::globals_retired::virtual_op.get().cast()
 }
-#[inline]
-pub(super) fn got_int() -> *mut bool {
-    crate::startup::globals_retired::got_int.get().cast()
-}
 use crate::cursor::mouse::retired::entry_setmouse as setmouse;
 use crate::cursor::plines::retired::entry_charsize_fast as charsize_fast;
 use crate::cursor::plines::retired::entry_charsize_regular as charsize_regular;

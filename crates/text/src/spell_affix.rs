@@ -891,7 +891,7 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
         let mut aff = Box::new(AffFile::default());
 
         while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
-            && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+            && !reovim_base::editor_globals::got_int()
         {
             line_breakcheck();
             lnum += 1;

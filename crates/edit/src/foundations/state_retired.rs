@@ -11,7 +11,7 @@ use crate::input::state::{
 use core::ffi::c_void;
 
 use crate::startup::globals_retired::{
-    State, VIsual_active, VIsual_select, curbuf, finish_op, got_int, last_mode, main_loop, typebuf,
+    State, VIsual_active, VIsual_select, curbuf, finish_op, last_mode, main_loop, typebuf,
     virtual_op,
 };
 
@@ -58,10 +58,6 @@ pub(crate) mod state_hf {
     #[inline(always)]
     pub(crate) fn mode() -> *const i32 {
         State.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn interrupted() -> *const bool {
-        got_int.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn virtual_operation() -> *const i32 {

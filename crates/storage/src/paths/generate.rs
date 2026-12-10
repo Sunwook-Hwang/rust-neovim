@@ -115,12 +115,7 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
         };
         let mut expanded_in_path = false;
         for i in 0..count {
-            if (crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>())
-            .read_volatile()
-            {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let slot = patterns.add(i as usize);

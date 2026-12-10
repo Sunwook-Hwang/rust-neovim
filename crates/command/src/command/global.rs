@@ -148,7 +148,6 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                     (*e).line1,
                     (*e).line2,
                     sp,
-                    super::ex_cmds_retired::printing_native::interrupted(),
                     Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
                 ) {
                     ScanOutcome::Done(hits) => {
@@ -195,8 +194,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                 }
             }
             if !ran_fast {
-                while line <= (*e).line2 && !*super::ex_cmds_retired::printing_native::interrupted()
-                {
+                while line <= (*e).line2 && !reovim_base::editor_globals::got_int() {
                     let matched = crate::regex::reovim_vim_regexec_multi(
                         &raw mut regex,
                         *super::ranges::window(),
@@ -217,7 +215,7 @@ pub(crate) fn reovim_ex_global(e: *mut Exarg) {
                     line += 1;
                 }
             }
-            if *super::ex_cmds_retired::printing_native::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 global_message(0, ptr::null());
             } else if count == 0 {
                 global_message(if kind == b'v' { 1 } else { 2 }, used);
@@ -245,7 +243,7 @@ pub(crate) fn reovim_ex_oldfiles(e: *mut Exarg) {
         reovim_base::editor_globals::set_msg_scroll(1);
         let mut item = (*list).first;
         while !item.is_null() {
-            if *super::ex_cmds_retired::printing_native::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             number += 1;
@@ -264,7 +262,7 @@ pub(crate) fn reovim_ex_oldfiles(e: *mut Exarg) {
             }
             item = (*item).next;
         }
-        *super::ex_cmds_retired::printing_native::interrupted().cast_mut() = false;
+        reovim_base::editor_globals::set_got_int(false);
         if (*dispatch_native::modifiers()).flags & IDS[5] != 0 {
             *crate::startup::globals_retired::quit_more
                 .get()

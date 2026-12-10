@@ -1735,10 +1735,6 @@ pub(crate) mod host_retired {
         (&raw const KEYS).cast()
     }
     #[inline(always)]
-    pub(crate) fn got_int() -> *mut bool {
-        globals::got_int.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn fdo_ids() -> *const i32 {
         (&raw const FDO_IDS).cast()
     }

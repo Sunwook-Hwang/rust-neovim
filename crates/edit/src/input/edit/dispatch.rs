@@ -279,7 +279,7 @@ pub fn reovim_insert_handle_key(s: &mut InsertState) -> i32 {
                 if raw != 27 || !super::arrow::reovim_echeck_abbr(283) {
                     if raw == 3 && reovim_base::editor_globals::cmdwin_type() != 0 {
                         reovim_base::editor_globals::set_cmdwin_result(KEYS[32]);
-                        *crate::input::state::state_hf::interrupted().cast_mut() = false;
+                        reovim_base::editor_globals::set_got_int(false);
                         (*s).no_move = true;
                         return 0;
                     }

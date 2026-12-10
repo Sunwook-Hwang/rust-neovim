@@ -15,7 +15,6 @@ pub(super) const CLOSING: *const bool = main_loop
     .cast();
 const WATCHER_SIZE: usize = 192;
 const WATCHER_EVENTS: usize = 176;
-const GOT_INT: *mut bool = got_int.get().cast();
 
 /// Pure Safe Rust interval resolver for `wait({time}, {expr}[, {interval}])`.
 #[inline]
@@ -84,7 +83,7 @@ pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
             if val_num != 0
                 || reovim_base::editor_globals::called_emsg() > before_errors
                 || error
-                || safe_tv::got_int_flag()
+                || reovim_base::editor_globals::got_int()
             {
                 break;
             }
@@ -107,8 +106,8 @@ pub(crate) fn reovim_wait_builtin(args: &mut [Value], result: &mut Value) {
         }
         let status = if reovim_base::editor_globals::called_emsg() > before_errors || error {
             Some(-3)
-        } else if safe_tv::got_int_flag() {
-            *GOT_INT = false;
+        } else if reovim_base::editor_globals::got_int() {
+            reovim_base::editor_globals::set_got_int(false);
             funcs_retired::native::vgetc();
             Some(-2)
         } else if safe_tv::get_number_checked(&value).0 != 0 {

@@ -130,12 +130,7 @@ fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
             reovim_base::editor_globals::set_lines_left(-1);
         }
         let code = child::reovim_event_proc_proc_wait(proc, -1, ptr::null_mut());
-        if !*crate::startup::globals_retired::got_int
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            && display::reovim_out_data_decide_throttle(0)
-        {
+        if !reovim_base::editor_globals::got_int() && display::reovim_out_data_decide_throttle(0) {
             display::reovim_out_data_ring_flush();
         }
         if forward {

@@ -839,11 +839,6 @@ pub(super) fn rows_val() -> i32 {
 pub(super) fn columns_val() -> i32 {
     read_global(&globals::Columns)
 }
-#[inline(always)]
-pub(super) fn is_interrupted() -> bool {
-    read_global(&globals::got_int)
-}
-
 macro_rules! search_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety

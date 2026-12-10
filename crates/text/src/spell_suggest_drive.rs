@@ -189,7 +189,7 @@ fn suggest_file(su: &mut SugInfo, fname: &CStr) {
         }
         // Read it line by line.
         while !vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd)
-            && !*crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>()
+            && !reovim_base::editor_globals::got_int()
         {
             line_breakcheck();
             let Some(slash) = characters::cstr_slice(&line)
@@ -332,9 +332,9 @@ fn suggest_intern(su: &mut SugInfo, interactive: bool) {
     // SAFETY: Main-thread interrupt check and optional `plain_vgetc` drain on interactive mode.
     unsafe {
         os_breakcheck();
-        if interactive && *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() {
+        if interactive && reovim_base::editor_globals::got_int() {
             plain_vgetc();
-            *crate::upcalls::reovim_upcall_l2_undo_global_ptr(20).cast::<bool>() = false;
+            reovim_base::editor_globals::set_got_int(false);
         }
     }
 

@@ -55,7 +55,7 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
         exc::set_cause_abort(true);
         if reovim_base::editor_globals::did_throw() {
             if (*(*exc::current()).cast::<Exception>()).kind == 2 {
-                *exc::interrupted().cast_mut() = false;
+                reovim_base::editor_globals::set_got_int(false);
             }
             reovim_discard_current_exception();
         }

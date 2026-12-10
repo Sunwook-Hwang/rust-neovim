@@ -142,11 +142,11 @@ fn show(group: i32, event: i32, text: &[u8]) {
                     if pat.group != last_group {
                         last_group = pat.group;
                         let name = groups::name(last_group);
-                        if *INTERRUPTED {
+                        if reovim_base::editor_globals::got_int() {
                             return;
                         }
                         super::retired::reovim_autocmd_command_message(5, None, 0);
-                        if *INTERRUPTED {
+                        if reovim_base::editor_globals::got_int() {
                             return;
                         }
                         if pat.group != -1 {
@@ -174,7 +174,7 @@ fn show(group: i32, event: i32, text: &[u8]) {
                     if last_pattern != ac.pattern {
                         last_pattern = ac.pattern;
                         super::retired::reovim_autocmd_command_message(5, None, 0);
-                        if *INTERRUPTED {
+                        if reovim_base::editor_globals::got_int() {
                             return;
                         }
                         super::retired::reovim_autocmd_command_message(7, None, 4);
@@ -184,14 +184,14 @@ fn show(group: i32, event: i32, text: &[u8]) {
                             0,
                         );
                     }
-                    if *INTERRUPTED {
+                    if reovim_base::editor_globals::got_int() {
                         return;
                     }
                     if reovim_base::editor_globals::msg_col() >= 14 {
                         super::retired::reovim_autocmd_command_message(5, None, 0);
                     }
                     super::retired::reovim_autocmd_command_message(7, None, 14);
-                    if *INTERRUPTED {
+                    if reovim_base::editor_globals::got_int() {
                         return;
                     }
                     let handler = registry::handler_string(ac);
@@ -228,7 +228,7 @@ fn show(group: i32, event: i32, text: &[u8]) {
                     if *VERBOSE > 0 {
                         super::retired::last_set_msg(ac.script);
                     }
-                    if *INTERRUPTED {
+                    if reovim_base::editor_globals::got_int() {
                         return;
                     }
                 }
@@ -457,11 +457,6 @@ export!(reovim_autocmd_queue_free,()->(),||{multiqueue::reovim_multiqueue_free(*
 
 // Compile-time values that replaced `CommandHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&got_int`
-pub(crate) const INTERRUPTED: *const bool = crate::startup::globals_retired::got_int
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_verbose`
 pub(crate) const VERBOSE: *const i64 = crate::startup::globals_retired::p_verbose
     .get()

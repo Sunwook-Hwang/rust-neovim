@@ -52,7 +52,6 @@ global_ptr!(cell p_tgst_ptr, p_tgst, i32);
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
 global_ptr!(cell curwin_ptr, curwin, *mut c_void);
 global_ptr!(cell state_ptr, State, i32);
-global_ptr!(cell got_int_ptr, got_int, bool);
 global_ptr!(cell tc_flags_ptr, tc_flags, u32);
 global_ptr!(cell iobuff_ptr, IObuff, u8);
 global_ptr!(cell sandbox_ptr, sandbox, i32);

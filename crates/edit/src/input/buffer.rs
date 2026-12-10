@@ -157,11 +157,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn interrupted() -> MutGlobal<bool> {
-        MutGlobal(crate::input::state::state_hf::interrupted().cast_mut())
-    }
-
-    #[inline(always)]
     pub(super) fn finish_operation() -> MutGlobal<bool> {
         MutGlobal(crate::input::state::state_hf::finish_operation().cast_mut())
     }
@@ -2183,7 +2178,7 @@ fn read_cmdkey_line() -> Option<Vec<u8>> {
     let mut modifiers = 0;
     let mut aborted = false;
     host::no_mapping().add(1);
-    host::interrupted().set(false);
+    reovim_base::editor_globals::set_got_int(false);
     while character != 0 && !aborted {
         if super::reader::reovim_vgetorpeek(false) == 0 {
             host::error(c"E1255: <Cmd> mapping must end with <CR>");
@@ -2200,7 +2195,7 @@ fn read_cmdkey_line() -> Option<Vec<u8>> {
             }
             character = decode_special_key_pair(character, third, buffer_hf::paste_keys()[2]);
         }
-        if host::interrupted().get() {
+        if reovim_base::editor_globals::got_int() {
             aborted = true;
         } else if matches!(character, 10 | 13) {
             character = 0;
@@ -2301,10 +2296,10 @@ export!(safe reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     let mut character = -1;
     let mut aborted = false;
     host::no_mapping().add(1);
-    host::interrupted().set(false);
+    reovim_base::editor_globals::set_got_int(false);
     while character != 0 && !aborted {
         character = super::reader::reovim_vgetorpeek(true);
-        if host::interrupted().get() {
+        if reovim_base::editor_globals::got_int() {
             aborted = true;
         } else if matches!(character, 10 | 13) {
             character = 0;
@@ -2380,7 +2375,7 @@ export!(safe reovim_paste_repeat,(count:i32)->(),h,{
     let mut line: Vec<u8> = Vec::with_capacity(32);
     let mut aborted = false;
     host::no_mapping().add(1);
-    host::interrupted().set(false);
+    reovim_base::editor_globals::set_got_int(false);
     while !aborted {
         let mut byte = super::reader::reovim_vgetorpeek(true) as u8;
         if byte == 128 {
@@ -2403,7 +2398,7 @@ export!(safe reovim_paste_repeat,(count:i32)->(),h,{
         } else {
             line.push(byte);
         }
-        aborted = host::interrupted().get();
+        aborted = reovim_base::editor_globals::got_int();
     }
     host::no_mapping().add(-1);
     if !aborted && count > 0 {
@@ -2443,15 +2438,15 @@ fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
         && read <= 0
         && !reovim_base::editor_globals::ignore_script()
     {
-        let (nread, byte) = if host::interrupted().get() {
+        let (nread, byte) = if reovim_base::editor_globals::got_int() {
             (-1, 0)
         } else {
             host::read_script_byte(script_file())
         };
         read = nread;
-        if host::interrupted().get() || read != 1 {
+        if reovim_base::editor_globals::got_int() || read != 1 {
             reovim_closescript();
-            if host::interrupted().get() {
+            if reovim_base::editor_globals::got_int() {
                 escape = true;
             } else {
                 return -1;
@@ -2464,7 +2459,7 @@ fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
         }
     }
     if read <= 0 {
-        if host::interrupted().get() {
+        if reovim_base::editor_globals::got_int() {
             drain_interrupted_input();
             return i32::from(escape);
         }

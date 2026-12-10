@@ -1931,12 +1931,6 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<*mut c_void>()
     }
-    pub(crate) fn interrupted() -> *const bool {
-        crate::startup::globals_retired::got_int
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
     pub(crate) fn detach(channel: u64, force: bool, error: *mut ApiError) {
         // SAFETY: `nvim__chan_set_detach` runs on the editor main thread with valid `error`.
         unsafe { reovim_api_direct_nvim__chan_set_detach(channel, force, error) }
@@ -2068,12 +2062,6 @@ pub(crate) mod commandline_native {
     #[inline]
     pub(crate) fn recursive() -> *mut i32 {
         commandline_recursive_ptr()
-    }
-    #[inline]
-    pub(crate) fn interrupted() -> *mut bool {
-        crate::startup::globals_retired::got_int
-            .get()
-            .cast::<bool>()
     }
     #[inline]
     pub(crate) fn repeat() -> *mut *mut u8 {

@@ -271,10 +271,6 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
 
 static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
     options: core::ptr::null(),
-    interrupted: crate::startup::globals_retired::got_int
-        .get()
-        .cast_const()
-        .cast::<bool>(),
     breakcheck: fs_breakcheck,
     expand: expand_wildcards,
     exists: crate::filesystem::reovim_os_path_exists,

@@ -536,7 +536,7 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
     unsafe {
         let report = *super::ex_cmds_retired::printing_native::report();
         let key_typed = *super::ex_cmds_retired::printing_native::key_typed();
-        let interrupted = *super::ex_cmds_retired::printing_native::interrupted();
+        let interrupted = reovim_base::editor_globals::got_int();
         if should_report_sub_message(subs, lines, report, key_typed, count_only)
             && crate::message::reovim_messaging()
         {
@@ -712,7 +712,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
         reovim_base::editor_globals::set_global_busy(1);
         loop {
             // Native polling/command callbacks can mutate the shared interrupt flag.
-            if *super::ex_cmds_retired::printing_native::interrupted() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let line = crate::storage::memline::reovim_ml_first_marked();

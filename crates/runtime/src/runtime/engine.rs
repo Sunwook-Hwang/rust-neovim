@@ -457,7 +457,7 @@ pub(crate) fn reovim_do_source_ext(
             // A recursive source may grow the script table.
             finish_profile(scripts::script(retired::current_sctx().id), wait);
         }
-        if retired::got_int() {
+        if reovim_base::editor_globals::got_int() {
             retired::source_message(4, None);
         }
         reovim_estack_pop();
@@ -466,7 +466,7 @@ pub(crate) fn reovim_do_source_ext(
             retired::source_time_message(fname, &mut start);
             crate::upcalls_features::reovim_upcall_feat_prof_time_pop(relative);
         }
-        let post = !retired::got_int();
+        let post = !reovim_base::editor_globals::got_int();
         if saved_break_level > reovim_base::editor_globals::ex_nesting_level()
             && reovim_base::editor_globals::debug_break_level()
                 == reovim_base::editor_globals::ex_nesting_level()

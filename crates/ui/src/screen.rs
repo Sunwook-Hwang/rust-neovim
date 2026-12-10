@@ -127,10 +127,6 @@ pub struct Screen;
 
 impl Screen {
     #[inline(always)]
-    pub(crate) fn interrupted(&self) -> *mut bool {
-        crate::startup::globals_retired::got_int.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn display_flags(&self) -> *const u32 {
         crate::startup::globals_retired::dy_flags
             .get()
@@ -3792,8 +3788,8 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         };
         let buf_ptr = buf_handle.as_ptr();
         let buf_ref = buf_handle.as_live();
-        let saved_interrupt = *h.interrupted();
-        *h.interrupted() = false;
+        let saved_interrupt = reovim_base::editor_globals::got_int();
+        reovim_base::editor_globals::set_got_int(false);
         let mut timeout =
             crate::profile::reovim_profile_setlimit(*REDRAW_TIME, crate::os_time::reovim_os_hrtime);
         crate::syntax::reovim_syn_set_timeout(&mut timeout);
@@ -3927,8 +3923,8 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         if number_width_before != win.read(win::NRWIDTH) && !terminal.is_null() {
             crate::value::window::eval_retired::reovim_window_terminal_size(terminal);
         }
-        if !*h.interrupted() {
-            *h.interrupted() = saved_interrupt;
+        if !reovim_base::editor_globals::got_int() {
+            reovim_base::editor_globals::set_got_int(saved_interrupt);
         }
     }
 }

@@ -106,11 +106,6 @@ pub(super) fn verbose_level() -> i64 {
 }
 
 #[inline]
-pub(super) fn got_int() -> bool {
-    read_global(&crate::startup::globals_retired::got_int)
-}
-
-#[inline]
 pub(super) fn ignore_case_file() -> bool {
     read_global::<i32, _>(&crate::startup::globals_retired::p_fic) != 0
 }

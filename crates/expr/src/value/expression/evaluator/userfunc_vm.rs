@@ -775,7 +775,7 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
             Stmt::BackJump { target } => {
                 crate::value::expression::safe_tv::fast_breakcheck();
                 pc = *target;
-                super::host_got_int()
+                reovim_base::editor_globals::got_int()
             }
             Stmt::PushFinally { finally_pc } => {
                 body.enter_try();

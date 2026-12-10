@@ -317,7 +317,6 @@ impl ArgList {
 #[repr(C)]
 struct Host {
     global: *mut ArgList,
-    interrupted: *const bool,
     lock_error: fn(),
     adjust_slashes: Option<fn(*mut u8)>,
     win_index_invalid: usize,
@@ -552,10 +551,6 @@ pub mod retired {
             global: crate::startup::globals_retired::global_alist
                 .get()
                 .cast::<ArgList>(),
-            interrupted: crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>(),
             lock_error,
             #[cfg(windows)]
             adjust_slashes: Some(slash_adjust),
@@ -659,7 +654,7 @@ pub mod retired {
                 &[]
             };
             for (i, &name) in file_slice.iter().enumerate() {
-                if *h.interrupted {
+                if reovim_base::editor_globals::got_int() {
                     for &remaining in &file_slice[i..] {
                         reovim_xfree(remaining.cast());
                     }

@@ -518,10 +518,10 @@ fn wait_live(lp: LiveProc<'_>, ms: i32, mut events: *mut q::Queue) -> i32 {
     // SAFETY: `lp` is a live `Proc` on the event loop thread; `got_int` is main-thread state.
     unsafe {
         until(ev_loop, events, ms as i64, || {
-            *proc_host::proc_hf::got_int() || lp.read_field::<i32>(proc_host::REFCOUNT) == 1
+            reovim_base::editor_globals::got_int() || lp.read_field::<i32>(proc_host::REFCOUNT) == 1
         });
-        if *proc_host::proc_hf::got_int() {
-            *proc_host::proc_hf::got_int() = false;
+        if reovim_base::editor_globals::got_int() {
+            reovim_base::editor_globals::set_got_int(false);
             stop_live(lp);
             if ms == -1 {
                 until(ev_loop, events, -1, || {

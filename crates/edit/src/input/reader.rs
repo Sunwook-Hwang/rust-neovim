@@ -662,7 +662,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                     buffer::reovim_read_readbuffers(advance)
                 }
             };
-            if character != 0 && !*crate::input::state::state_hf::interrupted() {
+            if character != 0 && !reovim_base::editor_globals::got_int() {
                 if advance {
                     reovim_base::editor_globals::set_key_stuffed(true);
                 }
@@ -696,7 +696,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         reovim_base::editor_globals::set_ctrl_c_interrupts(true);
                     }
                     let mut key_length = 0;
-                    if *crate::input::state::state_hf::interrupted() {
+                    if reovim_base::editor_globals::got_int() {
                         character = buffer::reovim_inchar((*t).bytes, (*t).capacity - 1, 0);
                         character = if (character != 0 || (*t).mapped != 0)
                             && *crate::input::state::state_hf::mode() & 24 != 0

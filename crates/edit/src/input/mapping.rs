@@ -705,7 +705,7 @@ export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
     if host::filter_message((*entry).keys) && host::filter_message((*entry).text)
         && ((*entry).description.is_null() || host::filter_message((*entry).description)) {return;}
     if reovim_base::editor_globals::msg_col()>0 || reovim_base::editor_globals::msg_silent()!=0 {
-        host::put_character(i32::from(KEY_NL));if crate::value::normal_mode::got_int_active() {return;}
+        host::put_character(i32::from(KEY_NL));if reovim_base::editor_globals::got_int() {return;}
     }
     let mut modes=[0u8;7];
     let mut length=format_map_mode_chars((*entry).mode,&mut modes);
@@ -783,9 +783,9 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
             if print {host::message_start();}
             if (*args).unique && maps==buffer_maps && has_lhs && has_rhs && maptype!=MAPTYPE_UNMAP {
                 for index in 0..bucket_count(abbreviation) {
-                    if crate::value::normal_mode::got_int_active() {break;}
+                    if reovim_base::editor_globals::got_int() {break;}
                     let mut entry=if abbreviation {*host::global_abbreviation()} else {*host::global_maps().add(index)};
-                    while !entry.is_null() && !crate::value::normal_mode::got_int_active() {
+                    while !entry.is_null() && !reovim_base::editor_globals::got_int() {
                         if (*entry).mode & mode!=0 && (*entry).key_length==length
                             && core::slice::from_raw_parts((*entry).keys,lhs_bytes.len()) == lhs_bytes {
                             result=6;break 'finish;
@@ -796,9 +796,9 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
             }
             if maps!=buffer_maps && !has_rhs && maptype!=MAPTYPE_UNMAP {
                 for index in 0..bucket_count(abbreviation) {
-                    if crate::value::normal_mode::got_int_active() {break;}
+                    if reovim_base::editor_globals::got_int() {break;}
                     let mut entry= *head(reovim_state::typed_refs::BufferRef::from_raw(buffer),true,abbreviation,index);
-                    while !entry.is_null() && !crate::value::normal_mode::got_int_active() {
+                    while !entry.is_null() && !reovim_base::editor_globals::got_int() {
                         if (*entry).simplified==0 && (*entry).mode & mode!=0
                             && (!has_lhs || { let n = (*entry).key_length.min(length) as usize; core::slice::from_raw_parts((*entry).keys,n) == &lhs_bytes[..n] }) {
                             reovim_showmap(entry,true);did_local=true;
@@ -808,14 +808,14 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                 }
             }
             for round in 0..if maptype==MAPTYPE_UNMAP && !lhs_only {2} else {1} {
-                if did_it || crate::value::normal_mode::got_int_active() {break;}
+                if did_it || reovim_base::editor_globals::got_int() {break;}
                 let (start,end)=if (round==0 && has_lhs) || abbreviation {
                     let start=if abbreviation {0} else {hash(mode,i32::from(lhs_bytes[0]))};(start,start+1)
                 } else {(0,MAPHASH_BUCKETS)};
                 for index in start..end {
-                    if crate::value::normal_mode::got_int_active() {break;}
+                    if reovim_base::editor_globals::got_int() {break;}
                     let mut link=if abbreviation {abbreviations} else {maps.add(index)};
-                    while !(*link).is_null() && !crate::value::normal_mode::got_int_active() {
+                    while !(*link).is_null() && !reovim_base::editor_globals::got_int() {
                         let entry= *link;
                         if (*entry).mode & mode==0 {link=ptr::addr_of_mut!((*entry).next);continue;}
                         if !has_lhs {

@@ -54,10 +54,6 @@ pub struct MemFile {
 /// `offsetof(buf_T, b_ml.ml_mfp)`.
 pub const BUFFER_MEMFILE: usize = 16;
 #[inline(always)]
-pub fn interrupt() -> *mut bool {
-    crate::startup::globals_retired::got_int.get().cast()
-}
-#[inline(always)]
 pub fn write_error() -> *mut bool {
     crate::startup::globals_retired::did_swapwrite_msg
         .get()
@@ -468,12 +464,12 @@ pub unsafe extern "C" fn reovim_mf_free(m: *mut MemFile, b: *mut Block) {
 pub unsafe extern "C-unwind" fn reovim_mf_sync(m: *mut MemFile, flags: i32) -> i32 {
     // SAFETY: Caller guarantees `m` is live and its active block map holds valid `Block` pointers.
     unsafe {
-        let saved = *interrupt();
+        let saved = reovim_base::editor_globals::got_int();
         if (*m).fd < 0 {
             (*m).dirty = 0;
             return 0;
         }
-        *interrupt() = false;
+        reovim_base::editor_globals::set_got_int(false);
         let mut status = 1;
         let mut b: *mut Block = ptr::null_mut();
         let mut i = 0usize;
@@ -498,7 +494,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(m: *mut MemFile, flags: i32) -> i
                 } else if *recursive() == 0 {
                     os_breakcheck();
                 }
-                if *interrupt() {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
             }
@@ -516,7 +512,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(m: *mut MemFile, flags: i32) -> i
         {
             status = 0;
         }
-        *interrupt() |= saved;
+        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
         status
     }
 }

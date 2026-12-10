@@ -19,10 +19,6 @@ use std::ffi::CString;
 
 use crate::startup::globals_retired;
 
-const fn got_int_ptr() -> *const bool {
-    globals_retired::got_int.get().cast_const().cast::<bool>()
-}
-
 const fn p_verbose_ptr() -> *const i64 {
     globals_retired::p_verbose.get().cast_const().cast::<i64>()
 }
@@ -49,7 +45,7 @@ fn version_msg_wrap(s: &CStr, wrap: bool) {
     // SAFETY: `s` is a valid NUL-terminated `&CStr` and editor message/interrupt globals are live.
     unsafe {
         let width = vim_strsize(text(s)) + if wrap { 2 } else { 0 };
-        let got_int = *got_int_ptr();
+        let got_int = reovim_base::editor_globals::got_int();
         if should_wrap_message(
             got_int,
             width,
@@ -59,7 +55,7 @@ fn version_msg_wrap(s: &CStr, wrap: bool) {
         ) {
             msg_putchar(10);
         }
-        if !*got_int_ptr() {
+        if !reovim_base::editor_globals::got_int() {
             if wrap {
                 msg_puts(text(c"["));
             }
@@ -130,7 +126,7 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
         };
         let mut cur_row = 1;
         for i in 0..rows * cols {
-            if *got_int_ptr() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let idx = i / cols + i % cols * rows;

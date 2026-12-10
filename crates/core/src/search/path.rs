@@ -196,7 +196,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             {
                                 if kind != 3 && action == 4 && file.matched {
                                     super::message_char(10);
-                                    if !*crate::value::host::got_int() {
+                                    if !reovim_base::editor_globals::got_int() {
                                         super::retired::emit_path_ui(
                                             super::retired::PathUiEvent::HomeReplace(
                                                 core::ffi::CStr::from_ptr(new_name.cast()),
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         }
                         shown = true;
                         while displayed_depth < (active.len() as i32 - 1)
-                            && !*crate::value::host::got_int()
+                            && !reovim_base::editor_globals::got_int()
                         {
                             displayed_depth += 1;
                             for _ in 0..displayed_depth {
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             ));
                             super::retired::emit_path_ui(super::retired::PathUiEvent::ArrowNewline);
                         }
-                        if !*crate::value::host::got_int() {
+                        if !reovim_base::editor_globals::got_int() {
                             for _ in 0..=displayed_depth {
                                 super::retired::emit_path_ui(super::retired::PathUiEvent::Indent);
                             }
@@ -536,7 +536,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if shown {
                                     super::message_char(10);
                                 }
-                                if !*crate::value::host::got_int() && !current_name.is_null() {
+                                if !reovim_base::editor_globals::got_int()
+                                    && !current_name.is_null()
+                                {
                                     super::retired::emit_path_ui(
                                         super::retired::PathUiEvent::HomeReplace(
                                             core::ffi::CStr::from_ptr(current_name.cast()),
@@ -546,7 +548,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 previous_name = current_name;
                             }
                             shown = true;
-                            if !*crate::value::host::got_int() {
+                            if !reovim_base::editor_globals::got_int() {
                                 let (file, lnum) = if let Some(last) = active.last_mut() {
                                     (last.file, &mut last.line as *mut i32)
                                 } else {
@@ -671,7 +673,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 if action == 5 {
                     crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false);
                 }
-                if *crate::value::host::got_int()
+                if reovim_base::editor_globals::got_int()
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
                 {
                     break;
@@ -718,7 +720,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     });
                 }
             } else if !found && action != 5 && !silent {
-                if *crate::value::host::got_int()
+                if reovim_base::editor_globals::got_int()
                     || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
                 {
                     super::search_error(super::SearchErrorKind::Interrupted);

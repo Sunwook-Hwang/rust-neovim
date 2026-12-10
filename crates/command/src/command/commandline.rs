@@ -378,7 +378,7 @@ pub unsafe fn reovim_do_cmdline(
                 if stack.loop_flags & 6 != 0 {
                     stack.loop_flags &= !6;
                     if reovim_base::editor_globals::did_emsg() == 0
-                        && !*ex_exc::interrupted()
+                        && !reovim_base::editor_globals::got_int()
                         && !reovim_base::editor_globals::did_throw()
                         && stack.index >= 0
                         && stack.flags[stack.index as usize] & 24 != 0
@@ -429,20 +429,20 @@ pub unsafe fn reovim_do_cmdline(
                     },
                 );
                 reovim_base::editor_globals::set_did_emsg(0);
-                *commandline_native::interrupted() = false;
+                reovim_base::editor_globals::set_got_int(false);
                 reovim_base::editor_globals::set_did_throw(false);
                 stack.flags[stack.index as usize] |= 514;
             }
             reovim_base::editor_globals::set_trylevel(initial_try + stack.try_level);
             if reovim_base::editor_globals::trylevel() == 0
                 && reovim_base::editor_globals::did_emsg() == 0
-                && !*ex_exc::interrupted()
+                && !reovim_base::editor_globals::got_int()
                 && !reovim_base::editor_globals::did_throw()
             {
                 reovim_base::editor_globals::set_force_abort(false);
             }
             reovim_do_intthrow((&mut stack as *mut ConditionalStack).cast());
-            if ((*ex_exc::interrupted()
+            if ((reovim_base::editor_globals::got_int()
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && reovim_base::editor_globals::force_abort())
                 || reovim_base::editor_globals::did_throw())
@@ -461,7 +461,7 @@ pub unsafe fn reovim_do_cmdline(
         reovim_base::editor_globals::set_did_emsg_syntax(false);
         clear_lines(&mut lines);
         if stack.index >= 0 {
-            if !*ex_exc::interrupted()
+            if !reovim_base::editor_globals::got_int()
                 && !reovim_base::editor_globals::did_throw()
                 && !reovim_aborting()
                 && ((equal(commandline_native::source_getter())
@@ -503,7 +503,7 @@ pub unsafe fn reovim_do_cmdline(
         if reovim_base::editor_globals::trylevel() == 0 {
             if reovim_base::editor_globals::did_throw() {
                 reovim_handle_did_throw();
-            } else if *ex_exc::interrupted()
+            } else if reovim_base::editor_globals::got_int()
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && reovim_base::editor_globals::force_abort())
             {
@@ -688,13 +688,13 @@ impl CompiledBody {
             reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
             if reovim_base::editor_globals::trylevel() == 0
                 && reovim_base::editor_globals::did_emsg() == 0
-                && !*ex_exc::interrupted()
+                && !reovim_base::editor_globals::got_int()
                 && !reovim_base::editor_globals::did_throw()
             {
                 reovim_base::editor_globals::set_force_abort(false);
             }
             reovim_do_intthrow(stack);
-            *ex_exc::interrupted()
+            reovim_base::editor_globals::got_int()
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && reovim_base::editor_globals::force_abort())
                 || reovim_base::editor_globals::did_throw()
@@ -713,7 +713,7 @@ impl CompiledBody {
         unsafe {
             PendingTry {
                 errors: reovim_base::editor_globals::take_did_emsg(),
-                interrupted: mem::replace(&mut *commandline_native::interrupted(), false),
+                interrupted: reovim_base::editor_globals::take_got_int(),
                 thrown: {
                     let thrown = reovim_base::editor_globals::did_throw();
                     reovim_base::editor_globals::set_did_throw(false);
@@ -738,11 +738,11 @@ impl CompiledBody {
             reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
             if let Some(pending) = pending {
                 let own = reovim_base::editor_globals::did_emsg() != 0
-                    || *ex_exc::interrupted()
+                    || reovim_base::editor_globals::got_int()
                     || reovim_base::editor_globals::did_throw();
                 if resume && !own {
                     reovim_base::editor_globals::set_did_emsg(pending.errors);
-                    *commandline_native::interrupted() = pending.interrupted;
+                    reovim_base::editor_globals::set_got_int(pending.interrupted);
                     reovim_base::editor_globals::set_did_throw(pending.thrown);
                     if pending.thrown {
                         *ex_exc::current() = pending.exception;
@@ -754,7 +754,7 @@ impl CompiledBody {
                     );
                 }
             }
-            *ex_exc::interrupted()
+            reovim_base::editor_globals::got_int()
                 || (reovim_base::editor_globals::did_emsg() != 0
                     && reovim_base::editor_globals::force_abort())
                 || reovim_base::editor_globals::did_throw()
@@ -770,7 +770,7 @@ impl CompiledBody {
             if reovim_base::editor_globals::trylevel() == 0 {
                 if reovim_base::editor_globals::did_throw() {
                     reovim_handle_did_throw();
-                } else if *ex_exc::interrupted()
+                } else if reovim_base::editor_globals::got_int()
                     || (reovim_base::editor_globals::did_emsg() != 0
                         && reovim_base::editor_globals::force_abort())
                 {

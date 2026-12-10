@@ -5,7 +5,7 @@ use crate::{
     spell_characters as characters, spell_dictionary as dictionary, spell_language as language,
     spell_models::{Language, Slang},
     spell_suggest_list::win_lang_slice,
-    spell_wordfile::{check_interrupt, copy_cstr_buf, cstr_bytes, got_int},
+    spell_wordfile::{check_interrupt, copy_cstr_buf, cstr_bytes},
     upcalls::{
         reovim_upcall_l2_undo_global_ptr, reovim_upcall_l2_undo_msg_end as msg_end,
         reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
@@ -326,7 +326,7 @@ fn prefixes_safe(
     }
     let mut depth: i32 = 0;
     current[0] = 1;
-    while depth >= 0 && !got_int() {
+    while depth >= 0 && !reovim_base::editor_globals::got_int() {
         let d = depth as usize;
         let mut node = indices[d];
         let length = i32::from(lang.sl_ptrie.byts[node as usize]);
@@ -475,7 +475,10 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
             let mut depth: i32 = 0;
             indices[0] = 0;
             current[0] = 1;
-            while depth >= 0 && !got_int() && (pattern.is_none() || !is_compl_interrupted()) {
+            while depth >= 0
+                && !reovim_base::editor_globals::got_int()
+                && (pattern.is_none() || !is_compl_interrupted())
+            {
                 let d = depth as usize;
                 let (limit, node_idx, code, next_val) = {
                     let trie = if round == 1 {
@@ -565,7 +568,7 @@ fn info() {
         msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         msg_start();
         for (i, lp) in langs.iter().enumerate() {
-            if got_int() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let slang = lang_slang(lp);
@@ -654,7 +657,9 @@ fn replace() {
         let wrap = *p_ws != 0;
         *p_ws = 0;
         loop {
-            if got_int() || do_search(pattern_buf.as_mut_ptr(), length) == 0 || !undo_save_cursor()
+            if reovim_base::editor_globals::got_int()
+                || do_search(pattern_buf.as_mut_ptr(), length) == 0
+                || !undo_save_cursor()
             {
                 break;
             }

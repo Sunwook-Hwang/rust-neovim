@@ -28,7 +28,11 @@ macro_rules! export_safe {
         }
     };
 }
-export_safe!(pub reovim_aborting,()->bool,{(reovim_base::editor_globals::did_emsg()!=0 && reovim_base::editor_globals::force_abort()) || *exc::interrupted() || reovim_base::editor_globals::did_throw()});
+pub extern "C-unwind" fn reovim_aborting() -> bool {
+    (reovim_base::editor_globals::did_emsg() != 0 && reovim_base::editor_globals::force_abort())
+        || reovim_base::editor_globals::got_int()
+        || reovim_base::editor_globals::did_throw()
+}
 pub extern "C-unwind" fn reovim_update_force_abort() {
     if retired::exc::get_cause_abort() {
         reovim_base::editor_globals::set_force_abort(true);

@@ -148,7 +148,7 @@ fn mark_stack_roots(s: &mut Stack, id: i32) -> bool {
             if l.has_user {
                 let mut e = l.first;
                 let mut n = 1;
-                while !retired::got_int() && n <= l.count && !e.is_null() {
+                while !reovim_base::editor_globals::got_int() && n <= l.count && !e.is_null() {
                     if TypvalRef::from_ref(&(*e).user).is_complex()
                         && crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(
                             &raw mut (*e).user,

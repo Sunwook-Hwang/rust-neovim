@@ -179,10 +179,7 @@ pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr
         let ns = group_get_ns(group);
         message(0, ptr::null());
         while let Some(buf_ref) = BufferRef::from_raw(buffer)
-            && !*crate::startup::globals_retired::got_int
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            && !reovim_base::editor_globals::got_int()
         {
             if buf_has_signs(buf_ref) {
                 message(1, ptr::null());

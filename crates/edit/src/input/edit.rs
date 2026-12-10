@@ -489,8 +489,7 @@ export!(safe reovim_prompt_curpos_editable,()->bool,h,{let p=&*reovim_state::typ
 export!(reovim_truncate_spaces,(text:*mut u8,length:usize)->(),h,{let mut index=(length as i32).wrapping_sub(1);while index>=0&&matches!(*text.add(index as usize),b' '|b'\t'){if *crate::input::state::state_hf::mode()&0x100!=0{reovim_replace_join(0);}index-=1;}*text.add((index+1)as usize)=0;});
 export!(safe reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&character){let text=[b'0',b'0'+(character/10) as u8,b'0'+(character%10) as u8,0];super::buffer::reovim_AppendToRedobuff(text.as_ptr());}else{super::buffer::reovim_AppendCharToRedobuff(character);}});
 export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
-    let interrupted=crate::input::state::state_hf::interrupted().cast_mut();
-    if *interrupted{return 3;}
+    if reovim_base::editor_globals::got_int(){return 3;}
     *crate::input::buffer::buffer_hf::no_mapping()+=1;
     let mut decoder = LiteralDecoder::new();
     let mut nc;
@@ -534,7 +533,7 @@ export!(safe reovim_get_literal,(no_simplify:bool)->i32,h,{
         super::buffer::reovim_vungetc(nc);
         reovim_base::editor_globals::set_mod_mask(0);
     }
-    *interrupted = false;
+    reovim_base::editor_globals::set_got_int(false);
     cc
 });
 

@@ -71,11 +71,7 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 }
                 found = true;
                 retired::msg_putchar(b'\n' as i32);
-                if *crate::startup::globals_retired::got_int
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 let mut spaces = 4;
@@ -207,11 +203,7 @@ pub(crate) fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg((*cmd).context);
                 }
                 retired::line_breakcheck();
-                if *crate::startup::globals_retired::got_int
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
                 i += 1;

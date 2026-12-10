@@ -122,7 +122,7 @@ pub(crate) fn invoke_prompt_interrupt() -> bool {
     let mut ret = userfunc::empty_value();
     // SAFETY: `cb` is a valid initialized `Callback` and `got_int`/`argv`/`ret` are live on the main thread.
     let result = unsafe {
-        *crate::value::host::got_int().cast_mut() = false;
+        reovim_base::editor_globals::set_got_int(false);
         reovim_callback_call(&mut cb, 0, &mut argv, &mut ret)
     };
     safe_tv::clear_val(&mut ret);

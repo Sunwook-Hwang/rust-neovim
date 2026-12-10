@@ -1118,8 +1118,8 @@ fn outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
     let mut result = 0;
     let mut pos = 0usize;
     let mut plain = 0usize;
-    let saved = host::interrupt_val();
-    host::set_interrupt(false);
+    let saved = reovim_base::editor_globals::got_int();
+    reovim_base::editor_globals::set_got_int(false);
     if history {
         add_history_bytes(bytes, highlight);
     }
@@ -1136,7 +1136,7 @@ fn outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
     } else {
         highlight
     };
-    while pos < bytes.len() && !host::interrupt_val() {
+    while pos < bytes.len() && !reovim_base::editor_globals::got_int() {
         let rest = &bytes[pos..];
         let size = cluster_slice(rest, true);
         if size > 1 {
@@ -1170,10 +1170,10 @@ fn outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
             pos += 1;
         }
     }
-    if (pos > plain || plain == 0) && !host::interrupt_val() {
+    if (pos > plain || plain == 0) && !reovim_base::editor_globals::got_int() {
         deliver_bytes(&bytes[plain..pos], highlight, history, bytes.is_empty());
     }
-    host::set_interrupt(host::interrupt_val() | saved);
+    reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
     result
 }
 
@@ -1331,15 +1331,15 @@ export!(reovim_msg_outtrans,(text:*const u8,highlight:i32,history:bool)->i32, {
 });
 export!(reovim_msg_outtrans_len,(text:*const u8,length:i32,highlight:i32,history:bool)->i32, {
     if length < 0 {
-        let saved = host::interrupt_val();
-        host::set_interrupt(false);
+        let saved = reovim_base::editor_globals::got_int();
+        reovim_base::editor_globals::set_got_int(false);
         if history {
             add_history_bytes(core::ffi::CStr::from_ptr(text.cast()).to_bytes(), highlight);
         }
-        if !host::interrupt_val() {
+        if !reovim_base::editor_globals::got_int() {
             deliver_bytes(&[], highlight, history, *text == 0);
         }
-        host::set_interrupt(host::interrupt_val() | saved);
+        reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
         0
     } else {
         let slice = core::slice::from_raw_parts(text, length as usize);
@@ -2662,7 +2662,7 @@ fn more_prompt(typed: i32) -> bool {
                     if confirm_used {
                         result = true;
                     } else {
-                        host::set_interrupt(true);
+                        reovim_base::editor_globals::set_got_int(true);
                         host::set_quit_more(true);
                     }
                     reovim_base::editor_globals::set_lines_left(rows - 1);
@@ -3227,7 +3227,7 @@ pub fn msg_trunc_buf(buf: &mut [u8], force: bool, highlight: i32) -> Option<&cor
 fn multiline_bytes(bytes: &[u8], highlight: i32, interrupt: bool, history: bool, clear: &mut bool) {
     let mut chunk_start = 0usize;
     for (i, &b) in bytes.iter().enumerate() {
-        if interrupt && host::interrupt_val() {
+        if interrupt && reovim_base::editor_globals::got_int() {
             return;
         }
         if matches!(b, b'\n' | b'\t' | b'\r' | 7) {
@@ -3392,7 +3392,7 @@ fn hit_return(newline: bool) {
         put_character(10, 0);
     }
     host::set_more(0);
-    if host::interrupt_val() {
+    if reovim_base::editor_globals::got_int() {
         puts_bytes(b"Interrupt: ", 0, false);
     }
     puts_bytes(
@@ -3494,11 +3494,11 @@ fn wait_return(redraw: i32) {
         if host::quit_more_val() {
             code = 13;
             host::set_quit_more(false);
-            host::set_interrupt(false);
+            reovim_base::editor_globals::set_got_int(false);
         } else if reovim_base::editor_globals::exmode_active() {
             puts_bytes(b" ", 0, false);
             code = 13;
-            host::set_interrupt(false);
+            reovim_base::editor_globals::set_got_int(false);
         } else if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() {
             code = 13;
         } else {
@@ -3523,12 +3523,12 @@ fn wait_return(redraw: i32) {
             {
                 hit_return(true);
                 loop {
-                    let interrupted = host::interrupt_val();
+                    let interrupted = reovim_base::editor_globals::got_int();
                     {
                         let _scope = WaitReturnInputScope::enter();
                         code = crate::upcalls_l5_input::reovim_upcall_l5i_buf_safe_vgetc();
                         if interrupted && reovim_base::editor_globals::global_busy() == 0 {
-                            host::set_interrupt(false);
+                            reovim_base::editor_globals::set_got_int(false);
                         }
                     }
                     if host::more_val() != 0 {
@@ -3544,7 +3544,7 @@ fn wait_return(redraw: i32) {
                             if host::quit_more_val() {
                                 code = 13;
                                 host::set_quit_more(false);
-                                host::set_interrupt(false);
+                                reovim_base::editor_globals::set_got_int(false);
                             } else if code != host::ignored_keys()[0] {
                                 code = host::ignored_keys()[0];
                                 hit_return(false);
@@ -5068,7 +5068,7 @@ fn print_line_bytes(bytes: &[u8], mut list: bool) {
         let mut emitted_eol = false;
 
         loop {
-            if host::interrupt_val() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             let sc;
@@ -5328,7 +5328,7 @@ fn more_lines(n: i32) {
         return;
     }
     let mut buf = [0u8; retired::MSG_BUF_LEN];
-    let len = format_more_lines_message(n, host::interrupt_val(), &mut buf);
+    let len = format_more_lines_message(n, reovim_base::editor_globals::got_int(), &mut buf);
     let text = core::ffi::CStr::from_bytes_until_nul(&buf[..=len]).unwrap_or(c"");
     if message_cstr(text, 0, false, false) {
         keep_message_bytes(Some(text.to_bytes()), 0);
@@ -5636,16 +5636,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_quit_more(value: bool) {
         write_global(quit_more(), value);
-    }
-
-    #[inline]
-    pub(super) fn interrupt_val() -> bool {
-        read_global(interrupt())
-    }
-
-    #[inline]
-    pub(super) fn set_interrupt(value: bool) {
-        write_global(interrupt(), value);
     }
 
     #[inline]
