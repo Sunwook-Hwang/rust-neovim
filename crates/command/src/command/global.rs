@@ -264,9 +264,7 @@ pub(crate) fn reovim_ex_oldfiles(e: *mut Exarg) {
         }
         reovim_base::editor_globals::set_got_int(false);
         if (*dispatch_native::modifiers()).flags & IDS[5] != 0 {
-            *crate::startup::globals_retired::quit_more
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_quit_more(false);
             number = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
                 ptr::null_mut(),
                 0,

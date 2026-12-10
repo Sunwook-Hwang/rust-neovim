@@ -3743,7 +3743,7 @@ safe_internal!(reovim_command_line_check, (state:*mut c_void) -> i32, {
     *state_field::<i32>(state,0) = command_load(line,3);
     let previous = state_field::<*mut u8>(state,1);
     crate::allocation::xfree((*previous).cast()); *previous = ptr::null_mut();
-    *crate::options::host::command_redirect_off() = true; *crate::options::host::command_quit_more() = false; reovim_base::editor_globals::set_did_emsg(0);
+    *crate::options::host::command_redirect_off() = true; reovim_base::editor_globals::set_quit_more(false); reovim_base::editor_globals::set_did_emsg(0);
     if reovim_base::editor_globals::ex_normal_busy() == 0 && crate::options::host::command_stuff_empty() && *crate::options::host::command_typeahead_length() == 0 { *state_field::<bool>(state,4) = true; }
     crate::options::host::command_safe_state(load::<i32>(state_field::<c_void>(state,6),crate::options::EXPAND_FILE_COUNT)<=0);
     let text = command_load::<*mut u8>(line,0);

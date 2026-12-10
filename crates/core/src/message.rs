@@ -2319,7 +2319,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                             pos = 0;
                             saved_start = 0;
                         }
-                        if host::quit_more_val() {
+                        if reovim_base::editor_globals::quit_more() {
                             return;
                         }
                     }
@@ -2674,7 +2674,7 @@ fn more_prompt(typed: i32) -> bool {
                         result = true;
                     } else {
                         reovim_base::editor_globals::set_got_int(true);
-                        host::set_quit_more(true);
+                        reovim_base::editor_globals::set_quit_more(true);
                     }
                     reovim_base::editor_globals::set_lines_left(rows - 1);
                 }
@@ -2792,7 +2792,7 @@ fn more_prompt(typed: i32) -> bool {
     reovim_base::editor_globals::set_mode_displayed(false);
     host::set_state(old_state);
     host::set_mouse();
-    if host::quit_more_val() {
+    if reovim_base::editor_globals::quit_more() {
         reovim_base::editor_globals::set_msg_row(rows - 1);
         reovim_base::editor_globals::set_msg_col(0);
     }
@@ -3502,9 +3502,9 @@ fn wait_return(redraw: i32) {
         host::set_redirect_off(true);
         let old_state = host::state_val();
         let mut code;
-        if host::quit_more_val() {
+        if reovim_base::editor_globals::quit_more() {
             code = 13;
-            host::set_quit_more(false);
+            reovim_base::editor_globals::set_quit_more(false);
             reovim_base::editor_globals::set_got_int(false);
         } else if reovim_base::editor_globals::exmode_active() {
             puts_bytes(b" ", 0, false);
@@ -3552,9 +3552,9 @@ fn wait_return(redraw: i32) {
                                 code = host::ignored_keys()[0];
                                 reovim_base::editor_globals::set_msg_col(0);
                             }
-                            if host::quit_more_val() {
+                            if reovim_base::editor_globals::quit_more() {
                                 code = 13;
-                                host::set_quit_more(false);
+                                reovim_base::editor_globals::set_quit_more(false);
                                 reovim_base::editor_globals::set_got_int(false);
                             } else if code != host::ignored_keys()[0] {
                                 code = host::ignored_keys()[0];
@@ -5634,16 +5634,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_more(value: i32) {
         write_global(more(), value);
-    }
-
-    #[inline]
-    pub(super) fn quit_more_val() -> bool {
-        read_global(quit_more())
-    }
-
-    #[inline]
-    pub(super) fn set_quit_more(value: bool) {
-        write_global(quit_more(), value);
     }
 
     #[inline]

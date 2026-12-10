@@ -145,7 +145,6 @@ pub(crate) use crate::startup::globals_retired::p_wmh;
 use crate::startup::globals_retired::p_wmnu;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::pum_want;
-use crate::startup::globals_retired::quit_more;
 use crate::startup::globals_retired::redir_off;
 pub(crate) use crate::startup::globals_retired::sandbox;
 use crate::startup::globals_retired::search_match_endcol;
@@ -1864,10 +1863,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn command_redirect_off() -> *mut bool {
         redir_off.get().cast()
-    }
-    #[inline(always)]
-    pub fn command_quit_more() -> *mut bool {
-        quit_more.get().cast()
     }
     #[inline(always)]
     pub fn command_mouse_release_keys() -> *const i32 {

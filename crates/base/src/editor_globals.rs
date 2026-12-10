@@ -223,6 +223,7 @@ static MSG_NOWAIT: AtomicBool = AtomicBool::new(false);
 static MSG_NO_MORE: AtomicBool = AtomicBool::new(false);
 static EXEC_FROM_REG: AtomicBool = AtomicBool::new(false);
 static CHECK_CSTACK: AtomicBool = AtomicBool::new(false);
+static QUIT_MORE: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2925,6 +2926,18 @@ pub fn set_check_cstack(value: bool) {
     CHECK_CSTACK.store(value, Ordering::Relaxed);
 }
 
+/// True when the user answered `q` at the more-prompt: pending output is dropped until the next command.
+#[inline]
+pub fn quit_more() -> bool {
+    QUIT_MORE.load(Ordering::Relaxed)
+}
+
+/// Set the quit-at-more-prompt flag.
+#[inline]
+pub fn set_quit_more(value: bool) {
+    QUIT_MORE.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3954,6 +3967,16 @@ mod tests {
         set_check_cstack(false);
         assert!(!check_cstack());
         set_check_cstack(base);
+    }
+
+    #[test]
+    fn quit_more_set_clear_roundtrip() {
+        let base = quit_more();
+        set_quit_more(true);
+        assert!(quit_more());
+        set_quit_more(false);
+        assert!(!quit_more());
+        set_quit_more(base);
     }
 
     #[test]

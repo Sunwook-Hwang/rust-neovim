@@ -1921,7 +1921,6 @@ pub static pum_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
 ]));
 pub static pum_want: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
-pub static quit_more: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static rdb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static recoverymode: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

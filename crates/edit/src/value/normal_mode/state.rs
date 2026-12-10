@@ -364,14 +364,6 @@ fn normal_check_stuff_buffer() {
     }
 }
 
-fn quit_more_get_or_clear(clear: bool) -> bool {
-    if clear {
-        swap_global(&globals::quit_more, false)
-    } else {
-        read_global::<bool, _>(&globals::quit_more)
-    }
-}
-
 fn normal_check_interrupt(s: &mut NormalState) {
     if !reovim_base::editor_globals::got_int() {
         s.previous_got_int = false;
@@ -387,7 +379,7 @@ fn normal_check_interrupt(s: &mut NormalState) {
     } else if reovim_base::editor_globals::global_busy() == 0
         || !reovim_base::editor_globals::exmode_active()
     {
-        if !quit_more_get_or_clear(false) {
+        if !reovim_base::editor_globals::quit_more() {
             buffer::reovim_vgetc();
         }
         reovim_base::editor_globals::set_got_int(false);
@@ -708,7 +700,7 @@ fn normal_check_inner(s: &mut NormalState) -> i32 {
     if !reovim_base::editor_globals::exmode_active() {
         reovim_base::editor_globals::set_msg_scroll(0);
     }
-    let _ = quit_more_get_or_clear(true);
+    reovim_base::editor_globals::set_quit_more(false);
     crate::input::state::reovim_state_no_longer_safe(None);
     if reovim_base::editor_globals::skip_redraw() || reovim_base::editor_globals::exmode_active() {
         reovim_base::editor_globals::set_skip_redraw(false);
