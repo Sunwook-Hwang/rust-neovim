@@ -17,7 +17,7 @@ use core::ffi::c_void;
 
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
 
-pub(super) struct Texts<const N: usize>([*const u8; N]);
+pub(super) struct Texts<const N: usize>(pub(super) [*const u8; N]);
 // SAFETY: immutable tables of pointers to process-lifetime C strings.
 unsafe impl<const N: usize> Sync for Texts<N> {}
 
@@ -39,16 +39,6 @@ pub(super) static ERROR_TEXTS: Texts<14> = Texts([
     (&raw const e_invalid_buffer_name_str).cast(),
     c"E160: Unknown sign command: %s".as_ptr().cast(),
     c"E156: Missing sign name".as_ptr().cast(),
-]);
-/// `reovim_sign_message_formats` (`PRIdLINENR` is `"d"`).
-pub(super) static MESSAGE_FORMATS: Texts<7> = Texts([
-    c"\n--- Signs ---".as_ptr().cast(),
-    c"Signs for %s:".as_ptr().cast(),
-    c"  name=%s".as_ptr().cast(),
-    c"  group=%s".as_ptr().cast(),
-    c"    line=%d  id=%u%s%s  priority=%d".as_ptr().cast(),
-    c" (not supported)".as_ptr().cast(),
-    c"E157: Invalid sign ID: %d".as_ptr().cast(),
 ]);
 
 // C entry points of the retired `sign.c`, calling the Rust controllers directly.

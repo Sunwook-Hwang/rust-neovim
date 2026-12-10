@@ -180,10 +180,6 @@ pub(crate) fn folding() -> unsafe extern "C" fn(*mut c_void, i32) -> bool {
     retired::reovim_match_folding
 }
 #[inline(always)]
-pub(crate) fn error_texts() -> *const *const u8 {
-    (&raw const retired::reovim_match_error_texts).cast()
-}
-#[inline(always)]
 pub(crate) fn trailing_error() -> *const u8 {
     (&raw const retired::e_trailing_arg).cast()
 }
@@ -1146,9 +1142,10 @@ pub(crate) enum MatchErrorArg<'a> {
 }
 
 pub(crate) fn report_match_error(err: MatchError, arg: MatchErrorArg<'_>) {
-    // SAFETY: `reovim_match_error_texts` has 16 static NUL-terminated entries matching `MatchError`.
+    let format = retired::reovim_match_error_texts.0[err.index()];
+    // SAFETY: every `reovim_match_error_texts` entry is a static NUL-terminated format and
+    // the text arguments are valid `&CStr`s.
     unsafe {
-        let format = core::slice::from_raw_parts(error_texts(), 16)[err.index()];
         match arg {
             MatchErrorArg::Plain if err == MatchError::MatchAddPosListArg => {
                 crate::message::typed_error(format, c"matchaddpos()".as_ptr().cast(), false);

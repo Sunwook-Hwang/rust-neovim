@@ -51,7 +51,7 @@ macro_rules! prid64 {
 }
 /// The error-text table: untranslated `N_()` literals and C error globals, in C order.
 #[repr(transparent)]
-pub struct Texts([*const u8; 16]);
+pub struct Texts(pub(super) [*const u8; 16]);
 // SAFETY: immutable pointers to static strings.
 unsafe impl Sync for Texts {}
 pub static reovim_match_error_texts: Texts = Texts([

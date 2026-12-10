@@ -228,10 +228,6 @@ pub(super) fn host_items() -> *mut NativeVec<SignHighlight> {
     retired::decor_items.get().cast()
 }
 #[inline(always)]
-pub(super) fn host_error_texts() -> *const *const u8 {
-    (&raw const retired::ERROR_TEXTS).cast()
-}
-#[inline(always)]
 pub(super) fn host_fold_open() -> unsafe extern "C-unwind" fn() {
     retired::foldOpenCursor
 }
@@ -242,10 +238,6 @@ pub(super) fn host_expand_offsets() -> [usize; 2] {
 #[inline(always)]
 pub(super) fn host_expand_contexts() -> [i32; 5] {
     [34, 0, 13, 2, 9]
-}
-#[inline(always)]
-pub(super) fn host_message_formats() -> *const *const u8 {
-    (&raw const retired::MESSAGE_FORMATS).cast()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1289,10 +1281,10 @@ pub(crate) fn report_plain_error(err: SignError) {
 }
 
 pub(crate) fn report_sign_error(err: SignError, text: &CStr) {
-    // SAFETY: `ERROR_TEXTS` has 14 static NUL-terminated entries and `text` is a valid `&CStr`.
+    let format = retired::ERROR_TEXTS.0[err.index()];
+    // SAFETY: every `ERROR_TEXTS` entry is a static NUL-terminated format and `text` is a
+    // valid `&CStr`.
     unsafe {
-        let texts = core::slice::from_raw_parts(host_error_texts(), 14);
-        let format = texts[err.index()];
         if err.is_plain_emsg() {
             crate::message::reovim_emsg(format);
         } else {
@@ -1302,10 +1294,13 @@ pub(crate) fn report_sign_error(err: SignError, text: &CStr) {
 }
 
 pub(crate) fn report_invalid_id(id: i32) {
-    // SAFETY: `MESSAGE_FORMATS[6]` is a static NUL-terminated `"E157: Invalid sign ID: %d"` format string.
+    // SAFETY: the format is a static NUL-terminated string taking one number.
     unsafe {
-        let formats = core::slice::from_raw_parts(host_message_formats(), 7);
-        crate::message::typed_error_value(formats[6], message_number(id as i64), false);
+        crate::message::typed_error_value(
+            c"E157: Invalid sign ID: %d".as_ptr().cast(),
+            message_number(id as i64),
+            false,
+        );
     }
 }
 
