@@ -95,10 +95,6 @@ pub(crate) mod retired;
 pub mod prompt_hf {
     use crate::startup::globals_retired as globals;
     #[inline(always)]
-    pub(crate) fn command_row() -> *mut i32 {
-        globals::cmdline_row.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn translate(text: *const u8) -> *const u8 {
         text
     }
@@ -304,7 +300,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             })
             .cast_mut();
         }
-        *prompt_hf::command_row() = reovim_base::editor_globals::msg_row();
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
         struct PromptInputGuard;
         impl Drop for PromptInputGuard {
             fn drop(&mut self) {

@@ -349,7 +349,7 @@ pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as r
 pub(crate) use qf_free_all as reovim_window_free_quickfix;
 pub(crate) use tagstack_clear_entry as reovim_window_clear_tag_entry;
 pub(crate) extern "C" fn reovim_window_clear_command_area() {
-    let cmd_row = super::host::cmdline_row_val();
+    let cmd_row = reovim_base::editor_globals::cmdline_row();
     let rows = super::host::rows_val();
     let columns = super::host::columns_val();
     // SAFETY: Accesses main-thread screen grid globals and clears the command line area.
@@ -913,7 +913,6 @@ pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_win;
 pub(crate) use crate::startup::globals_retired::aucmd_win_vec;
 use crate::startup::globals_retired::buffer_handles;
-pub(crate) use crate::startup::globals_retired::cmdline_row;
 use crate::startup::globals_retired::cmdline_win;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdwin_buf;
@@ -1179,10 +1178,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn columns() -> *const i32 {
         super::Columns.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_row() -> *mut i32 {
-        super::cmdline_row.get().cast()
     }
     #[inline(always)]
     pub fn split_below() -> *const i32 {

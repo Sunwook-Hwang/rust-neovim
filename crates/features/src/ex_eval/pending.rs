@@ -139,7 +139,7 @@ fn report_pending(action: i32, pending: i32, value: *mut c_void) {
         reovim_base::editor_globals::set_msg_scroll(1);
         (life::emit())(message, text);
         (life::puts())(c"\n".as_ptr().cast());
-        *life::command_row() = reovim_base::editor_globals::msg_row();
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
         reovim_base::editor_globals::adjust_no_wait_return(-1);
         if reovim_base::editor_globals::debug_break_level() > 0 {
             reovim_base::editor_globals::set_msg_silent(saved);

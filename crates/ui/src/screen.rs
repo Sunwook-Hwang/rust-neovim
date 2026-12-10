@@ -1407,7 +1407,7 @@ fn clear_screen(h: &Screen) {
             reovim_base::editor_globals::set_must_redraw(40);
         }
         crate::completion::reovim_compute_cmdrow();
-        reovim_base::editor_globals::set_msg_row(*COMMAND_ROW);
+        reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());
         reovim_base::editor_globals::set_msg_col(0);
         crate::message::reovim_msg_reset_scroll();
         reovim_base::editor_globals::set_msg_didany(false);
@@ -2135,7 +2135,9 @@ pub fn reovim_showmode() -> i32 {
             let saved_wait = reovim_base::editor_globals::need_wait_return();
             crate::message::reovim_msg_check_for_delay(false);
             let mut need_clear = reovim_base::editor_globals::clear_cmdline();
-            if reovim_base::editor_globals::clear_cmdline() && *COMMAND_ROW < host::rows_val() - 1 {
+            if reovim_base::editor_globals::clear_cmdline()
+                && reovim_base::editor_globals::cmdline_row() < host::rows_val() - 1
+            {
                 crate::message::reovim_msg_clr_cmdline();
             }
             reovim_msg_pos_mode();

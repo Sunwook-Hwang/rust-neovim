@@ -2732,7 +2732,7 @@ fn handle_swap_exists(old_buffer: Option<&BufferRef>) {
             reovim_base::editor_globals::set_msg_scroll(1);
             eval_retired::reovim_buffer_recover();
             crate::value::window::eval_retired::msg_puts(c"\n".as_ptr().cast());
-            *super::host::cmdline_row() = reovim_base::editor_globals::msg_row();
+            reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             do_modelines(0);
             super::host::cleanup_leave(cleanup);
         }

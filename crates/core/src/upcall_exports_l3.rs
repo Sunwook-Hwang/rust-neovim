@@ -488,9 +488,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
         );
         if mouse_used {
             selected = count + 1
-                - (*crate::startup::globals_retired::cmdline_row
-                    .get()
-                    .cast::<i32>()
+                - (reovim_base::editor_globals::cmdline_row()
                     - reovim_base::editor_globals::mouse_row());
         }
         reovim_base::editor_globals::set_lines_left(*crate::message::host::rows());

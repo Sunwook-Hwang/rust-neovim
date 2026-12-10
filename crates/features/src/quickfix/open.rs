@@ -114,7 +114,7 @@ fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
         return 0;
     };
     let tabline_height = window::reovim_tabline_height();
-    // SAFETY: `win` is a live `win_T*`, and `cmdline_row` / `current_win` are live on the editor main thread.
+    // SAFETY: `win` is a live `win_T*`, and `current_win` is live on the editor main thread.
     unsafe {
         window::reovim_win_goto(win.as_ptr());
         if resize && let Some(cur) = host::curwin_live() {
@@ -128,7 +128,7 @@ fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
                 win.hsep(),
                 win.status_height(),
                 tabline_height,
-                *host::cmdline_row(),
+                reovim_base::editor_globals::cmdline_row(),
             ) {
                 window::reovim_win_setheight_win(size, cur.as_ptr());
             }

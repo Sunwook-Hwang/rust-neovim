@@ -529,7 +529,7 @@ pub(super) fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: 
     } else {
         room = compute_status_drag_down_base_room(
             super::host::rows_val(),
-            super::host::cmdline_row_val(),
+            reovim_base::editor_globals::cmdline_row(),
             current.next().is_some(),
             super::host::command_height_val() as i32,
             global_stl_height(),
@@ -4073,7 +4073,7 @@ fn equal_frame_axis<const HEIGHT: bool>(
         let ro_frame = live_frame.as_ref();
         let minimum = frame_minimum_live::<HEIGHT>(ro_frame, no_window);
         extra_separator = if HEIGHT {
-            let cmdline_row = super::host::cmdline_row_val();
+            let cmdline_row = reovim_base::editor_globals::cmdline_row();
             i32::from(
                 (row + height >= cmdline_row && super::host::last_status_val() == 0)
                     || global_stl_height() > 0,
@@ -5507,7 +5507,7 @@ fn command_height() {
         });
     }
     win_comp_pos();
-    super::host::set_cmdline_row(
+    reovim_base::editor_globals::set_cmdline_row(
         super::host::rows_val() - super::host::command_height_val() as i32,
     );
     reovim_base::editor_globals::set_redraw_cmdline(true);
@@ -5515,7 +5515,7 @@ fn command_height() {
         && reovim_base::editor_globals::full_screen()
     {
         eval_retired::reovim_window_clear_command_area();
-        reovim_base::editor_globals::set_msg_row(super::host::cmdline_row_val());
+        reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());
     }
     let ch = super::host::command_height_val();
     if let Some(mut curtab) = super::host::curtab_live_mut() {

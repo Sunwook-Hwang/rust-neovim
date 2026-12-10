@@ -441,12 +441,6 @@ pub mod life {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn command_row() -> *mut i32 {
-        crate::startup::globals_retired::cmdline_row
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn verbose_file() -> *const *const u8 {
         (&raw const p_vfile).cast()
     }

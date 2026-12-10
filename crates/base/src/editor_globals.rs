@@ -240,6 +240,7 @@ static FINISH_OP: AtomicBool = AtomicBool::new(false);
 static ALLOW_KEYS: AtomicI32 = AtomicI32::new(0);
 static T_COLORS: AtomicI32 = AtomicI32::new(256);
 static KEY_TYPED: AtomicBool = AtomicBool::new(false);
+static CMDLINE_ROW: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3159,6 +3160,24 @@ pub fn set_key_typed(value: bool) {
     KEY_TYPED.store(value, Ordering::Relaxed);
 }
 
+/// Screen row where the command line starts (`cmdline_row`).
+#[inline]
+pub fn cmdline_row() -> i32 {
+    CMDLINE_ROW.load(Ordering::Relaxed)
+}
+
+/// Set the screen row where the command line starts (`cmdline_row`).
+#[inline]
+pub fn set_cmdline_row(value: i32) {
+    CMDLINE_ROW.store(value, Ordering::Relaxed);
+}
+
+/// Add `delta` to `cmdline_row` (wrapping, like the C `int` counter it replaces).
+#[inline]
+pub fn adjust_cmdline_row(delta: i32) {
+    CMDLINE_ROW.fetch_add(delta, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4358,6 +4377,17 @@ mod tests {
         set_key_typed(false);
         assert!(!key_typed());
         set_key_typed(base);
+    }
+
+    #[test]
+    fn cmdline_row_roundtrip() {
+        let base = cmdline_row();
+        set_cmdline_row(base + 5);
+        assert_eq!(cmdline_row(), base + 5);
+        adjust_cmdline_row(-2);
+        assert_eq!(cmdline_row(), base + 3);
+        set_cmdline_row(base);
+        assert_eq!(cmdline_row(), base);
     }
 
     #[test]

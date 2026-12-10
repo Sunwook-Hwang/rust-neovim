@@ -3362,9 +3362,9 @@ option_cb!(reovim_did_set_lines_or_columns, (args:*mut OptionSet) -> *const u8, 
             *crate::value::window::host::columns().cast_mut() = *SCREEN_COLUMNS as i32;
             crate::upcalls_l6_screen::reovim_upcall_l6s_check_screensize();
             let new_row = (*crate::value::window::host::rows() as i64 - (*crate::value::window::host::command_height()).max(1)) as i32;
-            if *crate::value::window::host::cmdline_row() > new_row && *crate::value::window::host::rows() as i64 > *crate::value::window::host::command_height() {
+            if reovim_base::editor_globals::cmdline_row() > new_row && *crate::value::window::host::rows() as i64 > *crate::value::window::host::command_height() {
                 debug_assert!(*crate::value::window::host::command_height() >= 0);
-                *crate::value::window::host::cmdline_row() = new_row;
+                reovim_base::editor_globals::set_cmdline_row(new_row);
             }
         }
         if *WINDOW_LINES >= *crate::value::window::host::rows() as i64 || load::<u32>(lifecycle::reovim_get_option(WINDOW_INDEX),OPTION_FLAGS) & (1<<3) == 0 { *WINDOW_LINES = *crate::value::window::host::rows() as i64 - 1; }

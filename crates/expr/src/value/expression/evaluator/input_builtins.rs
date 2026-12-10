@@ -1,10 +1,8 @@
 //! Input builtins use the existing Rust prompt and typeahead implementations directly.
-use self::input_builtins_funcs_retired::{cmdline_row, inputsecret_get, inputsecret_set};
+use self::input_builtins_funcs_retired::{inputsecret_get, inputsecret_set};
 use super::*;
 use crate::value::abi_types::{InputBlock, InputBuffer, SavedTypeahead, TypeBuffer};
 use crate::value::expression::safe_tv;
-
-const COMMAND_ROW: *const i32 = cmdline_row.get().cast_const().cast();
 
 thread_local! {
     static USER_INPUT_STACK: core::cell::RefCell<Vec<SavedTypeahead>> =
@@ -81,7 +79,7 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
     }
     let item_count = safe_tv::list_ref(&args[0]).map_or(0, |l| l.len);
     let mut mouse = false;
-    // SAFETY: `args[0]` is a live `LIST` and message hooks/`COMMAND_ROW` are valid on the editor main thread.
+    // SAFETY: `args[0]` is a live `LIST` and message hooks are valid on the editor main thread.
     let selected = unsafe {
         funcs_retired::native::msg_ext_set_kind(c"confirm".as_ptr().cast());
         funcs_retired::native::msg_start();
@@ -102,7 +100,9 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
         let mut selected =
             funcs_retired::native::prompt_for_input(ptr::null_mut(), 0, false, &mut mouse);
         if mouse {
-            selected = item_count - (*COMMAND_ROW - reovim_base::editor_globals::mouse_row());
+            selected = item_count
+                - (reovim_base::editor_globals::cmdline_row()
+                    - reovim_base::editor_globals::mouse_row());
         }
         selected
     };

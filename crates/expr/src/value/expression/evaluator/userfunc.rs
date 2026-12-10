@@ -4109,7 +4109,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                 if !retired::reovim_userfunc_command_ui() {
                     crate::message::reovim_msg_putchar(i32::from(b'\n'));
                 }
-                *def_host::command_row() = reovim_base::editor_globals::msg_row();
+                reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             }
             let top = *retired::reovim_userfunc_source_line();
             if !get_function_body(

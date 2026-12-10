@@ -3442,11 +3442,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn cmdline_row_val() -> i32 {
-        read_global(cmdline_row())
-    }
-
-    #[inline]
     pub(crate) fn split_modifiers_val() -> i32 {
         read_global(split_modifiers())
     }
@@ -3636,11 +3631,6 @@ pub mod host {
     #[inline]
     pub fn set_command_height(val: i64) {
         write_global(command_height().cast_mut(), val);
-    }
-
-    #[inline]
-    pub fn set_cmdline_row(val: i32) {
-        write_global(super::CMDLINE_ROW_MUT, val);
     }
 
     #[inline]

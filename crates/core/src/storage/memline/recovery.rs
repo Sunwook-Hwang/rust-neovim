@@ -526,9 +526,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 if !native::recovery_external() {
                     native::recovery_message(RecoveryMessage::TrailingBlankLines);
                 }
-                *crate::startup::globals_retired::cmdline_row
-                    .get()
-                    .cast::<i32>() = reovim_base::editor_globals::msg_row();
+                reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             }
             native::recovery_redraw();
         }

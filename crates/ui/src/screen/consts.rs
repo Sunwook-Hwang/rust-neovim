@@ -107,11 +107,6 @@ pub(crate) const STARTING: *const i32 = crate::startup::globals_retired::startin
 /// `&ns_hl_fast`
 pub(crate) const FAST_NAMESPACE: *mut i32 =
     crate::startup::globals_retired::ns_hl_fast.get().cast();
-/// `&cmdline_row`
-pub(crate) const COMMAND_ROW: *const i32 = crate::startup::globals_retired::cmdline_row
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_ch`
 pub(crate) const COMMAND_HEIGHT: *mut i64 = crate::startup::globals_retired::p_ch.get().cast();
 /// `&p_lines`

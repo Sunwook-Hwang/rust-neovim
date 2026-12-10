@@ -29,13 +29,6 @@ pub(crate) mod mr_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn command_row() -> *const i32 {
-        crate::startup::globals_retired::cmdline_row
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn recursive_error_text() -> *const u8 {
         RECURSIVE_ERROR_TEXT
     }
@@ -371,7 +364,8 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                     if *crate::input::state::state_hf::mode() & 8 != 0 {
                         reovim_base::editor_globals::set_msg_didout(true);
                         reovim_base::editor_globals::set_msg_row(
-                            (reovim_base::editor_globals::msg_row()).max(*mr_hf::command_row()),
+                            (reovim_base::editor_globals::msg_row())
+                                .max(reovim_base::editor_globals::cmdline_row()),
                         );
                         redraw_command();
                     }

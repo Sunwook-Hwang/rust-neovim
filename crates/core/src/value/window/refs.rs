@@ -114,9 +114,6 @@ pub(crate) const COMMAND_FLAGS: *const i32 = crate::value::window::eval_retired:
         cmod_flags
     ))
     .cast();
-/// `&cmdline_row`
-pub(crate) const CMDLINE_ROW_MUT: *mut i32 =
-    crate::value::window::eval_retired::cmdline_row.get().cast();
 /// `&default_grid`
 pub(crate) const DEFAULT_GRID: *mut c_void = crate::value::window::eval_retired::default_grid
     .get()

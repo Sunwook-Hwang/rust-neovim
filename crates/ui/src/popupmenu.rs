@@ -557,10 +557,7 @@ fn vertical(
                 } else {
                     0
                 };
-                let cmdline_row = *globals_retired::cmdline_row
-                    .get()
-                    .cast_const()
-                    .cast::<i32>();
+                let cmdline_row = reovim_base::editor_globals::cmdline_row();
                 compute_vertical_below(VerticalBelowInput {
                     size,
                     cursor,
@@ -1548,10 +1545,7 @@ pub unsafe fn reovim_pum_display(
                 let current = crate::value::window::host::curwin_live().expect("live curwin");
                 let command =
                     *globals_retired::State.get().cast_const().cast::<i32>() & COMMAND_MODE != 0;
-                let cmdline_row = *globals_retired::cmdline_row
-                    .get()
-                    .cast_const()
-                    .cast::<i32>();
+                let cmdline_row = reovim_base::editor_globals::cmdline_row();
                 let mut below = if command {
                     cmdline_row
                 } else {

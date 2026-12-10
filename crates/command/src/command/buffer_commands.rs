@@ -76,13 +76,6 @@ pub(crate) fn exiting() -> *mut bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn command_row() -> *const i32 {
-    crate::startup::globals_retired::cmdline_row
-        .get()
-        .cast_const()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn previous_window() -> *const *mut c_void {
     crate::startup::globals_retired::prevwin
         .get()
@@ -562,7 +555,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
         *exiting() = false;
         if !confirmed() {
             if reovim_base::editor_globals::vgetc_busy() > 0 {
-                reovim_base::editor_globals::set_msg_row(*command_row());
+                reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());
                 reovim_base::editor_globals::set_msg_col(0);
                 reovim_base::editor_globals::set_msg_didout(false);
             }

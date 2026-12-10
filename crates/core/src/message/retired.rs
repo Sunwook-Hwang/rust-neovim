@@ -114,11 +114,10 @@ pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, capture_ga, cmdline_row, cmdmod, default_grid, dy_flags,
-    e_invarg, emsg_assert_fails_context, emsg_assert_fails_msg, exiting, keep_msg, main_loop,
-    msg_did_scroll, msg_grid_adj, msg_grid_pos, nvim_testing, on_print, p_arshape, p_ch, p_debug,
-    p_eb, p_mopt, p_more, p_report, p_tbidi, p_verbose, rdb_flags, redir_fd, redir_off,
-    resize_events,
+    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, e_invarg,
+    emsg_assert_fails_context, emsg_assert_fails_msg, exiting, keep_msg, main_loop, msg_did_scroll,
+    msg_grid_adj, msg_grid_pos, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt,
+    p_more, p_report, p_tbidi, p_verbose, rdb_flags, redir_fd, redir_off, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l6_ui::{
@@ -295,10 +294,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn verbose_kind() -> *const u8 {
         super::VERBOSE_KIND_CSTR.as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_row() -> *mut i32 {
-        super::cmdline_row.get().cast()
     }
     #[inline(always)]
     #[cfg(not(test))]

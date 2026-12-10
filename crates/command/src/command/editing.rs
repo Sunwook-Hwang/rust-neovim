@@ -239,7 +239,7 @@ pub fn reovim_do_exmode() {
                 super::ex_docmd_retired::reovim_editing_changedtick(*super::ranges::buffer());
             let row = reovim_base::editor_globals::msg_row();
             let line = (*cursor()).line;
-            *editing_native::command_row() = reovim_base::editor_globals::msg_row();
+            reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             super::services::command(
                 ptr::null_mut(),
                 editing_native::ex_getter(),

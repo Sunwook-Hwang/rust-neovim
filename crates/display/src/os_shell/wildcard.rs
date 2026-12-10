@@ -226,17 +226,17 @@ fn command(pats: &[&[u8]], style: Style, name: &[u8], flags: i32, shell: &[u8]) 
 
 fn wild_error(command_failed: bool, flags: i32) {
     if flags & SILENT == 0 {
-        // SAFETY: Main-thread message globals (`cmdline_row`, `Rows`, `e_wildexpand`) are initialized.
+        // SAFETY: Main-thread message globals (`Rows`, `e_wildexpand`) are initialized.
         unsafe {
             if command_failed {
                 message::reovim_msg_putchar(10);
-                *crate::startup::globals_retired::cmdline_row
-                    .get()
-                    .cast::<i32>() = *crate::startup::globals_retired::Rows
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    - 1;
+                reovim_base::editor_globals::set_cmdline_row(
+                    *crate::startup::globals_retired::Rows
+                        .get()
+                        .cast_const()
+                        .cast::<i32>()
+                        - 1,
+                );
             }
             message::reovim_msg(
                 reovim_text_gettext(

@@ -1983,12 +1983,6 @@ pub(crate) mod editing_native {
         ex_pressedreturn_ptr()
     }
     #[inline]
-    pub(crate) fn command_row() -> *mut i32 {
-        crate::startup::globals_retired::cmdline_row
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn ex_getter() -> Option<Getter> {
         Some(getexline)
     }

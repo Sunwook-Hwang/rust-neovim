@@ -217,10 +217,6 @@ pub mod def_host_fns {
     use super::*;
 
     #[inline(always)]
-    pub fn command_row() -> *mut i32 {
-        globals_retired::cmdline_row.get().cast()
-    }
-    #[inline(always)]
     pub fn number() -> *mut i32 {
         REOVIM_USERFUNC_NUMBER.with(core::cell::Cell::as_ptr)
     }

@@ -113,7 +113,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::NameBuff;
     pub(crate) use crate::startup::globals_retired::Rows;
     pub(crate) use crate::startup::globals_retired::capture_ga;
-    pub(crate) use crate::startup::globals_retired::cmdline_row;
     pub(crate) use crate::startup::globals_retired::curtab;
     pub(crate) use crate::startup::globals_retired::e_api_error;
     pub(crate) use crate::startup::globals_retired::e_buffer_is_not_loaded;

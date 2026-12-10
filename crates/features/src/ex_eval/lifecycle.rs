@@ -154,7 +154,7 @@ fn report(ex: &Exception, kind: ReportKind, preserve_io: bool) {
         (life::emit())((life::text())(kind as i32), ex.value);
         (life::puts())(c"\n".as_ptr().cast());
         if reovim_base::editor_globals::debug_break_level() > 0 || **life::verbose_file() == 0 {
-            *life::command_row() = reovim_base::editor_globals::msg_row();
+            reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
         }
         reovim_base::editor_globals::adjust_no_wait_return(-1);
         if reovim_base::editor_globals::debug_break_level() > 0 {
