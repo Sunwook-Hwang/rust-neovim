@@ -3826,10 +3826,10 @@ safe_internal!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), {
 });
 safe_internal!(reovim_command_line_changed, (state:*mut c_void) -> i32, {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
-    let previous_preview = *crate::options::host::preview_active();
+    let previous_preview = reovim_base::editor_globals::cmdpreview();
     if state_load::<i32>(state,2) == b':' as i32 && (*crate::options::host::current_context()).id == 0 && **crate::options::host::command_preview_option() != 0 && !reovim_base::editor_globals::exmode_active() && reovim_base::editor_globals::cmdline_star() == 0 && crate::options::host::command_peek_any() == 0 && reovim_cmdpreview_may_show(state) {
     } else {
-        *crate::options::host::preview_active().cast_mut() = false;
+        reovim_base::editor_globals::set_cmdpreview(false);
         if previous_preview { crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen(); }
         if load::<i32>(state_field::<c_void>(state,6),crate::options::EXPAND_CONTEXT) == context(9) && (*crate::options::host::key_typed() || crate::options::host::completion_peek_character()==0) {
             reovim_may_do_incsearch_highlighting(state_load(state,2),state_load(state,9),state_field(state,8));
@@ -4703,7 +4703,7 @@ safe_internal!(reovim_cmdpreview_may_show, (_state:*mut c_void) -> bool, {
     }
     let namespace=crate::completion::ex_getln_retired::c_reovim_cmdpreview_namespace_slot();
     if *namespace==0 { *namespace=crate::options::host::cmdpreview_create_namespace(crate::decoration::ApiString{data:ptr::null_mut(),size:0}) as i32; }
-    *crate::options::host::preview_active().cast_mut()=true;
+    reovim_base::editor_globals::set_cmdpreview(true);
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut tried=[0usize; 16];
     crate::options::host::command_try_enter(tried.as_mut_ptr().cast());
@@ -5305,7 +5305,7 @@ safe_internal!(reovim_get_user_input, (arguments:*const crate::value::Value,resu
 
     use crate::value::{Value,Payload,Callback,CallbackPayload};
     (*result).kind=2;(*result).data.string=ptr::null_mut();
-    if *crate::options::host::preview_active() { return; }
+    if reovim_base::editor_globals::cmdpreview() { return; }
     let prompt;
     let mut initial=c"".as_ptr().cast::<u8>();
     let mut cancel=ptr::null();
@@ -5760,7 +5760,7 @@ fn command_prompt_event(
 safe_internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:bool) -> *mut u8, {
 
     let level=crate::options::host::cmdline_level();*level+=1;
-    let previous_preview = *crate::options::host::preview_active();*crate::options::host::preview_active().cast_mut()=false;
+    let previous_preview = reovim_base::editor_globals::cmdpreview();reovim_base::editor_globals::set_cmdpreview(false);
     let layout=crate::completion::ex_getln_retired::c_reovim_cmdline_enter_layout();
     let mut state_storage=[0usize; 256];
     let state=state_storage.as_mut_ptr().cast::<c_void>();ptr::write_bytes(state.cast::<u8>(),0,*layout);
@@ -5863,7 +5863,7 @@ safe_internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_
         let preview_option=state_load::<*mut u8>(state,28);
         crate::options::reovim_set_option_direct(crate::options::CMDPREVIEW_OPTION_INDEX,crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:preview_option,size:bytes(preview_option).len()}}},0,crate::options::CMDLINE_NO_SCRIPT_ID);
         *crate::options::host::state().cast_mut()=state_load(state,27);
-        if *crate::options::host::preview_active()!=previous_preview { *crate::options::host::preview_active().cast_mut()=previous_preview;crate::options::host::all_redraw(35); }
+        if reovim_base::editor_globals::cmdpreview()!=previous_preview { reovim_base::editor_globals::set_cmdpreview(previous_preview);crate::options::host::all_redraw(35); }
         crate::options::host::cmdline_mode_changed();crate::options::host::set_mouse();crate::options::host::cmdline_text_end();
     }
     crate::allocation::xfree(state_load::<*mut u8>(state,28).cast());

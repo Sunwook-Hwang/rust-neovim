@@ -228,6 +228,7 @@ static STDERR_ISATTY: AtomicBool = AtomicBool::new(true);
 static RECOVERYMODE: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_FORWARD_STDIN: AtomicBool = AtomicBool::new(false);
 static DID_CHECK_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
+static CMDPREVIEW: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2990,6 +2991,18 @@ pub fn set_did_check_timestamps(value: bool) {
     DID_CHECK_TIMESTAMPS.store(value, Ordering::Relaxed);
 }
 
+/// True while 'inccommand' runs a command-preview pass (buffer changes are undone afterwards).
+#[inline]
+pub fn cmdpreview() -> bool {
+    CMDPREVIEW.load(Ordering::Relaxed)
+}
+
+/// Set the command-preview-in-progress flag.
+#[inline]
+pub fn set_cmdpreview(value: bool) {
+    CMDPREVIEW.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4069,6 +4082,16 @@ mod tests {
         set_did_check_timestamps(false);
         assert!(!did_check_timestamps());
         set_did_check_timestamps(base);
+    }
+
+    #[test]
+    fn cmdpreview_set_clear_roundtrip() {
+        let base = cmdpreview();
+        set_cmdpreview(true);
+        assert!(cmdpreview());
+        set_cmdpreview(false);
+        assert!(!cmdpreview());
+        set_cmdpreview(base);
     }
 
     #[test]

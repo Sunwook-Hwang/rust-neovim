@@ -30,13 +30,6 @@ pub(crate) fn visual() -> *const bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn preview() -> *const bool {
-    crate::startup::globals_retired::cmdpreview
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn lazy() -> *mut i32 {
     crate::startup::globals_retired::p_lz.get().cast::<i32>()
 }
@@ -100,7 +93,7 @@ pub(crate) extern "C" fn reovim_ex_stopinsert(_e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if *self::preview() {
+        if reovim_base::editor_globals::cmdpreview() {
             return;
         }
         let disabled = reovim_base::editor_globals::redrawing_disabled();
@@ -130,7 +123,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
 pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
     // SAFETY: Ex command dispatch passes a live `Exarg*` on the editor main thread.
     unsafe {
-        if *self::preview() {
+        if reovim_base::editor_globals::cmdpreview() {
             return;
         }
         let disabled = reovim_base::editor_globals::redrawing_disabled();

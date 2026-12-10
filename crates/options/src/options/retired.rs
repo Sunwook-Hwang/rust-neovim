@@ -30,7 +30,6 @@ pub(crate) use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::breakat_flags;
 pub(crate) use crate::startup::globals_retired::cia_flags;
 pub(crate) use crate::startup::globals_retired::cmdmod;
-use crate::startup::globals_retired::cmdpreview;
 pub(crate) use crate::startup::globals_retired::cot_flags;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
@@ -1586,10 +1585,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn keymodel_start() -> *mut bool {
         km_startsel.get().cast()
-    }
-    #[inline(always)]
-    pub fn preview_active() -> *const bool {
-        cmdpreview.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn highlight_initial() -> *const u8 {

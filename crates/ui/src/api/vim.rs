@@ -232,13 +232,6 @@ pub mod vim_hf {
         ([4, 2, 32, 16, 8])
     }
     #[inline(always)]
-    pub(crate) fn command_preview() -> *const bool {
-        (crate::startup::globals_retired::cmdpreview
-            .get()
-            .cast_const()
-            .cast::<bool>())
-    }
-    #[inline(always)]
     pub(crate) fn complete_info_bit() -> u64 {
         (2)
     }
@@ -2006,7 +1999,7 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             opts.flush = true;
         }
         if opts.flush
-            && !*vim_hf::command_preview()
+            && !reovim_base::editor_globals::cmdpreview()
             && let Some(cw) = crate::value::window::host::curwin_live()
         {
             crate::cursor::viewport::reovim_validate_cursor(cw.as_ptr());
