@@ -232,10 +232,6 @@ impl DecorProviders {
             .wrapping_byte_add(core::mem::offset_of!(DecorState, indices.size))
             .cast()
     }
-    #[inline(always)]
-    pub(crate) fn active_namespace(&self) -> *mut i32 {
-        crate::startup::globals_retired::ns_hl_active.get().cast()
-    }
     #[inline]
     fn display_tick_value(&self) -> u64 {
         // SAFETY: Main-thread read of process-lifetime `display_tick` global.
@@ -735,13 +731,10 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_end() {
 /// Host points to live native editor storage.
 pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
     crate::decoration_provider::invalidate_all_provider_hl_caches();
-    // SAFETY: Main-thread read/reset of `ns_hl_active` global.
-    unsafe {
-        let h = &DecorProviders;
-        if *h.active_namespace() != 0 {
-            *h.active_namespace() = -1;
-            let _ = crate::highlight_core::abi::reovim_hlcore_hl_check_ns();
-        }
+    if reovim_base::editor_globals::ns_hl_active() != 0 {
+        reovim_base::editor_globals::set_ns_hl_active(-1);
+        // SAFETY: Main-thread re-resolve of the active highlight namespace.
+        let _ = unsafe { crate::highlight_core::abi::reovim_hlcore_hl_check_ns() };
     }
 }
 /// # Safety

@@ -138,10 +138,10 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
             return -1;
         }
         if *ns < 0 {
-            if *super::ns_active() <= 0 {
+            if reovim_base::editor_globals::ns_hl_active() <= 0 {
                 return -1;
             }
-            *ns = *super::ns_active();
+            *ns = reovim_base::editor_globals::ns_hl_active();
         }
         let namespace = *ns;
         let p = provider(namespace);
@@ -222,10 +222,10 @@ pub unsafe extern "C" fn hl_check_ns() -> bool {
             reovim_base::editor_globals::ns_hl_win(),
             reovim_base::editor_globals::ns_hl_global(),
         );
-        if *super::ns_active() == ns {
+        if reovim_base::editor_globals::ns_hl_active() == ns {
             return false;
         }
-        *super::ns_active() = ns;
+        reovim_base::editor_globals::set_ns_hl_active(ns);
         *super::active_attributes() = super::attributes();
         if ns > 0 {
             update_ns_hl(ns);

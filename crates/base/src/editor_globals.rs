@@ -149,6 +149,7 @@ static KEEP_MSG_HL_ID: AtomicI32 = AtomicI32::new(0);
 static MAX_ALIST_ID: AtomicI32 = AtomicI32::new(0);
 static MSG_EXT_OVERWRITE: AtomicBool = AtomicBool::new(false);
 static NS_HL_GLOBAL: AtomicI32 = AtomicI32::new(0);
+static NS_HL_ACTIVE: AtomicI32 = AtomicI32::new(0);
 static NS_HL_FAST: AtomicI32 = AtomicI32::new(-1);
 static NS_HL_WIN: AtomicI32 = AtomicI32::new(-1);
 static PROVIDER_CALL_NESTING: AtomicI32 = AtomicI32::new(0);
@@ -1988,6 +1989,19 @@ pub fn ns_hl_global() -> i32 {
 #[inline]
 pub fn set_ns_hl_global(value: i32) {
     NS_HL_GLOBAL.store(value, Ordering::Relaxed);
+}
+
+/// Highlight namespace currently applied to drawing (`ns_hl_active`; `-1` forces
+/// the next `hl_check_ns()` to re-resolve it).
+#[inline]
+pub fn ns_hl_active() -> i32 {
+    NS_HL_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Set `ns_hl_active`.
+#[inline]
+pub fn set_ns_hl_active(value: i32) {
+    NS_HL_ACTIVE.store(value, Ordering::Relaxed);
 }
 
 /// Fast highlight namespace id set by `nvim_set_hl_ns_fast` (`ns_hl_fast`, default `-1`).
@@ -4005,6 +4019,11 @@ mod tests {
         set_ctrl_c_interrupts(false);
         assert!(!ctrl_c_interrupts());
         set_ctrl_c_interrupts(true);
+
+        assert_eq!(ns_hl_active(), 0);
+        set_ns_hl_active(-1);
+        assert_eq!(ns_hl_active(), -1);
+        set_ns_hl_active(0);
 
         assert_eq!(ns_hl_fast(), -1);
         set_ns_hl_fast(4);
