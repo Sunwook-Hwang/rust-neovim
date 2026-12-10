@@ -205,8 +205,8 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
   (*prompt_start()).col=prompt_length;(*super::cursor()).line= buf_ref.read(buf::LINES);
   crate::input::edit::lifecycle::advance(WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()),crate::input::edit::movement::MAX_COLUMN);
  }
- if (*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).line!=(*prompt_start()).line||(*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).col!=(*prompt_start()).col{
-  (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line=(*prompt_start()).line;(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col=(*prompt_start()).col;*crate::startup::globals_retired::Insstart_orig.get().cast::<crate::value::mbyte::Position>()= *(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>());
+ if reovim_base::editor_globals::INSSTART_ORIG.get().line!=(*prompt_start()).line||reovim_base::editor_globals::INSSTART_ORIG.get().col!=(*prompt_start()).col{
+  (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line=(*prompt_start()).line;(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col=(*prompt_start()).col;reovim_base::editor_globals::INSSTART_ORIG.set(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>()));
   let start_col = (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col;super::with_edit_state(|s| { s.insstart_textlen = start_col; s.insstart_blank_vcol = crate::input::edit::movement::MAX_COLUMN; });reovim_base::editor_globals::set_arrow_used(false);
  }
  if pending_command==65{crate::input::edit::lifecycle::advance(WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()),crate::input::edit::movement::MAX_COLUMN);}

@@ -9,6 +9,57 @@ use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering,
 };
 
+use crate::Position;
+
+/// A `pos_T` global held as three relaxed atomics. Editor state is only touched
+/// from the main thread, so a whole-value `get`/`set` is never torn in practice;
+/// the atomics just make the static `Sync` without `unsafe`.
+pub struct PositionCell {
+    line: AtomicI32,
+    col: AtomicI32,
+    extra: AtomicI32,
+}
+
+impl PositionCell {
+    const fn new() -> Self {
+        Self {
+            line: AtomicI32::new(0),
+            col: AtomicI32::new(0),
+            extra: AtomicI32::new(0),
+        }
+    }
+
+    /// Current value.
+    #[inline]
+    pub fn get(&self) -> Position {
+        Position {
+            line: self.line.load(Ordering::Relaxed),
+            col: self.col.load(Ordering::Relaxed),
+            extra: self.extra.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Replace the value.
+    #[inline]
+    pub fn set(&self, pos: Position) {
+        self.line.store(pos.line, Ordering::Relaxed);
+        self.col.store(pos.col, Ordering::Relaxed);
+        self.extra.store(pos.extra, Ordering::Relaxed);
+    }
+
+    /// Read-modify-write the value.
+    #[inline]
+    pub fn update(&self, f: impl FnOnce(&mut Position)) {
+        let mut pos = self.get();
+        f(&mut pos);
+        self.set(pos);
+    }
+}
+
+/// Where the current Insert-mode session originally started (`Insstart_orig`);
+/// unlike `Insstart` it is not moved by backspacing over the start.
+pub static INSSTART_ORIG: PositionCell = PositionCell::new();
+
 static SUB_NSUBS: AtomicI32 = AtomicI32::new(0);
 static SUB_NLINES: AtomicI32 = AtomicI32::new(0);
 static KEY_STUFFED: AtomicBool = AtomicBool::new(false);
@@ -4896,6 +4947,21 @@ mod tests {
         set_nlua_disable_preload(false);
         assert!(!nlua_disable_preload());
         set_nlua_disable_preload(base);
+    }
+
+    #[test]
+    fn position_cell_get_set_update() {
+        let cell = PositionCell::new();
+        let zero = cell.get();
+        assert_eq!((zero.line, zero.col, zero.extra), (0, 0, 0));
+        cell.set(Position {
+            line: 3,
+            col: 7,
+            extra: 1,
+        });
+        cell.update(|p| p.col -= 2);
+        let pos = cell.get();
+        assert_eq!((pos.line, pos.col, pos.extra), (3, 5, 1));
     }
 
     #[test]

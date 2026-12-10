@@ -45,7 +45,7 @@ controller!(safe reovim_stop_arrow, () -> i32, h, {
             *cursor();
         let need_undo = super::with_edit_state(|s| s.ins_need_undo);
         if (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col
-            > (*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).col
+            > reovim_base::editor_globals::INSSTART_ORIG.get().col
             && !need_undo
         {
             super::with_edit_state(|s| s.update_insstart_orig = false);

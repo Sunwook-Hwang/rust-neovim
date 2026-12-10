@@ -63,17 +63,9 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         && ((reovim_base::editor_globals::arrow_used()
                             && !crate::storage::buffer::reovim_buffer_type(buffer().cast(), 4))
                             || ((*cursor()).line
-                                == (*crate::startup::globals_retired::Insstart_orig
-                                    .get()
-                                    .cast_const()
-                                    .cast::<crate::value::mbyte::Position>())
-                                .line
+                                == reovim_base::editor_globals::INSSTART_ORIG.get().line
                                 && (*cursor()).col
-                                    <= (*crate::startup::globals_retired::Insstart_orig
-                                        .get()
-                                        .cast_const()
-                                        .cast::<crate::value::mbyte::Position>())
-                                    .col)))
+                                    <= reovim_base::editor_globals::INSSTART_ORIG.get().col)))
                     || (!crate::input::edit::controller::backspace_allowed(105)
                         && !reovim_base::editor_globals::arrow_used()
                         && reovim_base::editor_globals::ai_col() > 0
@@ -293,25 +285,11 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                     }
                 }
                 while space_column < wanted {
-                    if (*cursor()).line
-                        == (*crate::startup::globals_retired::Insstart_orig
-                            .get()
-                            .cast_const()
-                            .cast::<crate::value::mbyte::Position>())
-                        .line
-                        && (*cursor()).col
-                            < (*crate::startup::globals_retired::Insstart_orig
-                                .get()
-                                .cast_const()
-                                .cast::<crate::value::mbyte::Position>())
-                            .col
+                    if (*cursor()).line == reovim_base::editor_globals::INSSTART_ORIG.get().line
+                        && (*cursor()).col < reovim_base::editor_globals::INSSTART_ORIG.get().col
                     {
-                        (*crate::startup::globals_retired::Insstart_orig
-                            .get()
-                            .cast_const()
-                            .cast::<crate::value::mbyte::Position>()
-                            .cast_mut())
-                        .col = (*cursor()).col;
+                        reovim_base::editor_globals::INSSTART_ORIG
+                            .update(|p| p.col = (*cursor()).col);
                     }
                     if *crate::input::state::state_hf::mode() & 0x200 != 0 {
                         crate::storage::change::reovim_change_insert_character(32);
@@ -387,17 +365,9 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                         || ((*cursor()).col > minimum
                             && (crate::input::edit::controller::backspace_allowed(112)
                                 || (*cursor()).line
-                                    != (*crate::startup::globals_retired::Insstart_orig
-                                        .get()
-                                        .cast_const()
-                                        .cast::<crate::value::mbyte::Position>())
-                                    .line
+                                    != reovim_base::editor_globals::INSSTART_ORIG.get().line
                                 || (*cursor()).col
-                                    != (*crate::startup::globals_retired::Insstart_orig
-                                        .get()
-                                        .cast_const()
-                                        .cast::<crate::value::mbyte::Position>())
-                                    .col)))
+                                    != reovim_base::editor_globals::INSSTART_ORIG.get().col)))
                     {
                         break;
                     }
@@ -415,25 +385,10 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             crate::value::indent::reovim_fix_indent();
         }
         crate::input::buffer::reovim_AppendCharToRedobuff(character);
-        if (*cursor()).line
-            == (*crate::startup::globals_retired::Insstart_orig
-                .get()
-                .cast_const()
-                .cast::<crate::value::mbyte::Position>())
-            .line
-            && (*cursor()).col
-                < (*crate::startup::globals_retired::Insstart_orig
-                    .get()
-                    .cast_const()
-                    .cast::<crate::value::mbyte::Position>())
-                .col
+        if (*cursor()).line == reovim_base::editor_globals::INSSTART_ORIG.get().line
+            && (*cursor()).col < reovim_base::editor_globals::INSSTART_ORIG.get().col
         {
-            (*crate::startup::globals_retired::Insstart_orig
-                .get()
-                .cast_const()
-                .cast::<crate::value::mbyte::Position>()
-                .cast_mut())
-            .col = (*cursor()).col;
+            reovim_base::editor_globals::INSSTART_ORIG.update(|p| p.col = (*cursor()).col);
         }
         let mut opt = *crate::startup::globals_retired::p_cpo
             .get()
