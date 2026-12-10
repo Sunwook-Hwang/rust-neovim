@@ -514,6 +514,61 @@ export!(reovim_stl_alloc_click_defs, (definitions: *mut ClickDefinition, width: 
         crate::allocation::reovim_xcalloc(*size, core::mem::size_of::<ClickDefinition>()).cast()
     } else { definitions }
 });
+/// Spreads click `records` over the screen columns of `defs` (`stl_fill_click_defs`).
+/// Each record starts at a byte of `text` (whose first byte lives at address `text_base`);
+/// the bytes before it are `measure`d to find the record's first column. A definition that
+/// covers no column is handed to `release` since no cell will own its function name.
+/// `defs` holds one definition per column of the drawn line.
+fn fill_click_definitions(
+    defs: &mut [ClickDefinition],
+    records: &[ClickRecord],
+    text: &[u8],
+    text_base: usize,
+    tabline: bool,
+    measure: &dyn Fn(&[u8]) -> i32,
+    release: &mut dyn FnMut(*mut u8),
+) {
+    let width = defs.len() as i32;
+    let mut column = 0;
+    let mut length = 0;
+    let mut cursor = 0usize;
+    let mut current = ClickDefinition {
+        kind: 0,
+        tab: 0,
+        function: ptr::null_mut(),
+    };
+    let spread = |defs: &mut [ClickDefinition], from: i32, to: i32, def: ClickDefinition| {
+        let end = (to as usize).min(defs.len());
+        if (from as usize) < end {
+            defs[from as usize..end].fill(def);
+        }
+    };
+    for record in records {
+        let start = (record.start as usize)
+            .saturating_sub(text_base)
+            .min(text.len());
+        if start > cursor {
+            length += measure(&text[cursor..start]);
+        }
+        debug_assert!(length <= width);
+        if column < length {
+            spread(defs, column, length, current);
+            column = length;
+        } else {
+            release(current.function);
+        }
+        cursor = start;
+        current = record.definition;
+        if !tabline && !matches!(current.kind, 0 | 3) {
+            current.kind = 0;
+        }
+    }
+    if column < width {
+        spread(defs, column, width, current);
+    } else {
+        release(current.function);
+    }
+}
 export!(reovim_stl_fill_click_defs, (definitions: *mut ClickDefinition, records: *mut ClickRecord, buffer: *const u8, width: i32, tabline: bool) -> (), {
     if definitions.is_null() { return; }
     let defs = if width > 0 {
@@ -521,36 +576,15 @@ export!(reovim_stl_fill_click_defs, (definitions: *mut ClickDefinition, records:
     } else {
         &mut []
     };
+    // Builder click arrays end with a record whose `start` is null.
+    let mut count = 0;
+    while !(*records.add(count)).start.is_null() { count += 1; }
+    let records = core::slice::from_raw_parts(records, count);
+    let text = core::ffi::CStr::from_ptr(buffer.cast()).to_bytes();
     let arabic = *crate::options::host::arabic_shape() != 0
         && *crate::options::host::terminal_bidi() == 0;
-    let mut column = 0;
-    let mut length = 0;
-    let mut cur_ptr = buffer;
-    let mut current = ClickDefinition { kind: 0, tab: 0, function: ptr::null_mut() };
-    let mut record = records;
-    while !(*record).start.is_null() {
-        let span_len = (*record).start.offset_from(cur_ptr).max(0) as usize;
-        let span = core::slice::from_raw_parts(cur_ptr, span_len);
-        length += slice_text_width(span, arabic);
-        debug_assert!(length <= width);
-        if column < length {
-            let end = (length as usize).min(defs.len());
-            if (column as usize) < end {
-                defs[column as usize..end].fill(current);
-            }
-            column = length;
-        } else { crate::allocation::reovim_xfree(current.function.cast()); }
-        cur_ptr = (*record).start;
-        current = (*record).definition;
-        if !tabline && !matches!(current.kind, 0 | 3) { current.kind = 0; }
-        record = record.add(1);
-    }
-    if column < width {
-        let end = (width as usize).min(defs.len());
-        if (column as usize) < end {
-            defs[column as usize..end].fill(current);
-        }
-    } else { crate::allocation::reovim_xfree(current.function.cast()); }
+    fill_click_definitions(defs, records, text, buffer as usize, tabline, &|span| slice_text_width(span, arabic),
+        &mut |function| crate::allocation::reovim_xfree(function.cast()));
 });
 /// Pure Safe Rust check whether `win` is horizontally connected to a sibling frame
 /// (`stl_connected`: true when some ancestor frame has a next non-column sibling).
@@ -3258,6 +3292,61 @@ mod layout_tests {
 
         let mut reused = CustomRedrawScratchGuard::take();
         assert_eq!(reused.get_mut() as *const CustomRedrawScratch, inner_ptr);
+    }
+
+    #[test]
+    fn click_records_spread_over_columns() {
+        let text = b"ab[x]cd";
+        let base = text.as_ptr() as usize;
+        let def = |kind, tab| ClickDefinition {
+            kind,
+            tab,
+            function: ptr::null_mut(),
+        };
+        let record = |offset: usize, definition| ClickRecord {
+            definition,
+            start: text[offset..].as_ptr(),
+        };
+        // %3T at "[", tab close (kind 2) at "x", %T end at "]", empty-span record at "]".
+        let records = [
+            record(2, def(1, 3)),
+            record(3, def(2, 4)),
+            record(4, def(0, 0)),
+            record(4, def(3, 9)),
+        ];
+        let mut defs = [def(-1, -1); 7];
+        let mut released = 0;
+        let measure = |span: &[u8]| span.len() as i32;
+        fill_click_definitions(&mut defs, &records, text, base, true, &measure, &mut |_| {
+            released += 1
+        });
+        let cells: Vec<(i32, i32)> = defs.iter().map(|d| (d.kind, d.tab)).collect();
+        assert_eq!(
+            cells,
+            [(0, 0), (0, 0), (1, 3), (2, 4), (3, 9), (3, 9), (3, 9)]
+        );
+        assert_eq!(released, 1, "the %T end record covers no column");
+        // Statusline/winbar: only function-call kinds survive, tab kinds read as none.
+        let mut defs = [def(-1, -1); 7];
+        fill_click_definitions(
+            &mut defs,
+            &records,
+            text,
+            base,
+            false,
+            &measure,
+            &mut |_| {},
+        );
+        assert_eq!(
+            defs.iter().map(|d| d.kind).collect::<Vec<_>>(),
+            [0, 0, 0, 0, 3, 3, 3]
+        );
+        // Zero-width line: the trailing definition is released too.
+        let mut released = 0;
+        fill_click_definitions(&mut [], &[], b"", base, true, &measure, &mut |_| {
+            released += 1
+        });
+        assert_eq!(released, 1);
     }
 
     #[test]
