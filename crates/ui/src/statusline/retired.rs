@@ -87,8 +87,8 @@ impl StatusBuilder {
         self.items.as_mut_ptr()
     }
     #[inline(always)]
-    pub(super) fn groups_ptr(&mut self) -> *mut i32 {
-        self.groups.as_mut_ptr()
+    pub(super) fn groups_mut(&mut self) -> &mut [i32] {
+        &mut self.groups
     }
     #[inline(always)]
     pub(super) fn highlights_ptr(&mut self) -> *mut HighlightRecord {

@@ -2148,86 +2148,53 @@ fn trim_stl_flag_prefix(text: &[u8], previous_item: bool, previous_flag: bool) -
     }
 }
 
-/// # Safety
-/// Native format, output, item arrays and group/evaluation state remain valid through parsing.
-/// Returns -1 to stop parsing, 0 to continue with the next format token, or 1 to expand an item.
-pub unsafe extern "C" fn reovim_stl_item_prefix(
-    format: *mut *mut u8,
+/// Applies one `%` item prefix to the builder: records the highlight / tab / click / group item
+/// starting at `output` and updates the group and `%{}` evaluation depths.
+/// A click item is recorded with a null command; the caller owns duplicating its label.
+/// Returns `(bytes_consumed, prefix, action)`.
+fn apply_stl_item_prefix(
+    input: &[u8],
     output: *mut u8,
-    items: *mut StatusItem,
-    current: *mut i32,
-    groups: *mut i32,
-    depth: *mut i32,
-    evaluation_depth: *mut i32,
-    capture_clicks: bool,
-    prefix: *mut ItemPrefix,
-) -> i32 {
-    // SAFETY: Caller satisfies the statusline prefix-parsing pointer contracts.
-    unsafe {
-        let start_ptr = *format;
-        let input = core::ffi::CStr::from_ptr(start_ptr.cast()).to_bytes();
-        let count = (*current).max(0) as usize;
-        let prior = core::slice::from_raw_parts(items, count);
-        let allowed = &retired::STL_ALL[..retired::STL_ALL.len() - 1];
-        let (consumed, parsed_prefix, action) =
-            parse_stl_item_prefix(input, prior, *evaluation_depth, allowed);
-        *prefix = parsed_prefix;
-        *format = start_ptr.add(consumed);
-        match action {
-            ParsedStlPrefix::Highlight { slot } => {
-                let item = items.add(*current as usize);
-                (*item).kind = 4;
-                (*item).start = output;
-                (*item).minimum = slot;
-                *current += 1;
-                0
-            }
-            ParsedStlPrefix::TabLabel { minimum } => {
-                let item = items.add(*current as usize);
-                (*item).kind = 8;
-                (*item).start = output;
-                (*item).minimum = minimum;
-                *current += 1;
-                0
-            }
-            ParsedStlPrefix::ClickLabel {
-                label_start,
-                label_len,
-                minimum,
-            } => {
-                let item = items.add(*current as usize);
-                (*item).kind = 9;
-                (*item).start = output;
-                (*item).command = if capture_clicks {
-                    crate::allocation::reovim_xmemdupz(start_ptr.add(label_start).cast(), label_len)
-                        .cast()
-                } else {
-                    ptr::null_mut()
-                };
-                (*item).minimum = minimum;
-                *current += 1;
-                0
-            }
-            ParsedStlPrefix::GroupStart { minimum, maximum } => {
-                *groups.add(*depth as usize) = *current;
-                *depth += 1;
-                let item = items.add(*current as usize);
-                (*item).kind = 2;
-                (*item).start = output;
-                (*item).minimum = minimum;
-                (*item).maximum = maximum;
-                *current += 1;
-                0
-            }
-            ParsedStlPrefix::EvalEnd => {
-                *evaluation_depth -= 1;
-                0
-            }
-            ParsedStlPrefix::Item => 1,
-            ParsedStlPrefix::SkipInvalid => 0,
-            ParsedStlPrefix::EndOfInput => -1,
+    state: &mut retired::StatusBuilder,
+    group_depth: &mut i32,
+    evaluation_depth: &mut i32,
+) -> (usize, ItemPrefix, ParsedStlPrefix) {
+    let count = state.current.max(0) as usize;
+    let allowed = &retired::STL_ALL[..retired::STL_ALL.len() - 1];
+    let (consumed, prefix, action) = parse_stl_item_prefix(
+        input,
+        &state.items_mut()[..count],
+        *evaluation_depth,
+        allowed,
+    );
+    let (kind, minimum, maximum) = match action {
+        ParsedStlPrefix::Highlight { slot } => (4, slot, None),
+        ParsedStlPrefix::TabLabel { minimum } => (8, minimum, None),
+        ParsedStlPrefix::ClickLabel { minimum, .. } => (9, minimum, None),
+        ParsedStlPrefix::GroupStart { minimum, maximum } => (2, minimum, Some(maximum)),
+        ParsedStlPrefix::EvalEnd => {
+            *evaluation_depth -= 1;
+            return (consumed, prefix, action);
         }
+        ParsedStlPrefix::Item | ParsedStlPrefix::SkipInvalid | ParsedStlPrefix::EndOfInput => {
+            return (consumed, prefix, action);
+        }
+    };
+    let index = state.current;
+    let item = item_at_current(state);
+    item.kind = kind;
+    item.start = output;
+    item.minimum = minimum;
+    if kind == 9 {
+        item.command = ptr::null_mut();
     }
+    if let Some(maximum) = maximum {
+        item.maximum = maximum;
+        state.groups_mut()[*group_depth as usize] = index;
+        *group_depth += 1;
+    }
+    state.current += 1;
+    (consumed, prefix, action)
 }
 
 #[repr(C)]
@@ -3081,7 +3048,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
             input = input.add(1);
             if group_depth < 1 { continue; }
             group_depth -= 1;
-            let group_idx = *state.groups_ptr().add(group_depth as usize) as usize;
+            let group_idx = state.groups_mut()[group_depth as usize] as usize;
             let current_idx = state.current.max(group_idx as i32 + 1) as usize;
             let items_slice = &mut state.items_mut()[..current_idx];
             let begin_ptr = items_slice[group_idx].start;
@@ -3099,15 +3066,24 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
             out_pos = begin_pos + group_pos;
             continue;
         }
-        let mut prefix = ItemPrefix { minimum: 0, maximum: 0, zero_pad: false };
         let cur_out_ptr = out_buf.as_mut_ptr().add(out_pos);
-        let items_ptr = state.items_ptr();
-        let groups_ptr = state.groups_ptr();
-        let action = reovim_stl_item_prefix(&mut input, cur_out_ptr, items_ptr,
-            &mut state.current, groups_ptr, &mut group_depth,
-            &mut evaluation_depth, !clicks.is_null(), &mut prefix);
-        if action < 0 { break; }
-        if action == 0 { continue; }
+        let in_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+        let (consumed, prefix, action) = apply_stl_item_prefix(in_bytes, cur_out_ptr, state,
+            &mut group_depth, &mut evaluation_depth);
+        if let ParsedStlPrefix::ClickLabel { label_start, label_len, .. } = action
+            && !clicks.is_null()
+        {
+            let label = &in_bytes[label_start..label_start + label_len];
+            let idx = state.current as usize - 1;
+            state.items_mut()[idx].command =
+                crate::allocation::reovim_xmemdupz(label.as_ptr().cast(), label.len()).cast();
+        }
+        input = input.add(consumed);
+        match action {
+            ParsedStlPrefix::EndOfInput => break,
+            ParsedStlPrefix::Item => {}
+            _ => continue,
+        }
         let token = *input; input = input.add(1);
         let mut value = ItemValue { text: ptr::null_mut(), number: -1, base: 10,
             minimum: prefix.minimum, maximum: prefix.maximum, fold_sign: -1,
