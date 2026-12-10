@@ -226,8 +226,10 @@ pub unsafe fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
         }
     }
 }
+/// `backslash_halve` over a NUL-terminated `buf` (last byte is the NUL): drops each backslash
+/// for which `should_remove(tail)` holds, re-terminates, and returns the new content length.
 #[inline]
-fn halve_in_place(buf: &mut [u8], mut should_remove: impl FnMut(&[u8]) -> bool) -> usize {
+pub fn halve_in_place(buf: &mut [u8], mut should_remove: impl FnMut(&[u8]) -> bool) -> usize {
     let content_len = buf.len().saturating_sub(1);
     let Some(first) = buf[..content_len].iter().position(|&b| b == b'\\') else {
         return content_len;

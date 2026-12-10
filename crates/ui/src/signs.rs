@@ -3,7 +3,7 @@
 #![allow(clippy::too_many_arguments)]
 use crate::{
     allocation::{self},
-    decoration::{ApiString, NativeVec, SignHighlight},
+    decoration::{ApiString, SignHighlight},
     garray::{self},
     highlight_group,
     value::{self, Dict, List},
@@ -223,10 +223,6 @@ pub struct Definition {
 const REDRAW_INVALID: i32 = 40;
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
-#[inline(always)]
-pub(super) fn host_items() -> *mut NativeVec<SignHighlight> {
-    retired::decor_items.get().cast()
-}
 #[inline(always)]
 pub(super) fn host_fold_open() -> unsafe extern "C-unwind" fn() {
     retired::foldOpenCursor
@@ -498,83 +494,97 @@ pub(crate) fn sign_define_by_name(name: &CStr, attrs: SignDefineAttrs<'_>, prior
         number,
     } = attrs;
     let name_bytes = name.to_bytes();
-    let (sp, new) = SIGN_DEFINITIONS.with(|reg| {
+    let (mut text_cells, new) = SIGN_DEFINITIONS.with(|reg| {
         let mut reg = reg.borrow_mut();
         let (entry, is_new) = reg.get_or_insert(name_bytes);
         if let Some(bytes) = icon {
-            entry.set_icon(bytes);
+            entry.set_icon(&unescape_icon(bytes));
         }
-        (&raw mut entry.def, is_new)
+        (entry.def.text, is_new)
     });
-    let mut text_buf = text.map(|bytes| {
+    if let Some(bytes) = text {
         let mut buf = Vec::with_capacity(bytes.len() + 1);
         buf.extend_from_slice(bytes);
         buf.push(0);
-        buf
-    });
-    // SAFETY: `sp` points to a pinned `OwnedSignDef::def` on the main editor thread.
-    unsafe {
-        if icon.is_some() {
-            crate::text::halve_with((*sp).icon, |p| {
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
-            });
+        if !init_sign_text_in_place(&mut buf, true, &mut text_cells) {
+            return 0;
         }
-        if let Some(buf) = text_buf.as_mut() {
-            let mut text_cells = (*sp).text;
-            if !init_sign_text_in_place(buf, true, &mut text_cells) {
-                return 0;
-            }
-            (*sp).text = text_cells;
-        }
-        let def = &mut *sp;
+    }
+    let group_ids = [line, highlight, cursorline, number].map(|arg| arg.map(highlight_group_id));
+    let def = SIGN_DEFINITIONS.with(|reg| {
+        let mut reg = reg.borrow_mut();
+        let def = &mut reg.get_or_insert(name_bytes).0.def;
+        def.text = text_cells;
         def.priority = priority;
-        for (arg, dst) in [
+        let [line, highlight, cursorline, number] = group_ids;
+        for (id, dst) in [
             (line, &mut def.line),
             (highlight, &mut def.highlight),
             (cursorline, &mut def.cursorline),
             (number, &mut def.number),
         ] {
-            if let Some(bytes) = arg {
-                *dst = if bytes.is_empty() {
-                    0
-                } else {
-                    highlight_group::reovim_syn_check_group(bytes.as_ptr(), bytes.len())
-                };
+            if let Some(id) = id {
+                *dst = id;
             }
         }
-        if !new {
-            let mut redrawn = false;
-            let items = &*host_items();
-            let slice = if items.size == 0 || items.items.is_null() {
-                &mut []
-            } else {
-                core::slice::from_raw_parts_mut(items.items, items.size)
-            };
-            for sh in slice {
-                if !sh.sign_name.is_null() && CStr::from_ptr(sh.sign_name.cast()) == name {
-                    sh.text = def.text;
-                    sh.highlight = def.highlight;
-                    sh.line_highlight = def.line;
-                    sh.number_highlight = def.number;
-                    sh.cursorline_highlight = def.cursorline;
-                    if !redrawn {
-                        for win in crate::value::window::host::windows_live_iter() {
-                            if let Some(buf) = win.buffer()
-                                && buf_has_signs(buf.raw())
-                            {
-                                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(
-                                    buf.as_ptr(),
-                                    REDRAW_INVALID,
-                                );
-                            }
-                        }
-                        redrawn = true;
-                    }
+        *def
+    });
+    if !new && refresh_placed_signs(name_bytes, &def) {
+        for win in crate::value::window::host::windows_live_iter() {
+            if let Some(buf) = win.buffer()
+                && buf_has_signs(buf.raw())
+            {
+                // SAFETY: `buf` is the live buffer of a live window on the main editor thread.
+                unsafe {
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(
+                        buf.as_ptr(),
+                        REDRAW_INVALID,
+                    );
                 }
             }
         }
-        1
     }
+    1
+}
+
+/// `:sign define icon=` path with its backslash escapes removed.
+fn unescape_icon(bytes: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(bytes.len() + 1);
+    buf.extend_from_slice(bytes);
+    buf.push(0);
+    let len = crate::text::halve_in_place(&mut buf, |tail| {
+        crate::value::expression::text::rem_backslash_slice(tail)
+    });
+    buf.truncate(len);
+    buf
+}
+
+/// Highlight group id named by a `:sign define` `linehl=`/`texthl=`/... value; 0 when empty.
+fn highlight_group_id(name: &[u8]) -> i32 {
+    if name.is_empty() {
+        return 0;
+    }
+    // SAFETY: `name` is a readable slice and the highlight tables are live on the main thread.
+    unsafe { highlight_group::reovim_syn_check_group(name.as_ptr(), name.len()) }
+}
+
+/// Copies the text and highlights of redefined sign `def` into every placed sign item named
+/// `name`; true when any item changed.
+fn refresh_placed_signs(name: &[u8], def: &Definition) -> bool {
+    crate::decoration::with_decor_items_mut(|items| {
+        let mut changed = false;
+        for sh in items {
+            if sign_display_name(sh) == Some(name) {
+                sh.text = def.text;
+                sh.highlight = def.highlight;
+                sh.line_highlight = def.line;
+                sh.number_highlight = def.number;
+                sh.cursorline_highlight = def.cursorline;
+                changed = true;
+            }
+        }
+        changed
+    })
 }
 
 pub(crate) fn sign_undefine_by_bytes(name: &[u8]) -> i32 {

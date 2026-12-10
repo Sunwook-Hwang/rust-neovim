@@ -2380,8 +2380,17 @@ pub unsafe extern "C" fn reovim_rem_backslash(p: *const u8) -> bool {
         }
         [first, *p.add(1)]
     };
+    rem_backslash_slice(&pair)
+}
+
+/// `rem_backslash` over a string slice: true when `s` starts with a backslash that the
+/// current platform drops before the next character (a missing byte counts as the NUL).
+pub fn rem_backslash_slice(s: &[u8]) -> bool {
+    if s.first() != Some(&b'\\') {
+        return false;
+    }
     host::with_chartab_state(|chartab, _| {
-        rem_backslash_bytes(&pair, cfg!(windows), |b| {
+        rem_backslash_bytes(s, cfg!(windows), |b| {
             chartab_has_flag(i32::from(b), chartab, 64, true)
         })
     })

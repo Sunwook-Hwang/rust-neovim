@@ -6,8 +6,7 @@
 #![allow(non_upper_case_globals)]
 use super::{Definition, builtins, commands};
 pub(super) use crate::startup::globals_retired::{
-    decor_items, e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq,
-    e_trailing_arg,
+    e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq, e_trailing_arg,
 };
 use crate::{
     value::abi_types::Exarg,

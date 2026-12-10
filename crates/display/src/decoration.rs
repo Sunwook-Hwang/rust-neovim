@@ -2646,6 +2646,11 @@ pub unsafe extern "C" fn reovim_sign_item_cmp(first: *const c_void, second: *con
     )
 }
 
+/// Runs `f` over the live sign items of the decoration table.
+pub fn with_decor_items_mut<R>(f: impl FnOnce(&mut [SignHighlight]) -> R) -> R {
+    f(decor_items_slice_mut())
+}
+
 /// The sign item `decor` points at, copied out of the decoration table; `None` when `decor`
 /// carries no sign.
 pub fn decor_sign(decor: InlineDecoration) -> Option<SignHighlight> {
