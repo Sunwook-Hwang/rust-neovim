@@ -533,7 +533,7 @@ pub unsafe extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
 }
 /// Reads the numeric value of a `v:` variable by bounds-checked table index.
 #[inline]
-pub(crate) fn vim_var_number(index: i32) -> i64 {
+pub fn vim_var_number(index: i32) -> i64 {
     let Ok(idx) = usize::try_from(index) else {
         return 0;
     };

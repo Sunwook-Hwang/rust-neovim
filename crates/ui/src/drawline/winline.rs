@@ -906,7 +906,7 @@ pub(super) fn reovim_winline_highlights(
             .is_empty()
         {
             status.draw = true;
-            status.signs = line.sign_attributes.as_mut_ptr();
+            status.signs = line.sign_attributes;
             status.line = n;
             status.fold = line.fold;
             status.width = column_offset(w)

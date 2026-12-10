@@ -2385,25 +2385,19 @@ fn eval_statusline(
             );
             return helpers::empty_dict();
         }
-        const EMPTY_SIGN: crate::decoration::SignTextAttrs = crate::decoration::SignTextAttrs {
-            text: [0, 0],
-            highlight: 0,
-        };
         let (mut stc_id, mut scl_id) = (0, 0);
         let mut column = crate::statusline::StatusColumn::default();
-        let mut signs = [EMPTY_SIGN; 9];
         if line != 0 {
             let (mut line_id, mut cursor_id, mut number_id) = (0, 0, 0);
             crate::decoration::reovim_decor_redraw_signs(
                 win,
                 buf,
                 line - 1,
-                signs.as_mut_ptr(),
+                column.signs.as_mut_ptr(),
                 &mut line_id,
                 &mut cursor_id,
                 &mut number_id,
             );
-            column.signs = signs.as_mut_ptr();
             column.fold = crate::screen::FoldInfo::from(fold_info(win, line));
             let mut fold = crate::screen::FoldInfo::default();
             screen::reovim_win_update_cursorline(win_live.raw(), &mut fold);
@@ -3032,7 +3026,11 @@ mod vim_api_safe_tests {
 
         let col = crate::statusline::StatusColumn::default();
         assert!(col.highlights.is_null());
-        assert!(col.signs.is_null());
+        assert!(
+            col.signs
+                .iter()
+                .all(|sign| sign.text == [0, 0] && sign.highlight == 0)
+        );
         assert_eq!(col.fold_columns, [0; 9]);
     }
 

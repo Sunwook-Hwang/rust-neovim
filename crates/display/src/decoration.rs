@@ -2603,6 +2603,7 @@ pub struct SignItem {
     pub id: u32,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SignTextAttrs {
     pub text: [u32; 2],
     pub highlight: i32,

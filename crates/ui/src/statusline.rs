@@ -35,7 +35,7 @@ pub struct StatusColumn {
     pub highlights: *mut HighlightRecord,
     pub fold: crate::screen::FoldInfo,
     pub fold_columns: [i32; 9],
-    pub signs: *mut crate::decoration::SignTextAttrs,
+    pub signs: [crate::decoration::SignTextAttrs; 9],
 }
 
 impl Default for StatusColumn {
@@ -49,7 +49,10 @@ impl Default for StatusColumn {
             highlights: ptr::null_mut(),
             fold: crate::screen::FoldInfo::default(),
             fold_columns: [0; 9],
-            signs: ptr::null_mut(),
+            signs: [crate::decoration::SignTextAttrs {
+                text: [0, 0],
+                highlight: 0,
+            }; 9],
         }
     }
 }
@@ -2638,9 +2641,9 @@ unsafe fn reovim_stl_basic_value(
     }
 }
 
-/// # Safety
-/// Native status-column sign/fold arrays and builder scratch/item storage remain live.
-unsafe fn reovim_stl_special_value(
+/// `%l`, `%C` and `%s`: the line number and the status-column fold/sign items. Fold and sign
+/// cells are rendered into `temporary`, one builder item per cell starting at `output`.
+fn stl_special_value(
     win: LiveWindow<'_>,
     output: *mut u8,
     temporary: &mut [u8; 70],
@@ -2649,141 +2652,120 @@ unsafe fn reovim_stl_special_value(
     line_number: &mut i32,
     v: &mut ItemValue,
 ) {
-    // SAFETY: Caller satisfies the statusline special-value pointer contracts.
-    unsafe {
-        let mut draw_sign = false;
-        if v.option == b'l' {
-            if let Some(col) = column.as_deref()
-                && (win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0)
-                && crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                    status_hf::virtual_line_variable(),
-                ) == 0
-            {
-                if win.read(win::MAX_SIGN_WIDTH) == -2 && (*col.signs).text[0] != 0 {
-                    draw_sign = true;
+    use crate::value::expression::evaluator::vars::vim_var_number;
+    let mut draw_sign = false;
+    if v.option == b'l' {
+        if let Some(col) = column.as_deref()
+            && (win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0)
+            && vim_var_number(status_hf::virtual_line_variable()) == 0
+        {
+            if win.read(win::MAX_SIGN_WIDTH) == -2 && col.signs[0].text[0] != 0 {
+                draw_sign = true;
+            } else {
+                let relative = vim_var_number(status_hf::relative_line_variable()) as i32;
+                let number = win.read(win::NUMBER) != 0;
+                let relative_number = win.read(win::RELATIVENUMBER) != 0;
+                v.number = if !relative_number || (number && relative == 0) {
+                    vim_var_number(status_hf::line_variable()) as i32
                 } else {
-                    let relative = crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                        status_hf::relative_line_variable(),
-                    ) as i32;
-                    let number = win.read(win::NUMBER) != 0;
-                    let relative_number = win.read(win::RELATIVENUMBER) != 0;
-                    v.number = if !relative_number || (number && relative == 0) {
-                        crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                            status_hf::line_variable(),
-                        ) as i32
-                    } else {
-                        relative
-                    };
-                    v.left_number = relative_number && number && relative == 0;
-                    if !v.left_number {
-                        let item = item_at_current(state);
-                        item.kind = 3;
-                        item.start = output;
-                        state.current += 1;
-                    }
-                }
-            } else if column.is_none() {
-                let buf_live = win.buffer().expect("window has buffer");
-                v.number = if buf_live.read(buf::MLFLAGS) & 1 != 0 {
-                    0
-                } else {
-                    win.read(win::CURSOR).line
+                    relative
                 };
+                v.left_number = relative_number && number && relative == 0;
+                if !v.left_number {
+                    let item = item_at_current(state);
+                    item.kind = 3;
+                    item.start = output;
+                    state.current += 1;
+                }
             }
-            if !draw_sign {
-                return;
-            }
+        } else if column.is_none() {
+            let buf_live = win.buffer().expect("window has buffer");
+            v.number = if buf_live.read(buf::MLFLAGS) & 1 != 0 {
+                0
+            } else {
+                win.read(win::CURSOR).line
+            };
         }
-        let Some(col) = column else {
-            return;
-        };
-        let fold_width = if v.option == b'C' {
-            crate::screen::reovim_compute_foldcolumn(win.raw(), 0)
-        } else {
-            0
-        };
-        let width = if v.option == b'C' {
-            i32::from(fold_width > 0)
-        } else if v.option == b's' {
-            win.read(win::SIGN_WIDTH)
-        } else {
-            1
-        };
-        if width <= 0 {
+        if !draw_sign {
             return;
         }
-        v.fold_sign = state.current;
-        *line_number = crate::value::expression::evaluator::vars::reovim_vars_get_number(
-            status_hf::line_variable(),
-        ) as i32;
-        if fold_width > 0 {
-            let mut folds = [0u32; 9];
-            crate::drawline::reovim_fill_foldcolumn(
-                win.as_ptr(),
-                col.fold,
-                col.line,
-                0,
-                fold_width,
-                crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                    status_hf::virtual_line_variable(),
-                ) < 0,
-                ptr::null_mut(),
-                col.fold_columns.as_mut_ptr(),
-                folds.as_mut_ptr(),
-            );
-            item_at_current(state).minimum = -if crate::drawline::reovim_use_cursor_line_highlight(
-                win.as_ptr(),
-                *line_number,
-                status_hf::lines(),
-            ) {
+    }
+    let Some(col) = column else {
+        return;
+    };
+    let fold_width = if v.option == b'C' {
+        crate::screen::reovim_compute_foldcolumn(win.raw(), 0)
+    } else {
+        0
+    };
+    let width = if v.option == b'C' {
+        i32::from(fold_width > 0)
+    } else if v.option == b's' {
+        win.read(win::SIGN_WIDTH)
+    } else {
+        1
+    };
+    if width <= 0 {
+        return;
+    }
+    v.fold_sign = state.current;
+    *line_number = vim_var_number(status_hf::line_variable()) as i32;
+    if fold_width > 0 {
+        let mut folds = [0u32; 9];
+        let cells = fold_width as usize;
+        crate::drawline::fill_foldcolumn_core(
+            win,
+            crate::drawline::FoldFillSpec {
+                fold: col.fold,
+                line: col.line,
+                attr: 0,
+                width: fold_width,
+                virtual_line: vim_var_number(status_hf::virtual_line_variable()) < 0,
+            },
+            crate::drawline::FoldTarget::Output {
+                columns: &mut col.fold_columns[..cells],
+                chars: &mut folds[..cells],
+            },
+        );
+        item_at_current(state).minimum =
+            -if crate::drawline::cursorline_highlight(win, *line_number) {
                 crate::drawline::CURSOR_FOLD_HIGHLIGHT
             } else {
                 crate::drawline::FOLD_HIGHLIGHT
             };
-            let mut length = 0;
-            for &cell in &folds[..fold_width as usize] {
-                length += crate::grid::controller::schar_write_into(cell, &mut temporary[length..]);
-            }
-            temporary[length] = 0;
-        }
-        let signs = if fold_width == 0 {
-            core::slice::from_raw_parts(col.signs, width as usize)
-        } else {
-            &[]
-        };
-        let sign_cursorline = col.sign_cursorline;
-        let virtual_line_zero = crate::value::expression::evaluator::vars::reovim_vars_get_number(
-            status_hf::virtual_line_variable(),
-        ) == 0;
         let mut length = 0;
-        for index in 0..width {
-            let item = item_at_current(state);
-            item.start = output.add(length);
-            if fold_width == 0 {
-                let sign = &signs[index as usize];
-                let text = sign.text;
-                let highlight = sign.highlight;
-                if text[0] != 0 && virtual_line_zero {
-                    length +=
-                        crate::signs::describe_sign_text_into(&mut temporary[length..], &text);
-                    item.minimum = -if sign_cursorline != 0 {
-                        sign_cursorline
-                    } else {
-                        highlight
-                    };
-                } else {
-                    temporary[length] = b' ';
-                    temporary[length + 1] = b' ';
-                    length += 2;
-                    temporary[length] = 0;
-                    item.minimum = 0;
-                }
-            }
-            item.kind = if fold_width > 0 { 7 } else { 6 };
-            state.current += 1;
+        for &cell in &folds[..cells] {
+            length += crate::grid::controller::schar_write_into(cell, &mut temporary[length..]);
         }
-        v.text = temporary.as_mut_ptr();
+        temporary[length] = 0;
     }
+    let virtual_line_zero = vim_var_number(status_hf::virtual_line_variable()) == 0;
+    let mut length = 0;
+    for index in 0..width as usize {
+        let item = item_at_current(state);
+        item.start = output.wrapping_add(length);
+        if fold_width == 0 {
+            let sign = &col.signs[index];
+            if sign.text[0] != 0 && virtual_line_zero {
+                length +=
+                    crate::signs::describe_sign_text_into(&mut temporary[length..], &sign.text);
+                item.minimum = -if col.sign_cursorline != 0 {
+                    col.sign_cursorline
+                } else {
+                    sign.highlight
+                };
+            } else {
+                temporary[length] = b' ';
+                temporary[length + 1] = b' ';
+                length += 2;
+                temporary[length] = 0;
+                item.minimum = 0;
+            }
+        }
+        item.kind = if fold_width > 0 { 7 } else { 6 };
+        state.current += 1;
+    }
+    v.text = temporary.as_mut_ptr();
 }
 
 #[repr(C)]
@@ -2980,7 +2962,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
                 }
             }
         } else if matches!(token, b'l' | b'C' | b's') {
-            reovim_stl_special_value(win_live, cur_out_ptr, &mut temporary, statuscolumn.as_mut(),
+            stl_special_value(win_live, cur_out_ptr, &mut temporary, statuscolumn.as_mut(),
                 state, &mut line_number, &mut value);
         } else {
             let mut current = state.current;

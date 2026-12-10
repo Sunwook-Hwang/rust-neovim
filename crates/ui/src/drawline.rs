@@ -410,7 +410,7 @@ fn advance_color_and_matches(line: &mut LineVars, column: i32) -> bool {
 pub(crate) fn advance_color(line: &mut LineVars, column: i32) {
     let _ = advance_color_and_matches(line, column);
 }
-fn cursorline_highlight(win: LiveWindow<'_>, line: i32) -> bool {
+pub(crate) fn cursorline_highlight(win: LiveWindow<'_>, line: i32) -> bool {
     win.read(win::CURSORLINE) != 0
         && line == win.read(win::CURSORLINE_ROW)
         && u32::from(win.read(win::CURSORLINE_FLAGS)) & CURSORLINE_NUMBER_FLAG != 0
@@ -494,7 +494,7 @@ fn fold_separator(first: i32, i: i32, win: LiveWindow<'_>) -> u32 {
         }
     }
 }
-enum FoldTarget<'a> {
+pub(crate) enum FoldTarget<'a> {
     Output {
         columns: &'a mut [i32],
         chars: &'a mut [u32],
@@ -506,15 +506,19 @@ enum FoldTarget<'a> {
         char_buf: &'a mut [u32],
     },
 }
-struct FoldFillSpec {
-    fold: FoldInfo,
-    line: i32,
-    attr: i32,
-    width: i32,
-    virtual_line: bool,
+pub(crate) struct FoldFillSpec {
+    pub(crate) fold: FoldInfo,
+    pub(crate) line: i32,
+    pub(crate) attr: i32,
+    pub(crate) width: i32,
+    pub(crate) virtual_line: bool,
 }
 
-fn fill_foldcolumn_core(win: LiveWindow<'_>, spec: FoldFillSpec, mut target: FoldTarget<'_>) {
+pub(crate) fn fill_foldcolumn_core(
+    win: LiveWindow<'_>,
+    spec: FoldFillSpec,
+    mut target: FoldTarget<'_>,
+) {
     let FoldFillSpec {
         fold,
         line,
