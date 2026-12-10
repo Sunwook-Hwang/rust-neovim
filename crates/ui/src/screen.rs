@@ -1707,7 +1707,7 @@ pub fn reovim_update_screen() -> i32 {
             *MESSAGE_SCROLLED = 0;
             reovim_base::editor_globals::set_msg_scrolled_at_flush(0);
             reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
-            *NEED_WAIT_RETURN = false;
+            reovim_base::editor_globals::set_need_wait_return(false);
         }
         crate::value::window::reovim_win_ui_flush(true);
         crate::completion::reovim_compute_cmdrow();
@@ -2139,7 +2139,7 @@ pub fn reovim_showmode() -> i32 {
             if reovim_skip_showmode() {
                 return 0;
             }
-            let saved_wait = *NEED_WAIT_RETURN;
+            let saved_wait = reovim_base::editor_globals::need_wait_return();
             crate::message::reovim_msg_check_for_delay(false);
             let mut need_clear = reovim_base::editor_globals::clear_cmdline();
             if reovim_base::editor_globals::clear_cmdline() && *COMMAND_ROW < host::rows_val() - 1 {
@@ -2260,7 +2260,7 @@ pub fn reovim_showmode() -> i32 {
             reovim_base::editor_globals::set_msg_col(0);
             *MESSAGE_NO_MORE = false;
             reovim_base::editor_globals::set_lines_left(saved_lines);
-            *NEED_WAIT_RETURN = saved_wait;
+            reovim_base::editor_globals::set_need_wait_return(saved_wait);
         } else if reovim_base::editor_globals::clear_cmdline()
             && reovim_base::editor_globals::msg_silent() == 0
         {

@@ -232,7 +232,7 @@ pub fn reovim_do_exmode() {
                 break;
             }
             reovim_base::editor_globals::set_msg_scroll(1);
-            *super::display::wait_return() = false;
+            reovim_base::editor_globals::set_need_wait_return(false);
             *editing_native::pressed_return() = false;
             reovim_base::editor_globals::set_ex_no_reprint(false);
             let tick =
@@ -292,7 +292,7 @@ pub fn reovim_do_exmode() {
         *super::buffer_commands::no_wait() -= 1;
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
         crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-        *super::display::wait_return() = false;
+        reovim_base::editor_globals::set_need_wait_return(false);
         reovim_base::editor_globals::set_msg_scroll(saved);
     }
 }
@@ -386,7 +386,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                     reovim_base::editor_globals::set_redrawing_disabled(0);
                     let wait = *super::buffer_commands::no_wait();
                     *super::buffer_commands::no_wait() = 0;
-                    *super::display::wait_return() = false;
+                    reovim_base::editor_globals::set_need_wait_return(false);
                     let scroll = reovim_base::editor_globals::msg_scroll();
                     reovim_base::editor_globals::set_msg_scroll(0);
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));

@@ -137,10 +137,6 @@ pub(crate) const MESSAGE_DID_SCROLL: *mut bool =
 /// `&msg_scrolled`
 pub(crate) const MESSAGE_SCROLLED: *mut i32 =
     crate::startup::globals_retired::msg_scrolled.get().cast();
-/// `&need_wait_return`
-pub(crate) const NEED_WAIT_RETURN: *mut bool = crate::startup::globals_retired::need_wait_return
-    .get()
-    .cast();
 /// `offsetof(win_T, w_ns_hl_attr)`
 pub(crate) const WIN_NAMESPACE_ATTRS: usize = 40;
 /// `&must_redraw_pum`

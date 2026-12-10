@@ -33,12 +33,6 @@ pub(crate) fn no_wait() -> *mut i32 {
     crate::startup::globals_retired::no_wait_return.get().cast()
 }
 #[inline(always)]
-pub(crate) fn need_wait() -> *mut bool {
-    crate::startup::globals_retired::need_wait_return
-        .get()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn did_check() -> *mut bool {
     crate::startup::globals_retired::did_check_timestamps
         .get()
@@ -436,7 +430,7 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
             }
         }
         if **self::directory() != 0 && (*m).name.is_null() {
-            *need_wait() = true;
+            reovim_base::editor_globals::set_need_wait_return(true);
             *no_wait() += 1;
             super::native::storage_error(super::native::StorageError::UnableToOpen(
                 buf_mut.as_ref(),

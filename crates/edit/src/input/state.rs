@@ -50,7 +50,7 @@ impl StateGlobals {
                 .is_some_and(|b| !b.as_live().read(buf::TERMINAL).is_null());
             Self {
                 mode: *state_hf::mode(),
-                wait_return: *state_hf::wait_return(),
+                wait_return: reovim_base::editor_globals::need_wait_return(),
                 interrupted: *state_hf::interrupted(),
                 virtual_operation: *state_hf::virtual_operation(),
                 visual_active: *state_hf::visual_active(),

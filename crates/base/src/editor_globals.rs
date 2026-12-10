@@ -208,6 +208,7 @@ static DID_CURSORHOLD: AtomicBool = AtomicBool::new(true);
 static REDRAWING_DISABLED: AtomicI32 = AtomicI32::new(0);
 static TRYLEVEL: AtomicI32 = AtomicI32::new(0);
 static DID_THROW: AtomicBool = AtomicBool::new(false);
+static NEED_WAIT_RETURN: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2694,6 +2695,18 @@ pub fn set_did_throw(value: bool) {
     DID_THROW.store(value, Ordering::Relaxed);
 }
 
+/// A message needs a hit-enter prompt before the screen is redrawn (`need_wait_return`).
+#[inline]
+pub fn need_wait_return() -> bool {
+    NEED_WAIT_RETURN.load(Ordering::Relaxed)
+}
+
+/// Set `need_wait_return` (request, cancel, or save/restore the pending hit-enter prompt).
+#[inline]
+pub fn set_need_wait_return(value: bool) {
+    NEED_WAIT_RETURN.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3565,6 +3578,16 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn need_wait_return_set_clear_roundtrip() {
+        let base = need_wait_return();
+        set_need_wait_return(true);
+        assert!(need_wait_return());
+        set_need_wait_return(false);
+        assert!(!need_wait_return());
+        set_need_wait_return(base);
     }
 
     #[test]

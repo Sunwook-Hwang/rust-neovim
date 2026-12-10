@@ -945,7 +945,6 @@ use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_row;
 use crate::startup::globals_retired::msg_scrolled;
-use crate::startup::globals_retired::need_wait_return;
 pub(crate) use crate::startup::globals_retired::no_mapping;
 use crate::startup::globals_retired::no_wait_return;
 pub(crate) use crate::startup::globals_retired::p_acd;
@@ -1285,10 +1284,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn no_wait_return() -> *mut i32 {
         super::no_wait_return.get().cast()
-    }
-    #[inline(always)]
-    pub fn message_wait_return() -> *const bool {
-        super::need_wait_return.get().cast_const().cast()
     }
 }
 

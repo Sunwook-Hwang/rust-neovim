@@ -80,12 +80,6 @@ pub(super) fn redir_off() -> *mut bool {
     crate::startup::globals_retired::redir_off.get().cast()
 }
 #[inline]
-pub(super) fn need_wait_return() -> *mut bool {
-    crate::startup::globals_retired::need_wait_return
-        .get()
-        .cast()
-}
-#[inline]
 fn e_invarg2() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_invarg2).cast()
 }

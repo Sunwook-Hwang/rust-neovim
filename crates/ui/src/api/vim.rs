@@ -1808,7 +1808,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             source: opts.source,
         };
         let (saved_wait, saved_lines, saved_any) = (
-            *crate::message::host::wait_return(),
+            reovim_base::editor_globals::need_wait_return(),
             reovim_base::editor_globals::lines_left(),
             reovim_base::editor_globals::msg_didany(),
         );
@@ -1833,7 +1833,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             reovim_base::editor_globals::set_msg_didany(saved_any);
             reovim_base::editor_globals::set_lines_left(saved_lines);
             *vim_hf::no_wait_return() -= 1;
-            *crate::message::host::wait_return() = saved_wait;
+            reovim_base::editor_globals::set_need_wait_return(saved_wait);
         }
         if opts.verbose {
             crate::message::reovim_verbose_leave();

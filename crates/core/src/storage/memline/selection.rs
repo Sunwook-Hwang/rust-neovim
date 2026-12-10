@@ -217,7 +217,7 @@ pub fn select_swap(
                         SwapExistsChoice::None => {
                             native::selection_message(native::SelectionNotice::Newline);
                             if reovim_base::editor_globals::msg_silent() == 0 {
-                                *lifecycle::need_wait() = true;
+                                reovim_base::editor_globals::set_need_wait_return(true);
                             }
                         }
                     }

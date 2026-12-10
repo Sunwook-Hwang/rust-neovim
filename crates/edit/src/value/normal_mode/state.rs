@@ -341,7 +341,7 @@ fn check_timestamps_now() {
 }
 
 fn wait_return_pending() -> bool {
-    read_global::<bool, _>(&globals::need_wait_return)
+    reovim_base::editor_globals::need_wait_return()
 }
 
 fn wait_return(redraw: i32) {

@@ -355,10 +355,6 @@ pub mod user_host {
         globals_retired::KeyTyped.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn wait_return() -> *mut bool {
-        globals_retired::need_wait_return.get().cast()
-    }
-    #[inline(always)]
     pub fn rows() -> *const i32 {
         globals_retired::Rows.get().cast_const().cast()
     }

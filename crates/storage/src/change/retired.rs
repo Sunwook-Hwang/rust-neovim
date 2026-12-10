@@ -121,7 +121,6 @@ pub(super) mod glob {
     pub(in super::super) const MSG_ROW: GlobalKey<i32> = GlobalKey::new(12);
     pub(in super::super) const EMSG_SILENT: GlobalKey<i32> = GlobalKey::new(17);
     pub(in super::super) const IN_ASSERT_FAILS: GlobalKey<bool> = GlobalKey::new(18);
-    pub(in super::super) const NEED_WAIT_RETURN: GlobalKey<bool> = GlobalKey::new(20);
     pub(in super::super) const FIRST_TAB: GlobalKey<*mut c_void> = GlobalKey::new(21);
     pub(in super::super) const CURRENT_TAB: GlobalKey<*mut c_void> = GlobalKey::new(22);
     pub(in super::super) const INSSTART: GlobalKey<Position> = GlobalKey::new(23);

@@ -277,9 +277,7 @@ pub(crate) fn reovim_ex_append(e: *mut Exarg) {
         }
         loop {
             reovim_base::editor_globals::set_msg_scroll(1);
-            (*crate::startup::globals_retired::need_wait_return
-                .get()
-                .cast::<bool>()) = false;
+            reovim_base::editor_globals::set_need_wait_return(false);
             if BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::AUTOINDENT) != 0 {
                 if *append_indent_ptr() >= 0 {
                     indent = *append_indent_ptr();
@@ -406,9 +404,7 @@ pub(crate) fn reovim_ex_append(e: *mut Exarg) {
         (*cursor()).line = line;
         check_cursor_lnum(*super::ranges::window());
         crate::command::ex_docmd_retired::beginline(IDS[12]);
-        (*crate::startup::globals_retired::need_wait_return
-            .get()
-            .cast::<bool>()) = false;
+        reovim_base::editor_globals::set_need_wait_return(false);
         reovim_base::editor_globals::set_ex_no_reprint(true);
     }
 }

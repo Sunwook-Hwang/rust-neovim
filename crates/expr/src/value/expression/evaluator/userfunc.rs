@@ -3114,7 +3114,7 @@ unsafe fn get_function_body(
 ) -> bool {
     // SAFETY: `command.getline`, `input`, and `to_free` satisfy the `:function` body reader ABI contract.
     unsafe {
-        let mut wait = *fn_host::wait_return();
+        let mut wait = reovim_base::editor_globals::need_wait_return();
         let mut indent = 2;
         let mut nesting = 0;
         let mut marker: Option<Vec<u8>> = None;
@@ -3127,7 +3127,7 @@ unsafe fn get_function_body(
                 reovim_base::editor_globals::set_msg_scroll(1);
                 wait = false;
             }
-            *fn_host::wait_return() = false;
+            reovim_base::editor_globals::set_need_wait_return(false);
             let line;
             if !input.is_null() {
                 line = input;
@@ -3300,7 +3300,9 @@ unsafe fn get_function_body(
                 input = ptr::null_mut();
             }
         }
-        *fn_host::wait_return() |= wait;
+        reovim_base::editor_globals::set_need_wait_return(
+            reovim_base::editor_globals::need_wait_return() | wait,
+        );
         result
     }
 }

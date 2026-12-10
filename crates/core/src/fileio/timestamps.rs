@@ -121,7 +121,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         }
         *crate::value::window::host::no_wait_return() -= 1;
         reovim_base::editor_globals::set_need_check_timestamps(false);
-        if *crate::message::host::wait_return() && did == 2 {
+        if reovim_base::editor_globals::need_wait_return() && did == 2 {
             message::reovim_msg_puts(c"\n".as_ptr().cast());
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }

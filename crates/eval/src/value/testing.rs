@@ -864,7 +864,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         (*retired::got_int()) = false;
         reovim_base::editor_globals::set_msg_col(0);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
-        (*retired::need_wait_return()) = false;
+        reovim_base::editor_globals::set_need_wait_return(false);
         reovim_base::editor_globals::set_emsg_on_display(false);
         retired::msg_reset_scroll();
         reovim_base::editor_globals::set_lines_left(*retired::Rows());

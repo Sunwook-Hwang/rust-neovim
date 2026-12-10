@@ -1024,9 +1024,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             );
                                         }
                                     }
-                                    (*crate::startup::globals_retired::need_wait_return
-                                        .get()
-                                        .cast::<bool>()) = false;
+                                    reovim_base::editor_globals::set_need_wait_return(false);
                                     match typed {
                                         113 | 27 | 3 => {
                                             quit = true;

@@ -820,7 +820,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         && *crate::input::state::state_hf::mode() & 8 == 0
                         && advance
                         && reovim_base::editor_globals::must_redraw() != 0
-                        && !*crate::input::state::state_hf::wait_return()
+                        && !reovim_base::editor_globals::need_wait_return()
                     {
                         crate::input::edit::redraw::screen();
                         crate::input::buffer::host::set_cursor();

@@ -41,12 +41,6 @@ pub(crate) fn lazy() -> *mut i32 {
     crate::startup::globals_retired::p_lz.get().cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn wait_return() -> *mut bool {
-    crate::startup::globals_retired::need_wait_return
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn exiting() -> *mut bool {
     crate::startup::globals_retired::exiting
         .get()
@@ -129,7 +123,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         *self::lazy() = lazy;
         reovim_base::editor_globals::set_msg_didout(false);
         reovim_base::editor_globals::set_msg_col(0);
-        *self::wait_return() = false;
+        reovim_base::editor_globals::set_need_wait_return(false);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }

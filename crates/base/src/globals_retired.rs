@@ -1123,7 +1123,6 @@ pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0;
 pub static need_clr_eos: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static need_diff_redraw: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
 pub static need_start_insertmode: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
-pub static need_wait_return: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static new_last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]

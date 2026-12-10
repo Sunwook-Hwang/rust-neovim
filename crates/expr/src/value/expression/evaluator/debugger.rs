@@ -1084,7 +1084,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
         emit_source_message(cmd_cstr);
         loop {
             reovim_base::editor_globals::set_msg_scroll(1);
-            (*retired::need_wait_return()) = false;
+            reovim_base::editor_globals::set_need_wait_return(false);
             let busy = reovim_base::editor_globals::ex_normal_busy();
             reovim_base::editor_globals::set_ex_normal_busy(0);
             if !retired::debug_greedy_get() {
@@ -1130,7 +1130,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
         reovim_base::editor_globals::adjust_redrawing_disabled(-1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
         retired::reovim_debugger_native_redraw(UPD_NOT_VALID);
-        (*retired::need_wait_return()) = false;
+        reovim_base::editor_globals::set_need_wait_return(false);
         reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         reovim_base::editor_globals::set_lines_left((*retired::Rows()).wrapping_sub(1));
         (*retired::State()) = saved_state;

@@ -866,7 +866,7 @@ safe_internal!(reovim_redrawcmd, () -> (), {
 });
 safe_internal!(reovim_redrawcmdline, () -> (), {
     if reovim_base::editor_globals::cmd_silent() { return; }
-    *crate::value::window::host::message_wait_return().cast_mut() = false;
+    reovim_base::editor_globals::set_need_wait_return(false);
     reovim_compute_cmdrow();
     reovim_redrawcmd();
     reovim_cursorcmd();
@@ -5365,7 +5365,7 @@ safe_internal!(reovim_get_user_input, (arguments:*const crate::value::Value,resu
     crate::options::host::callback_free(&mut callback);
     if (*result).data.string.is_null() && !cancel.is_null() { crate::value::reovim_tv_copy(cancel,result); }
     crate::allocation::xfree(argument.cast());
-    *crate::value::window::host::message_wait_return().cast_mut()=false;
+    reovim_base::editor_globals::set_need_wait_return(false);
     reovim_base::editor_globals::set_msg_didout(false);
 });
 
@@ -5859,7 +5859,7 @@ safe_internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_
             if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::options::host::message_character(10); }
             crate::options::retired::error_message(error.message);*crate::options::host::command_did_error()=0;crate::options::host::command_clear_error(&mut error);
         }
-        if state_load::<bool>(state,4) && error.kind== -1 { *crate::value::window::host::message_wait_return().cast_mut()=false; }
+        if state_load::<bool>(state,4) && error.kind== -1 { reovim_base::editor_globals::set_need_wait_return(false); }
         let preview_option=state_load::<*mut u8>(state,28);
         crate::options::reovim_set_option_direct(crate::options::CMDPREVIEW_OPTION_INDEX,crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:preview_option,size:bytes(preview_option).len()}}},0,crate::options::CMDLINE_NO_SCRIPT_ID);
         *crate::options::host::state().cast_mut()=state_load(state,27);
@@ -5943,7 +5943,7 @@ safe_internal!(reovim_open_cmdwin, () -> i32, {
         let lock = curbuf.as_ref().read(buf::READ_LOCK);
         curbuf.write(buf::READ_LOCK, lock + 1);
     }
-    *crate::value::window::host::message_wait_return().cast_mut()=false;
+    reovim_base::editor_globals::set_need_wait_return(false);
     let history=crate::options::host::cmdline_history_type(reovim_base::editor_globals::cmdwin_type());
     if history==constants[2] || history==constants[3] {
         if *crate::options::host::wild_character()==9 {

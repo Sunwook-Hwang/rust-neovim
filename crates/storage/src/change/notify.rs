@@ -58,10 +58,10 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
             let scroll = reovim_base::editor_globals::msg_scroll();
             reovim_change_warning(buffer, 0);
             if buf_ref.read(buf::MAY_SWAP) && !retired::bt_dontwrite(buffer) {
-                let wait = *glob::NEED_WAIT_RETURN.ptr();
-                *glob::NEED_WAIT_RETURN.ptr() = false;
+                let wait = reovim_base::editor_globals::need_wait_return();
+                reovim_base::editor_globals::set_need_wait_return(false);
                 retired::storage_open_file(buffer);
-                if *glob::NEED_WAIT_RETURN.ptr()
+                if reovim_base::editor_globals::need_wait_return()
                     && *glob::EMSG_SILENT.ptr() == 0
                     && !*glob::IN_ASSERT_FAILS.ptr()
                     && !retired::ui_has(4)
@@ -71,7 +71,7 @@ pub unsafe extern "C-unwind" fn reovim_change_modified(buffer: *mut c_void) {
                     retired::wait_return(1);
                     reovim_base::editor_globals::set_msg_scroll(scroll);
                 } else {
-                    *glob::NEED_WAIT_RETURN.ptr() = wait;
+                    reovim_base::editor_globals::set_need_wait_return(wait);
                 }
             }
             reovim_change_internal(buffer);

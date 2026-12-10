@@ -170,9 +170,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
                 }
             }
         }
-        *crate::startup::globals_retired::need_wait_return
-            .get()
-            .cast::<bool>() = *crate::message::host::scrolled() != 0;
+        reovim_base::editor_globals::set_need_wait_return(*crate::message::host::scrolled() != 0);
         *prompt_hf::no_wait() -= 1;
         *mode = saved;
         set_mouse();

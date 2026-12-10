@@ -5601,7 +5601,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn wait_return_val() -> bool {
-        read_global(wait_return())
+        reovim_base::editor_globals::need_wait_return()
     }
 
     #[inline]
@@ -5616,7 +5616,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn set_wait_return(value: bool) {
-        write_global(wait_return(), value);
+        reovim_base::editor_globals::set_need_wait_return(value);
     }
 
     #[inline]
