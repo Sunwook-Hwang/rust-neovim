@@ -1423,11 +1423,7 @@ pub(super) unsafe fn kernel_area(
                 out.active || (area_highlighting && no_invert && line.virtual_column == win_vcol);
             if out.recheck {
                 if !inline {
-                    crate::decoration::reovim_decor_recheck_draw_col(
-                        line.offset,
-                        selected,
-                        decoration_state(),
-                    );
+                    crate::decoration::recheck_draw_col(line.offset, selected);
                 }
                 out.recheck = false;
             }

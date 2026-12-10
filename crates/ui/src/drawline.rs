@@ -1198,51 +1198,7 @@ pub(crate) fn reovim_handle_showbreak_and_filler(
 }
 
 pub(crate) fn reovim_has_more_inline_virt(line: &LineVars, column: isize) -> bool {
-    if line.inline_index < line.inline_text.size {
-        return true;
-    }
-    // SAFETY: `decoration_state()` is live on the main editor thread during line rendering.
-    unsafe {
-        let state = &*decoration_state();
-        let indices = if state.indices.size == 0 || state.indices.items.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(state.indices.items, state.indices.size)
-        };
-        let slots = if state.slots.size == 0 || state.slots.items.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(state.slots.items, state.slots.size)
-        };
-        for (begin, end) in [
-            (
-                0usize,
-                (state.current_end.max(0) as usize).min(indices.len()),
-            ),
-            (
-                (state.future_begin.max(0) as usize).min(indices.len()),
-                indices.len(),
-            ),
-        ] {
-            if begin >= end {
-                continue;
-            }
-            for &slot_idx in &indices[begin..end] {
-                let range = &slots[slot_idx as usize].range;
-                if range.start_row != state.row || range.kind != 2 {
-                    continue;
-                }
-                let text = &*range.data.virtual_text;
-                if text.position != 2 || text.width == 0 {
-                    continue;
-                }
-                if range.draw_col >= -1 && range.start_col as isize >= column {
-                    return true;
-                }
-            }
-        }
-        false
-    }
+    line.inline_index < line.inline_text.size || crate::decoration::inline_virt_pending(column)
 }
 fn skip_inline_virt_cells_with(
     bytes: &[u8],
@@ -1283,89 +1239,62 @@ pub(crate) fn reovim_handle_inline_virtual_text(
     column: isize,
     selected: bool,
 ) {
-    // SAFETY: `decoration_state()` and virtual text chunks are live on the main editor thread.
-    unsafe {
-        while line.extra_count == 0 {
-            if line.inline_index >= line.inline_text.size {
+    while line.extra_count == 0 {
+        if line.inline_index >= line.inline_text.size {
+            line.inline_index = 0;
+            let Some((text, hl_mode)) =
+                crate::decoration::take_inline_virt(line.offset, selected, column)
+            else {
                 line.inline_text = NativeVec {
                     size: 0,
                     capacity: 0,
                     items: ptr::null_mut(),
                 };
-                line.inline_index = 0;
-                let state = &*decoration_state();
-                let end = (state.current_end.max(0) as usize).min(state.indices.size);
-                let indices = if end == 0 || state.indices.items.is_null() {
-                    &[][..]
-                } else {
-                    core::slice::from_raw_parts(state.indices.items, end)
-                };
-                let slots = if state.slots.size == 0 || state.slots.items.is_null() {
-                    &mut [][..]
-                } else {
-                    core::slice::from_raw_parts_mut(state.slots.items, state.slots.size)
-                };
-                for &slot_idx in indices {
-                    let range = &mut slots[slot_idx as usize].range;
-                    if range.draw_col == -3 {
-                        crate::decoration::reovim_decor_init_draw_col(line.offset, selected, range);
-                    }
-                    if range.start_row != state.row || range.kind != 2 {
-                        continue;
-                    }
-                    let text = &*range.data.virtual_text;
-                    if text.position != 2 || text.width == 0 {
-                        continue;
-                    }
-                    if range.draw_col >= -1 && range.start_col as isize == column {
-                        line.inline_text = text.data.text;
-                        line.inline_highlight_mode = text.hl_mode as i32;
-                        range.draw_col = i32::MIN;
-                        break;
-                    }
-                }
-                if line.inline_text.size == 0 {
-                    break;
-                }
-            } else {
-                let mut attr = 0;
-                let text = crate::decoration::reovim_next_virt_text_chunk(
-                    line.inline_text,
-                    &mut line.inline_index,
-                    &mut attr,
-                );
-                if text.is_null() {
-                    continue;
-                }
-                let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
-                if bytes.is_empty() {
-                    line.extra_pointer = text;
-                    line.extra_count = 0;
-                    continue;
-                }
-                line.extra_cell = 0;
-                line.final_cell = 0;
-                line.extra_attribute = attr;
-                let arabic = crate::value::mbyte::arabic_shaping();
-                let Some((consumed, attr_count)) = skip_inline_virt_cells_with(
-                    bytes,
-                    &mut line.skip_cells,
-                    &mut line.skipped_cells,
-                    arabic,
-                    |b| slice_string_cells(b) as i32,
-                    slice_cells,
-                ) else {
-                    line.extra_pointer = text;
-                    line.attribute_count = 0;
-                    line.extra_count = 0;
-                    continue;
-                };
-                line.extra_pointer = text.add(consumed);
-                line.extra_count = (bytes.len() - consumed) as i32;
-                line.attribute_count = attr_count;
-                debug_assert!(line.extra_count > 0);
-                line.extra_for_extmark = true;
+                break;
+            };
+            line.inline_text = text;
+            line.inline_highlight_mode = i32::from(hl_mode);
+            if text.size == 0 {
+                break;
             }
+        } else {
+            let mut attr = 0;
+            let Some(text) = crate::decoration::next_virt_chunk(
+                &line.inline_text,
+                &mut line.inline_index,
+                &mut attr,
+            ) else {
+                continue;
+            };
+            let bytes = text.to_bytes();
+            let start = bytes.as_ptr().cast_mut();
+            if bytes.is_empty() {
+                line.extra_pointer = start;
+                line.extra_count = 0;
+                continue;
+            }
+            line.extra_cell = 0;
+            line.final_cell = 0;
+            line.extra_attribute = attr;
+            let arabic = crate::value::mbyte::arabic_shaping();
+            let Some((consumed, attr_count)) = skip_inline_virt_cells_with(
+                bytes,
+                &mut line.skip_cells,
+                &mut line.skipped_cells,
+                arabic,
+                |b| slice_string_cells(b) as i32,
+                slice_cells,
+            ) else {
+                line.extra_pointer = start;
+                line.attribute_count = 0;
+                line.extra_count = 0;
+                continue;
+            };
+            line.extra_pointer = bytes[consumed..].as_ptr().cast_mut();
+            line.extra_count = (bytes.len() - consumed) as i32;
+            line.attribute_count = attr_count;
+            debug_assert!(line.extra_count > 0);
+            line.extra_for_extmark = true;
         }
     }
 }
@@ -1425,15 +1354,14 @@ pub(crate) fn reovim_draw_virt_text_item(
                             break;
                         }
                         attribute = 0;
-                        let source = crate::decoration::reovim_next_virt_text_chunk(
-                            text,
+                        let Some(source) = crate::decoration::next_virt_chunk(
+                            &text,
                             &mut position,
                             &mut attribute,
-                        );
-                        if source.is_null() {
+                        ) else {
                             break;
-                        }
-                        src_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+                        };
+                        src_bytes = source.to_bytes();
                     }
                     while skip_cells > 0 && !src_bytes.is_empty() {
                         let length = cluster_length(src_bytes);
@@ -1528,7 +1456,7 @@ pub(crate) fn reovim_draw_virt_text(
         };
         let mut total_eol_width = 0;
         for (i, &slot_idx) in indices.iter().enumerate() {
-            let range = slots[slot_idx as usize].range;
+            let range = *slots[slot_idx as usize].range();
             if range.start_row != state.row || !matches!(range.kind, 2 | 4) {
                 continue;
             }
@@ -1546,7 +1474,7 @@ pub(crate) fn reovim_draw_virt_text(
                     let mut eol_offset = 0;
                     if total_eol_width == 0 {
                         for &lookahead_idx in &indices[i..] {
-                            let lookahead = &slots[lookahead_idx as usize].range;
+                            let lookahead = slots[lookahead_idx as usize].range();
                             if lookahead.start_row != state.row
                                 || !matches!(lookahead.kind, 2 | 4)
                                 || lookahead.draw_col != -1
@@ -1577,7 +1505,7 @@ pub(crate) fn reovim_draw_virt_text(
                 if updated && (draw_col < 0 || draw_col >= maximum) {
                     draw_col = i32::MIN;
                 }
-                slots[slot_idx as usize].range.draw_col = draw_col;
+                slots[slot_idx as usize].range_mut().draw_col = draw_col;
             }
             if draw_col < 0 {
                 continue;
@@ -1608,7 +1536,7 @@ pub(crate) fn reovim_draw_virt_text(
                 *end_column = (*end_column).max(column);
             }
             if text.is_null() || (*text).flags & 8 == 0 {
-                slots[slot_idx as usize].range.draw_col = i32::MIN;
+                slots[slot_idx as usize].range_mut().draw_col = i32::MIN;
             }
         }
     }

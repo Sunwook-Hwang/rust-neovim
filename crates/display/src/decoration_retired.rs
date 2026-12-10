@@ -110,7 +110,7 @@ pub(crate) fn sign_meta(buffer: LiveBuffer<'_>) -> u32 {
     meta(buffer, K_MT_META_SIGN_TEXT)
 }
 pub(crate) fn push_range_slot(state: &mut DecorState, range: DecorRange) {
-    push_value(&mut state.slots, RangeSlot { range });
+    push_value(&mut state.slots, RangeSlot::Range(range));
 }
 pub(crate) fn push_range_index(state: &mut DecorState) {
     push_value(&mut state.indices, 0);
@@ -250,7 +250,7 @@ entry!(
     (),
     decoration::reovim_decor_check_invalid_glyphs()
 );
-entry!("next_virt_text_chunk",next_virt_text_chunk,(vt:NativeVec<VirtChunk>,pos:*mut usize,attr:*mut i32)->*mut u8,decoration::reovim_next_virt_text_chunk(vt,pos,attr));
+entry!("next_virt_text_chunk",next_virt_text_chunk,(vt:NativeVec<VirtChunk>,pos:*mut usize,attr:*mut i32)->*mut u8,decoration::next_virt_chunk(&vt,&mut *pos,&mut *attr).map_or(ptr::null_mut(),|text|text.as_ptr().cast_mut().cast()));
 entry!("decor_find_virttext",decor_find_virttext,(buf:*mut c_void,row:i32,ns_id:u64)->*mut VirtText,decoration::reovim_decor_find_virttext(buf,row,ns_id));
 entry!("decor_redraw_reset",decor_redraw_reset,(wp:*mut c_void,state:*mut DecorState)->bool,decoration::reovim_decor_redraw_reset(wp,state));
 entry!("decor_virt_pos",decor_virt_pos,(decor:*const DecorRange)->bool,lifecycle::reovim_decor_virt_pos(decor));
@@ -260,8 +260,8 @@ entry!("decor_redraw_line",decor_redraw_line,(wp:*mut c_void,row:i32,state:*mut 
 entry!("decor_has_more_decorations",decor_has_more_decorations,(state:*mut DecorState,row:i32)->bool,decoration::reovim_decor_has_more_decorations(state,row));
 entry!("decor_range_add_virt",decor_range_add_virt,(state:*mut DecorState,start_row:i32,start_col:i32,end_row:i32,end_col:i32,vt:*mut VirtText,owned:bool),decoration::reovim_decor_range_add_virt(state,start_row,start_col,end_row,end_col,vt,owned));
 entry!("decor_range_add_sh",decor_range_add_sh,(state:*mut DecorState,start_row:i32,start_col:i32,end_row:i32,end_col:i32,sh:*mut SignHighlight,owned:bool,ns:u32,mark_id:u32,subpriority:u16),decoration::reovim_decor_range_add_sh(state,start_row,start_col,end_row,end_col,sh,owned,ns,mark_id,subpriority));
-entry!("decor_init_draw_col",decor_init_draw_col,(win_col:i32,hidden:bool,item:*mut DecorRange),decoration::reovim_decor_init_draw_col(win_col,hidden,item));
-entry!("decor_recheck_draw_col",decor_recheck_draw_col,(win_col:i32,hidden:bool,state:*mut DecorState),decoration::reovim_decor_recheck_draw_col(win_col,hidden,state));
+entry!("decor_init_draw_col",decor_init_draw_col,(win_col:i32,hidden:bool,item:*mut DecorRange),decoration::init_range_draw_col(win_col,hidden,&mut *item));
+entry!("decor_recheck_draw_col",decor_recheck_draw_col,(win_col:i32,hidden:bool,state:*mut DecorState),decoration::recheck_draw_col_in(&mut *state,win_col,hidden));
 entry!("decor_redraw_col_impl",decor_redraw_col_impl,(wp:*mut c_void,col:i32,win_col:i32,hidden:bool,state:*mut DecorState,max_col_last:i32)->i32,decoration::reovim_decor_redraw_col_impl(wp,col,win_col,hidden,state,max_col_last));
 entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(wp,row,check_cursor));
 entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::reovim_win_lines_concealed(wp));

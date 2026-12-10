@@ -1925,23 +1925,18 @@ fn decode_border_chars(raw_chars: &[[u8; 32]; 8]) -> [u32; 8] {
     }
     chars
 }
-/// # Safety
-/// `text` must be a valid `NativeVec<VirtChunk>` whose non-null chunk texts are NUL-terminated for `'a`.
-unsafe fn collect_virt_chunks<'a>(
-    text: crate::decoration::NativeVec<crate::decoration::VirtChunk>,
-) -> Vec<(&'a [u8], i32)> {
+/// Text and attribute of every chunk of a float title/footer.
+fn collect_virt_chunks(
+    text: &crate::decoration::NativeVec<crate::decoration::VirtChunk>,
+) -> Vec<(&[u8], i32)> {
     let mut i = 0;
     let mut chunks = Vec::with_capacity(text.size);
     while i < text.size {
         let mut attr = -1;
-        // SAFETY: Caller guarantees `text` is a valid `NativeVec<VirtChunk>` with NUL-terminated strings.
-        unsafe {
-            let p = crate::decoration::reovim_next_virt_text_chunk(text, &mut i, &mut attr);
-            if p.is_null() {
-                break;
-            }
-            chunks.push((core::ffi::CStr::from_ptr(p.cast()).to_bytes(), attr));
-        }
+        let Some(chunk) = crate::decoration::next_virt_chunk(text, &mut i, &mut attr) else {
+            break;
+        };
+        chunks.push((chunk.to_bytes(), attr));
     }
     chunks
 }
@@ -2119,12 +2114,12 @@ pub unsafe extern "C" fn grid_draw_border(
         let debug_invalid =
             reovim_base::editor_globals::full_screen() && (*GridCtl.debug() & RDB_INVALID) != 0;
         let title_chunks = if cfg.title {
-            collect_virt_chunks(cfg.title_chunks)
+            collect_virt_chunks(&cfg.title_chunks)
         } else {
             Vec::new()
         };
         let footer_chunks = if cfg.footer {
-            collect_virt_chunks(cfg.footer_chunks)
+            collect_virt_chunks(&cfg.footer_chunks)
         } else {
             Vec::new()
         };

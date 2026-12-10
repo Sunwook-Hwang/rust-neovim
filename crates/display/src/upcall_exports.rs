@@ -172,7 +172,7 @@ e!(
     (),
     crate::decoration_provider::decor_free_all_mem()
 );
-e!(reovim_upcall_l4d_decor_next_virt_text_chunk, (text: crate::decoration::NativeVec<crate::decoration::VirtChunk>, position: *mut usize, attr: *mut N) -> *mut u8, crate::decoration::reovim_next_virt_text_chunk(text, position, attr));
+e!(reovim_upcall_l4d_decor_next_virt_text_chunk, (text: crate::decoration::NativeVec<crate::decoration::VirtChunk>, position: *mut usize, attr: *mut N) -> *mut u8, crate::decoration::next_virt_chunk(&text, &mut *position, &mut *attr).map_or(core::ptr::null_mut(), |chunk| chunk.as_ptr().cast_mut().cast()));
 e!(reovim_upcall_l4d_decor_clear_virttext, (text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>), crate::decoration::reovim_clear_virttext(text));
 e!(reovim_upcall_l4d_decor_conceal_line, (w: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
 

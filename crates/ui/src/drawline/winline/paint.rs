@@ -276,7 +276,7 @@ pub(super) unsafe fn kernel_paint(
                 );
                 out.decoration_recheck = true;
             } else if !wrapped {
-                crate::decoration::reovim_decor_recheck_draw_col(-1, true, decoration_state());
+                crate::decoration::recheck_draw_col(-1, true);
                 crate::decoration::decor_redraw_col(
                     w,
                     i32::MAX,

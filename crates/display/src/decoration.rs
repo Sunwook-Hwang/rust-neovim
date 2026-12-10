@@ -806,13 +806,6 @@ impl Decorations {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn state_window(&self) -> *mut *mut c_void {
-        crate::startup::globals_retired::decor_state
-            .get()
-            .wrapping_byte_add(core::mem::offset_of!(DecorState, window))
-            .cast()
-    }
-    #[inline(always)]
     pub fn win_min_sign_width(&self) -> usize {
         676
     }
@@ -1045,15 +1038,11 @@ pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration) {
     decor_free(decor);
 }
 fn decor_check_to_be_deleted() {
-    let h = &Decorations;
-    // SAFETY: Main-thread read/reset of `decor_state.running_provider` and `decor_state.window`.
-    unsafe {
-        debug_assert!(!*h.running());
-        let pending_virt = crate::decoration_retired::take_pending_virt();
-        let pending_sign = crate::decoration_retired::take_pending_sign();
-        free_inner(h, pending_virt, pending_sign);
-        *h.state_window() = ptr::null_mut();
-    }
+    debug_assert!(!with_decor_state(|state| state.running_provider));
+    let pending_virt = crate::decoration_retired::take_pending_virt();
+    let pending_sign = crate::decoration_retired::take_pending_sign();
+    free_inner(&Decorations, pending_virt, pending_sign);
+    with_decor_state(|state| state.window = ptr::null_mut());
 }
 /// # Safety
 /// No decoration provider is running; host points to the native deletion lists.
@@ -1081,26 +1070,6 @@ fn next_virt_text_chunk_slice(
         }
     }
     None
-}
-
-/// # Safety
-/// Text vector and output pointers remain readable/writable during this call.
-pub unsafe extern "C" fn reovim_next_virt_text_chunk(
-    text: NativeVec<VirtChunk>,
-    position: *mut usize,
-    attr: *mut i32,
-) -> *mut u8 {
-    let chunks = native_vec_slice(&text);
-    // SAFETY: Caller guarantees `position`, `attr`, and highlight upcalls are valid on the main thread.
-    unsafe {
-        next_virt_text_chunk_slice(chunks, &mut *position, &mut *attr, |cur, hl| {
-            crate::highlight_core::hl_combine_attr_safe(
-                cur,
-                crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(hl),
-            )
-        })
-        .unwrap_or(ptr::null_mut())
-    }
 }
 
 /// Pure Safe Rust sign glyph width derived from `SignHighlight::flags`.
@@ -1606,11 +1575,27 @@ pub struct DecorRange {
     pub attr: i32,
     pub draw_col: i32,
 }
-#[repr(C)]
+/// One slot of `DecorState::slots`: a range named by `indices`, or a free-list link.
 #[derive(Clone, Copy)]
-pub union RangeSlot {
-    pub range: DecorRange,
-    pub next_free: i32,
+pub enum RangeSlot {
+    Range(DecorRange),
+    Free(i32),
+}
+impl RangeSlot {
+    /// The range of a slot named by `DecorState::indices`.
+    pub fn range(&self) -> &DecorRange {
+        match self {
+            Self::Range(range) => range,
+            Self::Free(_) => unreachable!("decoration range index names a free slot"),
+        }
+    }
+
+    pub fn range_mut(&mut self) -> &mut DecorRange {
+        match self {
+            Self::Range(range) => range,
+            Self::Free(_) => unreachable!("decoration range index names a free slot"),
+        }
+    }
 }
 #[repr(C)]
 pub struct DecorState {
@@ -1800,37 +1785,37 @@ fn find_range_insert_pos(
 }
 
 fn insert_range(_h: &Decorations, state: &mut DecorState, range: &mut DecorRange) {
-    // SAFETY: `state` owns valid `slots`/`indices` `NativeVec`s and `RangeSlot` holds initialized `DecorRange`s for active indices.
-    unsafe {
-        range.ordering = state.new_ordering;
-        state.new_ordering += 1;
-        let index;
-        if state.free_slot >= 0 {
-            index = state.free_slot;
-            let slots = native_vec_slice_mut(&mut state.slots);
-            let slot = &mut slots[index as usize];
-            state.free_slot = slot.next_free;
-            slot.range = *range;
-        } else {
-            index = state.slots.size as i32;
-            crate::decoration_retired::push_range_slot(state, *range);
-        }
-        let row = range.start_row;
-        let col = range.start_col;
-        let count = state.indices.size;
-        let future_begin = state.future_begin.max(0) as usize;
-        let begin = {
-            let (slots, indices, _) = state.active_parts_mut();
-            find_range_insert_pos(indices, future_begin, row, col, |slot_idx| {
-                let other = &slots[slot_idx as usize].range;
-                (other.start_row, other.start_col)
-            })
+    range.ordering = state.new_ordering;
+    state.new_ordering += 1;
+    let index;
+    if state.free_slot >= 0 {
+        index = state.free_slot;
+        let slots = native_vec_slice_mut(&mut state.slots);
+        let slot = &mut slots[index as usize];
+        let RangeSlot::Free(next_free) = *slot else {
+            unreachable!("decoration free list names a live range");
         };
-        crate::decoration_retired::push_range_index(state);
-        let indices = state.indices_mut();
-        indices.copy_within(begin..count, begin + 1);
-        indices[begin] = index;
+        state.free_slot = next_free;
+        *slot = RangeSlot::Range(*range);
+    } else {
+        index = state.slots.size as i32;
+        crate::decoration_retired::push_range_slot(state, *range);
     }
+    let row = range.start_row;
+    let col = range.start_col;
+    let count = state.indices.size;
+    let future_begin = state.future_begin.max(0) as usize;
+    let begin = {
+        let (slots, indices, _) = state.active_parts_mut();
+        find_range_insert_pos(indices, future_begin, row, col, |slot_idx| {
+            let other = slots[slot_idx as usize].range();
+            (other.start_row, other.start_col)
+        })
+    };
+    crate::decoration_retired::push_range_index(state);
+    let indices = state.indices_mut();
+    indices.copy_within(begin..count, begin + 1);
+    indices[begin] = index;
 }
 #[allow(clippy::too_many_arguments)]
 fn add_virtual_ptr(
@@ -2031,7 +2016,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
             if let Some(slice) = indices.get(start..end) {
                 for &idx in slice {
                     if let Some(slot) = slots.get_mut(idx as usize) {
-                        free_owned_range(&mut slot.range);
+                        free_owned_range(slot.range_mut());
                     }
                 }
             }
@@ -2191,42 +2176,115 @@ fn compute_draw_col(win_col: i32, pos: i32, vt_hide: bool, hidden: bool) -> i32 
     }
 }
 
-fn init_range_draw_col(win_col: i32, hidden: bool, range: &mut DecorRange) {
+pub(crate) fn init_range_draw_col(win_col: i32, hidden: bool, range: &mut DecorRange) {
     let vt_hide =
         matches!(decode_range(range), DecodedRange::VirtText(Some(vt)) if vt.flags & 2 != 0);
     let pos = position_kind(range);
     range.draw_col = compute_draw_col(win_col, pos, vt_hide, hidden);
 }
 
-pub unsafe extern "C" fn init_draw_col(win_col: i32, hidden: bool, range: *mut DecorRange) {
-    // SAFETY: Caller passes a writable `DecorRange` whose `virtual_text` (when `kind == 2`) is live.
-    unsafe {
-        init_range_draw_col(win_col, hidden, &mut *range);
-    }
-}
-/// # Safety
-/// Range references live native decoration data.
-pub use init_draw_col as reovim_decor_init_draw_col;
-/// # Safety
-/// State references live native range indices and slots.
-pub unsafe extern "C" fn reovim_decor_recheck_draw_col(
-    win_col: i32,
-    hidden: bool,
-    state: *mut DecorState,
-) {
-    // SAFETY: Caller passes a writable `DecorState` whose active slots hold initialized `DecorRange`s.
-    unsafe {
-        let state = &mut *state;
-        let active_end = state.current_end.max(0) as usize;
-        let (slots, indices, _) = state.active_parts_mut();
-        for &idx in &indices[..active_end.min(indices.len())] {
-            if let Some(slot) = slots.get_mut(idx as usize)
-                && slot.range.draw_col == -3
-            {
-                init_range_draw_col(win_col, hidden, &mut slot.range);
-            }
+/// Gives every active range still waiting for a draw column (`-3`) its column.
+pub(crate) fn recheck_draw_col_in(state: &mut DecorState, win_col: i32, hidden: bool) {
+    let active_end = state.current_end.max(0) as usize;
+    let (slots, indices, _) = state.active_parts_mut();
+    for &idx in &indices[..active_end.min(indices.len())] {
+        let range = slots[idx as usize].range_mut();
+        if range.draw_col == -3 {
+            init_range_draw_col(win_col, hidden, range);
         }
     }
+}
+
+/// [`recheck_draw_col_in`] on the editor's decoration redraw state.
+pub fn recheck_draw_col(win_col: i32, hidden: bool) {
+    with_decor_state(|state| recheck_draw_col_in(state, win_col, hidden));
+}
+
+/// Runs `f` on the editor's decoration redraw state.
+fn with_decor_state<R>(f: impl FnOnce(&mut DecorState) -> R) -> R {
+    // SAFETY: `decor_state` is the process-lifetime `DecorState` of the main editor thread and
+    // no other reference to it is live while a line is being drawn.
+    f(unsafe {
+        &mut *crate::startup::globals_retired::decor_state
+            .get()
+            .cast::<DecorState>()
+    })
+}
+
+/// Inline (`virt_text_pos = "inline"`) text of `range` when it starts on `row` and has width.
+fn inline_virt_text(range: &DecorRange, row: i32) -> Option<&VirtText> {
+    if range.start_row != row {
+        return None;
+    }
+    match decode_range(range) {
+        DecodedRange::VirtText(Some(vt)) if vt.position == 2 && vt.width != 0 => Some(vt),
+        _ => None,
+    }
+}
+
+/// True when an active or future inline virtual text of the current row is still to be drawn
+/// at or after `column`.
+pub fn inline_virt_pending(column: isize) -> bool {
+    with_decor_state(|state| {
+        let row = state.row;
+        let current_end = state.current_end.max(0) as usize;
+        let future_begin = state.future_begin.max(0) as usize;
+        let slots = native_vec_slice(&state.slots);
+        let indices = native_vec_slice(&state.indices);
+        let active = &indices[..current_end.min(indices.len())];
+        let future = &indices[future_begin.min(indices.len())..];
+        active.iter().chain(future).any(|&idx| {
+            let range = slots[idx as usize].range();
+            inline_virt_text(range, row).is_some()
+                && range.draw_col >= -1
+                && range.start_col as isize >= column
+        })
+    })
+}
+
+/// Claims the first active inline virtual text of the current row anchored at `column`
+/// (initialising pending draw columns on the way) and returns its chunks and `hl_mode`.
+pub fn take_inline_virt(
+    win_col: i32,
+    hidden: bool,
+    column: isize,
+) -> Option<(NativeVec<VirtChunk>, u8)> {
+    with_decor_state(|state| {
+        let row = state.row;
+        let current_end = state.current_end.max(0) as usize;
+        let (slots, indices, _) = state.active_parts_mut();
+        for &idx in &indices[..current_end.min(indices.len())] {
+            let range = slots[idx as usize].range_mut();
+            if range.draw_col == -3 {
+                init_range_draw_col(win_col, hidden, range);
+            }
+            let Some(vt) = inline_virt_text(range, row) else {
+                continue;
+            };
+            if range.draw_col >= -1 && range.start_col as isize == column {
+                // SAFETY: Inline virtual text (`position == 2`) stores its chunks in `data.text`.
+                let found = (unsafe { vt.data.text }, vt.hl_mode);
+                range.draw_col = i32::MIN;
+                return Some(found);
+            }
+        }
+        None
+    })
+}
+
+/// Next non-empty-pointer chunk of `text` from `*position`, folding its highlight into `*attr`.
+pub fn next_virt_chunk<'a>(
+    text: &'a NativeVec<VirtChunk>,
+    position: &mut usize,
+    attr: &mut i32,
+) -> Option<&'a core::ffi::CStr> {
+    let chunk = next_virt_text_chunk_slice(native_vec_slice(text), position, attr, |cur, hl| {
+        // SAFETY: Highlight group tables are live on the main editor thread.
+        let hl_attr = unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(hl) };
+        crate::highlight_core::hl_combine_attr_safe(cur, hl_attr)
+    })?;
+    // SAFETY: Non-null virtual text chunk texts are NUL-terminated strings owned by `text`.
+    Some(unsafe { core::ffi::CStr::from_ptr(chunk.cast()) })
 }
 /// # Safety
 /// Buffer and host reference live native marktree and decoration data.
@@ -2316,7 +2374,7 @@ fn redraw_col(
         let (slots, indices, free_slot) = state.active_parts_mut();
         while future < count {
             let index = indices[future as usize];
-            let range = &slots[index as usize].range;
+            let range = slots[index as usize].range();
             if range.start_row > row || (range.start_row == row && range.start_col > col) {
                 break;
             }
@@ -2328,7 +2386,7 @@ fn redraw_col(
                 index,
                 key,
                 |slot_idx| {
-                    let other = &slots[slot_idx as usize].range;
+                    let other = slots[slot_idx as usize].range();
                     (other.priority, other.ordering)
                 },
             );
@@ -2337,7 +2395,7 @@ fn redraw_col(
         }
         if future < count {
             let idx = indices[future as usize];
-            let range = &slots[idx as usize].range;
+            let range = slots[idx as usize].range();
             if range.start_row == row {
                 col_last = col_last.min(range.start_col - 1);
             }
@@ -2351,7 +2409,7 @@ fn redraw_col(
         for i in 0..current {
             let index = indices[i as usize];
             let slot = &mut slots[index as usize];
-            let range = &mut slot.range;
+            let range = slot.range_mut();
             let keep;
             if range.end_row < row || (range.end_row == row && range.end_col <= col) {
                 keep = range.start_row >= row && virtual_position(range);
@@ -2396,7 +2454,7 @@ fn redraw_col(
                 new_current += 1;
             } else {
                 free_owned_range(range);
-                slot.next_free = *free_slot;
+                *slot = RangeSlot::Free(*free_slot);
                 *free_slot = index;
             }
         }
@@ -2501,7 +2559,7 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
         let active_end = state.current_end.max(0) as usize;
         let (slots, indices, _) = state.active_parts_mut();
         for &idx in &indices[..active_end.min(indices.len())] {
-            let range = &slots[idx as usize].range;
+            let range = slots[idx as usize].range();
             virtual_pos |= range.start_row == row && virtual_position(range);
             if matches!(decode_range(range), DecodedRange::Sign(sh) if sh.flags & 2 != 0) {
                 *attr = crate::highlight_core::hl_combine_attr_safe(*attr, range.attr);
