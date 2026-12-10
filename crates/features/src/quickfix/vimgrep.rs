@@ -231,7 +231,7 @@ fn display(name: *mut u8) {
         }
         crate::message::reovim_msg_clr_eos();
         reovim_base::editor_globals::set_msg_didout(false);
-        *crate::message::host::nowait() = true;
+        reovim_base::editor_globals::set_msg_nowait(true);
         reovim_base::editor_globals::set_msg_col(0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }

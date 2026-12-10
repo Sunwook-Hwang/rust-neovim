@@ -202,7 +202,7 @@ fn normal_finish_command(s: &mut NormalState) {
                 normal_redraw_mode_message();
             }
         }
-        let _ = msg_nowait_get_or_set(Some(false));
+        reovim_base::editor_globals::set_msg_nowait(false);
         if *crate::value::normal_mode::host::finish_op() || visual_op {
             reset_register();
         }
@@ -395,7 +395,7 @@ pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
         } else {
             b'c'
         });
-        let _ = msg_nowait_get_or_set(Some(true));
+        reovim_base::editor_globals::set_msg_nowait(true);
         s.old_mapped_len = 0;
     }
     s.need_flushbuf = showcmd::add_to_showcmd(s.c);

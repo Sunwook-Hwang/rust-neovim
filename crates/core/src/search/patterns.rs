@@ -4325,7 +4325,7 @@ fn command_ui(step: SearchCmdUiStep<'_>) {
                 crate::upcalls_features::reovim_upcall_feat_cmp_gotocmdline(false);
                 crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
                 crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
-                *crate::message::host::nowait() = true;
+                reovim_base::editor_globals::set_msg_nowait(true);
             }
         }
     }

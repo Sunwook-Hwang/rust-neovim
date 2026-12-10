@@ -3867,7 +3867,7 @@ fn error_cstr(
     let saved = reovim_base::editor_globals::msg_ext_skip_flush();
     reovim_base::editor_globals::set_msg_ext_skip_flush(true);
     source(highlight);
-    host::set_nowait(false);
+    reovim_base::editor_globals::set_msg_nowait(false);
     let result = message_cstr(text, highlight, false, multiple);
     reovim_base::editor_globals::set_msg_ext_skip_flush(saved);
     result
@@ -4552,7 +4552,7 @@ fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
         );
     }
     reovim_base::editor_globals::set_msg_didout(false);
-    host::set_nowait(true);
+    reovim_base::editor_globals::set_msg_nowait(true);
     reovim_base::editor_globals::set_msg_col(0);
     reovim_base::editor_globals::adjust_no_wait_return(-1);
     reovim_base::editor_globals::set_msg_hist_off(saved);
@@ -5706,11 +5706,6 @@ pub mod host {
                 .cast::<*mut core::ffi::c_void>(),
             ptr,
         );
-    }
-
-    #[inline]
-    pub(super) fn set_nowait(value: bool) {
-        write_global(nowait(), value);
     }
 
     #[inline]

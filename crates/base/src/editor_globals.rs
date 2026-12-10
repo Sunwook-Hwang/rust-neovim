@@ -219,6 +219,7 @@ static POSTPONED_SPLIT_FLAGS: AtomicI32 = AtomicI32::new(0);
 static EMSG_SILENT: AtomicI32 = AtomicI32::new(0);
 static IN_ASSERT_FAILS: AtomicBool = AtomicBool::new(false);
 static NEED_CLR_EOS: AtomicBool = AtomicBool::new(false);
+static MSG_NOWAIT: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2873,6 +2874,18 @@ pub fn set_need_clr_eos(value: bool) {
     NEED_CLR_EOS.store(value, Ordering::Relaxed);
 }
 
+/// True when the next message must not wait for a key press or delay (mode message after `:normal`, search wrap).
+#[inline]
+pub fn msg_nowait() -> bool {
+    MSG_NOWAIT.load(Ordering::Relaxed)
+}
+
+/// Set the no-wait-for-next-message flag.
+#[inline]
+pub fn set_msg_nowait(value: bool) {
+    MSG_NOWAIT.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3862,6 +3875,16 @@ mod tests {
         set_need_clr_eos(false);
         assert!(!need_clr_eos());
         set_need_clr_eos(base);
+    }
+
+    #[test]
+    fn msg_nowait_set_clear_roundtrip() {
+        let base = msg_nowait();
+        set_msg_nowait(true);
+        assert!(msg_nowait());
+        set_msg_nowait(false);
+        assert!(!msg_nowait());
+        set_msg_nowait(base);
     }
 
     #[test]

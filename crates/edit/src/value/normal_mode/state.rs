@@ -501,13 +501,6 @@ fn normal_get_command_count(s: &mut NormalState) -> bool {
     false
 }
 
-pub(super) fn msg_nowait_get_or_set(next: Option<bool>) -> bool {
-    match next {
-        Some(v) => swap_global(&globals::msg_nowait, v),
-        None => read_global::<bool, _>(&globals::msg_nowait),
-    }
-}
-
 fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
     let pos = crate::value::normal_mode::retired::callbacks::cursor_pos();
     let visual = crate::value::normal_mode::retired::callbacks::visual_active();
@@ -521,7 +514,7 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
         && (reovim_base::editor_globals::msg_didout()
             || (reovim_base::editor_globals::msg_didany()
                 && reovim_base::editor_globals::msg_scroll() != 0))
-        && !msg_nowait_get_or_set(None)
+        && !reovim_base::editor_globals::msg_nowait()
         && crate::value::normal_mode::retired::callbacks::key_typed();
     (mode_overwrites_message
         || (restart
