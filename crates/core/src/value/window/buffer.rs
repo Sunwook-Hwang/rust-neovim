@@ -826,7 +826,7 @@ fn buflist_findname(filename: Option<&CStr>) -> *mut c_void {
     buflist_findname_file_id(filename, Some(id.as_ref().unwrap_or(&fallback)), id.is_some())
 }
 export!(cstr_opt reovim_buflist_findname, buflist_findname, () -> *mut c_void);
-pub(super) fn buflist_findname_exp(filename: Option<&CStr>) -> *mut c_void {
+pub fn buflist_findname_exp(filename: Option<&CStr>) -> *mut c_void {
     let Some(name) = filename else {
         return ptr::null_mut();
     };

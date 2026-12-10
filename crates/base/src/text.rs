@@ -126,8 +126,9 @@ pub use entry_skiptowhite as reovim_text_skiptowhite;
 pub use entry_skipwhite as reovim_text_skipwhite;
 pub use entry_skipwhite_len as reovim_text_skipwhite_len;
 
+/// Length of the leading word of `bytes` up to unescaped white space (`skiptowhite_esc`).
 #[inline]
-fn skip_escaped_offset(bytes: &[u8]) -> usize {
+pub fn skip_escaped_offset(bytes: &[u8]) -> usize {
     let mut i = 0;
     let mut literal = 0;
     while i < bytes.len() && !matches!(bytes[i], b' ' | b'\t') {

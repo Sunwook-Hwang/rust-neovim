@@ -3296,7 +3296,7 @@ pub(crate) use reovim_buf_set_changedtick as buf_set_changedtick_native;
 pub(crate) use reovim_buf_valid as buf_valid_native;
 pub use reovim_one_window as one_window_native;
 
-pub use frame::reovim_buflist_findname_exp;
+pub use frame::{buflist_findname_exp, reovim_buflist_findname_exp};
 
 pub use frame::reovim_win_config_float;
 

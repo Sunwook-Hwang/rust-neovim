@@ -5,6 +5,7 @@ use crate::{
     text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white},
     value::abi_types::Exarg,
 };
+use std::ffi::CString;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SignExpandTarget {
     State(i32),
@@ -249,55 +250,79 @@ pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr
     }
 }
 
-/// # Safety
-/// `line` must be a writable NUL-terminated command argument string on the main thread.
-pub(crate) unsafe fn sign_define_cmd(name: &CStr, mut line: *mut u8) {
-    // SAFETY: Caller passes writable NUL-terminated `line`; parsed slices stay within `line`.
-    unsafe {
-        let mut attrs = [ptr::null_mut(); 6];
-        let mut priority = -1;
-        loop {
-            let arg = white(line);
-            if *arg == 0 {
-                break;
-            }
-            line = crate::text::reovim_text_skip_escaped(arg);
-            let arg_cstr = CStr::from_ptr(arg.cast());
-            match parse_sign_define_arg(arg_cstr.to_bytes()) {
-                Some(SignDefineArg::Attr {
-                    index,
-                    value_offset,
-                }) => {
-                    attrs[index] = arg.add(value_offset);
-                }
-                Some(SignDefineArg::Priority(p)) => {
-                    priority = p;
-                }
-                None => {
-                    report_sign_error(SignError::InvalidArgument2, arg_cstr);
-                    return;
-                }
-            }
-            if *line == 0 {
-                break;
-            }
-            *line = 0;
-            line = line.add(1);
+/// Byte ranges of the `icon=`, `text=`, `linehl=`, `texthl=`, `culhl=` and `numhl=` values
+/// and the `priority=` of a `:sign define` attribute list.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SignDefineArgs {
+    attrs: [Option<(usize, usize)>; 6],
+    priority: Option<i32>,
+}
+
+/// Pure Safe Rust parser for the `:sign define {name}` attribute list (`sign_define_cmd`).
+/// Words end at unescaped white space; on an unknown attribute returns the offset of the
+/// rest of the line that nvim reports.
+fn parse_sign_define_args(input: &[u8]) -> Result<SignDefineArgs, usize> {
+    let mut out = SignDefineArgs::default();
+    let mut pos = 0;
+    loop {
+        pos += input[pos..]
+            .iter()
+            .position(|&b| !matches!(b, b' ' | b'\t'))
+            .unwrap_or(input.len() - pos);
+        if pos == input.len() {
+            return Ok(out);
         }
-        let opt_bytes = |p: *mut u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes());
-        sign_define_by_name(
-            name,
-            SignDefineAttrs {
-                icon: opt_bytes(attrs[0]),
-                text: opt_bytes(attrs[1]),
-                line: opt_bytes(attrs[2]),
-                highlight: opt_bytes(attrs[3]),
-                cursorline: opt_bytes(attrs[4]),
-                number: opt_bytes(attrs[5]),
-            },
-            priority,
-        );
+        let end = pos + reovim_base::text::skip_escaped_offset(&input[pos..]);
+        match parse_sign_define_arg(&input[pos..]) {
+            Some(SignDefineArg::Attr {
+                index,
+                value_offset,
+            }) => out.attrs[index] = Some((pos + value_offset, end)),
+            Some(SignDefineArg::Priority(p)) => out.priority = Some(p),
+            None => return Err(pos),
+        }
+        if end == input.len() {
+            return Ok(out);
+        }
+        pos = end + 1;
     }
+}
+
+/// The NUL-terminated tail of `text` starting at byte `offset`.
+fn cstr_tail(text: &CStr, offset: usize) -> &CStr {
+    CStr::from_bytes_with_nul(&text.to_bytes_with_nul()[offset..])
+        .expect("a CStr suffix holds exactly its terminating NUL")
+}
+
+/// An owned C string of `bytes`, a slice of a `CStr` and so free of NUL bytes.
+fn owned_cstr(bytes: &[u8]) -> CString {
+    CString::new(bytes).expect("a CStr slice holds no NUL byte")
+}
+
+pub(crate) fn sign_define_cmd(name: &CStr, line: &CStr) {
+    let bytes = line.to_bytes();
+    let parsed = match parse_sign_define_args(bytes) {
+        Ok(parsed) => parsed,
+        Err(offset) => {
+            report_sign_error(SignError::InvalidArgument2, cstr_tail(line, offset));
+            return;
+        }
+    };
+    let [icon, text, line_hl, highlight, cursorline, number] = parsed
+        .attrs
+        .map(|range| range.map(|(start, end)| &bytes[start..end]));
+    sign_define_by_name(
+        name,
+        SignDefineAttrs {
+            icon,
+            text,
+            line: line_hl,
+            highlight,
+            cursorline,
+            number,
+        },
+        parsed.priority.unwrap_or(-1),
+    );
 }
 
 pub(crate) fn sign_place_cmd(
@@ -340,21 +365,11 @@ pub(crate) fn sign_unplace_cmd(
         report_plain_error(SignError::InvalidArgument);
         return;
     }
-    if id == -1 {
-        // SAFETY: `curwin` is a live window with valid cursor and `w_buffer` on the main thread.
-        unsafe {
-            let w = *crate::value::window::host::current_win();
-            line = (*w
-                .cast::<u8>()
-                .add(crate::value::window::host::win_cursor())
-                .cast::<value::mbyte::Position>())
-            .line;
-            let raw_buf = *w
-                .cast::<u8>()
-                .add(crate::value::window::WIN_BUFFER)
-                .cast::<*mut c_void>();
-            buffer = BufferRef::from_raw(raw_buf);
-        }
+    if id == -1
+        && let Some(window) = crate::value::window::host::curwin_live()
+    {
+        line = window.read(reovim_base::typed_refs::win::CURSOR).line;
+        buffer = window.buffer().map(|buffer| buffer.raw());
     }
     if sign_unplace(buffer, id.max(0), group, line) == 0 && line > 0 {
         report_plain_error(SignError::MissingSignNumber);
@@ -515,155 +530,124 @@ fn parse_sign_place_args(cmd: i32, input: &[u8], initial_id: i32) -> Result<Pars
     Ok(out)
 }
 
-/// # Safety
-/// `arg` must be a writable NUL-terminated `:sign` argument buffer on the main thread.
-pub(crate) unsafe fn parse_sign_cmd_args(
-    cmd: i32,
-    arg: *mut u8,
-    name: &mut *mut u8,
-    id: &mut i32,
-    group: &mut *mut u8,
-    priority: &mut i32,
-    buffer: &mut Option<BufferRef>,
-    line: &mut i32,
-) -> bool {
-    // SAFETY: Caller guarantees `arg` is a writable NUL-terminated buffer on the main editor thread.
-    unsafe {
-        let input = CStr::from_ptr(arg.cast()).to_bytes();
-        let input_len = input.len();
-        let Ok(parsed) = parse_sign_place_args(cmd, input, *id) else {
-            report_plain_error(SignError::InvalidArgument);
-            return false;
-        };
-        if let Some(v) = parsed.id {
-            *id = v;
+/// Arguments of `:sign place|unplace|jump`, with `-1` for an absent number.
+struct SignCmdArgs {
+    name: Option<CString>,
+    id: i32,
+    group: Option<CString>,
+    priority: i32,
+    buffer: Option<BufferRef>,
+    line: i32,
+}
+
+/// The buffer of the current window.
+fn current_window_buffer() -> Option<BufferRef> {
+    crate::value::window::host::curwin_live()
+        .and_then(|window| window.buffer())
+        .map(|buffer| buffer.raw())
+}
+
+/// Resolves the `:sign` arguments in `arg`, reporting errors as nvim does; `None` when the
+/// command must not run.
+fn parse_sign_cmd_args(cmd: i32, arg: &CStr) -> Option<SignCmdArgs> {
+    let input = arg.to_bytes();
+    let Ok(parsed) = parse_sign_place_args(cmd, input, -1) else {
+        report_plain_error(SignError::InvalidArgument);
+        return None;
+    };
+    let mut out = SignCmdArgs {
+        name: parsed
+            .name_range
+            .map(|(start, end)| owned_cstr(&input[start..end])),
+        id: parsed.id.unwrap_or(-1),
+        group: parsed
+            .group_range
+            .map(|(start, end)| owned_cstr(&input[start..end])),
+        priority: parsed.priority.unwrap_or(-1),
+        buffer: None,
+        line: parsed.line.unwrap_or(-1),
+    };
+    let filename = match parsed.target {
+        SignTargetRange::None => None,
+        SignTargetRange::File(offset) => {
+            let file = cstr_tail(arg, offset);
+            out.buffer = BufferRef::from_raw(value::window::buflist_findname_exp(Some(file)));
+            Some(file)
         }
-        if let Some(v) = parsed.line {
-            *line = v;
-        }
-        if let Some(v) = parsed.priority {
-            *priority = v;
-        }
-        if let Some((start, end)) = parsed.name_range {
-            if end < input_len {
-                *arg.add(end) = 0;
+        SignTargetRange::Buffer {
+            nr,
+            arg_offset,
+            trailing_offset,
+        } => {
+            out.buffer = BufferRef::from_raw(value::window::reovim_buflist_findnr(nr));
+            if let Some(trail) = trailing_offset {
+                report_sign_error(SignError::TrailingArgument, cstr_tail(arg, trail));
             }
-            *name = arg.add(start);
+            Some(cstr_tail(arg, arg_offset))
         }
-        if let Some((start, end)) = parsed.group_range {
-            if end < input_len {
-                *arg.add(end) = 0;
-            }
-            *group = arg.add(start);
+    };
+    match filename {
+        Some(file) if out.buffer.is_none() => {
+            report_sign_error(SignError::InvalidBufferName, file);
+            return None;
         }
-        let filename = match parsed.target {
-            SignTargetRange::None => ptr::null_mut(),
-            SignTargetRange::File(off) => {
-                let f = arg.add(off);
-                *buffer = BufferRef::from_raw(value::window::reovim_buflist_findname_exp(f));
-                f
-            }
-            SignTargetRange::Buffer {
-                nr,
-                arg_offset,
-                trailing_offset,
-            } => {
-                let f = arg.add(arg_offset);
-                *buffer = BufferRef::from_raw(value::window::reovim_buflist_findnr(nr));
-                if let Some(trail) = trailing_offset {
-                    report_sign_error(
-                        SignError::TrailingArgument,
-                        CStr::from_ptr(arg.add(trail).cast()),
-                    );
-                }
-                f
-            }
-        };
-        if !filename.is_null() && buffer.is_none() {
-            report_sign_error(
-                SignError::InvalidBufferName,
-                CStr::from_ptr(filename.cast()),
-            );
-            return false;
+        None if (cmd == 3 && parsed.line.is_some()) || cmd == 5 => {
+            out.buffer = current_window_buffer();
         }
-        if filename.is_null() && ((cmd == 3 && parsed.line.is_some()) || cmd == 5) {
-            let w = *crate::value::window::host::current_win();
-            *buffer = BufferRef::from_raw(
-                *w.cast::<u8>()
-                    .add(crate::value::window::WIN_BUFFER)
-                    .cast::<*mut c_void>(),
-            );
-        }
-        true
+        _ => {}
     }
+    Some(out)
 }
 
 pub(crate) fn ex_sign(ex: &mut Exarg) {
-    // SAFETY: `ex` is a live `Exarg` with a writable NUL-terminated `arg` string on the main thread.
-    unsafe {
-        let mut arg = ex.arg;
-        let p = end_word(arg);
-        let len = p.offset_from(arg).max(0) as usize;
-        let index = sign_cmd_idx_bytes(core::slice::from_raw_parts(arg, len));
-        if index == 6 {
-            report_sign_error(SignError::UnknownSignCommand, CStr::from_ptr(arg.cast()));
-            return;
-        }
-        arg = white(p);
-        if index <= 2 {
-            if index == 2 && *arg == 0 {
-                for sp in all_sign_definitions() {
-                    sign_list_defined(&*sp);
-                }
-            } else if *arg == 0 {
-                report_plain_error(SignError::MissingSignName);
-            } else {
-                let arg_bytes = CStr::from_ptr(arg.cast()).to_bytes();
-                let (word_end, _) = scan_sign_word(arg_bytes);
-                let tail_ptr = if word_end < arg_bytes.len() {
-                    *arg.add(word_end) = 0;
-                    arg.add(word_end + 1)
-                } else {
-                    arg.add(word_end)
-                };
-                let trimmed = trim_sign_leading_zeros(&arg_bytes[..word_end]);
-                arg = arg.add(trimmed);
-                let name_cstr = CStr::from_ptr(arg.cast());
-                match index {
-                    0 => sign_define_cmd(name_cstr, tail_ptr),
-                    2 => sign_list_by_name(name_cstr),
-                    _ => {
-                        sign_undefine_by_name(name_cstr);
-                    }
-                }
+    // SAFETY: `ex.arg` is the live NUL-terminated argument of this `:sign` command.
+    let arg = unsafe { CStr::from_ptr(ex.arg.cast()) };
+    sign_command(arg);
+}
+
+/// `:sign {subcommand} ...` over the command argument `arg`.
+fn sign_command(arg: &CStr) {
+    let bytes = arg.to_bytes();
+    let (word_end, rest_start) = scan_sign_word(bytes);
+    let index = sign_cmd_idx_bytes(&bytes[..word_end]);
+    if index == 6 {
+        report_sign_error(SignError::UnknownSignCommand, arg);
+        return;
+    }
+    let rest = cstr_tail(arg, rest_start);
+    let rest_bytes = rest.to_bytes();
+    if index <= 2 {
+        if index == 2 && rest_bytes.is_empty() {
+            for sp in all_sign_definitions() {
+                // SAFETY: `sp` points to a pinned `OwnedSignDef::def` alive in `SIGN_DEFINITIONS`.
+                sign_list_defined(unsafe { &*sp });
             }
+        } else if rest_bytes.is_empty() {
+            report_plain_error(SignError::MissingSignName);
         } else {
-            let mut id = -1;
-            let mut line = -1;
-            let mut name = ptr::null_mut();
-            let mut group = ptr::null_mut();
-            let mut priority = -1;
-            let mut buffer = None;
-            if !parse_sign_cmd_args(
-                index,
-                arg,
-                &mut name,
-                &mut id,
-                &mut group,
-                &mut priority,
-                &mut buffer,
-                &mut line,
-            ) {
-                return;
-            }
-            let name_cstr = (!name.is_null()).then(|| CStr::from_ptr(name.cast()));
-            let group_cstr = (!group.is_null()).then(|| CStr::from_ptr(group.cast()));
+            let (name_end, _) = scan_sign_word(rest_bytes);
+            let tail = cstr_tail(rest, (name_end + 1).min(rest_bytes.len()));
+            let name_start = trim_sign_leading_zeros(&rest_bytes[..name_end]);
+            let name = owned_cstr(&rest_bytes[name_start..name_end]);
             match index {
-                3 => sign_place_cmd(buffer, line, name_cstr, id, group_cstr, priority),
-                4 => sign_unplace_cmd(buffer, line, name_cstr, id, group_cstr),
-                5 => sign_jump_cmd(buffer, line, name_cstr, id, group_cstr),
-                _ => {}
+                0 => sign_define_cmd(&name, tail),
+                2 => sign_list_by_name(&name),
+                _ => {
+                    sign_undefine_by_name(&name);
+                }
             }
+        }
+    } else {
+        let Some(args) = parse_sign_cmd_args(index, rest) else {
+            return;
+        };
+        let name = args.name.as_deref();
+        let group = args.group.as_deref();
+        match index {
+            3 => sign_place_cmd(args.buffer, args.line, name, args.id, group, args.priority),
+            4 => sign_unplace_cmd(args.buffer, args.line, name, args.id, group),
+            5 => sign_jump_cmd(args.buffer, args.line, name, args.id, group),
+            _ => {}
         }
     }
 }
@@ -858,5 +842,37 @@ mod signs_commands_safe_tests {
         assert!(super::parse_sign_place_args(3, b"*", -1).is_err());
         // Unknown key fails.
         assert!(super::parse_sign_place_args(3, b"bogus=1", -1).is_err());
+    }
+
+    #[test]
+    fn parse_sign_define_args_splits_escaped_words_and_reports_rest() {
+        let input: &[u8] = br"  text=>> texthl=Err\ or icon=a\ b.png  priority=12x linehl=L";
+        let parsed = super::parse_sign_define_args(input).expect("valid define args");
+        let value = |i: usize| parsed.attrs[i].map(|(start, end)| &input[start..end]);
+        assert_eq!(value(0), Some(&br"a\ b.png"[..]));
+        assert_eq!(value(1), Some(&b">>"[..]));
+        assert_eq!(value(2), Some(&b"L"[..]));
+        assert_eq!(value(3), Some(&br"Err\ or"[..]));
+        assert_eq!(value(4), None);
+        assert_eq!(value(5), None);
+        assert_eq!(parsed.priority, Some(12));
+        assert_eq!(
+            super::parse_sign_define_args(b"text=a text=b").map(|p| p.attrs[1]),
+            Ok(Some((12, 13)))
+        );
+        assert_eq!(
+            super::parse_sign_define_args(b""),
+            Ok(super::SignDefineArgs::default())
+        );
+        assert_eq!(
+            super::parse_sign_define_args(b"text=x bogus=1 numhl=N"),
+            Err(7)
+        );
+    }
+
+    #[test]
+    fn cstr_tail_keeps_the_terminating_nul() {
+        assert_eq!(super::cstr_tail(c"abc def", 4), c"def");
+        assert_eq!(super::cstr_tail(c"abc", 3), c"");
     }
 }
