@@ -664,7 +664,7 @@ pub fn marktree_get_altpos(tree: &mut Tree, key: Key, itr: Option<&mut Iter>) ->
     marktree_get_alt(tree, key, itr).pos
 }
 /// Initializes `itr` for overlap traversal starting at `(row, col)`.
-pub(crate) fn itr_get_overlap(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
+pub fn itr_get_overlap(tree: &Tree, row: i32, col: i32, itr: &mut Iter) -> bool {
     if tree.key_count == 0 {
         itr.node = ptr::null_mut();
         return false;
@@ -699,7 +699,7 @@ fn pair_from(start: Key, end: Key) -> Pair {
 }
 
 /// Advances an overlap iterator and writes the next overlapping pair into `pair`.
-pub(crate) fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> bool {
+pub fn itr_step_overlap(tree: &mut Tree, itr: &mut Iter, pair: &mut Pair) -> bool {
     while itr.index == -1 {
         let node = NodeRef::from_iter(tree, itr).expect("overlap iterator must point to a node");
         if let Some(&id) = node.intersect().get(itr.intersect_index) {

@@ -933,62 +933,74 @@ pub(crate) fn buf_delete_signs(
     id: i32,
     atline: i32,
 ) -> i32 {
-    use crate::marktree::{END, Pair, iterator::*};
     let ns = group_get_ns(group);
     if ns < 0 {
         return 0;
     }
-    let mut itr = crate::marktree::Iter::default();
-    let row = if atline > 0 { atline - 1 } else { 0 };
-    let mut best: Option<crate::marktree::Key> = None;
-    let mut select = |mark: crate::marktree::Key| {
-        if best.is_none_or(|old| sign_row_cmp(&mark, &old) == Ordering::Less) {
-            best = Some(mark);
-        }
+    let Some(marks) = with_buf_tree(buffer, |t| deletable_sign_marks(t, ns, id, atline)) else {
+        return 0;
     };
-    let t = tree(buffer);
-    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree on the main editor thread.
-    unsafe {
-        if atline > 0 {
-            if !marktree_itr_get_overlap(t, row, 0, &mut itr) {
-                return 0;
-            }
-            let mut pair = Pair::default();
-            while marktree_itr_step_overlap(t, &mut itr, &mut pair) {
-                if is_matching_sign_ns(ns, pair.start.namespace) && is_sign(pair.start) {
-                    select(pair.start);
-                }
-            }
-        } else {
-            marktree_itr_get(t, 0, 0, &mut itr);
-        }
-        while !itr.node.is_null() {
-            let mark = marktree_itr_current(&itr);
-            if row != 0 && mark.pos.row > row {
-                break;
-            }
-            if mark.flags & END == 0
-                && is_sign(mark)
-                && (id == 0 || mark.id as i32 == id)
-                && is_matching_sign_ns(ns, mark.namespace)
-            {
-                if atline > 0 {
-                    select(mark);
-                    marktree_itr_next(t, &mut itr);
-                } else {
-                    crate::extmark::extmark_del(buffer.as_ptr(), &mut itr, mark, true);
-                }
-            } else {
-                marktree_itr_next(t, &mut itr);
-            }
-        }
-        if let Some(mark) = best {
-            crate::extmark::extmark_del_id(buffer.as_ptr(), mark.namespace, mark.id);
-        } else if atline > 0 {
+    if atline > 0 {
+        // Only the highest-priority sign on the line goes; ties keep the first in tree order.
+        let Some(mark) = marks.into_iter().min_by(sign_row_cmp) else {
             return 0;
+        };
+        delete_sign_mark(buffer, mark.namespace, mark.id);
+    } else {
+        for mark in marks {
+            delete_sign_mark(buffer, mark.namespace, mark.id);
         }
     }
     1
+}
+
+/// Sign marks in namespace `ns` (`u32::MAX`: every namespace) matching `id` (0: any) that
+/// `:sign unplace` may delete: every one when `atline` is 0, else those covering line `atline`
+/// (marks overlapping it plus marks starting on it). `None` when the overlap walk finds no tree.
+fn deletable_sign_marks(
+    t: &mut crate::marktree::Tree,
+    ns: i64,
+    id: i32,
+    atline: i32,
+) -> Option<Vec<crate::marktree::Key>> {
+    use crate::marktree::{END, Pair, iterator::*};
+    let row = if atline > 0 { atline - 1 } else { 0 };
+    let mut marks = Vec::new();
+    let mut itr = crate::marktree::Iter::default();
+    if atline > 0 {
+        if !itr_get_overlap(t, row, 0, &mut itr) {
+            return None;
+        }
+        let mut pair = Pair::default();
+        while itr_step_overlap(t, &mut itr, &mut pair) {
+            if is_matching_sign_ns(ns, pair.start.namespace) && is_sign(pair.start) {
+                marks.push(pair.start);
+            }
+        }
+    } else {
+        itr_get(t, 0, 0, &mut itr);
+    }
+    while !itr.node.is_null() {
+        let mark = itr_current(t, &itr);
+        if row != 0 && mark.pos.row > row {
+            break;
+        }
+        if mark.flags & END == 0
+            && is_sign(mark)
+            && (id == 0 || mark.id as i32 == id)
+            && is_matching_sign_ns(ns, mark.namespace)
+        {
+            marks.push(mark);
+        }
+        itr_next(t, &mut itr);
+    }
+    Some(marks)
+}
+
+/// Deletes the extmark `(ns, id)` of `buffer` with its decoration; false when there is none.
+fn delete_sign_mark(buffer: BufferRef, ns: u32, id: u32) -> bool {
+    // SAFETY: `buffer` is a live `BufferRef` with an initialized marktree on the main editor thread.
+    unsafe { crate::extmark::extmark_del_id(buffer.as_ptr(), ns, id) }
 }
 
 pub(crate) fn sign_place(
@@ -1041,12 +1053,7 @@ pub(crate) fn sign_unplace_inner(
         if ns < 0 {
             return 0;
         }
-        // SAFETY: `buffer` is a live `BufferRef` on the main editor thread.
-        let deleted = unsafe {
-            let p = buffer.as_ptr();
-            crate::extmark::extmark_del_id(p, ns as u32, id as u32)
-        };
-        if !deleted {
+        if !delete_sign_mark(buffer, ns as u32, id as u32) {
             return 0;
         }
     }
