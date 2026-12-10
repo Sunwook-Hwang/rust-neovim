@@ -109,7 +109,6 @@ impl<T> GlobalKey<T> {
 pub(super) mod glob {
     use super::{GlobalKey, Position, c_void};
 
-    pub(in super::super) const VISUAL_ACTIVE: GlobalKey<bool> = GlobalKey::undo(12);
     pub(in super::super) const CURWIN: GlobalKey<*mut c_void> = GlobalKey::undo(19);
     pub(in super::super) const FIRST_WIN: GlobalKey<*mut c_void> = GlobalKey::undo(23);
     pub(in super::super) const DELCOMBINE: GlobalKey<i32> = GlobalKey::new(3);

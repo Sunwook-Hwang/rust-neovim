@@ -282,10 +282,7 @@ pub fn get_menu_mode_flag() -> i32 {
     unsafe {
         reovim_get_menu_mode_flag(
             *globals_retired::State.get().cast_const().cast::<i32>(),
-            *globals_retired::VIsual_active
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::visual_active(),
             reovim_base::editor_globals::visual_select(),
             reovim_base::editor_globals::finish_op(),
         )
@@ -297,10 +294,7 @@ pub fn show_popupmenu() {
     let (state, active, select, finish) = unsafe {
         (
             *globals_retired::State.get().cast_const().cast::<i32>(),
-            *globals_retired::VIsual_active
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::visual_active(),
             reovim_base::editor_globals::visual_select(),
             reovim_base::editor_globals::finish_op(),
         )

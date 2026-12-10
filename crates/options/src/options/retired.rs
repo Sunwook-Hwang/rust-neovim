@@ -23,7 +23,6 @@ use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::Rows;
 use crate::startup::globals_retired::State;
-pub(crate) use crate::startup::globals_retired::VIsual_active;
 pub(crate) use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::breakat_flags;
 pub(crate) use crate::startup::globals_retired::cia_flags;

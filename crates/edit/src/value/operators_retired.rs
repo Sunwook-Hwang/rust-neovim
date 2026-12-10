@@ -1536,22 +1536,16 @@ pub(crate) mod ops_hf {
         BUF_P_NF
     }
     pub(crate) use super::beep_flush;
-    pub(crate) use super::ins_str;
-    pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
-    pub(crate) use super::reovim_ops_str2nr as str2nr;
-    #[inline(always)]
-    pub(crate) fn visual_active() -> *mut bool {
-        crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast::<bool>()
-    }
     pub(crate) use super::do_addsub;
     pub(crate) use super::fix_indent;
     pub(crate) use super::inc_cursor;
+    pub(crate) use super::ins_str;
+    pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
     pub(crate) use super::reovim_ops_auto_format as auto_format;
     pub(crate) use super::reovim_ops_block_scan_end as block_scan_end;
     pub(crate) use super::reovim_ops_block_scan_start as block_scan_start;
     pub(crate) use super::reovim_ops_op_delete as op_delete;
+    pub(crate) use super::reovim_ops_str2nr as str2nr;
     pub(crate) use super::u_save_cursor;
     pub(crate) use super::xfree;
     #[inline(always)]

@@ -504,7 +504,7 @@ option_cb!(reovim_did_set_mkspellmem, (_args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_selection, (args:*mut OptionSet) -> *const u8, {
     let error = reovim_did_set_str_generic(args);
     if !error.is_null() { return error; }
-    if *VISUAL_ACTIVE { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20); }
+    if reovim_base::editor_globals::visual_active() { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20); }
     ptr::null()
 });
 option_cb!(reovim_did_set_shellpipe_redir, (args:*mut OptionSet) -> *const u8, {
@@ -1272,7 +1272,7 @@ option_cb!(reovim_did_set_fileformat, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_guicursor, (_args:*mut OptionSet) -> *const u8, {
     let error=crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(2);
     if !error.is_null(){return error;}
-    if *VISUAL_ACTIVE
+    if reovim_base::editor_globals::visual_active()
         && let Some(cur_win) = crate::value::window::host::curwin_live()
     {
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(

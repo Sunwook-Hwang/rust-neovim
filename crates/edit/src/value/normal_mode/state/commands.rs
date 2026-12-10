@@ -190,7 +190,7 @@ fn normal_finish_command(s: &mut NormalState) {
             if s.ca.character != keys_table()[K_IGNORE]
                 && s.ca.character != crate::value::normal_mode::retired::showcmd_ignored()[4]
             {
-                visual_op = *crate::value::normal_mode::host::visual_active()
+                visual_op = reovim_base::editor_globals::visual_active()
                     && !matches!(s.oa.operation, OP_NOP | 10);
                 crate::value::operators::reovim_do_pending_operator(
                     (&raw mut s.ca).cast(),
@@ -254,7 +254,7 @@ fn normal_finish_command(s: &mut NormalState) {
         }
         let resume_edit = || {
             reovim_base::editor_globals::restart_edit() != 0
-                && !*crate::value::normal_mode::host::visual_active()
+                && !reovim_base::editor_globals::visual_active()
                 && s.old_mapped_len == 0
         };
         if s.oa.operation == OP_NOP
@@ -296,9 +296,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         if command_flags(s.idx) & 0x200 != 0 && check_text_or_curbuf_locked(Some(&mut s.oa)) {
             return false;
         }
-        if *crate::value::normal_mode::host::visual_active()
-            && normal_handle_special_visual_command(s)
-        {
+        if reovim_base::editor_globals::visual_active() && normal_handle_special_visual_command(s) {
             return false;
         }
         if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
@@ -333,7 +331,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
             reovim_base::editor_globals::set_msg_col(0);
         }
         s.old_pos = *cursor();
-        if !*crate::value::normal_mode::host::visual_active()
+        if !reovim_base::editor_globals::visual_active()
             && reovim_base::editor_globals::km_startsel()
         {
             let flags = command_flags(s.idx);
@@ -365,7 +363,7 @@ pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
         .expect("curwin is live")
         .read(reovim_state::typed_refs::win::CURSWANT);
     s.c = crate::input::reader::language(key, crate::input::state::reovim_get_real_state() != 0x40);
-    let visual_active = crate::value::normal_mode::retired::callbacks::visual_active();
+    let visual_active = reovim_base::editor_globals::visual_active();
     if reovim_base::editor_globals::restart_edit() == 0 {
         s.old_mapped_len = 0;
     } else if s.old_mapped_len != 0

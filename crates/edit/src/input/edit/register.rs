@@ -11,10 +11,7 @@ pub fn reovim_ins_reg() {
     unsafe {
         let mut redraw = false;
         let mut literal = 0;
-        let visual = *crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast_const()
-            .cast::<bool>();
+        let visual = reovim_base::editor_globals::visual_active();
         super::with_edit_state(|s| s.put_char = super::PutCharState::None);
         if crate::input::edit::text::redrawing() && !buffer::reovim_char_avail() {
             super::redraw::reovim_ins_redraw(false);
@@ -79,12 +76,7 @@ pub fn reovim_ins_reg() {
             super::ui::reovim_edit_unputchar();
         }
         crate::input::edit::text::clear_show();
-        if !visual
-            && *crate::startup::globals_retired::VIsual_active
-                .get()
-                .cast_const()
-                .cast::<bool>()
-        {
+        if !visual && reovim_base::editor_globals::visual_active() {
             end_visual();
         }
     }

@@ -334,8 +334,8 @@ pub fn reovim_clear_showcmd() {
     if !enabled() {
         return;
     }
-    let show_visual = crate::value::normal_mode::retired::callbacks::visual_active()
-        && !crate::input::buffer::reovim_char_avail();
+    let show_visual =
+        reovim_base::editor_globals::visual_active() && !crate::input::buffer::reovim_char_avail();
     if show_visual {
         selection_size();
         with_showcmd_state(|s| s.visual = true);

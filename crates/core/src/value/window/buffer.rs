@@ -2448,7 +2448,7 @@ fn enter_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) {
     let buffer = live_buf.map_or(ptr::null_mut(), reovim_base::typed_refs::LiveBuffer::as_ptr);
     // SAFETY: `live_buf` is a live `buf_T` on the editor main thread.
     unsafe {
-        if super::host::visual_active_val() && eval_retired::reovim_buffer_may_end_visual() {
+        if reovim_base::editor_globals::visual_active() && eval_retired::reovim_buffer_may_end_visual() {
             crate::value::window::eval_retired::end_visual_mode();
         }
         if let Some(mut cur_win) = super::host::curwin_live_mut() {
@@ -3538,7 +3538,7 @@ fn close_buffer(
         let was_current_buffer =
             super::host::curbuf_live().is_some_and(|cb| cb.as_ptr() == live_buf.as_ptr());
         if was_current_buffer
-            && super::host::visual_active_val()
+            && reovim_base::editor_globals::visual_active()
             && eval_retired::reovim_buffer_may_end_visual()
         {
             crate::value::window::eval_retired::end_visual_mode();
@@ -4506,7 +4506,7 @@ pub(super) fn do_buffer_ext(
                 }
             }
             let number = target_buf.number();
-            if Some(target_buf) == super::host::curbuf_live() && super::host::visual_active_val() {
+            if Some(target_buf) == super::host::curbuf_live() && reovim_base::editor_globals::visual_active() {
                 crate::value::window::eval_retired::end_visual_mode();
             }
             let has_other_listed = super::host::buffers_live_iter()

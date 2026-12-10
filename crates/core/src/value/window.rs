@@ -1371,7 +1371,7 @@ fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         return;
     }
     if let Some((wp, tp)) = win_id_to_live(id) {
-        if host::visual_active_val() && wp.buffer() != host::curbuf_live() {
+        if reovim_base::editor_globals::visual_active() && wp.buffer() != host::curbuf_live() {
             // SAFETY: Ends visual mode on the editor main thread before switching buffers.
             unsafe {
                 crate::value::window::eval_retired::end_visual_mode();
@@ -1732,8 +1732,8 @@ fn switch_win_noblock_live(
     if target_win.map_or(ptr::null_mut(), WindowRef::as_ptr) == cur_win_ptr {
         s.same = true;
     } else {
-        s.visual = host::visual_active_val();
-        host::set_visual_active(false);
+        s.visual = reovim_base::editor_globals::visual_active();
+        reovim_base::editor_globals::set_visual_active(false);
     }
     if let Some(tab) = target_tab {
         s.tab = host::curtab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
@@ -1784,7 +1784,7 @@ pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
         }
     }
     if !s.same {
-        host::set_visual_active(s.visual);
+        reovim_base::editor_globals::set_visual_active(s.visual);
     }
     if let Some(live_w) = WindowRef::from_raw(s.window)
         .and_then(|wref| host::curtab_live().and_then(|tp| find_tabpage_win_live(tp, wref)))
@@ -1913,7 +1913,7 @@ fn win_execute_after_live(ctx: &mut ExecuteContext) {
     if let Some(cur_win) = host::curwin_live() {
         host::check_cursor_live(cur_win);
     }
-    if host::visual_active_val()
+    if reovim_base::editor_globals::visual_active()
         && let Some(cur_buf) = host::curbuf_live()
     {
         // SAFETY: `cur_buf` is the live current buffer and `host::visual()` is a valid editor global.
@@ -3387,16 +3387,6 @@ pub mod host {
         unsafe {
             *slot = value;
         }
-    }
-
-    #[inline]
-    pub fn visual_active_val() -> bool {
-        read_global(visual_active())
-    }
-
-    #[inline]
-    pub fn set_visual_active(active: bool) {
-        write_global(visual_active(), active);
     }
 
     #[inline]

@@ -368,12 +368,6 @@ pub mod buffer_hf {
         .cast_const()
     }
     #[inline(always)]
-    pub(crate) fn visual_active() -> *mut bool {
-        crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn type_buffer() -> *mut TypeBuffer {
         crate::startup::globals_retired::typebuf
             .get()

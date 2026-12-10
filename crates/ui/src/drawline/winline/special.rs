@@ -283,10 +283,7 @@ pub(super) unsafe fn kernel_special(
             line.extra_attribute = attribute(win_ref, NONTEXT_ATTRIBUTE);
             state.saved_attribute = line.character_attribute;
             state.cell = super::super::ascii_cell(state.code as u8);
-        } else if *crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
+        } else if reovim_base::editor_globals::visual_active()
             && (reovim_base::editor_globals::visual_mode() == 22
                 || reovim_base::editor_globals::visual_mode() == b'v' as i32)
             && crate::foundations::state_retired::entry_virtual_active(w)

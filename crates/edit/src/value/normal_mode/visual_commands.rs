@@ -29,7 +29,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             return;
         }
         reovim_base::editor_globals::set_visual_select(cap.argument != 0);
-        if *crate::value::normal_mode::host::visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             if reovim_base::editor_globals::visual_mode() == mode {
                 end_visual_mode();
             } else {
@@ -42,7 +42,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
         }
         if cap.count > 0 && reovim_base::editor_globals::resel_visual_mode() != 0 {
             *crate::value::normal_mode::host::visual() = *cursor();
-            *crate::value::normal_mode::host::visual_active() = true;
+            reovim_base::editor_globals::set_visual_active(true);
             reovim_base::editor_globals::set_visual_reselect(1);
             if cap.argument == 0 {
                 may_start_select(i32::from(b'c'));
@@ -295,7 +295,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
         }
         let mut saved = ptr::null_mut();
         let mut empty = false;
-        let visual = *crate::value::normal_mode::host::visual_active();
+        let visual = reovim_base::editor_globals::visual_active();
         if visual {
             let name = (*oa).register;
             let clip = matches!(u8::try_from(name), Ok(b'+' | b'*'))
@@ -304,7 +304,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 saved = register::reovim_copy_register(name);
             }
             *field::<i32>(*crate::value::normal_mode::host::current_win(), fold_offset) = 0;
-            if !*crate::value::normal_mode::host::visual_active()
+            if !reovim_base::editor_globals::visual_active()
                 || reovim_base::editor_globals::visual_mode() == VISUAL_LINE
                 || name != i32::from(b'.')
             {
@@ -353,7 +353,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             } else {
                 BACKWARD
             };
-            *crate::value::normal_mode::host::visual_active() = true;
+            reovim_base::editor_globals::set_visual_active(true);
         }
         register::put::reovim_do_put((*oa).register, saved, dir, cap.count_one, flags);
         if !saved.is_null() {

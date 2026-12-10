@@ -11,13 +11,6 @@ fn state_ptr() -> *const i32 {
         .cast()
 }
 #[inline]
-fn visual_active_ptr() -> *const bool {
-    crate::startup::globals_retired::VIsual_active
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn selection_ptr() -> *const *mut u8 {
     crate::startup::globals_retired::p_sel
         .get()
@@ -958,7 +951,7 @@ pub(crate) fn vcol(
                 normal_mode,
                 win_list: super::win_read(win, win::LIST) != 0,
                 virtual_active: crate::input::state::reovim_virtual_active(win),
-                visual_active: *visual_active_ptr(),
+                visual_active: reovim_base::editor_globals::visual_active(),
                 sel_exclusive,
                 pos: *pos,
                 visual: *visual_ptr(),

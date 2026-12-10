@@ -910,9 +910,9 @@ fn cursor_bind() {
     // SAFETY: Single-threaded editor runtime; window list, `curwin`, and visual globals are live.
     unsafe {
         let old_select = reovim_base::editor_globals::visual_select();
-        let old_active = *crate::value::window::host::visual_active();
+        let old_active = reovim_base::editor_globals::visual_active();
         reovim_base::editor_globals::set_visual_select(false);
-        *crate::value::window::host::visual_active() = false;
+        reovim_base::editor_globals::set_visual_active(false);
         let mut w_opt = crate::value::window::host::firstwin_live().map(|w| w.raw());
         while let Some(win) = w_opt {
             *crate::value::window::host::current_win() = win.as_ptr();
@@ -949,7 +949,7 @@ fn cursor_bind() {
             w_opt = WindowRef::from_raw(win_read(win, win::NEXT));
         }
         reovim_base::editor_globals::set_visual_select(old_select);
-        *crate::value::window::host::visual_active() = old_active;
+        reovim_base::editor_globals::set_visual_active(old_active);
         *crate::value::window::host::current_win() = old_window.as_ptr();
         *crate::value::window::host::current_buf() = old_buffer.as_ptr();
     }

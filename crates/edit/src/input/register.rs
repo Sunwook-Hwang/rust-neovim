@@ -230,13 +230,6 @@ pub mod reg_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_active() -> *const bool {
-        crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn command_height() -> *const i64 {
         crate::startup::globals_retired::p_ch
             .get()
@@ -1052,7 +1045,7 @@ export!(safe reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->
         let escaped=crate::text_unicode::reovim_text_escape(*reg_hf::last_command(),
             c"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f".as_ptr().cast(),
             22,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0,crate::options::retired::xmalloc);
-        let text=if *reg_hf::visual_active() && CStr::from_ptr(escaped.cast()).to_bytes().starts_with(b"'<,'>") {escaped.add(5)} else {escaped};
+        let text=if reovim_base::editor_globals::visual_active() && CStr::from_ptr(escaped.cast()).to_bytes().starts_with(b"'<,'>") {escaped.add(5)} else {escaped};
         let result=reovim_put_in_typebuf(text,true,true,silent);crate::input::free(escaped.cast());return result;
     }
     if name==61 || name==46 {

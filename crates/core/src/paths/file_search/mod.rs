@@ -188,10 +188,6 @@ static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = 
     script: crate::startup::globals_retired::current_sctx
         .get()
         .cast::<crate::value::abi_types::ScriptContext>(),
-    visual: crate::startup::globals_retired::VIsual_active
-        .get()
-        .cast_const()
-        .cast::<bool>(),
     file: fs_buffer_name,
     line: get_cursor_line_ptr_c,
     column: fs_column,

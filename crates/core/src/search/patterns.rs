@@ -1252,7 +1252,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
     // SAFETY: Called on the editor main thread with valid current buffer, window, and visual state.
     unsafe {
         let visual = crate::regex::visual_pos().cast_mut();
-        let visual_active = crate::value::window::host::visual_active_val();
+        let visual_active = reovim_base::editor_globals::visual_active();
         let saved_visual = *visual;
         let cur_slot = retired::PatternSlot::from_index(
             retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
@@ -1353,7 +1353,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
         } else if visual_active && less(read_cursor(), *visual) && forward {
             write_cursor(pos);
         }
-        crate::value::window::host::set_visual_active(true);
+        reovim_base::editor_globals::set_visual_active(true);
         reovim_base::editor_globals::set_visual_mode(118);
         if sel_exclusive {
             if forward && !less(read_cursor(), *visual) {

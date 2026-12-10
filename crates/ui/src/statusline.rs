@@ -2326,21 +2326,18 @@ unsafe fn stl_expression(
         );
         let saved_buffer = *crate::value::window::host::current_buf();
         let saved_window = *crate::value::window::host::current_win();
-        let visual_active = crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast::<bool>();
-        let saved_visual = *visual_active;
+        let saved_visual = reovim_base::editor_globals::visual_active();
         *crate::value::window::host::current_win() = win.as_ptr();
         *crate::value::window::host::current_buf() = win.read(win::BUFFER);
         if win.as_ptr() != saved_window {
-            *visual_active = false;
+            reovim_base::editor_globals::set_visual_active(false);
         }
         *text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
             *output, sandbox, false,
         );
         *crate::value::window::host::current_win() = saved_window;
         *crate::value::window::host::current_buf() = saved_buffer;
-        *visual_active = saved_visual;
+        reovim_base::editor_globals::set_visual_active(saved_visual);
         let defer_ok =
             if crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet()
             {

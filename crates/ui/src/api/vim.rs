@@ -1608,7 +1608,7 @@ fn put_text(
         register::reovim_finish_yankreg_from_object(&mut reg, false);
         let mut saved = helpers::TryState::default();
         helpers::try_enter(&mut saved);
-        let visual = *crate::value::window::host::visual_active();
+        let visual = reovim_base::editor_globals::visual_active();
         reovim_base::editor_globals::add_msg_silent(1);
         register::put::reovim_do_put(
             0,
@@ -1618,7 +1618,7 @@ fn put_text(
             if follow { PUT_END } else { 0 },
         );
         reovim_base::editor_globals::add_msg_silent(-1);
-        *crate::value::window::host::visual_active() = visual;
+        reovim_base::editor_globals::set_visual_active(visual);
         helpers::try_leave(&saved, err);
     }
 }

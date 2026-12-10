@@ -60,11 +60,6 @@ pub(crate) fn p_sel() -> *mut *const u8 {
 }
 #[allow(non_snake_case)]
 #[inline]
-pub(crate) fn VIsual_active() -> *mut bool {
-    crate::startup::globals_retired::VIsual_active.get().cast()
-}
-#[allow(non_snake_case)]
-#[inline]
 pub(crate) fn VIsual() -> *mut Position {
     crate::startup::globals_retired::VIsual.get().cast()
 }

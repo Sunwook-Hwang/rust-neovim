@@ -26,10 +26,6 @@ pub(super) mod window {
     pub fn first_win() -> *mut *mut c_void {
         glob::FIRST_WIN.ptr()
     }
-    #[inline(always)]
-    pub fn visual_active() -> *mut bool {
-        glob::VISUAL_ACTIVE.ptr()
-    }
 }
 
 pub(super) mod abi_types {

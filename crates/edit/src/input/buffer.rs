@@ -132,11 +132,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn visual_active() -> MutGlobal<bool> {
-        MutGlobal(buffer_hf::visual_active())
-    }
-
-    #[inline(always)]
     pub(super) fn mode() -> MutGlobal<i32> {
         MutGlobal(crate::input::state::state_hf::mode().cast_mut())
     }
@@ -1189,7 +1184,7 @@ export!(safe reovim_start_redo,(count:i32,old:bool)->i32,h,{
             .expect("live curwin")
             .read(win::CURSOR);
         host::visual().set(cursor);
-        host::visual_active().set(true);
+        reovim_base::editor_globals::set_visual_active(true);
         reovim_base::editor_globals::set_visual_select(false);
         reovim_base::editor_globals::set_visual_reselect(1);
         reovim_base::editor_globals::set_redo_visual_busy(1);

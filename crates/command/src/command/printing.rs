@@ -670,7 +670,7 @@ pub(crate) fn reovim_ex_copy(first: i32, last: i32, destination: i32) {
         }
         set_cursor_line(cursor.cur_line);
         crate::storage::change::reovim_change_line_marks(destination, count, false);
-        if *super::ex_cmds_retired::printing_native::visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             super::ex_cmds_retired::check_pos(
                 buf_ptr,
                 super::ex_cmds_retired::printing_native::visual(),

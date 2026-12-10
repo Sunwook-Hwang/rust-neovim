@@ -79,10 +79,7 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
             && ((*cursor()).col != 0 || (*cursor()).extra > 0)
             && (reovim_base::editor_globals::restart_edit() == 0
                 || (crate::input::edit::lifecycle::cursor_character() == 0
-                    && !*crate::startup::globals_retired::VIsual_active
-                        .get()
-                        .cast_const()
-                        .cast::<bool>()))
+                    && !reovim_base::editor_globals::visual_active()))
             && !super::with_edit_state(|s| s.revins.on)
         {
             if (*cursor()).extra > 0

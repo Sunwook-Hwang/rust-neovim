@@ -5255,7 +5255,7 @@ fn reg_match_visual() -> bool {
         let mut bottom: Position;
         let mode;
         let want;
-        if *reovim_upcall_l2_undo_global_ptr(12).cast::<bool>() {
+        if reovim_base::editor_globals::visual_active() {
             top = *visual_pos();
             bottom = ptr::read(win.cast::<u8>().add(window_cursor()).cast::<Position>());
             mode = reovim_base::editor_globals::visual_mode();
@@ -5272,7 +5272,7 @@ fn reg_match_visual() -> bool {
         if (top.line, top.col) >= (bottom.line, bottom.col) {
             core::mem::swap(&mut top, &mut bottom);
         }
-        if !*reovim_upcall_l2_undo_global_ptr(12).cast::<bool>() {
+        if !reovim_base::editor_globals::visual_active() {
             let lines = ptr::read(
                 (*crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
                     .cast::<*mut core::ffi::c_void>())

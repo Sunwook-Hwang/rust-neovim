@@ -124,11 +124,6 @@ fn with_option_bytes<R, const N: usize>(
 }
 
 #[inline]
-fn visual_active() -> bool {
-    read_global(&crate::startup::globals_retired::VIsual_active)
-}
-
-#[inline]
 fn visual_pos() -> Position {
     read_global(&crate::startup::globals_retired::VIsual)
 }
@@ -791,7 +786,7 @@ fn end_word(mut count: i32, bigword: bool, mut stop: bool, empty: bool) -> i32 {
 
     // If adjusted cursor position previously, unadjust it.
     if selection_first_byte() == b'e'
-        && visual_active()
+        && reovim_base::editor_globals::visual_active()
         && reovim_base::editor_globals::visual_mode() == i32::from(b'v')
         && reovim_base::editor_globals::visual_select_exclu_adj() != 0
     {
@@ -991,13 +986,16 @@ fn current_word(
     CLS_BIGWORD.with(|c| c.set(bigword));
 
     // Correct cursor when 'selection' is exclusive
-    if visual_active() && selection_first_byte() == b'e' && lt(visual_pos(), cursor_pos()) {
+    if reovim_base::editor_globals::visual_active()
+        && selection_first_byte() == b'e'
+        && lt(visual_pos(), cursor_pos())
+    {
         dec_cursor();
     }
 
     // When Visual mode is not active, or when the VIsual area is only one
     // character, select the word and/or white space under the cursor.
-    if !visual_active() || same(cursor_pos(), visual_pos()) {
+    if !reovim_base::editor_globals::visual_active() || same(cursor_pos(), visual_pos()) {
         // Go to start of current word or white space.
         back_in_line();
         start_pos = cursor_pos();
@@ -1027,7 +1025,7 @@ fn current_word(
             }
         }
 
-        if visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             // should do something when inclusive == false !
             set_visual_pos(start_pos);
             redraw_curbuf_later(retired::UPD_INVERTED); // update the inversion
@@ -1041,7 +1039,7 @@ fn current_word(
     // When count is still > 0, extend with more objects.
     while count > 0 {
         inclusive = true;
-        if visual_active() && lt(cursor_pos(), visual_pos()) {
+        if reovim_base::editor_globals::visual_active() && lt(cursor_pos(), visual_pos()) {
             // In Visual mode, with cursor at start: move cursor back.
             if with_cursor_mut(ml_decl) == -1 {
                 return FAIL;
@@ -1090,7 +1088,7 @@ fn current_word(
         if crate::input::edit::motion::reovim_oneleft() == OK {
             back_in_line();
             if cls() == 0 && cursor_pos().col > 0 {
-                if visual_active() {
+                if reovim_base::editor_globals::visual_active() {
                     set_visual_pos(cursor_pos());
                 } else {
                     oap.start = cursor_pos();
@@ -1100,7 +1098,7 @@ fn current_word(
         set_cursor_pos(pos); // put cursor back at end
     }
 
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         if selection_first_byte() == b'e' && inclusive && !lt(cursor_pos(), visual_pos()) {
             inc_cursor();
         }
@@ -1131,7 +1129,7 @@ fn current_sent(
     findsent(FORWARD, 1); // Find start of next sentence.
 
     // When the Visual area is bigger than one character: Extend it.
-    let mut extend = visual_active() && !same(start_pos, visual_pos());
+    let mut extend = reovim_base::editor_globals::visual_active() && !same(start_pos, visual_pos());
     loop {
         if extend {
             if lt(start_pos, visual_pos()) {
@@ -1267,7 +1265,7 @@ fn current_sent(
             }
         }
 
-        if visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             // Avoid getting stuck with "is" on a single space before a sentence.
             if same(start_pos, cursor_pos()) {
                 extend = true;
@@ -1313,7 +1311,7 @@ fn current_block(
     let mut old_start = old_end;
 
     // If we start on '(', '{', ')', '}', etc., use the whole block inclusive.
-    if !visual_active() || same(visual_pos(), cursor_pos()) {
+    if !reovim_base::editor_globals::visual_active() || same(visual_pos(), cursor_pos()) {
         crate::value::marks::reovim_setpcmark();
         if what == i32::from(b'{') {
             // ignore indent
@@ -1402,7 +1400,7 @@ fn current_block(
             }
         }
 
-        if same(start_pos, end_pos) && visual_active() {
+        if same(start_pos, end_pos) && reovim_base::editor_globals::visual_active() {
             set_cursor_pos(old_pos);
             return FAIL;
         }
@@ -1413,7 +1411,7 @@ fn current_block(
         if !lt(start_pos, old_start)
             && !lt(old_end, cursor_pos())
             && !same(start_pos, cursor_pos())
-            && visual_active()
+            && reovim_base::editor_globals::visual_active()
         {
             set_cursor_pos(old_start);
             with_cursor_mut(ml_decl);
@@ -1434,7 +1432,7 @@ fn current_block(
         }
     }
 
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         if selection_first_byte() == b'e' {
             with_cursor_mut(ml_inc);
         }
@@ -1543,12 +1541,12 @@ fn current_tagblock(
     let old_pos = cursor_pos();
     let mut old_end = old_pos; // remember where we started
     let mut old_start = old_end;
-    if !visual_active() || selection_first_byte() == b'e' {
+    if !reovim_base::editor_globals::visual_active() || selection_first_byte() == b'e' {
         ml_decl(&mut old_end); // old_end is inclusive
     }
 
     // If we start on "<aaa>" select that block.
-    if !visual_active() || same(visual_pos(), cursor_pos()) {
+    if !reovim_base::editor_globals::visual_active() || same(visual_pos(), cursor_pos()) {
         crate::value::marks::reovim_setpcmark();
 
         // ignore indent
@@ -1661,7 +1659,10 @@ fn current_tagblock(
                 // Exclude the '<' of the end tag.
                 // If the closing tag is on new line, do not decrement cursor, but make
                 // operation exclusive, so that the linefeed will be selected
-                if c == b'<' && !visual_active() && cursor_pos().col == 0 {
+                if c == b'<'
+                    && !reovim_base::editor_globals::visual_active()
+                    && cursor_pos().col == 0
+                {
                     // do not decrement cursor
                     is_inclusive = false;
                 } else if c == b'<' {
@@ -1689,7 +1690,10 @@ fn current_tagblock(
 
                 // If we are in Visual mode and now have the same text as before set
                 // "do_include" and try again.
-                if visual_active() && same(start_pos, old_start) && same(end_pos, old_end) {
+                if reovim_base::editor_globals::visual_active()
+                    && same(start_pos, old_start)
+                    && same(end_pos, old_end)
+                {
                     do_include = true;
                     set_cursor_pos(old_start);
                     count = count_arg;
@@ -1697,7 +1701,7 @@ fn current_tagblock(
                 }
             }
 
-            if visual_active() {
+            if reovim_base::editor_globals::visual_active() {
                 // If the end is before the start there is no text between tags, select
                 // the char under the cursor.
                 if lt(end_pos, start_pos) {
@@ -1751,7 +1755,8 @@ fn current_par(
     let mut start_lnum = cursor_pos().line;
 
     // When visual area is more than one line: extend it.
-    let mut extend = visual_active() && start_lnum != visual_pos().line;
+    let mut extend =
+        reovim_base::editor_globals::visual_active() && start_lnum != visual_pos().line;
     loop {
         if extend {
             let dir = if start_lnum < visual_pos().line {
@@ -1893,7 +1898,7 @@ fn current_par(
             }
         }
 
-        if visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             // Problem: when doing "Vipipip" crossing two paragraphs is not handled
             // right.  Check for a second line of white space.
             if reovim_base::editor_globals::visual_mode() == i32::from(b'V')
@@ -2014,7 +2019,7 @@ fn current_quote(
     // When 'selection' is "exclusive" move the cursor to where it would be
     // with 'selection' "inclusive", so that the logic is the same for both.
     // The cursor then is moved forward after adjusting the area.
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         // this only works within one line
         if visual_pos().line != cursor_pos().line {
             return false;
@@ -2187,7 +2192,7 @@ fn current_quote(
         true
     };
     if !found {
-        if visual_active() && selection_first_byte() == b'e' {
+        if reovim_base::editor_globals::visual_active() && selection_first_byte() == b'e' {
             if did_exclusive_adj {
                 inc_cursor();
             }
@@ -2218,7 +2223,7 @@ fn current_quote(
         col_start += 1;
     }
     with_cursor_mut(|cur| cur.col = col_start);
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         // Set the start of the Visual area when the Visual area was empty, we
         // were just inside quotes or the Visual area didn't start at a quote
         // and didn't include a quote.
@@ -2243,7 +2248,7 @@ fn current_quote(
         // After vi" another i" must include the ".
         inclusive = true;
     }
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         if vis_empty || vis_bef_curs {
             // decrement cursor when 'selection' is not exclusive
             if selection_first_byte() != b'e' {

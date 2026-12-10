@@ -458,7 +458,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
         let mut p = ptr::null_mut();
         let mut len = 0;
         if keyword || matches!(key, 93 | 29) {
-            if *crate::value::normal_mode::host::visual_active()
+            if reovim_base::editor_globals::visual_active()
                 && !visual_commands::get_visual_text(Some(cap), &mut p, &mut len)
             {
                 return;

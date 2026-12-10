@@ -324,7 +324,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
             *key_length = keylen;
             return 0;
         }
-        if *crate::input::buffer::buffer_hf::visual_active()
+        if reovim_base::editor_globals::visual_active()
             && reovim_base::editor_globals::visual_select()
             && mapping_mode & 2 != 0
         {

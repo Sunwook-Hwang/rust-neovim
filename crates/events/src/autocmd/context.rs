@@ -188,9 +188,9 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             (&raw mut save.buffer).cast(),
             *current_buffer,
         );
-        save.visual = *VISUAL;
+        save.visual = reovim_base::editor_globals::visual_active();
         if !same {
-            *VISUAL = false;
+            reovim_base::editor_globals::set_visual_active(false);
         }
     }
 }
@@ -274,7 +274,7 @@ fn restore(save: &mut AutoCommandSave) {
             *dir = save.tab_dir;
             reovim_base::array_host::free((*GLOBAL_DIR).cast());
             *GLOBAL_DIR = save.global_dir;
-            *VISUAL = save.visual;
+            reovim_base::editor_globals::set_visual_active(save.visual);
             super::retired::check_cursor(*current);
             let lines = *field::<i32>(*buffer, BUFFER[3]);
             if *field::<i32>(*current, WINDOW[7]) > lines {
@@ -301,13 +301,13 @@ fn restore(save: &mut AutoCommandSave) {
                 *current = saved;
                 *buffer = *field::<*mut c_void>(*current, crate::autocmd::engine::WINDOW[0]);
                 *PREVIOUS = super::retired::win_find_by_handle(save.previous_window);
-                *VISUAL = save.visual;
+                reovim_base::editor_globals::set_visual_active(save.visual);
                 super::retired::check_cursor(*current);
             }
         }
-        *VISUAL = save.visual;
+        reovim_base::editor_globals::set_visual_active(save.visual);
         super::retired::check_cursor(*current);
-        if *VISUAL {
+        if reovim_base::editor_globals::visual_active() {
             super::retired::check_pos(*buffer, VISUAL_POSITION);
         }
     }
@@ -564,8 +564,6 @@ pub(crate) const PREVIOUS: *mut *mut c_void = crate::startup::globals_retired::p
 pub(crate) const GLOBAL_DIR: *mut *mut u8 = crate::startup::globals_retired::globaldir.get().cast();
 /// `&p_acd`
 pub(crate) const AUTO_DIR: *mut i32 = crate::startup::globals_retired::p_acd.get().cast();
-/// `&VIsual_active`
-pub(crate) const VISUAL: *mut bool = crate::startup::globals_retired::VIsual_active.get().cast();
 /// `&VIsual`
 pub(crate) const VISUAL_POSITION: *mut Position =
     crate::startup::globals_retired::VIsual.get().cast();

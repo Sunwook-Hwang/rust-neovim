@@ -33,7 +33,7 @@ pub fn reovim_nv_g_cmd(cap: &mut Command) {
         let k = u8::try_from(dispatch).ok();
         match k {
             Some(1 | 24) => {
-                if *crate::value::normal_mode::host::visual_active() {
+                if reovim_base::editor_globals::visual_active() {
                     cap.argument = 1;
                     cap.character = key;
                     cap.next = 0;
@@ -256,7 +256,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
         }
         let original = u8::try_from(cap.next).ok();
         if !matches!(original, Some(b'f' | b'F' | b'j' | b'k'))
-            && !(*crate::value::normal_mode::host::visual_active()
+            && !(reovim_base::editor_globals::visual_active()
                 && matches!(original, Some(b'd' | b'c' | b'C' | b'o' | b'O')))
             && checkclearop(&mut *oa)
         {
@@ -415,7 +415,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
             }
             Some(b'd' | b'D') => {
                 if crate::value::normal_mode::retired::foldManualAllowed(false) != 0 {
-                    if *crate::value::normal_mode::host::visual_active() {
+                    if reovim_base::editor_globals::visual_active() {
                         nv_operator(cap);
                     } else {
                         crate::value::normal_mode::retired::deleteFold(
@@ -451,7 +451,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                 let toggle = matches!(key, Some(b'a' | b'A'));
                 let close = matches!(key, Some(b'c' | b'C')) || (toggle && !folded());
                 let recurse = matches!(key, Some(b'A' | b'C' | b'O'));
-                if !toggle && *crate::value::normal_mode::host::visual_active() {
+                if !toggle && reovim_base::editor_globals::visual_active() {
                     nv_operator(cap);
                 } else {
                     match (close, recurse) {

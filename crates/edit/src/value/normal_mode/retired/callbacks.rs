@@ -359,10 +359,6 @@ pub(in crate::value::normal_mode) fn visual_pos() -> Pos {
     read_global::<Pos, _>(&globals::VIsual)
 }
 
-pub(in crate::value::normal_mode) fn visual_active() -> bool {
-    read_global::<bool, _>(&globals::VIsual_active)
-}
-
 pub(in crate::value::normal_mode) fn set_cursor() {
     // SAFETY: Single-threaded editor runtime; screen cursor state is initialized.
     unsafe {

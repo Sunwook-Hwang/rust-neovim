@@ -156,7 +156,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
             }
         }
         if WindowRef::from_raw_unchecked(*window::current_win()).read(win::BUFFER) == buffer
-            && *window::visual_active()
+            && reovim_base::editor_globals::visual_active()
         {
             retired::check_visual_pos();
         }

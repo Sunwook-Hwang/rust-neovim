@@ -40,14 +40,6 @@ fn clear_op_fields(op: &mut OperatorArguments) {
     op.use_register_one = false;
 }
 
-fn visual_active() -> bool {
-    retired::callbacks::visual_active()
-}
-
-fn set_visual_active(active: bool) {
-    retired::callbacks::write_global(&crate::startup::globals_retired::VIsual_active, active);
-}
-
 use reovim_base::editor_globals::{set_visual_select, visual_select};
 
 fn visual_pos() -> Pos {
@@ -180,7 +172,7 @@ use reovim_checkclearop as checkclearop;
 ///
 /// Beep and return true if an operator or Visual was active.
 pub fn reovim_checkclearopq(oap: &mut OperatorArguments) -> bool {
-    if oap.operation == OP_NOP && !visual_active() {
+    if oap.operation == OP_NOP && !reovim_base::editor_globals::visual_active() {
         return false;
     }
     clearopbeep(oap);
@@ -263,7 +255,7 @@ use reovim_prep_redo_num2 as prep_redo_num2;
 /// Reset VIsual_active and VIsual_reselect.
 #[allow(non_snake_case)]
 pub fn reovim_reset_VIsual_and_resel() {
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         end_visual_mode();
         retired::callbacks::redraw_inverted(); // delete the inversion later
     }
@@ -274,7 +266,7 @@ use reovim_reset_VIsual_and_resel as reset_visual_and_resel;
 /// Reset VIsual_active and VIsual_reselect if it's set.
 #[allow(non_snake_case)]
 pub fn reovim_reset_VIsual() {
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         end_visual_mode();
         retired::callbacks::redraw_inverted(); // delete the inversion later
         reovim_base::editor_globals::set_visual_reselect(0);
@@ -335,7 +327,7 @@ pub fn reovim_adjust_for_sel(cap: &mut Command) {
     let cur = cursor_pos();
     let vis = visual_pos();
     let inclusive = with_operator(cap, |o| o.inclusive);
-    if visual_active()
+    if reovim_base::editor_globals::visual_active()
         && inclusive
         && selection_first_byte() == Some(b'e')
         && crate::cursor::reovim_gchar_cursor() != 0
@@ -381,7 +373,7 @@ use reovim_may_clear_cmdline as may_clear_cmdline;
 /// do_pending_operator().
 pub fn reovim_end_visual_mode() {
     reovim_base::editor_globals::set_visual_select_exclu_adj(0);
-    set_visual_active(false);
+    reovim_base::editor_globals::set_visual_active(false);
     // mouse state and the saved Visual area for "gv"
     retired::callbacks::end_visual_save();
     if !retired::callbacks::virtual_is_active() {
@@ -629,7 +621,7 @@ const fn classify_addsub_action(
 pub fn reovim_nv_addsub(cap: &mut Command) {
     match classify_addsub_action(
         retired::callbacks::prompt_not_editable(),
-        visual_active(),
+        reovim_base::editor_globals::visual_active(),
         op_type(cap),
         cap.character,
     ) {
@@ -734,7 +726,7 @@ use reovim_nv_regreplay as nv_regreplay;
 
 /// Handle CTRL-G command.
 pub fn reovim_nv_ctrlg(cap: &mut Command) {
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         // toggle Selection/Visual mode
         set_visual_select(!visual_select());
         crate::input::state::reovim_may_trigger_modechanged();
@@ -748,7 +740,7 @@ use reovim_nv_ctrlg as nv_ctrlg;
 
 /// Handle CTRL-H <Backspace> command.
 pub fn reovim_nv_ctrlh(cap: &mut Command) {
-    if visual_active() && visual_select() {
+    if reovim_base::editor_globals::visual_active() && visual_select() {
         cap.character = i32::from(b'x'); // BS key behaves like 'x' in Select mode
         v_visop(cap);
     } else {
@@ -770,7 +762,7 @@ use reovim_nv_clear as nv_clear;
 /// CTRL-O: In Select mode: switch to Visual mode for one command.
 /// Otherwise: Go to older pcmark.
 pub fn reovim_nv_ctrlo(cap: &mut Command) {
-    if visual_active() && visual_select() {
+    if reovim_base::editor_globals::visual_active() && visual_select() {
         set_visual_select(false);
         crate::input::state::reovim_may_trigger_modechanged();
         retired::callbacks::show_mode();
@@ -883,7 +875,7 @@ const fn classify_undo_action(op_type: i32, visual_active: bool) -> UndoAction {
 
 /// "u" command: Undo or make lower case.
 pub fn reovim_nv_undo(cap: &mut Command) {
-    match classify_undo_action(op_type(cap), visual_active()) {
+    match classify_undo_action(op_type(cap), reovim_base::editor_globals::visual_active()) {
         UndoAction::LowercaseOperator => {
             // translate "<Visual>u" to "<Visual>gu" and "guu" to "gugu"
             cap.character = i32::from(b'g');
@@ -997,7 +989,7 @@ pub fn reovim_nv_subst(cap: &mut Command) {
         clear_cap_op_beep(cap);
         return;
     }
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         // "vs" and "vS" are the same as "vc"
         if cap.character == i32::from(b'S') {
             with_normal_runtime(|s| {
@@ -1021,7 +1013,7 @@ pub fn reovim_nv_abbrev(cap: &mut Command) {
     }
 
     // in Visual mode these commands are operators
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         v_visop(cap);
     } else {
         nv_optrans(cap);
@@ -1384,7 +1376,7 @@ pub fn reovim_nv_csearch(cap: &mut Command) {
 
     // If adjusted cursor position previously, unadjust it.
     if selection_first_byte() == Some(b'e')
-        && visual_active()
+        && reovim_base::editor_globals::visual_active()
         && reovim_base::editor_globals::visual_mode() == i32::from(b'v')
         && reovim_base::editor_globals::visual_select_exclu_adj() != 0
     {
@@ -1496,7 +1488,7 @@ use reovim_nv_brace as nv_brace;
 
 /// "R" (cap->arg is false) and "gR" (cap->arg is true).
 pub fn reovim_nv_replace_mode(cap: &mut Command) {
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         // "R" is replace lines
         cap.character = i32::from(b'c');
         cap.next = 0;
@@ -1532,7 +1524,7 @@ use reovim_nv_replace_mode as nv_replace_mode;
 
 /// "gr".
 pub fn reovim_nv_vreplace(cap: &mut Command) {
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         cap.character = i32::from(b'r');
         cap.next = cap.extra;
         replace::nv_replace(cap); // Do same as "r" in Visual mode for now
@@ -1706,7 +1698,7 @@ use reovim_nv_window as nv_window;
 /// CTRL-Z: Suspend
 pub fn reovim_nv_suspend(cap: &mut Command) {
     clear_cap_op(cap);
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         end_visual_mode(); // stop Visual mode
     }
     retired::callbacks::suspend();
@@ -1734,7 +1726,7 @@ use reovim_nv_dot as nv_dot;
 
 /// CTRL-R: undo undo or specify register in select mode
 pub fn reovim_nv_redo_or_register(cap: &mut Command) {
-    if visual_select() && visual_active() {
+    if visual_select() && reovim_base::editor_globals::visual_active() {
         // Get register name
         retired::callbacks::read_select_register();
         return;
@@ -1755,7 +1747,7 @@ use reovim_nv_redo_or_register as nv_redo_or_register;
 /// Handle "U" command.
 pub fn reovim_nv_undo_line(cap: &mut Command) {
     // In Visual mode and typing "gUU" triggers an operator
-    if op_type(cap) == OP_UPPER || visual_active() {
+    if op_type(cap) == OP_UPPER || reovim_base::editor_globals::visual_active() {
         // translate "gUU" to "gUgU"
         cap.character = i32::from(b'g');
         cap.next = i32::from(b'U');
@@ -1778,7 +1770,10 @@ use reovim_nv_undo_line as nv_undo_line;
 /// '~' command: If tilde is not an operator and Visual is off: swap case of a
 /// single character.
 pub fn reovim_nv_tilde(cap: &mut Command) {
-    if !retired::callbacks::tildeop() && !visual_active() && op_type(cap) != OP_TILDE {
+    if !retired::callbacks::tildeop()
+        && !reovim_base::editor_globals::visual_active()
+        && op_type(cap) != OP_TILDE
+    {
         if retired::callbacks::prompt_not_editable() {
             clear_cap_op_beep(cap);
             return;
@@ -1911,7 +1906,7 @@ fn adjust_cursor(o: &mut OperatorArguments) {
     // - 'virtualedit' is not "all" and not "onemore".
     if cursor_pos().col > 0
         && crate::cursor::reovim_gchar_cursor() == 0
-        && (!visual_active() || selection_first_byte() == Some(b'o'))
+        && (!reovim_base::editor_globals::visual_active() || selection_first_byte() == Some(b'o'))
         && !retired::callbacks::virtual_is_active()
         && !retired::callbacks::ve_onemore()
     {
@@ -1941,7 +1936,7 @@ use reovim_nv_beginline as nv_beginline;
 
 /// CTRL-G in Visual mode: toggle Select; "gh"-like <Select> key.
 pub fn reovim_nv_select(cap: &mut Command) {
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         set_visual_select(true);
         reovim_base::editor_globals::set_visual_select_reg(0);
     } else if reovim_base::editor_globals::visual_reselect() != 0 {
@@ -1988,7 +1983,7 @@ pub fn reovim_nv_normal(cap: &mut Command) {
         if reovim_base::editor_globals::cmdwin_type() != 0 {
             reovim_base::editor_globals::set_cmdwin_result(CTRL_C);
         }
-        if visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             end_visual_mode(); // stop Visual
             retired::callbacks::redraw_inverted();
         }
@@ -2096,7 +2091,8 @@ pub fn reovim_nv_right(cap: &mut Command) {
 
     set_motion(cap, MT_CHAR_WISE);
     set_inclusive(cap, false);
-    let mut past_line = visual_active() && selection_first_byte() != Some(b'o');
+    let mut past_line =
+        reovim_base::editor_globals::visual_active() && selection_first_byte() != Some(b'o');
 
     // In virtual edit mode, there's no such thing as "past_line", as lines
     // are (theoretically) infinitely long.
@@ -2178,7 +2174,7 @@ use reovim_nv_halfpage as nv_halfpage;
 
 /// Handle "J" or "gJ" command.
 pub fn reovim_nv_join(cap: &mut Command) {
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         // join the visual lines
         nv_operator(cap);
         return;
@@ -2222,7 +2218,7 @@ pub fn reovim_nv_open(cap: &mut Command) {
         unsafe {
             retired::nv_diffgetput(false, cap.operator_count as usize);
         }
-    } else if visual_active() {
+    } else if reovim_base::editor_globals::visual_active() {
         // switch start and end of visual/
         v_swap_corners(cap.character);
     } else if retired::callbacks::prompt_before_start() {
@@ -2627,7 +2623,7 @@ pub fn reovim_nv_esc(cap: &mut Command) {
         // true for CTRL-C
         if reovim_base::editor_globals::restart_edit() == 0
             && reovim_base::editor_globals::cmdwin_type() == 0
-            && !visual_active()
+            && !reovim_base::editor_globals::visual_active()
             && no_reason
         {
             retired::callbacks::exit_hint();
@@ -2653,7 +2649,7 @@ pub fn reovim_nv_esc(cap: &mut Command) {
         return;
     }
 
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         end_visual_mode(); // stop Visual
         retired::callbacks::check_col(); // make sure cursor is not beyond EOL
         set_curswant_later(true);
@@ -2674,11 +2670,13 @@ pub fn reovim_nv_edit(cap: &mut Command) {
     }
 
     let c = cap.character;
-    if visual_active() && (c == i32::from(b'A') || c == i32::from(b'I')) {
+    if reovim_base::editor_globals::visual_active()
+        && (c == i32::from(b'A') || c == i32::from(b'I'))
+    {
         // in Visual mode "A" and "I" are an operator
         v_visop(cap);
     } else if (c == i32::from(b'a') || c == i32::from(b'i'))
-        && (op_type(cap) != OP_NOP || visual_active())
+        && (op_type(cap) != OP_NOP || reovim_base::editor_globals::visual_active())
     {
         // in Visual mode and after an operator "a" and "i" are for text objects
         visual_commands::nv_object(cap);
@@ -2722,7 +2720,7 @@ use reovim_nv_edit as nv_edit;
 /// Should set VIsual_select before calling this.
 pub fn reovim_n_start_visual_mode(c: i32) {
     reovim_base::editor_globals::set_visual_mode(c);
-    set_visual_active(true);
+    reovim_base::editor_globals::set_visual_active(true);
     reovim_base::editor_globals::set_visual_reselect(1);
     // Corner case: the 0 position in a tab may change when going into
     // virtualedit.  Recalculate curwin->w_cursor to avoid bad highlighting.
@@ -2770,7 +2768,7 @@ pub fn reovim_nv_gv_cmd(cap: &mut Command) {
     }
 
     // set w_cursor to the start of the Visual area, end to the end
-    if visual_active() {
+    if reovim_base::editor_globals::visual_active() {
         let old_mode = reovim_base::editor_globals::visual_mode();
         reovim_base::editor_globals::set_visual_mode(mode);
         let old_curswant = curswant();
@@ -2791,7 +2789,7 @@ pub fn reovim_nv_gv_cmd(cap: &mut Command) {
         set_cursor_pos(start);
     }
 
-    set_visual_active(true);
+    reovim_base::editor_globals::set_visual_active(true);
     reovim_base::editor_globals::set_visual_reselect(1);
 
     // Set Visual to the start and w_cursor to the end of the Visual

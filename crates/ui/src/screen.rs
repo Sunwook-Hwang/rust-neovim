@@ -2008,8 +2008,9 @@ pub fn reovim_show_cursor_info_later(force: bool) {
         return;
     };
     let global_winbar_nonempty = host::winbar_nonempty();
-    // SAFETY: `visual_active` and `VISUAL_POSITION` globals are live on the main thread.
-    let (visual_active, vis_pos) = unsafe { (*host::visual_active(), *VISUAL_POSITION) };
+    let visual_active = reovim_base::editor_globals::visual_active();
+    // SAFETY: `VISUAL_POSITION` global is live on the main thread.
+    let vis_pos = unsafe { *VISUAL_POSITION };
     let recording = reovim_base::editor_globals::reg_recording();
     let visual_mode = reovim_base::editor_globals::visual_mode();
     let snapshot = CursorInfoSnapshot::from_window(
@@ -2124,7 +2125,7 @@ pub fn reovim_showmode() -> i32 {
             reovim_base::editor_globals::msg_silent(),
             *h.state(),
             reovim_base::editor_globals::restart_edit(),
-            *crate::value::window::host::visual_active(),
+            reovim_base::editor_globals::visual_active(),
         );
         let can_show = host::command_height_val() != 0 || crate::ui::reovim_ui_has(4);
         if (do_mode || reovim_base::editor_globals::reg_recording() != 0) && can_show {
@@ -2230,7 +2231,7 @@ pub fn reovim_showmode() -> i32 {
                     if (*h.state() & 0x10) != 0 && *PASTE != 0 {
                         put_mode(c" (paste)");
                     }
-                    if *crate::value::window::host::visual_active() {
+                    if reovim_base::editor_globals::visual_active() {
                         put_mode(visual_mode_label(
                             reovim_base::editor_globals::visual_select(),
                             reovim_base::editor_globals::visual_mode(),
@@ -2266,7 +2267,7 @@ pub fn reovim_showmode() -> i32 {
             crate::message::reovim_msg_clr_eos();
         }
         crate::message::reovim_msg_ext_flush_showmode();
-        if *crate::value::window::host::visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             crate::value::normal_mode::showcmd::reovim_clear_showcmd();
         }
         crate::statusline::reovim_redraw_ruler();
@@ -2834,11 +2835,11 @@ pub(crate) fn reovim_win_update_visual(
     let same_buf_as_curwin = curwin
         .and_then(LiveWindow::buffer)
         .is_some_and(|b| b.as_ptr() == buf_ptr);
-    // SAFETY: `visual()` and `visual_active()` globals are live on the main editor thread.
+    // SAFETY: `visual()` global is live on the main editor thread.
     let (visual_active, visual_ptr, visual_pos) = unsafe {
         let visual = crate::value::window::host::visual();
         (
-            *crate::value::window::host::visual_active(),
+            reovim_base::editor_globals::visual_active(),
             visual,
             *visual,
         )

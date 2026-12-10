@@ -263,7 +263,7 @@ fn normal_need_additional_char(s: &NormalState) -> bool {
         s.oa.operation != OP_NOP,
         reovim_base::editor_globals::reg_recording(),
         reovim_base::editor_globals::reg_executing(),
-        crate::value::normal_mode::retired::callbacks::visual_active(),
+        reovim_base::editor_globals::visual_active(),
     )
 }
 
@@ -447,7 +447,7 @@ fn visual_select_active() -> bool {
 }
 
 fn normal_get_command_count(s: &mut NormalState) -> bool {
-    if crate::value::normal_mode::retired::callbacks::visual_active() && visual_select_active() {
+    if reovim_base::editor_globals::visual_active() && visual_select_active() {
         return false;
     }
     let keys = keys_table();
@@ -483,7 +483,7 @@ fn normal_get_command_count(s: &mut NormalState) -> bool {
 
 fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
     let pos = crate::value::normal_mode::retired::callbacks::cursor_pos();
-    let visual = crate::value::normal_mode::retired::callbacks::visual_active();
+    let visual = reovim_base::editor_globals::visual_active();
     let restart = reovim_base::editor_globals::restart_edit() != 0;
     let same_visual_pos = visual && s.old_pos.line == pos.line && s.old_pos.col == pos.col;
     let mode_overwrites_message = crate::value::normal_mode::retired::callbacks::showmode_option()

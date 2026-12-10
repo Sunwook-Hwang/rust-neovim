@@ -20,7 +20,6 @@ const UNESC: i32 = 32;
 pub struct CursorCfg<S: Copy> {
     pub state: *const StateCfg,
     pub script: *mut S,
-    pub visual: *const bool,
     pub file: unsafe extern "C" fn() -> *mut u8,
     pub line: unsafe extern "C" fn() -> *mut u8,
     pub column: unsafe extern "C" fn() -> i32,
@@ -266,7 +265,7 @@ pub unsafe fn reovim_file_search_grab<S: Copy>(
     // SAFETY: Caller passes nullable `lnum` and live `CursorCfg`.
     unsafe {
         let flags = MESS | EXP | REL | UNESC;
-        if !*h.visual {
+        if !reovim_base::editor_globals::visual_active() {
             return reovim_file_search_at_cursor(flags | HYP, count, lnum, platform, h);
         }
         let mut p = ptr::null_mut();

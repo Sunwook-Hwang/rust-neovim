@@ -2426,7 +2426,7 @@ fn op_addsub(oap: &mut OperatorArguments, prenum1: i32, g_cmd: bool) {
     // the call to changed_lines().
     reovim_base::editor_globals::add_disable_fold_update(1);
 
-    if !read_global::<bool, _>(&crate::startup::globals_retired::VIsual_active) {
+    if !reovim_base::editor_globals::visual_active() {
         let mut pos = cursor_pos();
         if !u_save_cursor() {
             reovim_base::editor_globals::add_disable_fold_update(-1);
@@ -2775,7 +2775,7 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
             has_flag_bytes(nf_bytes, b'k'),
         )
     };
-    let visual: bool = read_global(&crate::startup::globals_retired::VIsual_active);
+    let visual: bool = reovim_base::editor_globals::visual_active();
     let save_cursor = cursor_pos();
     let virt_active = crate::input::state::reovim_virtual_active(crate::cursor::curwin());
     let save_coladd = if virt_active {
@@ -3252,7 +3252,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
     let mut max_pos = zero;
     let mut oparg = crate::cursor::mouse::control::empty_operator_arguments();
     let mut bd = BlockDef::default();
-    let l_visual_active = read_global::<bool, _>(&crate::startup::globals_retired::VIsual_active);
+    let l_visual_active = reovim_base::editor_globals::visual_active();
     let l_visual_mode = reovim_base::editor_globals::visual_mode();
     let arabic = crate::value::mbyte::arabic_shaping();
 
@@ -4314,8 +4314,8 @@ fn apply_pending_motion_force(oap: &mut OperatorArguments) {
     oap.inclusive = inclusive;
     if oap.force == CTRL_V {
         // Change line- or charwise motion into Visual block mode.
-        if !read_global::<bool, _>(&crate::startup::globals_retired::VIsual_active) {
-            write_global(&crate::startup::globals_retired::VIsual_active, true);
+        if !reovim_base::editor_globals::visual_active() {
+            reovim_base::editor_globals::set_visual_active(true);
             write_global(&crate::startup::globals_retired::VIsual, oap.start);
         }
         reovim_base::editor_globals::set_visual_mode(CTRL_V);
@@ -4325,7 +4325,7 @@ fn apply_pending_motion_force(oap: &mut OperatorArguments) {
 }
 
 fn adjust_pending_fold_and_bounds(oap: &mut OperatorArguments) {
-    let visual_active = read_global::<bool, _>(&crate::startup::globals_retired::VIsual_active);
+    let visual_active = reovim_base::editor_globals::visual_active();
     if pos_lt(oap.start, cursor_pos()) {
         // Include folded lines completely.
         if !visual_active {
@@ -4534,7 +4534,7 @@ fn finish_pending_visual_selection(
     // Switch Visual off now, so screen updating does
     // not show inverted text when the screen is redrawn.
     if !gui_yank {
-        write_global(&crate::startup::globals_retired::VIsual_active, false);
+        reovim_base::editor_globals::set_visual_active(false);
         crate::cursor::mouse::reovim_setmouse();
         reovim_base::editor_globals::set_mouse_dragging(0);
         crate::value::normal_mode::reovim_may_clear_cmdline();
@@ -4583,7 +4583,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
     let lbr_saved = curwin_live().read(win::LINEBREAK) != 0;
     let old_cursor = cursor_pos();
     let finish_op = reovim_base::editor_globals::finish_op();
-    let visual_active: bool = read_global(&crate::startup::globals_retired::VIsual_active);
+    let visual_active: bool = reovim_base::editor_globals::visual_active();
 
     // SAFETY: `cap.operator` is a live `OperatorArguments` for the duration of this call;
     // `curwin`/`curbuf`/redo buffers are live on the main editor thread.
@@ -4605,7 +4605,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
 
             // Only redo yank when 'y' flag is in 'cpoptions'.
             // Never redo "zf" (define fold).
-            let vis_now: bool = read_global(&crate::startup::globals_retired::VIsual_active);
+            let vis_now: bool = reovim_base::editor_globals::visual_active();
             let ex_or_lua = is_ex_cmdchar(cap) || ops_hf::is_lua_key(cap.character);
             if (redo_yank || oap.operation != OP_YANK)
                 && ((!vis_now || oap.force != 0)
@@ -4658,7 +4658,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 }
                 cap.count = rv.rv_count;
                 cap.count_one = if cap.count == 0 { 1 } else { cap.count };
-            } else if read_global::<bool, _>(&crate::startup::globals_retired::VIsual_active) {
+            } else if reovim_base::editor_globals::visual_active() {
                 if !gui_yank {
                     // Save the current VIsual area for '< and '> marks, and "gv"
                     ops_hf::save_visual_for_gv();
@@ -4712,7 +4712,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 )),
             );
 
-            if read_global::<bool, _>(&crate::startup::globals_retired::VIsual_active)
+            if reovim_base::editor_globals::visual_active()
                 || reovim_base::editor_globals::redo_visual_busy() != 0
             {
                 finish_pending_visual_selection(
@@ -4985,10 +4985,10 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     if empty_region_error {
                         beep_cancel();
                     } else {
-                        write_global(&crate::startup::globals_retired::VIsual_active, true);
+                        reovim_base::editor_globals::set_visual_active(true);
                         restore_lbr(lbr_saved);
                         op_addsub(oap, cap.count_one, redo_visual_get().rv_arg != 0);
-                        write_global(&crate::startup::globals_retired::VIsual_active, false);
+                        reovim_base::editor_globals::set_visual_active(false);
                     }
                     crate::cursor::check_cursor_col(crate::cursor::curwin());
                 }

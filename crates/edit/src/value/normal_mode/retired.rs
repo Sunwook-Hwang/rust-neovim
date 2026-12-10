@@ -1715,10 +1715,6 @@ pub(crate) mod host_retired {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn visual_active() -> *mut bool {
-        globals::VIsual_active.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn current_buf() -> *mut *mut c_void {
         globals::curbuf.get().cast()
     }

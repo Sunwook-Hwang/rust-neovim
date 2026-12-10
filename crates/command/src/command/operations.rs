@@ -92,13 +92,6 @@ fn virtual_op() -> *mut i32 {
         .cast::<i32>()
 }
 
-#[inline(always)]
-fn visual_active() -> *mut bool {
-    crate::startup::globals_retired::VIsual_active
-        .get()
-        .cast::<bool>()
-}
-
 use crate::storage::undo::retired::entry_u_write_undo as write;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -652,7 +645,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
             set_current_cursor_line(ex.line1);
             super::ex_docmd_retired::beginline(BeginLineMode::StartOfLine.flag());
         }
-        if *visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             super::ex_docmd_retired::end_visual_mode();
         }
         match kind {

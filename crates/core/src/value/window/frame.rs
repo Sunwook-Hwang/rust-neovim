@@ -2634,7 +2634,7 @@ pub(super) fn win_goto(live_win: Option<LiveWindow<'_>>) {
         let cur_buf_ptr = super::host::curbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());
         if target.read(win::BUFFER) != cur_buf_ptr {
             super::host::reset_visual_and_resel();
-        } else if super::host::visual_active_val()
+        } else if reovim_base::editor_globals::visual_active()
             && let Some(prev_cursor) = super::host::curwin_live().map(|w| w.read(win::CURSOR))
             && let Some(mut cur_tab) = super::host::curtab_live_mut()
             && let Some(mut target_mut) =
@@ -3489,7 +3489,7 @@ fn win_exchange(mut count: i32) {
         != super::host::curbuf_live().map(LiveBuffer::raw)
     {
         super::host::reset_visual_and_resel();
-    } else if super::host::visual_active_val()
+    } else if reovim_base::editor_globals::visual_active()
         && let Some(cur_w) = super::host::curwin_live()
     {
         target_mut.write(win::CURSOR, cur_w.read(win::CURSOR));

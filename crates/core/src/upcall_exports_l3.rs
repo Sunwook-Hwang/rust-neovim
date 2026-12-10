@@ -523,11 +523,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_visual_select(
 ) -> i32 {
     // SAFETY: caller provides writable `cursor_col` and `badlen_out`.
     unsafe {
-        if !*crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if !reovim_base::editor_globals::visual_active() {
             return 0;
         }
         let visual = *crate::startup::globals_retired::VIsual

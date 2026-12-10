@@ -510,13 +510,6 @@ pub(crate) mod printing_native {
         .cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_active() -> *const bool {
-        crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn visual() -> *mut Position {
         crate::startup::globals_retired::VIsual
             .get()

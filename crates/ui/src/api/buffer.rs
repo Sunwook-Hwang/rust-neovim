@@ -848,12 +848,7 @@ pub(crate) fn set_lines(
                         1i32,
                         0i32,
                     );
-                    if is_visual_active_on(
-                        b,
-                        *crate::startup::globals_retired::VIsual_active
-                            .get()
-                            .cast::<bool>(),
-                    ) {
+                    if is_visual_active_on(b, reovim_base::editor_globals::visual_active()) {
                         let visual = crate::startup::globals_retired::VIsual
                             .get()
                             .cast::<crate::value::mbyte::Position>();
@@ -1024,12 +1019,8 @@ fn set_text(
                 1i32,
                 0i32,
             );
-            if is_visual_active_on(
-                b,
-                *crate::startup::globals_retired::VIsual_active
-                    .get()
-                    .cast::<bool>(),
-            ) && reovim_base::editor_globals::visual_mode() != 22
+            if is_visual_active_on(b, reovim_base::editor_globals::visual_active())
+                && reovim_base::editor_globals::visual_mode() != 22
             {
                 let visual = &mut *crate::startup::globals_retired::VIsual
                     .get()

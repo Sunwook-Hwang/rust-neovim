@@ -83,9 +83,9 @@ impl OtherBufferGuard {
             window: prev_win,
             aco: CobAco([0; 7]),
             using: 0,
-            visual: i32::from(crate::value::window::host::visual_active_val()),
+            visual: i32::from(reovim_base::editor_globals::visual_active()),
         };
-        crate::value::window::host::set_visual_active(false);
+        reovim_base::editor_globals::set_visual_active(false);
         if let Some(win) = find_win_for_buf(target) {
             crate::value::window::host::set_current_win_and_buf(win);
         } else if let Some(cw) = prev_win {
@@ -114,7 +114,7 @@ impl Drop for OtherBufferGuard {
         } else {
             crate::value::window::host::set_current_win(ptr::null_mut());
         }
-        crate::value::window::host::set_visual_active(self.cob.visual != 0);
+        reovim_base::editor_globals::set_visual_active(self.cob.visual != 0);
     }
 }
 

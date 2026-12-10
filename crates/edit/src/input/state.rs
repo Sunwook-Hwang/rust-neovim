@@ -53,7 +53,7 @@ impl StateGlobals {
                 wait_return: reovim_base::editor_globals::need_wait_return(),
                 interrupted: reovim_base::editor_globals::got_int(),
                 virtual_operation: *state_hf::virtual_operation(),
-                visual_active: *state_hf::visual_active(),
+                visual_active: reovim_base::editor_globals::visual_active(),
                 visual_select: reovim_base::editor_globals::visual_select(),
                 finish_operation: reovim_base::editor_globals::finish_op(),
                 typeahead_length: *state_hf::typeahead_length(),

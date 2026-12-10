@@ -8,7 +8,7 @@ pub fn reovim_nv_colon(cap: &mut Command) {
     unsafe {
         let key = cap.character == 4294940419_usize as i32;
         let lua = cap.character == 4294940675_usize as i32;
-        if *crate::value::normal_mode::host::visual_active() && !key && !lua {
+        if reovim_base::editor_globals::visual_active() && !key && !lua {
             nv_operator(cap);
             return;
         }

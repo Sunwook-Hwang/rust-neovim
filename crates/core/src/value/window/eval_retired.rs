@@ -907,7 +907,6 @@ pub(crate) use crate::startup::globals_retired::NameBuff;
 use crate::startup::globals_retired::Rows;
 pub(crate) use crate::startup::globals_retired::State;
 use crate::startup::globals_retired::VIsual;
-use crate::startup::globals_retired::VIsual_active;
 pub(crate) use crate::startup::globals_retired::au_new_curbuf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_win;
@@ -1136,10 +1135,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn command_win() -> *mut *mut c_void {
         super::cmdwin_win.get().cast()
-    }
-    #[inline(always)]
-    pub fn visual_active() -> *mut bool {
-        super::VIsual_active.get().cast()
     }
     #[inline(always)]
     pub fn acd() -> *const i32 {

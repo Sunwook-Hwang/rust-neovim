@@ -838,7 +838,7 @@ pub fn reovim_ui_mouse_has(mode: i32) -> bool {
 /// Recomputes whether mouse support is active for the current editor mode.
 pub fn reovim_ui_check_mouse() {
     with_ui_state(|s| s.has_mouse = false);
-    // SAFETY: Main-thread `p_mouse`, `State`, and `VIsual_active` globals are initialized.
+    // SAFETY: Main-thread `p_mouse`, `State` globals are initialized.
     let (empty, state, visual_active) = unsafe {
         (
             **crate::startup::globals_retired::p_mouse
@@ -850,10 +850,7 @@ pub fn reovim_ui_check_mouse() {
                 .get()
                 .cast_const()
                 .cast::<i32>(),
-            *crate::startup::globals_retired::VIsual_active
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::visual_active(),
         )
     };
     if empty {

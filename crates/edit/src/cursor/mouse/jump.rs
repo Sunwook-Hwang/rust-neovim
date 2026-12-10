@@ -209,7 +209,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     s.jump.status_offset = status_offset;
                     s.jump.separator_offset = separator_offset;
                 });
-                if *crate::value::window::host::visual_active()
+                if reovim_base::editor_globals::visual_active()
                     && (buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp))
                         != buffer(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                             *crate::value::window::host::current_win(),
@@ -487,9 +487,9 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         ) {
             reovim_base::editor_globals::set_mouse_past_bottom(true);
         }
-        if flags & 2 != 0 && !*crate::value::window::host::visual_active() {
+        if flags & 2 != 0 && !reovim_base::editor_globals::visual_active() {
             *crate::value::window::host::visual() = old_cursor;
-            *crate::value::window::host::visual_active() = true;
+            reovim_base::editor_globals::set_visual_active(true);
             reovim_base::editor_globals::set_visual_reselect(1);
             super::retired::may_start_select(i32::from(b'o'));
             super::reovim_setmouse();

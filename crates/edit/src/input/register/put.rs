@@ -282,19 +282,6 @@ fn update_changes(line: i32, old: i64, new: i64) {
 }
 
 #[inline]
-fn visual_active_state(set: Option<bool>) -> bool {
-    // SAFETY: Single-threaded editor runtime; `VIsual_active` is a live `bool` global.
-    unsafe {
-        let slot = crate::input::buffer::buffer_hf::visual_active();
-        let prev = *slot;
-        if let Some(next_val) = set {
-            *slot = next_val;
-        }
-        prev
-    }
-}
-
-#[inline]
 fn cmdmod_lockmarks() -> bool {
     // SAFETY: Single-threaded editor runtime; `cmdmod` starts with `cmod_flags: i32`.
     unsafe {
@@ -703,7 +690,7 @@ fn build_special_register_lines(name: i32, bytes: &[u8]) -> (i32, Vec<Vec<u8>>) 
 /// Handle `p`/`P` from the `.` (last inserted text) register in Safe Rust.
 fn put_dot_register(direction: i32, mut count: i32, flags: i32, ve: u32) {
     let command = dot_put_command(
-        visual_active_state(None),
+        reovim_base::editor_globals::visual_active(),
         reovim_base::editor_globals::visual_mode(),
         flags,
         direction,
@@ -949,7 +936,7 @@ fn put_charwise_single(
     let mut total = 0usize;
     let mut head_offset = 0;
 
-    if visual_active_state(None) {
+    if reovim_base::editor_globals::visual_active() {
         let b = curbuf_live();
         last = b
             .read(BUF_VISUAL_END)
@@ -985,7 +972,7 @@ fn put_charwise_single(
                     i32::MAX
                 };
             }
-            if visual_active_state(None) && col > old_length {
+            if reovim_base::editor_globals::visual_active() && col > old_length {
                 number += 1;
                 if number <= last {
                     continue;
@@ -1004,10 +991,10 @@ fn put_charwise_single(
             }
             changed_bytes(number, col);
             splice_columns(number - 1, col, 0, total as i32);
-            if visual_active_state(None) {
+            if reovim_base::editor_globals::visual_active() {
                 number += 1;
             }
-            if !visual_active_state(None) || number > last {
+            if !reovim_base::editor_globals::visual_active() || number > last {
                 break;
             }
         }
@@ -1479,7 +1466,7 @@ fn do_put_inner(
         set_op_end(original_end);
     }
     if !is_terminal() {
-        visual_active_state(Some(false));
+        reovim_base::editor_globals::set_visual_active(false);
     }
     adjust_eol();
 }

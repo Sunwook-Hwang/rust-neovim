@@ -1909,10 +1909,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
             state.size.set(0);
             let mode = crate::menu::execution::reovim_get_menu_mode_flag(
                 *globals_retired::State.get().cast_const().cast::<i32>(),
-                *crate::startup::globals_retired::VIsual_active
-                    .get()
-                    .cast_const()
-                    .cast::<bool>(),
+                reovim_base::editor_globals::visual_active(),
                 reovim_base::editor_globals::visual_select(),
                 reovim_base::editor_globals::finish_op(),
             );

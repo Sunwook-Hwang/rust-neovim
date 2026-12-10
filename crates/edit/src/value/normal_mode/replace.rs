@@ -30,7 +30,7 @@ pub fn reovim_nv_replace(cap: &mut Command) {
             clearopbeep(&mut *oa);
             return;
         }
-        if *crate::value::normal_mode::host::visual_active() {
+        if reovim_base::editor_globals::visual_active() {
             reovim_base::editor_globals::set_got_int(false);
             if literal != 0 {
                 cap.next = match c {

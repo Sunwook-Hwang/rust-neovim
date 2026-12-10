@@ -12,13 +12,6 @@ pub(super) fn scrolljump_ptr() -> *const i64 {
         .cast()
 }
 #[inline]
-fn visual_active_ptr() -> *const bool {
-    crate::startup::globals_retired::VIsual_active
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn current_buf_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf.get().cast()
 }
@@ -209,7 +202,9 @@ pub(super) fn redraw_column(win: WindowRef) {
         } else if win.read(win::CURSORLINE) != 0 && win.read(win::CURSORLINE_FLAGS) & 2 != 0 {
             redraw(w, 10);
         }
-        if *visual_active_ptr() && win.read(win::BUFFER).cast() == *current_buf_ptr() {
+        if reovim_base::editor_globals::visual_active()
+            && win.read(win::BUFFER).cast() == *current_buf_ptr()
+        {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(*current_buf_ptr(), 20);
         }
     }

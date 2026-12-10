@@ -162,11 +162,7 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
                         (*cursor()).col += 1;
                     }
                 }
-                if *crate::startup::globals_retired::VIsual_active
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if reovim_base::editor_globals::visual_active() {
                     check_visual();
                 }
             }

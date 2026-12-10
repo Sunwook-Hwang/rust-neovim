@@ -244,7 +244,7 @@ pub(super) fn reovim_winline_visual(
         let current = *crate::value::window::host::current_win();
         let current_win = WindowRef::from_raw_unchecked(current).as_live();
         let current_cursor = current_win.read(win_fields::CURSOR);
-        let visual_active = *globals::VIsual_active.get().cast_const().cast::<bool>();
+        let visual_active = reovim_base::editor_globals::visual_active();
         if visual_active
             && live_win.read(win_fields::BUFFER) == current_win.read(win_fields::BUFFER)
         {
@@ -768,7 +768,7 @@ pub(super) unsafe fn reovim_winline_viewport(
             out.position = ci.ptr;
             let current_win =
                 WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).as_live();
-            let visual_active = *globals::VIsual_active.get().cast_const().cast::<bool>();
+            let visual_active = reovim_base::editor_globals::visual_active();
             if column < start
                 && (live_win.read(win_fields::CURSORCOLUMN) != 0
                     || !line.color_columns.is_empty()
@@ -870,7 +870,7 @@ pub(super) fn reovim_winline_highlights(
         }
         line.filler_todo = line.filler_lines;
         let flags = *field::<u32>(w, CURSORLINE_FLAGS);
-        let visual_active = *globals::VIsual_active.get().cast_const().cast::<bool>();
+        let visual_active = reovim_base::editor_globals::visual_active();
         if live_win.read(win_fields::CURSORLINE) != 0
             && flags != CURSORLINE_NUMBER_FLAG
             && n == live_win.read(win_fields::CURSORLINE_ROW)

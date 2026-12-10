@@ -260,7 +260,7 @@ pub(super) fn nv_zg_zw(cap: &mut Command, mut key: i32) -> i32 {
         }
         let mut word = ptr::null_mut();
         let mut len = 0;
-        if *crate::value::normal_mode::host::visual_active()
+        if reovim_base::editor_globals::visual_active()
             && !visual_commands::get_visual_text(Some(cap), &mut word, &mut len)
         {
             return 0;

@@ -559,7 +559,6 @@ fn undo_global_slot(which: i32) -> Option<*mut core::ffi::c_void> {
         7 => Some((g::p_cpo.get()).cast()),
         9 => Some((g::IObuff.get()).cast()),
         11 => Some((g::fdo_flags.get()).cast()),
-        12 => Some((g::VIsual_active.get()).cast()),
         13 => Some((g::VIsual.get()).cast()),
         14 => Some((g::p_ccv.get()).cast()),
         15 => Some((g::p_fencs.get()).cast()),
@@ -935,14 +934,14 @@ mod undo_global_slot_tests {
     #[test]
     fn retired_slots_are_unmapped_not_aliased() {
         // Slots of globals retired to `editor_globals` must not fall back to another global.
-        for slot in [1, 2, 8, 10, 20, 117, 118, 137, 200] {
+        for slot in [1, 2, 8, 10, 12, 20, 117, 118, 137, 200] {
             assert!(undo_global_slot(slot).is_none(), "slot {slot}");
         }
     }
 
     #[test]
     fn mapped_slots_are_distinct_globals() {
-        let slots = [4, 5, 6, 12, 19, 21, 23, 105, 111, 122, 127, 136];
+        let slots = [4, 5, 6, 19, 21, 23, 105, 111, 122, 127, 136];
         let ptrs: Vec<_> = slots
             .iter()
             .map(|&slot| undo_global_slot(slot).expect("mapped slot"))

@@ -677,16 +677,6 @@ fn editor_state() -> i32 {
     crate::input::state::reovim_get_real_state()
 }
 #[inline]
-fn visual_active() -> bool {
-    // SAFETY: Single-threaded editor runtime; `VIsual_active` is a live `bool` global.
-    unsafe {
-        *crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast_const()
-            .cast()
-    }
-}
-#[inline]
 fn selection_first_byte() -> u8 {
     // SAFETY: Single-threaded editor runtime; `p_sel` is a live optional NUL-terminated option pointer.
     unsafe {
@@ -763,7 +753,7 @@ fn one_more(wcol: i32, flags: u32) -> bool {
     allow_past_eol(
         editor_state(),
         reovim_base::editor_globals::restart_edit(),
-        visual_active() && selection_first_byte() != b'o',
+        reovim_base::editor_globals::visual_active() && selection_first_byte() != b'o',
         flags,
         wcol,
     )
@@ -787,7 +777,7 @@ fn coladvance2(
         let linelen = buf_line_len(b, pos.line);
         idx = compute_eol_target_col(linelen, more);
         col = wcol;
-        if (addspaces || finetune) && !visual_active() {
+        if (addspaces || finetune) && !reovim_base::editor_globals::visual_active() {
             win_write(
                 w,
                 win::CURSWANT,
@@ -1081,9 +1071,12 @@ pub fn reovim_adjust_cursor_col() {
     let w = curwin();
     let b = curbuf();
     with_cursor_mut(w, |pos| {
-        if should_step_back_from_eol(pos.col, visual_active(), selection_first_byte(), || {
-            with_buf_line(b, pos.line, |line| gchar_at_col(line, pos.col))
-        }) {
+        if should_step_back_from_eol(
+            pos.col,
+            reovim_base::editor_globals::visual_active(),
+            selection_first_byte(),
+            || with_buf_line(b, pos.line, |line| gchar_at_col(line, pos.col)),
+        ) {
             pos.col -= 1;
         }
     });

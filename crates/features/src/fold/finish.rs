@@ -6,12 +6,7 @@ fn visual() {
     // SAFETY: Main-thread visual/window globals are initialized.
     unsafe {
         let w = *super::host::current();
-        if !*crate::startup::globals_retired::VIsual_active
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            || reovim_fold_any(w) == 0
-        {
+        if !reovim_base::editor_globals::visual_active() || reovim_fold_any(w) == 0 {
             return;
         }
         let cursor = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)

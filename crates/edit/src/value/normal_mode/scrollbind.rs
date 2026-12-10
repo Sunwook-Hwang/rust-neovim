@@ -58,7 +58,8 @@ impl ScrollbindStateGuard {
             let original_buf = *crate::value::normal_mode::host::current_buf();
             let visual_select = reovim_base::editor_globals::visual_select();
             reovim_base::editor_globals::set_visual_select(false);
-            let visual_active = crate::value::normal_mode::host::visual_active().replace(false);
+            let visual_active = reovim_base::editor_globals::visual_active();
+            reovim_base::editor_globals::set_visual_active(false);
             Self {
                 original_win,
                 original_buf,
@@ -74,7 +75,7 @@ impl Drop for ScrollbindStateGuard {
         // SAFETY: Paired with `ScrollbindStateGuard::enter`; restores saved editor globals.
         unsafe {
             reovim_base::editor_globals::set_visual_select(self.visual_select);
-            *crate::value::normal_mode::host::visual_active() = self.visual_active;
+            reovim_base::editor_globals::set_visual_active(self.visual_active);
             *crate::value::normal_mode::host::current_win() = self.original_win;
             *crate::value::normal_mode::host::current_buf() = self.original_buf;
         }

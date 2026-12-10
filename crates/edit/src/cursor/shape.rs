@@ -37,13 +37,6 @@ fn state_ptr() -> *const i32 {
         .cast()
 }
 #[inline]
-fn visual_ptr() -> *const bool {
-    crate::startup::globals_retired::VIsual_active
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn selection_ptr() -> *const *mut u8 {
     crate::startup::globals_retired::p_sel
         .get()
@@ -424,9 +417,9 @@ pub fn reovim_cursor_mode_uses_syn_id(id: i32) -> bool {
     }
 }
 /// # Safety
-/// Single-threaded editor runtime globals (`State`, `finish_op`, `VIsual_active`, `p_sel`) must be initialized.
+/// Single-threaded editor runtime globals (`State`, `finish_op`, `p_sel`) must be initialized.
 pub unsafe fn reovim_cursor_get_mode_idx() -> i32 {
-    // SAFETY: Single-threaded editor runtime; `State`, `finish_op`, `VIsual_active`, `p_sel` are live.
+    // SAFETY: Single-threaded editor runtime; `State`, `finish_op`, `p_sel` are live.
     unsafe {
         let state = *state_ptr();
         if state == 0x6010 {
@@ -447,7 +440,7 @@ pub unsafe fn reovim_cursor_get_mode_idx() -> i32 {
             }
         } else if reovim_base::editor_globals::finish_op() {
             7
-        } else if *visual_ptr() {
+        } else if reovim_base::editor_globals::visual_active() {
             if **selection_ptr() == b'e' { 8 } else { 1 }
         } else {
             0

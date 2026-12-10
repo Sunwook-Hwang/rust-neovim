@@ -253,6 +253,7 @@ static NVIM_TESTING: AtomicBool = AtomicBool::new(false);
 static SUPPRESS_ERRTHROW: AtomicBool = AtomicBool::new(false);
 static WILD_MENU_SHOWING: AtomicI32 = AtomicI32::new(0);
 static REDRAW_NOT_ALLOWED: AtomicBool = AtomicBool::new(false);
+static VISUAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3340,6 +3341,18 @@ pub fn set_redraw_not_allowed(value: bool) {
     REDRAW_NOT_ALLOWED.store(value, Ordering::Relaxed);
 }
 
+/// Whether Visual mode is active (C `VIsual_active`).
+#[inline]
+pub fn visual_active() -> bool {
+    VISUAL_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Set whether Visual mode is active.
+#[inline]
+pub fn set_visual_active(value: bool) {
+    VISUAL_ACTIVE.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4669,6 +4682,16 @@ mod tests {
         set_redraw_not_allowed(false);
         assert!(!redraw_not_allowed());
         set_redraw_not_allowed(base);
+    }
+
+    #[test]
+    fn visual_active_set_clear_roundtrip() {
+        let base = visual_active();
+        set_visual_active(true);
+        assert!(visual_active());
+        set_visual_active(false);
+        assert!(!visual_active());
+        set_visual_active(base);
     }
 
     #[test]

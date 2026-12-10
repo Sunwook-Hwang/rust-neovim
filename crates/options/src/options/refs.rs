@@ -36,9 +36,6 @@ pub(crate) const KEYMODEL: *mut *mut u8 = crate::options::retired::p_km.get().ca
 pub(crate) const VERBOSE_FILE: *mut *mut u8 = crate::options::retired::p_vfile.get();
 /// `&p_cot`
 pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = crate::options::retired::p_cot.get().cast();
-/// `&VIsual_active`
-pub(crate) const VISUAL_ACTIVE: *const bool =
-    (crate::options::retired::VIsual_active.get().cast_const()).cast();
 /// `e_backupext_and_patchmode_are_equal`
 pub(crate) const BACKUP_EQUAL_ERROR: *const u8 =
     crate::options::retired::E_BACKUPEXT_AND_PATCHMODE_ARE_EQUAL

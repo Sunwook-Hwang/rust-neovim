@@ -185,10 +185,7 @@ pub(crate) unsafe fn reovim_var2fpos(
                     (pos.line != 0).then(|| finalize_charcol(pos, charcol, buf_ref))
                 }
                 Some(NamePosTarget::Visual) => {
-                    let visual_here = *crate::startup::globals_retired::VIsual_active
-                        .get()
-                        .cast_const()
-                        .cast::<bool>()
+                    let visual_here = reovim_base::editor_globals::visual_active()
                         && window == hosts::curwin().cast::<u8>();
                     let pos = if visual_here {
                         from_base_pos(

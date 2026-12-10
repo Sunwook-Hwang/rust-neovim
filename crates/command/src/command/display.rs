@@ -23,13 +23,6 @@ pub(crate) fn command_mode() -> i32 {
     8
 }
 #[inline(always)]
-pub(crate) fn visual() -> *const bool {
-    crate::startup::globals_retired::VIsual_active
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn preview() -> *const bool {
     crate::startup::globals_retired::cmdpreview
         .get()
@@ -78,7 +71,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
                 .write(reovim_state::typed_refs::win::CURSWANT, 0);
         }
-        if *self::visual() {
+        if reovim_base::editor_globals::visual_active() {
             crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
         }
     }
@@ -106,7 +99,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         if (*e).forceit != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(3));
             reovim_base::editor_globals::set_redraw_cmdline(true);
-        } else if *self::visual() {
+        } else if reovim_base::editor_globals::visual_active() {
             super::ex_docmd_retired::redraw_curbuf_later(id(4));
         }
         crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
@@ -139,7 +132,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg) {
         if *self::state() & self::command_mode() != 0 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
         } else {
-            if *self::visual() {
+            if reovim_base::editor_globals::visual_active() {
                 super::ex_docmd_retired::redraw_curbuf_later(id(4));
             }
             crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
