@@ -149,6 +149,7 @@ static KEEP_MSG_HL_ID: AtomicI32 = AtomicI32::new(0);
 static MAX_ALIST_ID: AtomicI32 = AtomicI32::new(0);
 static MSG_EXT_OVERWRITE: AtomicBool = AtomicBool::new(false);
 static NS_HL_GLOBAL: AtomicI32 = AtomicI32::new(0);
+static NS_HL_FAST: AtomicI32 = AtomicI32::new(-1);
 static NS_HL_WIN: AtomicI32 = AtomicI32::new(-1);
 static PROVIDER_CALL_NESTING: AtomicI32 = AtomicI32::new(0);
 static RESEL_VISUAL_LINE_COUNT: AtomicI32 = AtomicI32::new(0);
@@ -1987,6 +1988,18 @@ pub fn ns_hl_global() -> i32 {
 #[inline]
 pub fn set_ns_hl_global(value: i32) {
     NS_HL_GLOBAL.store(value, Ordering::Relaxed);
+}
+
+/// Fast highlight namespace id set by `nvim_set_hl_ns_fast` (`ns_hl_fast`, default `-1`).
+#[inline]
+pub fn ns_hl_fast() -> i32 {
+    NS_HL_FAST.load(Ordering::Relaxed)
+}
+
+/// Set `ns_hl_fast`.
+#[inline]
+pub fn set_ns_hl_fast(value: i32) {
+    NS_HL_FAST.store(value, Ordering::Relaxed);
 }
 
 /// Window highlight namespace id (`ns_hl_win`, default `-1`).
@@ -3992,6 +4005,11 @@ mod tests {
         set_ctrl_c_interrupts(false);
         assert!(!ctrl_c_interrupts());
         set_ctrl_c_interrupts(true);
+
+        assert_eq!(ns_hl_fast(), -1);
+        set_ns_hl_fast(4);
+        assert_eq!(ns_hl_fast(), 4);
+        set_ns_hl_fast(-1);
 
         assert_eq!(ns_hl_win(), -1);
         set_ns_hl_win(3);

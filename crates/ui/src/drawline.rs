@@ -256,7 +256,7 @@ fn window_attribute(win: LiveWindow<'_>, kind: i32) -> i32 {
     let local = win.read(win::NS_HL_ATTR);
     // SAFETY: Highlight attribute tables are initialized on the main editor thread and `index` is a valid highlight index.
     unsafe {
-        let attrs = if !local.is_null() && *crate::highlight::core::ns_fast() < 0 {
+        let attrs = if !local.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
             local
         } else {
             *crate::highlight::core::active_attributes()

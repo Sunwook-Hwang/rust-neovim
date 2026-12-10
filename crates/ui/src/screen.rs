@@ -1386,7 +1386,7 @@ fn clear_screen(h: &Screen) {
         }
         retired::ui_call_grid_clear(1);
         crate::compositor::reovim_ui_comp_set_screen_valid(true);
-        *FAST_NAMESPACE = -1;
+        reovim_base::editor_globals::set_ns_hl_fast(-1);
         reovim_base::editor_globals::set_clear_cmdline(false);
         reovim_base::editor_globals::set_mode_displayed(false);
         reovim_redraw_all_later(40);

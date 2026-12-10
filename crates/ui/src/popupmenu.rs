@@ -787,7 +787,7 @@ fn window_attribute(kind: i32) -> i32 {
         .map_or(ptr::null_mut(), |w| w.read(win::NS_HL_ATTR));
     // SAFETY: Main-thread highlight attribute table and optional window-local table are live.
     unsafe {
-        let attrs = if !local.is_null() && *crate::highlight::core::ns_fast() < 0 {
+        let attrs = if !local.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
             local
         } else {
             *crate::highlight::core::active_attributes()

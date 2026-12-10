@@ -89,9 +89,6 @@ pub(crate) const REDRAW_TIME: *const i64 = crate::startup::globals_retired::p_rd
     .cast();
 /// `HLF_CM`
 pub(crate) const MODE_HIGHLIGHT: i32 = 11;
-/// `&ns_hl_fast`
-pub(crate) const FAST_NAMESPACE: *mut i32 =
-    crate::startup::globals_retired::ns_hl_fast.get().cast();
 /// `&p_ch`
 pub(crate) const COMMAND_HEIGHT: *mut i64 = crate::startup::globals_retired::p_ch.get().cast();
 /// `&p_lines`

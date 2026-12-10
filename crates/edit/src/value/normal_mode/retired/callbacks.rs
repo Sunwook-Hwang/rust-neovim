@@ -511,7 +511,7 @@ fn lookup_hl_attr(table: &[i32], hlf: i32) -> i32 {
 // `win_hl_attr()` from highlight.h.
 fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
     let ns = win.read(reovim_state::typed_refs::win::NS_HL_ATTR);
-    let use_ns = !ns.is_null() && read_global::<i32, _>(&globals::ns_hl_fast) < 0;
+    let use_ns = !ns.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0;
     // SAFETY: `ns` (when non-null) and `hl_attr_active` point to `HLF_COUNT`-element `i32` highlight tables.
     let table = unsafe {
         let ptr = if use_ns {

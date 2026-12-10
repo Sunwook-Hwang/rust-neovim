@@ -218,7 +218,7 @@ pub unsafe extern "C" fn hl_check_ns() -> bool {
     // SAFETY: Namespace globals and maps are initialized and live for the editor process.
     unsafe {
         let ns = resolve_active_namespace(
-            *super::ns_fast(),
+            reovim_base::editor_globals::ns_hl_fast(),
             reovim_base::editor_globals::ns_hl_win(),
             reovim_base::editor_globals::ns_hl_global(),
         );
@@ -400,7 +400,7 @@ pub unsafe extern "C" fn update_window_hl(window: *mut c_void, invalid: bool) {
 pub unsafe extern "C" fn win_bg_attr(window: *mut c_void) -> i32 {
     // SAFETY: Caller passes a live window pointer; namespace attribute arrays are initialized.
     unsafe {
-        let ns_fast = *super::ns_fast();
+        let ns_fast = reovim_base::editor_globals::ns_hl_fast();
         let is_current = window == *super::current_window();
         let local = if ns_fast < 0 {
             let offset = if is_current {

@@ -216,8 +216,7 @@ pub(super) fn attribute(w: WindowRef, index: i32) -> i32 {
     // SAFETY: `w` is a live `WindowRef` and `idx` is within highlight table bounds on the main thread.
     unsafe {
         let local = w.as_live().read(win_fields::NS_HL_ATTR);
-        let attrs = if !local.is_null() && *globals::ns_hl_fast.get().cast_const().cast::<i32>() < 0
-        {
+        let attrs = if !local.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
             local
         } else {
             *globals::hl_attr_active

@@ -413,13 +413,6 @@ pub(crate) fn constants() -> [i32; 6] {
     ]
 }
 #[inline(always)]
-pub fn ns_fast() -> *const i32 {
-    crate::startup::globals_retired::ns_hl_fast
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn ns_active() -> *mut i32 {
     crate::startup::globals_retired::ns_hl_active.get().cast()
 }

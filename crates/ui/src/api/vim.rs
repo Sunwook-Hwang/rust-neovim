@@ -876,9 +876,9 @@ fn set_highlight_ns(ns: i64, err: &mut Error) {
     screen::reovim_redraw_all_later(UPD_NOT_VALID);
 }
 fn set_highlight_ns_fast(ns: i64, _err: &mut Error) {
-    // SAFETY: Fast highlight namespace global update runs on the main thread.
+    reovim_base::editor_globals::set_ns_hl_fast(ns as i32);
+    // SAFETY: Highlight namespace update runs on the main thread.
     unsafe {
-        *hlcore::ns_fast().cast_mut() = ns as i32;
         hlcore::namespace::hl_check_ns();
     }
 }

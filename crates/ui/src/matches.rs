@@ -349,7 +349,7 @@ fn window_attr(win: LiveWindow<'_>, n: i32) -> i32 {
     let local = win.read(win::NS_HL_ATTR);
     // SAFETY: `win` is live and the selected attribute table has at least `HLF_LC + 1` entries.
     let table = unsafe {
-        let ptr = if !local.is_null() && *crate::highlight::core::ns_fast() < 0 {
+        let ptr = if !local.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
             local
         } else {
             *crate::highlight::core::active_attributes()

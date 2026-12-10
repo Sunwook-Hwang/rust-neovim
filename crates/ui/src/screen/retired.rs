@@ -62,7 +62,7 @@ pub(crate) fn suspended_text_ptr() -> *mut VirtText {
 
 // `static` C callbacks of the retired file, ported one to one.
 /// `win_hl_attr(wp, hl)`: `((wp->w_ns_hl_attr && ns_hl_fast < 0) ? wp->w_ns_hl_attr
-///   : hl_attr_active)[hl]`, with `w_ns_hl_attr` and `ns_hl_fast` read through the host.
+///   : hl_attr_active)[hl]`, with `w_ns_hl_attr` read through the host.
 pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, hl: i32) -> i32 {
     unsafe {
         let own = wp
@@ -70,7 +70,7 @@ pub(crate) unsafe extern "C" fn reovim_screen_window_highlight(wp: *mut c_void, 
             .add(super::WIN_NAMESPACE_ATTRS)
             .cast::<*mut i32>()
             .read();
-        let attrs = if !own.is_null() && *super::FAST_NAMESPACE < 0 {
+        let attrs = if !own.is_null() && reovim_base::editor_globals::ns_hl_fast() < 0 {
             own
         } else {
             *globals::hl_attr_active
