@@ -1715,17 +1715,16 @@ fn build_statuscol_str(
     }
 }
 
-fn transstr_range(start: *const u8, end: *const u8, translated: &mut [u8]) -> usize {
-    // SAFETY: `start..end` is a valid subslice within `buffer` and `translated` has `name_capacity()` bytes.
-    unsafe {
-        crate::value::expression::text::reovim_transstr_buf(
-            start,
-            end.offset_from(start),
-            translated.as_mut_ptr(),
-            crate::statusline::status_hf::name_capacity(),
-            true,
-        )
-    }
+/// Translates `text[from..to]` into `translated` (`transstr_buf`); a range running backwards
+/// translates the rest of `text`, as a negative length does in Neovim.
+fn transstr_range(text: &[u8], from: usize, to: usize, translated: &mut [u8]) -> usize {
+    let capacity = crate::statusline::status_hf::name_capacity().min(translated.len());
+    crate::value::expression::text::transstr_buf_host(
+        text.get(from..).unwrap_or_default(),
+        to.checked_sub(from),
+        &mut translated[..capacity],
+        true,
+    )
 }
 
 fn statuscol_highlights<'a>(
@@ -1829,10 +1828,15 @@ pub(crate) fn reovim_draw_statuscol(
     );
     let number_attr = number_attribute(live_win.as_ref(), line);
     let mut attr = number_attr;
-    let mut pointer = buffer.as_ptr();
+    let text = &buffer[..length];
+    let text_base = text.as_ptr() as usize;
+    let mut segment_start = 0usize;
     let mut fold_columns: Option<&[i32]> = None;
     for record in statuscol_highlights(column.highlights) {
-        let count = transstr_range(pointer, record.start.cast_const(), translated);
+        let segment_end = (record.start as usize)
+            .saturating_sub(text_base)
+            .min(length);
+        let count = transstr_range(text, segment_start, segment_end, translated);
         reovim_draw_col_buf(
             live_win.as_ref(),
             line,
@@ -1862,10 +1866,9 @@ pub(crate) fn reovim_draw_statuscol(
         } else {
             None
         };
-        pointer = record.start;
+        segment_start = segment_end;
     }
-    let end_ptr = buffer[..length].as_ptr_range().end;
-    let count = transstr_range(pointer, end_ptr, translated);
+    let count = transstr_range(text, segment_start, length, translated);
     reovim_draw_col_buf(
         live_win.as_ref(),
         line,
