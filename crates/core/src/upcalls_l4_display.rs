@@ -159,7 +159,7 @@ mod link_test_stubs {
     use super::*;
     crate::upcall_link_test_stubs! {
         reovim_upcall_l2_diff_mode_buf(V) -> B;
-        reovim_upcall_l2_diff_buf_delete(V, *mut B, N);
+        reovim_upcall_l2_diff_buf_delete(V, N);
         reovim_upcall_l2_diff_buf_adjust(V);
         reovim_upcall_l2_diffanchors_changed(B) -> N;
         reovim_upcall_l2_diffopt_changed() -> N;

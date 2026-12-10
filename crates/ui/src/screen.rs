@@ -1604,7 +1604,7 @@ pub fn reovim_update_screen() -> i32 {
         if SCREEN_FLAGS.with(|f| f.resizing_autocmd.get()) || (*h.default_grid()).chars.is_null() {
             return 0;
         }
-        if *NEED_DIFF_REDRAW {
+        if reovim_base::editor_globals::need_diff_redraw() {
             reovim_display::diff::reovim_diff_redraw(true);
         }
         let mut kind = reovim_base::editor_globals::must_redraw();

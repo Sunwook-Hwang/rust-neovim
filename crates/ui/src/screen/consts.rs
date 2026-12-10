@@ -108,11 +108,6 @@ pub(crate) const COMMAND_HEIGHT: *mut i64 = crate::startup::globals_retired::p_c
 pub(crate) const OPTION_LINES: *mut i64 = crate::startup::globals_retired::p_lines.get().cast();
 /// `&p_columns`
 pub(crate) const OPTION_COLUMNS: *mut i64 = crate::startup::globals_retired::p_columns.get().cast();
-/// `&need_diff_redraw`
-pub(crate) const NEED_DIFF_REDRAW: *const bool = crate::startup::globals_retired::need_diff_redraw
-    .get()
-    .cast_const()
-    .cast();
 /// `&display_tick`
 pub(crate) const DISPLAY_TICK: *mut u64 =
     crate::startup::globals_retired::display_tick.get().cast();

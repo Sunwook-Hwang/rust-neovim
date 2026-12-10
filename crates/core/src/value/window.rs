@@ -1009,7 +1009,6 @@ fn get_framelayout_live(
     }
 }
 #[cfg(unix)]
-pub(super) use crate::startup::globals_retired::need_diff_redraw;
 pub const BUFFER_FULL_NAME: usize = reovim_base::typed_refs::buf::FULL_NAME.offset();
 
 /// Parsed selector for `winnr([expr])` and `tabpagewinnr(tabnr [, arg])`.

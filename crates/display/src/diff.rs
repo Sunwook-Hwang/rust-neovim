@@ -662,12 +662,7 @@ fn reovim_diff_buf_clear(tabs: &DiffTabs) {
     }
 }
 
-pub(crate) fn reovim_diff_buf_delete(
-    buf: *mut c_void,
-    tabs: &DiffTabs,
-    redraw: *mut bool,
-    valid: i32,
-) {
+pub(crate) fn reovim_diff_buf_delete(buf: *mut c_void, tabs: &DiffTabs, valid: i32) {
     let cur_tab = curtab_live().map(|t| t.as_ptr());
     let cur_win = curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
     let mut tab = firsttab_live_mut();
@@ -675,9 +670,9 @@ pub(crate) fn reovim_diff_buf_delete(
         if let Some(slot) = tabs.slot(t.as_ref(), buf) {
             tabs.set_slot(&mut t, slot, ptr::null_mut());
             if cur_tab == Some(t.as_ptr()) {
-                // SAFETY: Caller passes writable `redraw` and live current window for `redraw_later`.
+                reovim_base::editor_globals::set_need_diff_redraw(true);
+                // SAFETY: `cur_win` is the live current window for `redraw_later`.
                 unsafe {
-                    *redraw = true;
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(cur_win, valid);
                 }
             }

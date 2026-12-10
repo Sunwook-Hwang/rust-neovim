@@ -71,14 +71,6 @@ pub mod host {
             .cast_const()
             .cast()
     }
-
-    #[inline(always)]
-    pub(crate) fn diff_redraw() -> *const bool {
-        crate::startup::globals_retired::need_diff_redraw
-            .get()
-            .cast_const()
-            .cast()
-    }
 }
 const OPEN: i8 = 0;
 const LEVEL: i8 = 2;
@@ -1787,7 +1779,7 @@ pub(crate) fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
     unsafe {
         if reovim_base::editor_globals::disable_fold_update() != 0
             || (*host::state() & MODE_INSERT != 0 && !window_method(w, 0, b'i'))
-            || *host::diff_redraw()
+            || reovim_base::editor_globals::need_diff_redraw()
         {
             return;
         }

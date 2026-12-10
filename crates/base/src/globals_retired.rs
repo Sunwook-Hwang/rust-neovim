@@ -1094,7 +1094,6 @@ pub static msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
 pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
 pub static namespace_ids: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
-pub static need_diff_redraw: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
 pub static new_last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]

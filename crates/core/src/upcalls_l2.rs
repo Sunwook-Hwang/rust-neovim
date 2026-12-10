@@ -73,7 +73,7 @@ unsafe extern "C-unwind" {
 
     // --- diff ---
     pub fn reovim_upcall_l2_diff_mode_buf(buffer: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_diff_buf_delete(buffer: *mut c_void, redraw: *mut bool, valid: i32);
+    pub fn reovim_upcall_l2_diff_buf_delete(buffer: *mut c_void, valid: i32);
     pub fn reovim_upcall_l2_diff_buf_adjust(win: *mut c_void);
     pub fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
     pub fn reovim_upcall_l2_diffopt_changed() -> i32;

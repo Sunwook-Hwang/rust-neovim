@@ -247,6 +247,7 @@ static EXITING: AtomicBool = AtomicBool::new(false);
 static GARBAGE_COLLECT_AT_EXIT: AtomicBool = AtomicBool::new(false);
 static MSG_DID_SCROLL: AtomicBool = AtomicBool::new(false);
 static MUST_REDRAW_PUM: AtomicBool = AtomicBool::new(false);
+static NEED_DIFF_REDRAW: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3262,6 +3263,18 @@ pub fn set_must_redraw_pum(value: bool) {
     MUST_REDRAW_PUM.store(value, Ordering::Relaxed);
 }
 
+/// Whether diff mode needs a redraw of the current tab page (`need_diff_redraw`).
+#[inline]
+pub fn need_diff_redraw() -> bool {
+    NEED_DIFF_REDRAW.load(Ordering::Relaxed)
+}
+
+/// Request (or clear) a diff-mode redraw (`need_diff_redraw`).
+#[inline]
+pub fn set_need_diff_redraw(value: bool) {
+    NEED_DIFF_REDRAW.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4532,6 +4545,16 @@ mod tests {
         set_must_redraw_pum(false);
         assert!(!must_redraw_pum());
         set_must_redraw_pum(base);
+    }
+
+    #[test]
+    fn need_diff_redraw_set_clear_roundtrip() {
+        let base = need_diff_redraw();
+        set_need_diff_redraw(true);
+        assert!(need_diff_redraw());
+        set_need_diff_redraw(false);
+        assert!(!need_diff_redraw());
+        set_need_diff_redraw(base);
     }
 
     #[test]

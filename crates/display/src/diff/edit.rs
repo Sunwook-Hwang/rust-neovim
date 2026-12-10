@@ -175,9 +175,7 @@ fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTa
         blocks.retain(|b| !active_slots(slots).all(|i| b.count[i] == 0));
         compact_blocks(head);
         if tab == *crate::value::window::host::current_tab() {
-            *crate::startup::globals_retired::need_diff_redraw
-                .get()
-                .cast::<bool>() = true;
+            reovim_base::editor_globals::set_need_diff_redraw(true);
             reovim_base::editor_globals::set_diff_need_scrollbind(true);
         }
     }
