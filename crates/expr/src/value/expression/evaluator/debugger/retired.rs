@@ -47,10 +47,6 @@ pub(super) fn Rows() -> *mut i32 {
     crate::startup::globals_retired::Rows.get().cast()
 }
 #[inline]
-pub(super) fn redir_off() -> *mut bool {
-    crate::startup::globals_retired::redir_off.get().cast()
-}
-#[inline]
 fn e_invarg2() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_invarg2).cast()
 }

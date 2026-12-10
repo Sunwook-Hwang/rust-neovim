@@ -117,7 +117,7 @@ use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, e_invarg,
     emsg_assert_fails_context, emsg_assert_fails_msg, keep_msg, main_loop, msg_grid_adj,
     msg_grid_pos, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report,
-    p_tbidi, p_verbose, rdb_flags, redir_fd, redir_off, resize_events,
+    p_tbidi, p_verbose, rdb_flags, redir_fd, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l6_ui::{
@@ -365,10 +365,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn default_grid() -> *const crate::value::abi_types::ScreenGrid {
         super::default_grid.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn redirect_off() -> *mut bool {
-        super::redir_off.get().cast()
     }
     #[inline(always)]
     pub(crate) fn redirect_file() -> *const *mut c_void {

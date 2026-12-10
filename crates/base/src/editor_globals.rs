@@ -248,6 +248,7 @@ static GARBAGE_COLLECT_AT_EXIT: AtomicBool = AtomicBool::new(false);
 static MSG_DID_SCROLL: AtomicBool = AtomicBool::new(false);
 static MUST_REDRAW_PUM: AtomicBool = AtomicBool::new(false);
 static NEED_DIFF_REDRAW: AtomicBool = AtomicBool::new(false);
+static REDIR_OFF: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3275,6 +3276,18 @@ pub fn set_need_diff_redraw(value: bool) {
     NEED_DIFF_REDRAW.store(value, Ordering::Relaxed);
 }
 
+/// Whether message redirection (:redir) is temporarily suspended (`redir_off`).
+#[inline]
+pub fn redir_off() -> bool {
+    REDIR_OFF.load(Ordering::Relaxed)
+}
+
+/// Suspend or resume message redirection (`redir_off`).
+#[inline]
+pub fn set_redir_off(value: bool) {
+    REDIR_OFF.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4555,6 +4568,16 @@ mod tests {
         set_need_diff_redraw(false);
         assert!(!need_diff_redraw());
         set_need_diff_redraw(base);
+    }
+
+    #[test]
+    fn redir_off_set_clear_roundtrip() {
+        let base = redir_off();
+        set_redir_off(true);
+        assert!(redir_off());
+        set_redir_off(false);
+        assert!(!redir_off());
+        set_redir_off(base);
     }
 
     #[test]

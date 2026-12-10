@@ -166,24 +166,19 @@ impl<'a> ExecCaptureGuard<'a> {
         let silent = reovim_base::editor_globals::msg_silent();
         let column = reovim_base::editor_globals::msg_col();
         let context = helpers::sctx(id);
-        // SAFETY: Main-thread execution; `capture_ga`/`redir_off` are live globals and
+        // SAFETY: Main-thread execution; `capture_ga` is a live global and
         // `local` points to the caller's pinned stack `GArray` for the guard's lifetime.
         let (capture, redirect) = unsafe {
             let capture = *crate::startup::globals_retired::capture_ga
                 .get()
                 .cast_const()
                 .cast::<*mut GArray>();
-            let redirect = *crate::startup::globals_retired::redir_off
-                .get()
-                .cast_const()
-                .cast::<bool>();
+            let redirect = reovim_base::editor_globals::redir_off();
             if output {
                 *crate::startup::globals_retired::capture_ga
                     .get()
                     .cast::<*mut GArray>() = local;
-                *crate::startup::globals_retired::redir_off
-                    .get()
-                    .cast::<bool>() = false;
+                reovim_base::editor_globals::set_redir_off(false);
             }
             (capture, redirect)
         };
@@ -220,9 +215,7 @@ impl Drop for ExecCaptureGuard<'_> {
                 *crate::startup::globals_retired::capture_ga
                     .get()
                     .cast::<*mut GArray>() = self.capture;
-                *crate::startup::globals_retired::redir_off
-                    .get()
-                    .cast::<bool>() = self.redirect;
+                reovim_base::editor_globals::set_redir_off(self.redirect);
             }
             *crate::api::helpers::helpers_hf::script() = self.context;
             end(self.state, self.err);

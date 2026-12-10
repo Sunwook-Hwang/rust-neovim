@@ -1808,7 +1808,7 @@ fn execute(
                     data: ptr::null_mut(),
                 },
                 reovim_base::editor_globals::msg_silent(),
-                *crate::message::host::redirect_off(),
+                reovim_base::editor_globals::redir_off(),
                 *crate::message::host::capture(),
                 reovim_base::editor_globals::msg_col(),
             );
@@ -1819,7 +1819,7 @@ fn execute(
             helpers::try_enter(&mut saved);
             if opts.output {
                 reovim_base::editor_globals::add_msg_silent(1);
-                *crate::message::host::redirect_off() = false;
+                reovim_base::editor_globals::set_redir_off(false);
                 reovim_base::editor_globals::set_msg_col(0);
             }
             let context = helpers::sctx(id);
@@ -1828,7 +1828,7 @@ fn execute(
             if opts.output {
                 *crate::message::host::capture().cast_mut() = old_capture;
                 reovim_base::editor_globals::set_msg_silent(old_silent);
-                *crate::message::host::redirect_off() = old_redir;
+                reovim_base::editor_globals::set_redir_off(old_redir);
                 reovim_base::editor_globals::set_msg_col(old_col);
             }
             helpers::try_leave(&saved, e);

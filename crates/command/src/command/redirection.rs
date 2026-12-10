@@ -78,11 +78,6 @@ fn file() -> *mut *mut c_void {
         .get()
         .cast::<*mut c_void>()
 }
-fn off() -> *mut bool {
-    crate::startup::globals_retired::redir_off
-        .get()
-        .cast::<bool>()
-}
 /// # Safety
 /// Terminated file/mode strings are borrowed; returned stream is owned by the caller.
 pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
@@ -210,7 +205,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
             || reovim_base::editor_globals::redir_reg() != 0
             || reovim_base::editor_globals::redir_vname() != 0
         {
-            *off() = false;
+            reovim_base::editor_globals::set_redir_off(false);
         }
     }
 }

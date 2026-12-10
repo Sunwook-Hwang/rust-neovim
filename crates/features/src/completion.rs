@@ -3743,7 +3743,7 @@ safe_internal!(reovim_command_line_check, (state:*mut c_void) -> i32, {
     *state_field::<i32>(state,0) = command_load(line,3);
     let previous = state_field::<*mut u8>(state,1);
     crate::allocation::xfree((*previous).cast()); *previous = ptr::null_mut();
-    *crate::options::host::command_redirect_off() = true; reovim_base::editor_globals::set_quit_more(false); reovim_base::editor_globals::set_did_emsg(0);
+    reovim_base::editor_globals::set_redir_off(true); reovim_base::editor_globals::set_quit_more(false); reovim_base::editor_globals::set_did_emsg(0);
     if reovim_base::editor_globals::ex_normal_busy() == 0 && crate::options::host::command_stuff_empty() && *crate::options::host::command_typeahead_length() == 0 { *state_field::<bool>(state,4) = true; }
     crate::options::host::command_safe_state(load::<i32>(state_field::<c_void>(state,6),crate::options::EXPAND_FILE_COUNT)<=0);
     let text = command_load::<*mut u8>(line,0);
@@ -5786,7 +5786,7 @@ safe_internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_
         let original=crate::completion::retired::reovim_completion_original_slot();crate::allocation::xfree((*original).cast());*original=ptr::null_mut();
         let curwin_ptr = curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr);
         reovim_base::editor_globals::set_cmdmsg_rl(load::<i32>(curwin_ptr,crate::options::RIGHTLEFT_WINDOW)!=0 && *load::<*const u8>(curwin_ptr,*layout.add(1))==b's' && matches!(first,47 | 63));
-        crate::options::host::cmdline_grid_validate();*crate::options::host::command_redirect_off()=true;
+        crate::options::host::cmdline_grid_validate();reovim_base::editor_globals::set_redir_off(true);
         if !reovim_base::editor_globals::cmd_silent() {
             reovim_gotocmdline(true);reovim_redrawcmdprompt();
             let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();*command_field::<i32>(line,4)=command_load::<i32>(line,6)+i32::from(command_load::<i32>(line,5)!=0);
@@ -5854,7 +5854,7 @@ safe_internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_
             if state_load::<bool>(state,18) { reovim_abandon_cmdline(); }
         }
         crate::options::host::cmdline_message_check();if *crate::value::window::host::command_height()==0 && !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(10); }
-        reovim_base::editor_globals::set_msg_scroll(state_load(state,26));*crate::options::host::command_redirect_off()=false;
+        reovim_base::editor_globals::set_msg_scroll(state_load(state,26));reovim_base::editor_globals::set_redir_off(false);
         if error.kind!= -1 {
             if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { crate::options::host::message_character(10); }
             crate::options::retired::error_message(error.message);reovim_base::editor_globals::set_did_emsg(0);crate::options::host::command_clear_error(&mut error);

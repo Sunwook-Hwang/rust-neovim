@@ -1704,7 +1704,7 @@ fn redirect_bytes(bytes: &[u8]) {
         Some(i) => &bytes[..i],
         None => bytes,
     };
-    if host::redirect_off_val() {
+    if reovim_base::editor_globals::redir_off() {
         return;
     }
     if host::has_verbose_file()
@@ -1876,7 +1876,7 @@ pub extern "C-unwind" fn reovim_redirecting() -> i32 {
     i32::from(redirecting())
 }
 export!(reovim_redir_write,(text:*const u8,maximum:isize)->(), {
-    if maximum != 0 && !host::redirect_off_val() {
+    if maximum != 0 && !reovim_base::editor_globals::redir_off() {
         redirect_bytes(cstr_bounded_bytes(text, maximum));
     }
 });
@@ -3501,7 +3501,7 @@ fn wait_return(redraw: i32) {
             }
             return;
         }
-        host::set_redirect_off(true);
+        reovim_base::editor_globals::set_redir_off(true);
         let old_state = host::state_val();
         let mut code;
         if reovim_base::editor_globals::quit_more() {
@@ -3591,7 +3591,7 @@ fn wait_return(redraw: i32) {
                 );
             }
         }
-        host::set_redirect_off(false);
+        reovim_base::editor_globals::set_redir_off(false);
         if is_wait_return_cmdline_key(code) {
             if !reovim_base::editor_globals::exmode_active() {
                 reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
@@ -5622,16 +5622,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_more(value: i32) {
         write_global(more(), value);
-    }
-
-    #[inline]
-    pub(super) fn redirect_off_val() -> bool {
-        read_global(redirect_off())
-    }
-
-    #[inline]
-    pub(super) fn set_redirect_off(value: bool) {
-        write_global(redirect_off(), value);
     }
 
     #[inline]

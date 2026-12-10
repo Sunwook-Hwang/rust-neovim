@@ -2,7 +2,6 @@
 #[allow(unused_imports)]
 use self::capture_funcs_retired::*;
 use super::*;
-const REDIRECT_OFF: *mut bool = redir_off.get().cast();
 const CAPTURE: *mut *mut GArray = capture_ga.get().cast();
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
@@ -20,7 +19,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
     // SAFETY: `args` has `offset + 2` valid slots, `ret` is writable, and capture globals live on the main thread.
     unsafe {
         let saved_error = reovim_base::editor_globals::emsg_silent();
-        let saved_redirect = *REDIRECT_OFF;
+        let saved_redirect = reovim_base::editor_globals::redir_off();
         let saved_capture = *CAPTURE;
         let mut echo = false;
         let optional = &*args.offset(offset as isize + 1);
@@ -43,7 +42,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         }
         let mut local = crate::value::expression::empty_byte_garray(80);
         *CAPTURE = &mut local;
-        *REDIRECT_OFF = false;
+        reovim_base::editor_globals::set_redir_off(false);
         if !echo {
             reovim_base::editor_globals::set_msg_col(0);
         }
@@ -64,7 +63,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         reovim_base::editor_globals::set_msg_silent(saved_message);
         reovim_base::editor_globals::set_emsg_silent(saved_error);
         reovim_base::editor_globals::set_emsg_noredir(saved_no_redirect);
-        *REDIRECT_OFF = saved_redirect;
+        reovim_base::editor_globals::set_redir_off(saved_redirect);
         reovim_base::editor_globals::set_msg_col(if echo { 0 } else { saved_column });
         garray::reovim_ga_append(*CAPTURE, 0);
         ValueMut::from_value(&mut *ret).set_owned_string((**CAPTURE).data);

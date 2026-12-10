@@ -134,7 +134,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::p_verbose;
     pub(crate) use crate::startup::globals_retired::p_wic;
     pub(crate) use crate::startup::globals_retired::p_ws;
-    pub(crate) use crate::startup::globals_retired::redir_off;
     pub(crate) use crate::startup::globals_retired::starting;
     pub(crate) use crate::startup::globals_retired::virtual_op;
     pub(crate) use crate::startup::globals_retired::windowsVersion;
