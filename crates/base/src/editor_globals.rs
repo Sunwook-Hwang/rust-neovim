@@ -249,6 +249,7 @@ static MSG_DID_SCROLL: AtomicBool = AtomicBool::new(false);
 static MUST_REDRAW_PUM: AtomicBool = AtomicBool::new(false);
 static NEED_DIFF_REDRAW: AtomicBool = AtomicBool::new(false);
 static REDIR_OFF: AtomicBool = AtomicBool::new(false);
+static NVIM_TESTING: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3288,6 +3289,18 @@ pub fn set_redir_off(value: bool) {
     REDIR_OFF.store(value, Ordering::Relaxed);
 }
 
+/// Whether `$NVIM_TEST` was set at startup (`nvim_testing`).
+#[inline]
+pub fn nvim_testing() -> bool {
+    NVIM_TESTING.load(Ordering::Relaxed)
+}
+
+/// Record whether the editor runs under the test harness (`nvim_testing`).
+#[inline]
+pub fn set_nvim_testing(value: bool) {
+    NVIM_TESTING.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4578,6 +4591,16 @@ mod tests {
         set_redir_off(false);
         assert!(!redir_off());
         set_redir_off(base);
+    }
+
+    #[test]
+    fn nvim_testing_set_clear_roundtrip() {
+        let base = nvim_testing();
+        set_nvim_testing(true);
+        assert!(nvim_testing());
+        set_nvim_testing(false);
+        assert!(!nvim_testing());
+        set_nvim_testing(base);
     }
 
     #[test]

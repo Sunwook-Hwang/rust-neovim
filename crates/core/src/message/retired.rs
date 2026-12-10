@@ -116,8 +116,8 @@ pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, e_invarg,
     emsg_assert_fails_context, emsg_assert_fails_msg, keep_msg, main_loop, msg_grid_adj,
-    msg_grid_pos, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report,
-    p_tbidi, p_verbose, rdb_flags, redir_fd, resize_events,
+    msg_grid_pos, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,
+    p_verbose, rdb_flags, redir_fd, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l6_ui::{
@@ -239,9 +239,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
 
 pub(super) fn reovim_message_delay_log(ms: u64) {
     if cfg!(debug_assertions) {
-        // SAFETY: Reads main-thread `nvim_testing` flag and writes debug log entry.
+        // SAFETY: Writes a debug log entry on the main thread.
         unsafe {
-            let suffix = delay_log_suffix(*(nvim_testing.get().cast_const().cast::<bool>()));
+            let suffix = delay_log_suffix(reovim_base::editor_globals::nvim_testing());
             crate::logging::log_fmt(
                 1,
                 ptr::null(),
@@ -462,10 +462,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn resize_events() -> *const *mut c_void {
         super::resize_events.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn testing() -> *const bool {
-        super::nvim_testing.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn command_mode() -> i32 {

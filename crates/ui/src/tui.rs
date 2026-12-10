@@ -84,11 +84,7 @@ pub unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state:
         if !matches!(state, 0..=4) {
             return;
         }
-        if !*crate::startup::globals_retired::nvim_testing
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if !reovim_base::editor_globals::nvim_testing() {
             let status = if detected { "detected" } else { "unavailable" };
             crate::logging::log_fmt(
                 3,

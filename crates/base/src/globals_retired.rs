@@ -1110,7 +1110,6 @@ pub static noargs: Align8<24> = Align8([0; 24]);
 pub static ns_hl_active: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static ns_hl_fast: SyncCell<Align8<8>> =
     SyncCell::new(Align8([255, 255, 255, 255, 0, 0, 0, 0]));
-pub static nvim_testing: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static opt_ambw_values: [MutPtr; 3] = [
     cstr_mut(b"single\0"),

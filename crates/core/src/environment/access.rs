@@ -184,12 +184,7 @@ pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -
 
 pub fn reovim_env_init() {
     let is_testing = env_exists(c"NVIM_TEST", false);
-    // SAFETY: Called once during main-thread initialization to populate `nvim_testing`.
-    unsafe {
-        *crate::startup::globals_retired::nvim_testing
-            .get()
-            .cast::<bool>() = is_testing;
-    }
+    reovim_base::editor_globals::set_nvim_testing(is_testing);
 }
 
 pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {

@@ -2907,9 +2907,11 @@ fn resolve_message_delay_ms(milliseconds: u64, testing: bool, ext_messages: bool
 }
 
 fn delay(milliseconds: u64, ignore: bool) {
-    let Some(ms) =
-        resolve_message_delay_ms(milliseconds, host::testing_val(), host::ui_ext_messages())
-    else {
+    let Some(ms) = resolve_message_delay_ms(
+        milliseconds,
+        reovim_base::editor_globals::nvim_testing(),
+        host::ui_ext_messages(),
+    ) else {
         return;
     };
     retired::reovim_message_delay_log(ms);
@@ -5587,11 +5589,6 @@ pub mod host {
     #[inline]
     pub(super) fn columns_val() -> i32 {
         read_global(columns())
-    }
-
-    #[inline]
-    pub(super) fn testing_val() -> bool {
-        read_global(testing())
     }
 
     #[inline]
