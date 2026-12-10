@@ -244,6 +244,7 @@ static CMDLINE_ROW: AtomicI32 = AtomicI32::new(0);
 static SECURE: AtomicI32 = AtomicI32::new(0);
 static SANDBOX: AtomicI32 = AtomicI32::new(0);
 static EXITING: AtomicBool = AtomicBool::new(false);
+static GARBAGE_COLLECT_AT_EXIT: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3223,6 +3224,18 @@ pub fn set_exiting(value: bool) {
     EXITING.store(value, Ordering::Relaxed);
 }
 
+/// Whether garbagecollect(1) asked for a final collection at exit (`garbage_collect_at_exit`).
+#[inline]
+pub fn garbage_collect_at_exit() -> bool {
+    GARBAGE_COLLECT_AT_EXIT.load(Ordering::Relaxed)
+}
+
+/// Request (or clear) a final garbage collection at exit (`garbage_collect_at_exit`).
+#[inline]
+pub fn set_garbage_collect_at_exit(value: bool) {
+    GARBAGE_COLLECT_AT_EXIT.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4463,6 +4476,16 @@ mod tests {
         set_exiting(false);
         assert!(!exiting());
         set_exiting(base);
+    }
+
+    #[test]
+    fn garbage_collect_at_exit_set_clear_roundtrip() {
+        let base = garbage_collect_at_exit();
+        set_garbage_collect_at_exit(true);
+        assert!(garbage_collect_at_exit());
+        set_garbage_collect_at_exit(false);
+        assert!(!garbage_collect_at_exit());
+        set_garbage_collect_at_exit(base);
     }
 
     #[test]

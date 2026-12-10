@@ -152,10 +152,7 @@ pub fn reovim_getout(mut status: i32) -> i32 {
         {
             exit_restore_title();
         }
-        if *crate::startup::globals_retired::garbage_collect_at_exit
-            .get()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::garbage_collect_at_exit() {
             garbage_collect(false);
         }
         status

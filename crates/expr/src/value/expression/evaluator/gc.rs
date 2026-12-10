@@ -410,13 +410,6 @@ pub unsafe extern "C" fn reovim_gc_collect(_host: *const GcHost, testing: bool) 
     gc_collect_inner(testing)
 }
 
-fn set_garbage_collect_at_exit(enabled: bool) {
-    // SAFETY: Global `garbage_collect_at_exit` flag is live on the editor main thread.
-    unsafe {
-        *hosts::garbage_collect_at_exit_ptr() = enabled;
-    }
-}
-
 fn maybe_shrink_exestack() {
     // SAFETY: `hosts::exestack` is the initialized main-thread `GArray` stack.
     unsafe {
@@ -483,7 +476,7 @@ fn gc_collect_inner(testing: bool) -> bool {
     if !testing {
         reovim_base::editor_globals::set_want_garbage_collect(false);
         reovim_base::editor_globals::set_may_garbage_collect(false);
-        set_garbage_collect_at_exit(false);
+        reovim_base::editor_globals::set_garbage_collect_at_exit(false);
     }
     maybe_shrink_exestack();
     // SAFETY: Allocates the next monotonically increasing GC copy ID on the editor main thread.
@@ -584,7 +577,7 @@ pub(crate) fn reovim_f_garbagecollect(args: &mut [Value], _ret: &mut Value) {
     if let Some(arg0) = args.first()
         && TypvalRef::from_ref(arg0).get_number_or_minus_one() == 1
     {
-        set_garbage_collect_at_exit(true);
+        reovim_base::editor_globals::set_garbage_collect_at_exit(true);
     }
 }
 

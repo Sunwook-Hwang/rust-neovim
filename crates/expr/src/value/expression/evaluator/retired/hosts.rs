@@ -43,10 +43,6 @@ pub(crate) fn called_emsg() -> i32 {
     reovim_base::editor_globals::called_emsg()
 }
 #[inline]
-pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {
-    globals::garbage_collect_at_exit.get().cast()
-}
-#[inline]
 pub(crate) fn first_tabpage() -> *mut c_void {
     crate::value::window::host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr())
 }
