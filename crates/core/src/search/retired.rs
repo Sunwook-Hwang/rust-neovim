@@ -669,10 +669,6 @@ pub fn fold_flags() -> *const u32 {
     globals::fdo_flags.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn key_typed() -> *const bool {
-    globals::KeyTyped.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn max_search_count() -> *const i64 {
     globals::p_msc.get().cast_const().cast()
 }
@@ -814,10 +810,6 @@ pub(super) fn set_editor_state(val: i32) {
 #[inline(always)]
 pub(super) fn fold_flags_val() -> u32 {
     read_global(&globals::fdo_flags)
-}
-#[inline(always)]
-pub(super) fn is_key_typed() -> bool {
-    read_global(&globals::KeyTyped)
 }
 #[inline(always)]
 pub(super) fn max_search_count_val() -> i64 {

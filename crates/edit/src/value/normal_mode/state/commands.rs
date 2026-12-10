@@ -306,7 +306,7 @@ fn dispatch_command(s: &mut NormalState) -> bool {
         )
         .read(reovim_state::typed_refs::win::RIGHTLEFT)
             != 0
-            && *crate::input::buffer::buffer_hf::key_typed()
+            && reovim_base::editor_globals::key_typed()
             && !reovim_base::editor_globals::key_stuffed()
             && command_flags(s.idx) & 0x80 != 0
         {
@@ -387,7 +387,7 @@ pub(super) fn normal_execute_state(s: &mut NormalState, key: i32) -> i32 {
             reovim_base::editor_globals::vgetc_mod_mask(),
             true,
         );
-        if crate::value::normal_mode::retired::callbacks::key_typed() {
+        if reovim_base::editor_globals::key_typed() {
             buffer::reovim_ungetchars(len);
         }
         s.c = i32::from(if reovim_base::editor_globals::restart_edit() != 0 {

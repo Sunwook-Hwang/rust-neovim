@@ -635,7 +635,7 @@ pub(in crate::value::normal_mode) fn fdo_has(flag: i32) -> bool {
     (read_global::<u32, _>(&globals::fdo_flags) & flag as u32) != 0
 }
 pub(in crate::value::normal_mode) fn key_typed() -> bool {
-    read_global::<bool, _>(&globals::KeyTyped)
+    reovim_base::editor_globals::key_typed()
 }
 pub(in crate::value::normal_mode) fn buf_quickfix() -> bool {
     with_curbuf(|b| {

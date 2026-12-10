@@ -239,6 +239,7 @@ static VISUAL_SELECT: AtomicBool = AtomicBool::new(false);
 static FINISH_OP: AtomicBool = AtomicBool::new(false);
 static ALLOW_KEYS: AtomicI32 = AtomicI32::new(0);
 static T_COLORS: AtomicI32 = AtomicI32::new(256);
+static KEY_TYPED: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3146,6 +3147,18 @@ pub fn set_t_colors(value: i32) {
     T_COLORS.store(value, Ordering::Relaxed);
 }
 
+/// Whether the last key came from the user typing (not a mapping, register or script) (`KeyTyped`).
+#[inline]
+pub fn key_typed() -> bool {
+    KEY_TYPED.load(Ordering::Relaxed)
+}
+
+/// Record whether the last key was typed by the user (`KeyTyped`).
+#[inline]
+pub fn set_key_typed(value: bool) {
+    KEY_TYPED.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4335,6 +4348,16 @@ mod tests {
         assert_eq!(t_colors(), base + 5);
         set_t_colors(base);
         assert_eq!(t_colors(), base);
+    }
+
+    #[test]
+    fn key_typed_set_clear_roundtrip() {
+        let base = key_typed();
+        set_key_typed(true);
+        assert!(key_typed());
+        set_key_typed(false);
+        assert!(!key_typed());
+        set_key_typed(base);
     }
 
     #[test]

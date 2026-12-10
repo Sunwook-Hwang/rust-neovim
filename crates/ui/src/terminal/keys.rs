@@ -340,10 +340,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
             reovim_base::editor_globals::vgetc_mod_mask(),
             true,
         );
-        if *crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::key_typed() {
             ungetchars(len);
         }
         true

@@ -20,7 +20,6 @@ use crate::value::abi_types::{CommandContextRule, CommandKeyRule};
 // them with other pointee types.
 pub(crate) use crate::options::option_retired::p_vfile;
 use crate::startup::globals_retired::IObuff;
-use crate::startup::globals_retired::KeyTyped;
 use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::Rows;
 use crate::startup::globals_retired::State;
@@ -1746,10 +1745,6 @@ pub(super) mod host_fns {
         c"E811: Not allowed to change buffer information now"
             .as_ptr()
             .cast()
-    }
-    #[inline(always)]
-    pub fn key_typed() -> *const bool {
-        KeyTyped.get().cast_const().cast()
     }
     #[cfg(not(test))]
     #[inline(always)]

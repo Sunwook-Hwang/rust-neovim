@@ -4822,12 +4822,11 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     if empty_region_error {
                         beep_cancel();
                     } else {
-                        let restart_edit_save =
-                            if read_global::<bool, _>(&crate::startup::globals_retired::KeyTyped) {
-                                0
-                            } else {
-                                reovim_base::editor_globals::restart_edit()
-                            };
+                        let restart_edit_save = if reovim_base::editor_globals::key_typed() {
+                            0
+                        } else {
+                            reovim_base::editor_globals::restart_edit()
+                        };
                         reovim_base::editor_globals::set_restart_edit(0);
 
                         // Restore linebreak, so that when the user edits it looks as before.

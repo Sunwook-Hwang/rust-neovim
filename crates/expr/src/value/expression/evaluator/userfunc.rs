@@ -3108,7 +3108,7 @@ unsafe fn get_function_body(
         let mut concatenate = true;
         let mut result = false;
         'body: loop {
-            if *fn_host::key_typed() {
+            if reovim_base::editor_globals::key_typed() {
                 reovim_base::editor_globals::set_msg_scroll(1);
                 wait = false;
             }
@@ -3133,7 +3133,7 @@ unsafe fn get_function_body(
                 };
                 *to_free = line;
             }
-            if *fn_host::key_typed() {
+            if reovim_base::editor_globals::key_typed() {
                 reovim_base::editor_globals::set_lines_left(*fn_host::rows() - 1);
             }
             if line.is_null() {
@@ -4058,7 +4058,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             ) {
                 break 'define;
             }
-            if *fn_host::key_typed() && retired::reovim_userfunc_command_ui() {
+            if reovim_base::editor_globals::key_typed() && retired::reovim_userfunc_command_ui() {
                 show = true;
                 retired::ui_ext_cmdline_block_append(0, cmd.command);
             }
@@ -4092,7 +4092,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                     CStr::from_ptr(cursor.cast()),
                 );
             }
-            if *fn_host::key_typed() {
+            if reovim_base::editor_globals::key_typed() {
                 if cmd.skip == 0 && cmd.force == 0 {
                     if !dictionary.dict.is_null() && dictionary.new_key.is_null() {
                         safe_tv::emit_error(c"E717: Dictionary entry already exists");

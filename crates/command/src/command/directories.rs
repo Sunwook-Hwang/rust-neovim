@@ -261,7 +261,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_cd(e: *mut Exarg) {
         }
         let scope = DirScope::from_cmdidx((*e).cmdidx, [id(0), id(1), id(2), id(3)]).as_raw();
         if reovim_cmd_change_directory(new_dir, scope)
-            && (*native::key_typed() || *native::verbose() >= 5)
+            && (reovim_base::editor_globals::key_typed() || *native::verbose() >= 5)
         {
             reovim_ex_pwd(e);
         }

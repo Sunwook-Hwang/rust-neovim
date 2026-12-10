@@ -100,7 +100,7 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
     // SAFETY: Current buffer, undo tree, window list, and editor globals are live on the main thread.
     unsafe {
         if *super::retired::global_ptr::<u32>(11) & retired::FDO_FLAG_UNDO != 0
-            && *super::retired::global_ptr::<bool>(8)
+            && reovim_base::editor_globals::key_typed()
         {
             retired::foldOpenCursor();
         }

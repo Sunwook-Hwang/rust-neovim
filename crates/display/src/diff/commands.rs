@@ -219,11 +219,7 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
             (*e).line2,
         );
         if (*e).cmdidx != commands.get {
-            if *crate::startup::globals_retired::KeyTyped
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            if reovim_base::editor_globals::key_typed() {
                 undo::reovim_undo_sync(false);
             }
             context::reovim_autocmd_restore(save.as_mut_ptr());

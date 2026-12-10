@@ -97,11 +97,6 @@ pub(crate) const REDRAW_TIME: *const i64 = crate::startup::globals_retired::p_rd
     .get()
     .cast_const()
     .cast();
-/// `&KeyTyped`
-pub(crate) const KEY_TYPED: *const bool = crate::startup::globals_retired::KeyTyped
-    .get()
-    .cast_const()
-    .cast();
 /// `HLF_CM`
 pub(crate) const MODE_HIGHLIGHT: i32 = 11;
 /// `&starting`

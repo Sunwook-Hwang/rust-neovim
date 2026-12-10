@@ -210,10 +210,6 @@ pub(crate) mod status_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn typed_key() -> *mut bool {
-        crate::startup::globals_retired::KeyTyped.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn lines() -> *const crate::drawline::LineDeps {
         (&raw const crate::drawline::retired::reovim_line_host).cast()
     }
@@ -2991,7 +2987,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let mut temporary = [0u8; 70];
     let mut used_format = format;
     let saved_forbidden = *status_hf::redraw_forbidden();
-    let saved_typed_key = *status_hf::typed_key();
+    let saved_typed_key = reovim_base::editor_globals::key_typed();
     let saved_errors = reovim_base::editor_globals::did_emsg();
     if reovim_base::editor_globals::updating_screen() { *status_hf::redraw_forbidden() = true; }
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope) != 0);
@@ -3205,7 +3201,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         let default = crate::options::reovim_get_option_default(option, scope);
         crate::options::reovim_set_option_direct(option, default, scope, ERROR_SCRIPT_ID);
     }
-    *status_hf::typed_key() = saved_typed_key;
+    reovim_base::editor_globals::set_key_typed(saved_typed_key);
     width
 });
 

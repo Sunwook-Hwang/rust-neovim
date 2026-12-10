@@ -1146,7 +1146,7 @@ fn fold_open_wanted(cap: &Command, flag: usize) -> bool {
     fdo_ids_table()
         .get(flag)
         .is_some_and(|&id| retired::callbacks::fdo_has(id))
-        && retired::callbacks::key_typed()
+        && reovim_base::editor_globals::key_typed()
         && op_type(cap) == OP_NOP
 }
 
@@ -1463,7 +1463,7 @@ pub fn reovim_nv_percent(cap: &mut Command) {
     if op_type(cap) == OP_NOP
         && lnum != cursor_pos().line
         && retired::callbacks::fdo_has(fdo_ids_table()[FDO_PERCENT])
-        && retired::callbacks::key_typed()
+        && reovim_base::editor_globals::key_typed()
     {
         retired::foldOpenCursor();
     }
@@ -1579,7 +1579,7 @@ pub fn reovim_nv_gomark(cap: &mut Command) {
         flags = 0;
     }
 
-    let old_key_typed = retired::callbacks::key_typed(); // getting file may reset it
+    let old_key_typed = reovim_base::editor_globals::key_typed(); // getting file may reset it
 
     let name = if cap.character == i32::from(b'g') {
         flags |= MARK_NO_CONTEXT;
@@ -1624,7 +1624,7 @@ pub fn reovim_nv_pcmark(cap: &mut Command) {
         0
     };
     let mut move_res = 0; // Result from moving to the mark
-    let old_key_typed = retired::callbacks::key_typed(); // getting file may reset it.
+    let old_key_typed = reovim_base::editor_globals::key_typed(); // getting file may reset it.
 
     if check_clear_cap_opq(cap) {
         return;

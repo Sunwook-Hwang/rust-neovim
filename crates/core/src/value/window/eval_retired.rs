@@ -448,7 +448,7 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
                 || if reovim_base::editor_globals::vgetc_busy() != 0 {
                     typebuf_maplen() == 0
                 } else {
-                    *KeyTyped.get().cast_const().cast::<bool>()
+                    reovim_base::editor_globals::key_typed()
                 })
             && !reovim_base::editor_globals::key_stuffed()
             && key >= 0
@@ -903,7 +903,6 @@ builtins! {
 use crate::message::reovim_msg_grid_validate as msg_grid_validate;
 use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
-use crate::startup::globals_retired::KeyTyped;
 pub(crate) use crate::startup::globals_retired::NameBuff;
 use crate::startup::globals_retired::Rows;
 pub(crate) use crate::startup::globals_retired::State;

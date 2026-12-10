@@ -88,7 +88,7 @@ pub fn language(character: i32, condition: bool) -> i32 {
                 && if reovim_base::editor_globals::vgetc_busy() != 0 {
                     (*crate::input::buffer::buffer_hf::type_buffer()).mapped != 0
                 } else {
-                    !*crate::input::buffer::buffer_hf::key_typed()
+                    !reovim_base::editor_globals::key_typed()
                 })
             || reovim_base::editor_globals::key_stuffed()
             || character < 0
@@ -714,8 +714,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                                 character = *(*t).bytes.add((*t).offset as usize) as i32;
                                 if advance {
                                     reovim_base::editor_globals::set_cmd_silent((*t).silent > 0);
-                                    *crate::input::buffer::buffer_hf::key_typed().cast_mut() =
-                                        (*t).mapped == 0;
+                                    reovim_base::editor_globals::set_key_typed((*t).mapped == 0);
                                     if (*t).mapped == 0 {
                                         buffer::reovim_gotchars(
                                             (*t).bytes.add((*t).offset as usize),
@@ -917,13 +916,13 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                 && *crate::input::buffer::buffer_hf::no_mapping() == 0
                 && reovim_base::editor_globals::mode_displayed()
             {
-                if (*t).length != 0 && !*crate::input::buffer::buffer_hf::key_typed() {
+                if (*t).length != 0 && !reovim_base::editor_globals::key_typed() {
                     reovim_base::editor_globals::set_redraw_cmdline(true);
                 } else {
                     hide_mode(false);
                 }
             } else if character != 27 && mode_deleted {
-                if (*t).length != 0 && !*crate::input::buffer::buffer_hf::key_typed() {
+                if (*t).length != 0 && !reovim_base::editor_globals::key_typed() {
                     reovim_base::editor_globals::set_redraw_cmdline(true);
                 } else {
                     display_mode();

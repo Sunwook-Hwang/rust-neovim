@@ -560,7 +560,6 @@ mod l2_upcall_exports {
             5 => (g::p_udir.get()).cast(),
             6 => (g::p_fs.get()).cast(),
             7 => (g::p_cpo.get()).cast(),
-            8 => (g::KeyTyped.get()).cast(),
             9 => (g::IObuff.get()).cast(),
             11 => (g::fdo_flags.get()).cast(),
             12 => (g::VIsual_active.get()).cast(),

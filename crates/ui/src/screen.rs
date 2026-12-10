@@ -240,8 +240,7 @@ fn is_redrawing_now() -> bool {
 }
 fn has_pending_untyped_input() -> bool {
     let avail = crate::input::buffer::reovim_char_avail();
-    // SAFETY: `KeyTyped` global is live on the main editor thread.
-    avail && unsafe { !*KEY_TYPED }
+    avail && !reovim_base::editor_globals::key_typed()
 }
 fn schedule(window: Option<&mut LiveWindowMut<'_>>, kind: i32) {
     // SAFETY: `EXITING` and `FORBIDDEN` globals are live on the main editor thread.

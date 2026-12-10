@@ -142,11 +142,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn key_typed() -> ConstGlobal<bool> {
-        ConstGlobal(buffer_hf::key_typed())
-    }
-
-    #[inline(always)]
     pub(super) fn disable_available() -> ConstGlobal<bool> {
         ConstGlobal(buffer_hf::disable_available())
     }
@@ -1532,7 +1527,7 @@ export!(safe reovim_ins_char_typebuf,(character:i32,modifiers:i32,ignore:bool)->
     let length = crate::keycodes::special_to_buf_slice(character, modifiers, true, &mut bytes);
     debug_assert!(length < bytes.len());
     let key_noremap = retired::with_getchar_state(|s| s.key_noremap);
-    let typed = host::key_typed().get();
+    let typed = reovim_base::editor_globals::key_typed();
     insert_type(&bytes[..length], key_noremap, 0, !typed, reovim_base::editor_globals::cmd_silent());
     if typed && ignore { retired::with_getchar_state(|s| s.on_key_ignore_len += length); }
     length as i32
@@ -2561,7 +2556,7 @@ export!(safe reovim_vgetc,()->i32,h,{
                 character = crate::utf8::decode_with_length_slice(&encoded[..length]).1;
             }
             if host::no_mapping().get() == 0
-                && host::key_typed().get()
+                && reovim_base::editor_globals::key_typed()
                 && reovim_base::editor_globals::mod_mask() == buffer_hf::modifier_flags()[0]
                 && host::mode().get() & 128 == 0
                 && !crate::cursor::mouse::reovim_is_mouse_key(character)

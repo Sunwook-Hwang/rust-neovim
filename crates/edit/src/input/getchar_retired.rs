@@ -388,13 +388,6 @@ pub mod buffer_hf {
         NOREMAPBUF_INIT.with(|cell| cell.get().cast())
     }
     #[inline(always)]
-    pub(crate) fn key_typed() -> *const bool {
-        crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn saved_typebuffers() -> *mut TypeBuffer {
         SAVED_TYPEBUF.with(|cell| cell.get().cast())
     }

@@ -40,7 +40,7 @@ pub(super) fn apply(
     // SAFETY: Runs on the main editor thread with valid Neovim autocmd globals and inputs.
     unsafe {
         let mut result = false;
-        let key = *KEY_TYPED;
+        let key = reovim_base::editor_globals::key_typed();
         let flags = if event == super::COUNT {
             0
         } else {
@@ -345,7 +345,7 @@ pub(super) fn apply(
             if reovim_base::editor_globals::do_profiling() == 1 {
                 super::retired::prof_child_exit(&mut wait);
             }
-            *KEY_TYPED = key;
+            reovim_base::editor_globals::set_key_typed(key);
             reovim_base::array_host::free(pack.cast());
             reovim_base::array_host::free(full.cast());
             super::retired::dec_nesting();
@@ -431,8 +431,6 @@ pub(crate) const PENDING_WINDOW: *mut *mut c_void =
     crate::startup::globals_retired::au_pending_free_win
         .get()
         .cast();
-/// `&KeyTyped`
-pub(crate) const KEY_TYPED: *mut bool = crate::startup::globals_retired::KeyTyped.get().cast();
 /// `MAXPATHL`
 pub(crate) const MAX_PATH: usize = 4096;
 /// `ETYPE_AUCMD`

@@ -47,7 +47,7 @@ pub(super) fn indent_level(info: &mut FoldLine) {
     }
 }
 pub(super) fn expr_level(info: &mut FoldLine) {
-    // SAFETY: `info.window` and main-thread editor globals (`curwin`, `curbuf`, `KeyTyped`) are live.
+    // SAFETY: `info.window` and main-thread editor globals (`curwin`, `curbuf`) are live.
     unsafe {
         let line = info.line + info.offset;
         let previous = *super::host::current();
@@ -66,15 +66,10 @@ pub(super) fn expr_level(info: &mut FoldLine) {
         if line <= 1 {
             info.level = 0;
         }
-        let key = *crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast_const()
-            .cast::<bool>();
+        let key = reovim_base::editor_globals::key_typed();
         let mut character = 0;
         let number = retired::eval_foldexpr(info.window, (&raw mut character).cast());
-        *crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast::<bool>() = key;
+        reovim_base::editor_globals::set_key_typed(key);
         match character as u8 {
             b'a' => {
                 if info.level >= 0 {

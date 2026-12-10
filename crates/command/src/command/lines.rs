@@ -108,7 +108,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
             }
             return line;
         }
-        *native::key_typed() = false;
+        reovim_base::editor_globals::set_key_typed(false);
         (*cp).current += 1;
         let p = (*(*cp).lines)
             .data

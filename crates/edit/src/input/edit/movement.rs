@@ -54,7 +54,7 @@ fn wraps(byte: u8) -> bool {
     }
 }
 fn prepare() {
-    // SAFETY: Single-threaded editor runtime; `fdo_flags`, `KeyTyped`, and current window are live.
+    // SAFETY: Single-threaded editor runtime; `fdo_flags` and current window are live.
     unsafe {
         if *crate::startup::globals_retired::fdo_flags
             .get()
@@ -62,10 +62,7 @@ fn prepare() {
             .cast::<u32>()
             & HORIZONTAL_FOLD
             != 0
-            && *crate::startup::globals_retired::KeyTyped
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            && reovim_base::editor_globals::key_typed()
         {
             crate::input::edit::arrow::open_fold();
         }

@@ -346,7 +346,7 @@ pub(crate) fn reovim_tag_control(
                         break 'done;
                     }
                     if kind == 2 {
-                        let typed = *crate::search::patterns::retired::key_typed();
+                        let typed = reovim_base::editor_globals::key_typed();
                         index = index.wrapping_sub(count);
                         if index < 0 {
                             error(2);

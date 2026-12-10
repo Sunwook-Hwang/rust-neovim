@@ -60,7 +60,6 @@ macro_rules! global_ptr {
     };
 }
 global_ptr!(cell iobuff_ptr, IObuff, u8);
-global_ptr!(cell key_typed_ptr, KeyTyped, bool);
 global_ptr!(cell textlock_ptr, textlock, i32);
 global_ptr!(cell p_efm_ptr, p_efm, *mut u8);
 global_ptr!(cell p_qftf_ptr, p_qftf, *mut u8);

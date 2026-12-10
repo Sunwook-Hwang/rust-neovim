@@ -60,7 +60,7 @@ pub(crate) fn reovim_tag_jump(
         {
             return 0;
         }
-        let old_typed = *crate::search::patterns::retired::key_typed();
+        let old_typed = reovim_base::editor_globals::key_typed();
         let preview = reovim_base::editor_globals::g_do_tagpreview();
         let len = super::packed_len(source) + 1;
         let line = crate::regex::alloc(len).cast::<u8>();

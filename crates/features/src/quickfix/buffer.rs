@@ -101,7 +101,7 @@ pub(crate) fn reovim_qf_buffer_titles(s: *mut Stack) {
 pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
     // SAFETY: Caller passes valid quickfix list and buffer pointers on the editor thread.
     unsafe {
-        let key = *retired::key_typed_ptr();
+        let key = reovim_base::editor_globals::key_typed();
         if old.is_null() {
             if b != *crate::value::window::host::current_buf() {
                 retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
@@ -231,7 +231,7 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
             .field(reovim_state::typed_refs::buf::READ_LOCK) -= 1;
             retired::redraw_curbuf_later(40);
         }
-        *retired::key_typed_ptr() = key;
+        reovim_base::editor_globals::set_key_typed(key);
     }
 }
 /// Re-renders or incrementally updates the quickfix buffer associated with `s`.

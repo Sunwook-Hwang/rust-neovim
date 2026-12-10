@@ -1481,11 +1481,6 @@ pub(crate) mod line_native {
     }
     pub(crate) const STACK_ENTRY_SIZE: usize = 32;
     pub(crate) const STACK_LINE_OFFSET: usize = 0;
-    pub(crate) fn key_typed() -> *mut bool {
-        crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast::<bool>()
-    }
     pub(crate) fn loop_getter() -> *const c_void {
         get_loop_line as *const c_void
     }
@@ -1631,12 +1626,6 @@ pub(crate) mod directory_native {
             .get()
             .cast_const()
             .cast::<i64>()
-    }
-    pub(crate) fn key_typed() -> *const bool {
-        crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast_const()
-            .cast::<bool>()
     }
     pub(crate) fn cpoptions() -> *const *mut u8 {
         crate::startup::globals_retired::p_cpo

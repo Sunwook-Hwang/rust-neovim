@@ -383,7 +383,7 @@ pub(super) fn nv_gd(oa: &mut OperatorArguments, next: i32, this_block: i32) {
         }
         if crate::value::normal_mode::retired::callbacks::fdo_has(
             *crate::value::normal_mode::host::fdo_ids().add(1),
-        ) && crate::value::normal_mode::retired::callbacks::key_typed()
+        ) && reovim_base::editor_globals::key_typed()
             && oa.operation == OP_NOP
         {
             crate::value::normal_mode::retired::foldOpenCursor();

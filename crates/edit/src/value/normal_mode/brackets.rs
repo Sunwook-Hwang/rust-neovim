@@ -224,7 +224,7 @@ pub fn reovim_nv_brackets(cap: &mut Command) {
                     && crate::value::normal_mode::retired::callbacks::fdo_has(
                         *crate::value::normal_mode::host::fdo_ids().add(FDO_SEARCH),
                     )
-                    && crate::value::normal_mode::retired::callbacks::key_typed()
+                    && reovim_base::editor_globals::key_typed()
                 {
                     crate::value::normal_mode::retired::foldOpenCursor();
                 }

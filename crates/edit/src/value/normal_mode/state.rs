@@ -495,7 +495,7 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
             || (reovim_base::editor_globals::msg_didany()
                 && reovim_base::editor_globals::msg_scroll() != 0))
         && !reovim_base::editor_globals::msg_nowait()
-        && crate::value::normal_mode::retired::callbacks::key_typed();
+        && reovim_base::editor_globals::key_typed();
     (mode_overwrites_message
         || (restart
             && !visual

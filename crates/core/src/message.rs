@@ -2924,12 +2924,7 @@ fn is_messaging() -> bool {
             .cast_const()
             .cast::<i32>(),
     );
-    let key_typed = host::read_global(
-        crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast_const()
-            .cast::<bool>(),
-    );
+    let key_typed = reovim_base::editor_globals::key_typed();
     let lazy_suppressed = if p_lz != 0 && !key_typed {
         // SAFETY: Queries main-thread input buffer availability when `p_lz` is enabled.
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }

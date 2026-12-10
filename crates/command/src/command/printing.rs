@@ -535,7 +535,7 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
     // SAFETY: Substitute counter globals and fixed-size message buffer are valid during synchronous message reporting.
     unsafe {
         let report = *super::ex_cmds_retired::printing_native::report();
-        let key_typed = *super::ex_cmds_retired::printing_native::key_typed();
+        let key_typed = reovim_base::editor_globals::key_typed();
         let interrupted = reovim_base::editor_globals::got_int();
         if should_report_sub_message(subs, lines, report, key_typed, count_only)
             && crate::message::reovim_messaging()

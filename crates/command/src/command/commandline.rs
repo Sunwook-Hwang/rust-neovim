@@ -190,7 +190,7 @@ pub unsafe fn reovim_do_cmdline(
         reovim_base::editor_globals::set_did_emsg(0);
         let ex_getter = normal_native::ex_getter().map_or(ptr::null(), |g| g as *const c_void);
         if flags & 8 == 0 && !equal(ex_getter) {
-            *super::ex_docmd_retired::line_native::key_typed() = false;
+            reovim_base::editor_globals::set_key_typed(false);
         }
         let mut next = cmdline;
         loop {
@@ -282,7 +282,7 @@ pub unsafe fn reovim_do_cmdline(
                     ptr::null_mut()
                 };
                 if next.is_null() {
-                    if *super::ex_docmd_retired::line_native::key_typed() && flags & 4 == 0 {
+                    if reovim_base::editor_globals::key_typed() && flags & 4 == 0 {
                         reovim_base::editor_globals::set_need_wait_return(false);
                     }
                     result = 0;
@@ -558,7 +558,7 @@ pub unsafe fn reovim_do_cmdline(
             reovim_base::editor_globals::set_msg_scroll(0);
             if result == 0
                 || (reovim_base::editor_globals::did_endif()
-                    && *super::ex_docmd_retired::line_native::key_typed()
+                    && reovim_base::editor_globals::key_typed()
                     && reovim_base::editor_globals::did_emsg() == 0)
             {
                 reovim_base::editor_globals::set_need_wait_return(false);
@@ -645,7 +645,7 @@ impl CompiledBody {
             body.initial_try = reovim_base::editor_globals::trylevel();
             reovim_base::editor_globals::set_did_throw(false);
             reovim_base::editor_globals::set_did_emsg(0);
-            *super::ex_docmd_retired::line_native::key_typed() = false;
+            reovim_base::editor_globals::set_key_typed(false);
             Some(body)
         }
     }

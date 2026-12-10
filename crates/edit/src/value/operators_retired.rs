@@ -1449,13 +1449,6 @@ pub(crate) mod ops_hf {
         CAP_RETVAL
     }
     #[inline(always)]
-    pub(crate) fn key_typed() -> *const bool {
-        crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn startofline() -> *const i32 {
         crate::startup::globals_retired::p_sol
             .get()

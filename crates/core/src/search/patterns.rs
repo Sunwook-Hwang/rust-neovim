@@ -1364,7 +1364,8 @@ fn current_search(count: i32, forward: bool) -> i32 {
                 move_position(&mut *visual, true, false);
             }
         }
-        if retired::fold_flags_val() & FOLD_SEARCH != 0 && retired::is_key_typed() {
+        if retired::fold_flags_val() & FOLD_SEARCH != 0 && reovim_base::editor_globals::key_typed()
+        {
             fold_open();
         }
         start_select();

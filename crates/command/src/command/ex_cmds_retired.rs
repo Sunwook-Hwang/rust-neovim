@@ -477,13 +477,6 @@ pub(crate) mod printing_native {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn key_typed() -> *const bool {
-        crate::startup::globals_retired::KeyTyped
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn message_buffer() -> *mut u8 {
         crate::startup::globals_retired::msg_buf.get().cast::<u8>()
     }

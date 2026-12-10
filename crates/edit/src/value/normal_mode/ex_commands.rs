@@ -23,7 +23,7 @@ pub fn reovim_nv_colon(cap: &mut Command) {
                 crate::value::normal_mode::retired::stuffnumReadbuff(cap.count - 1);
             }
         }
-        if crate::value::normal_mode::retired::callbacks::key_typed() {
+        if reovim_base::editor_globals::key_typed() {
             crate::message::reovim_msg_ext_set_trigger(c"typed_cmd".as_ptr().cast());
             crate::completion::reovim_compute_cmdrow();
         }

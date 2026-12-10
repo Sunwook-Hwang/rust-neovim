@@ -44,12 +44,6 @@ fn helpfile() -> *const *mut u8 {
         .cast::<*mut u8>()
 }
 #[inline(always)]
-fn key_typed() -> *mut bool {
-    crate::startup::globals_retired::KeyTyped
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 fn modifier_tab() -> *const i32 {
     (crate::startup::globals_retired::cmdmod
         .get()
@@ -612,7 +606,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
     use crate::value::window::host;
     // SAFETY: `e` is null or a live `Exarg*` on the editor main thread.
     unsafe {
-        let old_key = *key_typed();
+        let old_key = reovim_base::editor_globals::key_typed();
         let (mut arg, lang) = if e.is_null() {
             (c"".as_ptr().cast_mut().cast(), ptr::null_mut())
         } else {
@@ -763,7 +757,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
         }
         if proceed {
             reovim_base::editor_globals::set_restart_edit(0);
-            *key_typed() = old_key;
+            reovim_base::editor_globals::set_key_typed(old_key);
             retired::do_tag(tag, id(13), 1, 0, true);
             if empty != 0 && host::curbuf_live().is_some_and(|b| b.number() != empty) {
                 let b = crate::value::window::frame::direct::buflist_findnr(empty);

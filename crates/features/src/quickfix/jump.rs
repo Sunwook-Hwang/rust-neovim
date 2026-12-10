@@ -583,12 +583,12 @@ fn jump_new_with_stack(stack: &mut Stack, direction: i32, number: i32, force: i3
 
     list.index = index;
     list.current = e;
-    // SAFETY: `p_swb` and `KeyTyped` are initialized main-thread globals, and `e` is a
+    // SAFETY: `p_swb` is an initialized main-thread global, and `e` is a
     // non-null `Entry*` returned by `reovim_qf_get_entry` for `list`.
     let (old_switch, key, target) = unsafe {
         (
             *retired::p_swb_ptr(),
-            *retired::key_typed_ptr(),
+            reovim_base::editor_globals::key_typed(),
             EntryTarget::from_entry(&*e),
         )
     };

@@ -1242,7 +1242,7 @@ pub(crate) mod host {
                     global_tfu_nonempty: !g_tfu.is_null() && *g_tfu != 0,
                     global_tsrfu_nonempty: !g_tsrfu.is_null() && *g_tsrfu != 0,
                     disable_available: *crate::input::buffer::buffer_hf::disable_available(),
-                    key_typed: *crate::input::buffer::buffer_hf::key_typed(),
+                    key_typed: reovim_base::editor_globals::key_typed(),
                     first_ignored_key: crate::input::buffer::buffer_hf::ignored_keys()[0],
                 }
             }
