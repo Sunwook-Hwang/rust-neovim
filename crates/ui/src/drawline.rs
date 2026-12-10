@@ -1,5 +1,5 @@
 //! Line rendering borrows native scratch buffers and decoration storage.
-use crate::decoration::{NativeVec, SignTextAttrs, VirtChunk};
+use crate::decoration::{NativeVec, SignTextAttrs, VirtChunk, VirtText};
 use crate::screen::{FoldInfo, Screen};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
@@ -1419,16 +1419,86 @@ pub(crate) fn reovim_draw_virt_text_item(
         column
     }
 }
-fn virtual_position(range: &crate::decoration::DecorRange) -> i32 {
-    // SAFETY: `range.kind == 2` selects the live `virtual_text` union arm; otherwise `watched` is active.
-    unsafe {
-        if range.kind == 2 {
-            (*range.data.virtual_text).position
-        } else {
-            range.data.watched.position
-        }
-    }
+/// One active range placed on the row being drawn.
+struct PlacedVirt {
+    draw_col: i32,
+    text: Option<(VirtText, NativeVec<VirtChunk>)>,
+    watched: Option<crate::decoration::Watched>,
 }
+
+/// Places active range `i`, resolving a pending `-1` draw column against the row's eol
+/// state; `None` when the range draws nothing on this row.
+fn place_virt_text(
+    state: &mut crate::decoration::DecorState,
+    i: usize,
+    count: usize,
+    placement: &mut VirtPlacement,
+) -> Option<PlacedVirt> {
+    use crate::decoration::{position_kind, range_virt_text, range_watched};
+    let range = *state.active_range(i);
+    if range.start_row != state.row || !matches!(range.kind, 2 | 4) {
+        return None;
+    }
+    let text = range_virt_text(&range);
+    debug_assert!(range.kind != 2 || text.is_some());
+    let mut draw_col = range.draw_col;
+    if draw_col == -1 {
+        let mut updated = true;
+        let position = position_kind(&range);
+        if placement.do_eol && position == 1 {
+            let mut eol_offset = 0;
+            if placement.total_eol_width == 0 {
+                for j in i..count {
+                    let lookahead = state.active_range(j);
+                    if lookahead.start_row != state.row
+                        || !matches!(lookahead.kind, 2 | 4)
+                        || lookahead.draw_col != -1
+                    {
+                        continue;
+                    }
+                    if lookahead.kind == 2
+                        && position_kind(lookahead) == 1
+                        && let Some((vt, _)) = range_virt_text(lookahead)
+                    {
+                        placement.total_eol_width += vt.width + 1;
+                    }
+                }
+                placement.total_eol_width -= 1;
+                if placement.total_eol_width <= placement.right - state.eol_col {
+                    eol_offset = placement.right - placement.total_eol_width - state.eol_col;
+                }
+            }
+            draw_col = state.eol_col + eol_offset;
+        } else if let (4, Some((vt, _))) = (position, &text) {
+            placement.right -= vt.width;
+            draw_col = placement.right;
+        } else if position == 0 && placement.do_eol {
+            draw_col = state.eol_col;
+        } else if let (5, Some((vt, _))) = (position, &text) {
+            draw_col = (placement.offset + vt.col).max(0);
+        } else {
+            updated = false;
+        }
+        if updated && (draw_col < 0 || draw_col >= placement.maximum) {
+            draw_col = i32::MIN;
+        }
+        state.active_range_mut(i).draw_col = draw_col;
+    }
+    Some(PlacedVirt {
+        draw_col,
+        text,
+        watched: range_watched(&range),
+    })
+}
+
+struct VirtPlacement {
+    offset: i32,
+    maximum: i32,
+    right: i32,
+    do_eol: bool,
+    total_eol_width: i32,
+}
+
 pub(crate) fn reovim_draw_virt_text(
     win: WindowRef,
     buffer: BufferRef,
@@ -1436,108 +1506,54 @@ pub(crate) fn reovim_draw_virt_text(
     end_column: &mut i32,
     row: i32,
 ) {
-    // SAFETY: `win` and `buffer` are live typed refs; `decoration_state()` is active on the main thread.
-    unsafe {
-        let live_win = win.as_live();
-        let state = &mut *decoration_state();
-        let maximum = live_win.read(win::VIEW_WIDTH);
-        let mut right = maximum;
-        let do_eol = state.eol_col > -1;
-        let end = (state.current_end.max(0) as usize).min(state.indices.size);
-        let indices = if end == 0 || state.indices.items.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(state.indices.items, end)
+    use crate::decoration::with_decor_state;
+    // SAFETY: `win` is the live window whose line is being drawn.
+    let maximum = unsafe { win.as_live() }.read(win::VIEW_WIDTH);
+    let (do_eol, count) = with_decor_state(|state| (state.eol_col > -1, state.active_len()));
+    let mut placement = VirtPlacement {
+        offset,
+        maximum,
+        right: maximum,
+        do_eol,
+        total_eol_width: 0,
+    };
+    for i in 0..count {
+        let Some(PlacedVirt {
+            draw_col,
+            text,
+            watched,
+        }) = with_decor_state(|state| place_virt_text(state, i, count, &mut placement))
+        else {
+            continue;
         };
-        let slots = if state.slots.size == 0 || state.slots.items.is_null() {
-            &mut [][..]
-        } else {
-            core::slice::from_raw_parts_mut(state.slots.items, state.slots.size)
-        };
-        let mut total_eol_width = 0;
-        for (i, &slot_idx) in indices.iter().enumerate() {
-            let range = *slots[slot_idx as usize].range();
-            if range.start_row != state.row || !matches!(range.kind, 2 | 4) {
-                continue;
+        if draw_col < 0 {
+            continue;
+        }
+        if let Some(watched) = watched {
+            crate::screen::push_window_extmark(
+                watched.namespace as i32,
+                u64::from(watched.mark),
+                row,
+                draw_col,
+            );
+        }
+        if let Some((vt, chunks)) = text {
+            let column = reovim_draw_virt_text_item(
+                buffer,
+                draw_col,
+                chunks,
+                i32::from(vt.hl_mode),
+                maximum,
+                draw_col - offset,
+                0,
+            );
+            if do_eol && matches!(vt.position, 0 | 1) {
+                with_decor_state(|state| state.eol_col = column + 1);
             }
-            let text = if range.kind == 2 {
-                debug_assert!(!range.data.virtual_text.is_null());
-                range.data.virtual_text
-            } else {
-                ptr::null_mut()
-            };
-            let mut draw_col = range.draw_col;
-            if draw_col == -1 {
-                let mut updated = true;
-                let position = virtual_position(&range);
-                if do_eol && position == 1 {
-                    let mut eol_offset = 0;
-                    if total_eol_width == 0 {
-                        for &lookahead_idx in &indices[i..] {
-                            let lookahead = slots[lookahead_idx as usize].range();
-                            if lookahead.start_row != state.row
-                                || !matches!(lookahead.kind, 2 | 4)
-                                || lookahead.draw_col != -1
-                            {
-                                continue;
-                            }
-                            if lookahead.kind == 2 && virtual_position(lookahead) == 1 {
-                                debug_assert!(!lookahead.data.virtual_text.is_null());
-                                total_eol_width += (*lookahead.data.virtual_text).width + 1;
-                            }
-                        }
-                        total_eol_width -= 1;
-                        if total_eol_width <= right - state.eol_col {
-                            eol_offset = right - total_eol_width - state.eol_col;
-                        }
-                    }
-                    draw_col = state.eol_col + eol_offset;
-                } else if position == 4 {
-                    right -= (*text).width;
-                    draw_col = right;
-                } else if position == 0 && do_eol {
-                    draw_col = state.eol_col;
-                } else if position == 5 {
-                    draw_col = (offset + (*text).col).max(0);
-                } else {
-                    updated = false;
-                }
-                if updated && (draw_col < 0 || draw_col >= maximum) {
-                    draw_col = i32::MIN;
-                }
-                slots[slot_idx as usize].range_mut().draw_col = draw_col;
-            }
-            if draw_col < 0 {
-                continue;
-            }
-            if range.kind == 4 {
-                let watched = range.data.watched;
-                crate::screen::push_window_extmark(
-                    watched.namespace as i32,
-                    u64::from(watched.mark),
-                    row,
-                    draw_col,
-                );
-            }
-            if !text.is_null() {
-                let virt = &*text;
-                let column = reovim_draw_virt_text_item(
-                    buffer,
-                    draw_col,
-                    virt.data.text,
-                    virt.hl_mode as i32,
-                    maximum,
-                    draw_col - offset,
-                    0,
-                );
-                if do_eol && matches!(virt.position, 0 | 1) {
-                    state.eol_col = column + 1;
-                }
-                *end_column = (*end_column).max(column);
-            }
-            if text.is_null() || (*text).flags & 8 == 0 {
-                slots[slot_idx as usize].range_mut().draw_col = i32::MIN;
-            }
+            *end_column = (*end_column).max(column);
+        }
+        if text.is_none_or(|(vt, _)| vt.flags & 8 == 0) {
+            with_decor_state(|state| state.active_range_mut(i).draw_col = i32::MIN);
         }
     }
 }

@@ -1658,6 +1658,23 @@ impl DecorState {
         native_vec_slice_mut(&mut self.indices)
     }
 
+    /// Number of active ranges (`indices[..current_end]`).
+    pub fn active_len(&self) -> usize {
+        (self.current_end.max(0) as usize).min(self.indices.size)
+    }
+
+    /// The `i`-th active range (`i < active_len()`).
+    pub fn active_range(&self, i: usize) -> &DecorRange {
+        let idx = native_vec_slice(&self.indices)[i];
+        native_vec_slice(&self.slots)[idx as usize].range()
+    }
+
+    /// The `i`-th active range (`i < active_len()`), writable.
+    pub fn active_range_mut(&mut self, i: usize) -> &mut DecorRange {
+        let idx = native_vec_slice(&self.indices)[i];
+        native_vec_slice_mut(&mut self.slots)[idx as usize].range_mut()
+    }
+
     #[inline]
     fn active_parts_mut(&mut self) -> (&mut [RangeSlot], &mut [i32], &mut i32) {
         (
@@ -1706,7 +1723,7 @@ fn decode_range(range: &DecorRange) -> DecodedRange<'_> {
 fn virtual_position(range: &DecorRange) -> bool {
     range.kind == 2 || range.kind == 4
 }
-fn position_kind(range: &DecorRange) -> i32 {
+pub fn position_kind(range: &DecorRange) -> i32 {
     match decode_range(range) {
         DecodedRange::VirtText(Some(vt)) => vt.position,
         DecodedRange::Watched(w) => w.position,
@@ -2200,8 +2217,9 @@ pub fn recheck_draw_col(win_col: i32, hidden: bool) {
     with_decor_state(|state| recheck_draw_col_in(state, win_col, hidden));
 }
 
-/// Runs `f` on the editor's decoration redraw state.
-fn with_decor_state<R>(f: impl FnOnce(&mut DecorState) -> R) -> R {
+/// Runs `f` on the editor's decoration redraw state. `f` must not reach code that takes the
+/// state again (Lua callbacks, redraw entry points): keep borrows short and call out between them.
+pub fn with_decor_state<R>(f: impl FnOnce(&mut DecorState) -> R) -> R {
     // SAFETY: `decor_state` is the process-lifetime `DecorState` of the main editor thread and
     // no other reference to it is live while a line is being drawn.
     f(unsafe {
@@ -2218,6 +2236,28 @@ fn inline_virt_text(range: &DecorRange, row: i32) -> Option<&VirtText> {
     }
     match decode_range(range) {
         DecodedRange::VirtText(Some(vt)) if vt.position == 2 && vt.width != 0 => Some(vt),
+        _ => None,
+    }
+}
+
+/// Chunks of a virtual text range's text (`kind == 2` ranges never carry virtual lines).
+fn virt_text_chunks(vt: &VirtText) -> NativeVec<VirtChunk> {
+    // SAFETY: The `VirtText` of a `kind == 2` range stores chunks in `data.text`.
+    unsafe { vt.data.text }
+}
+
+/// Virtual text of a `kind == 2` range with its chunks.
+pub fn range_virt_text(range: &DecorRange) -> Option<(VirtText, NativeVec<VirtChunk>)> {
+    match decode_range(range) {
+        DecodedRange::VirtText(Some(vt)) => Some((*vt, virt_text_chunks(vt))),
+        _ => None,
+    }
+}
+
+/// Watched extmark of a `kind == 4` range.
+pub fn range_watched(range: &DecorRange) -> Option<Watched> {
+    match decode_range(range) {
+        DecodedRange::Watched(watched) => Some(watched),
         _ => None,
     }
 }
@@ -2262,8 +2302,7 @@ pub fn take_inline_virt(
                 continue;
             };
             if range.draw_col >= -1 && range.start_col as isize == column {
-                // SAFETY: Inline virtual text (`position == 2`) stores its chunks in `data.text`.
-                let found = (unsafe { vt.data.text }, vt.hl_mode);
+                let found = (virt_text_chunks(vt), vt.hl_mode);
                 range.draw_col = i32::MIN;
                 return Some(found);
             }
