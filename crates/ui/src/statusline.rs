@@ -2268,58 +2268,55 @@ fn stl_output_item_buf(
     })
 }
 
-/// Evaluates a single `%{...}` or `%{%...%}` statusline expression.
-///
-/// # Safety
-/// `win` and the builder/format/output buffers must remain live and writable for the duration of
-/// the call, and the caller must unlet `g:actual_curbuf` / `g:actual_curwin` if `*defer_unlet`
-/// remains true after the builder loop.
-#[allow(clippy::too_many_arguments)]
-unsafe fn stl_expression(
+/// Outcome of one `%{expr}` / `%{%expr%}` item.
+enum StlExpressionStep {
+    /// Output `value` as an item; the format advanced `consumed` bytes past the `{`
+    /// (an unclosed block that ran out of input or output room included).
+    Item { consumed: usize },
+    /// `%{%expr%}` produced text containing `%`: re-parse it in place of the block.
+    /// `value.text` holds the evaluated text; the block spans `consumed` bytes past the `{`.
+    Reevaluate { consumed: usize },
+}
+
+/// Evaluates the expression item whose body starts at `tail` (the format just past `{`) in
+/// `win`'s context. As in Neovim, the body is copied to `out_buf[out_pos..]`, NUL-terminated
+/// there (dropping the closing `%` of `%{%...%}`) and evaluated in place; output may use
+/// bytes up to `max_pos`. When `defer_unlet` is left true the caller unlets
+/// `g:actual_curbuf` / `g:actual_curwin` after the builder loop.
+fn stl_expression(
     win: LiveWindow<'_>,
-    out: *mut u8,
-    output: *mut *mut u8,
-    output_end: *mut u8,
-    format: *mut *mut u8,
-    used_format: *mut *mut u8,
-    original_format: *mut u8,
-    temporary: &mut [u8; 70],
-    number: &mut i32,
-    text: &mut *mut u8,
-    flag: &mut bool,
-    depth: &mut i32,
+    (out_buf, out_pos, max_pos): (&mut [u8], usize, usize),
+    tail: &[u8],
+    value: &mut ItemValue,
+    depth: i32,
     sandbox: bool,
     defer_unlet: &mut bool,
-) -> bool {
-    // SAFETY: Caller guarantees valid native window, format, and output pointers.
+) -> StlExpressionStep {
+    value.flag = true;
+    let scan = scan_stl_expression_body(tail, max_pos.saturating_sub(out_pos));
+    let body_end = scan.body_start + scan.copy_len;
+    let copy_end = out_pos + scan.copy_len;
+    out_buf[out_pos..copy_end].copy_from_slice(&tail[scan.body_start..body_end]);
+    if !scan.closed {
+        return StlExpressionStep::Item { consumed: body_end };
+    }
+    let consumed = body_end + 1;
+    if scan.reevaluate && copy_end > 0 {
+        out_buf[copy_end - 1] = 0;
+    } else {
+        out_buf[copy_end] = 0;
+    }
+    let mut temporary = [0u8; 70];
+    format_count(&mut temporary, curbuf_live().map_or(0, |b| b.number()));
+    // SAFETY: `win` is live; the expression is NUL-terminated inside `out_buf`, the temporary
+    // number text is NUL-terminated, and the current window/buffer/Visual globals are restored
+    // before returning. `value.text` receives an owned `xmalloc` string or null.
     unsafe {
-        let block_start = (*format).sub(1);
-        *flag = true;
-        let max_len = output_end.offset_from(*output).max(0) as usize;
-        let fmt_bytes = core::ffi::CStr::from_ptr((*format).cast()).to_bytes();
-        let scan = scan_stl_expression_body(fmt_bytes, max_len);
-        let reevaluate = scan.reevaluate;
-        let begin = *output;
-        core::slice::from_raw_parts_mut(begin, scan.copy_len)
-            .copy_from_slice(&fmt_bytes[scan.body_start..scan.body_start + scan.copy_len]);
-        *output = begin.add(scan.copy_len);
-        *format = (*format).add(scan.body_start + scan.copy_len);
-        if !scan.closed {
-            return false;
-        }
-        *format = (*format).add(1);
-        if reevaluate && *output > out {
-            *(*output).sub(1) = 0;
-        } else {
-            **output = 0;
-        }
-        *output = begin;
-        format_count(temporary, curbuf_live().map_or(0, |b| b.number()));
         crate::value::expression::evaluator::vars::reovim_vars_internal_string(
             c"g:actual_curbuf".as_ptr().cast(),
             temporary.as_mut_ptr(),
         );
-        format_count(temporary, curwin_live().map_or(0, |w| w.handle()));
+        format_count(&mut temporary, curwin_live().map_or(0, |w| w.handle()));
         crate::value::expression::evaluator::vars::reovim_vars_internal_string(
             c"g:actual_curwin".as_ptr().cast(),
             temporary.as_mut_ptr(),
@@ -2332,22 +2329,17 @@ unsafe fn stl_expression(
         if win.as_ptr() != saved_window {
             reovim_base::editor_globals::set_visual_active(false);
         }
-        *text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
-            *output, sandbox, false,
+        value.text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
+            out_buf[out_pos..].as_mut_ptr(),
+            sandbox,
+            false,
         );
         *crate::value::window::host::current_win() = saved_window;
         *crate::value::window::host::current_buf() = saved_buffer;
         reovim_base::editor_globals::set_visual_active(saved_visual);
-        let defer_ok =
-            if crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet()
-            {
-                *defer_unlet = false;
-                false
-            } else {
-                *defer_unlet = true;
-                true
-            };
-        if !defer_ok {
+        *defer_unlet =
+            !crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet();
+        if !*defer_unlet {
             crate::value::expression::evaluator::parser::reovim_do_unlet(
                 c"g:actual_curbuf".as_ptr().cast(),
                 15,
@@ -2359,42 +2351,26 @@ unsafe fn stl_expression(
                 true,
             );
         }
-        if !(*text).is_null() && **text != 0 {
-            let text_bytes = core::ffi::CStr::from_ptr((*text).cast()).to_bytes();
-            if let Some(parsed) = parse_all_ascii_digits_i32(text_bytes) {
-                *number = parsed;
-                crate::allocation::reovim_xfree((*text).cast());
-                *text = ptr::null_mut();
-                *flag = false;
-            }
+        if !value.text.is_null()
+            && let Some(number) =
+                parse_all_ascii_digits_i32(core::ffi::CStr::from_ptr(value.text.cast()).to_bytes())
+        {
+            value.number = number;
+            crate::allocation::reovim_xfree(value.text.cast());
+            value.text = ptr::null_mut();
+            value.flag = false;
         }
-        let contains_percent = if reevaluate && !(*text).is_null() && **text != 0 && *depth < 100 {
-            core::ffi::CStr::from_ptr((*text).cast())
+        if scan.reevaluate
+            && depth < 100
+            && !value.text.is_null()
+            && core::ffi::CStr::from_ptr(value.text.cast())
                 .to_bytes()
                 .contains(&b'%')
-        } else {
-            false
-        };
-        if contains_percent {
-            let parsed = block_start.offset_from(*used_format) as usize;
-            let prefix = core::slice::from_raw_parts(*used_format, parsed);
-            let evaluated = core::ffi::CStr::from_ptr((*text).cast()).to_bytes();
-            let suffix = core::ffi::CStr::from_ptr((*format).cast()).to_bytes();
-            let built = build_stl_reeval_format(prefix, evaluated, suffix);
-            let new_format =
-                crate::allocation::reovim_xmemdupz(built.as_ptr().cast(), built.len()).cast::<u8>();
-            if *used_format != original_format {
-                crate::allocation::reovim_xfree((*used_format).cast());
-            }
-            crate::allocation::reovim_xfree((*text).cast());
-            *text = ptr::null_mut();
-            *used_format = new_format;
-            *format = new_format.add(parsed);
-            *depth += 1;
-            return true;
+        {
+            return StlExpressionStep::Reevaluate { consumed };
         }
-        false
     }
+    StlExpressionStep::Item { consumed }
 }
 
 struct StlBasicOpts<'a> {
@@ -2892,7 +2868,6 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let out_buf = core::slice::from_raw_parts_mut(out, capacity);
     let mut out_pos = 0usize;
     let max_pos = capacity.saturating_sub(1);
-    let output_end = out.add(max_pos);
     let mut input = used_format;
     let mut actual_cur_dirty = false;
     while *input != 0 {
@@ -2983,12 +2958,26 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
             option: token, flag: false, fillable: true, left_number: false, zero_pad: prefix.zero_pad };
         let win_live = WindowRef::from_raw_unchecked(win).as_live();
         if token == b'{' {
-            let mut expr_output = cur_out_ptr;
-            if stl_expression(win_live, out, &mut expr_output, output_end, &mut input,
-                &mut used_format, format, &mut temporary, &mut value.number,
-                &mut value.text, &mut value.flag, &mut evaluation_depth, sandbox,
-                &mut actual_cur_dirty) {
-                continue;
+            let tail = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+            let step = stl_expression(win_live, (&mut *out_buf, out_pos, max_pos), tail,
+                &mut value, evaluation_depth, sandbox, &mut actual_cur_dirty);
+            match step {
+                StlExpressionStep::Item { consumed } => input = input.add(consumed),
+                StlExpressionStep::Reevaluate { consumed } => {
+                    let parsed = input.offset_from(used_format) as usize - 1;
+                    let built = build_stl_reeval_format(
+                        core::slice::from_raw_parts(used_format, parsed),
+                        core::ffi::CStr::from_ptr(value.text.cast()).to_bytes(),
+                        core::ffi::CStr::from_ptr(input.add(consumed).cast()).to_bytes(),
+                    );
+                    let new_format = crate::allocation::reovim_xmemdupz(built.as_ptr().cast(), built.len()).cast::<u8>();
+                    if used_format != format { crate::allocation::reovim_xfree(used_format.cast()); }
+                    crate::allocation::reovim_xfree(value.text.cast());
+                    used_format = new_format;
+                    input = new_format.add(parsed);
+                    evaluation_depth += 1;
+                    continue;
+                }
             }
         } else if matches!(token, b'l' | b'C' | b's') {
             reovim_stl_special_value(win_live, cur_out_ptr, &mut temporary, statuscolumn.as_mut(),
