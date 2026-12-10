@@ -539,10 +539,7 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                 }
                 *crate::startup::globals_retired::cmdline_row
                     .get()
-                    .cast::<i32>() = *crate::startup::globals_retired::msg_row
-                    .get()
-                    .cast_const()
-                    .cast::<i32>();
+                    .cast::<i32>() = reovim_base::editor_globals::msg_row();
             }
             native::recovery_redraw();
         }

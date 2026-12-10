@@ -1114,7 +1114,6 @@ pub static msg_loclist: MutPtr = cstr_mut(b"[Location List]\0");
 pub static msg_no_more: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static msg_nowait: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
-pub static msg_row: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static must_redraw_pum: SyncCell<Align8<6>> = SyncCell::new(Align8([0; 6]));
 pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
 pub static namespace_ids: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));

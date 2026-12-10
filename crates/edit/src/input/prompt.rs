@@ -304,10 +304,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             })
             .cast_mut();
         }
-        *prompt_hf::command_row() = *crate::startup::globals_retired::msg_row
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        *prompt_hf::command_row() = reovim_base::editor_globals::msg_row();
         struct PromptInputGuard;
         impl Drop for PromptInputGuard {
             fn drop(&mut self) {

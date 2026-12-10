@@ -943,7 +943,6 @@ pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
-use crate::startup::globals_retired::msg_row;
 pub(crate) use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::p_acd;
 pub(crate) use crate::startup::globals_retired::p_bdir;
@@ -1246,10 +1245,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn cmdwin_buffer() -> *mut *mut c_void {
         super::cmdwin_buf.get().cast()
-    }
-    #[inline(always)]
-    pub fn message_row() -> *mut i32 {
-        super::msg_row.get().cast()
     }
     #[inline(always)]
     pub fn ruler() -> *const i32 {

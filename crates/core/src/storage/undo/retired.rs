@@ -588,7 +588,6 @@ mod l2_upcall_exports {
             107 => (g::p_ri.get()).cast(),
             109 => (g::p_cpo.get()).cast(),
             111 => g::Rows.get().cast(),
-            112 => (g::msg_row.get()).cast(),
             117 => (g::emsg_silent.get()).cast(),
             118 => (g::in_assert_fails.get()).cast(),
             121 => (g::first_tabpage.get()).cast(),

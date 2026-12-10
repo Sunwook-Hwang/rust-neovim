@@ -79,7 +79,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
             }
         }
         super::ex_cmds_retired::ui_cursor_goto(
-            *native::message_row(),
+            reovim_base::editor_globals::msg_row(),
             reovim_base::editor_globals::msg_col(),
         );
         crate::os_shell::reovim_call_shell(cmd, flags, ptr::null_mut());
@@ -88,7 +88,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         }
         *native::did_timestamps() = false;
         reovim_base::editor_globals::set_need_check_timestamps(true);
-        *native::message_row() = *super::ex_cmds_retired::printing_native::rows() - 1;
+        reovim_base::editor_globals::set_msg_row(
+            *super::ex_cmds_retired::printing_native::rows() - 1,
+        );
         reovim_base::editor_globals::set_msg_col(0);
         crate::autocmd::apply_autocmds(
             id(0),
@@ -222,7 +224,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
             crate::message::reovim_msg_outtrans(command, 0, false);
             crate::message::reovim_msg_clr_eos();
             super::ex_cmds_retired::ui_cursor_goto(
-                *native::message_row(),
+                reovim_base::editor_globals::msg_row(),
                 reovim_base::editor_globals::msg_col(),
             );
             reovim_do_shell(command, 0);

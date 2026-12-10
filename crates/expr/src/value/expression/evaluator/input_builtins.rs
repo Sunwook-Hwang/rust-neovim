@@ -86,7 +86,7 @@ pub(crate) fn reovim_f_inputlist(args: &mut [Value], ret: &mut Value) {
         funcs_retired::native::msg_ext_set_kind(c"confirm".as_ptr().cast());
         funcs_retired::native::msg_start();
         let rows = crate::value::window::host::rows_val();
-        crate::value::window::host::set_message_row(rows - 1);
+        reovim_base::editor_globals::set_msg_row(rows - 1);
         reovim_base::editor_globals::set_lines_left(rows);
         reovim_base::editor_globals::set_msg_scroll(1);
         funcs_retired::native::msg_clr_eos();

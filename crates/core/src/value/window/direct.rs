@@ -1710,10 +1710,10 @@ pub mod host_fns {
     pub(crate) fn split_clear_message() {
         let rows = super::host::rows_val();
         reovim_base::editor_globals::set_msg_col(reovim_base::editor_globals::sc_col());
-        crate::message::host::set_message_row(rows - 1);
+        reovim_base::editor_globals::set_msg_row(rows - 1);
         crate::message::clear_eos();
         super::host::comp_col();
-        crate::message::host::set_message_row(rows - 1);
+        reovim_base::editor_globals::set_msg_row(rows - 1);
         reovim_base::editor_globals::set_msg_col(0);
     }
 

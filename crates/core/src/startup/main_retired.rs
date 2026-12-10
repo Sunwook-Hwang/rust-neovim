@@ -568,11 +568,11 @@ pub(super) fn entry_set_message_row() {
         crate::value::window::host::rows_val(),
         crate::value::window::host::command_height_val(),
     );
-    // SAFETY: `cmdline_row` and `msg_row` are main-thread startup globals.
+    // SAFETY: `cmdline_row` is a main-thread startup global.
     unsafe {
         *globals_retired::cmdline_row.get().cast::<c_int>() = row;
-        *globals_retired::msg_row.get().cast::<c_int>() = row;
     }
+    reovim_base::editor_globals::set_msg_row(row);
 }
 
 pub(super) fn entry_save_window_height() {

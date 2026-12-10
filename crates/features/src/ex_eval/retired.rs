@@ -473,13 +473,6 @@ pub mod life {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn message_row() -> *const i32 {
-        crate::startup::globals_retired::msg_row
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn verbose_file() -> *const *const u8 {
         (&raw const p_vfile).cast()
     }

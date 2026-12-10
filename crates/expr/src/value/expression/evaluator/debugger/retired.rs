@@ -62,10 +62,6 @@ pub(super) fn emsg_silent() -> *mut i32 {
 pub(super) fn cmdline_row() -> *mut i32 {
     crate::startup::globals_retired::cmdline_row.get().cast()
 }
-#[inline]
-pub(super) fn msg_row() -> *mut i32 {
-    crate::startup::globals_retired::msg_row.get().cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {

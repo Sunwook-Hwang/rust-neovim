@@ -76,10 +76,6 @@ pub(crate) fn exiting() -> *mut bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn message_row() -> *mut i32 {
-    crate::startup::globals_retired::msg_row.get().cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn command_row() -> *const i32 {
     crate::startup::globals_retired::cmdline_row
         .get()
@@ -573,7 +569,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
         *exiting() = false;
         if !confirmed() {
             if reovim_base::editor_globals::vgetc_busy() > 0 {
-                *message_row() = *command_row();
+                reovim_base::editor_globals::set_msg_row(*command_row());
                 reovim_base::editor_globals::set_msg_col(0);
                 reovim_base::editor_globals::set_msg_didout(false);
             }

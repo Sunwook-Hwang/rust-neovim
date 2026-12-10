@@ -418,7 +418,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
             != 0;
         reovim_base::editor_globals::set_cmdmsg_rl(rl);
         crate::message::reovim_msg_start();
-        *crate::message::host::message_row() = *crate::message::host::rows() - 1;
+        reovim_base::editor_globals::set_msg_row(*crate::message::host::rows() - 1);
         reovim_base::editor_globals::set_lines_left(*crate::message::host::rows());
         let slice = if badptr.is_null() || badlen <= 0 {
             &[][..]

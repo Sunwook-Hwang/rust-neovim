@@ -237,9 +237,9 @@ pub fn reovim_do_exmode() {
             reovim_base::editor_globals::set_ex_no_reprint(false);
             let tick =
                 super::ex_docmd_retired::reovim_editing_changedtick(*super::ranges::buffer());
-            let row = *editing_native::message_row();
+            let row = reovim_base::editor_globals::msg_row();
             let line = (*cursor()).line;
-            *editing_native::command_row() = *editing_native::message_row();
+            *editing_native::command_row() = reovim_base::editor_globals::msg_row();
             super::services::command(
                 ptr::null_mut(),
                 editing_native::ex_getter(),
@@ -261,9 +261,11 @@ pub fn reovim_do_exmode() {
                 } else {
                     if *editing_native::pressed_return() {
                         super::ex_docmd_retired::msg_scroll_flush();
-                        *editing_native::message_row() = row;
+                        reovim_base::editor_globals::set_msg_row(row);
                         if row == *super::navigation::rows() - 1 {
-                            *editing_native::message_row() -= 1;
+                            reovim_base::editor_globals::set_msg_row(
+                                reovim_base::editor_globals::msg_row() - 1,
+                            );
                         }
                     }
                     reovim_base::editor_globals::set_msg_col(0);

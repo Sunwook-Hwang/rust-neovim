@@ -137,10 +137,6 @@ pub(crate) mod host_retired {
         E_MAPSET_ENTRIES_MISSING
     }
     #[inline(always)]
-    pub(crate) fn message_row() -> *mut i32 {
-        globals::msg_row.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn api_exists_errors() -> [*const u8; 4] {
         [
             E_MAPPING_EXISTS,

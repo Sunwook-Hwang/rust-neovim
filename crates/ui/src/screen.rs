@@ -187,10 +187,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn message_row(&self) -> *mut i32 {
-        crate::startup::globals_retired::msg_row.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn default_grid(&self) -> *mut crate::compositor::Grid {
         crate::startup::globals_retired::default_grid.get().cast()
     }
@@ -1235,7 +1231,7 @@ fn recording_mode(_h: &Screen, highlight: i32) {
 fn clear_mode(h: &Screen) {
     // SAFETY: Message/mode globals are live on the main editor thread.
     unsafe {
-        let row = *h.message_row();
+        let row = reovim_base::editor_globals::msg_row();
         let col = reovim_base::editor_globals::msg_col();
         crate::message::reovim_msg_ext_ui_flush();
         reovim_msg_pos_mode();
@@ -1245,7 +1241,7 @@ fn clear_mode(h: &Screen) {
         crate::message::reovim_msg_clr_eos();
         crate::message::reovim_msg_ext_flush_showmode();
         reovim_base::editor_globals::set_msg_col(col);
-        *h.message_row() = row;
+        reovim_base::editor_globals::set_msg_row(row);
     }
 }
 pub fn reovim_start_search_hl() {
@@ -1419,7 +1415,7 @@ fn clear_screen(h: &Screen) {
             reovim_base::editor_globals::set_must_redraw(40);
         }
         crate::completion::reovim_compute_cmdrow();
-        *h.message_row() = *COMMAND_ROW;
+        reovim_base::editor_globals::set_msg_row(*COMMAND_ROW);
         reovim_base::editor_globals::set_msg_col(0);
         crate::message::reovim_msg_reset_scroll();
         reovim_base::editor_globals::set_msg_didany(false);
@@ -2162,7 +2158,9 @@ pub fn reovim_showmode() -> i32 {
                     let available = if crate::ui::reovim_ui_has(4) {
                         i32::MAX
                     } else {
-                        (host::rows_val() - *h.message_row()) * host::columns_val() - 3
+                        (host::rows_val() - reovim_base::editor_globals::msg_row())
+                            * host::columns_val()
+                            - 3
                     };
                     let extra_width = if !(*EDIT_SUBMODE_EXTRA).is_null() {
                         crate::statusline::string_width(*EDIT_SUBMODE_EXTRA)
@@ -3971,13 +3969,8 @@ pub fn reovim_cmdline_number_prompt(mode: i32) -> bool {
 }
 /// Positions the message cursor at the start of the mode line.
 pub fn reovim_msg_pos_mode() {
-    let h = &Screen;
     reovim_base::editor_globals::set_msg_col(0);
-    let rows = host::rows_val();
-    // SAFETY: `msg_row` global is live on the main editor thread.
-    unsafe {
-        *h.message_row() = rows - 1;
-    }
+    reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
 }
 /// Reports whether screen redrawing is currently permitted.
 pub fn reovim_redrawing(lazy: i32, redraw: bool) -> bool {

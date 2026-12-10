@@ -187,11 +187,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn message_row() -> ConstGlobal<i32> {
-        ConstGlobal(buffer_hf::message_row())
-    }
-
-    #[inline(always)]
     pub(super) fn script_output() -> ConstGlobal<*mut c_void> {
         ConstGlobal(buffer_hf::script_output())
     }
@@ -2702,7 +2697,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
     let number = loop {
         if cursor == b'm' || (cursor == 0 && reovim_base::editor_globals::msg_col() > 0) {
             host::cursor(
-                host::message_row().get(),
+                reovim_base::editor_globals::msg_row(),
                 reovim_base::editor_globals::msg_col(),
             );
         }

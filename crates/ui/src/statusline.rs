@@ -1251,7 +1251,7 @@ export!(reovim_redraw_ruler, () -> (), {
             status_hf::set_external_ruler(false);
         } else if status_hf::ruler_column_drawn() > 0 {
             reovim_base::editor_globals::set_msg_col(status_hf::ruler_column_drawn());
-            *s.message_row() = *s.rows() - 1;
+            reovim_base::editor_globals::set_msg_row(*s.rows() - 1);
             crate::message::reovim_msg_clr_eos();
         }
         status_hf::set_ruler_column_drawn(-1);

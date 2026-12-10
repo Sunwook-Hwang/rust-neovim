@@ -211,6 +211,7 @@ static DID_THROW: AtomicBool = AtomicBool::new(false);
 static NEED_WAIT_RETURN: AtomicBool = AtomicBool::new(false);
 static NO_WAIT_RETURN: AtomicI32 = AtomicI32::new(0);
 static MSG_SCROLLED: AtomicI32 = AtomicI32::new(0);
+static MSG_ROW: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2745,6 +2746,18 @@ pub fn adjust_msg_scrolled(delta: i32) {
     MSG_SCROLLED.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// Screen row where the next message is drawn (`msg_row`).
+#[inline]
+pub fn msg_row() -> i32 {
+    MSG_ROW.load(Ordering::Relaxed)
+}
+
+/// Set `msg_row` (the message cursor's screen row).
+#[inline]
+pub fn set_msg_row(value: i32) {
+    MSG_ROW.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3616,6 +3629,15 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn msg_row_roundtrip() {
+        let base = msg_row();
+        set_msg_row(base + 7);
+        assert_eq!(msg_row(), base + 7);
+        set_msg_row(base);
+        assert_eq!(msg_row(), base);
     }
 
     #[test]

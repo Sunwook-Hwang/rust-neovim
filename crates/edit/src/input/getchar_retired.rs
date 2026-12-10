@@ -549,13 +549,6 @@ pub mod buffer_hf {
         [-15869, -16125, -14122, -22781, -14144]
     }
     #[inline(always)]
-    pub(crate) fn message_row() -> *const i32 {
-        crate::startup::globals_retired::msg_row
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn mouse_variables() -> [i32; 4] {
         [51, 52, 53, 54]
     }

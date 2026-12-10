@@ -3166,11 +3166,11 @@ unsafe fn do_search(
                         let available = if external_messages() {
                             0
                         } else if reovim_base::editor_globals::msg_scrolled() != 0 && !silent {
-                            ((retired::rows_val() - retired::message_row_val())
+                            ((retired::rows_val() - reovim_base::editor_globals::msg_row())
                                 * retired::columns_val()
                                 - 1) as usize
                         } else {
-                            ((retired::rows_val() - retired::message_row_val() - 1)
+                            ((retired::rows_val() - reovim_base::editor_globals::msg_row() - 1)
                                 * retired::columns_val()
                                 + reovim_base::editor_globals::sc_col()
                                 - 1) as usize

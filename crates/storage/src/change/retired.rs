@@ -118,7 +118,6 @@ pub(super) mod glob {
     pub(in super::super) const RIGHTLEFT: GlobalKey<i32> = GlobalKey::new(7);
     pub(in super::super) const CPO: GlobalKey<*const u8> = GlobalKey::new(9);
     pub(in super::super) const ROWS: GlobalKey<i32> = GlobalKey::new(11);
-    pub(in super::super) const MSG_ROW: GlobalKey<i32> = GlobalKey::new(12);
     pub(in super::super) const EMSG_SILENT: GlobalKey<i32> = GlobalKey::new(17);
     pub(in super::super) const IN_ASSERT_FAILS: GlobalKey<bool> = GlobalKey::new(18);
     pub(in super::super) const FIRST_TAB: GlobalKey<*mut c_void> = GlobalKey::new(21);

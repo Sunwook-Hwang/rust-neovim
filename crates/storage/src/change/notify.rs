@@ -27,7 +27,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
                 return;
             }
             retired::msg_start();
-            if *glob::MSG_ROW.ptr() == *glob::ROWS.ptr() - 1 {
+            if reovim_base::editor_globals::msg_row() == *glob::ROWS.ptr() - 1 {
                 reovim_base::editor_globals::set_msg_col(column);
             }
             retired::readonly_warning();
@@ -41,7 +41,7 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(buffer: *mut c_void, colum
             }
             raw_buf.write(buf::WARNED, true);
             reovim_base::editor_globals::set_redraw_cmdline(false);
-            if *glob::MSG_ROW.ptr() < *glob::ROWS.ptr() - 1 {
+            if reovim_base::editor_globals::msg_row() < *glob::ROWS.ptr() - 1 {
                 retired::showmode();
             }
         }

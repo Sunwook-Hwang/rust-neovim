@@ -1043,7 +1043,7 @@ export!(safe reovim_msg_ext_set_trigger,(trigger:*const u8)->(), {flush_external
 export!(safe reovim_verbose_enter,()->(), {verbose_enter()});
 export!(safe reovim_verbose_leave,()->(), {verbose_leave()});
 export!(safe reovim_verbose_enter_scroll,()->(), {verbose_enter();if !host::has_verbose_file() {reovim_base::editor_globals::set_msg_scroll(1);}});
-export!(safe reovim_verbose_leave_scroll,()->(), {verbose_leave();if !host::has_verbose_file() {host::set_command_row(host::message_row_val());}});
+export!(safe reovim_verbose_leave_scroll,()->(), {verbose_leave();if !host::has_verbose_file() {host::set_command_row(reovim_base::editor_globals::msg_row());}});
 
 fn puts_bytes(bytes: &[u8], highlight: i32, history: bool) {
     deliver_bytes(bytes, highlight, history, bytes.is_empty());
@@ -1125,7 +1125,7 @@ fn outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
     }
     if reovim_base::editor_globals::msg_silent() == 0
         && !bytes.is_empty()
-        && host::message_row_val() >= host::command_row_val()
+        && reovim_base::editor_globals::msg_row() >= host::command_row_val()
         && reovim_base::editor_globals::msg_col() == 0
     {
         reovim_base::editor_globals::set_clear_cmdline(false);
@@ -2173,7 +2173,7 @@ fn cursor_goto(row: i32, col: i32) {
 }
 fn check() {
     if !host::ui_ext_messages()
-        && host::message_row_val() == host::rows_val() - 1
+        && reovim_base::editor_globals::msg_row() == host::rows_val() - 1
         && reovim_base::editor_globals::msg_col() >= reovim_base::editor_globals::sc_col()
     {
         host::set_wait_return(true);
@@ -2266,11 +2266,13 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                     break;
                 }
                 reovim_base::editor_globals::set_msg_col(0);
-                host::set_message_row(host::message_row_val() + 1);
+                reovim_base::editor_globals::set_msg_row(
+                    reovim_base::editor_globals::msg_row() + 1,
+                );
                 reovim_base::editor_globals::set_msg_didout(false);
             }
-            if host::message_row_val() >= host::rows_val() {
-                host::set_message_row(host::rows_val() - 1);
+            if reovim_base::editor_globals::msg_row() >= host::rows_val() {
+                reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
                 if host::no_more_val() && reovim_base::editor_globals::lines_left() == 0 {
                     break;
                 }
@@ -2316,15 +2318,17 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                 break;
             }
             let cur_byte = source.as_bytes()[pos];
-            if host::message_row_val() != pending && (cur_byte >= 0x20 || cur_byte == b'\t') {
+            if reovim_base::editor_globals::msg_row() != pending
+                && (cur_byte >= 0x20 || cur_byte == b'\t')
+            {
                 if pending >= 0 {
                     line_flush();
                 }
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
                     host::view(),
-                    host::message_row_val(),
+                    reovim_base::editor_globals::msg_row(),
                 );
-                pending = host::message_row_val();
+                pending = reovim_base::editor_globals::msg_row();
             }
             if cur_byte >= 0x20 {
                 let rest = &source.as_bytes()[pos..];
@@ -2358,7 +2362,9 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                     b'\n' => {
                         reovim_base::editor_globals::set_msg_didout(false);
                         reovim_base::editor_globals::set_msg_col(0);
-                        host::set_message_row(host::message_row_val() + 1);
+                        reovim_base::editor_globals::set_msg_row(
+                            reovim_base::editor_globals::msg_row() + 1,
+                        );
                         if host::more_val() != 0 && !recurse {
                             let chunk = &source.as_bytes()[saved_start..pos];
                             SCROLLBACK.with(|sb| {
@@ -2402,7 +2408,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
             line_flush();
         }
         cursor_goto(
-            host::message_row_val(),
+            reovim_base::editor_globals::msg_row(),
             reovim_base::editor_globals::msg_col(),
         );
         if host::more_val() != 0 && !recurse {
@@ -2440,17 +2446,21 @@ pub(crate) fn clear_eos() {
     } else {
         columns
     };
-    if host::message_grid_has_chars() && host::message_row_val() < host::position_val() {
+    if host::message_grid_has_chars()
+        && reovim_base::editor_globals::msg_row() < host::position_val()
+    {
         validate_grid();
-        if host::message_row_val() < host::position_val() {
-            host::set_message_row(host::position_val());
+        if reovim_base::editor_globals::msg_row() < host::position_val() {
+            reovim_base::editor_globals::set_msg_row(host::position_val());
         }
     }
-    let msg_row = host::message_row_val();
+    let msg_row = reovim_base::editor_globals::msg_row();
     host::grid_clear(msg_row, msg_row + 1, start, end);
     host::grid_clear(msg_row + 1, rows, 0, columns);
     reovim_base::editor_globals::set_redraw_cmdline(true);
-    if host::message_row_val() < rows - 1 || reovim_base::editor_globals::msg_col() == 0 {
+    if reovim_base::editor_globals::msg_row() < rows - 1
+        || reovim_base::editor_globals::msg_col() == 0
+    {
         reovim_base::editor_globals::set_clear_cmdline(false);
         reovim_base::editor_globals::set_mode_displayed(false);
         reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
@@ -2470,7 +2480,7 @@ fn keep_message_bytes(bytes: Option<&[u8]>, highlight: i32) {
 fn display_scroll_line(row: i32, start_idx: usize) -> Option<usize> {
     let (chunks, next) = SCROLLBACK.with(|sb| sb.borrow().snapshot_line(start_idx));
     for chunk in &chunks {
-        host::set_message_row(row);
+        reovim_base::editor_globals::set_msg_row(row);
         reovim_base::editor_globals::set_msg_col(chunk.column);
         display_bytes(chunk.bytes(), chunk.highlight, true);
     }
@@ -2478,7 +2488,7 @@ fn display_scroll_line(row: i32, start_idx: usize) -> Option<usize> {
 }
 export!(safe reovim_msg_clr_eos_force,()->(), {clear_eos()});
 export!(safe reovim_msg_clr_eos,()->(), {if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}});
-export!(safe reovim_msg_clr_cmdline,()->(), {host::set_message_row(host::command_row_val());reovim_base::editor_globals::set_msg_col(0);clear_eos();});
+export!(safe reovim_msg_clr_cmdline,()->(), {reovim_base::editor_globals::set_msg_row(host::command_row_val());reovim_base::editor_globals::set_msg_col(0);clear_eos();});
 export!(safe reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_left(host::command_row_val());reovim_base::editor_globals::set_msg_didany(false);});
 export!(safe reovim_msg_advance,(column:i32)->(), {if reovim_base::editor_globals::msg_silent()!=0 {reovim_base::editor_globals::set_msg_col(column);}else{let target=column.min(host::columns_val()-1);loop {if reovim_base::editor_globals::msg_col()>=target {break;}put_character(32,0);}}});
 export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {
@@ -2772,7 +2782,7 @@ fn more_prompt(typed: i32) -> bool {
     host::set_state(old_state);
     host::set_mouse();
     if host::quit_more_val() {
-        host::set_message_row(rows - 1);
+        reovim_base::editor_globals::set_msg_row(rows - 1);
         reovim_base::editor_globals::set_msg_col(0);
     }
     host::pager_entered().store(false, core::sync::atomic::Ordering::Relaxed);
@@ -2783,7 +2793,9 @@ export!(safe reovim_msg_moremsg,(full:bool)->(), {more_message(full)});
 
 fn start() {
     let mut returned = false;
-    host::set_message_row(host::message_row_val().max(host::command_row_val()));
+    reovim_base::editor_globals::set_msg_row(
+        reovim_base::editor_globals::msg_row().max(host::command_row_val()),
+    );
     if reovim_base::editor_globals::msg_silent() == 0 {
         host::clear_kept();
         reovim_base::editor_globals::set_need_fileinfo(false);
@@ -2811,7 +2823,7 @@ fn start() {
     }
     if reovim_base::editor_globals::msg_scroll() == 0 && reovim_base::editor_globals::full_screen()
     {
-        host::set_message_row(host::command_row_val());
+        reovim_base::editor_globals::set_msg_row(host::command_row_val());
         reovim_base::editor_globals::set_msg_col(0);
     } else if (reovim_base::editor_globals::msg_didout() || host::command_height_val() == 0)
         && !host::ui_ext_messages()
@@ -2825,7 +2837,7 @@ fn start() {
             put_character(10, 0);
         }
         returned = true;
-        host::set_command_row(host::message_row_val());
+        host::set_command_row(reovim_base::editor_globals::msg_row());
     }
     if !reovim_base::editor_globals::msg_didany() || reovim_base::editor_globals::lines_left() < 0 {
         reovim_base::editor_globals::set_lines_left(host::command_row_val());
@@ -2893,7 +2905,7 @@ fn delay(milliseconds: u64, ignore: bool) {
 }
 export!(safe reovim_msg_start,()->(), {start()});
 export!(safe reovim_msg_end,()->bool, {end()});
-export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);host::set_command_row(host::message_row_val());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
+export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);host::set_command_row(reovim_base::editor_globals::msg_row());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
 fn is_messaging() -> bool {
     let p_lz = host::read_global(
         crate::startup::globals_retired::p_lz
@@ -3121,9 +3133,9 @@ fn should_truncate_room(text: &core::ffi::CStr, force: bool) -> Option<i32> {
     {
         let len = screen_size_cstr(text);
         let room = if reovim_base::editor_globals::msg_scrolled() != 0 {
-            (host::rows_val() - host::message_row_val()) * host::columns_val() - 1
+            (host::rows_val() - reovim_base::editor_globals::msg_row()) * host::columns_val() - 1
         } else {
-            (host::rows_val() - host::message_row_val() - 1) * host::columns_val()
+            (host::rows_val() - reovim_base::editor_globals::msg_row() - 1) * host::columns_val()
                 + reovim_base::editor_globals::sc_col()
                 - 1
         };
@@ -3472,7 +3484,7 @@ fn wait_return(redraw: i32) {
         host::set_wait_return(true);
         if reovim_base::editor_globals::no_wait_return() != 0 {
             if !reovim_base::editor_globals::exmode_active() {
-                host::set_command_row(host::message_row_val());
+                host::set_command_row(reovim_base::editor_globals::msg_row());
             }
             return;
         }
@@ -3492,7 +3504,7 @@ fn wait_return(redraw: i32) {
         } else {
             host::set_state(retired::MODE_HITRETURN);
             host::set_mouse();
-            host::set_command_row(host::message_row_val());
+            host::set_command_row(reovim_base::editor_globals::msg_row());
             if reovim_base::editor_globals::need_check_timestamps() {
                 crate::upcalls_l2::reovim_upcall_l2_check_timestamps(0);
             }
@@ -3569,7 +3581,7 @@ fn wait_return(redraw: i32) {
         host::set_redirect_off(false);
         if is_wait_return_cmdline_key(code) {
             if !reovim_base::editor_globals::exmode_active() {
-                host::set_command_row(host::message_row_val());
+                host::set_command_row(reovim_base::editor_globals::msg_row());
             }
             reovim_base::editor_globals::set_skip_redraw(true);
             reovim_base::editor_globals::set_do_redraw(false);
@@ -4551,25 +4563,25 @@ fn repeat() {
     }
     if host::state_val() == retired::MODE_ASKMORE {
         more_message(true);
-        host::set_message_row(host::rows_val() - 1);
+        reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
     } else if host::state_val() & host::command_mode() != 0
         && CONFIRM.with(|c| c.borrow().has_text())
     {
         confirm_message();
-        host::set_message_row(host::rows_val() - 1);
+        reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
     } else if host::state_val() == retired::MODE_EXTERNCMD {
         // SAFETY: Main-thread UI cursor positioning upcall.
         unsafe {
             crate::upcalls_l6_ui::reovim_upcall_l6u_grid_cursor_goto(
                 1,
-                host::message_row_val(),
+                reovim_base::editor_globals::msg_row(),
                 reovim_base::editor_globals::msg_col(),
             );
         }
     } else if host::state_val() == retired::MODE_HITRETURN
         || host::state_val() == retired::MODE_SETWSIZE
     {
-        if host::message_row_val() == host::rows_val() - 1 {
+        if reovim_base::editor_globals::msg_row() == host::rows_val() - 1 {
             reovim_base::editor_globals::set_msg_didout(false);
             reovim_base::editor_globals::set_msg_col(0);
             if reovim_base::editor_globals::msg_silent() == 0 {
@@ -4577,7 +4589,7 @@ fn repeat() {
             }
         }
         hit_return(false);
-        host::set_message_row(host::rows_val() - 1);
+        reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
     }
 }
 fn show_scroll() {
@@ -4811,7 +4823,7 @@ fn dialog_bytes(text_bytes: &[u8], buttons_bytes: &[u8], default: i32, ex_comman
     reovim_base::editor_globals::adjust_no_wait_return(-1);
     host::set_wait_return(false);
     reovim_base::editor_globals::set_emsg_on_display(false);
-    host::set_command_row(host::message_row_val());
+    host::set_command_row(reovim_base::editor_globals::msg_row());
     reovim_base::editor_globals::set_msg_col(0);
     if reovim_base::editor_globals::msg_silent() == 0 {
         clear_eos();
@@ -5544,16 +5556,6 @@ pub mod host {
     #[inline]
     pub(super) fn redraw_flags_val() -> u32 {
         read_global(redraw_flags())
-    }
-
-    #[inline]
-    pub(super) fn message_row_val() -> i32 {
-        read_global(message_row())
-    }
-
-    #[inline]
-    pub(crate) fn set_message_row(value: i32) {
-        write_global(message_row(), value);
     }
 
     #[inline]

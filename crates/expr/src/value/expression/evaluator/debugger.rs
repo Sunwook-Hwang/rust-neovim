@@ -1106,7 +1106,7 @@ pub(crate) fn reovim_debug_loop(cmd_cstr: &CStr) {
                 reovim_base::editor_globals::set_ignore_script(saved_ignore);
             }
             reovim_base::editor_globals::set_ex_normal_busy(busy);
-            (*retired::cmdline_row()) = *retired::msg_row();
+            (*retired::cmdline_row()) = reovim_base::editor_globals::msg_row();
             retired::msg_starthere();
             if let Some(ref line) = line {
                 let (action, new_last_cmd) =

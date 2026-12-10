@@ -5515,7 +5515,7 @@ fn command_height() {
         && reovim_base::editor_globals::full_screen()
     {
         eval_retired::reovim_window_clear_command_area();
-        super::host::set_message_row(super::host::cmdline_row_val());
+        reovim_base::editor_globals::set_msg_row(super::host::cmdline_row_val());
     }
     let ch = super::host::command_height_val();
     if let Some(mut curtab) = super::host::curtab_live_mut() {

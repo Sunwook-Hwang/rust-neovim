@@ -3644,11 +3644,6 @@ pub mod host {
     }
 
     #[inline]
-    pub fn set_message_row(val: i32) {
-        write_global(message_row(), val);
-    }
-
-    #[inline]
     pub fn equal_always_val() -> bool {
         read_global(equal_always()) != 0
     }
