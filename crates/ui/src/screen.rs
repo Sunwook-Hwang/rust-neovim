@@ -2144,7 +2144,7 @@ pub fn reovim_showmode() -> i32 {
             }
             reovim_msg_pos_mode();
             let highlight = MODE_HIGHLIGHT;
-            *MESSAGE_NO_MORE = true;
+            reovim_base::editor_globals::set_msg_no_more(true);
             let saved_lines = reovim_base::editor_globals::lines_left();
             reovim_base::editor_globals::set_lines_left(0);
             if do_mode {
@@ -2257,7 +2257,7 @@ pub fn reovim_showmode() -> i32 {
             reovim_base::editor_globals::set_msg_didout(false);
             length = reovim_base::editor_globals::msg_col();
             reovim_base::editor_globals::set_msg_col(0);
-            *MESSAGE_NO_MORE = false;
+            reovim_base::editor_globals::set_msg_no_more(false);
             reovim_base::editor_globals::set_lines_left(saved_lines);
             reovim_base::editor_globals::set_need_wait_return(saved_wait);
         } else if reovim_base::editor_globals::clear_cmdline()

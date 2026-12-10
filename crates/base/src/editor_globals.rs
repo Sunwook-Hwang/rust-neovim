@@ -220,6 +220,7 @@ static EMSG_SILENT: AtomicI32 = AtomicI32::new(0);
 static IN_ASSERT_FAILS: AtomicBool = AtomicBool::new(false);
 static NEED_CLR_EOS: AtomicBool = AtomicBool::new(false);
 static MSG_NOWAIT: AtomicBool = AtomicBool::new(false);
+static MSG_NO_MORE: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2886,6 +2887,18 @@ pub fn set_msg_nowait(value: bool) {
     MSG_NOWAIT.store(value, Ordering::Relaxed);
 }
 
+/// True while output must not stop at the more-prompt (`:intro`, shell output, completion listings).
+#[inline]
+pub fn msg_no_more() -> bool {
+    MSG_NO_MORE.load(Ordering::Relaxed)
+}
+
+/// Set the suppress-more-prompt flag.
+#[inline]
+pub fn set_msg_no_more(value: bool) {
+    MSG_NO_MORE.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3885,6 +3898,16 @@ mod tests {
         set_msg_nowait(false);
         assert!(!msg_nowait());
         set_msg_nowait(base);
+    }
+
+    #[test]
+    fn msg_no_more_set_clear_roundtrip() {
+        let base = msg_no_more();
+        set_msg_no_more(true);
+        assert!(msg_no_more());
+        set_msg_no_more(false);
+        assert!(!msg_no_more());
+        set_msg_no_more(base);
     }
 
     #[test]

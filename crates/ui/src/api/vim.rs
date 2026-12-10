@@ -1809,7 +1809,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             reovim_base::editor_globals::adjust_no_wait_return(1);
             reovim_base::editor_globals::set_lines_left(0);
             reovim_base::editor_globals::set_msg_didany(true);
-            *crate::message::host::no_more().cast_mut() = true;
+            reovim_base::editor_globals::set_msg_no_more(true);
         }
         id = crate::message::reovim_msg_multihl(
             opts.id,
@@ -1821,7 +1821,7 @@ pub(crate) fn echo(chunks: Array, history: bool, opts: &EchoOptions, err: &mut E
             &mut needs_clear,
         );
         if opts.truncate {
-            *crate::message::host::no_more().cast_mut() = false;
+            reovim_base::editor_globals::set_msg_no_more(false);
             reovim_base::editor_globals::set_msg_didany(saved_any);
             reovim_base::editor_globals::set_lines_left(saved_lines);
             reovim_base::editor_globals::adjust_no_wait_return(-1);

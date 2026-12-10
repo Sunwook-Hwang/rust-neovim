@@ -174,9 +174,6 @@ pub(crate) const EDIT_SUBMODE_EXTRA: *const *mut u8 =
         .get()
         .cast_const()
         .cast();
-/// `&msg_no_more`
-pub(crate) const MESSAGE_NO_MORE: *mut bool =
-    crate::startup::globals_retired::msg_no_more.get().cast();
 /// `&VIsual_select`
 pub(crate) const VISUAL_SELECT: *const bool = crate::startup::globals_retired::VIsual_select
     .get()

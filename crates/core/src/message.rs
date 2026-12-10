@@ -2269,7 +2269,9 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                     saved_start = pos;
                     saved_column = 0;
                 }
-                if host::no_more_val() && reovim_base::editor_globals::lines_left() == 0 {
+                if reovim_base::editor_globals::msg_no_more()
+                    && reovim_base::editor_globals::lines_left() == 0
+                {
                     break;
                 }
                 reovim_base::editor_globals::set_msg_col(0);
@@ -2280,7 +2282,9 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
             }
             if reovim_base::editor_globals::msg_row() >= host::rows_val() {
                 reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
-                if host::no_more_val() && reovim_base::editor_globals::lines_left() == 0 {
+                if reovim_base::editor_globals::msg_no_more()
+                    && reovim_base::editor_globals::lines_left() == 0
+                {
                     break;
                 }
                 if !recurse {
@@ -2304,7 +2308,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                     if host::more_val() != 0
                         && reovim_base::editor_globals::lines_left() == 0
                         && host::state_val() != retired::MODE_HITRETURN
-                        && !host::no_more_val()
+                        && !reovim_base::editor_globals::msg_no_more()
                         && !reovim_base::editor_globals::exmode_active()
                     {
                         if more_prompt(0) {
@@ -5630,11 +5634,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_more(value: i32) {
         write_global(more(), value);
-    }
-
-    #[inline]
-    pub(super) fn no_more_val() -> bool {
-        read_global(no_more())
     }
 
     #[inline]

@@ -124,9 +124,7 @@ fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
         if forward {
             msg::reovim_msg_sb_eol();
             msg::reovim_msg_start();
-            *crate::startup::globals_retired::msg_no_more
-                .get()
-                .cast::<bool>() = true;
+            reovim_base::editor_globals::set_msg_no_more(true);
             reovim_base::editor_globals::set_lines_left(-1);
         }
         let code = child::reovim_event_proc_proc_wait(proc, -1, ptr::null_mut());
@@ -137,9 +135,7 @@ fn wait(proc: *mut c_void, r: &Request<'_>) -> i32 {
             reovim_base::editor_globals::adjust_no_wait_return(1);
             msg::reovim_msg_end();
             reovim_base::editor_globals::adjust_no_wait_return(-1);
-            *crate::startup::globals_retired::msg_no_more
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_msg_no_more(false);
         }
         crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
         code

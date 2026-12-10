@@ -39,7 +39,6 @@ pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::exec_from_reg;
 use crate::startup::globals_retired::km_startsel;
 use crate::startup::globals_retired::msg_grid_adj;
-use crate::startup::globals_retired::msg_no_more;
 use crate::startup::globals_retired::new_last_cmdline;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::opt_bkc_values;
@@ -1760,10 +1759,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn key_typed() -> *const bool {
         KeyTyped.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn message_no_more() -> *mut bool {
-        msg_no_more.get().cast()
     }
     #[cfg(not(test))]
     #[inline(always)]
