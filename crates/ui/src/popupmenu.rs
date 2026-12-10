@@ -1227,8 +1227,7 @@ fn undisplay(immediate: bool) {
     PUM_SIZE_CACHE.with_borrow_mut(|cache| cache.clear_session());
     pum_state(|s| s.visible.set(false));
     pum_state(|s| s.array.set(ptr::null_mut()));
-    // SAFETY: `must_redraw_pum` is a live main-thread `bool` global.
-    unsafe { *globals_retired::must_redraw_pum.get().cast::<bool>() = false };
+    reovim_base::editor_globals::set_must_redraw_pum(false);
     if immediate {
         check_clear();
     }
@@ -2815,7 +2814,7 @@ fn redraw() {
             );
             let invalid = moved || s.invalid.get();
             s.invalid.set(false);
-            *globals_retired::must_redraw_pum.get().cast::<bool>() = false;
+            reovim_base::editor_globals::set_must_redraw_pum(false);
             if (*pum_grid()).chars.is_null()
                 || (*pum_grid()).rows != s.height.get() + border
                 || (*pum_grid()).cols != grid_width + border

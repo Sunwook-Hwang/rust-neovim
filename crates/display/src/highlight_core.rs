@@ -435,12 +435,6 @@ pub(crate) fn popup_blend() -> *const i64 {
         .cast()
 }
 #[inline(always)]
-pub(crate) fn redraw_popup() -> *mut bool {
-    crate::startup::globals_retired::must_redraw_pum
-        .get()
-        .cast()
-}
-#[inline(always)]
 pub fn window_offsets() -> [usize; 13] {
     retired::WINDOW_OFFSETS
 }
@@ -822,7 +816,7 @@ pub unsafe extern "C" fn hl_get_ui_attr(
                 attrs.hl_blend = *self::popup_blend() as i32;
             }
             if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
-                *self::redraw_popup() = true;
+                reovim_base::editor_globals::set_must_redraw_pum(true);
             }
         }
         if optional && !available {

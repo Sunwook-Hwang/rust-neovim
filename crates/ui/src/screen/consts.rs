@@ -118,11 +118,6 @@ pub(crate) const DISPLAY_TICK: *mut u64 =
     crate::startup::globals_retired::display_tick.get().cast();
 /// `offsetof(win_T, w_ns_hl_attr)`
 pub(crate) const WIN_NAMESPACE_ATTRS: usize = 40;
-/// `&must_redraw_pum`
-pub(crate) const MUST_REDRAW_POPUP: *const bool = crate::startup::globals_retired::must_redraw_pum
-    .get()
-    .cast_const()
-    .cast();
 /// `offsetof(win_T, w_stl_cursor)`
 pub(crate) const WIN_STATUS_CURSOR: usize = 712;
 /// `offsetof(win_T, w_stl_empty)`

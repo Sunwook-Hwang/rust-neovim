@@ -1845,7 +1845,7 @@ pub fn reovim_update_screen() -> i32 {
             }
         }
         reovim_end_search_hl();
-        if crate::popupmenu::reovim_pum_drawn() && *MUST_REDRAW_POPUP {
+        if crate::popupmenu::reovim_pum_drawn() && reovim_base::editor_globals::must_redraw_pum() {
             crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(
                 host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
             );

@@ -246,6 +246,7 @@ static SANDBOX: AtomicI32 = AtomicI32::new(0);
 static EXITING: AtomicBool = AtomicBool::new(false);
 static GARBAGE_COLLECT_AT_EXIT: AtomicBool = AtomicBool::new(false);
 static MSG_DID_SCROLL: AtomicBool = AtomicBool::new(false);
+static MUST_REDRAW_PUM: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3249,6 +3250,18 @@ pub fn set_msg_did_scroll(value: bool) {
     MSG_DID_SCROLL.store(value, Ordering::Relaxed);
 }
 
+/// Whether the popup menu must be redrawn on the next screen update (`must_redraw_pum`).
+#[inline]
+pub fn must_redraw_pum() -> bool {
+    MUST_REDRAW_PUM.load(Ordering::Relaxed)
+}
+
+/// Request (or clear) a popup-menu redraw (`must_redraw_pum`).
+#[inline]
+pub fn set_must_redraw_pum(value: bool) {
+    MUST_REDRAW_PUM.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4509,6 +4522,16 @@ mod tests {
         set_msg_did_scroll(false);
         assert!(!msg_did_scroll());
         set_msg_did_scroll(base);
+    }
+
+    #[test]
+    fn must_redraw_pum_set_clear_roundtrip() {
+        let base = must_redraw_pum();
+        set_must_redraw_pum(true);
+        assert!(must_redraw_pum());
+        set_must_redraw_pum(false);
+        assert!(!must_redraw_pum());
+        set_must_redraw_pum(base);
     }
 
     #[test]
