@@ -508,10 +508,6 @@ pub(super) fn msg_nowait_get_or_set(next: Option<bool>) -> bool {
     }
 }
 
-fn assert_fails_active() -> bool {
-    read_global::<bool, _>(&globals::in_assert_fails)
-}
-
 fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
     let pos = crate::value::normal_mode::retired::callbacks::cursor_pos();
     let visual = crate::value::normal_mode::retired::callbacks::visual_active();
@@ -537,7 +533,7 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
         && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
         && crate::value::normal_mode::retired::callbacks::typed()
         && reovim_base::editor_globals::emsg_silent() == 0
-        && !assert_fails_active()
+        && !reovim_base::editor_globals::in_assert_fails()
         && !reovim_base::editor_globals::did_wait_return()
         && s.oa.operation == OP_NOP
 }

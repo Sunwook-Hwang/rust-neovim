@@ -725,7 +725,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         }
         reovim_base::editor_globals::set_trylevel(0);
         (*retired::suppress_errthrow()) = true;
-        (*retired::in_assert_fails()) = true;
+        reovim_base::editor_globals::set_in_assert_fails(true);
         reovim_base::editor_globals::adjust_no_wait_return(1);
         let command = retired::tv_get_string_chk(args);
         retired::do_cmdline_cmd(command);
@@ -859,7 +859,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         }
         reovim_base::editor_globals::set_trylevel(saved);
         (*retired::suppress_errthrow()) = false;
-        (*retired::in_assert_fails()) = false;
+        reovim_base::editor_globals::set_in_assert_fails(false);
         reovim_base::editor_globals::set_did_emsg(0);
         reovim_base::editor_globals::set_got_int(false);
         reovim_base::editor_globals::set_msg_col(0);

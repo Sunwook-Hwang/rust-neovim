@@ -35,12 +35,6 @@ pub(super) fn suppress_errthrow() -> *mut bool {
         .get()
         .cast()
 }
-#[inline]
-pub(super) fn in_assert_fails() -> *mut bool {
-    crate::startup::globals_retired::in_assert_fails
-        .get()
-        .cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn Rows() -> *mut i32 {

@@ -1823,7 +1823,7 @@ pub mod host_fns {
     pub(crate) fn buffer_number_overflow() {
         crate::message::emsg_cstr(c"W14: Warning: List of file names overflow");
         let should_delay = reovim_base::editor_globals::emsg_silent() == 0
-            && !crate::message::host::assert_fails_val();
+            && !reovim_base::editor_globals::in_assert_fails();
         if should_delay {
             crate::message::msg_delay(3001, true);
         }

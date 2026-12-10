@@ -2936,7 +2936,7 @@ fn is_messaging() -> bool {
 }
 export!(safe reovim_messaging, () -> bool, { is_messaging() });
 export!(safe reovim_msg_delay,(milliseconds:u64,ignore:bool)->(), {delay(milliseconds,ignore)});
-export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && reovim_base::editor_globals::emsg_silent()==0 && !host::assert_fails_val() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
+export!(safe reovim_msg_check_for_delay,(scroll:bool)->(), {if (reovim_base::editor_globals::emsg_on_display() || (scroll && reovim_base::editor_globals::msg_scroll()!=0)) && !reovim_base::editor_globals::did_wait_return() && reovim_base::editor_globals::emsg_silent()==0 && !reovim_base::editor_globals::in_assert_fails() && !host::ui_ext_messages() {delay(1006,true);reovim_base::editor_globals::set_emsg_on_display(false);if scroll {reovim_base::editor_globals::set_msg_scroll(0);}}});
 
 fn screen_size_bytes(bytes: &[u8]) -> i32 {
     let mut offset = 0usize;
@@ -3804,7 +3804,9 @@ fn error_cstr(
                 }
                 return true;
             }
-            if host::assert_fails_val() && host::read_global(host::assert_message()).is_null() {
+            if reovim_base::editor_globals::in_assert_fails()
+                && host::read_global(host::assert_message()).is_null()
+            {
                 host::write_global(host::assert_message(), alloc_c_cstr(text.to_bytes()));
                 let loc = current_source_location();
                 reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(
@@ -5714,11 +5716,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_need_clear(value: bool) {
         write_global(need_clear(), value);
-    }
-
-    #[inline]
-    pub(crate) fn assert_fails_val() -> bool {
-        read_global(assert_fails())
     }
 
     #[inline]

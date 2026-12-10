@@ -217,6 +217,7 @@ static DID_EMSG: AtomicI32 = AtomicI32::new(0);
 static GOT_INT: AtomicBool = AtomicBool::new(false);
 static POSTPONED_SPLIT_FLAGS: AtomicI32 = AtomicI32::new(0);
 static EMSG_SILENT: AtomicI32 = AtomicI32::new(0);
+static IN_ASSERT_FAILS: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2847,6 +2848,18 @@ pub fn adjust_emsg_silent(delta: i32) {
     EMSG_SILENT.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// True while `assert_fails()` runs its command (errors are captured, not shown).
+#[inline]
+pub fn in_assert_fails() -> bool {
+    IN_ASSERT_FAILS.load(Ordering::Relaxed)
+}
+
+/// Set the `assert_fails()` in-progress flag.
+#[inline]
+pub fn set_in_assert_fails(value: bool) {
+    IN_ASSERT_FAILS.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3816,6 +3829,16 @@ mod tests {
         assert_eq!(emsg_silent(), base + 3);
         set_emsg_silent(base);
         assert_eq!(emsg_silent(), base);
+    }
+
+    #[test]
+    fn in_assert_fails_set_clear_roundtrip() {
+        let base = in_assert_fails();
+        set_in_assert_fails(true);
+        assert!(in_assert_fails());
+        set_in_assert_fails(false);
+        assert!(!in_assert_fails());
+        set_in_assert_fails(base);
     }
 
     #[test]

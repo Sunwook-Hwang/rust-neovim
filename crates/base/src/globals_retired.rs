@@ -1073,7 +1073,6 @@ pub static hlf_names: [MutPtr; 76] = [
     cstr_mut(b"OkMsg\0"),
     cstr_mut(b"PreInsert\0"),
 ];
-pub static in_assert_fails: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static jop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static kTVCstring: Align8<8> = Align8([254, 255, 255, 255, 255, 255, 255, 255]);
 pub static kTVTranslate: Align8<8> = Align8([255, 255, 255, 255, 255, 255, 255, 255]);
