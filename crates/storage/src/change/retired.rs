@@ -2,10 +2,7 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use crate::upcalls::*;
 use core::{ffi::c_void, marker::PhantomData};
-use reovim_base::{
-    Position,
-    typed_refs::{LiveBuffer, buf},
-};
+use reovim_base::typed_refs::{LiveBuffer, buf};
 
 pub(super) use crate::upcalls::{
     reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
@@ -107,7 +104,7 @@ impl<T> GlobalKey<T> {
 }
 
 pub(super) mod glob {
-    use super::{GlobalKey, Position, c_void};
+    use super::{GlobalKey, c_void};
 
     pub(in super::super) const CURWIN: GlobalKey<*mut c_void> = GlobalKey::undo(19);
     pub(in super::super) const FIRST_WIN: GlobalKey<*mut c_void> = GlobalKey::undo(23);
@@ -120,7 +117,6 @@ pub(super) mod glob {
     pub(in super::super) const FIRST_TAB: GlobalKey<*mut c_void> = GlobalKey::new(21);
     pub(in super::super) const CURRENT_TAB: GlobalKey<*mut c_void> = GlobalKey::new(22);
     pub(in super::super) const CMDMOD: GlobalKey<i32> = GlobalKey::new(27);
-    pub(in super::super) const LAST_CURSORMOVED: GlobalKey<Position> = GlobalKey::new(32);
     pub(in super::super) const LAST_CURSORMOVED_WIN: GlobalKey<*mut c_void> = GlobalKey::new(33);
     pub(in super::super) const PASTE: GlobalKey<i32> = GlobalKey::new(35);
     pub(in super::super) const SHIFTROUND: GlobalKey<i32> = GlobalKey::new(36);

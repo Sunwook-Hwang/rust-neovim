@@ -56,6 +56,10 @@ impl PositionCell {
     }
 }
 
+/// Cursor position when CursorMoved/CursorMovedI last fired (`last_cursormoved`);
+/// `line = 0` forces the next check to fire.
+pub static LAST_CURSORMOVED: PositionCell = PositionCell::new();
+
 /// Cursor position kept across text formatting/indenting (`saved_cursor`;
 /// `line == 0` = unused). Mark adjustment shifts it like a mark.
 pub static SAVED_CURSOR: PositionCell = PositionCell::new();

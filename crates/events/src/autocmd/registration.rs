@@ -329,7 +329,8 @@ fn register_bytes(
                     || (event == EVENTS[2] && !registry::has_commands(EVENTS[2]))
                 {
                     *LAST_WINDOW = *WINDOW;
-                    *LAST_CURSOR = *field::<Position>(*WINDOW, CURSOR);
+                    reovim_base::editor_globals::LAST_CURSORMOVED
+                        .set(*field::<Position>(*WINDOW, CURSOR));
                 }
                 if (event == EVENTS[3] || event == EVENTS[4])
                     && !registry::has_commands(EVENTS[3])
@@ -637,10 +638,6 @@ pub(crate) const LAST_WINDOW: *mut *mut c_void =
     crate::startup::globals_retired::last_cursormoved_win
         .get()
         .cast();
-/// `&last_cursormoved`
-pub(crate) const LAST_CURSOR: *mut Position = crate::startup::globals_retired::last_cursormoved
-    .get()
-    .cast();
 /// `offsetof(win_T, w_cursor)`
 pub(crate) const CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
 /// `&curtab`

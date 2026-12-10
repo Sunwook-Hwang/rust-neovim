@@ -62,9 +62,7 @@ pub fn reovim_ins_redraw(ready: bool) {
             return;
         }
         let position = *cursor();
-        let last = *crate::startup::globals_retired::last_cursormoved
-            .get()
-            .cast::<crate::value::mbyte::Position>();
+        let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
         if ready
             && crate::input::edit::text::has_event(EVENTS[0])
             && (*crate::startup::globals_retired::last_cursormoved_win
@@ -87,9 +85,7 @@ pub fn reovim_ins_redraw(ready: bool) {
                 .get()
                 .cast::<*mut core::ffi::c_void>() =
                 *crate::input::buffer::buffer_hf::current_window();
-            *crate::startup::globals_retired::last_cursormoved
-                .get()
-                .cast::<crate::value::mbyte::Position>() = *cursor();
+            reovim_base::editor_globals::LAST_CURSORMOVED.set(*cursor());
         }
         for index in 0..2 {
             if ready

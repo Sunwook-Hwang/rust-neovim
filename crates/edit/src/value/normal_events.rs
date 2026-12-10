@@ -7,7 +7,6 @@ use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, WindowRef, win
 #[repr(C)]
 pub struct NormalEvents {
     pub(crate) last_window: *mut *mut c_void,
-    pub(crate) last_cursor: *mut Position,
     pub(crate) changedtick: usize,
     pub(crate) last_tick: usize,
     pub(crate) modified_pending: usize,
@@ -48,7 +47,7 @@ impl NormalEvents {
         unsafe {
             let win = *crate::value::normal_mode::host::current_win();
             let cursor = WindowRef::from_raw_unchecked(win).read(win::CURSOR);
-            let last = *self.last_cursor;
+            let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
             if win != *self.last_window
                 || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
             {
@@ -57,11 +56,11 @@ impl NormalEvents {
                 let win = *crate::value::normal_mode::host::current_win();
                 *self.last_window = win;
                 let pos = WindowRef::from_raw_unchecked(win).read(win::CURSOR);
-                *self.last_cursor = Position {
+                reovim_base::editor_globals::LAST_CURSORMOVED.set(Position {
                     line: pos.line,
                     col: pos.col,
                     extra: pos.extra,
-                };
+                });
             }
         }
     }

@@ -1064,7 +1064,6 @@ pub static keep_msg: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static langmap_mapchar: SyncCell<Align8<256>> = SyncCell::new(Align8([0; 256]));
 pub static last_chdir_reason: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static last_cursormoved: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static last_cursormoved_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static last_mode: SyncCell<Align8<9>> = SyncCell::new(Align8([110, 0, 0, 0, 0, 0, 0, 0, 0]));
 pub static lastbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

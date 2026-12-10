@@ -1509,7 +1509,6 @@ static SHOWCMD_IGNORED: [i32; 23] = [
 static NORMAL_EVENTS: crate::value::normal_events::NormalEvents =
     crate::value::normal_events::NormalEvents {
         last_window: globals::last_cursormoved_win.get().cast(),
-        last_cursor: globals::last_cursormoved.get().cast(),
         changedtick: 224,
         last_tick: 248,
         modified_pending: 212,

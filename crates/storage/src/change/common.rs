@@ -236,7 +236,7 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
             && line <= cursor
             && end + extra.abs() > cursor
         {
-            (*glob::LAST_CURSORMOVED.ptr()).line = 0;
+            reovim_base::editor_globals::LAST_CURSORMOVED.update(|p| p.line = 0);
         }
     }
 }
