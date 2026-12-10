@@ -138,7 +138,7 @@ pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
                 crate::upcalls::reovim_upcall_l6s_redraw_later(win.as_ptr(), UPDATE_INVALID);
             }
         }
-        if *retired::global_ptr::<bool>(12) {
+        if reovim_base::editor_globals::visual_active() {
             retired::check_pos(current(), retired::global_ptr::<Position>(13));
         }
         retired::reovim_undo_native_summary(
