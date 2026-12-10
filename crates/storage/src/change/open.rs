@@ -810,7 +810,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             } else {
                 (*cursor()).line += 1;
                 if (*cursor()).line
-                    >= (*glob::INSSTART.ptr()).line
+                    >= reovim_base::editor_globals::INSSTART.get().line
                         + reovim_base::editor_globals::vr_lines_changed()
                 {
                     crate::undo::reovim_undo_save_cursor();

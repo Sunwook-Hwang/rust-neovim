@@ -99,10 +99,7 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
             (*cursor()).extra = 0;
         }
         if (*cursor()).col == 0 {
-            let start_line = (*(crate::startup::globals_retired::Insstart
-                .get()
-                .cast::<crate::value::mbyte::Position>()))
-            .line;
+            let start_line = reovim_base::editor_globals::INSSTART.get().line;
             if (*cursor()).line == start_line || super::with_edit_state(|s| s.revins.on) {
                 if crate::storage::undo::reovim_undo_save_current(
                     (*cursor()).line - 2,
@@ -111,19 +108,9 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 {
                     return false;
                 }
-                (*(crate::startup::globals_retired::Insstart
-                    .get()
-                    .cast::<crate::value::mbyte::Position>()))
-                .line -= 1;
-                (*(crate::startup::globals_retired::Insstart
-                    .get()
-                    .cast::<crate::value::mbyte::Position>()))
-                .col = crate::storage::memline::reovim_ml_length(
-                    (*(crate::startup::globals_retired::Insstart
-                        .get()
-                        .cast::<crate::value::mbyte::Position>()))
-                    .line,
-                );
+                reovim_base::editor_globals::INSSTART.update(|p| p.line -= 1);
+                reovim_base::editor_globals::INSSTART
+                    .update(|p| p.col = crate::storage::memline::reovim_ml_length(p.line));
             }
             let mut saved = -1;
             if *crate::input::state::state_hf::mode() & 0x100 != 0 {
@@ -267,16 +254,8 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
                 while (*cursor()).col > stop {
                     crate::input::edit::edit_hf::decrement();
                     if *crate::input::state::state_hf::mode() & 0x100 != 0 {
-                        if (*cursor()).line
-                            != (*(crate::startup::globals_retired::Insstart
-                                .get()
-                                .cast::<crate::value::mbyte::Position>()))
-                            .line
-                            || (*cursor()).col
-                                >= (*(crate::startup::globals_retired::Insstart
-                                    .get()
-                                    .cast::<crate::value::mbyte::Position>()))
-                                .col
+                        if (*cursor()).line != reovim_base::editor_globals::INSSTART.get().line
+                            || (*cursor()).col >= reovim_base::editor_globals::INSSTART.get().col
                         {
                             super::lifecycle::reovim_replace_do_bs(-1);
                         }

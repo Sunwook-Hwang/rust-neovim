@@ -56,6 +56,10 @@ impl PositionCell {
     }
 }
 
+/// Where the current Insert-mode session started (`Insstart`); backspacing over
+/// the start, `CTRL-G u`, and indent changes move it.
+pub static INSSTART: PositionCell = PositionCell::new();
+
 /// Where the current Insert-mode session originally started (`Insstart_orig`);
 /// unlike `Insstart` it is not moved by backspacing over the start.
 pub static INSSTART_ORIG: PositionCell = PositionCell::new();

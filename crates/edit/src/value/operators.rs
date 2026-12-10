@@ -3875,7 +3875,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
         if oap.operation == OP_APPEND {
             add += bd.textlen;
             // account for pressing cursor in insert mode when '$' was used
-            let ins: Position = read_global(&crate::startup::globals_retired::Insstart);
+            let ins: Position = reovim_base::editor_globals::INSSTART.get();
             if bd.is_max != 0 && start_insert.line == ins.line && start_insert.col > ins.col {
                 offset = start_insert.col - ins.col;
                 add -= offset;

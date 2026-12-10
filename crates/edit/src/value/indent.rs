@@ -62,10 +62,6 @@ mod host {
             .cast_const()
             .cast()
     }
-    #[inline(always)]
-    pub(super) fn insstart() -> *mut Position {
-        crate::startup::globals_retired::Insstart.get().cast()
-    }
     pub(super) use crate::cursor::plines::reovim_getvcol_nolist as vcol_nolist;
     pub(super) use crate::cursor::plines::reovim_win_chartabsize as chartabsize;
     pub(super) use crate::cursor::viewport::reovim_win_col_off as col_off;
@@ -1574,12 +1570,10 @@ fn change_indent(
             .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
         host::changed_cline(*host::current_win());
         if *host::state() & 0x10 != 0 {
-            if (*cursor()).line == (*host::insstart()).line && (*host::insstart()).col != 0 {
-                (*host::insstart()).col = if (*host::insstart()).col <= less {
-                    0
-                } else {
-                    (*host::insstart()).col - less
-                };
+            let ins = reovim_base::editor_globals::INSSTART.get();
+            if (*cursor()).line == ins.line && ins.col != 0 {
+                reovim_base::editor_globals::INSSTART
+                    .update(|p| p.col = if p.col <= less { 0 } else { p.col - less });
             }
             reovim_base::editor_globals::set_ai_col(
                 if reovim_base::editor_globals::ai_col() <= less {

@@ -218,11 +218,8 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             (*s).count = 0;
         }
         if super::with_edit_state(|st| st.update_insstart_orig) {
-            reovim_base::editor_globals::INSSTART_ORIG.set(
-                *(crate::startup::globals_retired::Insstart
-                    .get()
-                    .cast::<crate::value::mbyte::Position>()),
-            );
+            reovim_base::editor_globals::INSSTART_ORIG
+                .set(reovim_base::editor_globals::INSSTART.get());
         }
         if !(*super::buffer()
             .add(TERMINAL_OFFSET)

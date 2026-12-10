@@ -81,21 +81,15 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         .line
             != 0
         {
-            *(crate::startup::globals_retired::Insstart
-                .get()
-                .cast::<crate::value::mbyte::Position>()) =
+            reovim_base::editor_globals::INSSTART.set(
                 *crate::startup::globals_retired::where_paste_started
                     .get()
-                    .cast::<crate::value::mbyte::Position>();
+                    .cast::<crate::value::mbyte::Position>(),
+            );
         } else {
-            *(crate::startup::globals_retired::Insstart
-                .get()
-                .cast::<crate::value::mbyte::Position>()) = *cursor();
+            reovim_base::editor_globals::INSSTART.set(*cursor());
             if (*s).start_line != 0 {
-                (*(crate::startup::globals_retired::Insstart
-                    .get()
-                    .cast::<crate::value::mbyte::Position>()))
-                .col = 0;
+                reovim_base::editor_globals::INSSTART.update(|p| p.col = 0);
             }
         }
         let line_width =

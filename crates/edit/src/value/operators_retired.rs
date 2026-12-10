@@ -1474,13 +1474,6 @@ pub(crate) mod ops_hf {
     pub(crate) fn buf_op_start_orig() -> usize {
         BUF_OP_START_ORIG
     }
-    #[inline(always)]
-    pub(crate) fn insstart() -> *const Position {
-        crate::startup::globals_retired::Insstart
-            .get()
-            .cast_const()
-            .cast::<Position>()
-    }
     pub(crate) use super::utf_char2cells as char2cells;
     #[inline(always)]
     pub(crate) fn char2len(a0: i32) -> i32 {

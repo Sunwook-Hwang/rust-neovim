@@ -265,9 +265,7 @@ pub fn reovim_ins_ctrl_g() {
                         s.ins_need_undo = true;
                         s.update_insstart_orig = false;
                     });
-                    *(crate::startup::globals_retired::Insstart
-                        .get()
-                        .cast::<crate::value::mbyte::Position>()) = *super::cursor();
+                    reovim_base::editor_globals::INSSTART.set(*super::cursor());
                 }
                 85 => super::with_edit_state(|s| s.undo_sync.arm_skip()),
                 27 => {}

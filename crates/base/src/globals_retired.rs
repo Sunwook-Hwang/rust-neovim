@@ -36,7 +36,6 @@ pub static EVALARG_EVALUATE: SyncCell<Align8<32>> = SyncCell::new(Align8([
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]));
 pub static IObuff: SyncCell<Align8<1025>> = SyncCell::new(Align8([0; 1025]));
-pub static Insstart: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static NameBuff: SyncCell<Align8<4096>> = SyncCell::new(Align8([0; 4096]));
 #[unsafe(no_mangle)]
 pub static Rows: SyncCell<Align8<4>> = SyncCell::new(Align8([24, 0, 0, 0]));

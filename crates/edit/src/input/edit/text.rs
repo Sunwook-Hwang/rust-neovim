@@ -108,7 +108,7 @@ fn word(character: i32) -> bool {
 text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
 let mut character=character;let force=flags&1;let width=text_width(force!=0);let blank=crate::input::edit::lifecycle::format_option(98);
  if width>0&&(force!=0||(!white(character)&&!(*crate::input::state::state_hf::mode()&0x100!=0&&*crate::input::state::state_hf::mode()&0x200==0&&*super::lifecycle::cursor_text()!=0)
-  &&((*super::cursor()).line!=(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line||((!crate::input::edit::lifecycle::format_option(108)||super::with_edit_state(|s| s.insstart_textlen)<=width)&&(!blank||super::with_edit_state(|s| s.insstart_blank_vcol)<=width))))){
+  &&((*super::cursor()).line!=reovim_base::editor_globals::INSSTART.get().line||((!crate::input::edit::lifecycle::format_option(108)||super::with_edit_state(|s| s.insstart_textlen)<=width)&&(!blank||super::with_edit_state(|s| s.insstart_blank_vcol)<=width))))){
   let mut internal=true;let column=super::ui::reovim_get_nolist_virtcol()+crate::value::expression::text::reovim_char2cells(if character!=0{character}else{crate::input::edit::lifecycle::cursor_character()});
   if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::buffer().cast()).read(reovim_state::typed_refs::buf::FORMATEXPR)!=0&&flags&8==0&&(force!=0||column>width){
    internal=expression_format((*super::cursor()).line,1,character)!=0;super::with_edit_state(|s| s.ins_need_undo = true);
@@ -206,8 +206,8 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
   crate::input::edit::lifecycle::advance(WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()),crate::input::edit::movement::MAX_COLUMN);
  }
  if reovim_base::editor_globals::INSSTART_ORIG.get().line!=(*prompt_start()).line||reovim_base::editor_globals::INSSTART_ORIG.get().col!=(*prompt_start()).col{
-  (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line=(*prompt_start()).line;(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col=(*prompt_start()).col;reovim_base::editor_globals::INSSTART_ORIG.set(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>()));
-  let start_col = (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col;super::with_edit_state(|s| { s.insstart_textlen = start_col; s.insstart_blank_vcol = crate::input::edit::movement::MAX_COLUMN; });reovim_base::editor_globals::set_arrow_used(false);
+  reovim_base::editor_globals::INSSTART.update(|p| p.line = (*prompt_start()).line);reovim_base::editor_globals::INSSTART.update(|p| p.col = (*prompt_start()).col);reovim_base::editor_globals::INSSTART_ORIG.set(reovim_base::editor_globals::INSSTART.get());
+  let start_col = reovim_base::editor_globals::INSSTART.get().col;super::with_edit_state(|s| { s.insstart_textlen = start_col; s.insstart_blank_vcol = crate::input::edit::movement::MAX_COLUMN; });reovim_base::editor_globals::set_arrow_used(false);
  }
  if pending_command==65{crate::input::edit::lifecycle::advance(WindowRef::from_raw_unchecked(*crate::input::buffer::buffer_hf::current_window()),crate::input::edit::movement::MAX_COLUMN);}
  if (*prompt_start()).line==(*super::cursor()).line{(*super::cursor()).col=(*super::cursor()).col.max((*prompt_start()).col);}

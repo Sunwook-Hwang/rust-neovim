@@ -247,8 +247,8 @@ fn internal_format(textwidth: i32, mut second_indent: i32, flags: i32, format_on
                 let cur = cursor_pos();
                 if !((!fo_ins_blank && !has(b'v'))
                     || flags & INSCHAR_FORMAT != 0
-                    || cur.line != (*retired::Insstart()).line
-                    || cur.col >= (*retired::Insstart()).col)
+                    || cur.line != reovim_base::editor_globals::INSSTART.get().line
+                    || cur.col >= reovim_base::editor_globals::INSSTART.get().col)
                 {
                     break;
                 }

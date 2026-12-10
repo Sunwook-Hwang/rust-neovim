@@ -173,9 +173,7 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
         reovim_base::editor_globals::set_can_si_back(false);
         if !end.is_null() {
             *buffer().add(MARKS[0]).cast::<Position>() =
-                *(crate::startup::globals_retired::Insstart
-                    .get()
-                    .cast::<crate::value::mbyte::Position>());
+                reovim_base::editor_globals::INSSTART.get();
             *buffer().add(MARKS[1]).cast::<Position>() =
                 reovim_base::editor_globals::INSSTART_ORIG.get();
             *buffer().add(MARKS[2]).cast::<Position>() = *end;

@@ -41,10 +41,9 @@ controller!(reovim_start_arrow_with_change,(end:*mut Position,end_change:bool)->
 });
 controller!(safe reovim_stop_arrow, () -> i32, h, {
     if reovim_base::editor_globals::arrow_used() {
-        *(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>()) =
-            *cursor();
+        reovim_base::editor_globals::INSSTART.set(*cursor());
         let need_undo = super::with_edit_state(|s| s.ins_need_undo);
-        if (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col
+        if reovim_base::editor_globals::INSSTART.get().col
             > reovim_base::editor_globals::INSSTART_ORIG.get().col
             && !need_undo
         {
@@ -76,5 +75,5 @@ controller!(safe reovim_stop_arrow, () -> i32, h, {
 });
 controller!(safe reovim_echeck_abbr,(character:i32)->bool,h,{
  if *crate::startup::globals_retired::p_paste.get().cast_const().cast::<i32>()!=0||reovim_base::editor_globals::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
-let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line{(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col}else{0})
+let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==reovim_base::editor_globals::INSSTART.get().line{reovim_base::editor_globals::INSSTART.get().col}else{0})
 });

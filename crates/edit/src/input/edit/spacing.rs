@@ -42,11 +42,7 @@ pub fn reovim_ins_tab() -> bool {
         let curbuf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer().cast());
         if super::with_edit_state(|s| s.insstart_blank_vcol)
             == crate::input::edit::movement::MAX_COLUMN
-            && (*cursor()).line
-                == (*(crate::startup::globals_retired::Insstart
-                    .get()
-                    .cast::<crate::value::mbyte::Position>()))
-                .line
+            && (*cursor()).line == reovim_base::editor_globals::INSSTART.get().line
         {
             let vcol = super::ui::reovim_get_nolist_virtcol();
             super::with_edit_state(|s| s.insstart_blank_vcol = vcol);
@@ -166,27 +162,11 @@ pub fn reovim_ins_tab() -> bool {
                 p = p.sub(1);
             }
             if *crate::input::state::state_hf::mode() & 0x100 != 0
-                && first.line
-                    == (*(crate::startup::globals_retired::Insstart
-                        .get()
-                        .cast::<crate::value::mbyte::Position>()))
-                    .line
-                && first.col
-                    < (*(crate::startup::globals_retired::Insstart
-                        .get()
-                        .cast::<crate::value::mbyte::Position>()))
-                    .col
+                && first.line == reovim_base::editor_globals::INSSTART.get().line
+                && first.col < reovim_base::editor_globals::INSSTART.get().col
             {
-                p = p.add(
-                    ((*(crate::startup::globals_retired::Insstart
-                        .get()
-                        .cast::<crate::value::mbyte::Position>()))
-                    .col - first.col) as usize,
-                );
-                first.col = (*(crate::startup::globals_retired::Insstart
-                    .get()
-                    .cast::<crate::value::mbyte::Position>()))
-                .col;
+                p = p.add((reovim_base::editor_globals::INSSTART.get().col - first.col) as usize);
+                first.col = reovim_base::editor_globals::INSSTART.get().col;
             }
             let mut vcol = 0;
             let mut wanted = 0;
@@ -222,21 +202,10 @@ pub fn reovim_ins_tab() -> bool {
                     *p = 9;
                     if change_column < 0 {
                         change_column = first.col;
-                        if first.line
-                            == (*(crate::startup::globals_retired::Insstart
-                                .get()
-                                .cast::<crate::value::mbyte::Position>()))
-                            .line
-                            && first.col
-                                < (*(crate::startup::globals_retired::Insstart
-                                    .get()
-                                    .cast::<crate::value::mbyte::Position>()))
-                                .col
+                        if first.line == reovim_base::editor_globals::INSSTART.get().line
+                            && first.col < reovim_base::editor_globals::INSSTART.get().col
                         {
-                            (*(crate::startup::globals_retired::Insstart
-                                .get()
-                                .cast::<crate::value::mbyte::Position>()))
-                            .col = first.col;
+                            reovim_base::editor_globals::INSSTART.update(|p| p.col = first.col);
                         }
                     }
                 }

@@ -119,7 +119,6 @@ pub(super) mod glob {
     pub(in super::super) const ROWS: GlobalKey<i32> = GlobalKey::new(11);
     pub(in super::super) const FIRST_TAB: GlobalKey<*mut c_void> = GlobalKey::new(21);
     pub(in super::super) const CURRENT_TAB: GlobalKey<*mut c_void> = GlobalKey::new(22);
-    pub(in super::super) const INSSTART: GlobalKey<Position> = GlobalKey::new(23);
     pub(in super::super) const CMDMOD: GlobalKey<i32> = GlobalKey::new(27);
     pub(in super::super) const LAST_CURSORMOVED: GlobalKey<Position> = GlobalKey::new(32);
     pub(in super::super) const LAST_CURSORMOVED_WIN: GlobalKey<*mut c_void> = GlobalKey::new(33);

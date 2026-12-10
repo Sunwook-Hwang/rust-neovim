@@ -198,7 +198,7 @@ movement!(reovim_ins_s_right, (), _h, {
     super::with_edit_state(|s| s.undo_sync.reset());
 });
 fn vertical(start_column: bool, up: bool) {
-    // SAFETY: Single-threaded editor runtime; current window, cursor, and `Insstart` are live.
+    // SAFETY: Single-threaded editor runtime; current window, and cursor are live.
     unsafe {
         let top = *window().add(TOP_LINE_OFFSET).cast::<i32>();
         let fill = *window().add(TOP_FILL_OFFSET).cast::<i32>();
@@ -215,9 +215,7 @@ fn vertical(start_column: bool, up: bool) {
                 crate::input::edit::lifecycle::advance(
                     reovim_state::typed_refs::WindowRef::from_raw_unchecked(window().cast()),
                     crate::input::edit::movement::start_column(
-                        crate::startup::globals_retired::Insstart
-                            .get()
-                            .cast::<crate::value::mbyte::Position>(),
+                        &mut reovim_base::editor_globals::INSSTART.get(),
                     ),
                 );
             }

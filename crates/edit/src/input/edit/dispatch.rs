@@ -199,11 +199,7 @@ fn normal(s: &mut InsertState) {
             }
             if super::with_edit_state(|st| st.insstart_blank_vcol)
                 == crate::input::edit::movement::MAX_COLUMN
-                && (*super::cursor()).line
-                    == (*(crate::startup::globals_retired::Insstart
-                        .get()
-                        .cast::<crate::value::mbyte::Position>()))
-                    .line
+                && (*super::cursor()).line == reovim_base::editor_globals::INSSTART.get().line
             {
                 let vcol = super::ui::reovim_get_nolist_virtcol();
                 super::with_edit_state(|st| st.insstart_blank_vcol = vcol);
