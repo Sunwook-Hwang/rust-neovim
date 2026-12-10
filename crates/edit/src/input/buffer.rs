@@ -127,11 +127,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn disable_available() -> ConstGlobal<bool> {
-        ConstGlobal(buffer_hf::disable_available())
-    }
-
-    #[inline(always)]
     pub(super) fn show_commands() -> ConstGlobal<i32> {
         ConstGlobal(buffer_hf::show_commands())
     }
@@ -1972,7 +1967,6 @@ export!(safe reovim_vpeekc_any,()->i32,h,{
     if character == 0 && host::typebuf().with(|tb| tb.length) > 0 { 27 } else { character }
 });
 export!(safe reovim_char_avail,()->bool,h,{
-    if host::disable_available().get() { return false; }
     host::no_mapping().add(1);
     let character = peek();
     host::no_mapping().add(-1);

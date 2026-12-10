@@ -1278,7 +1278,6 @@ pub static tab_page_click_defs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8
 pub static tabpage_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static tc_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static tcl_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static test_disable_char_avail: Align8<4> = Align8([0; 4]);
 #[unsafe(no_mangle)]
 pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

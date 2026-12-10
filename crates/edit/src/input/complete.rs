@@ -1189,7 +1189,6 @@ pub(crate) mod host {
         pub(super) global_thesaurus_bytes: &'static [u8],
         pub(super) global_tfu_nonempty: bool,
         pub(super) global_tsrfu_nonempty: bool,
-        pub(super) disable_available: bool,
         pub(super) key_typed: bool,
         pub(super) first_ignored_key: i32,
     }
@@ -1236,7 +1235,6 @@ pub(crate) mod host {
                     global_thesaurus_bytes: cstr_bytes_opt(g_tsrfu).unwrap_or(&[]),
                     global_tfu_nonempty: !g_tfu.is_null() && *g_tfu != 0,
                     global_tsrfu_nonempty: !g_tsrfu.is_null() && *g_tsrfu != 0,
-                    disable_available: *crate::input::buffer::buffer_hf::disable_available(),
                     key_typed: reovim_base::editor_globals::key_typed(),
                     first_ignored_key: crate::input::buffer::buffer_hf::ignored_keys()[0],
                 }
@@ -6840,7 +6838,7 @@ pub fn reovim_ins_compl_check_keys(frequency: i32, in_function: bool) {
     }
     let mut character = super::buffer::reovim_vpeekc_any();
     let g = host::ComplGlobals::read();
-    if character != 0 && !g.disable_available {
+    if character != 0 {
         if reovim_vim_is_ctrl_x_key(character) && !matches!(character, 24 | 18) {
             character = super::buffer::reovim_safe_vgetc();
             compl_state(|s| s.shown_direction.set(ins_compl_key2dir(character)));

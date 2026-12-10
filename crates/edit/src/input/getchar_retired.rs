@@ -405,10 +405,6 @@ pub mod buffer_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn disable_available() -> *const bool {
-        (&raw const crate::startup::globals_retired::test_disable_char_avail).cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn no_mapping() -> *mut i32 {
         crate::startup::globals_retired::no_mapping
             .get()
