@@ -358,8 +358,6 @@ pub static grid_line_buf_attr: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]
 pub static grid_line_buf_char: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static highlight_attr: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
 pub static highlight_attr_last: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
-pub static highlight_stlnc: SyncCell<Align8<36>> = SyncCell::new(Align8([0; 36]));
-pub static highlight_user: SyncCell<Align8<36>> = SyncCell::new(Align8([0; 36]));
 pub static hl_attr_active: SyncCell<MutPtr> = SyncCell::new(MutPtr(highlight_attr.get().cast()));
 pub static hl_mode_str: [Ptr; 4] = [
     cstr(b"\0"),

@@ -104,7 +104,7 @@ pub struct ColorName {
 }
 pub const COLORS_COUNT: usize = 708;
 pub(crate) use host::*;
-pub use host::{colors, inactive_attributes, user_attributes};
+pub use host::colors;
 pub(crate) mod host {
     pub use super::retired::host_fns::*;
     use super::*;
@@ -145,16 +145,6 @@ pub(crate) mod host {
         crate::startup::globals_retired::p_bg
             .get()
             .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub fn user_attributes() -> *mut i32 {
-        crate::startup::globals_retired::highlight_user.get().cast()
-    }
-    #[inline(always)]
-    pub fn inactive_attributes() -> *mut i32 {
-        crate::startup::globals_retired::highlight_stlnc
-            .get()
             .cast()
     }
 }
@@ -831,8 +821,11 @@ pub unsafe extern "C" fn reovim_highlight_color(id: i32, what: *const u8, mode: 
         ptr::null()
     }
 }
+/// Builds temporary group `count + index` from `id` relative to `status` on top
+/// of `alternate` (or the `hlf` builtin attr) and returns its attr.
+///
 /// # Safety
-/// Native array has room for the temporary groups and table output entry.
+/// `host::highlight_attrs()` must be valid at `hlf`.
 pub unsafe extern "C" fn reovim_combine_stl_hlt(
     id: i32,
     status: i32,
@@ -840,9 +833,8 @@ pub unsafe extern "C" fn reovim_combine_stl_hlt(
     count: i32,
     index: i32,
     hlf: i32,
-    table: *mut i32,
-) {
-    // SAFETY: `table` is writable at `index` and `host::highlight_attrs()` is valid at `hlf`.
+) -> i32 {
+    // SAFETY: `host::highlight_attrs()` is valid at `hlf`.
     unsafe {
         let mut destination = if alternate == 0 {
             let mut g = Group::zeroed();
@@ -876,7 +868,7 @@ pub unsafe extern "C" fn reovim_combine_stl_hlt(
         host::ensure_group_len((count + index + 1) as usize);
         host::set_group(count + index, destination);
         set_attr(count + index);
-        *table.add(index as usize) = boundary::reovim_group_syn_id2attr(count + index + 1);
+        boundary::reovim_group_syn_id2attr(count + index + 1)
     }
 }
 
@@ -1441,19 +1433,22 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
             let name = [b'U', b's', b'e', b'r', b'1' + i as u8];
             let id = lookup_slice(&name);
             if id == 0 {
-                *host::user_attributes().add(i) = 0;
-                *host::inactive_attributes().add(i) = 0;
+                reovim_base::editor_globals::HIGHLIGHT_USER.set(i, 0);
+                reovim_base::editor_globals::HIGHLIGHT_STLNC.set(i, 0);
             } else {
                 let mut optional = false;
-                *host::user_attributes().add(i) = reovim_syn_ns_id2attr(-1, id, &mut optional);
-                reovim_combine_stl_hlt(
-                    id,
-                    status,
-                    inactive_status,
-                    count,
-                    i as i32,
-                    host::inactive_status_group(),
-                    host::inactive_attributes(),
+                reovim_base::editor_globals::HIGHLIGHT_USER
+                    .set(i, reovim_syn_ns_id2attr(-1, id, &mut optional));
+                reovim_base::editor_globals::HIGHLIGHT_STLNC.set(
+                    i,
+                    reovim_combine_stl_hlt(
+                        id,
+                        status,
+                        inactive_status,
+                        count,
+                        i as i32,
+                        host::inactive_status_group(),
+                    ),
                 );
             }
         }

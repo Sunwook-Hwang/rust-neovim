@@ -963,11 +963,11 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             current_group = -rec.user_highlight;
         } else {
             let attributes = if let Some(wl) = win_opt && win != *crate::value::window::host::current_win() && wl.read(win::STATUS_HEIGHT) != 0 {
-                crate::highlight_group::inactive_attributes()
-            } else { crate::highlight_group::user_attributes() };
+                &reovim_base::editor_globals::HIGHLIGHT_STLNC
+            } else { &reovim_base::editor_globals::HIGHLIGHT_USER };
             let mut name = *b"User0";
             name[4] = (rec.user_highlight as u8).wrapping_add(b'0');
-            current_attribute = *attributes.add((rec.user_highlight - 1) as usize);
+            current_attribute = attributes.get((rec.user_highlight - 1) as usize);
             current_group = crate::highlight_group::reovim_syn_name2id_len(name.as_ptr(), name.len());
         }
         if current_attribute != attribute { current_attribute = crate::highlight::core::hl_combine_attr_safe(attribute, current_attribute); }

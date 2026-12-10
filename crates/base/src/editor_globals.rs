@@ -213,6 +213,35 @@ pub fn set_chdir_by_autochdir(value: bool) {
     CHDIR_BY_AUTOCHDIR.store(value, Ordering::Relaxed);
 }
 
+/// Highlight attrs of the `User1`..`User9` groups for `%1*`..`%9*` in
+/// 'statusline' and friends, one table per window state.
+pub struct UserHlAttrs([AtomicI32; 9]);
+
+impl UserHlAttrs {
+    const fn new() -> Self {
+        Self([const { AtomicI32::new(0) }; 9])
+    }
+
+    /// Attr for `User{index + 1}`; `index` must be below 9.
+    #[inline]
+    pub fn get(&self, index: usize) -> i32 {
+        self.0[index].load(Ordering::Relaxed)
+    }
+
+    /// Store the attr for `User{index + 1}`; `index` must be below 9.
+    #[inline]
+    pub fn set(&self, index: usize, attr: i32) {
+        self.0[index].store(attr, Ordering::Relaxed);
+    }
+}
+
+/// `User1`..`User9` attrs for the current window's status line (`highlight_user`).
+pub static HIGHLIGHT_USER: UserHlAttrs = UserHlAttrs::new();
+
+/// `User1`..`User9` attrs combined with `StatusLineNC` for other windows'
+/// status lines (`highlight_stlnc`).
+pub static HIGHLIGHT_STLNC: UserHlAttrs = UserHlAttrs::new();
+
 /// Start of the Visual area (`VIsual`); the other end is the cursor. Only
 /// meaningful while Visual mode is active or for `gv`-style reselection.
 pub static VISUAL: PositionCell = PositionCell::new();
@@ -3806,6 +3835,14 @@ mod tests {
         set_chdir_by_autochdir(false);
         assert_eq!(last_chdir_reason(), None);
         set_chdir_by_autochdir(saved);
+    }
+
+    #[test]
+    fn user_hl_attrs_set_get_per_slot() {
+        let table = UserHlAttrs::new();
+        table.set(0, 7);
+        table.set(8, 42);
+        assert_eq!((table.get(0), table.get(1), table.get(8)), (7, 0, 42));
     }
 
     #[test]
