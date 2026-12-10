@@ -323,7 +323,6 @@ pub mod native {
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::startup::globals_retired::typebuf;
-    pub(crate) use crate::startup::globals_retired::wild_menu_showing;
     pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
     pub(crate) unsafe extern "C" fn find_win_by_nr_or_id(a0: *mut Value) -> *mut u8 {
         // SAFETY: `a0` points to a valid initialized `Value` on the editor main thread.

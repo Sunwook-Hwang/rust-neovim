@@ -322,11 +322,11 @@ pub(crate) fn reovim_builtin_pumvisible(ret: &mut Value) {
 }
 
 pub(crate) fn reovim_builtin_wildmenumode(ret: &mut Value) {
-    // SAFETY: `wild_menu`, `state`, and `reovim_cmdline_pum_active` query main-thread editor globals.
-    let active = unsafe {
-        *bfr::wild_menu() != 0
-            || (*bfr::state() & COMMAND_MODE != 0 && crate::completion::reovim_cmdline_pum_active())
-    };
+    let active = reovim_base::editor_globals::wild_menu_showing() != 0
+        // SAFETY: `state` and `reovim_cmdline_pum_active` query main-thread editor globals.
+        || unsafe {
+            *bfr::state() & COMMAND_MODE != 0 && crate::completion::reovim_cmdline_pum_active()
+        };
     if active {
         safe_tv::set_number(ret, 1);
     }

@@ -1966,7 +1966,6 @@ pub static virtual_op: SyncCell<Align8<8>> =
     SyncCell::new(Align8([255, 255, 255, 255, 0, 0, 0, 0]));
 pub static vop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static where_paste_started: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
-pub static wild_menu_showing: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static win_extmark_arr: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static win_opt_idx: Align8<204> = Align8([

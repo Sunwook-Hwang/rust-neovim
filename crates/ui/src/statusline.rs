@@ -119,13 +119,6 @@ pub(crate) mod status_hf {
         retired::set_custom_busy(v);
     }
     #[inline(always)]
-    pub(crate) fn wildmenu_showing() -> *const i32 {
-        crate::startup::globals_retired::wild_menu_showing
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn name_buffer() -> *mut u8 {
         crate::startup::globals_retired::NameBuff.get().cast()
     }
@@ -627,7 +620,7 @@ export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), {
 export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
     let s = &*status_hf::screen();
     let global = crate::value::window::reovim_global_stl_height() > 0;
-    if status_hf::status_busy() || (*status_hf::wildmenu_showing() != 0 && !crate::ui::reovim_ui_has(3)) { return; }
+    if status_hf::status_busy() || (reovim_base::editor_globals::wild_menu_showing() != 0 && !crate::ui::reovim_ui_has(3)) { return; }
     status_hf::set_status_busy(true);
     let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
     win_mut.set_redr_status(false);

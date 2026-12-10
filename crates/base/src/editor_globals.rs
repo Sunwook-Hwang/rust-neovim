@@ -251,6 +251,7 @@ static NEED_DIFF_REDRAW: AtomicBool = AtomicBool::new(false);
 static REDIR_OFF: AtomicBool = AtomicBool::new(false);
 static NVIM_TESTING: AtomicBool = AtomicBool::new(false);
 static SUPPRESS_ERRTHROW: AtomicBool = AtomicBool::new(false);
+static WILD_MENU_SHOWING: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3314,6 +3315,18 @@ pub fn set_suppress_errthrow(value: bool) {
     SUPPRESS_ERRTHROW.store(value, Ordering::Relaxed);
 }
 
+/// Wildmenu display state: 0 hidden, 1 on the status line, 2 on the message grid (`wild_menu_showing`).
+#[inline]
+pub fn wild_menu_showing() -> i32 {
+    WILD_MENU_SHOWING.load(Ordering::Relaxed)
+}
+
+/// Set the wildmenu display state (`wild_menu_showing`).
+#[inline]
+pub fn set_wild_menu_showing(value: i32) {
+    WILD_MENU_SHOWING.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4624,6 +4637,15 @@ mod tests {
         set_suppress_errthrow(false);
         assert!(!suppress_errthrow());
         set_suppress_errthrow(base);
+    }
+
+    #[test]
+    fn wild_menu_showing_roundtrip() {
+        let base = wild_menu_showing();
+        set_wild_menu_showing(base + 5);
+        assert_eq!(wild_menu_showing(), base + 5);
+        set_wild_menu_showing(base);
+        assert_eq!(wild_menu_showing(), base);
     }
 
     #[test]

@@ -151,7 +151,6 @@ pub(crate) use crate::startup::globals_retired::tc_flags;
 use crate::startup::globals_retired::textlock;
 use crate::startup::globals_retired::typebuf;
 pub(crate) use crate::startup::globals_retired::ve_flags;
-use crate::startup::globals_retired::wild_menu_showing;
 use crate::startup::globals_retired::wim_flags;
 use crate::startup::globals_retired::wop_flags;
 use crate::value::abi_types::exestack;
@@ -1775,10 +1774,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn completion_too_many() -> *const u8 {
         c"E77: Too many file names".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn wildmenu_showing() -> *mut i32 {
-        wild_menu_showing.get().cast()
     }
     #[inline(always)]
     pub fn star_literal_contexts() -> *const i32 {
