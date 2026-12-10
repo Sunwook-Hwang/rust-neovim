@@ -23,8 +23,7 @@ impl NormalEvents {
     fn watching(&self, event: i32) -> bool {
         // SAFETY: Main-thread editor runtime; `finish_op` and autocmd tables are live.
         unsafe {
-            !*crate::value::normal_mode::host::finish_op()
-                && dispatch::reovim_autocmd_has_event(event)
+            !reovim_base::editor_globals::finish_op() && dispatch::reovim_autocmd_has_event(event)
         }
     }
 
@@ -112,7 +111,7 @@ pub fn reovim_normal_check_change_events(host: &NormalEvents) {
     host.text_changed();
     // SAFETY: Main-thread editor runtime; `finish_op` and window state are live.
     unsafe {
-        if !*crate::value::normal_mode::host::finish_op() {
+        if !reovim_base::editor_globals::finish_op() {
             window::reovim_may_trigger_win_scrolled_resized();
         }
     }

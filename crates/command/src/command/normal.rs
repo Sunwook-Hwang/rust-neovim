@@ -307,7 +307,7 @@ pub(crate) extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
         ptr::addr_of_mut!((*saved).restart).write(reovim_base::editor_globals::restart_edit());
         ptr::addr_of_mut!((*saved).did_out).write(reovim_base::editor_globals::msg_didout());
         ptr::addr_of_mut!((*saved).state).write(*native::state());
-        ptr::addr_of_mut!((*saved).finish).write(*native::finish());
+        ptr::addr_of_mut!((*saved).finish).write(reovim_base::editor_globals::finish_op());
         ptr::addr_of_mut!((*saved).count).write(reovim_base::editor_globals::opcount());
         ptr::addr_of_mut!((*saved).register).write(reovim_base::editor_globals::reg_executing());
         ptr::addr_of_mut!((*saved).pending_register)
@@ -329,7 +329,7 @@ pub(crate) extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
         } else {
             reovim_base::editor_globals::set_restart_edit(saved.restart);
         }
-        *native::finish() = saved.finish;
+        reovim_base::editor_globals::set_finish_op(saved.finish);
         reovim_base::editor_globals::set_opcount(saved.count);
         reovim_base::editor_globals::set_reg_executing(saved.register);
         reovim_base::editor_globals::set_pending_end_reg_executing(i32::from(
@@ -432,7 +432,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
     // SAFETY: Main-thread typeahead and interrupt globals are initialized.
     unsafe {
         let mut op = Operator::default();
-        *native::finish() = false;
+        reovim_base::editor_globals::set_finish_op(false);
         loop {
             let available = !super::ex_docmd_retired::stuff_empty()
                 || ((typed || super::ex_docmd_retired::typebuf_typed() == 0)

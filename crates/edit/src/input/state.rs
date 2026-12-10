@@ -55,7 +55,7 @@ impl StateGlobals {
                 virtual_operation: *state_hf::virtual_operation(),
                 visual_active: *state_hf::visual_active(),
                 visual_select: reovim_base::editor_globals::visual_select(),
-                finish_operation: *state_hf::finish_operation(),
+                finish_operation: reovim_base::editor_globals::finish_op(),
                 typeahead_length: *state_hf::typeahead_length(),
                 typeahead_change: *state_hf::typeahead_change(),
                 is_terminal_buf,

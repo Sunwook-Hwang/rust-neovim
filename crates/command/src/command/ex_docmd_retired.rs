@@ -1812,12 +1812,6 @@ pub mod normal_native {
         crate::startup::globals_retired::State.get().cast::<i32>()
     }
     #[inline]
-    pub(crate) fn finish() -> *mut bool {
-        crate::startup::globals_retired::finish_op
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn type_buffer() -> *const crate::value::abi_types::TypeBuffer {
         (crate::startup::globals_retired::typebuf
             .get()

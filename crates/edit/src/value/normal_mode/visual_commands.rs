@@ -25,7 +25,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
         if (*oa).operation != OP_NOP {
             (*oa).force = mode;
             reovim_base::editor_globals::set_motion_force(mode);
-            *crate::value::normal_mode::host::finish_op() = false;
+            reovim_base::editor_globals::set_finish_op(false);
             return;
         }
         reovim_base::editor_globals::set_visual_select(cap.argument != 0);

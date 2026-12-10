@@ -407,7 +407,7 @@ pub fn reovim_nv_zet(cap: &mut Command) {
                     *enabled() = 1;
                     if key == Some(b'F') && (*oa).operation == 19 {
                         nv_operator(cap);
-                        *crate::value::normal_mode::host::finish_op() = true;
+                        reovim_base::editor_globals::set_finish_op(true);
                     }
                 } else {
                     clearopbeep(&mut *oa);

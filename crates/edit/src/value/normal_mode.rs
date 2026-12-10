@@ -64,10 +64,6 @@ fn selection_first_byte() -> Option<u8> {
     })
 }
 
-fn finish_op_active() -> bool {
-    retired::callbacks::read_global::<bool, _>(&crate::startup::globals_retired::finish_op)
-}
-
 fn swap_editor_state(new_state: i32) -> i32 {
     retired::callbacks::swap_global(&crate::startup::globals_retired::State, new_state)
 }
@@ -506,7 +502,7 @@ impl Drop for CurrentOapGuard {
 /// Includes typing a count or a register name.
 pub fn reovim_op_pending() -> bool {
     let cur = with_normal_runtime(|s| s.current_oap);
-    let finish_op = finish_op_active();
+    let finish_op = reovim_base::editor_globals::finish_op();
     // SAFETY: `cur` is either null or points to a live `OperatorArguments` on the main thread.
     let oap = unsafe { cur.cast::<OperatorArguments>().as_ref() };
     let snapshot = match oap {

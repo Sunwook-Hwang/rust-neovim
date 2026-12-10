@@ -177,7 +177,7 @@ fn normal_finish_command(s: &mut NormalState) {
     unsafe {
         let mut visual_op = false;
         if !s.command_finished {
-            if !*crate::value::normal_mode::host::finish_op()
+            if !reovim_base::editor_globals::finish_op()
                 && s.oa.operation == OP_NOP
                 && command_flags(s.idx) & 0x100 == 0
             {
@@ -203,12 +203,12 @@ fn normal_finish_command(s: &mut NormalState) {
             }
         }
         reovim_base::editor_globals::set_msg_nowait(false);
-        if *crate::value::normal_mode::host::finish_op() || visual_op {
+        if reovim_base::editor_globals::finish_op() || visual_op {
             reset_register();
         }
-        let finished = *crate::value::normal_mode::host::finish_op();
+        let finished = reovim_base::editor_globals::finish_op();
         if s.oa.operation == OP_NOP {
-            *crate::value::normal_mode::host::finish_op() = false;
+            reovim_base::editor_globals::set_finish_op(false);
             crate::value::normal_mode::retired::may_trigger_modechanged();
         }
         if finished

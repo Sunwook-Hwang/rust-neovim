@@ -860,7 +860,7 @@ pub(in crate::value::normal_mode) fn record(c: i32) -> bool {
 }
 pub(in crate::value::normal_mode) fn handle_k_event() {
     crate::input::state::reovim_state_handle_k_event();
-    write_global(&globals::finish_op, false);
+    reovim_base::editor_globals::set_finish_op(false);
 }
 pub(in crate::value::normal_mode) fn ve_all() -> bool {
     curwin_ve_flags() == VE_FLAG_ALL

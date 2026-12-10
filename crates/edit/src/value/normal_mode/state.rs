@@ -99,14 +99,6 @@ pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
     crate::input::state::reovim_state_enter(&mut storage.state);
 }
 
-fn finish_op_replace(finishing: bool) -> bool {
-    swap_global(&globals::finish_op, finishing)
-}
-
-fn finish_op_active() -> bool {
-    read_global::<bool, _>(&globals::finish_op)
-}
-
 fn replace_mode_state(new_state: i32) -> i32 {
     swap_global(&globals::State, new_state)
 }
@@ -173,11 +165,11 @@ fn normal_prepare(s: &mut NormalState) {
     s.ca.operator = &raw mut s.oa;
     s.ca.operator_count = reovim_base::editor_globals::opcount();
     let finishing = s.oa.operation != OP_NOP;
-    if finish_op_replace(finishing) != finishing {
+    if reovim_base::editor_globals::replace_finish_op(finishing) != finishing {
         ui_cursor_shape();
     }
     crate::input::state::reovim_may_trigger_modechanged();
-    s.set_prevcount = !finish_op_active() && s.oa.register == 0;
+    s.set_prevcount = !reovim_base::editor_globals::finish_op() && s.oa.register == 0;
     if s.set_prevcount {
         s.ca.operator_count = 0;
     }

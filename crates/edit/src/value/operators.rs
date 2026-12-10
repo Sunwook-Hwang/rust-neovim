@@ -2327,9 +2327,9 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
     }
 
     // Reset finish_op now, don't want it set inside edit().
-    let save_finish_op = swap_global(&crate::startup::globals_retired::finish_op, false);
+    let save_finish_op = reovim_base::editor_globals::replace_finish_op(false);
     let r = crate::input::edit::machine::reovim_edit(0, false, 1);
-    write_global(&crate::startup::globals_retired::finish_op, save_finish_op);
+    reovim_base::editor_globals::set_finish_op(save_finish_op);
     let retval = i32::from(r);
 
     // In Visual block mode, handle copying the new text to all lines of the
@@ -4582,7 +4582,7 @@ fn adjust_exclusive_linewise_end(oap: &mut OperatorArguments, cap_retval: i32) {
 fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
     let lbr_saved = curwin_live().read(win::LINEBREAK) != 0;
     let old_cursor = cursor_pos();
-    let finish_op: bool = read_global(&crate::startup::globals_retired::finish_op);
+    let finish_op = reovim_base::editor_globals::finish_op();
     let visual_active: bool = read_global(&crate::startup::globals_retired::VIsual_active);
 
     // SAFETY: `cap.operator` is a live `OperatorArguments` for the duration of this call;

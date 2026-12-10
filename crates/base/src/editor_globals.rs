@@ -236,6 +236,7 @@ static REG_RECORDED: AtomicI32 = AtomicI32::new(0);
 static KM_STARTSEL: AtomicBool = AtomicBool::new(false);
 static MOUSE_DRAGGING: AtomicI32 = AtomicI32::new(0);
 static VISUAL_SELECT: AtomicBool = AtomicBool::new(false);
+static FINISH_OP: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3094,6 +3095,25 @@ pub fn set_visual_select(value: bool) {
     VISUAL_SELECT.store(value, Ordering::Relaxed);
 }
 
+/// Whether an operator is pending and the next motion finishes it (`finish_op`).
+#[inline]
+pub fn finish_op() -> bool {
+    FINISH_OP.load(Ordering::Relaxed)
+}
+
+/// Set `finish_op`.
+#[inline]
+pub fn set_finish_op(value: bool) {
+    FINISH_OP.store(value, Ordering::Relaxed);
+}
+
+/// Set `finish_op` to `value` and return the previous value (save/restore
+/// around nested operator or Insert-mode execution).
+#[inline]
+pub fn replace_finish_op(value: bool) -> bool {
+    FINISH_OP.swap(value, Ordering::Relaxed)
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4251,6 +4271,18 @@ mod tests {
         set_visual_select(false);
         assert!(!visual_select());
         set_visual_select(base);
+    }
+
+    #[test]
+    fn finish_op_set_clear_roundtrip() {
+        let base = finish_op();
+        set_finish_op(true);
+        assert!(finish_op());
+        set_finish_op(false);
+        assert!(!finish_op());
+        assert!(!replace_finish_op(true));
+        assert!(replace_finish_op(false));
+        set_finish_op(base);
     }
 
     #[test]

@@ -147,11 +147,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn finish_operation() -> MutGlobal<bool> {
-        MutGlobal(crate::input::state::state_hf::finish_operation().cast_mut())
-    }
-
-    #[inline(always)]
     pub(super) fn key_typed() -> ConstGlobal<bool> {
         ConstGlobal(buffer_hf::key_typed())
     }
@@ -2125,13 +2120,13 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
         let mut operator = crate::cursor::mouse::control::empty_operator_arguments();
         let saved_mode = host::mode().get();
         let saved_restart = reovim_base::editor_globals::restart_edit();
-        let saved_operation = host::finish_operation().get();
+        let saved_operation = reovim_base::editor_globals::finish_op();
         let saved_scroll = reovim_base::editor_globals::msg_scroll();
         host::mode().set(1);
         reovim_base::editor_globals::set_msg_scroll(0);
         reovim_base::editor_globals::set_restart_edit(0);
         crate::value::operators::reovim_clear_oparg((&raw mut operator).cast());
-        host::finish_operation().set(false);
+        reovim_base::editor_globals::set_finish_op(false);
         let old_script = retired::with_getchar_state(|s| s.curscript);
         loop {
             host::update_topline();crate::value::normal_mode::state::reovim_normal_cmd(&mut operator,false);reovim_vpeekc();
@@ -2140,7 +2135,7 @@ export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
         host::mode().set(saved_mode);
         reovim_base::editor_globals::set_msg_scroll(saved_scroll);
         reovim_base::editor_globals::set_restart_edit(saved_restart);
-        host::finish_operation().set(saved_operation);
+        reovim_base::editor_globals::set_finish_op(saved_operation);
     }
 });
 

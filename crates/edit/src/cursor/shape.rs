@@ -37,13 +37,6 @@ fn state_ptr() -> *const i32 {
         .cast()
 }
 #[inline]
-fn finish_operator_ptr() -> *const bool {
-    crate::startup::globals_retired::finish_op
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn visual_ptr() -> *const bool {
     crate::startup::globals_retired::VIsual_active
         .get()
@@ -452,7 +445,7 @@ pub unsafe fn reovim_cursor_get_mode_idx() -> i32 {
             } else {
                 5
             }
-        } else if *finish_operator_ptr() {
+        } else if reovim_base::editor_globals::finish_op() {
             7
         } else if *visual_ptr() {
             if **selection_ptr() == b'e' { 8 } else { 1 }

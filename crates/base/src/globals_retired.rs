@@ -926,7 +926,6 @@ pub static escape_chars: SyncCell<MutPtr> = SyncCell::new(cstr_mut(b" \t\\\"|\0"
 pub static exiting: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static fdo_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static fenc_default: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static finish_op: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static first_tabpage: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static firstbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static firstwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

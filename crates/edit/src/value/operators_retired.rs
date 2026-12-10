@@ -52,10 +52,6 @@ impl Default for Typval {
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
 #[inline]
-pub(super) fn finish_op() -> *mut bool {
-    crate::startup::globals_retired::finish_op.get().cast()
-}
-#[inline]
 fn e_invarg() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_invarg).cast()
 }
@@ -423,8 +419,7 @@ impl OpfuncCallGuard {
     fn enter() -> Self {
         let saved_virtual_op =
             super::swap_global(&crate::startup::globals_retired::virtual_op, K_NONE);
-        let saved_finish_op =
-            super::swap_global(&crate::startup::globals_retired::finish_op, false);
+        let saved_finish_op = reovim_base::editor_globals::replace_finish_op(false);
         Self {
             saved_virtual_op,
             saved_finish_op,
@@ -438,10 +433,7 @@ impl Drop for OpfuncCallGuard {
             &crate::startup::globals_retired::virtual_op,
             self.saved_virtual_op,
         );
-        super::write_global(
-            &crate::startup::globals_retired::finish_op,
-            self.saved_finish_op,
-        );
+        reovim_base::editor_globals::set_finish_op(self.saved_finish_op);
     }
 }
 
@@ -1455,10 +1447,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn cap_retval() -> usize {
         CAP_RETVAL
-    }
-    #[inline(always)]
-    pub(crate) fn finish_op() -> *const bool {
-        (&raw mut (*super::finish_op())).cast_const()
     }
     #[inline(always)]
     pub(crate) fn key_typed() -> *const bool {

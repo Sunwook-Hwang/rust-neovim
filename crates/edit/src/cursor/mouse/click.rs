@@ -142,10 +142,7 @@ pub fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
                 .cast::<i32>(),
             *crate::value::window::host::visual_active(),
             reovim_base::editor_globals::visual_select(),
-            *crate::startup::globals_retired::finish_op
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::finish_op(),
         );
         with_mouse_state(|s| s.got_click = false);
         flags

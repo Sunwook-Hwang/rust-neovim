@@ -1921,7 +1921,7 @@ pub fn reovim_pum_show_popupmenu(menu: &mut crate::menu::ownership::Menu) {
                     .cast_const()
                     .cast::<bool>(),
                 reovim_base::editor_globals::visual_select(),
-                *globals_retired::finish_op.get().cast_const().cast::<bool>(),
+                reovim_base::editor_globals::finish_op(),
             );
             let mut entries = PopupMenuEntries::new();
             let mut entry = menu.children;

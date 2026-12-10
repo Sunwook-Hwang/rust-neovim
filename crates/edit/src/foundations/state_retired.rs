@@ -11,7 +11,7 @@ use crate::input::state::{
 use core::ffi::c_void;
 
 use crate::startup::globals_retired::{
-    State, VIsual_active, curbuf, finish_op, last_mode, main_loop, typebuf, virtual_op,
+    State, VIsual_active, curbuf, last_mode, main_loop, typebuf, virtual_op,
 };
 
 // offsetof(Loop, events)
@@ -65,10 +65,6 @@ pub(crate) mod state_hf {
     #[inline(always)]
     pub(crate) fn visual_active() -> *const bool {
         VIsual_active.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn finish_operation() -> *const bool {
-        finish_op.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn buffer() -> *const *mut c_void {
