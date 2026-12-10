@@ -1983,7 +1983,6 @@ pub static top_bot_msg: Align8<37> = Align8([
 ]);
 pub static topframe: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static tpf_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static trylevel: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static typebuf: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static typebuf_was_filled: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static ui_client_forward_stdin: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));

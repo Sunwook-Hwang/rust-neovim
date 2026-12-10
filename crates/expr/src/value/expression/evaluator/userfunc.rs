@@ -3712,7 +3712,6 @@ pub struct SavedRedo {
 #[repr(C)]
 pub struct UserRuntime {
     max_depth: *const i64,
-    try_level: *const i32,
     no_wait: *mut i32,
 }
 fn verbose_value(value: &mut Value, returning: bool) {
@@ -3896,7 +3895,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let context = *fn_host::script_context();
         *fn_host::script_context().cast_mut() = (*fp).script;
         let saved_error = with_did_emsg_mut(|d| core::mem::replace(d, 0));
-        if failed_default && ((*fp).flags & FC_ABORT != 0 || *r.try_level>0){with_did_emsg_mut(|d| *d = 1);}
+        if failed_default && ((*fp).flags & FC_ABORT != 0 || reovim_base::editor_globals::trylevel()>0){with_did_emsg_mut(|d| *d = 1);}
         else if lambda{if let Some(&line_ptr) = ga_ptrs::<u8>(&(*fp).lines).first() {let mut expression=line_ptr.add(7);reovim_base::editor_globals::add_ex_nesting_level(1);let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(&mut expression,result,&mut eval);reovim_base::editor_globals::add_ex_nesting_level(-1);}}
         else if !vm::try_run(&mut *fc, &*fp, if count <= 0 || args.is_null() { &[] } else { core::slice::from_raw_parts(args, count as usize) }){crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(ptr::null_mut(), Some(reovim_user_get_func_line), fc.cast(), retired::DOCMD_FUNC_FLAGS);}
         if let Some(cur) = fn_host::current_call().as_mut() {

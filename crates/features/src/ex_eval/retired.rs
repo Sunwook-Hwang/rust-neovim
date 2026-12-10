@@ -404,12 +404,6 @@ pub mod exc {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub fn try_level() -> *mut i32 {
-        crate::startup::globals_retired::trylevel
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn errors() -> *mut i32 {
         crate::startup::globals_retired::did_emsg
             .get()

@@ -30,7 +30,7 @@ macro_rules! export_safe {
 }
 export_safe!(pub reovim_aborting,()->bool,{(*exc::errors()!=0 && *exc::force_abort()) || *exc::interrupted() || *exc::thrown()});
 export_safe!(pub reovim_update_force_abort,()->(),{if exc::get_cause_abort() {*exc::force_abort()=true;}});
-export_safe!(pub reovim_should_abort,(result:i32)->bool,{(result==0 && *exc::try_level()!=0 && *exc::silent()==0) || reovim_aborting()});
+export_safe!(pub reovim_should_abort,(result:i32)->bool,{(result==0 && reovim_base::editor_globals::trylevel()!=0 && *exc::silent()==0) || reovim_aborting()});
 export_safe!(pub reovim_aborted_in_try,()->bool,{*exc::force_abort()});
 export_safe!(pub(crate) reovim_discard_pending_return,(value:*mut Value)->(),{reovim_tv_free(value);});
 export_safe!(pub(crate) reovim_free_msglist,(messages:*mut Message)->(),{
@@ -51,7 +51,7 @@ export_safe!(pub(crate) reovim_exception_state_save,(state:*mut ExceptionState)-
     (*state).current= *exc::current();
     (*state).thrown= *exc::thrown();
     (*state).rethrow= reovim_base::editor_globals::need_rethrow();
-    (*state).try_level= *exc::try_level();
+    (*state).try_level= reovim_base::editor_globals::trylevel();
     (*state).errors= *exc::errors();
 });
 export_safe!(pub(crate) reovim_exception_state_restore,(state:*const ExceptionState)->(),{
@@ -59,11 +59,11 @@ export_safe!(pub(crate) reovim_exception_state_restore,(state:*const ExceptionSt
     *exc::current()=(*state).current;
     *exc::thrown()=(*state).thrown;
     reovim_base::editor_globals::set_need_rethrow((*state).rethrow);
-    *exc::try_level()=(*state).try_level;
+    reovim_base::editor_globals::set_trylevel((*state).try_level);
     *exc::errors()=(*state).errors;
 });
 export_safe!(pub reovim_exception_state_clear,()->(),{
-    *exc::current()=ptr::null_mut();*exc::thrown()=false;reovim_base::editor_globals::set_need_rethrow(false);*exc::try_level()=0;*exc::errors()=0;
+    *exc::current()=ptr::null_mut();*exc::thrown()=false;reovim_base::editor_globals::set_need_rethrow(false);reovim_base::editor_globals::set_trylevel(0);*exc::errors()=0;
 });
 /// Which nesting counter `rewind_conditionals` decrements while popping `ConditionalStack`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

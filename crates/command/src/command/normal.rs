@@ -347,8 +347,8 @@ pub(crate) extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
 pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
     // SAFETY: `saved` points to valid `DebugState` storage and main-thread debug globals are live.
     unsafe {
-        ptr::addr_of_mut!((*saved).try_level).write(*ex_exc::try_level());
-        *ex_exc::try_level() = 0;
+        ptr::addr_of_mut!((*saved).try_level).write(reovim_base::editor_globals::trylevel());
+        reovim_base::editor_globals::set_trylevel(0);
         ptr::addr_of_mut!((*saved).force_abort).write(i32::from(*ex_exc::force_abort()));
         *ex_exc::force_abort() = false;
         ptr::addr_of_mut!((*saved).caught).write((*ex_life::caught()).cast());
@@ -379,7 +379,7 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
     unsafe {
         let saved = &*saved;
         *ex_life::suppress() = false;
-        *ex_exc::try_level() = saved.try_level;
+        reovim_base::editor_globals::set_trylevel(saved.try_level);
         *ex_exc::force_abort() = saved.force_abort != 0;
         *ex_life::caught() = saved.caught.cast();
         super::ex_docmd_retired::v_exception(saved.exception);

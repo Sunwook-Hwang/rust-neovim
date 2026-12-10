@@ -165,12 +165,6 @@ pub mod helpers_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn try_level() -> *mut i32 {
-        crate::startup::globals_retired::trylevel
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn script() -> *mut ScriptContext {
         crate::startup::globals_retired::current_sctx
             .get()
@@ -1514,14 +1508,14 @@ pub(crate) fn try_enter(s: &mut TryState) {
         *helpers_hf::throwing() = false;
         reovim_base::editor_globals::set_need_rethrow(false);
         *helpers_hf::emsg() = 0;
-        *helpers_hf::try_level() += 1;
+        reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() + 1);
     }
 }
 pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
     // SAFETY: Exception/message editor globals are live on the main thread and `s` was populated by `try_enter`.
     unsafe {
-        assert!(*helpers_hf::try_level() > 0);
-        *helpers_hf::try_level() -= 1;
+        assert!(reovim_base::editor_globals::trylevel() > 0);
+        reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() - 1);
         *helpers_hf::emsg() = 0;
         *helpers_hf::force_abort() = false;
         if *helpers_hf::interrupted() {

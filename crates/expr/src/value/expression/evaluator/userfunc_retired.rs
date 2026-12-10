@@ -94,7 +94,6 @@ thread_local! {
     static USER_RUNTIME_TLS: core::cell::UnsafeCell<UserRuntime> = const {
         core::cell::UnsafeCell::new(UserRuntime {
             max_depth: globals_retired::p_mfd.get().cast_const().cast(),
-            try_level: globals_retired::trylevel.get().cast_const().cast(),
             no_wait: globals_retired::no_wait_return.get().cast(),
         })
     };

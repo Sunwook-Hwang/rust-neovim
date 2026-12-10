@@ -158,14 +158,9 @@ pub(crate) fn may_do_si() -> bool {
 pub(crate) fn emsg_text_too_long() {
     retired::native_option_too_long();
     // When not inside a try/catch set got_int to break out of any loop.
-    // SAFETY: Single-threaded editor runtime; `trylevel` and `got_int` globals are initialized.
-    unsafe {
-        if *crate::startup::globals_retired::trylevel
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            == 0
-        {
+    if reovim_base::editor_globals::trylevel() == 0 {
+        // SAFETY: Single-threaded editor runtime; the `got_int` global is initialized.
+        unsafe {
             *crate::startup::globals_retired::got_int
                 .get()
                 .cast::<bool>() = true;

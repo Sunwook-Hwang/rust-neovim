@@ -42,10 +42,6 @@ mod host {
         crate::startup::globals_retired::textlock.get().cast()
     }
     #[inline(always)]
-    pub(super) fn trylevel() -> *mut i32 {
-        crate::startup::globals_retired::trylevel.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn did_throw() -> *mut bool {
         crate::startup::globals_retired::did_throw.get().cast()
     }
@@ -934,7 +930,7 @@ fn get_expr_indent() -> i32 {
             let has_t = core::ffi::CStr::from_ptr((*host::debug()).cast())
                 .to_bytes()
                 .contains(&b't');
-            if !has_t || *host::trylevel() == 0 {
+            if !has_t || reovim_base::editor_globals::trylevel() == 0 {
                 retired::handle_did_throw();
                 *host::did_throw() = false;
             }

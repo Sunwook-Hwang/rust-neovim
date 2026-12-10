@@ -185,7 +185,7 @@ pub unsafe fn reovim_do_cmdline(
             reovim_save_debug(&mut saved_debug);
             cmdline_cleanup.restore_debug = true;
         }
-        let initial_try = *ex_exc::try_level();
+        let initial_try = reovim_base::editor_globals::trylevel();
         *ex_exc::thrown() = false;
         *ex_exc::errors() = 0;
         let ex_getter = normal_native::ex_getter().map_or(ptr::null(), |g| g as *const c_void);
@@ -433,8 +433,8 @@ pub unsafe fn reovim_do_cmdline(
                 *ex_exc::thrown() = false;
                 stack.flags[stack.index as usize] |= 514;
             }
-            *ex_exc::try_level() = initial_try + stack.try_level;
-            if *ex_exc::try_level() == 0
+            reovim_base::editor_globals::set_trylevel(initial_try + stack.try_level);
+            if reovim_base::editor_globals::trylevel() == 0
                 && *ex_exc::errors() == 0
                 && !*ex_exc::interrupted()
                 && !*ex_exc::thrown()
@@ -489,7 +489,7 @@ pub unsafe fn reovim_do_cmdline(
                     break;
                 }
             }
-            *ex_exc::try_level() = initial_try;
+            reovim_base::editor_globals::set_trylevel(initial_try);
         }
         reovim_do_errthrow(
             (&mut stack as *mut ConditionalStack).cast(),
@@ -499,7 +499,7 @@ pub unsafe fn reovim_do_cmdline(
                 ptr::null()
             },
         );
-        if *ex_exc::try_level() == 0 {
+        if reovim_base::editor_globals::trylevel() == 0 {
             if *ex_exc::thrown() {
                 reovim_handle_did_throw();
             } else if *ex_exc::interrupted() || (*ex_exc::errors() != 0 && *ex_exc::force_abort()) {
@@ -638,7 +638,7 @@ impl CompiledBody {
                 *ex_exc::force_abort() = false;
                 *ex_life::suppress() = false;
             }
-            body.initial_try = *ex_exc::try_level();
+            body.initial_try = reovim_base::editor_globals::trylevel();
             *ex_exc::thrown() = false;
             *ex_exc::errors() = 0;
             *super::ex_docmd_retired::line_native::key_typed() = false;
@@ -681,8 +681,8 @@ impl CompiledBody {
             {
                 *ex_exc::errors() = 0;
             }
-            *ex_exc::try_level() = self.initial_try + self.stack.try_level;
-            if *ex_exc::try_level() == 0
+            reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
+            if reovim_base::editor_globals::trylevel() == 0
                 && *ex_exc::errors() == 0
                 && !*ex_exc::interrupted()
                 && !*ex_exc::thrown()
@@ -698,11 +698,8 @@ impl CompiledBody {
 
     /// `:try`: errors inside now convert to exceptions.
     pub(crate) fn enter_try(&mut self) {
-        // SAFETY: Main-thread exception `try_level` global is initialized.
-        unsafe {
-            self.stack.try_level += 1;
-            *ex_exc::try_level() = self.initial_try + self.stack.try_level;
-        }
+        self.stack.try_level += 1;
+        reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
     }
 
     /// Entering `:finally`: set the pending state aside so the clause runs clean.
@@ -729,7 +726,7 @@ impl CompiledBody {
         // SAFETY: Main-thread exception globals and `self.stack` are initialized.
         unsafe {
             self.stack.try_level -= 1;
-            *ex_exc::try_level() = self.initial_try + self.stack.try_level;
+            reovim_base::editor_globals::set_trylevel(self.initial_try + self.stack.try_level);
             if let Some(pending) = pending {
                 let own = *ex_exc::errors() != 0 || *ex_exc::interrupted() || *ex_exc::thrown();
                 if resume && !own {
@@ -756,9 +753,9 @@ impl CompiledBody {
     pub(crate) fn end(mut self) {
         // SAFETY: Main-thread exception globals and `self.stack` are initialized.
         unsafe {
-            *ex_exc::try_level() = self.initial_try;
+            reovim_base::editor_globals::set_trylevel(self.initial_try);
             reovim_do_errthrow((&raw mut self.stack).cast(), c"endfunction".as_ptr().cast());
-            if *ex_exc::try_level() == 0 {
+            if reovim_base::editor_globals::trylevel() == 0 {
                 if *ex_exc::thrown() {
                     reovim_handle_did_throw();
                 } else if *ex_exc::interrupted()

@@ -206,6 +206,7 @@ static NORMAL_BG: AtomicI32 = AtomicI32::new(-1);
 static INCLUDE_DEFAULT: AtomicI32 = AtomicI32::new(0);
 static DID_CURSORHOLD: AtomicBool = AtomicBool::new(true);
 static REDRAWING_DISABLED: AtomicI32 = AtomicI32::new(0);
+static TRYLEVEL: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2668,6 +2669,18 @@ pub fn adjust_redrawing_disabled(delta: i32) {
     REDRAWING_DISABLED.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// Nesting depth of active `:try` blocks (`trylevel`); non-zero makes errors throwable.
+#[inline]
+pub fn trylevel() -> i32 {
+    TRYLEVEL.load(Ordering::Relaxed)
+}
+
+/// Set `trylevel` (save/restore around isolated execution and `:try` bookkeeping).
+#[inline]
+pub fn set_trylevel(value: i32) {
+    TRYLEVEL.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3539,6 +3552,17 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn trylevel_save_restore_roundtrip() {
+        let base = trylevel();
+        set_trylevel(base + 3);
+        assert_eq!(trylevel(), base + 3);
+        set_trylevel(0);
+        assert_eq!(trylevel(), 0);
+        set_trylevel(base);
+        assert_eq!(trylevel(), base);
     }
 
     #[test]

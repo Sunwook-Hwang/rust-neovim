@@ -711,7 +711,7 @@ builtin!(reovim_testing_assert_exception, (h, args, ret), {
 pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut Value) {
     // SAFETY: Caller guarantees `args`, `result`, and global error state are valid.
     unsafe {
-        let saved = *retired::trylevel();
+        let saved = reovim_base::editor_globals::trylevel();
         let before = reovim_base::editor_globals::called_emsg();
         if retired::tv_check_for_string_or_number_arg(args, 0) == 0
             || retired::tv_check_for_opt_string_or_list_arg(args, 1) == 0
@@ -723,13 +723,13 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         {
             return;
         }
-        (*retired::trylevel()) = 0;
+        reovim_base::editor_globals::set_trylevel(0);
         (*retired::suppress_errthrow()) = true;
         (*retired::in_assert_fails()) = true;
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
         let command = retired::tv_get_string_chk(args);
         retired::do_cmdline_cmd(command);
-        (*retired::trylevel()) = saved;
+        reovim_base::editor_globals::set_trylevel(saved);
         (*retired::suppress_errthrow()) = false;
         let mut wrong = 0;
         let mut allocated = ptr::null_mut();
@@ -857,7 +857,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 }
             }
         }
-        (*retired::trylevel()) = saved;
+        reovim_base::editor_globals::set_trylevel(saved);
         (*retired::suppress_errthrow()) = false;
         (*retired::in_assert_fails()) = false;
         (*retired::did_emsg()) = 0;

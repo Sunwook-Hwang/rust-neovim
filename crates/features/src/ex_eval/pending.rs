@@ -42,7 +42,8 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
             exc::set_cause_abort(*exc::force_abort());
             *exc::force_abort() = false;
         }
-        if ((*exc::try_level() == 0 && !exc::get_cause_abort()) || *exc::silent() != 0)
+        if ((reovim_base::editor_globals::trylevel() == 0 && !exc::get_cause_abort())
+            || *exc::silent() != 0)
             && !*exc::thrown()
         {
             return false;
