@@ -5,8 +5,7 @@ use super::{
 };
 use crate::{
     drawline::{
-        ATTENTION_HIGHLIGHT, LIST_PRECEDES, LineVars, MARGIN_HIGHLIGHT, decoration_state,
-        grid_host, screen_host,
+        ATTENTION_HIGHLIGHT, LIST_PRECEDES, LineVars, MARGIN_HIGHLIGHT, grid_host, screen_host,
     },
     value::mbyte::Position,
 };
@@ -73,11 +72,10 @@ pub(super) unsafe fn kernel_paint(
             if ext != 0 {
                 if has_decor && *position == 0 && eol == 0 && eol_pending {
                     crate::decoration::decor_redraw_col(
-                        w,
+                        reovim_state::typed_refs::LiveWindow::from_raw(w).expect("non-null window"),
                         byte_column as i32,
                         -1,
                         false,
-                        decoration_state(),
                         provider_end - 1,
                     );
                 }
@@ -267,22 +265,20 @@ pub(super) unsafe fn kernel_paint(
         if has_decor && line.filler_todo <= 0 && line.column >= width {
             if wrapped && line.extra_count == 0 {
                 crate::decoration::decor_redraw_col(
-                    w,
+                    reovim_state::typed_refs::LiveWindow::from_raw(w).expect("non-null window"),
                     byte_column as i32,
                     -3,
                     false,
-                    decoration_state(),
                     provider_end - 1,
                 );
                 out.decoration_recheck = true;
             } else if !wrapped {
                 crate::decoration::recheck_draw_col(-1, true);
                 crate::decoration::decor_redraw_col(
-                    w,
+                    reovim_state::typed_refs::LiveWindow::from_raw(w).expect("non-null window"),
                     i32::MAX,
                     -1,
                     true,
-                    decoration_state(),
                     provider_end - 1,
                 );
             }

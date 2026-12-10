@@ -3,7 +3,7 @@ use super::{
     LINE_DECO_MASK, LIST_OFFSETS, NO_PLAIN_SPELL, SPELL_COUNT, SYNTAX_ERROR, SYNTAX_OPTIONS,
     SYNTAX_SLOW, WHITESPACE_ATTRIBUTE, attribute, combine, field, spell_attributes,
 };
-use crate::drawline::{BUFFER_VARIABLE_TABSTOPS, LineVars, decoration_state, grid_host};
+use crate::drawline::{BUFFER_VARIABLE_TABSTOPS, LineVars, grid_host};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
@@ -130,8 +130,10 @@ pub(super) unsafe fn kernel_check(
         }
         if has_decor && column > 0 {
             state.decoration = combine(state.decoration, extmark);
-            state.conceal = (*decoration_state()).conceal;
-            can_spell = match (*decoration_state()).spell {
+            let (conceal, spell) =
+                crate::decoration::with_decor_state(|decor| (decor.conceal, decor.spell));
+            state.conceal = conceal;
+            can_spell = match spell {
                 1 => true,
                 0 => false,
                 _ => can_spell,

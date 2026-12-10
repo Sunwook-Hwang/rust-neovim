@@ -144,15 +144,15 @@ e!(reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {
 
 // Moved L3 decoration upcall exports (for reovim-text::spell_navigation).
 e!(reovim_upcall_l3_decor_spell_col, (w: V, lnum: N, previous: *mut N, col: N) -> N, {
-    let state = crate::startup::globals_retired::decor_state.get().cast::<crate::decoration::DecorState>();
+    let win = reovim_base::typed_refs::LiveWindow::from_raw(w).expect("non-null window");
     if *previous != lnum {
-        crate::decoration::reovim_decor_redraw_reset(w, state);
+        crate::decoration::decor_redraw_reset(win);
         crate::decoration::reovim_decor_providers_invoke_spell(w, lnum - 1, col, lnum - 1, -1);
-        crate::decoration::reovim_decor_redraw_line(w, lnum - 1, state);
+        crate::decoration::decor_redraw_line(win, lnum - 1);
         *previous = lnum;
     }
-    crate::decoration::decor_redraw_col(w, col, 0, false, state, i32::MAX);
-    (*state).spell
+    crate::decoration::decor_redraw_col(win, col, 0, false, i32::MAX);
+    crate::decoration::with_decor_state(|state| state.spell)
 });
 e!(reovim_upcall_l3_decor_state_push, () -> V, {
     let state = crate::startup::globals_retired::decor_state.get().cast::<crate::decoration::DecorState>();

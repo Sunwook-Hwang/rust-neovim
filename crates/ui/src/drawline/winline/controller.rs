@@ -257,9 +257,8 @@ pub(crate) fn reovim_win_line(
             );
             (text, position) = reload(win_ref, n, offset);
         }
-        crate::decoration::reovim_decor_redraw_line(w, n - 1, decoration_state());
-        let mut has_decor =
-            crate::decoration::reovim_decor_has_more_decorations(decoration_state(), n - 1);
+        crate::decoration::decor_redraw_line(win_ref.as_live(), n - 1);
+        let mut has_decor = crate::decoration::decor_has_more_decorations(n - 1);
         // `extra` without the decoration share: the ASCII run below may still
         // apply on a decorated line where no decoration covers the run.
         let mut plain_extra = preparation.extra;
@@ -362,12 +361,7 @@ pub(crate) fn reovim_win_line(
                 let offset = position.offset_from(text) as i32;
                 provider_end = crate::drawline::reovim_invoke_range_next(win_ref, n, offset, 100);
                 (text, position) = reload(win_ref, n, offset);
-                if !has_decor
-                    && crate::decoration::reovim_decor_has_more_decorations(
-                        decoration_state(),
-                        n - 1,
-                    )
-                {
+                if !has_decor && crate::decoration::decor_has_more_decorations(n - 1) {
                     has_decor = true;
                     preparation.extra = true;
                 }
@@ -419,12 +413,13 @@ pub(crate) fn reovim_win_line(
             // On a decorated line, only while the state of the last decoration
             // column holds (`decor_redraw_col` would return it unchanged): the
             // run then repeats that column's attribute.
-            let decor = decoration_state();
+            let (decor_conceal, decor_col_last) =
+                crate::decoration::with_decor_state(|decor| (decor.conceal, decor.col_last));
             let decor_idle = !has_decor
                 || (!inline
                     && !area.recheck
-                    && (*decor).conceal == 0
-                    && position.offset_from(text) as i32 <= (*decor).col_last);
+                    && decor_conceal == 0
+                    && position.offset_from(text) as i32 <= decor_col_last);
             if !end_check
                 && !draw_columns
                 && !plain_extra
@@ -467,7 +462,7 @@ pub(crate) fn reovim_win_line(
                 let fast_limit = width - 1;
                 crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
                     while col < fast_limit {
-                        if has_decor && position.offset_from(text) as i32 > (*decor).col_last {
+                        if has_decor && position.offset_from(text) as i32 > decor_col_last {
                             break;
                         }
                         let b = *position;

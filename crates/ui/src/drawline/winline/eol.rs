@@ -5,10 +5,9 @@ use super::{
 };
 use crate::{
     decoration::{NativeVec, VirtChunk},
-    drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, decoration_state, screen_host},
+    drawline::{LineVars, MARGIN_HIGHLIGHT, column_offset, screen_host},
     value::mbyte::Position,
 };
-use core::ptr;
 use reovim_state::typed_refs::{BufferRef, WindowRef};
 
 #[allow(clippy::too_many_arguments)]
@@ -102,10 +101,9 @@ pub(super) fn reovim_winline_eol_finish(
         line.bogus_columns = 0;
         crate::drawline::reovim_advance_color_col(line, line.virtual_column - line.conceal_offset);
         if has_decor {
-            crate::decoration::reovim_decor_redraw_eol(
-                w.as_ptr(),
-                decoration_state(),
-                ptr::addr_of_mut!(line.line_attribute),
+            crate::decoration::decor_redraw_eol(
+                w.as_live(),
+                &mut line.line_attribute,
                 line.column + i32::from(eol_pending && eol_offset == 0),
             );
         }

@@ -241,10 +241,6 @@ pub(crate) fn screen_host() -> *const Screen {
 pub(crate) fn grid_host() -> *const crate::grid::controller::GridCtl {
     &crate::grid::controller::GridCtl
 }
-#[inline]
-pub(crate) fn decoration_state() -> *mut crate::decoration::DecorState {
-    globals::decor_state.get().cast()
-}
 pub(crate) use crate::cursor::viewport::reovim_win_col_off as column_offset;
 use crate::cursor::viewport::reovim_win_col_off2 as column_offset2;
 

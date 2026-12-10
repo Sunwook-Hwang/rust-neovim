@@ -2014,39 +2014,36 @@ fn add_inline(
         }
     }
 }
-/// # Safety
-/// State and window reference the native editor and its prior owned ranges.
-pub unsafe extern "C" fn reovim_decor_redraw_reset(
-    window: *mut c_void,
-    state: *mut DecorState,
-) -> bool {
-    // SAFETY: Caller passes a live `win_T` and writable `DecorState` whose indexed slots hold `DecorRange`s.
-    unsafe {
-        let win = LiveWindow::from_raw(window).expect("non-null window");
-        let state = &mut *state;
-        state.row = -1;
-        state.window = win.as_ptr();
-        let active_end = state.current_end.max(0) as usize;
-        let future_begin = state.future_begin.max(0) as usize;
-        let (slots, indices, _) = state.active_parts_mut();
-        for (start, end) in [(0usize, active_end), (future_begin, indices.len())] {
-            if let Some(slice) = indices.get(start..end) {
-                for &idx in slice {
-                    if let Some(slot) = slots.get_mut(idx as usize) {
-                        free_owned_range(slot.range_mut());
-                    }
+/// `decor_redraw_reset`: frees the owned ranges of the last redraw and points `state` at
+/// `window`. Returns whether the window's buffer has any extmarks.
+pub(crate) fn redraw_reset_in(window: LiveWindow<'_>, state: &mut DecorState) -> bool {
+    state.row = -1;
+    state.window = window.as_ptr();
+    let active_end = state.current_end.max(0) as usize;
+    let future_begin = state.future_begin.max(0) as usize;
+    let (slots, indices, _) = state.active_parts_mut();
+    for (start, end) in [(0usize, active_end), (future_begin, indices.len())] {
+        if let Some(slice) = indices.get(start..end) {
+            for &idx in slice {
+                if let Some(slot) = slots.get_mut(idx as usize) {
+                    free_owned_range(slot.range_mut());
                 }
             }
         }
-        state.slots.size = 0;
-        state.indices.size = 0;
-        state.free_slot = -1;
-        state.current_end = 0;
-        state.future_begin = 0;
-        state.new_ordering = 0;
-        let buffer = win.buffer().expect("non-null window buffer");
-        buffer.read(BUF_MARKTREE_KEY_COUNT) != 0
     }
+    state.slots.size = 0;
+    state.indices.size = 0;
+    state.free_slot = -1;
+    state.current_end = 0;
+    state.future_begin = 0;
+    state.new_ordering = 0;
+    let buffer = window.buffer().expect("non-null window buffer");
+    buffer.read(BUF_MARKTREE_KEY_COUNT) != 0
+}
+
+/// [`redraw_reset_in`] on the editor's decoration redraw state.
+pub fn decor_redraw_reset(window: LiveWindow<'_>) -> bool {
+    with_decor_state(|state| redraw_reset_in(window, state))
 }
 /// Pure Safe Rust compaction of `indices[future_begin..]` down to `current_end`.
 /// Returns `(new_count, new_future_begin)`.
@@ -2082,7 +2079,12 @@ pub unsafe extern "C" fn pack_state(state: *mut DecorState) {
 /// # Safety
 /// State references a native decoration range index vector.
 pub use pack_state as reovim_decor_state_pack;
-fn redraw_start(h: &Decorations, window: LiveWindow<'_>, top: i32, state: &mut DecorState) -> bool {
+pub(crate) fn redraw_start(
+    h: &Decorations,
+    window: LiveWindow<'_>,
+    top: i32,
+    state: &mut DecorState,
+) -> bool {
     let buffer = window.buffer().expect("non-null window buffer");
     let marks = tree(h, buffer);
     state.top_row = top;
@@ -2121,65 +2123,47 @@ fn redraw_start(h: &Decorations, window: LiveWindow<'_>, top: i32, state: &mut D
     }
     true
 }
-/// # Safety
-/// Window and state reference live native editor storage.
-pub unsafe extern "C" fn reovim_decor_redraw_start(
-    window: *mut c_void,
-    top: i32,
-    state: *mut DecorState,
-) -> bool {
-    // SAFETY: Caller passes live `window` and `state` pointers.
-    let (win, state_ref) = unsafe {
-        (
-            LiveWindow::from_raw(window).expect("non-null window"),
-            &mut *state,
-        )
-    };
-    redraw_start(&Decorations, win, top, state_ref)
-}
-/// # Safety
-/// Window and state reference live native editor storage.
-pub unsafe extern "C" fn reovim_decor_redraw_line(
-    window: *mut c_void,
-    row: i32,
-    state: *mut DecorState,
-) {
+/// `decor_redraw_line`: moves `state` to `row`, (re)starting the mark iterator when needed.
+pub(crate) fn redraw_line_in(window: LiveWindow<'_>, row: i32, state: &mut DecorState) {
     let h = &Decorations;
-    // SAFETY: Caller passes live `window` and `state` pointers with initialized `MarkTree` storage.
-    unsafe {
-        let win = LiveWindow::from_raw(window).expect("non-null window");
-        let state = &mut *state;
-        pack_state_inner(state);
-        if state.row == -1 {
-            redraw_start(h, win, row, state);
-        } else if !state.iterator_valid {
-            let buffer = win.buffer().expect("non-null window buffer");
+    pack_state_inner(state);
+    if state.row == -1 {
+        redraw_start(h, window, row, state);
+    } else if !state.iterator_valid {
+        let buffer = window.buffer().expect("non-null window buffer");
+        // SAFETY: `tree` is the live `MarkTree` of `buffer` and `MarkIter` has `Iter`'s layout.
+        unsafe {
             crate::marktree::abi::reovim_mt_marktree_itr_get(
                 tree(h, buffer).cast(),
                 row,
                 0,
                 mark_iter(&mut state.iterator),
             );
-            state.iterator_valid = true;
         }
-        state.row = row;
-        state.col_last = -1;
-        state.eol_col = -1;
+        state.iterator_valid = true;
     }
+    state.row = row;
+    state.col_last = -1;
+    state.eol_col = -1;
 }
-/// # Safety
-/// State references a live native marktree iterator and range indices.
-pub unsafe extern "C" fn reovim_decor_has_more_decorations(
-    state: *mut DecorState,
-    row: i32,
-) -> bool {
-    // SAFETY: Caller passes a readable `DecorState`.
-    let state_ref = unsafe { &*state };
-    if state_ref.current_end != 0 || state_ref.future_begin != state_ref.indices.size as i32 {
+
+/// [`redraw_line_in`] on the editor's decoration redraw state.
+pub fn decor_redraw_line(window: LiveWindow<'_>, row: i32) {
+    with_decor_state(|state| redraw_line_in(window, row, state));
+}
+
+/// `decor_has_more_decorations`: whether ranges are active or marks remain at or before `row`.
+pub(crate) fn has_more_decorations_in(state: &DecorState, row: i32) -> bool {
+    if state.current_end != 0 || state.future_begin != state.indices.size as i32 {
         return true;
     }
-    let mark = mark_current(&state_ref.iterator);
+    let mark = mark_current(&state.iterator);
     mark.position.row >= 0 && mark.position.row <= row
+}
+
+/// [`has_more_decorations_in`] on the editor's decoration redraw state.
+pub fn decor_has_more_decorations(row: i32) -> bool {
+    with_decor_state(|state| has_more_decorations_in(state, row))
 }
 /// Pure Safe Rust draw-column calculation for virtual-text and watched ranges.
 #[inline]
@@ -2363,7 +2347,7 @@ pub unsafe extern "C" fn reovim_decor_find_virttext(
         ptr::null_mut()
     }
 }
-fn redraw_col(
+pub(crate) fn redraw_col(
     h: &Decorations,
     window: LiveWindow<'_>,
     col: i32,
@@ -2516,96 +2500,78 @@ fn redraw_col(
 }
 /// `decor_redraw_col` (inline in `decoration.h`): the state from the last
 /// recompute holds up to `col_last`, so only later columns walk the marks.
-/// # Safety
-/// Window and state reference live native editor marktree and decoration ranges.
 #[inline(always)]
-pub unsafe fn decor_redraw_col(
-    window: *mut c_void,
+pub(crate) fn redraw_col_in(
+    window: LiveWindow<'_>,
     col: i32,
     win_col: i32,
     hidden: bool,
-    state: *mut DecorState,
+    state: &mut DecorState,
     max_col_last: i32,
 ) -> i32 {
-    // SAFETY: Caller passes a live `win_T` and writable `DecorState`.
-    let (win, state_ref) = unsafe {
-        let state_ref = &mut *state;
-        if col <= state_ref.col_last {
-            return state_ref.current;
-        }
-        (
-            LiveWindow::from_raw(window).expect("non-null window"),
-            state_ref,
-        )
-    };
+    if col <= state.col_last {
+        return state.current;
+    }
     redraw_col(
         &Decorations,
-        win,
+        window,
         col,
         win_col,
         hidden,
-        state_ref,
+        state,
         max_col_last,
     )
 }
-/// # Safety
-/// Window and state reference live native editor marktree and decoration ranges.
-pub unsafe extern "C" fn reovim_decor_redraw_col_impl(
-    window: *mut c_void,
+
+/// [`redraw_col_in`] on the editor's decoration redraw state.
+#[inline(always)]
+pub fn decor_redraw_col(
+    window: LiveWindow<'_>,
     col: i32,
     win_col: i32,
     hidden: bool,
-    state: *mut DecorState,
     max_col_last: i32,
 ) -> i32 {
-    // SAFETY: Caller passes live `window` and writable `state` pointers.
-    let (win, state_ref) = unsafe {
-        (
-            LiveWindow::from_raw(window).expect("non-null window"),
-            &mut *state,
-        )
-    };
-    redraw_col(
-        &Decorations,
-        win,
-        col,
-        win_col,
-        hidden,
-        state_ref,
-        max_col_last,
-    )
+    with_decor_state(|state| redraw_col_in(window, col, win_col, hidden, state, max_col_last))
 }
-/// # Safety
-/// Window and state reference live native decorations; attr is writable.
-pub unsafe extern "C" fn reovim_decor_redraw_eol(
-    window: *mut c_void,
-    state: *mut DecorState,
-    attr: *mut i32,
+
+/// `decor_redraw_eol`: finishes the line's ranges at `col`, folds `hl_eol` sign attributes into
+/// `attr`, and returns whether a virtual-text range starts on the row.
+pub(crate) fn redraw_eol_in(
+    window: LiveWindow<'_>,
+    state: &mut DecorState,
+    attr: &mut i32,
     col: i32,
 ) -> bool {
-    let h = &Decorations;
-    // SAFETY: Caller passes live `window`, writable `state`, and writable `attr` pointers.
-    unsafe {
-        let win = LiveWindow::from_raw(window).expect("non-null window");
-        let state = &mut *state;
-        let attr = &mut *attr;
-        if i32::MAX > state.col_last {
-            redraw_col(h, win, i32::MAX, i32::MAX, false, state, i32::MAX);
-        }
-        state.eol_col = col;
-        let mut virtual_pos = false;
-        let row = state.row;
-        let active_end = state.current_end.max(0) as usize;
-        let (slots, indices, _) = state.active_parts_mut();
-        for &idx in &indices[..active_end.min(indices.len())] {
-            let range = slots[idx as usize].range();
-            virtual_pos |= range.start_row == row && virtual_position(range);
-            if matches!(decode_range(range), DecodedRange::Sign(sh) if sh.flags & 2 != 0) {
-                *attr = crate::highlight_core::hl_combine_attr_safe(*attr, range.attr);
-            }
-        }
-        virtual_pos
+    if i32::MAX > state.col_last {
+        redraw_col(
+            &Decorations,
+            window,
+            i32::MAX,
+            i32::MAX,
+            false,
+            state,
+            i32::MAX,
+        );
     }
+    state.eol_col = col;
+    let mut virtual_pos = false;
+    let row = state.row;
+    let active_end = state.current_end.max(0) as usize;
+    let (slots, indices, _) = state.active_parts_mut();
+    for &idx in &indices[..active_end.min(indices.len())] {
+        let range = slots[idx as usize].range();
+        virtual_pos |= range.start_row == row && virtual_position(range);
+        if matches!(decode_range(range), DecodedRange::Sign(sh) if sh.flags & 2 != 0) {
+            *attr = crate::highlight_core::hl_combine_attr_safe(*attr, range.attr);
+        }
+    }
+    virtual_pos
+}
+
+/// [`redraw_eol_in`] on the editor's decoration redraw state.
+pub fn decor_redraw_eol(window: LiveWindow<'_>, attr: &mut i32, col: i32) -> bool {
+    with_decor_state(|state| redraw_eol_in(window, state, attr, col))
 }
 const CONCEAL_FILTER: [u32; 5] = [0, 0, 0, 0, u32::MAX];
 const SIGN_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];

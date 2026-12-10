@@ -3190,10 +3190,10 @@ fn restart_statuscolumn(win: &mut LiveWindowMut<'_>, state: &mut UpdateRows) {
     win.write(win::LINES_VALID, 0);
     let valid = win.read(win::VALID) & !2;
     win.write(win::VALID, valid);
+    crate::decoration::decor_redraw_reset(win.as_ref());
     let win_ptr = win.as_ptr();
-    // SAFETY: `win_ptr` and `DECORATION_STATE` are live on the main editor thread.
+    // SAFETY: `win_ptr` is a live window on the main editor thread.
     unsafe {
-        crate::decoration::reovim_decor_redraw_reset(win_ptr, DECORATION_STATE);
         crate::decoration::reovim_decor_providers_invoke_win(win_ptr);
     }
 }
@@ -3782,7 +3782,7 @@ pub fn reovim_win_update(win_ref: WindowRef) {
             crate::profile::reovim_profile_setlimit(*REDRAW_TIME, crate::os_time::reovim_os_hrtime);
         crate::syntax::reovim_syn_set_timeout(&mut timeout);
         clear_window_extmarks();
-        crate::decoration::reovim_decor_redraw_reset(win_ptr, DECORATION_STATE);
+        crate::decoration::decor_redraw_reset(win.as_ref());
         crate::decoration::reovim_decor_providers_invoke_win(win_ptr);
         let _render_plan_guard = RenderPlan::begin(win.as_ref(), buf_ref);
         let terminal = buf_ref.read(buf::TERMINAL);

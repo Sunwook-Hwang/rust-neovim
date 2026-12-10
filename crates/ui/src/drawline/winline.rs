@@ -1,8 +1,8 @@
 //! Whole win-line controller and its internal rendering stages.
 use super::{
     ABOVE_NUMBER_HIGHLIGHT, ATTENTION_HIGHLIGHT, BELOW_NUMBER_HIGHLIGHT, CURSORLINE_FLAGS,
-    CURSORLINE_NUMBER_FLAG, LineVars, NUMBER_HIGHLIGHT, column_offset, decoration_state, grid_host,
-    retired, screen_host,
+    CURSORLINE_NUMBER_FLAG, LineVars, NUMBER_HIGHLIGHT, column_offset, grid_host, retired,
+    screen_host,
 };
 use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
@@ -1108,11 +1108,10 @@ pub(super) fn reovim_winline_margins(
         }
         if has_decor && line.row == start_row + line.filler_lines {
             crate::decoration::decor_redraw_col(
-                w,
+                live_win,
                 out.position.offset_from(out.text) as i32 - 1,
                 line.offset,
                 true,
-                decoration_state(),
                 provider_end - 1,
             );
         }
@@ -1428,11 +1427,10 @@ pub(super) unsafe fn kernel_area(
                 out.recheck = false;
             }
             out.extmark = crate::decoration::decor_redraw_col(
-                w,
+                reovim_state::typed_refs::LiveWindow::from_raw(w).expect("non-null window"),
                 position.offset_from(text) as i32,
                 if inline { -3 } else { line.offset },
                 selected,
-                decoration_state(),
                 provider_end - 1,
             );
             if inline {
@@ -1690,6 +1688,8 @@ pub(super) fn kernel_conceal(
     unsafe {
         let live_win = win.as_live();
         let level = live_win.read(win_fields::CONCEAL);
+        let (decor_conceal_char, decor_conceal_attr) =
+            crate::decoration::with_decor_state(|state| (state.conceal_char, state.conceal_attr));
         if level > 0
             && (w != *crate::value::window::host::current_win()
                 || line.line != live_win.read(win_fields::CURSOR).line
@@ -1707,7 +1707,7 @@ pub(super) fn kernel_conceal(
                 || decoration_kind > 1)
                 && ((syntax && crate::syntax::reovim_syn_get_sub_char() != 0)
                     || (match_kind != 0 && match_character != 0)
-                    || (decoration_kind != 0 && (*decoration_state()).conceal_char != 0)
+                    || (decoration_kind != 0 && decor_conceal_char != 0)
                     || level == 1)
                 && level != 3
             {
@@ -1716,11 +1716,11 @@ pub(super) fn kernel_conceal(
                 }
                 out.cell = if match_kind != 0 && match_character != 0 {
                     crate::grid::controller::schar_from_char(match_character)
-                } else if decoration_kind != 0 && (*decoration_state()).conceal_char != 0 {
-                    if (*decoration_state()).conceal_attr != 0 {
-                        line.character_attribute = (*decoration_state()).conceal_attr;
+                } else if decoration_kind != 0 && decor_conceal_char != 0 {
+                    if decor_conceal_attr != 0 {
+                        line.character_attribute = decor_conceal_attr;
                     }
-                    (*decoration_state()).conceal_char
+                    decor_conceal_char
                 } else if syntax && crate::syntax::reovim_syn_get_sub_char() != 0 {
                     crate::grid::controller::schar_from_char(
                         crate::syntax::reovim_syn_get_sub_char(),
