@@ -614,11 +614,6 @@ pub(crate) mod shell_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_shell_controller_ids[i]
     }
-    pub(crate) fn bang_redo() -> *mut bool {
-        crate::startup::globals_retired::bangredo
-            .get()
-            .cast::<bool>()
-    }
     pub(crate) fn warning() -> *const i32 {
         crate::startup::globals_retired::p_warn
             .get()

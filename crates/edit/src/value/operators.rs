@@ -4858,7 +4858,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                                 c"!\r".as_ptr().cast::<u8>(),
                             );
                         } else {
-                            write_global(&crate::startup::globals_retired::bangredo, true);
+                            reovim_base::editor_globals::set_bangredo(true);
                         }
                     }
                     // If 'equalprg' is empty, do the indenting internally.

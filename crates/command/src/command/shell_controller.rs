@@ -187,7 +187,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
             reovim_xfree((*sub::previous()).cast());
             *sub::previous() = owned;
         }
-        if *native::bang_redo() {
+        if reovim_base::editor_globals::bangredo() {
             if reovim_filter_has_previous() == 0 {
                 return;
             }
@@ -198,7 +198,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
             super::ex_cmds_retired::AppendToRedobuffLit(escaped, -1);
             reovim_xfree(escaped.cast());
             super::ex_cmds_retired::AppendToRedobuff(c"\n".as_ptr().cast());
-            *native::bang_redo() = false;
+            reovim_base::editor_globals::set_bangredo(false);
         }
         let mut local_cmd = Vec::new();
         let command = if **sub::shell_quote() != 0 {

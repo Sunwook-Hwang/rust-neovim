@@ -54,7 +54,6 @@ pub static au_pending_free_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static autocmd_fname: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static autocmd_match: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static bangredo: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 pub static bkc_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static bo_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static bot_top_msg: Align8<37> = Align8([
