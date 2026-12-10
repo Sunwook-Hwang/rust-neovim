@@ -439,6 +439,7 @@ static UI_EVENT_NS_ID: AtomicU32 = AtomicU32::new(0);
 static REPEAT_LUAREF: AtomicI32 = AtomicI32::new(-2);
 static CURRENT_UI: AtomicU64 = AtomicU64::new(0);
 static NLUA_DISABLE_PRELOAD: AtomicBool = AtomicBool::new(false);
+static MSG_GRID_POS: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3656,6 +3657,18 @@ pub fn set_nlua_disable_preload(value: bool) {
     NLUA_DISABLE_PRELOAD.store(value, Ordering::Relaxed);
 }
 
+/// Row of the message grid on the screen (`msg_grid_pos`); messages scroll it up.
+#[inline]
+pub fn msg_grid_pos() -> i32 {
+    MSG_GRID_POS.load(Ordering::Relaxed)
+}
+
+/// Move the message grid to screen row `value`.
+#[inline]
+pub fn set_msg_grid_pos(value: i32) {
+    MSG_GRID_POS.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -5133,6 +5146,15 @@ mod tests {
         cell.update(|p| p.col -= 2);
         let pos = cell.get();
         assert_eq!((pos.line, pos.col, pos.extra), (3, 5, 1));
+    }
+
+    #[test]
+    fn msg_grid_pos_roundtrip() {
+        let base = msg_grid_pos();
+        set_msg_grid_pos(base + 5);
+        assert_eq!(msg_grid_pos(), base + 5);
+        set_msg_grid_pos(base);
+        assert_eq!(msg_grid_pos(), base);
     }
 
     #[test]

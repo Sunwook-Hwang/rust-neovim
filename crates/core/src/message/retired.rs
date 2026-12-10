@@ -115,9 +115,9 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, e_invarg,
-    emsg_assert_fails_context, emsg_assert_fails_msg, keep_msg, main_loop, msg_grid_adj,
-    msg_grid_pos, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,
-    p_verbose, rdb_flags, redir_fd, resize_events,
+    emsg_assert_fails_context, emsg_assert_fails_msg, keep_msg, main_loop, msg_grid_adj, on_print,
+    p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi, p_verbose, rdb_flags,
+    redir_fd, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l6_ui::{
@@ -409,10 +409,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn view() -> *mut crate::value::abi_types::GridView {
         super::msg_grid_adj.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn position() -> *mut i32 {
-        super::msg_grid_pos.get().cast()
     }
     #[inline(always)]
     pub(crate) fn position_flushed() -> &'static AtomicI32 {

@@ -1915,7 +1915,7 @@ fn set_position(row: i32, scrolled: bool) {
         position_event(row, scrolled);
         host::position_flushed().store(row, core::sync::atomic::Ordering::Relaxed);
     }
-    host::set_position_val(row);
+    reovim_base::editor_globals::set_msg_grid_pos(row);
     if host::message_grid_ref().is_some_and(|g| !g.chars.is_null()) {
         host::set_view_row(-row);
     }
@@ -1981,9 +1981,9 @@ fn validate_grid() {
             reovim_base::editor_globals::set_redraw_cmdline(true);
         } else if !(*g).chars.is_null()
             && reovim_base::editor_globals::msg_scrolled() == 0
-            && host::position_val() != maximum
+            && reovim_base::editor_globals::msg_grid_pos() != maximum
         {
-            let diff = host::position_val() - maximum;
+            let diff = reovim_base::editor_globals::msg_grid_pos() - maximum;
             set_position(maximum, false);
             if diff > 0 {
                 host::grid_clear(
@@ -1996,9 +1996,12 @@ fn validate_grid() {
         }
         if !(*g).chars.is_null()
             && reovim_base::editor_globals::msg_scrolled() == 0
-            && reovim_base::editor_globals::cmdline_row() < host::position_val()
+            && reovim_base::editor_globals::cmdline_row()
+                < reovim_base::editor_globals::msg_grid_pos()
         {
-            reovim_base::editor_globals::set_cmdline_row(host::position_val());
+            reovim_base::editor_globals::set_cmdline_row(
+                reovim_base::editor_globals::msg_grid_pos(),
+            );
         }
     }
 }
@@ -2018,8 +2021,8 @@ fn scroll_up(may_throttle: bool, zero: bool) {
             (*g).throttled = true;
         }
         reovim_base::editor_globals::set_msg_did_scroll(true);
-        if host::position_val() > 0 {
-            set_position(host::position_val() - 1, !zero);
+        if reovim_base::editor_globals::msg_grid_pos() > 0 {
+            set_position(reovim_base::editor_globals::msg_grid_pos() - 1, !zero);
             if zero && !(*g).chars.is_null() {
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear_line(
                     g,
@@ -2057,7 +2060,7 @@ fn scroll_flush() {
         let g = host::message_grid();
         if (*g).throttled {
             (*g).throttled = false;
-            let pos = host::position_val();
+            let pos = reovim_base::editor_globals::msg_grid_pos();
             let rows = host::rows_val();
             let position_delta =
                 host::position_flushed().load(core::sync::atomic::Ordering::Relaxed) - pos;
@@ -2104,7 +2107,10 @@ fn scroll_flush() {
         reovim_base::editor_globals::msg_scrolled(),
     );
     reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
-    host::position_flushed().store(host::position_val(), core::sync::atomic::Ordering::Relaxed);
+    host::position_flushed().store(
+        reovim_base::editor_globals::msg_grid_pos(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
 }
 fn reset_scroll() {
     if host::ui_ext_messages() {
@@ -2151,8 +2157,8 @@ pub extern "C-unwind" fn reovim_msg_do_throttle() -> bool {
 export!(safe reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(), {scroll_up(may_throttle,zero)});
 export!(safe reovim_msg_scroll_flush,()->(), {scroll_flush()});
 export!(safe reovim_msg_reset_scroll,()->(), {reset_scroll()});
-export!(reovim_msg_ui_refresh,()->(), {if host::ui_ext_multigrid() && let Some(g) = host::message_grid_ref() && !g.chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from(g.handle),i64::from(g.cols),i64::from(g.rows));position_event(host::position_val(),reovim_base::editor_globals::msg_scrolled()!=0);}});
-export!(safe reovim_msg_ui_flush,()->(), {if host::ui_ext_multigrid() && host::message_grid_pending_comp_index_update() {position_event(host::position_val(),reovim_base::editor_globals::msg_scrolled()!=0);}});
+export!(reovim_msg_ui_refresh,()->(), {if host::ui_ext_multigrid() && let Some(g) = host::message_grid_ref() && !g.chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from(g.handle),i64::from(g.cols),i64::from(g.rows));position_event(reovim_base::editor_globals::msg_grid_pos(),reovim_base::editor_globals::msg_scrolled()!=0);}});
+export!(safe reovim_msg_ui_flush,()->(), {if host::ui_ext_multigrid() && host::message_grid_pending_comp_index_update() {position_event(reovim_base::editor_globals::msg_grid_pos(),reovim_base::editor_globals::msg_scrolled()!=0);}});
 
 fn line_flush() {
     let cols = host::message_grid_ref().map_or(0, |g| g.cols);
@@ -2461,11 +2467,11 @@ pub(crate) fn clear_eos() {
         columns
     };
     if host::message_grid_has_chars()
-        && reovim_base::editor_globals::msg_row() < host::position_val()
+        && reovim_base::editor_globals::msg_row() < reovim_base::editor_globals::msg_grid_pos()
     {
         validate_grid();
-        if reovim_base::editor_globals::msg_row() < host::position_val() {
-            reovim_base::editor_globals::set_msg_row(host::position_val());
+        if reovim_base::editor_globals::msg_row() < reovim_base::editor_globals::msg_grid_pos() {
+            reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::msg_grid_pos());
         }
     }
     let msg_row = reovim_base::editor_globals::msg_row();
@@ -5577,11 +5583,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn position_val() -> i32 {
-        read_global(position())
-    }
-
-    #[inline]
     pub(super) fn rows_val() -> i32 {
         read_global(rows())
     }
@@ -5791,11 +5792,6 @@ pub mod host {
         // SAFETY: `slot` holds null or a valid NUL-terminated C string pointer for the synchronous call.
         let cstr = unsafe { (!ptr.is_null()).then(|| core::ffi::CStr::from_ptr(ptr.cast())) };
         f(cstr)
-    }
-
-    #[inline]
-    pub(super) fn set_position_val(row: i32) {
-        write_global(position(), row);
     }
 
     #[inline]

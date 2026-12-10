@@ -354,10 +354,7 @@ fn grid_window(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
                 .cast::<crate::value::abi_types::ScreenGrid>())
             .handle
         {
-            *rowp += *crate::startup::globals_retired::msg_grid_pos
-                .get()
-                .cast_const()
-                .cast::<i32>();
+            *rowp += reovim_base::editor_globals::msg_grid_pos();
             *gridp = 1;
         } else if *gridp > 1 {
             let w = crate::upcalls_l6_grid::reovim_upcall_l6g_get_win_by_grid_handle(*gridp);

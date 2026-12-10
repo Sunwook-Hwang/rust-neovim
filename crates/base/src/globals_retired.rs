@@ -466,7 +466,6 @@ pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
 ]));
 pub static msg_grid_adj: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
-pub static msg_grid_pos: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static msg_list: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static msg_loclist: MutPtr = cstr_mut(b"[Location List]\0");
 pub static msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
