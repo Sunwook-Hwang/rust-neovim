@@ -2531,7 +2531,7 @@ export!(reovim_validate_opt_idx, (window:*mut c_void, index:i32, option_flags:i3
         if flags & (1<<23) != 0 && *MODELINE_EXPRESSION == 0 { *error = crate::options::host::modeline_expression_error(); return 0; }
         if WindowRef::from_raw_unchecked(window).read(win::DIFF) != 0 && (index == crate::options::FOLDMETHOD_INDEX || index == WRAP_INDEX) { return 0; }
     }
-    if *SANDBOX != 0 && flags & (1<<14) != 0 { *error = crate::options::host::sandbox_error(); return 0; }
+    if reovim_base::editor_globals::sandbox() != 0 && flags & (1<<14) != 0 { *error = crate::options::host::sandbox_error(); return 0; }
     1
 });
 export!(reovim_check_redraw_for, (buffer:*mut c_void, window:*mut c_void, flags:u32) -> (), {
@@ -3069,7 +3069,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
     let mut checked = false;
     let mut args = OptionSet{variable,index,flags,old:old.data,new:new.data,value_checked:false,value_changed:false,restore_chartab:false,error,error_capacity:capacity,window:*crate::value::window::host::current_win(),buffer:*crate::value::window::host::current_buf()};
     if direct {} else if load::<bool>(option,OPTION_IMMUTABLE) && !reovim_optval_equal(old,new) { result = crate::options::host::unsupported_option(); }
-    else if (reovim_base::editor_globals::secure() != 0 || *SANDBOX != 0) && load::<u32>(option,OPTION_FLAGS) & (1<<14) != 0 { result = crate::options::host::secure_error(); }
+    else if (reovim_base::editor_globals::secure() != 0 || reovim_base::editor_globals::sandbox() != 0) && load::<u32>(option,OPTION_FLAGS) & (1<<14) != 0 { result = crate::options::host::secure_error(); }
     else if new.kind == 2 && reovim_check_illegal_path_names(*variable.cast::<*mut u8>(),load(option,OPTION_FLAGS)) { result = crate::options::host::invalid_argument(); }
     else if let Some(callback) = load::<Option<unsafe extern "C" fn(*mut OptionSet)->*const u8>>(option,OPTION_SET_CALLBACK) {
         result = callback(&mut args);
@@ -3120,7 +3120,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
         *field::<u32>(option,OPTION_FLAGS) |= 1<<3;
         let primary = reovim_insecure_flag(*crate::value::window::host::current_win(),index,flags);
         let local = if both { reovim_insecure_flag(*crate::value::window::host::current_win(),index,2) } else { ptr::null_mut() };
-        if !checked && (reovim_base::editor_globals::secure() != 0 || *SANDBOX != 0 || flags & 4 != 0) {
+        if !checked && (reovim_base::editor_globals::secure() != 0 || reovim_base::editor_globals::sandbox() != 0 || flags & 4 != 0) {
             *primary |= 1<<18;
             if !local.is_null() { *local |= 1<<18; }
         } else if replaced {
@@ -3172,7 +3172,7 @@ export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i
         core::sync::atomic::Ordering::Relaxed);
     let insecure = reovim_insecure_flag(*crate::value::window::host::current_win(),index,flags);
     let saved_secure = reovim_base::editor_globals::secure();
-    if flags & 4 != 0 || *SANDBOX != 0 || (!replaced && *insecure & (1<<18) != 0) { reovim_base::editor_globals::set_secure(1); }
+    if flags & 4 != 0 || reovim_base::editor_globals::sandbox() != 0 || (!replaced && *insecure & (1<<18) != 0) { reovim_base::editor_globals::set_secure(1); }
     reovim_set_option_varp(index,variable,value,false);
     let result = reovim_did_set_option(index,variable,old,value,flags,script_id,direct,replaced,error,capacity);
     reovim_base::editor_globals::set_secure(saved_secure);
@@ -3188,7 +3188,7 @@ export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i
 });
 export!(reovim_set_option_value, (index:i32, value:OptionValue, flags:i32) -> *const u8, {
     debug_assert_ne!(index,-1);
-    if *SANDBOX > 0 && load::<u32>(lifecycle::reovim_get_option(index),OPTION_FLAGS) & (1<<14) != 0 { return crate::options::retired::translate(crate::options::host::sandbox_error()); }
+    if reovim_base::editor_globals::sandbox() > 0 && load::<u32>(lifecycle::reovim_get_option(index),OPTION_FLAGS) & (1<<14) != 0 { return crate::options::retired::translate(crate::options::host::sandbox_error()); }
     reovim_set_option(index,reovim_optval_copy(value),flags,0,false,true,SET_VALUE_ERROR,IO_CAPACITY)
 });
 export!(reovim_set_option_direct, (index:i32, value:OptionValue, flags:i32, script_id:i32) -> (), {

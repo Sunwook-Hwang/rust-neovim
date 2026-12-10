@@ -210,7 +210,7 @@ impl EvalLockGuard {
                 prev
             });
             if sandbox {
-                *eval_host::sandbox().cast_mut() += 1;
+                reovim_base::editor_globals::adjust_sandbox(1);
             }
             *eval_host::textlock() += 1;
             saved
@@ -232,7 +232,7 @@ impl Drop for EvalLockGuard {
         // SAFETY: Restores the counters and `ScriptContext` saved in `EvalLockGuard::enter`.
         unsafe {
             if self.sandbox {
-                *eval_host::sandbox().cast_mut() -= 1;
+                reovim_base::editor_globals::adjust_sandbox(-1);
             }
             *eval_host::textlock() -= 1;
             if let Some(prev) = self.saved_sctx {

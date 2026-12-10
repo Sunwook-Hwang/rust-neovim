@@ -556,10 +556,6 @@ pub mod eval_host_fns {
         script_items.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn sandbox() -> *const i32 {
-        globals_retired::sandbox.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn illvar() -> *const u8 {
         c"E461: Illegal variable name: %s".as_ptr().cast()
     }

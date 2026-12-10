@@ -452,10 +452,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             return 1;
         }
         let pat_slices: Vec<&[u8]> = pats.iter().map(|p| p.to_bytes()).collect();
-        let sandbox_val = *crate::startup::globals_retired::sandbox
-            .get()
-            .cast_const()
-            .cast::<i32>();
+        let sandbox_val = reovim_base::editor_globals::sandbox();
         let secure_val = reovim_base::editor_globals::secure();
         if check_sandbox_or_backtick_secure(sandbox_val, secure_val, &pat_slices) && check_secure()
         {

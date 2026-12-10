@@ -1134,11 +1134,11 @@ fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
 
         // Evaluate the function.
         if use_sandbox {
-            (*retired::sandbox()) += 1;
+            reovim_base::editor_globals::adjust_sandbox(1);
         }
         let r = retired::eval_to_number(fex.as_ptr().cast_mut().cast(), true) as i32;
         if use_sandbox {
-            (*retired::sandbox()) -= 1;
+            reovim_base::editor_globals::adjust_sandbox(-1);
         }
 
         retired::set_vim_var_string(retired::VV_CHAR, core::ptr::null(), -1);

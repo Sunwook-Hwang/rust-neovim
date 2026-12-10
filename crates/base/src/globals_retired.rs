@@ -1919,7 +1919,6 @@ pub static repeat_luaref: SyncCell<Align8<8>> =
     SyncCell::new(Align8([254, 255, 255, 255, 0, 0, 0, 0]));
 pub static resize_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static root_menu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static sandbox: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static saved_cursor: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static screen_search_hl: SyncCell<Align8<232>> = SyncCell::new(Align8([0; 232]));
 pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

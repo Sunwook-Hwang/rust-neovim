@@ -89,13 +89,6 @@ pub const fn no_local() -> i64 {
     -123456
 }
 #[inline(always)]
-pub fn sandbox() -> *const i32 {
-    crate::startup::globals_retired::sandbox
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline(always)]
 pub fn textlock() -> *const i32 {
     crate::startup::globals_retired::textlock
         .get()
@@ -283,7 +276,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void) -> bool {
         };
         let failure = check_undo_allowed_reason(
             buf.modifiable(),
-            *sandbox(),
+            reovim_base::editor_globals::sandbox(),
             *textlock(),
             crate::upcalls::reovim_upcall_l4e_expr_map_locked(),
         );

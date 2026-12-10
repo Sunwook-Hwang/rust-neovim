@@ -544,13 +544,6 @@ pub(crate) mod write_native {
         (&raw const reovim_write_ids).cast()
     }
     #[inline(always)]
-    pub(crate) fn sandbox() -> *const i32 {
-        crate::startup::globals_retired::sandbox
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn new_buffer() -> *mut BufferReference {
         crate::startup::globals_retired::au_new_curbuf
             .get()

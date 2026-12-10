@@ -1920,10 +1920,6 @@ pub mod dispatch_native {
         reovim_dispatch_ids[i]
     }
     #[inline]
-    pub(crate) fn sandbox() -> *mut i32 {
-        crate::startup::globals_retired::sandbox.get().cast::<i32>()
-    }
-    #[inline]
     pub(crate) fn verbose() -> *mut i64 {
         crate::startup::globals_retired::p_verbose
             .get()

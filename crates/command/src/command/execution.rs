@@ -204,7 +204,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 e.argt = (*super::lookup::commands().add(e.cmdidx as usize)).flags;
             }
             if e.skip == 0 {
-                if *dispatch_native::sandbox() != 0 && e.argt & 0x40000 == 0 {
+                if reovim_base::editor_globals::sandbox() != 0 && e.argt & 0x40000 == 0 {
                     error = error_text(2);
                     break 'command;
                 }

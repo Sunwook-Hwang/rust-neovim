@@ -223,8 +223,6 @@ pub(crate) const FORCED_LOCAL_OPTION_FIELDS: *const LocalOptionField =
 /// `&p_mle`
 pub(crate) const MODELINE_EXPRESSION: *const i32 =
     crate::options::retired::p_mle.get().cast_const().cast();
-/// `&sandbox`
-pub(crate) const SANDBOX: *const i32 = (crate::options::retired::sandbox.get().cast_const()).cast();
 /// `reovim_insecure_local_fields`
 pub(crate) const INSECURE_LOCAL_FIELDS: *const LocalOptionField =
     crate::options::retired::INSECURE_LOCAL_FIELDS.as_ptr();

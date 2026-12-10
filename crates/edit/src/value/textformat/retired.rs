@@ -112,10 +112,6 @@ pub(super) fn p_smd() -> *mut i32 {
     crate::startup::globals_retired::p_smd.get().cast()
 }
 #[inline]
-pub(super) fn sandbox() -> *mut i32 {
-    crate::startup::globals_retired::sandbox.get().cast()
-}
-#[inline]
 pub(super) fn current_sctx() -> *mut u8 {
     crate::startup::globals_retired::current_sctx.get().cast()
 }

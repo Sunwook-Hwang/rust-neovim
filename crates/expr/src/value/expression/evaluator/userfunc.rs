@@ -3585,7 +3585,7 @@ function!(get_lambda_tv,reovim_user_get_lambda_tv,(cursor:*mut *mut u8,result:*m
                     fp.scoped = ptr::null_mut();
                 }
                 if retired::prof_def_func(){crate::profile::reovim_profile_function_init(fp_ptr.cast());}
-                if *super::eval_host::sandbox()!=0{flags |= FC_SANDBOX;}
+                if reovim_base::editor_globals::sandbox()!=0{flags |= FC_SANDBOX;}
                 fp.varargs=1;fp.flags=flags;fp.calls=0;ptr::copy_nonoverlapping(fn_host::script_context(),&raw mut fp.script,1);
                 fp.script.line+=*retired::reovim_userfunc_source_line()-line_count;
                 (*partial).func=fp_ptr.cast();(*partial).refs=1;(*result).data.pointer=partial.cast();(*result).kind=PARTIAL;
@@ -3848,7 +3848,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
             }
             index+=1;
         }
-        reovim_base::editor_globals::adjust_redrawing_disabled(1);let sandbox=(*fp).flags & FC_SANDBOX != 0;if sandbox{*super::eval_host::sandbox().cast_mut()+=1;}
+        reovim_base::editor_globals::adjust_redrawing_disabled(1);let sandbox=(*fp).flags & FC_SANDBOX != 0;if sandbox{reovim_base::editor_globals::adjust_sandbox(1);}
         retired::estack_push_ufunc(fp.cast(),1);
         if host_verbose()>=12{
             reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(0,None,0);
@@ -3911,7 +3911,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         retired::estack_pop();
         *fn_host::script_context().cast_mut() = context;
         if profiling{retired::script_prof_restore(&wait_start);}
-        if sandbox{*super::eval_host::sandbox().cast_mut()-=1;}
+        if sandbox{reovim_base::editor_globals::adjust_sandbox(-1);}
         if host_verbose()>=12 && !retired::reovim_userfunc_source_name().is_null(){reovim_base::editor_globals::adjust_no_wait_return(1);retired::verbose_enter_scroll();retired::print_message(4,None,0);crate::message::reovim_msg_puts(c"\n".as_ptr().cast());retired::verbose_leave_scroll();reovim_base::editor_globals::adjust_no_wait_return(-1);}
         reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved_error);fn_host::set_depth(fn_host::depth() - 1);for value in &defaults[..defaults_len]{TypvalMut::from_mut(&mut **value).clear();}cleanup_function_call(fc);
         (*fp).calls-=1;if (*fp).calls<=0 && (*fp).refs<=0{func_clear_free(fp,false);}
@@ -4267,7 +4267,7 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                 crate::profile::reovim_profile_function_init(fp.cast());
             }
             (*fp).varargs = varargs;
-            if *super::eval_host::sandbox() != 0 {
+            if reovim_base::editor_globals::sandbox() != 0 {
                 flags |= FC_SANDBOX;
             }
             (*fp).flags = flags;

@@ -2618,7 +2618,7 @@ evaluation!(var_check_ro, reovim_var_check_ro, (e, flags: i32, name: *const u8, 
     unsafe {
         let message = if flags & 1 != 0 {
             eval_host::readonly_var()
-        } else if flags & 2 != 0 && *eval_host::sandbox() != 0 {
+        } else if flags & 2 != 0 && reovim_base::editor_globals::sandbox() != 0 {
             eval_host::sandbox_var()
         } else {
             return false;

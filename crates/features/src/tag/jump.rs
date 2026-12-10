@@ -313,7 +313,7 @@ pub(crate) fn reovim_tag_jump(
                 } else {
                     let old_secure = reovim_base::editor_globals::secure();
                     reovim_base::editor_globals::set_secure(1);
-                    *super::retired::sandbox_ptr() += 1;
+                    reovim_base::editor_globals::adjust_sandbox(1);
                     let cursor = slot::<Position>(
                         *crate::value::window::host::current_win(),
                         super::function::WINDOW_CURSOR,
@@ -327,7 +327,7 @@ pub(crate) fn reovim_tag_jump(
                         crate::message::reovim_wait_return(1);
                     }
                     reovim_base::editor_globals::set_secure(old_secure);
-                    *super::retired::sandbox_ptr() -= 1;
+                    reovim_base::editor_globals::adjust_sandbox(-1);
                 }
                 reovim_base::editor_globals::set_magic_overruled(old_magic);
                 if flags != 0 {

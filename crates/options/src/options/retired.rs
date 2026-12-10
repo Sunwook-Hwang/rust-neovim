@@ -143,7 +143,6 @@ use crate::startup::globals_retired::p_wmnu;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::pum_want;
 use crate::startup::globals_retired::redir_off;
-pub(crate) use crate::startup::globals_retired::sandbox;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 pub(crate) use crate::startup::globals_retired::spo_flags;

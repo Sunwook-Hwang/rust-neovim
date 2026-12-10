@@ -1103,10 +1103,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     );
                                 let saved_modifiable =
                                     cur_buf.read(reovim_state::typed_refs::buf::MODIFIABLE);
-                                let saved_sandbox = *dispatch_native::sandbox();
+                                let saved_sandbox = reovim_base::editor_globals::sandbox();
                                 if (*flags_ptr()).do_count {
                                     cur_buf.write(reovim_state::typed_refs::buf::MODIFIABLE, 0);
-                                    *dispatch_native::sandbox() += 1;
+                                    reovim_base::editor_globals::adjust_sandbox(1);
                                 }
                                 let saved_flags = ptr::read(flags_ptr().cast_const());
                                 *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
@@ -1128,7 +1128,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         reovim_state::typed_refs::buf::MODIFIABLE,
                                         saved_modifiable,
                                     );
-                                    *dispatch_native::sandbox() = saved_sandbox;
+                                    reovim_base::editor_globals::set_sandbox(saved_sandbox);
                                     break 'replace;
                                 }
                                 let rest = if nmatch == 1 {

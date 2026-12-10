@@ -52,7 +52,7 @@ fn id(i: usize) -> i32 {
 pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
     unsafe {
         if (*mods).flags & id(0) != 0 && (*mods).sandbox == 0 {
-            *native::sandbox() += 1;
+            reovim_base::editor_globals::adjust_sandbox(1);
             (*mods).sandbox = 1;
         }
         if (*mods).verbose > 0 {
@@ -90,7 +90,7 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
             (*mods).saved_verbose = 0;
         }
         if (*mods).sandbox != 0 {
-            *native::sandbox() -= 1;
+            reovim_base::editor_globals::adjust_sandbox(-1);
             (*mods).sandbox = 0;
         }
         if !(*mods).saved_eventignore.is_null() {

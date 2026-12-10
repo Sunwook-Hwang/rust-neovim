@@ -34,10 +34,6 @@ mod host {
         crate::startup::globals_retired::current_sctx.get().cast()
     }
     #[inline(always)]
-    pub(super) fn sandbox() -> *mut i32 {
-        crate::startup::globals_retired::sandbox.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn textlock() -> *mut i32 {
         crate::startup::globals_retired::textlock.get().cast()
     }
@@ -884,7 +880,7 @@ fn get_expr_indent() -> i32 {
             != 0;
         retired::native_edit_set_lnum(i64::from((*cursor()).line));
         if sandbox {
-            *host::sandbox() += 1;
+            reovim_base::editor_globals::adjust_sandbox(1);
         }
         *host::textlock() += 1;
         *host::script_context() = load(*host::current_buf(), retired::B_P_SCRIPT_CTX_INDENTEXPR);
@@ -901,7 +897,7 @@ fn get_expr_indent() -> i32 {
             true,
         ) as i32;
         if sandbox {
-            *host::sandbox() -= 1;
+            reovim_base::editor_globals::adjust_sandbox(-1);
         }
         *host::textlock() -= 1;
         *host::script_context() = saved;

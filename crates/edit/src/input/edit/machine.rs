@@ -474,12 +474,7 @@ pub fn reovim_edit(command: i32, start_line: bool, count: i32) -> bool {
             }
             return terminal_enter();
         }
-        if *(crate::startup::globals_retired::sandbox
-            .get()
-            .cast_const()
-            .cast::<i32>())
-            != 0
-        {
+        if reovim_base::editor_globals::sandbox() != 0 {
             error(0);
             return false;
         }
