@@ -179,9 +179,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
             .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let provider =
             &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host;
-        let paste_start = crate::startup::globals_retired::where_paste_started
-            .get()
-            .cast::<Position>();
         let showmode = crate::startup::globals_retired::p_smd
             .get()
             .cast_const()
@@ -673,8 +670,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
             };
             super::retired::prep_redo(regname, count, 0, c1, 0, c2, 0);
             if reovim_base::editor_globals::restart_edit() != 0 {
-                *paste_start = *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                    *crate::value::window::host::current_win(),
+                reovim_base::editor_globals::WHERE_PASTE_STARTED.set(*position(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *crate::value::window::host::current_win(),
+                    ),
                 ));
             }
             register::put::reovim_do_put(regname, reg, dir, count, i32::from(fixindent) | 2);

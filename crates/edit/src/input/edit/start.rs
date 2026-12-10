@@ -75,17 +75,9 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
                 *mode = saved_mode;
             }
         }
-        if (*crate::startup::globals_retired::where_paste_started
-            .get()
-            .cast::<crate::value::mbyte::Position>())
-        .line
-            != 0
-        {
-            reovim_base::editor_globals::INSSTART.set(
-                *crate::startup::globals_retired::where_paste_started
-                    .get()
-                    .cast::<crate::value::mbyte::Position>(),
-            );
+        if reovim_base::editor_globals::WHERE_PASTE_STARTED.get().line != 0 {
+            reovim_base::editor_globals::INSSTART
+                .set(reovim_base::editor_globals::WHERE_PASTE_STARTED.get());
         } else {
             reovim_base::editor_globals::INSSTART.set(*cursor());
             if (*s).start_line != 0 {
@@ -161,11 +153,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         }
         if reovim_base::editor_globals::restart_edit() != 0 && buffer::reovim_stuff_empty() {
             reovim_base::editor_globals::set_arrow_used(
-                (*crate::startup::globals_retired::where_paste_started
-                    .get()
-                    .cast::<crate::value::mbyte::Position>())
-                .line
-                    == 0,
+                reovim_base::editor_globals::WHERE_PASTE_STARTED.get().line == 0,
             );
             reovim_base::editor_globals::set_restart_edit(0);
             crate::input::edit::ui::validate_virtual(
@@ -206,10 +194,7 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
             st.ins_need_undo = true;
             st.can_cindent = true;
         });
-        (*crate::startup::globals_retired::where_paste_started
-            .get()
-            .cast::<crate::value::mbyte::Position>())
-        .line = 0;
+        reovim_base::editor_globals::WHERE_PASTE_STARTED.update(|p| p.line = 0);
         if super::with_edit_state(|st| st.did_restart_edit) == 0 {
             crate::input::edit::arrow::open_fold();
         }

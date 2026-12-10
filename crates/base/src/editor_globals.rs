@@ -56,6 +56,10 @@ impl PositionCell {
     }
 }
 
+/// Cursor position of a middle-click paste that restarts Insert mode
+/// (`where_paste_started`; `line == 0` = none). Insert mode starts from here.
+pub static WHERE_PASTE_STARTED: PositionCell = PositionCell::new();
+
 /// Where the current Insert-mode session started (`Insstart`); backspacing over
 /// the start, `CTRL-G u`, and indent changes move it.
 pub static INSSTART: PositionCell = PositionCell::new();
