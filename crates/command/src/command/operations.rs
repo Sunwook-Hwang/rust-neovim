@@ -85,13 +85,6 @@ impl Operator {
     }
 }
 
-#[inline(always)]
-fn virtual_op() -> *mut i32 {
-    crate::startup::globals_retired::virtual_op
-        .get()
-        .cast::<i32>()
-}
-
 use crate::storage::undo::retired::entry_u_write_undo as write;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -639,7 +632,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
         let kind = ExOperatorKind::from_command(ex.cmdidx, rightleft);
         let mut storage = Operator::for_ex_range(ex.regname, ex.line1, ex.line2, kind.op_type());
         let oa = (&raw mut storage).cast();
-        *virtual_op() = 0;
+        reovim_base::editor_globals::set_virtual_op(0);
         if kind.moves_cursor_to_range_start() {
             super::ex_docmd_retired::setpcmark();
             set_current_cursor_line(ex.line1);
@@ -659,7 +652,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg) {
                 super::ex_docmd_retired::op_shift(oa, false, ex.amount);
             }
         }
-        *virtual_op() = -1;
+        reovim_base::editor_globals::set_virtual_op(-1);
         PrintFlags::from_raw(ex.flags)
     };
     may_print_flags(flags);

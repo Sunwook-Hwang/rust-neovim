@@ -1954,8 +1954,6 @@ pub static virt_text_pos_str: [Ptr; 6] = [
     cstr(b"right_align\0"),
     cstr(b"win_col\0"),
 ];
-pub static virtual_op: SyncCell<Align8<8>> =
-    SyncCell::new(Align8([255, 255, 255, 255, 0, 0, 0, 0]));
 pub static vop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static where_paste_started: SyncCell<Align8<12>> = SyncCell::new(Align8([0; 12]));
 pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));

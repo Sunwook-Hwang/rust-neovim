@@ -241,6 +241,7 @@ static KM_STARTSEL: AtomicBool = AtomicBool::new(false);
 static MOUSE_DRAGGING: AtomicI32 = AtomicI32::new(0);
 static VISUAL_SELECT: AtomicBool = AtomicBool::new(false);
 static FINISH_OP: AtomicBool = AtomicBool::new(false);
+static VIRTUAL_OP: AtomicI32 = AtomicI32::new(-1);
 static ALLOW_KEYS: AtomicI32 = AtomicI32::new(0);
 static T_COLORS: AtomicI32 = AtomicI32::new(256);
 static KEY_TYPED: AtomicBool = AtomicBool::new(false);
@@ -3163,6 +3164,25 @@ pub fn replace_finish_op(value: bool) -> bool {
     FINISH_OP.swap(value, Ordering::Relaxed)
 }
 
+/// 'virtualedit' state for the running operator (`virtual_op`): `-1` (kNone) means
+/// "ask `virtual_active()`", `0`/`1` force it off/on, `2` is block-prep "on".
+#[inline]
+pub fn virtual_op() -> i32 {
+    VIRTUAL_OP.load(Ordering::Relaxed)
+}
+
+/// Set `virtual_op`.
+#[inline]
+pub fn set_virtual_op(value: i32) {
+    VIRTUAL_OP.store(value, Ordering::Relaxed);
+}
+
+/// Set `virtual_op` and return the previous value (save/restore around callbacks).
+#[inline]
+pub fn replace_virtual_op(value: i32) -> i32 {
+    VIRTUAL_OP.swap(value, Ordering::Relaxed)
+}
+
 /// Nesting depth that lets special keys through while `no_mapping` is set (`allow_keys`).
 #[inline]
 pub fn allow_keys() -> i32 {
@@ -4588,6 +4608,16 @@ mod tests {
         set_visual_select(false);
         assert!(!visual_select());
         set_visual_select(base);
+    }
+
+    #[test]
+    fn virtual_op_roundtrip_and_replace() {
+        let base = virtual_op();
+        set_virtual_op(1);
+        assert_eq!(virtual_op(), 1);
+        assert_eq!(replace_virtual_op(-1), 1);
+        assert_eq!(virtual_op(), -1);
+        set_virtual_op(base);
     }
 
     #[test]

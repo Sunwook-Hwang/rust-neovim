@@ -1830,7 +1830,7 @@ fn charwise_block_prep(
 ) {
     let w = crate::cursor::curwin();
     let b = crate::cursor::curbuf();
-    let virt = read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0;
+    let virt = reovim_base::editor_globals::virtual_op() != 0;
     let incl = i32::from(inclusive);
     let mut startcol = 0;
     let mut endcol = i32::MAX;
@@ -2170,7 +2170,7 @@ fn block_prep(oap: &mut OperatorArguments, bdp: &mut BlockDef, lnum: i32, is_del
     let op_type = oap.operation;
     let o_start_vcol = oap.start_column;
     let o_end_vcol = oap.end_column;
-    let virt = read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0;
+    let virt = reovim_base::editor_globals::virtual_op() != 0;
     let mut incr = 0;
     // Avoid a problem with unwanted linebreaks.
     let lbr_saved = reset_lbr();
@@ -2301,7 +2301,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
     let cur = cursor_pos();
     if l > cur.col
         && crate::cursor::buf_line_len(crate::cursor::curbuf(), cur.line) != 0
-        && read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) == 0
+        && reovim_base::editor_globals::virtual_op() == 0
     {
         let _ = crate::cursor::reovim_inc_cursor();
     }
@@ -2310,7 +2310,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
     // skip blank lines too
     if motion_type == MT_BLOCK_WISE {
         // Add spaces before getting the current length.
-        if read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0
+        if reovim_base::editor_globals::virtual_op() != 0
             && (cursor_pos().extra > 0 || crate::cursor::reovim_gchar_cursor() == 0)
         {
             let _ = crate::cursor::reovim_coladvance_force(crate::cursor::reovim_getviscol());
@@ -2364,9 +2364,7 @@ fn op_change(oap: &mut OperatorArguments) -> i32 {
                 });
             for linenr in (ostart.line + 1)..=oend.line {
                 block_prep(oap, &mut bd, linenr, true);
-                if bd.is_short == 0
-                    || read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0
-                {
+                if bd.is_short == 0 || reovim_base::editor_globals::virtual_op() != 0 {
                     let mut vpos = Position {
                         line: 0,
                         col: 0,
@@ -3332,12 +3330,11 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
                     let mut len = 0i32;
 
                     if l_visual_mode == 22 {
-                        write_global(
-                            &crate::startup::globals_retired::virtual_op,
-                            i32::from(crate::input::state::reovim_virtual_active(curwin_ref)),
-                        );
+                        reovim_base::editor_globals::set_virtual_op(i32::from(
+                            crate::input::state::reovim_virtual_active(curwin_ref),
+                        ));
                         block_prep(&mut oparg, &mut bd, lnum, false);
-                        write_global(&crate::startup::globals_retired::virtual_op, 2);
+                        reovim_base::editor_globals::set_virtual_op(2);
                         if !bd.textstart.is_null() {
                             sel_start = Some(bd.textcol.max(0) as usize);
                             len = bd.textlen;
@@ -3483,7 +3480,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
             with_cursor_mut(|cur| cur.col = 0); // make sure cursor position is valid
             let cur_line = cursor_pos().line;
             block_prep(oap, &mut bd, cur_line, true);
-            let virt = read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0;
+            let virt = reovim_base::editor_globals::virtual_op() != 0;
             if !(bd.textlen == 0 && (!virt || bd.is_max != 0)) {
                 // If the range starts in virtual space, count the initial
                 // coladd offset as part of "startspaces"
@@ -3635,7 +3632,7 @@ fn op_replace(oap: &mut OperatorArguments, mut c: i32) -> i32 {
                 }
             }
             if !done
-                && read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0
+                && reovim_base::editor_globals::virtual_op() != 0
                 && cursor_pos().line == oap.end.line
             {
                 let mut virtcols = oap.end.extra;
@@ -3989,7 +3986,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
         {
             // It's an error to operate on an empty region, when 'E' included in
             // 'cpoptions' (Vi compatible).
-            if read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0 {
+            if reovim_base::editor_globals::virtual_op() != 0 {
                 // Virtual editing: Nothing gets deleted, but we set the '[ and ']
                 // marks as if it happened.
                 break 'setmarks;
@@ -4091,7 +4088,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     ); // cancel 'U' command
                 }
             } else {
-                let virt = read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0;
+                let virt = reovim_base::editor_globals::virtual_op() != 0;
                 if virt {
                     // For virtualedit: break the tabs that are partly included.
                     if gchar_at_pos(oap.start) == i32::from(TAB) {
@@ -4512,7 +4509,7 @@ fn finish_pending_visual_selection(
                 .unwrap_or(0)
                 == 0
         });
-        let virt_zero = read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) == 0;
+        let virt_zero = reovim_base::editor_globals::virtual_op() == 0;
         if end_on_nul && (include_line_break || virt_zero) {
             oap.inclusive = false;
             // Try to include the newline, unless it's an operator
@@ -4705,12 +4702,9 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
             adjust_pending_fold_and_bounds(oap);
 
             // Set "virtual_op" before resetting VIsual_active.
-            write_global(
-                &crate::startup::globals_retired::virtual_op,
-                i32::from(crate::input::state::reovim_virtual_active(
-                    crate::cursor::curwin(),
-                )),
-            );
+            reovim_base::editor_globals::set_virtual_op(i32::from(
+                crate::input::state::reovim_virtual_active(crate::cursor::curwin()),
+            ));
 
             if reovim_base::editor_globals::visual_active()
                 || reovim_base::editor_globals::redo_visual_busy() != 0
@@ -4740,7 +4734,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 && (!oap.inclusive || (oap.operation == OP_YANK && gchar_at_pos(oap.end) == 0))
                 && (oap.start.line, oap.start.col, oap.start.extra)
                     == (oap.end.line, oap.end.col, oap.end.extra)
-                && !(read_global::<i32, _>(&crate::startup::globals_retired::virtual_op) != 0
+                && !(reovim_base::editor_globals::virtual_op() != 0
                     && oap.start.extra != oap.end.extra);
             // For SELECT mode, 'cpo' flag 'E' is ignored: an empty region is
             // an error then.
@@ -4994,7 +4988,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 }
                 _ => crate::value::normal_mode::reovim_clearopbeep(oap),
             }
-            write_global(&crate::startup::globals_retired::virtual_op, -1i32); // kNone
+            reovim_base::editor_globals::set_virtual_op(-1i32); // kNone
             if !gui_yank {
                 // if 'sol' not set, go back to old column for some commands
                 if read_global::<i32, _>(&crate::startup::globals_retired::p_sol) == 0

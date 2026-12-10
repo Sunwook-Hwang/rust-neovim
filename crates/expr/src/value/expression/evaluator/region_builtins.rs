@@ -8,7 +8,6 @@ use reovim_features::safe_facade::DictRef as FacadeDictRef;
 use reovim_state::typed_refs::{LiveBuffer, win};
 type Pos = mbyte::Position;
 const BUFFER: *mut *mut u8 = curbuf.get().cast();
-const VIRTUAL_MODE: *mut i32 = virtual_op.get().cast();
 const SELECTION: *const *const u8 = p_sel.get().cast_const().cast();
 
 /// Pure Safe Rust parser for `getregion()`/`getregionpos()` `{type}` option (`"v"`, `"V"`, or `"\x16[width]"`).
@@ -290,7 +289,9 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
         }
         let curwin_ptr =
             crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        *VIRTUAL_MODE = i32::from(funcs_retired::native::virtual_active(curwin_ptr.cast()));
+        reovim_base::editor_globals::set_virtual_op(i32::from(
+            funcs_retired::native::virtual_active(curwin_ptr.cast()),
+        ));
         first.col = first.col.wrapping_sub(1);
         last.col = last.col.wrapping_sub(1);
         if !less(first, last) {
@@ -303,7 +304,9 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
                         ptr::from_mut(&mut last).cast(),
                     );
                 }
-                if inclusive && *VIRTUAL_MODE == 0 && *funcs_retired::native::ml_get_pos(&last) == 0
+                if inclusive
+                    && reovim_base::editor_globals::virtual_op() == 0
+                    && *funcs_retired::native::ml_get_pos(&last) == 0
                 {
                     inclusive = false;
                 }
@@ -369,7 +372,7 @@ fn for_each_region_line(
     // reads valid memline buffers and `BlockDefinition` pointers for each validated line.
     unsafe {
         let saved = *BUFFER;
-        let virtual_saved = *VIRTUAL_MODE;
+        let virtual_saved = reovim_base::editor_globals::virtual_op();
         let Some(mut setup) = resolve_region_setup(args) else {
             return;
         };
@@ -440,7 +443,7 @@ fn for_each_region_line(
         if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
             cw.write(win::BUFFER, saved.cast());
         }
-        *VIRTUAL_MODE = virtual_saved;
+        reovim_base::editor_globals::set_virtual_op(virtual_saved);
     }
 }
 

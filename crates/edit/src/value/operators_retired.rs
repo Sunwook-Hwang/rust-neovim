@@ -55,10 +55,6 @@ use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splic
 fn e_invarg() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_invarg).cast()
 }
-#[inline]
-pub(super) fn virtual_op() -> *mut i32 {
-    crate::startup::globals_retired::virtual_op.get().cast()
-}
 use crate::cursor::mouse::retired::entry_setmouse as setmouse;
 use crate::cursor::plines::retired::entry_charsize_fast as charsize_fast;
 use crate::cursor::plines::retired::entry_charsize_regular as charsize_regular;
@@ -417,8 +413,7 @@ struct OpfuncCallGuard {
 
 impl OpfuncCallGuard {
     fn enter() -> Self {
-        let saved_virtual_op =
-            super::swap_global(&crate::startup::globals_retired::virtual_op, K_NONE);
+        let saved_virtual_op = reovim_base::editor_globals::replace_virtual_op(K_NONE);
         let saved_finish_op = reovim_base::editor_globals::replace_finish_op(false);
         Self {
             saved_virtual_op,
@@ -429,10 +424,7 @@ impl OpfuncCallGuard {
 
 impl Drop for OpfuncCallGuard {
     fn drop(&mut self) {
-        super::write_global(
-            &crate::startup::globals_retired::virtual_op,
-            self.saved_virtual_op,
-        );
+        reovim_base::editor_globals::set_virtual_op(self.saved_virtual_op);
         reovim_base::editor_globals::set_finish_op(self.saved_finish_op);
     }
 }
@@ -1608,10 +1600,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn e_invarg() -> *const u8 {
         &raw const (*super::e_invarg())
-    }
-    #[inline(always)]
-    pub(crate) fn virtual_op() -> *mut i32 {
-        &raw mut (*super::virtual_op())
     }
     pub(crate) use super::reovim_ops_buf_line_len as buf_line_len;
     pub(crate) use super::reovim_ops_is_command_key as is_command_key;
