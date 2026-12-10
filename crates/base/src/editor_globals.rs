@@ -224,6 +224,7 @@ static MSG_NO_MORE: AtomicBool = AtomicBool::new(false);
 static EXEC_FROM_REG: AtomicBool = AtomicBool::new(false);
 static CHECK_CSTACK: AtomicBool = AtomicBool::new(false);
 static QUIT_MORE: AtomicBool = AtomicBool::new(false);
+static STDERR_ISATTY: AtomicBool = AtomicBool::new(true);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2938,6 +2939,18 @@ pub fn set_quit_more(value: bool) {
     QUIT_MORE.store(value, Ordering::Relaxed);
 }
 
+/// Whether stderr is a TTY (default `true`; set once at startup).
+#[inline]
+pub fn stderr_isatty() -> bool {
+    STDERR_ISATTY.load(Ordering::Relaxed)
+}
+
+/// Set whether stderr is a TTY.
+#[inline]
+pub fn set_stderr_isatty(value: bool) {
+    STDERR_ISATTY.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3977,6 +3990,16 @@ mod tests {
         set_quit_more(false);
         assert!(!quit_more());
         set_quit_more(base);
+    }
+
+    #[test]
+    fn stderr_isatty_set_clear_roundtrip() {
+        let base = stderr_isatty();
+        set_stderr_isatty(true);
+        assert!(stderr_isatty());
+        set_stderr_isatty(false);
+        assert!(!stderr_isatty());
+        set_stderr_isatty(base);
     }
 
     #[test]

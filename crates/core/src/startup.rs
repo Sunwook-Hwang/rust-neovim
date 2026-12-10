@@ -120,7 +120,7 @@ fn check_and_set_isatty() {
     unsafe {
         reovim_base::editor_globals::set_stdin_isatty(main_retired::os_isatty(0));
         reovim_base::editor_globals::set_stdout_isatty(main_retired::os_isatty(1));
-        *globals_retired::stderr_isatty.get().cast::<bool>() = main_retired::os_isatty(2);
+        reovim_base::editor_globals::set_stderr_isatty(main_retired::os_isatty(2));
     }
     main_retired::startup_time_msg(c"window checked");
 }

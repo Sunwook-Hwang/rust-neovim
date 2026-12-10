@@ -408,16 +408,6 @@ fn event_teardown() -> bool {
     reovim_event_teardown()
 }
 
-fn stderr_isatty() -> bool {
-    // SAFETY: Reading `stderr_isatty` initialized during startup on the main thread.
-    unsafe {
-        *globals_retired::stderr_isatty
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-}
-
 #[cfg(unix)]
 fn drain_tty_fd(fd: c_int) {
     // SAFETY: `fd` is an open standard descriptor (`1` or `2`) verified to be a TTY.
@@ -433,7 +423,7 @@ fn reovim_exit_drain_output() {
     if reovim_base::editor_globals::stdout_isatty() {
         drain_tty_fd(1);
     }
-    if stderr_isatty() {
+    if reovim_base::editor_globals::stderr_isatty() {
         drain_tty_fd(2);
     }
 }
@@ -543,7 +533,7 @@ pub(super) fn entry_has_files() -> bool {
 pub(super) fn entry_has_terminal() -> bool {
     reovim_base::editor_globals::stdin_isatty()
         || reovim_base::editor_globals::stdout_isatty()
-        || stderr_isatty()
+        || reovim_base::editor_globals::stderr_isatty()
 }
 
 pub(super) fn entry_program_path() -> *const c_char {

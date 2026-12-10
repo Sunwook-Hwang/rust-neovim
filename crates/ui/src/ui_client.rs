@@ -441,11 +441,7 @@ unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8) 
             .cast::<bool>()
         {
             retired::reovim_ui_client_replace_stdin(
-                if *crate::startup::globals_retired::stderr_isatty
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if reovim_base::editor_globals::stderr_isatty() {
                     2
                 } else {
                     1
