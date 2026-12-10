@@ -245,6 +245,7 @@ static SECURE: AtomicI32 = AtomicI32::new(0);
 static SANDBOX: AtomicI32 = AtomicI32::new(0);
 static EXITING: AtomicBool = AtomicBool::new(false);
 static GARBAGE_COLLECT_AT_EXIT: AtomicBool = AtomicBool::new(false);
+static MSG_DID_SCROLL: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3236,6 +3237,18 @@ pub fn set_garbage_collect_at_exit(value: bool) {
     GARBAGE_COLLECT_AT_EXIT.store(value, Ordering::Relaxed);
 }
 
+/// Whether messages scrolled the screen since the last redraw (`msg_did_scroll`).
+#[inline]
+pub fn msg_did_scroll() -> bool {
+    MSG_DID_SCROLL.load(Ordering::Relaxed)
+}
+
+/// Record whether messages scrolled the screen (`msg_did_scroll`).
+#[inline]
+pub fn set_msg_did_scroll(value: bool) {
+    MSG_DID_SCROLL.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4486,6 +4499,16 @@ mod tests {
         set_garbage_collect_at_exit(false);
         assert!(!garbage_collect_at_exit());
         set_garbage_collect_at_exit(base);
+    }
+
+    #[test]
+    fn msg_did_scroll_set_clear_roundtrip() {
+        let base = msg_did_scroll();
+        set_msg_did_scroll(true);
+        assert!(msg_did_scroll());
+        set_msg_did_scroll(false);
+        assert!(!msg_did_scroll());
+        set_msg_did_scroll(base);
     }
 
     #[test]

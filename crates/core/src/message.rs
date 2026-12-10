@@ -2017,7 +2017,7 @@ fn scroll_up(may_throttle: bool, zero: bool) {
         if may_throttle && throttle() {
             (*g).throttled = true;
         }
-        host::set_did_scroll(true);
+        reovim_base::editor_globals::set_msg_did_scroll(true);
         if host::position_val() > 0 {
             set_position(host::position_val() - 1, !zero);
             if zero && !(*g).chars.is_null() {
@@ -5632,11 +5632,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_redirect_off(value: bool) {
         write_global(redirect_off(), value);
-    }
-
-    #[inline]
-    pub(super) fn set_did_scroll(value: bool) {
-        write_global(did_scroll(), value);
     }
 
     #[inline]

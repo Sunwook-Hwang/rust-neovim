@@ -1081,7 +1081,6 @@ pub static linebuf_scratch: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static linebuf_vcol: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
-pub static msg_did_scroll: SyncCell<Align8<6>> = SyncCell::new(Align8([0; 6]));
 pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,

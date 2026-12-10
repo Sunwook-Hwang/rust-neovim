@@ -1614,8 +1614,8 @@ pub fn reovim_update_screen() -> i32 {
         if crate::grid::controller::schar_cache_clear_if_full() {
             kind = kind.max(50);
         }
-        if *MESSAGE_DID_SCROLL {
-            *MESSAGE_DID_SCROLL = false;
+        if reovim_base::editor_globals::msg_did_scroll() {
+            reovim_base::editor_globals::set_msg_did_scroll(false);
             reovim_base::editor_globals::set_msg_scrolled_at_flush(0);
         }
         if kind >= 50 || !(*h.default_grid()).valid {

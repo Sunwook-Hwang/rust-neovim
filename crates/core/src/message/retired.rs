@@ -115,9 +115,9 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, e_invarg,
-    emsg_assert_fails_context, emsg_assert_fails_msg, keep_msg, main_loop, msg_did_scroll,
-    msg_grid_adj, msg_grid_pos, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt,
-    p_more, p_report, p_tbidi, p_verbose, rdb_flags, redir_fd, redir_off, resize_events,
+    emsg_assert_fails_context, emsg_assert_fails_msg, keep_msg, main_loop, msg_grid_adj,
+    msg_grid_pos, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report,
+    p_tbidi, p_verbose, rdb_flags, redir_fd, redir_off, resize_events,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l6_ui::{
@@ -429,10 +429,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn state() -> *mut i32 {
         super::State.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn did_scroll() -> *mut bool {
-        super::msg_did_scroll.get().cast()
     }
     #[inline(always)]
     pub(crate) fn redraw_flags() -> *const u32 {
