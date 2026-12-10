@@ -1285,7 +1285,7 @@ fn split_dir(wref: LiveWindow<'_>) -> i32 {
 fn split_flags(split: i32, toplevel: bool) -> i32 {
     SplitDir::from_raw(split).split_flags(toplevel)
 }
-fn output_bordertext(out: &mut Options, c: &Config, kind: BorderTextKind, a: *mut Arena) {
+fn output_bordertext(out: &mut Options, c: &Config, kind: BorderTextKind, a: Option<&mut Arena>) {
     let (chunks, align) = match kind {
         BorderTextKind::Title => (c.title_chunks, c.title_pos),
         BorderTextKind::Footer => (c.footer_chunks, c.footer_pos),
@@ -1311,7 +1311,7 @@ fn integer(n: i64) -> Object {
         data: ApiData { integer: n },
     }
 }
-fn get_config(id: i32, a: *mut Arena, e: &mut Error) -> Options {
+fn get_config(id: i32, mut a: Option<&mut Arena>, e: &mut Error) -> Options {
     let mut out = Options::default();
     let Some(wref) = helpers::find_window_live(id, e) else {
         return out;
@@ -1353,12 +1353,11 @@ fn get_config(id: i32, a: *mut Arena, e: &mut Error) -> Options {
         let needs_bufpos =
             !cfg.external && cfg.relative == FloatRelative::Win as i32 && cfg.bufpos.line >= 0;
         if needs_bufpos || cfg.border {
-            // SAFETY: `wref` is a live `WindowRef` whose embedded `border_chars` outlives the call,
-            // and `a` is null or a valid writable `Arena` on the main thread.
+            // SAFETY: `wref` is a live `WindowRef` whose embedded `border_chars` outlives the call.
             unsafe {
                 if needs_bufpos {
-                    out.bufpos = helpers::arena_array_from_slice(
-                        a,
+                    out.bufpos = helpers::arena_array_of(
+                        a.as_deref_mut(),
                         &[
                             integer(cfg.bufpos.line as i64),
                             integer(cfg.bufpos.col as i64),
@@ -1379,8 +1378,8 @@ fn get_config(id: i32, a: *mut Arena, e: &mut Error) -> Options {
                                 data: name_bytes.as_ptr().cast_mut(),
                                 size: name_bytes.len(),
                             };
-                            let pair = helpers::arena_array_from_slice(
-                                a,
+                            let pair = helpers::arena_array_of(
+                                a.as_deref_mut(),
                                 &[string_object(s), string_object(hl_str)],
                             );
                             array_object(pair)
@@ -1388,13 +1387,14 @@ fn get_config(id: i32, a: *mut Arena, e: &mut Error) -> Options {
                             string_object(s)
                         }
                     });
-                    out.border = array_object(helpers::arena_array_from_slice(a, &border_items));
+                    out.border =
+                        array_object(helpers::arena_array_of(a.as_deref_mut(), &border_items));
                 }
             }
         }
         if cfg.border {
             if cfg.title {
-                output_bordertext(&mut out, &cfg, BorderTextKind::Title, a);
+                output_bordertext(&mut out, &cfg, BorderTextKind::Title, a.as_deref_mut());
             }
             if cfg.footer {
                 output_bordertext(&mut out, &cfg, BorderTextKind::Footer, a);
@@ -2030,7 +2030,7 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 }}
 entry!("nvim_open_win",entry_nvim_open_win,(bid:i32,enter:bool,o:*const Options,e:*mut Error)->i32,open_window(bid,enter,&*o,&mut *e));
 entry!("nvim_win_set_config",entry_nvim_win_set_config,(id:i32,o:*const Options,e:*mut Error)->(),set_config(id,&*o,&mut *e));
-entry!("nvim_win_get_config",entry_nvim_win_get_config,(id:i32,a:*mut Arena,e:*mut Error)->Options,get_config(id,a,&mut *e));
+entry!("nvim_win_get_config",entry_nvim_win_get_config,(id:i32,a:*mut Arena,e:*mut Error)->Options,get_config(id,a.as_mut(),&mut *e));
 entry!("parse_border_style",entry_parse_border_style,(style:Object,c:*mut Config,e:*mut Error)->(),parse_border(style,&mut *c,&mut *e));
 entry!("parse_winborder",entry_parse_winborder,(c:*mut Config,value:*mut u8,e:*mut Error)->bool,parse_winborder(c.as_mut(),value,&mut *e));
 

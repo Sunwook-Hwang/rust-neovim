@@ -321,15 +321,6 @@ fn with_try<R>(e: &mut Error, f: impl FnOnce() -> R) -> R {
     result
 }
 
-fn arena_ptr(arena: Option<&mut Arena>) -> *mut Arena {
-    arena.map_or(ptr::null_mut(), ptr::from_mut)
-}
-
-fn arena_array_slice(arena: Option<&mut Arena>, items: &[Object]) -> Array {
-    // SAFETY: `arena` is `None` (null) or an exclusive writable `Arena` on the main thread.
-    unsafe { helpers::arena_array_from_slice(arena_ptr(arena), items) }
-}
-
 fn window_object(handle: i32) -> Object {
     Object {
         kind: WINDOW_KIND,
@@ -432,7 +423,7 @@ fn get_cursor(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
         return helpers::empty_array();
     };
     let pos = w.read(win_fields::CURSOR);
-    arena_array_slice(a, &[number(pos.line as i64), number(pos.col as i64)])
+    helpers::arena_array_of(a, &[number(pos.line as i64), number(pos.col as i64)])
 }
 /// `nvim_win_get_cursor` for Rust callers: (1-based line, byte column).
 #[cfg(not(test))]
@@ -530,7 +521,7 @@ fn get_var<const TAB: bool>(id: i32, n: String, a: Option<&mut Arena>, e: &mut E
         return helpers::nil();
     };
     // SAFETY: `d` is a live vars dict returned by `vars` and `a` is `None` or a valid exclusive `Arena`.
-    unsafe { helpers::dict_get(d.as_ptr(), n, arena_ptr(a), e) }
+    unsafe { helpers::dict_get(d.as_ptr(), n, helpers::arena_ptr(a), e) }
 }
 fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e: &mut Error) {
     if let Some(d) = vars::<TAB>(id, e) {
@@ -543,7 +534,7 @@ pub fn try_win_get_var(id: i32, n: String, a: Option<&mut Arena>) -> Option<Obje
     let mut err = OwnedError::new();
     let d = vars::<false>(id, err.as_mut())?;
     // SAFETY: `d` is a live window vars dict and `n`/`a` follow the API lookup contract.
-    unsafe { helpers::try_dict_get_value(d.as_ptr(), n, arena_ptr(a)) }
+    unsafe { helpers::try_dict_get_value(d.as_ptr(), n, helpers::arena_ptr(a)) }
 }
 
 fn win_get_var(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
@@ -559,7 +550,7 @@ fn get_position(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
     let Some(w) = helpers::find_window_live(id, e) else {
         return helpers::empty_array();
     };
-    arena_array_slice(a, &[number(w.row() as i64), number(w.col() as i64)])
+    helpers::arena_array_of(a, &[number(w.row() as i64), number(w.col() as i64)])
 }
 fn get_tabpage(id: i32, e: &mut Error) -> i32 {
     helpers::find_window_live(id, e)
@@ -876,7 +867,7 @@ fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error)
     let mut fill = 0;
     // SAFETY: `a` is `None` or a valid exclusive `Arena`, `w` is a live window, and `start`/`end`/`ec`/`fill` are valid.
     let (mut r, all, fill_extra) = unsafe {
-        let r = helpers::reovim_api_arena_dict(arena_ptr(a), 4);
+        let r = helpers::reovim_api_arena_dict(helpers::arena_ptr(a), 4);
         let all = cursor::plines::reovim_win_text_height(
             w.as_ptr(),
             start,
@@ -909,7 +900,7 @@ fn list_wins(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
     let items: Vec<Object> = tab_windows_live(t)
         .map(|w| window_object(w.handle()))
         .collect();
-    arena_array_slice(a, &items)
+    helpers::arena_array_of(a, &items)
 }
 fn tab_get_var(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
     get_var::<true>(id, n, a, e)

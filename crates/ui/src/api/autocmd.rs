@@ -436,11 +436,6 @@ fn put(d: &mut Dict, k: &'static CStr, v: Object) {
     }
 }
 
-fn array_from(a: *mut Arena, values: &[Object]) -> Array {
-    // SAFETY: `a` is a valid arena pointer (or null for heap allocation) on the main thread.
-    unsafe { helpers::arena_array_from_slice(a, values) }
-}
-
 fn arena_copy_bytes(a: *mut Arena, bytes: &[u8]) -> String {
     // SAFETY: `a` is a valid arena pointer (or null) and `bytes` is readable for `bytes.len()` bytes.
     unsafe {
@@ -1160,9 +1155,9 @@ fn collect_autocmds(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Option<Vec<
     Some(output)
 }
 
-fn get(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Array {
-    let output = collect_autocmds(o, a, e).unwrap_or_default();
-    array_from(a, &output)
+fn get(o: &GetOptions, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
+    let output = collect_autocmds(o, helpers::arena_ptr(a.as_deref_mut()), e).unwrap_or_default();
+    helpers::arena_array_of(a, &output)
 }
 // `api/autocmd.c` is not compiled under REOVIM_RUST_CORE: its Host table, autocmd id counter
 // and API entry points live here.
@@ -1189,7 +1184,7 @@ macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)-
   unsafe{$body}
  }
 };}
-entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array,get(&*o,a,&mut *e));
+entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array,get(&*o,a.as_mut(),&mut *e));
 entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64,create(channel,ev,&mut *o,a,&mut *e));
 entry!("nvim_del_autocmd",entry_nvim_del_autocmd,(id:i64,e:*mut Error)->(),del(id,&mut *e));
 entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->(),clear(&*o,a,&mut *e));

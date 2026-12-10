@@ -63,12 +63,6 @@ fn arena_dict_from_pairs(
     }
 }
 
-fn arena_array_slice(a: Option<&mut Arena>, items: &[Object]) -> Array {
-    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `arena` is null or a live `Arena` and `items` is a valid Rust slice.
-    unsafe { helpers::arena_array_from_slice(arena, items) }
-}
-
 fn copied_bytes(a: Option<&mut Arena>, bytes: &[u8]) -> Object {
     let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
     let slice = String {
@@ -741,11 +735,11 @@ fn parse(
                     integer(v.end as i64),
                     string(cstring(v.group)),
                 ];
-                hl_rows.push(array(arena_array_slice(a.as_deref_mut(), &row)));
+                hl_rows.push(array(helpers::arena_array_of(a.as_deref_mut(), &row)));
             }
             ret_pairs.push((
                 c"highlight",
-                array(arena_array_slice(a.as_deref_mut(), &hl_rows)),
+                array(helpers::arena_array_of(a.as_deref_mut(), &hl_rows)),
             ));
         }
         viml::destroy(colors.as_mut_ptr());
@@ -786,7 +780,7 @@ fn parse(
             let mut pairs: Vec<(&'static CStr, Object)> = Vec::with_capacity(capacity);
             if let Some(count) = frame.children_len {
                 let start_idx = values.len() - count;
-                let children = arena_array_slice(a.as_deref_mut(), &values[start_idx..]);
+                let children = helpers::arena_array_of(a.as_deref_mut(), &values[start_idx..]);
                 values.truncate(start_idx);
                 pairs.push((c"children", array(children)));
             }
@@ -795,7 +789,10 @@ fn parse(
                 integer((*node).start.line as i64),
                 integer((*node).start.column as i64),
             ];
-            pairs.push((c"start", array(arena_array_slice(a.as_deref_mut(), &start))));
+            pairs.push((
+                c"start",
+                array(helpers::arena_array_of(a.as_deref_mut(), &start)),
+            ));
             pairs.push((c"len", integer((*node).length as i64)));
             match kind {
                 26 | 27 => {

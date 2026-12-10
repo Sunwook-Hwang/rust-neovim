@@ -62,7 +62,7 @@ upcall_export!(reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native, s
 upcall_export!(reovim_upcall_l6a_reovim_api_create_namespace_native, safe, (name: String) -> i64, super::extmark::create_namespace(name));
 upcall_export!(reovim_upcall_l6a_reovim_api_describe_ns_native, safe, (ns: i32, unknown: *const u8) -> *const u8, super::extmark::describe(ns, unknown));
 upcall_export!(reovim_upcall_l6a_reovim_api_parse_virt_text, (chunks: Array, err: *mut Error, width: *mut i32) -> NativeVec<VirtChunk>, super::extmark::parse_text(chunks, &mut *err, width.as_mut()));
-upcall_export!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, safe, (vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut Arena) -> Array, super::extmark::virtual_to_array(vt, hl_name, arena));
+upcall_export!(reovim_upcall_l6a_reovim_api_virt_text_to_array_native, (vt: NativeVec<VirtChunk>, hl_name: bool, arena: *mut Arena) -> Array, super::extmark::virtual_to_array(vt, hl_name, arena.as_mut()));
 upcall_export!(reovim_upcall_l6a_handle_nvim_get_mode, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_get_mode));
 upcall_export!(reovim_upcall_l6a_handle_nvim_paste, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_paste));
 upcall_export!(reovim_upcall_l6a_handle_nvim_ui_try_resize, () -> Option<Dispatch>, Some(super::dispatch_retired::handle_nvim_ui_try_resize));

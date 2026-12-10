@@ -371,14 +371,15 @@ fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
     unsafe { core::slice::from_raw_parts(vec.items, vec.size) }
 }
 
-fn arena_array_from_slice(arena: *mut Arena, items: &[Object]) -> Array {
-    // SAFETY: `arena` is caller-owned and `items` is a valid Rust slice.
-    unsafe { helpers::arena_array_from_slice(arena, items) }
-}
-
-fn arena_dict_from_pairs(arena: *mut Arena, capacity: usize, pairs: &[(&CStr, Object)]) -> Dict {
+fn arena_dict_from_pairs(
+    arena: Option<&mut Arena>,
+    capacity: usize,
+    pairs: &[(&CStr, Object)],
+) -> Dict {
     assert!(pairs.len() <= capacity);
-    // SAFETY: `arena` is caller-owned and `arena_dict` allocates `capacity` writable `ApiPair` slots.
+    let arena = helpers::arena_ptr(arena);
+    // SAFETY: `arena` is null or an exclusively borrowed `Arena`; `arena_dict` allocates
+    // `capacity` writable `ApiPair` slots.
     unsafe {
         let mut dict = helpers::arena_dict(arena, capacity);
         if !pairs.is_empty() && !dict.items.is_null() {
@@ -686,7 +687,7 @@ pub(crate) fn create_anonymous_namespace() -> i32 {
     id
 }
 
-fn namespaces(arena: *mut Arena) -> Dict {
+fn namespaces(arena: Option<&mut Arena>) -> Dict {
     NAMESPACES.with(|table| {
         let table = table.borrow();
         let entries = table.entries();
@@ -720,7 +721,7 @@ fn hl_name_or_id(id: i32, hl_name: bool) -> Object {
 pub(crate) fn virtual_to_array(
     vt: NativeVec<VirtChunk>,
     hl_name: bool,
-    arena: *mut Arena,
+    mut arena: Option<&mut Arena>,
 ) -> Array {
     let chunks = native_vec_slice(&vt);
     let mut out = Vec::with_capacity(chunks.len());
@@ -749,17 +750,26 @@ pub(crate) fn virtual_to_array(
             if chunk.highlight >= 0 {
                 groups.push(hl_name_or_id(chunk.highlight, hl_name));
             }
-            value.push(array(arena_array_from_slice(arena, &groups)));
+            value.push(array(helpers::arena_array_of(
+                arena.as_deref_mut(),
+                &groups,
+            )));
         } else if chunk.highlight >= 0 {
             value.push(hl_name_or_id(chunk.highlight, hl_name));
         }
-        out.push(array(arena_array_from_slice(arena, &value)));
+        out.push(array(helpers::arena_array_of(arena.as_deref_mut(), &value)));
         i += 1;
     }
-    arena_array_from_slice(arena, &out)
+    helpers::arena_array_of(arena, &out)
 }
 
-fn mark_to_array(mark: Pair, id: bool, details: bool, hl_name: bool, arena: *mut Arena) -> Array {
+fn mark_to_array(
+    mark: Pair,
+    id: bool,
+    details: bool,
+    hl_name: bool,
+    mut arena: Option<&mut Arena>,
+) -> Array {
     let start = mark.start;
     let mut out = Vec::with_capacity(4);
     if id {
@@ -788,18 +798,26 @@ fn mark_to_array(mark: Pair, id: bool, details: bool, hl_name: bool, arena: *mut
         if start.flags & marktree::INVALID != 0 {
             pairs.push((c"invalid", boolean(true)));
         }
-        let mut dict = arena_dict_from_pairs(arena, 36usize, &pairs);
+        let mut dict = arena_dict_from_pairs(arena.as_deref_mut(), 36usize, &pairs);
         let decor = crate::extmark::decor(start);
-        // SAFETY: `dict` has capacity 36 and `arena` is caller-owned on the main editor thread.
+        let arena_raw = helpers::arena_ptr(arena.as_deref_mut());
+        // SAFETY: `dict` has capacity 36 and `arena_raw` is null or an exclusively borrowed `Arena`.
         unsafe {
-            decoration::reovim_decor_to_dict_legacy(&mut dict, decor, hl_name, arena.cast());
+            decoration::reovim_decor_to_dict_legacy(&mut dict, decor, hl_name, arena_raw.cast());
         }
         out.push(dictionary(dict));
     }
-    arena_array_from_slice(arena, &out)
+    helpers::arena_array_of(arena, &out)
 }
 
-fn get_one(buf: i32, ns: i64, id: i64, opts: &GetOne, arena: *mut Arena, err: &mut Error) -> Array {
+fn get_one(
+    buf: i32,
+    ns: i64,
+    id: i64,
+    opts: &GetOne,
+    arena: Option<&mut Arena>,
+    err: &mut Error,
+) -> Array {
     let Some(b) = helpers::find_buffer_live(buf, err) else {
         return helpers::empty_array();
     };
@@ -888,7 +906,7 @@ fn get_many(
     start: Object,
     end: Object,
     opts: &GetMany,
-    arena: *mut Arena,
+    mut arena: Option<&mut Arena>,
     err: &mut Error,
 ) -> Array {
     let empty = helpers::empty_array();
@@ -952,7 +970,15 @@ fn get_many(
         opts.overlap,
         backwards,
     );
-    let to_entry = |mark: Pair| array(mark_to_array(mark, true, opts.details, hl_name, arena));
+    let to_entry = |mark: Pair| {
+        array(mark_to_array(
+            mark,
+            true,
+            opts.details,
+            hl_name,
+            arena.as_deref_mut(),
+        ))
+    };
     let out: Vec<Object> = if reverse && !backwards {
         marks
             .iter()
@@ -964,7 +990,7 @@ fn get_many(
     } else {
         marks.iter().copied().map(to_entry).collect()
     };
-    arena_array_from_slice(arena, &out)
+    helpers::arena_array_of(arena, &out)
 }
 
 fn del(buf: i32, ns: i64, id: i64, err: &mut Error) -> bool {
@@ -1219,7 +1245,7 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
     }
 }
 
-fn ns_get(ns: i64, arena: *mut Arena, err: &mut Error) -> NamespaceOptions {
+fn ns_get(ns: i64, arena: Option<&mut Arena>, err: &mut Error) -> NamespaceOptions {
     let mut opts = NamespaceOptions {
         present: NS_WINS_BIT,
         wins: helpers::empty_array(),
@@ -1238,7 +1264,7 @@ fn ns_get(ns: i64, arena: *mut Arena, err: &mut Error) -> NamespaceOptions {
             wins.push(integer(win.handle() as i64));
         }
     });
-    opts.wins = arena_array_from_slice(arena, &wins);
+    opts.wins = helpers::arena_array_of(arena, &wins);
     opts
 }
 
@@ -1943,7 +1969,7 @@ macro_rules! entry_export {
 }
 entry!("api_extmark_free_all_mem",entry_api_extmark_free_all_mem,safe,()->(),free_all());
 entry_export!("nvim_create_namespace",entry_nvim_create_namespace,safe,(name:String)->i64,create_namespace(name));
-entry!("nvim_get_namespaces",entry_nvim_get_namespaces,safe,(arena:*mut Arena)->Dict,namespaces(arena));
+entry!("nvim_get_namespaces",entry_nvim_get_namespaces,(arena:*mut Arena)->Dict,namespaces(arena.as_mut()));
 /// # Safety
 /// Retains the C entry point of the retired `api/extmark.c`.
 pub unsafe extern "C" fn entry_describe_ns(ns: i32, unknown: *const u8) -> *const u8 {
@@ -1954,9 +1980,9 @@ pub unsafe extern "C" fn entry_describe_ns(ns: i32, unknown: *const u8) -> *cons
 pub unsafe extern "C" fn entry_ns_initialized(ns: u32) -> bool {
     valid(ns)
 }
-entry!("virt_text_to_array",entry_virt_text_to_array,safe,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array,virtual_to_array(vt,hl_name,arena));
-entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array,get_one(buf,ns,id,&*opts,arena,&mut *err));
-entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array,get_many(buf,ns,start,end,&*opts,arena,&mut *err));
+entry!("virt_text_to_array",entry_virt_text_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array,virtual_to_array(vt,hl_name,arena.as_mut()));
+entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array,get_one(buf,ns,id,&*opts,arena.as_mut(),&mut *err));
+entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array,get_many(buf,ns,start,end,&*opts,arena.as_mut(),&mut *err));
 entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,(buf:i32,ns:i64,line:i64,col:i64,opts:*mut SetOptions,err:*mut Error)->i64,set_mark(buf,ns,line,col,&*opts,&mut *err));
 entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,(buf:i32,ns:i64,id:i64,err:*mut Error)->bool,del(buf,ns,id,&mut *err));
 entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->(),clear(buf,ns,start,end,&mut *err));
@@ -1964,7 +1990,7 @@ entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,(ns:i64
 entry!("parse_virt_text",entry_parse_virt_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>,parse_text(chunks,&mut *err,width.as_mut()));
 entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,(buf:i32,keys:bool,dot:bool,err:*mut Error)->String,debug(buf,keys,dot,&mut *err));
 entry!("nvim__ns_set",entry_nvim_ns_set,(ns:i64,opts:*const NamespaceOptions,err:*mut Error)->(),ns_set(ns,&*opts,&mut *err));
-entry!("nvim__ns_get",entry_nvim_ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions,ns_get(ns,arena,&mut *err));
+entry!("nvim__ns_get",entry_nvim_ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions,ns_get(ns,arena.as_mut(),&mut *err));
 
 fn resolve_diag_location_coords(
     items: &[(i32, i32, Option<i32>, Option<i32>)],

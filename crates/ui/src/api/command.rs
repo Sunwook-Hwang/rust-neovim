@@ -877,11 +877,11 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
             && !arg_bytes.is_empty()
         {
             let (items, count) = split_map_objects(arg_bytes);
-            args = helpers::arena_array_from_slice(a, &items[..count]);
+            args = helpers::arena_array_of(a.as_mut(), &items[..count]);
         } else if ea.argt & masks[5] != 0 {
             if !arg_bytes.is_empty() {
-                args = helpers::arena_array_from_slice(
-                    a,
+                args = helpers::arena_array_of(
+                    a.as_mut(),
                     &[helpers::string(bytes_to_api_string(arg_bytes))],
                 );
             }
@@ -895,7 +895,7 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
                     items.push(helpers::string(bytes_to_api_string(token)));
                 });
             }
-            args = helpers::arena_array_from_slice(a, &items);
+            args = helpers::arena_array_of(a.as_mut(), &items);
         }
         let command = if ea.cmdidx == usercmd_retired::CMD_USER {
             usize::try_from(ea.useridx)
@@ -926,15 +926,15 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
         out.present |= CMD_BITS[0];
         if ea.argt & masks[7] != 0 && ea.addr_count > 0 {
             out.range = if ea.addr_count > 1 {
-                helpers::arena_array_from_slice(
-                    a,
+                helpers::arena_array_of(
+                    a.as_mut(),
                     &[
                         helpers::integer(ea.line1 as i64),
                         helpers::integer(ea.line2 as i64),
                     ],
                 )
             } else {
-                helpers::arena_array_from_slice(a, &[helpers::integer(ea.line2 as i64)])
+                helpers::arena_array_of(a.as_mut(), &[helpers::integer(ea.line2 as i64)])
             };
             out.present |= CMD_BITS[1];
         }
@@ -1612,7 +1612,7 @@ fn execute(
                         fail(e, 1, b"Wrong number of arguments");
                         break 'command;
                     }
-                    args = helpers::arena_array_from_slice(a, &arg_objects);
+                    args = helpers::arena_array_of(a.as_mut(), &arg_objects);
                 }
             }
             if !range_only {

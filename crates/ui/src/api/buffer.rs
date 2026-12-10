@@ -1297,7 +1297,7 @@ fn set_mark(
     }
     helpers::mark(Some(b.raw()), name, line, col, e)
 }
-fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: *mut Arena, e: &mut Error) -> Array {
+fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: Option<&mut Arena>, e: &mut Error) -> Array {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_array();
     };
@@ -1313,8 +1313,7 @@ fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: *mut Arena, e: &mut Error
         (0, 0)
     };
     let items = [helpers::integer(line as i64), helpers::integer(col as i64)];
-    // SAFETY: `arena` is null or valid writable on the main thread.
-    unsafe { helpers::arena_array_from_slice(arena, &items) }
+    helpers::arena_array_of(arena, &items)
 }
 struct BufCallGuard {
     scratch: AutoCommandSave,
@@ -1577,7 +1576,7 @@ entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,ar
             core::slice::from_raw_parts(name.data, name.size)
         }
     });
-    get_mark(id,name_bytes,arena,&mut *e)
+    get_mark(id,name_bytes,arena.as_mut(),&mut *e)
 });
 entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena,&mut *e));
 entry!("buf_collect_lines",entry_buf_collect_lines,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->(),collect(BufferRef::from_raw_unchecked(b),n,start,idx,replace,a.as_mut(),state,arena));

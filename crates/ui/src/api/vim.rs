@@ -415,7 +415,7 @@ fn set_vvar(name: String, o: Object, err: &mut Error) {
         );
     }
 }
-fn list_buffers(arena: *mut Arena) -> Array {
+fn list_buffers(arena: Option<&mut Arena>) -> Array {
     let items: Vec<Object> = crate::value::window::host::buffers_live_iter()
         .map(|b| Object {
             kind: 8,
@@ -424,8 +424,7 @@ fn list_buffers(arena: *mut Arena) -> Array {
             },
         })
         .collect();
-    // SAFETY: `arena` is null or valid writable on the main thread.
-    unsafe { helpers::arena_array_from_slice(arena, &items) }
+    helpers::arena_array_of(arena, &items)
 }
 fn first_window<'a>(tab: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
     if crate::value::window::host::curtab_live().is_some_and(|ct| ct.as_ptr() == tab.as_ptr()) {
@@ -437,7 +436,7 @@ fn first_window<'a>(tab: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
 fn tab_windows_live<'a>(tab: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {
     core::iter::successors(first_window(tab), |w| w.next())
 }
-fn list_windows(arena: *mut Arena) -> Array {
+fn list_windows(arena: Option<&mut Arena>) -> Array {
     let items: Vec<Object> = crate::value::window::host::tabpages_live_iter()
         .flat_map(tab_windows_live)
         .map(|w| Object {
@@ -447,10 +446,9 @@ fn list_windows(arena: *mut Arena) -> Array {
             },
         })
         .collect();
-    // SAFETY: `arena` is null or valid writable on the main thread.
-    unsafe { helpers::arena_array_from_slice(arena, &items) }
+    helpers::arena_array_of(arena, &items)
 }
-fn list_tabs(arena: *mut Arena) -> Array {
+fn list_tabs(arena: Option<&mut Arena>) -> Array {
     let items: Vec<Object> = crate::value::window::host::tabpages_live_iter()
         .map(|t| Object {
             kind: 10,
@@ -459,8 +457,7 @@ fn list_tabs(arena: *mut Arena) -> Array {
             },
         })
         .collect();
-    // SAFETY: `arena` is null or valid writable on the main thread.
-    unsafe { helpers::arena_array_from_slice(arena, &items) }
+    helpers::arena_array_of(arena, &items)
 }
 fn get_current_buffer() -> i32 {
     crate::value::window::host::curbuf_live().map_or(0, |b| b.number())
@@ -559,11 +556,10 @@ pub(crate) fn current_mode() -> std::string::String {
     let len = text.iter().position(|&b| b == 0).unwrap_or(MODE_CAPACITY);
     std::string::String::from_utf8_lossy(&text[..len]).into_owned()
 }
-fn api_info(id: u64, arena: *mut Arena) -> Array {
+fn api_info(id: u64, arena: Option<&mut Arena>) -> Array {
     assert!(id <= i64::MAX as u64);
     let items = [integer(id as i64), helpers::metadata_cached()];
-    // SAFETY: `arena` is null or valid writable on the main thread.
-    unsafe { helpers::arena_array_from_slice(arena, &items) }
+    helpers::arena_array_of(arena, &items)
 }
 fn client_info(
     id: u64,
@@ -1211,9 +1207,9 @@ fn del_current_line(arena: *mut Arena, err: &mut Error) {
     let (b, l) = current_line();
     super::buffer::legacy_del(b, l, arena, err);
 }
-struct RuntimeCollector {
+struct RuntimeCollector<'a> {
     items: Vec<Object>,
-    arena: *mut Arena,
+    arena: Option<&'a mut Arena>,
 }
 
 unsafe extern "C" fn find_runtime_callback(
@@ -1225,7 +1221,7 @@ unsafe extern "C" fn find_runtime_callback(
     // SAFETY: `data` points to the live `RuntimeCollector` on `runtime_file`'s stack and
     // `names` has `n` NUL-terminated path strings for the duration of the callback.
     unsafe {
-        let collector = &mut *data.cast::<RuntimeCollector>();
+        let collector = &mut *data.cast::<RuntimeCollector<'_>>();
         let name_ptrs = if n <= 0 || names.is_null() {
             &[]
         } else {
@@ -1233,9 +1229,10 @@ unsafe extern "C" fn find_runtime_callback(
         };
         for &raw_name in name_ptrs {
             let name = cstring(raw_name);
-            collector
-                .items
-                .push(string(helpers::arena_string(collector.arena, name)));
+            collector.items.push(string(helpers::arena_string(
+                helpers::arena_ptr(collector.arena.as_deref_mut()),
+                name,
+            )));
             if !all {
                 return true;
             }
@@ -1243,7 +1240,7 @@ unsafe extern "C" fn find_runtime_callback(
         n > 0
     }
 }
-fn runtime_file(name: String, all: bool, arena: *mut Arena, err: &mut Error) -> Array {
+fn runtime_file(name: String, all: bool, arena: Option<&mut Arena>, err: &mut Error) -> Array {
     let mut collector = RuntimeCollector {
         items: Vec::with_capacity(16),
         arena,
@@ -1265,10 +1262,9 @@ fn runtime_file(name: String, all: bool, arena: *mut Arena, err: &mut Error) -> 
         );
     }
     helpers::try_leave(&saved, err);
-    // SAFETY: `arena` is null or valid writable on the main thread.
-    unsafe { helpers::arena_array_from_slice(arena, &collector.items) }
+    helpers::arena_array_of(collector.arena, &collector.items)
 }
-fn runtime_paths(arena: *mut Arena, err: &mut Error) -> Array {
+fn runtime_paths(arena: Option<&mut Arena>, err: &mut Error) -> Array {
     runtime_file(helpers::empty_string(), true, arena, err)
 }
 /// # Safety
@@ -1491,7 +1487,7 @@ fn get_mark(
             integer(number as i64),
             string(helpers::arena_string(arena, cstring(filename))),
         ];
-        let out = helpers::arena_array_from_slice(arena, &items);
+        let out = helpers::arena_array_of(arena.as_mut(), &items);
         if allocated {
             allocation::reovim_xfree(filename.cast());
         }
@@ -2274,7 +2270,7 @@ unsafe fn statusline_highlight(
         } else {
             vec![string(cstring(group))]
         };
-        let groups = helpers::arena_array_from_slice(arena, &group_items);
+        let groups = helpers::arena_array_of(arena.as_mut(), &group_items);
         put(
             &mut info,
             c"groups",
@@ -2723,9 +2719,9 @@ api_entry!("nvim_strwidth",nvim_strwidth,(text:String,err:*mut Error)->i64,{
     };
     strwidth(bytes, &mut *err)
 });
-api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,(arena:*mut Arena,err:*mut Error)->Array,runtime_paths(arena,&mut *err));
+api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,(arena:*mut Arena,err:*mut Error)->Array,runtime_paths(arena.as_mut(),&mut *err));
 api_entry!("nvim__runtime_inspect",nvim__runtime_inspect,(arena:*mut Arena)->Array,runtime_inspect(arena));
-api_entry!("nvim_get_runtime_file",nvim_get_runtime_file,(name:String,all:bool,arena:*mut Arena,err:*mut Error)->Array,runtime_file(name,all,arena,&mut *err));
+api_entry!("nvim_get_runtime_file",nvim_get_runtime_file,(name:String,all:bool,arena:*mut Arena,err:*mut Error)->Array,runtime_file(name,all,arena.as_mut(),&mut *err));
 api_entry!("nvim__get_lib_dir",nvim__get_lib_dir,safe,()->String,lib_dir());
 api_entry!("nvim__get_runtime",nvim__get_runtime,(patterns:Array,all:bool,opts:*const RuntimeOptions,arena:*mut Arena,err:*mut Error)->Array,runtime_named(patterns,all,&*opts,arena,&mut *err));
 api_entry!("nvim_get_current_line",nvim_get_current_line,(arena:*mut Arena,err:*mut Error)->String,get_current_line(arena,&mut *err));
@@ -2737,16 +2733,16 @@ api_entry!("nvim_del_var",nvim_del_var,(name:String,err:*mut Error)->(),del_var(
 api_entry_export!("nvim_get_vvar",nvim_get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object,get_vvar(name,arena,&mut *err));
 api_entry!("nvim_set_vvar",nvim_set_vvar,(name:String,o:Object,err:*mut Error)->(),set_vvar(name,o,&mut *err));
 api_entry!("nvim_echo",nvim_echo,(chunks:Array,history:bool,opts:*const EchoOptions,err:*mut Error)->Object,echo(chunks,history,&*opts,&mut *err));
-api_entry!("nvim_list_bufs",nvim_list_bufs,safe,(arena:*mut Arena)->Array,list_buffers(arena));
+api_entry!("nvim_list_bufs",nvim_list_bufs,(arena:*mut Arena)->Array,list_buffers(arena.as_mut()));
 api_entry!("nvim_get_current_buf",nvim_get_current_buf,safe,()->i32,get_current_buffer());
 api_entry!("nvim_set_current_buf",nvim_set_current_buf,(id:i32,err:*mut Error)->(),set_current_buffer(id,&mut *err));
-api_entry!("nvim_list_wins",nvim_list_wins,safe,(arena:*mut Arena)->Array,list_windows(arena));
+api_entry!("nvim_list_wins",nvim_list_wins,(arena:*mut Arena)->Array,list_windows(arena.as_mut()));
 api_entry!("nvim_get_current_win",nvim_get_current_win,safe,()->i32,get_current_window());
 api_entry!("nvim_set_current_win",nvim_set_current_win,(id:i32,err:*mut Error)->(),set_current_window(id,&mut *err));
 api_entry!("nvim_create_buf",nvim_create_buf,(listed:bool,scratch:bool,err:*mut Error)->i32,create_buffer(listed,scratch,&mut *err));
 api_entry!("nvim_open_term",nvim_open_term,(id:i32,opts:*mut TerminalOptions,err:*mut Error)->i64,open_terminal(id,&mut *opts,&mut *err));
 api_entry!("nvim_chan_send",nvim_chan_send,(chan:i64,data:String,err:*mut Error)->(),channel_send(chan,data,&mut *err));
-api_entry_export!("nvim_list_tabpages",nvim_list_tabpages,safe,(arena:*mut Arena)->Array,list_tabs(arena));
+api_entry_export!("nvim_list_tabpages",nvim_list_tabpages,(arena:*mut Arena)->Array,list_tabs(arena.as_mut()));
 api_entry!("nvim_get_current_tabpage",nvim_get_current_tabpage,safe,()->i32,get_current_tab());
 api_entry!("nvim_set_current_tabpage",nvim_set_current_tabpage,(id:i32,err:*mut Error)->(),set_current_tab(id,&mut *err));
 api_entry!("nvim_paste",nvim_paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool,paste(id,data,crlf,phase,arena,&mut *err));
@@ -2759,7 +2755,7 @@ api_entry_export!("nvim_get_mode",nvim_get_mode,safe,(arena:*mut Arena)->Dict,ge
 api_entry!("nvim_get_keymap",nvim_get_keymap,safe,(mode:String,arena:*mut Arena)->Array,get_keymap(mode,arena));
 api_entry!("nvim_set_keymap",nvim_set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,err:*mut Error)->(),set_keymap(id,mode,lhs,rhs,&mut *opts,&mut *err));
 api_entry!("nvim_del_keymap",nvim_del_keymap,(id:u64,mode:String,lhs:String,err:*mut Error)->(),del_keymap(id,mode,lhs,&mut *err));
-api_entry_export!("nvim_get_api_info",nvim_get_api_info,safe,(id:u64,arena:*mut Arena)->Array,api_info(id,arena));
+api_entry_export!("nvim_get_api_info",nvim_get_api_info,(id:u64,arena:*mut Arena)->Array,api_info(id,arena.as_mut()));
 api_entry_export!("nvim_set_client_info",nvim_set_client_info,safe,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,_err:*mut Error)->(),client_info(id,name,version,type_,methods,attributes,arena));
 api_entry_export!("nvim__chan_set_detach",nvim__chan_set_detach,(id:u64,detach:bool,err:*mut Error)->(),channel_detach(id,detach,&mut *err));
 api_entry_export!("nvim_get_chan_info",nvim_get_chan_info,safe,(id:u64,chan:i64,arena:*mut Arena,_err:*mut Error)->Dict,channel_info(id,chan,arena));

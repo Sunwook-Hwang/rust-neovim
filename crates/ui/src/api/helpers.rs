@@ -704,24 +704,27 @@ pub unsafe extern "C" fn arena_array(arena: *mut Arena, n: usize) -> Array {
         }
     }
 }
-/// Allocates an arena-backed `Array` and initializes it from `items`.
-///
-/// # Safety
-/// `arena` must be null or a valid writable `Arena`.
-pub(crate) unsafe fn arena_array_from_slice(arena: *mut Arena, items: &[Object]) -> Array {
-    // SAFETY: `reovim_arena_alloc` allocates writable capacity for `items.len()` `Object`s;
-    // `items` is a valid non-overlapping slice.
-    unsafe {
+/// The C ABI form of an optional arena borrow: null selects the editor heap.
+pub(crate) fn arena_ptr(arena: Option<&mut Arena>) -> *mut Arena {
+    arena.map_or(ptr::null_mut(), ptr::from_mut)
+}
+/// Allocates an `Array` in `arena` (the editor heap when `None`) holding a copy of `items`.
+pub(crate) fn arena_array_of(arena: Option<&mut Arena>, items: &[Object]) -> Array {
+    let arena = arena_ptr(arena);
+    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`; the allocation is aligned
+    // and holds `items.len()` `Object`s, and `items` cannot overlap fresh arena memory.
+    let dst = unsafe {
         let dst =
             allocation::reovim_arena_alloc(arena, mem::size_of_val(items), true).cast::<Object>();
         if !items.is_empty() && !dst.is_null() {
             ptr::copy_nonoverlapping(items.as_ptr(), dst, items.len());
         }
-        Array {
-            size: items.len(),
-            capacity: items.len(),
-            items: dst,
-        }
+        dst
+    };
+    Array {
+        size: items.len(),
+        capacity: items.len(),
+        items: dst,
     }
 }
 /// # Safety
@@ -807,15 +810,14 @@ pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
     String { data: p, size }
 }
 fn take_builder(arena: Option<&mut Arena>, b: &mut Builder) -> Array {
-    let arena: *mut Arena = arena.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `arena` is null or valid writable; `b.array.items` holds `b.array.size` initialized `Object`s.
+    // SAFETY: `b.array.items` holds `b.array.size` initialized `Object`s.
     unsafe {
         let src = if b.array.size == 0 || b.array.items.is_null() {
             &[]
         } else {
             core::slice::from_raw_parts(b.array.items, b.array.size)
         };
-        let result = arena_array_from_slice(arena, src);
+        let result = arena_array_of(arena, src);
         if b.array.items != ptr::addr_of_mut!(b.initial).cast() {
             allocation::reovim_xfree(b.array.items.cast());
         }
