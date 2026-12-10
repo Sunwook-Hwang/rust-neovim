@@ -255,6 +255,7 @@ static WILD_MENU_SHOWING: AtomicI32 = AtomicI32::new(0);
 static REDRAW_NOT_ALLOWED: AtomicBool = AtomicBool::new(false);
 static VISUAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicI32 = AtomicI32::new(2);
+static SPELL_REDRAW_LNUM: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3366,6 +3367,18 @@ pub fn set_starting(value: i32) {
     STARTING.store(value, Ordering::Relaxed);
 }
 
+/// Line whose spelling highlight must be redrawn when leaving the insert position (C `spell_redraw_lnum`; 0 = none).
+#[inline]
+pub fn spell_redraw_lnum() -> i32 {
+    SPELL_REDRAW_LNUM.load(Ordering::Relaxed)
+}
+
+/// Set the line to redraw for spelling (0 = none).
+#[inline]
+pub fn set_spell_redraw_lnum(value: i32) {
+    SPELL_REDRAW_LNUM.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4714,6 +4727,15 @@ mod tests {
         assert_eq!(starting(), base + 5);
         set_starting(base);
         assert_eq!(starting(), base);
+    }
+
+    #[test]
+    fn spell_redraw_lnum_roundtrip() {
+        let base = spell_redraw_lnum();
+        set_spell_redraw_lnum(base + 5);
+        assert_eq!(spell_redraw_lnum(), base + 5);
+        set_spell_redraw_lnum(base);
+        assert_eq!(spell_redraw_lnum(), base);
     }
 
     #[test]

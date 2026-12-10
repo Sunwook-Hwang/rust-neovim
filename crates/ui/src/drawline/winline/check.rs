@@ -184,7 +184,7 @@ pub(super) unsafe fn kernel_check(
                     && (*position).col < state.word_end
                 {
                     kind = SPELL_COUNT;
-                    *globals::spell_redraw_lnum.get().cast::<i32>() = line.line;
+                    reovim_base::editor_globals::set_spell_redraw_lnum(line.line);
                 }
                 if kind == SPELL_COUNT
                     && word.cast_const() != state.previous

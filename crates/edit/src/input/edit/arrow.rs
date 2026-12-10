@@ -29,7 +29,7 @@ macro_rules! controller {
     };
 }
 controller!(safe reovim_check_spell_redraw,()->(),_h,{
- if *crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>()!=0{let line= *crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>();*crate::startup::globals_retired::spell_redraw_lnum.get().cast::<i32>()=0;redraw_line(*crate::input::buffer::buffer_hf::current_window(),line);}
+ if reovim_base::editor_globals::spell_redraw_lnum()!=0{let line=reovim_base::editor_globals::spell_redraw_lnum();reovim_base::editor_globals::set_spell_redraw_lnum(0);redraw_line(*crate::input::buffer::buffer_hf::current_window(),line);}
 });
 controller!(reovim_start_arrow_common,(end:*mut Position,end_change:bool)->(),h,{
  if !reovim_base::editor_globals::arrow_used()&&end_change{input_buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast());super::lifecycle::reovim_stop_insert(end,0,0);reovim_base::editor_globals::set_arrow_used(true);}
