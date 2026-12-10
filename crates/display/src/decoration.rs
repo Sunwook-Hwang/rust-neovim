@@ -1835,7 +1835,7 @@ fn insert_range(_h: &Decorations, state: &mut DecorState, range: &mut DecorRange
     indices[begin] = index;
 }
 #[allow(clippy::too_many_arguments)]
-fn add_virtual_ptr(
+pub(crate) fn add_virtual_ptr(
     h: &Decorations,
     state: &mut DecorState,
     start: MarkPos,
@@ -1860,38 +1860,67 @@ fn add_virtual_ptr(
     };
     insert_range(h, state, &mut range);
 }
-/// # Safety
-/// State and virtual text reference live native decorations.
-pub unsafe extern "C" fn reovim_decor_range_add_virt(
-    state: *mut DecorState,
-    start_row: i32,
-    start_col: i32,
-    end_row: i32,
-    end_col: i32,
-    vt: *mut VirtText,
-    owned: bool,
+/// Adds `vt` to the editor's redraw state as a range that owns it: the text moves to the
+/// decoration heap and is freed with the range.
+pub fn decor_range_add_owned_virt(start: MarkPos, end: MarkPos, vt: VirtText) {
+    // SAFETY: `reovim_decor_put_vt` copies `vt` into a fresh heap `VirtText`; the range takes
+    // ownership of it (and of the chunks `vt` owns) and frees both in `free_owned_range`.
+    let text = unsafe { crate::decoration_lifecycle::reovim_decor_put_vt(vt, ptr::null_mut()) };
+    with_decor_state(|state| {
+        add_virtual_ptr(
+            &Decorations,
+            state,
+            start,
+            end,
+            text,
+            vt.priority,
+            vt.flags,
+            true,
+        );
+    });
+}
+
+/// Adds a range to the editor's redraw state that shows `vt` without owning it.
+pub fn decor_range_add_static_virt(start: MarkPos, end: MarkPos, vt: &'static VirtText) {
+    with_decor_state(|state| {
+        add_virtual_ptr(
+            &Decorations,
+            state,
+            start,
+            end,
+            ptr::from_ref(vt).cast_mut(),
+            vt.priority,
+            vt.flags,
+            false,
+        );
+    });
+}
+
+/// Adds `sh` to the editor's redraw state as a range that owns its `url`.
+pub fn decor_range_add_owned_sh(
+    start: MarkPos,
+    end: MarkPos,
+    sh: SignHighlight,
+    namespace: u32,
+    mark: u32,
+    subpriority: u16,
 ) {
-    // SAFETY: Caller passes writable `state` and live `vt` pointers.
-    let (state_ref, vt_ref) = unsafe { (&mut *state, &*vt) };
-    add_virtual_ptr(
-        &Decorations,
-        state_ref,
-        MarkPos {
-            row: start_row,
-            col: start_col,
-        },
-        MarkPos {
-            row: end_row,
-            col: end_col,
-        },
-        vt,
-        vt_ref.priority,
-        vt_ref.flags,
-        owned,
-    );
+    with_decor_state(|state| {
+        add_sign(
+            &Decorations,
+            state,
+            start,
+            end,
+            &sh,
+            true,
+            namespace,
+            mark,
+            subpriority,
+        );
+    });
 }
 #[allow(clippy::too_many_arguments)]
-fn add_sign(
+pub(crate) fn add_sign(
     h: &Decorations,
     state: &mut DecorState,
     start: MarkPos,
@@ -1938,40 +1967,6 @@ fn add_sign(
         };
         insert_range(h, state, &mut range);
     }
-}
-/// # Safety
-/// State and sign reference live native decorations.
-pub unsafe extern "C" fn reovim_decor_range_add_sh(
-    state: *mut DecorState,
-    start_row: i32,
-    start_col: i32,
-    end_row: i32,
-    end_col: i32,
-    sh: *mut SignHighlight,
-    owned: bool,
-    namespace: u32,
-    mark: u32,
-    subpriority: u16,
-) {
-    // SAFETY: Caller passes writable `state` and readable `sh` pointers.
-    let (state_ref, sh_ref) = unsafe { (&mut *state, &*sh) };
-    add_sign(
-        &Decorations,
-        state_ref,
-        MarkPos {
-            row: start_row,
-            col: start_col,
-        },
-        MarkPos {
-            row: end_row,
-            col: end_col,
-        },
-        sh_ref,
-        owned,
-        namespace,
-        mark,
-        subpriority,
-    );
 }
 #[allow(clippy::too_many_arguments)]
 fn add_inline(

@@ -4,10 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 use core::ffi::c_void;
-/// `&reovim_screen_suspended_text`
-pub(crate) fn suspended_text() -> *mut crate::decoration::VirtText {
-    crate::screen::retired::suspended_text_ptr()
-}
 /// `HLF_AT`
 pub(crate) const AT_HIGHLIGHT: i32 = 4;
 /// `HLF_EOB`
@@ -18,9 +14,6 @@ pub(crate) const SPELL_CAPITAL_LINE: usize = 16;
 pub(crate) const DISPLAY_LASTLINE: u32 = 1;
 /// `kOptDyFlagTruncate`
 pub(crate) const DISPLAY_TRUNCATE: u32 = 2;
-/// `&decor_state`
-pub(crate) const DECORATION_STATE: *mut crate::decoration::DecorState =
-    crate::startup::globals_retired::decor_state.get().cast();
 /// `{ offsetof(win_T, w_old_visual_mode), offsetof(win_T, w_old_cursor_lnum), offsetof(win_T, w_old_visual_lnum), offsetof(win_T, w_old_visual_col), offsetof(win_T, w_old_curswant), offsetof(win_T, w_old_cursor_fcol), offsetof(win_T, w_old_cursor_lcol) }`
 pub(crate) const OLD_VISUAL_FIELDS: [usize; 7] = [164, 168, 180, 184, 188, 172, 176];
 /// `offsetof(win_T, w_ve_flags)`

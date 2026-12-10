@@ -570,15 +570,12 @@ fn decor_put_sh(item: decoration::SignHighlight) -> u32 {
     unsafe { decoration::reovim_decor_put_sh(item) }
 }
 
-fn active_decor_state_for_buf(buf: LiveBuffer<'_>) -> Option<*mut decoration::DecorState> {
-    let state = crate::startup::globals_retired::decor_state
-        .get()
-        .cast::<decoration::DecorState>();
-    // SAFETY: `decor_state` is a live main-thread global; we read its `window` pointer
-    // and check liveness via `LiveWindow::from_raw`.
-    unsafe { LiveWindow::from_raw((*state).window) }
-        .filter(|w| w.buffer() == Some(buf))
-        .map(|_| state)
+/// Whether the editor's decoration redraw state is drawing a window of `buf`, i.e. a
+/// decoration provider runs for it and may add ephemeral marks.
+fn decor_state_draws_buf(buf: LiveBuffer<'_>) -> bool {
+    let window = decoration::with_decor_state(|state| state.window);
+    // SAFETY: A non-null redraw window is a live `win_T` until `decor_redraw_end` clears it.
+    unsafe { LiveWindow::from_raw(window) }.is_some_and(|w| w.buffer() == Some(buf))
 }
 
 // --- Pure Safe Rust Helpers ---
@@ -1364,7 +1361,6 @@ impl ExtmarkDecorSpec {
 }
 
 fn commit_ephemeral_mark(
-    state: *mut decoration::DecorState,
     ns: u32,
     id: u32,
     sub: u16,
@@ -1376,26 +1372,21 @@ fn commit_ephemeral_mark(
 ) {
     let (active_vt, active_vl) =
         materialize_virt_decorations(spec.vt, spec.parsed_vt, spec.vl, spec.parsed_vl);
-    // SAFETY: `state` is the active `DecorState` for the current buffer on the main thread;
-    // any `vt`/`vl`/`url` allocations are transferred directly into `state`'s decoration pools.
-    unsafe {
-        if let Some(vt) = active_vt {
-            let p = decoration_lifecycle::reovim_decor_put_vt(vt, ptr::null_mut());
-            decoration::reovim_decor_range_add_virt(state, row, col, end_row, end_col, p, true);
+    let start = decoration::MarkPos { row, col };
+    let end = decoration::MarkPos {
+        row: end_row,
+        col: end_col,
+    };
+    for vt in [active_vt, active_vl].into_iter().flatten() {
+        decoration::decor_range_add_owned_virt(start, end, vt);
+    }
+    if spec.has_hl {
+        let mut sh = sign_from_inline(spec.hl);
+        if let Some(u) = spec.url_str {
+            // SAFETY: `u` is the `url` option string the parsed `opts` dict holds for this call.
+            sh.url = unsafe { helpers::string_cstr(u) };
         }
-        if let Some(vl) = active_vl {
-            let p = decoration_lifecycle::reovim_decor_put_vt(vl, ptr::null_mut());
-            decoration::reovim_decor_range_add_virt(state, row, col, end_row, end_col, p, true);
-        }
-        if spec.has_hl {
-            let mut sh = sign_from_inline(spec.hl);
-            if let Some(u) = spec.url_str {
-                sh.url = helpers::string_cstr(u);
-            }
-            decoration::reovim_decor_range_add_sh(
-                state, row, col, end_row, end_col, &mut sh, true, ns, id, sub,
-            );
-        }
+        decoration::decor_range_add_owned_sh(start, end, sh, ns, id, sub);
     }
 }
 
@@ -1847,14 +1838,14 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
         col2 = resolved_col2;
 
         if o.ephemeral {
-            let Some(state) = active_decor_state_for_buf(b) else {
+            if !decor_state_draws_buf(b) {
                 helpers::set_error(
                     err,
                     0,
                     b"cannot set emphemeral mark outside of a decoration provider",
                 );
                 return Err(());
-            };
+            }
             if line2 == -1 {
                 line2 = r;
                 col2 = c;
@@ -1867,7 +1858,7 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
                 }
                 sub = o._subpriority as u16;
             }
-            commit_ephemeral_mark(state, ns as u32, id, sub, r, c, line2, col2, spec);
+            commit_ephemeral_mark(ns as u32, id, sub, r, c, line2, col2, spec);
             Ok(id)
         } else {
             Ok(commit_persistent_mark(
@@ -2582,7 +2573,7 @@ pub fn apply_semantic_tokens_batch(
 /// Must be called on the main editor thread with live Neovim state.
 pub unsafe fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void, i32)> {
     let b = resolve_live_buf_and_ns(buf, ns)?;
-    active_decor_state_for_buf(b)?;
+    decor_state_draws_buf(b).then_some(())?;
     Some((b.as_ptr(), b.line_count()))
 }
 
@@ -2613,26 +2604,20 @@ pub unsafe fn add_ephemeral_ts_highlight(
     if hl.highlight <= 0 && spell == 0 {
         return;
     }
-    let state = crate::startup::globals_retired::decor_state
-        .get()
-        .cast::<decoration::DecorState>();
-    let mut sh = sign_from_inline(hl);
-    // SAFETY: Caller holds an active decoration provider context on the main editor thread;
-    // `decor_state` is live for this callback.
-    unsafe {
-        decoration::reovim_decor_range_add_sh(
-            state,
-            start_row,
-            start_col,
-            end_row,
-            end_col,
-            &mut sh,
-            true,
-            ns,
-            0,
-            subpriority,
-        );
-    }
+    decoration::decor_range_add_owned_sh(
+        decoration::MarkPos {
+            row: start_row,
+            col: start_col,
+        },
+        decoration::MarkPos {
+            row: end_row,
+            col: end_col,
+        },
+        sign_from_inline(hl),
+        ns,
+        0,
+        subpriority,
+    );
 }
 
 /// Compact diagnostic descriptor passed from `DIAG_STORE` to `apply_diag_show_batch`.

@@ -3788,15 +3788,8 @@ pub fn reovim_win_update(win_ref: WindowRef) {
         let terminal = buf_ref.read(buf::TERMINAL);
         if !terminal.is_null() && retired::terminal_suspended(terminal) {
             let last = buf_ref.line_count() - 1;
-            crate::decoration::reovim_decor_range_add_virt(
-                DECORATION_STATE,
-                last,
-                0,
-                last,
-                0,
-                suspended_text(),
-                false,
-            );
+            let at = crate::decoration::MarkPos { row: last, col: 0 };
+            crate::decoration::decor_range_add_static_virt(at, at, retired::suspended_text());
         }
         let mut window_cur = host::firstwin_live_mut();
         while let Some(mut other) = window_cur {
