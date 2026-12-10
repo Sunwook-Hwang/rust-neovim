@@ -157,11 +157,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn did_swapwrite_msg() -> MutGlobal<bool> {
-        MutGlobal(buffer_hf::input_error_flags()[0])
-    }
-
-    #[inline(always)]
     pub(super) fn key_typed() -> ConstGlobal<bool> {
         ConstGlobal(buffer_hf::key_typed())
     }
@@ -2426,7 +2421,7 @@ fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
     }
     if host::mode().get() != 8193 {
         reovim_base::editor_globals::set_did_outofmem_msg(false);
-        host::did_swapwrite_msg().set(false);
+        reovim_base::editor_globals::set_did_swapwrite_msg(false);
     }
     let mut read = -1;
     while retired::with_getchar_state(|s| s.curscript >= 0)

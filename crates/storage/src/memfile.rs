@@ -54,12 +54,6 @@ pub struct MemFile {
 /// `offsetof(buf_T, b_ml.ml_mfp)`.
 pub const BUFFER_MEMFILE: usize = 16;
 #[inline(always)]
-pub fn write_error() -> *mut bool {
-    crate::startup::globals_retired::did_swapwrite_msg
-        .get()
-        .cast()
-}
-#[inline(always)]
 pub fn recursive() -> *const i32 {
     crate::startup::globals_retired::main_loop
         .get()
@@ -681,14 +675,14 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(m: *mut MemFile, b: *mut Block) 
                     (*m).reopen = (*m).fd < 0;
                 }
                 if attempt == 2 || (*m).fd < 0 {
-                    if !*write_error() {
+                    if !reovim_base::editor_globals::did_swapwrite_msg() {
                         error(5);
                     }
-                    *write_error() = true;
+                    reovim_base::editor_globals::set_did_swapwrite_msg(true);
                     return 0;
                 }
             }
-            *write_error() = false;
+            reovim_base::editor_globals::set_did_swapwrite_msg(false);
             if !other.is_null() {
                 (*other).flags &= !DIRTY;
             }

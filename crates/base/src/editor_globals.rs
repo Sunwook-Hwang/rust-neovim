@@ -232,6 +232,7 @@ static CMDPREVIEW: AtomicBool = AtomicBool::new(false);
 static BANGREDO: AtomicBool = AtomicBool::new(false);
 static TYPEBUF_WAS_FILLED: AtomicBool = AtomicBool::new(false);
 static MOUSE_PAST_EOL: AtomicBool = AtomicBool::new(false);
+static DID_SWAPWRITE_MSG: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3042,6 +3043,18 @@ pub fn set_mouse_past_eol(value: bool) {
     MOUSE_PAST_EOL.store(value, Ordering::Relaxed);
 }
 
+/// True once the swap-file write error message was shown, so it is not repeated until a write succeeds.
+#[inline]
+pub fn did_swapwrite_msg() -> bool {
+    DID_SWAPWRITE_MSG.load(Ordering::Relaxed)
+}
+
+/// Set the swap-file write error reported flag.
+#[inline]
+pub fn set_did_swapwrite_msg(value: bool) {
+    DID_SWAPWRITE_MSG.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4161,6 +4174,16 @@ mod tests {
         set_mouse_past_eol(false);
         assert!(!mouse_past_eol());
         set_mouse_past_eol(base);
+    }
+
+    #[test]
+    fn did_swapwrite_msg_set_clear_roundtrip() {
+        let base = did_swapwrite_msg();
+        set_did_swapwrite_msg(true);
+        assert!(did_swapwrite_msg());
+        set_did_swapwrite_msg(false);
+        assert!(!did_swapwrite_msg());
+        set_did_swapwrite_msg(base);
     }
 
     #[test]

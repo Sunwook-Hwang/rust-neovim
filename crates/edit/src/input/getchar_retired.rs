@@ -488,12 +488,6 @@ pub mod buffer_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn input_error_flags() -> [*mut bool; 1] {
-        [crate::startup::globals_retired::did_swapwrite_msg
-            .get()
-            .cast::<bool>()]
-    }
-    #[inline(always)]
     pub(crate) fn allow_keys() -> *mut i32 {
         crate::startup::globals_retired::allow_keys
             .get()

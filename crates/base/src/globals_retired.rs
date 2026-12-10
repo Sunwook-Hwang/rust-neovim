@@ -116,7 +116,6 @@ pub static default_lib_dir: MutPtr = cstr_mut(b"/usr/local/lib/nvim\0");
 pub static default_vim_dir: SyncCell<MutPtr> = SyncCell::new(cstr_mut(b"/usr/local/share/nvim\0"));
 pub static default_vimruntime_dir: SyncCell<MutPtr> = SyncCell::new(cstr_mut(b"\0"));
 pub static deferred_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static did_swapwrite_msg: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
