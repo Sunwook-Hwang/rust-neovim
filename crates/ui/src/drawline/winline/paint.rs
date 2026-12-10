@@ -142,11 +142,11 @@ pub(super) unsafe fn kernel_paint(
                 } else {
                     let mut low = orig_low;
                     let mut high = orig_high;
-                    let line_attr = crate::highlight::core::syn_attr2entry(low);
+                    let line_attr = crate::highlight::core::syn_attr2entry_safe(low);
                     if line_attr.rgb_bg_color >= 0 || line_attr.cterm_bg_color > 0 {
-                        let char_attr = crate::highlight::core::syn_attr2entry(high);
+                        let char_attr = crate::highlight::core::syn_attr2entry_safe(high);
                         let (normal_bg, normal_cterm_bg) = if background != 0 {
-                            let normal = crate::highlight::core::syn_attr2entry(background);
+                            let normal = crate::highlight::core::syn_attr2entry_safe(background);
                             (normal.rgb_bg_color, normal.cterm_bg_color as i32)
                         } else {
                             (cur_normal_bg, cur_normal_cterm_bg)

@@ -1407,7 +1407,7 @@ fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: &mut Erro
                 err,
             )),
         );
-        if !hlcore::highlight_use_hlstate() {
+        if !hlcore::highlight_use_hlstate_safe() {
             append(
                 &mut out,
                 Object {

@@ -3600,7 +3600,7 @@ pub(crate) fn reovim_win_update_bottom(
         let view_height = win.as_ref().view_height();
         let view_width = win.as_ref().view_width();
         if !state.eof && !state.did_line {
-            let attribute = crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(
+            let attribute = crate::highlight::core::hl_combine_attr_safe(
                 window_bg_attr(win.as_ref()),
                 window_highlight(win.as_ref(), AT_HIGHLIGHT),
             );

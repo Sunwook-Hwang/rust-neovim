@@ -1362,17 +1362,7 @@ pub unsafe extern "C" fn grid_del_lines(
         );
     }
 }
-#[inline(always)]
-fn combine(a: i32, b: i32) -> i32 {
-    if a == 0 {
-        b
-    } else if b == 0 {
-        a
-    } else {
-        // SAFETY: Main-thread highlight attribute combination table is initialized.
-        unsafe { crate::highlight::core::hl_combine_attr(a, b) }
-    }
-}
+use crate::highlight::core::hl_combine_attr_safe as combine;
 fn combine_linebuf_bg(col: usize, end: usize, bg: i32) {
     let mut last_attr = 0i32;
     let mut last_combined = bg;
@@ -2143,10 +2133,7 @@ pub unsafe extern "C" fn grid_draw_border(
             footer_chunks: &footer_chunks,
             default_hls,
         },
-        |attr| {
-            // SAFETY: `hl_apply_winblend` operates on highlight tables on the main editor thread.
-            unsafe { crate::highlight::core::abi::reovim_hlcore_hl_apply_winblend(winbl, attr) }
-        },
+        |attr| crate::highlight::core::hl_apply_winblend_safe(winbl, attr),
     );
 }
 

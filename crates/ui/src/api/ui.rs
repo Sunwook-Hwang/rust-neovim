@@ -755,8 +755,7 @@ pub(crate) fn attr_define(ui: &mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAt
 }
 
 fn fill_hlattrs_dict_by_id(id: i32, rgb: bool, items: &mut [Pair; 24]) -> Dict {
-    // SAFETY: `syn_attr2entry` reads the main-thread highlight attribute table by ID.
-    let attrs = unsafe { highlight::syn_attr2entry(id) };
+    let attrs = highlight::syn_attr2entry_safe(id);
     fill_hlattrs_dict(attrs, rgb, None, items)
 }
 

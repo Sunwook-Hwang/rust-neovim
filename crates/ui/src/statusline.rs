@@ -966,7 +966,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             current_attribute = attribute; current_group = group;
         } else if rec.user_highlight < 0 {
             let new = crate::highlight_group::boundary::reovim_group_syn_id2attr(-rec.user_highlight);
-            current_attribute = if rec.item == b'$' as i32 { crate::highlight::core::hl_combine_attr(current_attribute, new) } else { new };
+            current_attribute = if rec.item == b'$' as i32 { crate::highlight::core::hl_combine_attr_safe(current_attribute, new) } else { new };
             current_group = -rec.user_highlight;
         } else {
             let attributes = if let Some(wl) = win_opt && win != *crate::value::window::host::current_win() && wl.read(win::STATUS_HEIGHT) != 0 {
@@ -977,7 +977,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             current_attribute = *attributes.add((rec.user_highlight - 1) as usize);
             current_group = crate::highlight_group::reovim_syn_name2id_len(name.as_ptr(), name.len());
         }
-        if current_attribute != attribute { current_attribute = crate::highlight::core::hl_combine_attr(attribute, current_attribute); }
+        if current_attribute != attribute { current_attribute = crate::highlight::core::hl_combine_attr_safe(attribute, current_attribute); }
     }
     if ui_event {
         scratch.ui_chunks.clear();
@@ -1187,7 +1187,7 @@ export!(reovim_draw_tabline, () -> (), {
                     let length = format_count(core::slice::from_raw_parts_mut(status_hf::name_buffer(), NAME_CAPACITY), windows);
                     if column + length >= cols - 3 { break; }
                     crate::grid::controller::abi::reovim_grid_grid_line_puts(column, status_hf::name_buffer(), length,
-                        crate::highlight::core::hl_combine_attr(attr, crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[2])));
+                        crate::highlight::core::hl_combine_attr_safe(attr, crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[2])));
                     column += length;
                 }
                 if modified { crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b'+', 0, 0, 0]), attr); column += 1; }

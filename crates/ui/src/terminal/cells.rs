@@ -12,7 +12,7 @@ use crate::{
     grid::controller::{schar_len, schar_write_into},
     highlight::{
         HlAttrs,
-        core::abi::direct::{hl_combine_attr, hl_get_term_attr},
+        core::{abi::direct::hl_get_term_attr, hl_combine_attr_safe},
     },
     storage::{
         change::{appended_lines_buf, deleted_lines_buf, views::changed_lines},
@@ -592,7 +592,7 @@ pub unsafe extern "C" fn reovim_terminal_get_line_attributes(
                     None => 0,
                 };
                 if spec.uri > 0 {
-                    id = hl_combine_attr(id, spec.uri);
+                    id = hl_combine_attr_safe(id, spec.uri);
                 }
                 out[start..end].fill(id);
                 start = end;

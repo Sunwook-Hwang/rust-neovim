@@ -1139,17 +1139,7 @@ pub struct ExtraCharacter {
     pub decoration_attribute: i32,
     pub saved_decoration: i32,
 }
-#[inline(always)]
-pub(super) fn combine(base: i32, priority: i32) -> i32 {
-    if base == 0 {
-        priority
-    } else if priority == 0 {
-        base
-    } else {
-        // SAFETY: Main-thread highlight attribute combination table is initialized.
-        unsafe { crate::highlight::core::hl_combine_attr(base, priority) }
-    }
-}
+pub(super) use crate::highlight::core::hl_combine_attr_safe as combine;
 #[inline]
 unsafe fn cluster(p: *const u8, length: &mut i32, first: &mut i32) -> u32 {
     // SAFETY: Caller guarantees `p` points to a NUL-terminated UTF-8 byte sequence.

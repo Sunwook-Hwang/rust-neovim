@@ -261,8 +261,8 @@ fn window_attribute(win: LiveWindow<'_>, kind: i32) -> i32 {
     }
 }
 use crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs as blend;
-use crate::highlight::core::abi::reovim_hlcore_hl_combine_attr as combine;
-use crate::highlight::core::abi::reovim_hlcore_syn_attr2entry as attribute_entry;
+use crate::highlight::core::hl_combine_attr_safe as combine;
+use crate::highlight::core::syn_attr2entry_safe as attribute_entry;
 use crate::highlight_group::boundary::reovim_group_syn_id2attr as group_attribute;
 use crate::statusline::retired::reovim_status_global_attribute as global_attribute;
 pub(super) fn slice_cells(bytes: &[u8]) -> i32 {
@@ -671,8 +671,7 @@ pub(crate) fn reovim_draw_col_buf(
             let dest = &mut chars[off..view_width as usize];
             let cells = put_character(buffer, &mut rest, dest, line.offset);
             let cell_attr = if matched {
-                // SAFETY: Highlight attribute tables are live on the main editor thread.
-                unsafe { combine(margin_attr, attr) }
+                combine(margin_attr, attr)
             } else {
                 attr
             };
@@ -861,8 +860,7 @@ fn number_attribute(win: LiveWindow<'_>, line: &mut LineVars) -> i32 {
     };
     let hl_kind = select_number_highlight_kind(is_cursor_num, relativenumber, line.line, cursor);
     let win_attr = window_attribute(win, hl_kind);
-    // SAFETY: Highlight table host is live on the main editor thread.
-    unsafe { combine(win_attr, attr) }
+    combine(win_attr, attr)
 }
 pub(crate) fn reovim_get_line_number_str(live_win: LiveWindow<'_>, line: i32, buffer: &mut [u8]) {
     let mut left = false;
@@ -1174,11 +1172,10 @@ pub(crate) fn reovim_handle_showbreak_and_filler(
     }
     if !showbreak_bytes.is_empty() && line.need_showbreak {
         let attention_attr = window_attribute(live_win, ATTENTION_HIGHLIGHT);
-        // SAFETY: Highlight table host is live on the main editor thread.
-        let attr = unsafe {
-            let attr = combine(line.cursorline_attribute, gap_attribute);
-            combine(attr, attention_attr)
-        };
+        let attr = combine(
+            combine(line.cursorline_attribute, gap_attribute),
+            attention_attr,
+        );
         let before = line.virtual_column;
         reovim_draw_col_buf(live_win, line, showbreak_bytes, attr, None, true);
         line.showbreak_column = line.virtual_column;
@@ -1852,8 +1849,7 @@ fn attr_entry_has_line_deco(a: &crate::highlight::HlAttrs, mask: i32) -> bool {
 }
 
 pub(crate) fn reovim_attr_has_line_deco(attr: i32, mask: i32) -> bool {
-    // SAFETY: Highlight table host is live during drawline attribute queries.
-    let a = unsafe { crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(attr) };
+    let a = crate::highlight::core::syn_attr2entry_safe(attr);
     attr_entry_has_line_deco(&a, mask)
 }
 
