@@ -1074,11 +1074,11 @@ pub(crate) fn reg_cpo_lit_set(v: i32) {
     REG_CPO_LIT.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub fn rc_did_emsg() -> *mut bool {
-    RC_DID_EMSG.with(core::cell::Cell::as_ptr)
+pub fn rc_did_emsg() -> bool {
+    RC_DID_EMSG.with(core::cell::Cell::get)
 }
 #[inline(always)]
-pub(crate) fn rc_did_emsg_set(v: bool) {
+pub fn rc_did_emsg_set(v: bool) {
     RC_DID_EMSG.with(|c| c.set(v));
 }
 struct RegParseBuf {

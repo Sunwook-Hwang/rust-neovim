@@ -627,7 +627,7 @@ fn search_regcomp(
     let mut c_pat = LineBuf::new();
     // SAFETY: Caller / FFI boundary passes valid `raw_pat` (when `Some`) on the main thread.
     unsafe {
-        *crate::regex::rc_did_emsg() = false;
+        crate::regex::rc_did_emsg_set(false);
         let mut magic = i32::from(magic_set());
         let (pat, len) = if raw_pat.is_none() && pat_bytes.is_empty() {
             let index = if which == 2 {
@@ -638,7 +638,7 @@ fn search_regcomp(
             let p = retired::pattern_slot(retired::PatternSlot::from_index(index));
             if p.pattern.is_null() {
                 missing_pattern(which == 1);
-                *crate::regex::rc_did_emsg() = true;
+                crate::regex::rc_did_emsg_set(true);
                 return 0;
             }
             magic = i32::from(p.magic);
@@ -2302,7 +2302,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 matched,
             ) == 0
         {
-            if options & 0x0c != 0 && !*crate::regex::rc_did_emsg() {
+            if options & 0x0c != 0 && !crate::regex::rc_did_emsg() {
                 search_error(SearchErrorKind::InvalidString(last_compiled_pat_cstr()));
             }
             if !COUNT_ONLY && let Some(r) = reusable {
