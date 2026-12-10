@@ -56,6 +56,25 @@ impl PositionCell {
     }
 }
 
+static LAST_MODE: AtomicU32 = AtomicU32::new(u32::from_le_bytes(*b"n\0\0\0"));
+
+/// Short mode name (`mode()` form) that ModeChanged last reported (`last_mode`),
+/// NUL-padded; byte 3 is always NUL.
+#[inline]
+pub fn last_mode() -> [u8; 4] {
+    LAST_MODE.load(Ordering::Relaxed).to_le_bytes()
+}
+
+/// Record `mode` (at most 3 bytes; longer input is truncated) as the mode
+/// ModeChanged last reported.
+#[inline]
+pub fn set_last_mode(mode: &[u8]) {
+    let mut bytes = [0u8; 4];
+    let len = mode.len().min(3);
+    bytes[..len].copy_from_slice(&mode[..len]);
+    LAST_MODE.store(u32::from_le_bytes(bytes), Ordering::Relaxed);
+}
+
 /// Start of the Visual area (`VIsual`); the other end is the cursor. Only
 /// meaningful while Visual mode is active or for `gv`-style reselection.
 pub static VISUAL: PositionCell = PositionCell::new();
@@ -3567,6 +3586,19 @@ pub fn set_ui_client_channel_id(value: u64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn last_mode_is_nul_padded_and_truncated() {
+        let base = last_mode();
+        set_last_mode(b"niI");
+        assert_eq!(last_mode(), *b"niI\0");
+        set_last_mode(b"v");
+        assert_eq!(last_mode(), *b"v\0\0\0");
+        set_last_mode(b"toolong");
+        assert_eq!(last_mode(), *b"too\0");
+        set_last_mode(&base[..3]);
+        assert_eq!(last_mode(), base);
+    }
+
     use super::*;
 
     #[test]

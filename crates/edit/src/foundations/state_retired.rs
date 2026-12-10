@@ -10,7 +10,7 @@ use crate::input::state::{
 };
 use core::ffi::c_void;
 
-use crate::startup::globals_retired::{State, curbuf, last_mode, main_loop, typebuf};
+use crate::startup::globals_retired::{State, curbuf, main_loop, typebuf};
 
 // offsetof(Loop, events)
 const LOOP_EVENTS: usize = 1072;
@@ -59,10 +59,6 @@ pub(crate) mod state_hf {
     #[inline(always)]
     pub(crate) fn buffer() -> *const *mut c_void {
         curbuf.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn previous_mode() -> *mut u8 {
-        last_mode.get().cast()
     }
 }
 

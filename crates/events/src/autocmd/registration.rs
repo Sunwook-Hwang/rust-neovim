@@ -323,7 +323,10 @@ fn register_bytes(
                 (*pat).pattern = super::execution::duplicate_bytes(target_bytes);
                 (*pat).len = length;
                 if event == EVENTS[0] && !registry::has_commands(EVENTS[0]) {
-                    super::retired::get_mode(MODE);
+                    let mut mode = [0u8; 4];
+                    super::retired::get_mode(mode.as_mut_ptr());
+                    let len = mode.iter().position(|&b| b == 0).unwrap_or(3);
+                    reovim_base::editor_globals::set_last_mode(&mode[..len]);
                 }
                 if (event == EVENTS[1] && !registry::has_commands(EVENTS[1]))
                     || (event == EVENTS[2] && !registry::has_commands(EVENTS[2]))
@@ -626,8 +629,6 @@ crate::foundations::layout!(
 // C initializer expression of the removed field in the retired `autocmd.c`.
 /// `{EVENT_MODECHANGED, EVENT_CURSORMOVED, EVENT_CURSORMOVEDI, EVENT_WINSCROLLED, EVENT_WINRESIZED}`
 pub(crate) const EVENTS: [i32; 5] = [84, 39, 41, 144, 143];
-/// `last_mode`
-pub(crate) const MODE: *mut u8 = crate::startup::globals_retired::last_mode.get().cast();
 /// `&curwin`
 pub(crate) const WINDOW: *const *mut c_void = crate::startup::globals_retired::curwin
     .get()

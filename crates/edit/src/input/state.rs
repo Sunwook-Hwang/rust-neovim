@@ -416,12 +416,15 @@ fn build_modechanged_pattern(previous: &[u8], current: &[u8]) -> [u8; 8] {
 fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize, buffer: *mut c_void) {
     let current = &mode[..len];
     let mut saved = crate::input::empty_saved_event();
-    // SAFETY: Single-threaded editor runtime; `previous_mode`, `v:event`, and `curbuf` are live.
+    let previous_mode = reovim_base::editor_globals::last_mode();
+    let previous_len = previous_mode.iter().position(|&b| b == 0).unwrap_or(3);
+    let previous = &previous_mode[..previous_len];
+    if current == previous {
+        return;
+    }
+    // SAFETY: Single-threaded editor runtime; `v:event` and `curbuf` are live; `previous_mode`
+    // is NUL-terminated.
     unsafe {
-        let previous = CStr::from_ptr(state_hf::previous_mode().cast()).to_bytes();
-        if current == previous {
-            return;
-        }
         let mut pattern = build_modechanged_pattern(previous, current);
         let event = reovim_get_v_event(&mut saved);
         reovim_tv_dict_add_str_len(event, c"new_mode".as_ptr().cast(), 8, mode.as_ptr(), -1);
@@ -429,7 +432,7 @@ fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize, buffer: *mut c_vo
             event,
             c"old_mode".as_ptr().cast(),
             8,
-            state_hf::previous_mode(),
+            previous_mode.as_ptr(),
             -1,
         );
         reovim_tv_dict_set_keys_readonly(event);
@@ -440,7 +443,7 @@ fn dispatch_modechanged_if_changed(mode: &[u8; 4], len: usize, buffer: *mut c_vo
             false,
             buffer,
         );
-        ptr::copy_nonoverlapping(mode.as_ptr(), state_hf::previous_mode(), len + 1);
+        reovim_base::editor_globals::set_last_mode(current);
         reovim_restore_v_event(event, &mut saved);
     }
 }
