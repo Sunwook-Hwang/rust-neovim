@@ -4609,7 +4609,8 @@ fn win_fix_current_dir() {
             local
         };
         // Without a local target or saved global directory, cwd is never consumed.
-        if new_dir.is_null() && (*super::GLOBAL_DIR).is_null() {
+        let global_dir = &reovim_base::editor_globals::GLOBALDIR;
+        if new_dir.is_null() && !global_dir.is_set() {
             return;
         }
         let mut stack = [0u8; 4096];
@@ -4624,8 +4625,8 @@ fn win_fix_current_dir() {
             *cwd = 0;
         }
         if !new_dir.is_null() {
-            if (*super::GLOBAL_DIR).is_null() && *cwd != 0 {
-                *super::GLOBAL_DIR = duplicate(cwd, CStr::from_ptr(cwd.cast()).count_bytes());
+            if !global_dir.is_set() && *cwd != 0 {
+                global_dir.replace(Some(CStr::from_ptr(cwd.cast()).to_owned()));
             }
             let new_dir_cstr = CStr::from_ptr(new_dir.cast());
             let cwd_cstr = CStr::from_ptr(cwd.cast());
@@ -4646,8 +4647,8 @@ fn win_fix_current_dir() {
             }
             reovim_base::editor_globals::set_chdir_by_autochdir(false);
             eval_retired::reovim_window_shorten_names();
-        } else if !(*super::GLOBAL_DIR).is_null() {
-            let global_cstr = CStr::from_ptr((*super::GLOBAL_DIR).cast());
+        } else if let Some(global) = global_dir.get() {
+            let global_cstr = global.as_c_str();
             let cwd_cstr = CStr::from_ptr(cwd.cast());
             let differs = eval_retired::reovim_window_path_compare(global_cstr, cwd_cstr) != 0;
             if *super::host::acd() == 0 && differs {
@@ -4656,8 +4657,7 @@ fn win_fix_current_dir() {
             if super::host::chdir(global_cstr) == 0 && *super::host::acd() == 0 && differs {
                 eval_retired::reovim_window_dirchanged(global_cstr, 2, false);
             }
-            crate::allocation::xfree((*super::GLOBAL_DIR).cast());
-            *super::GLOBAL_DIR = ptr::null_mut();
+            global_dir.take();
             reovim_base::editor_globals::set_chdir_by_autochdir(false);
             eval_retired::reovim_window_shorten_names();
         }

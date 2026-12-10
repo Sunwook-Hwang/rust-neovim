@@ -928,7 +928,6 @@ use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
 pub(crate) use crate::startup::globals_retired::global_alist;
-pub(crate) use crate::startup::globals_retired::globaldir;
 pub(crate) use crate::startup::globals_retired::jop_flags;
 pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;

@@ -66,17 +66,6 @@ pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&co
     }
 }
 
-pub(super) fn fs_global_directory() -> Option<&'static [u8]> {
-    // SAFETY: Reads main-thread `globaldir` option pointer (null or NUL-terminated string).
-    unsafe {
-        let p = *crate::startup::globals_retired::globaldir
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
-        (!p.is_null()).then(|| core::ffi::CStr::from_ptr(p.cast()).to_bytes())
-    }
-}
-
 pub(super) fn fs_search_path() -> *const u8 {
     let bp = crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
         b.read(reovim_base::typed_refs::buf::PATH).cast_const()

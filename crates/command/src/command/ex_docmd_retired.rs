@@ -398,7 +398,7 @@ pub(super) const fn empty_autocmd_save() -> crate::value::abi_types::AutoCommand
             free_count: 0,
         },
         tab_dir: ptr::null_mut(),
-        global_dir: ptr::null_mut(),
+        global_dir: 0,
         visual: false,
         prompt: 0,
     }
@@ -1601,11 +1601,6 @@ pub(crate) mod directory_native {
     pub(crate) const CAPACITY: usize = MAXPATHL;
     pub(crate) fn previous() -> *mut *mut u8 {
         prev_dir_ptr()
-    }
-    pub(crate) fn global() -> *mut *mut u8 {
-        crate::startup::globals_retired::globaldir
-            .get()
-            .cast::<*mut u8>()
     }
     pub(crate) fn home() -> *const i32 {
         crate::startup::globals_retired::p_cdh

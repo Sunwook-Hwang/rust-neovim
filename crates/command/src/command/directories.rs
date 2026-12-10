@@ -111,9 +111,8 @@ pub extern "C" fn reovim_cmd_free_directories() {
     unsafe {
         reovim_xfree((*native::previous()).cast());
         *native::previous() = ptr::null_mut();
-        reovim_xfree((*native::global()).cast());
-        *native::global() = ptr::null_mut();
     }
+    reovim_base::editor_globals::GLOBALDIR.take();
 }
 pub(crate) extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
     // SAFETY: `native::name()` has `native::CAPACITY` bytes and scope slots remain valid during formatting.
@@ -159,8 +158,9 @@ pub fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
         }
         if scope < 2 {
             let previous = reovim_cmd_previous_directory(scope);
-            if (*native::global()).is_null() && !previous.is_null() {
-                *native::global() = reovim_xstrdup(previous);
+            if !reovim_base::editor_globals::GLOBALDIR.is_set() && !previous.is_null() {
+                reovim_base::editor_globals::GLOBALDIR
+                    .replace(Some(CStr::from_ptr(previous.cast()).to_owned()));
             }
         }
         let mut cwd = [0u8; 4096];
@@ -170,8 +170,7 @@ pub fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
         }
         match DirScope::from_raw(scope) {
             Some(DirScope::Global) => {
-                reovim_xfree((*native::global()).cast());
-                *native::global() = ptr::null_mut();
+                reovim_base::editor_globals::GLOBALDIR.take();
             }
             Some(DirScope::Tabpage) => {
                 let value = reovim_xstrdup(cwd.as_ptr());

@@ -579,10 +579,17 @@ pub struct AutoCommandSave {
     pub previous_window: i32,
     pub buffer: BufferReference,
     pub tab_dir: *mut u8,
-    pub global_dir: *mut u8,
+    /// Id of the `globaldir` stashed while the autocommand window runs
+    /// (`reovim_events` keeps the string). Callers pass this struct as raw,
+    /// reusable `aco_save_T` scratch, so it holds plain data only.
+    pub global_dir: u64,
     pub visual: bool,
     pub prompt: i32,
 }
+
+// Callers hand in `aco_save_T`-sized scratch (`CobAco`, option/terminal state).
+const _: () = assert!(core::mem::size_of::<AutoCommandSave>() == 56);
+const _: () = assert!(core::mem::align_of::<AutoCommandSave>() == 8);
 
 #[repr(C)]
 pub struct CallbackReader {

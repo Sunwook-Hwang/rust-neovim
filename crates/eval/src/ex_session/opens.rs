@@ -55,10 +55,6 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
             .get()
             .cast_const()
             .cast::<i32>();
-        let global_directory = crate::startup::globals_retired::globaldir
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
         let global_arguments = crate::startup::globals_retired::global_alist
             .get()
             .cast_const()
@@ -103,13 +99,12 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
                 return false;
             }
         } else if ssop_flags & 4096 != 0 {
+            let global_directory = reovim_base::editor_globals::GLOBALDIR.get();
             let name = super::retired::home_replace_save_c(
                 core::ptr::null(),
-                if (*global_directory).is_null() {
-                    directory
-                } else {
-                    *global_directory
-                },
+                global_directory
+                    .as_ref()
+                    .map_or(directory, |dir| dir.as_ptr().cast()),
             );
             let escaped = ses_escape_fname(name);
             reovim_base::allocation::ops::free(name.cast());

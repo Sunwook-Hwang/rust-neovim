@@ -84,6 +84,35 @@ pub(crate) fn autocmd_window_needed(buf: *mut c_void) -> bool {
         .find(|slot| !slot.used)
         .is_none_or(|slot| slot.window.is_null())
 }
+/// `globaldir` values taken while an autocommand window runs, keyed by the
+/// id kept in [`AutoCommandSave::global_dir`].
+static STASHED_GLOBAL_DIRS: std::sync::Mutex<Vec<(u64, Option<std::ffi::CString>)>> =
+    std::sync::Mutex::new(Vec::new());
+static NEXT_GLOBAL_DIR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Take `globaldir` for the autocommand window; returns the id restoring it.
+fn stash_global_dir() -> u64 {
+    let id = NEXT_GLOBAL_DIR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = reovim_base::editor_globals::GLOBALDIR.take();
+    STASHED_GLOBAL_DIRS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((id, dir));
+    id
+}
+
+/// Put back the `globaldir` stashed under `id`, replacing the current one.
+fn unstash_global_dir(id: u64) {
+    let mut stash = STASHED_GLOBAL_DIRS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(at) = stash.iter().rposition(|&(key, _)| key == id) {
+        let (_, dir) = stash.swap_remove(at);
+        drop(stash);
+        reovim_base::editor_globals::GLOBALDIR.replace(dir);
+    }
+}
+
 fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
     // SAFETY: Main thread; `buf` is a live `buf_T` and `save` is a valid `AutoCommandSave`.
     unsafe {
@@ -152,8 +181,7 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             *directory = ptr::null_mut();
             save.tab_dir = *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
             *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR) = ptr::null_mut();
-            save.global_dir = *GLOBAL_DIR;
-            *GLOBAL_DIR = ptr::null_mut();
+            save.global_dir = stash_global_dir();
             dispatch::reovim_autocmd_block();
             if append {
                 super::retired::win_append(*LAST_WINDOW, temporary, ptr::null_mut());
@@ -271,8 +299,7 @@ fn restore(save: &mut AutoCommandSave) {
             let dir = field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
             reovim_base::array_host::free((*dir).cast());
             *dir = save.tab_dir;
-            reovim_base::array_host::free((*GLOBAL_DIR).cast());
-            *GLOBAL_DIR = save.global_dir;
+            unstash_global_dir(save.global_dir);
             reovim_base::editor_globals::set_visual_active(save.visual);
             super::retired::check_cursor(*current);
             let lines = *field::<i32>(*buffer, BUFFER[3]);
@@ -561,8 +588,6 @@ pub(crate) const WINDOWS: *mut Windows =
     crate::startup::globals_retired::aucmd_win_vec.get().cast();
 /// `&prevwin`
 pub(crate) const PREVIOUS: *mut *mut c_void = crate::startup::globals_retired::prevwin.get().cast();
-/// `&globaldir`
-pub(crate) const GLOBAL_DIR: *mut *mut u8 = crate::startup::globals_retired::globaldir.get().cast();
 /// `&p_acd`
 pub(crate) const AUTO_DIR: *mut i32 = crate::startup::globals_retired::p_acd.get().cast();
 /// `&firstbuf`

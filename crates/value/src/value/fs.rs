@@ -462,16 +462,18 @@ pub(super) fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     };
     let mut from = None;
     if scope == 0 {
-        from = h.window_local(window);
+        from = h.window_local(window).map(<[u8]>::to_vec);
     }
     if from.is_none() && (scope == 0 || scope == 1) {
-        from = h.tab_local(tab);
+        from = h.tab_local(tab).map(<[u8]>::to_vec);
     }
     if from.is_none() && scope >= 0 {
-        from = retired::fs_global_directory();
+        from = reovim_base::editor_globals::GLOBALDIR
+            .get()
+            .map(std::ffi::CString::into_bytes);
     }
     let mut bytes = match from {
-        Some(dir) => dir.to_vec(),
+        Some(dir) => dir,
         None => crate::runtime_rs::uv::os::cwd().unwrap_or_default(),
     };
     if BACKSLASH {
