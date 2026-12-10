@@ -231,6 +231,7 @@ static DID_CHECK_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
 static CMDPREVIEW: AtomicBool = AtomicBool::new(false);
 static BANGREDO: AtomicBool = AtomicBool::new(false);
 static TYPEBUF_WAS_FILLED: AtomicBool = AtomicBool::new(false);
+static MOUSE_PAST_EOL: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3029,6 +3030,18 @@ pub fn set_typebuf_was_filled(value: bool) {
     TYPEBUF_WAS_FILLED.store(value, Ordering::Relaxed);
 }
 
+/// True when the last mouse click landed past the end of the line.
+#[inline]
+pub fn mouse_past_eol() -> bool {
+    MOUSE_PAST_EOL.load(Ordering::Relaxed)
+}
+
+/// Set the mouse-click-past-end-of-line flag.
+#[inline]
+pub fn set_mouse_past_eol(value: bool) {
+    MOUSE_PAST_EOL.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4138,6 +4151,16 @@ mod tests {
         set_typebuf_was_filled(false);
         assert!(!typebuf_was_filled());
         set_typebuf_was_filled(base);
+    }
+
+    #[test]
+    fn mouse_past_eol_set_clear_roundtrip() {
+        let base = mouse_past_eol();
+        set_mouse_past_eol(true);
+        assert!(mouse_past_eol());
+        set_mouse_past_eol(false);
+        assert!(!mouse_past_eol());
+        set_mouse_past_eol(base);
     }
 
     #[test]

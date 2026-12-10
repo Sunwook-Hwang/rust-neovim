@@ -66,9 +66,6 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
     button: i32,
 ) -> i32 {
     unsafe {
-        let past_eol = crate::startup::globals_retired::mouse_past_eol
-            .get()
-            .cast::<bool>();
         let dragging = crate::startup::globals_retired::mouse_dragging
             .get()
             .cast_const()
@@ -84,7 +81,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         );
         let keep = flags & 1 != 0;
         reovim_base::editor_globals::set_mouse_past_bottom(false);
-        *past_eol = false;
+        reovim_base::editor_globals::set_mouse_past_eol(false);
         flags = with_mouse_state(|s| s.finish_release_flags(flags));
         let unchanged = with_mouse_state(|s| {
             if flags & 4 != 0 && s.jump.previous_row == row && s.jump.previous_col == col {
@@ -520,7 +517,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             if !inclusive.is_null() {
                 *inclusive = true;
             }
-            *past_eol = true;
+            reovim_base::editor_globals::set_mouse_past_eol(true);
         } else if !inclusive.is_null() {
             *inclusive = false;
         }

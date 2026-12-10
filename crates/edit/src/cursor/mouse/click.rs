@@ -188,10 +188,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
         let dragging = crate::startup::globals_retired::mouse_dragging
             .get()
             .cast::<i32>();
-        let past_eol = crate::startup::globals_retired::mouse_past_eol
-            .get()
-            .cast_const()
-            .cast::<bool>();
         let showmode = crate::startup::globals_retired::p_smd
             .get()
             .cast_const()
@@ -671,7 +667,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 if reovim_base::editor_globals::mouse_past_bottom() {
                     dir = 1;
                 }
-            } else if *past_eol {
+            } else if reovim_base::editor_globals::mouse_past_eol() {
                 dir = 1;
             }
             let (c1, c2) = if fixindent {
