@@ -2014,7 +2014,9 @@ fn transstr_buf_bytes(
     used
 }
 
-fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], untab: bool) -> usize {
+/// `transstr_buf` over a byte slice: translates at most `limit` bytes of `bytes` into `out`
+/// (NUL-terminated, truncated to fit) and returns the translated length.
+pub fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], untab: bool) -> usize {
     let uhex = retired::text_uhex();
     host::with_chartab_state(|chartab, initialized| {
         transstr_buf_bytes(

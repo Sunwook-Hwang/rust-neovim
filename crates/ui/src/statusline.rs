@@ -935,31 +935,32 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     if !ui_event { crate::grid::controller::abi::reovim_grid_screengrid_line_start(grid.cast(), row, 0); }
     let mut current_attribute = attribute;
     let mut current_group = group;
-    let mut records = highlights;
+    // Builder highlight arrays end with a record whose `start` is null.
+    let mut count = 0;
+    while !(*highlights.add(count)).start.is_null() { count += 1; }
+    let records = core::slice::from_raw_parts(highlights, count);
     let mut text_pos = 0usize;
     let buf_base = buffer.as_ptr() as usize;
     if ui_event {
         scratch.ui_strings.clear();
         scratch.ui_spans.clear();
     }
-    loop {
-        let rec = *records;
-        let end_pos = if rec.start.is_null() {
-            length
-        } else {
-            (rec.start as usize).saturating_sub(buf_base).min(length)
-        };
-        let text_length = end_pos.saturating_sub(text_pos) as i32;
-        let source = if text_pos >= length { c"".as_ptr().cast() } else { buffer[text_pos..].as_ptr() };
-        let size = crate::value::expression::text::reovim_transstr_buf(source, text_length as isize, scratch.translated.as_mut_ptr(), scratch.translated.len(), true);
-        if !ui_event { column += crate::grid::controller::abi::reovim_grid_grid_line_puts(column, scratch.translated.as_ptr(), size as i32, current_attribute); }
+    // Each record closes the text segment before it; the segment after the last runs to the end.
+    for index in 0..=records.len() {
+        let rec = records.get(index);
+        let end_pos = rec.map_or(length, |r| (r.start as usize).saturating_sub(buf_base).min(length));
+        let source = buffer.get(text_pos..length).unwrap_or_default();
+        let size = crate::value::expression::text::transstr_buf_host(source, Some(end_pos.saturating_sub(text_pos)), &mut scratch.translated[..], true);
+        if !ui_event {
+            if size > 0 { column += crate::grid::controller::grid_line_puts_slice(column, &scratch.translated[..size], true, current_attribute); }
+        }
         else {
             let start = scratch.ui_strings.len();
             scratch.ui_strings.extend_from_slice(&scratch.translated[..size]);
             scratch.ui_strings.push(0);
             scratch.ui_spans.push((current_attribute, start, size, current_group));
         }
-        if rec.start.is_null() { break; }
+        let Some(rec) = rec else { break };
         text_pos = end_pos;
         if rec.user_highlight == 0 {
             current_attribute = attribute; current_group = group;
@@ -977,7 +978,6 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             current_group = crate::highlight_group::reovim_syn_name2id_len(name.as_ptr(), name.len());
         }
         if current_attribute != attribute { current_attribute = crate::highlight::core::hl_combine_attr(attribute, current_attribute); }
-        records = records.add(1);
     }
     if ui_event {
         scratch.ui_chunks.clear();
