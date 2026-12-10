@@ -774,7 +774,7 @@ runtime!(reovim_lua_schedule,(_h,state:*mut State)->i32,{
         return 2;
     }
     let callback = reference(lua, &mut **crate::startup::globals_retired::nlua_global_refs.get().cast::<*mut crate::lua::converter::executor::RefState>(), 1);
-    retired::queue(false, retired::nlua_schedule_event, callback as isize as *mut c_void, (*crate::startup::globals_retired::ui_event_ns_id.get().cast_const().cast::<u32>()) as isize as *mut c_void);
+    retired::queue(false, retired::nlua_schedule_event, callback as isize as *mut c_void, reovim_base::editor_globals::ui_event_ns_id() as isize as *mut c_void);
     lua.push_nil();
     2
 });

@@ -5,7 +5,9 @@
 //! `ffi.cdef` and `globals_no_mangle_narrow_verify.py` `KEPT_STATICS`) live
 //! here. All accessors are 100% Safe Rust.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+};
 
 static SUB_NSUBS: AtomicI32 = AtomicI32::new(0);
 static SUB_NLINES: AtomicI32 = AtomicI32::new(0);
@@ -256,6 +258,7 @@ static REDRAW_NOT_ALLOWED: AtomicBool = AtomicBool::new(false);
 static VISUAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicI32 = AtomicI32::new(2);
 static SPELL_REDRAW_LNUM: AtomicI32 = AtomicI32::new(0);
+static UI_EVENT_NS_ID: AtomicU32 = AtomicU32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3379,6 +3382,18 @@ pub fn set_spell_redraw_lnum(value: i32) {
     SPELL_REDRAW_LNUM.store(value, Ordering::Relaxed);
 }
 
+/// Namespace of the `vim.ui_attach()` callback currently running (C `ui_event_ns_id`; 0 = none).
+#[inline]
+pub fn ui_event_ns_id() -> u32 {
+    UI_EVENT_NS_ID.load(Ordering::Relaxed)
+}
+
+/// Set the namespace of the running `vim.ui_attach()` callback (0 = none).
+#[inline]
+pub fn set_ui_event_ns_id(value: u32) {
+    UI_EVENT_NS_ID.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4727,6 +4742,15 @@ mod tests {
         assert_eq!(starting(), base + 5);
         set_starting(base);
         assert_eq!(starting(), base);
+    }
+
+    #[test]
+    fn ui_event_ns_id_roundtrip() {
+        let base = ui_event_ns_id();
+        set_ui_event_ns_id(base.wrapping_add(7));
+        assert_eq!(ui_event_ns_id(), base.wrapping_add(7));
+        set_ui_event_ns_id(base);
+        assert_eq!(ui_event_ns_id(), base);
     }
 
     #[test]

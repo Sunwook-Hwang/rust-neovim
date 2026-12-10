@@ -1051,9 +1051,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
         let mut i = 0;
         while let Some((namespace, reference)) = with_ui_event_cbs(|reg| reg.get_at(i)) {
             // Reload dense-registry entries after each potentially reentrant Lua call.
-            *crate::startup::globals_retired::ui_event_ns_id
-                .get()
-                .cast::<u32>() = namespace;
+            reovim_base::editor_globals::set_ui_event_ns_id(namespace);
             let mut error = ApiError {
                 kind: -1,
                 message: core::ptr::null_mut(),
@@ -1067,9 +1065,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
                 core::ptr::null_mut(),
                 &mut error,
             );
-            *crate::startup::globals_retired::ui_event_ns_id
-                .get()
-                .cast::<u32>() = 0;
+            reovim_base::editor_globals::set_ui_event_ns_id(0);
             handled |= result.kind == 1 && result.data.boolean;
             if error.kind != -1 {
                 reovim_ui_attach_error(namespace, name, error.message);
