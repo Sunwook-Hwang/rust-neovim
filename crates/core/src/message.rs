@@ -2486,14 +2486,49 @@ pub(crate) fn clear_eos() {
         reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
     }
 }
+std::thread_local! {
+    /// Message redisplayed after the next redraw (`keep_msg`).
+    static KEEP_MSG: core::cell::RefCell<Option<std::ffi::CString>> =
+        const { core::cell::RefCell::new(None) };
+}
+
+/// Copy of the message kept for redisplay after a redraw (`keep_msg`).
+pub fn keep_msg() -> Option<std::ffi::CString> {
+    KEEP_MSG.with_borrow(Clone::clone)
+}
+
+/// Replace the kept message (`keep_msg`) without touching its highlight,
+/// returning the previous one.
+pub fn replace_keep_msg(text: Option<std::ffi::CString>) -> Option<std::ffi::CString> {
+    KEEP_MSG.replace(text)
+}
+
+/// Whether `text` is the kept message itself (same storage, as C's
+/// `s == keep_msg`), not just equal text.
+fn is_keep_msg(text: &core::ffi::CStr) -> bool {
+    KEEP_MSG.with_borrow(|kept| kept.as_deref().is_some_and(|k| k.as_ptr() == text.as_ptr()))
+}
+
+fn has_keep_msg() -> bool {
+    KEEP_MSG.with_borrow(Option::is_some)
+}
+
+fn clear_keep_msg_text() {
+    replace_keep_msg(None);
+}
+
 fn keep_message_bytes(bytes: Option<&[u8]>, highlight: i32) {
     if host::ui_ext_messages() {
         return;
     }
     let stored = (reovim_base::editor_globals::msg_silent() == 0)
         .then_some(bytes)
-        .flatten();
-    host::set_kept(stored);
+        .flatten()
+        .map(|b| {
+            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            std::ffi::CString::new(&b[..end]).unwrap_or_default()
+        });
+    replace_keep_msg(stored);
     host::kept_more().store(false, core::sync::atomic::Ordering::Relaxed);
     reovim_base::editor_globals::set_keep_msg_hl_id(highlight);
 }
@@ -2819,7 +2854,7 @@ fn start() {
         reovim_base::editor_globals::msg_row().max(reovim_base::editor_globals::cmdline_row()),
     );
     if reovim_base::editor_globals::msg_silent() == 0 {
-        host::clear_kept();
+        clear_keep_msg_text();
         reovim_base::editor_globals::set_need_fileinfo(false);
     }
     if reovim_base::editor_globals::need_highlight_changed() {
@@ -3287,7 +3322,7 @@ fn message_cstr(text: &core::ffi::CStr, highlight: i32, keep: bool, multiple: bo
     host::message_entered().fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if host::multihl().load(core::sync::atomic::Ordering::Relaxed) == 0 {
         let bytes = text.to_bytes();
-        let changed = text.as_ptr().cast::<u8>() != host::kept_ptr()
+        let changed = !is_keep_msg(text)
             || (bytes.first() != Some(&b'<')
                 && HISTORY.with(|h| {
                     h.borrow()
@@ -3616,13 +3651,15 @@ fn wait_return(redraw: i32) {
         reovim_base::editor_globals::set_emsg_on_display(false);
         reovim_base::editor_globals::set_lines_left(-1);
         reset_source();
-        if !host::kept_ptr().is_null()
-            && screen_size_cstr(core::ffi::CStr::from_ptr(host::kept_ptr().cast()))
-                >= (host::rows_val() - reovim_base::editor_globals::cmdline_row() - 1)
-                    * host::columns_val()
-                    + reovim_base::editor_globals::sc_col()
-        {
-            host::clear_kept();
+        if KEEP_MSG.with_borrow(|kept| {
+            kept.as_deref().is_some_and(|k| {
+                screen_size_cstr(k)
+                    >= (host::rows_val() - reovim_base::editor_globals::cmdline_row() - 1)
+                        * host::columns_val()
+                        + reovim_base::editor_globals::sc_col()
+            })
+        }) {
+            clear_keep_msg_text();
         }
         if temporary_state == retired::MODE_SETWSIZE {
             crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
@@ -4542,7 +4579,7 @@ fn warning_cstr(text: &core::ffi::CStr, highlight: bool, history: bool) {
     reovim_base::editor_globals::set_msg_hist_off(!history);
     reovim_base::editor_globals::adjust_no_wait_return(1);
     host::v_set_cstr(host::warning_index(), text);
-    host::clear_kept();
+    clear_keep_msg_text();
     reovim_base::editor_globals::set_keep_msg_hl_id(if highlight {
         host::warning_highlight()
     } else {
@@ -5343,7 +5380,7 @@ fn more_lines(n: i32) {
     let active = is_messaging();
     if reovim_base::editor_globals::global_busy() != 0
         || !active
-        || (host::has_kept() && !host::kept_more().load(core::sync::atomic::Ordering::Relaxed))
+        || (has_keep_msg() && !host::kept_more().load(core::sync::atomic::Ordering::Relaxed))
     {
         return;
     }
@@ -5688,33 +5725,6 @@ pub mod host {
     #[inline]
     pub(super) fn display_uhex() -> bool {
         read_global(display_flags()) & uhex_mask() != 0
-    }
-
-    #[inline]
-    pub(super) fn kept_ptr() -> *const u8 {
-        read_global(kept()).cast_const()
-    }
-
-    #[inline]
-    pub(super) fn has_kept() -> bool {
-        !kept_ptr().is_null()
-    }
-
-    #[inline]
-    pub(super) fn set_kept(bytes: Option<&[u8]>) {
-        // SAFETY: Main-thread `keep_msg` owns an xmalloc'd NUL-terminated buffer (or null).
-        unsafe {
-            reovim_base::allocation::ops::free((*kept()).cast());
-        }
-        write_global(
-            kept(),
-            bytes.map_or(core::ptr::null_mut(), super::alloc_c_cstr),
-        );
-    }
-
-    #[inline]
-    pub(super) fn clear_kept() {
-        set_kept(None);
     }
 
     #[inline]
@@ -6400,6 +6410,19 @@ fn find_dialog_hotkey(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_msg_identity_is_storage_not_text() {
+        let saved = replace_keep_msg(Some(c"written".into()));
+        let kept = keep_msg().expect("kept");
+        assert_eq!(kept.as_c_str(), c"written");
+        assert!(!is_keep_msg(&kept), "a copy is not the kept message itself");
+        KEEP_MSG.with_borrow(|k| assert!(is_keep_msg(k.as_deref().unwrap())));
+        assert!(has_keep_msg());
+        assert_eq!(replace_keep_msg(None).as_deref(), Some(c"written"));
+        assert!(!has_keep_msg());
+        replace_keep_msg(saved);
+    }
 
     #[test]
     fn test_trim_history_newlines_and_scroll_advance() {

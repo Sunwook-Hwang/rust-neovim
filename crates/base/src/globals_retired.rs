@@ -449,7 +449,6 @@ pub static hlf_names: [MutPtr; 76] = [
     cstr_mut(b"PreInsert\0"),
 ];
 pub static jop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static keep_msg: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static langmap_mapchar: SyncCell<Align8<256>> = SyncCell::new(Align8([0; 256]));
 pub static last_chdir_reason: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static last_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

@@ -79,9 +79,7 @@ pub(super) fn report(
         tagged |= file_messages::format(out.format);
         file_messages::count(i32::from(tagged), line_count, out.bytes);
 
-        reovim_base::allocation::ops::free(
-            crate::message::host::kept().replace(ptr::null_mut()).cast(),
-        );
+        crate::message::replace_keep_msg(None);
         reovim_base::editor_globals::set_msg_scrolled_ign(true);
         let internal = source.stdin() || source.buffer();
         let mut shown = ptr::null_mut();

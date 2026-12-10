@@ -511,43 +511,30 @@ fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
         && s.oa.operation == OP_NOP
 }
 
-fn clone_kept_message() -> Option<Vec<u8>> {
-    let ptr = read_global::<*const core::ffi::c_char, _>(&globals::keep_msg);
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: Non-null `keep_msg` points to a valid NUL-terminated C string on the editor thread.
-    Some(unsafe { core::ffi::CStr::from_ptr(ptr).to_bytes_with_nul().to_vec() })
-}
-
-fn swap_kept_message(next: *mut u8) -> *mut u8 {
-    swap_global(&globals::keep_msg, next)
-}
-
 struct KeptMessageGuard {
-    saved: Option<NonNull<u8>>,
+    saved: Option<std::ffi::CString>,
 }
 
 impl KeptMessageGuard {
     fn try_take() -> Option<Self> {
-        NonNull::new(swap_kept_message(ptr::null_mut())).map(|saved| Self { saved: Some(saved) })
+        crate::message::replace_keep_msg(None).map(|saved| Self { saved: Some(saved) })
     }
 }
 
 impl Drop for KeptMessageGuard {
     fn drop(&mut self) {
         if let Some(saved) = self.saved.take() {
-            let _ = swap_kept_message(saved.as_ptr());
+            crate::message::replace_keep_msg(Some(saved));
         }
     }
 }
 
 fn display_kept_message(hist_off: bool) {
     // Display can clear keep_msg. Hold an independent NUL-terminated copy through the call.
-    let Some(text) = clone_kept_message() else {
+    let Some(text) = crate::message::keep_msg() else {
         return;
     };
-    let cstr = core::ffi::CStr::from_bytes_with_nul(&text).unwrap_or(c"");
+    let cstr = text.as_c_str();
     if hist_off {
         reovim_base::editor_globals::set_msg_hist_off(true);
     }

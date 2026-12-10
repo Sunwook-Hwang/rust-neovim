@@ -115,7 +115,6 @@ pub(crate) fn external_messages() -> bool {
     unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
 }
 pub(crate) use crate::message::reovim_msg_putchar as put_character;
-pub(crate) use crate::message::reovim_set_keep_msg as keep;
 
 /// `HLF_R` (`hlf_T`).
 const HLF_R: i32 = 18;
@@ -283,11 +282,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
 ) -> i32 {
     unsafe {
         let mut result = if one_key { 27 } else { 0 };
-        let saved = if (*crate::message::host::kept()).is_null() {
-            ptr::null_mut()
-        } else {
-            allocation::reovim_xstrdup(*crate::message::host::kept())
-        };
+        let saved = crate::message::keep_msg();
         if prompt.is_null() {
             prompt = prompt_hf::translate(if mouse_used.is_null() {
                 c"Type number and <Enter> (q or empty cancels): "
@@ -334,9 +329,11 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             };
             allocation::reovim_xfree(response.cast());
         }
-        if !saved.is_null() {
-            keep(saved, reovim_base::editor_globals::keep_msg_hl_id());
-            allocation::reovim_xfree(saved.cast());
+        if let Some(saved) = saved {
+            crate::message::set_keep_msg_cstr(
+                &saved,
+                reovim_base::editor_globals::keep_msg_hl_id(),
+            );
         }
         result
     }
