@@ -117,11 +117,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn filled() -> MutGlobal<bool> {
-        MutGlobal(buffer_hf::filled())
-    }
-
-    #[inline(always)]
     pub(super) fn no_mapping() -> MutGlobal<i32> {
         MutGlobal(buffer_hf::no_mapping())
     }
@@ -1272,7 +1267,7 @@ fn change_type() {
     });
 }
 export!(safe reovim_typebuf_changed,(changed:i32)->bool,h,{
-    changed != 0 && (host::typebuf().with(|tb| tb.changed) != changed || host::filled().get())
+    changed != 0 && (host::typebuf().with(|tb| tb.changed) != changed || reovim_base::editor_globals::typebuf_was_filled())
 });
 export!(safe reovim_typebuf_typed,()->i32,h,{i32::from(host::typebuf().with(|tb| tb.mapped) == 0)});
 export!(safe reovim_typebuf_maplen,()->i32,h,{host::typebuf().with(|tb| tb.mapped)});
@@ -1327,7 +1322,7 @@ fn allocate_type() {
         buffer.no_abbreviation = 0;
     });
     change_type();
-    host::filled().set(false);
+    reovim_base::editor_globals::set_typebuf_was_filled(false);
 }
 pub fn reovim_alloc_typebuf() {
     allocate_type();
@@ -1580,7 +1575,7 @@ export!(safe reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
         buffer.silent = adjust_typebuf_counter(buffer.silent, offset, length);
         buffer.no_abbreviation = adjust_typebuf_counter(buffer.no_abbreviation, offset, length);
     });
-    host::filled().set(false);
+    reovim_base::editor_globals::set_typebuf_was_filled(false);
     change_type();
 });
 export!(safe reovim_flush_buffers,(flush:i32)->(),h,{
@@ -1612,7 +1607,7 @@ export!(safe reovim_flush_buffers,(flush:i32)->(),h,{
         clear
     });
     if clear_filled {
-        host::filled().set(false);
+        reovim_base::editor_globals::set_typebuf_was_filled(false);
     }
     reovim_base::editor_globals::set_cmd_silent(false);
     change_type();

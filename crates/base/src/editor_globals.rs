@@ -230,6 +230,7 @@ static UI_CLIENT_FORWARD_STDIN: AtomicBool = AtomicBool::new(false);
 static DID_CHECK_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
 static CMDPREVIEW: AtomicBool = AtomicBool::new(false);
 static BANGREDO: AtomicBool = AtomicBool::new(false);
+static TYPEBUF_WAS_FILLED: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3016,6 +3017,18 @@ pub fn set_bangredo(value: bool) {
     BANGREDO.store(value, Ordering::Relaxed);
 }
 
+/// True when typeahead was filled from outside the input loop (`nvim_input`, `feedkeys`), so a pending `vgetc()` must re-check.
+#[inline]
+pub fn typebuf_was_filled() -> bool {
+    TYPEBUF_WAS_FILLED.load(Ordering::Relaxed)
+}
+
+/// Set the typeahead-was-filled flag.
+#[inline]
+pub fn set_typebuf_was_filled(value: bool) {
+    TYPEBUF_WAS_FILLED.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4115,6 +4128,16 @@ mod tests {
         set_bangredo(false);
         assert!(!bangredo());
         set_bangredo(base);
+    }
+
+    #[test]
+    fn typebuf_was_filled_set_clear_roundtrip() {
+        let base = typebuf_was_filled();
+        set_typebuf_was_filled(true);
+        assert!(typebuf_was_filled());
+        set_typebuf_was_filled(false);
+        assert!(!typebuf_was_filled());
+        set_typebuf_was_filled(base);
     }
 
     #[test]

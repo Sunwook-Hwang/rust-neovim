@@ -539,7 +539,7 @@ pub fn reovim_input_space() -> usize {
     OS_INPUT_BUF.with_borrow(OsInputBuffer::space)
 }
 export!(reovim_pending_events,(events:*mut c_void)->bool,_h,{!events.is_null() && !crate::event::multiqueue::reovim_multiqueue_empty(events.cast())});
-export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*crate::input::buffer::buffer_hf::filled() || reovim_input_available()!=0 || reovim_pending_events(events)});
+export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{reovim_base::editor_globals::typebuf_was_filled() || reovim_input_available()!=0 || reovim_pending_events(events)});
 pub fn reovim_input_blocking() -> bool {
     with_os_state(|s| s.blocking)
 }

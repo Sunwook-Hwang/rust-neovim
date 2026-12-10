@@ -394,12 +394,6 @@ pub mod buffer_hf {
         NOREMAPBUF_INIT.with(|cell| cell.get().cast())
     }
     #[inline(always)]
-    pub fn filled() -> *mut bool {
-        crate::startup::globals_retired::typebuf_was_filled
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn key_typed() -> *const bool {
         crate::startup::globals_retired::KeyTyped
             .get()

@@ -985,7 +985,7 @@ pub(crate) fn feedkeys(keys: String, mode: String, escape: bool) {
                 false,
             );
             if reovim_base::editor_globals::vgetc_busy() != 0 {
-                *crate::input::buffer::buffer_hf::filled() = true;
+                reovim_base::editor_globals::set_typebuf_was_filled(true);
             }
         }
         if escape {
