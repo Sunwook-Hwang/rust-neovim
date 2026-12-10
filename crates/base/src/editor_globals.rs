@@ -228,7 +228,6 @@ static STDERR_ISATTY: AtomicBool = AtomicBool::new(true);
 static RECOVERYMODE: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_FORWARD_STDIN: AtomicBool = AtomicBool::new(false);
 static DID_CHECK_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
-static CMDPREVIEW: AtomicBool = AtomicBool::new(false);
 static BANGREDO: AtomicBool = AtomicBool::new(false);
 static TYPEBUF_WAS_FILLED: AtomicBool = AtomicBool::new(false);
 static MOUSE_PAST_EOL: AtomicBool = AtomicBool::new(false);
@@ -2996,18 +2995,6 @@ pub fn set_did_check_timestamps(value: bool) {
     DID_CHECK_TIMESTAMPS.store(value, Ordering::Relaxed);
 }
 
-/// True while 'inccommand' runs a command-preview pass (buffer changes are undone afterwards).
-#[inline]
-pub fn cmdpreview() -> bool {
-    CMDPREVIEW.load(Ordering::Relaxed)
-}
-
-/// Set the command-preview-in-progress flag.
-#[inline]
-pub fn set_cmdpreview(value: bool) {
-    CMDPREVIEW.store(value, Ordering::Relaxed);
-}
-
 /// True when the next `:!` must also be recorded for redo (filter operator without the `!` cpo flag).
 #[inline]
 pub fn bangredo() -> bool {
@@ -4147,16 +4134,6 @@ mod tests {
         set_did_check_timestamps(false);
         assert!(!did_check_timestamps());
         set_did_check_timestamps(base);
-    }
-
-    #[test]
-    fn cmdpreview_set_clear_roundtrip() {
-        let base = cmdpreview();
-        set_cmdpreview(true);
-        assert!(cmdpreview());
-        set_cmdpreview(false);
-        assert!(!cmdpreview());
-        set_cmdpreview(base);
     }
 
     #[test]

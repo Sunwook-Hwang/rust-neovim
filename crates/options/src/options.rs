@@ -389,7 +389,7 @@ option_cb!(reovim_did_set_highlight, (args:*mut OptionSet) -> *const u8, {
     if bytes(option_text(args)) != bytes(crate::options::host::highlight_initial()) { crate::options::host::unsupported_option() } else { ptr::null() }
 });
 option_cb!(reovim_did_set_inccommand, (args:*mut OptionSet) -> *const u8, {
-    if reovim_base::editor_globals::cmdpreview() { crate::options::host::invalid_argument() } else { reovim_did_set_str_generic(args) }
+    if *crate::options::host::preview_active() { crate::options::host::invalid_argument() } else { reovim_did_set_str_generic(args) }
 });
 option_cb!(reovim_did_set_isopt, (args:*mut OptionSet) -> *const u8, {
     if crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab((*args).buffer, true) == 0 {

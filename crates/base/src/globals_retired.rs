@@ -86,6 +86,7 @@ pub static cmdline_row: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdmod: SyncCell<Align8<248>> = SyncCell::new(Align8([0; 248]));
 #[unsafe(no_mangle)]
+pub static cmdpreview: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 pub static cmdwin_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdwin_old_curwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cmdwin_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

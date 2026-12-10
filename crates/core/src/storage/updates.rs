@@ -68,6 +68,16 @@ fn textlock() -> *mut i32 {
         .cast::<i32>()
 }
 
+#[inline(always)]
+fn is_preview() -> bool {
+    let preview = crate::startup::globals_retired::cmdpreview
+        .get()
+        .cast_const()
+        .cast::<bool>();
+    // SAFETY: `cmdpreview` is an initialized main-thread global boolean.
+    unsafe { *preview }
+}
+
 fn mutate_updates<R>(
     buf: &mut LiveBufferMut<'_>,
     create: bool,
@@ -514,12 +524,7 @@ fn notify(buf: &mut LiveBufferMut<'_>, mode: NotifyMode, values: &[i64], send_ti
             NotifyMode::ChangedTick => cb.tick,
         };
         let mut keep = true;
-        if should_fire_callback(
-            mode,
-            reference,
-            cb.preview,
-            reovim_base::editor_globals::cmdpreview(),
-        ) {
+        if should_fire_callback(mode, reference, cb.preview, is_preview()) {
             let mut items = [nil(); 11];
             items[0] = api_handle(buf.as_ref());
             items[1] = if mode == NotifyMode::Lines && !send_tick {
@@ -612,7 +617,7 @@ fn changes_live(buf: &mut LiveBufferMut<'_>, line: i32, added: i64, removed: i64
     }
     let is_curbuf =
         crate::value::window::host::curbuf_live().is_some_and(|cur| cur.as_ptr() == buf.as_ptr());
-    let send_tick = !(reovim_base::editor_globals::cmdpreview() && is_curbuf);
+    let send_tick = !(is_preview() && is_curbuf);
     let mut bad = 0u64;
     let mut arena = ApiArena::new();
     let data = if added > 0 && buf.read(buf::UPDATE_CHANNELS_SIZE) != 0 {
