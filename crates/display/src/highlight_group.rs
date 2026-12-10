@@ -202,7 +202,8 @@ fn command_error(kind: i32, text: Option<&core::ffi::CStr>) {
         }
     }
 }
-fn lookup_slice(name: &[u8]) -> i32 {
+/// Highlight group id for `name` (case-insensitive, at most 200 bytes), or 0.
+pub fn lookup_slice(name: &[u8]) -> i32 {
     if name.is_empty() || name.len() > 200 {
         return 0;
     }

@@ -2376,37 +2376,41 @@ fn stl_expression(
     StlExpressionStep::Item { consumed }
 }
 
-struct StlBasicOpts<'a> {
-    items: &'a mut [StatusItem],
-    option_index: i32,
-    byte_value: i32,
-    empty_line: bool,
-}
-
 /// Scans `bytes` for the closing highlight delimiter (`#` or `$`), returning the name length.
 fn scan_stl_highlight_name(bytes: &[u8], delim: u8) -> Option<usize> {
     bytes.iter().position(|&b| b == delim)
 }
 
-/// # Safety
-/// Native window/buffer, temporary storage and shared item arrays obey builder lifetimes.
-/// 0 delegates remaining specialized items, 1 expands a value, 2 continues after a highlight item.
-unsafe fn reovim_stl_basic_value(
-    win: LiveWindow<'_>,
-    format: *mut *mut u8,
+/// `%#group#` / `%$group$`: records a highlight item starting at `output` for the group named
+/// at the start of `tail` (the format just past `#`/`$`). Returns the format bytes consumed:
+/// through the closing delimiter, or all of `tail` when it is missing.
+fn stl_highlight_item(
+    tail: &[u8],
+    delimiter: u8,
     output: *mut u8,
+    state: &mut retired::StatusBuilder,
+) -> usize {
+    let Some(len) = scan_stl_highlight_name(tail, delimiter) else {
+        return tail.len();
+    };
+    let item = item_at_current(state);
+    item.kind = if delimiter == b'$' { 5 } else { 4 };
+    item.start = output;
+    item.minimum = -crate::highlight_group::lookup_slice(&tail[..len]);
+    state.current += 1;
+    len + 1
+}
+
+/// Every remaining value item: file names, positions, flags and the like are written into `v`
+/// (texts may borrow `temporary` or shared name/showcmd buffers). Unknown items leave `v` as is.
+fn stl_basic_value(
+    win: LiveWindow<'_>,
     temporary: &mut [u8; 70],
-    current: &mut i32,
-    opts: StlBasicOpts<'_>,
+    (option_index, byte_value, empty_line): (i32, i32, bool),
     v: &mut ItemValue,
-) -> i32 {
-    let StlBasicOpts {
-        items,
-        option_index,
-        byte_value,
-        empty_line,
-    } = opts;
-    // SAFETY: Caller satisfies the statusline basic-value pointer contracts.
+) {
+    // SAFETY: `win` and its buffer are live; the native name/showcmd/temporary buffers passed
+    // to the C-ported helpers are NUL-terminated and sized as each helper requires.
     unsafe {
         let screen = &*status_hf::screen();
         let buf_live = win.buffer().expect("window has buffer");
@@ -2620,24 +2624,8 @@ unsafe fn reovim_stl_basic_value(
                     _ => v.text,
                 };
             }
-            b'#' | b'$' => {
-                let begin = *format;
-                let fmt_bytes = core::ffi::CStr::from_ptr(begin.cast()).to_bytes();
-                if let Some(len) = scan_stl_highlight_name(fmt_bytes, v.option) {
-                    let item = &mut items[*current as usize];
-                    item.kind = if v.option == b'$' { 5 } else { 4 };
-                    item.start = output;
-                    item.minimum = -crate::highlight_group::reovim_syn_name2id_len(begin, len);
-                    *current += 1;
-                    *format = begin.add(len + 1);
-                } else {
-                    *format = begin.add(fmt_bytes.len());
-                }
-                return 2;
-            }
-            _ => return 0,
+            _ => {}
         }
-        1
     }
 }
 
@@ -2964,25 +2952,12 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         } else if matches!(token, b'l' | b'C' | b's') {
             stl_special_value(win_live, cur_out_ptr, &mut temporary, statuscolumn.as_mut(),
                 state, &mut line_number, &mut value);
+        } else if matches!(token, b'#' | b'$') {
+            let tail = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+            input = input.add(stl_highlight_item(tail, token, cur_out_ptr, state));
+            continue;
         } else {
-            let mut current = state.current;
-            let items = state.items_mut();
-            let action = reovim_stl_basic_value(
-                win_live,
-                &mut input,
-                cur_out_ptr,
-                &mut temporary,
-                &mut current,
-                StlBasicOpts {
-                    items,
-                    option_index: option,
-                    byte_value,
-                    empty_line,
-                },
-                &mut value,
-            );
-            state.current = current;
-            if action == 2 { continue; }
+            stl_basic_value(win_live, &mut temporary, (option, byte_value, empty_line), &mut value);
         }
         let text_opt = if value.text.is_null() {
             None
@@ -3320,6 +3295,19 @@ mod layout_tests {
         let (items, separators, highlights, clicks) = builder.postprocess_views(2, 3);
         assert_eq!((items.len(), separators.len()), (3, 3));
         assert_eq!((highlights.len(), clicks.len()), (4, 4));
+    }
+
+    #[test]
+    fn highlight_item_without_closing_delimiter_consumes_tail() {
+        let mut guard = retired::StatusBuilderGuard::take();
+        let state = guard.get_mut();
+        state.current = 0;
+        assert_eq!(
+            stl_highlight_item(b"Group", b'#', ptr::null_mut(), state),
+            5
+        );
+        assert_eq!(stl_highlight_item(b"", b'$', ptr::null_mut(), state), 0);
+        assert_eq!(state.current, 0);
     }
 
     #[test]
