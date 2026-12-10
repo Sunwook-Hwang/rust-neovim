@@ -44,7 +44,7 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
         }
         if ((reovim_base::editor_globals::trylevel() == 0 && !exc::get_cause_abort())
             || *exc::silent() != 0)
-            && !*exc::thrown()
+            && !reovim_base::editor_globals::did_throw()
         {
             return false;
         }
@@ -53,7 +53,7 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
             return true;
         }
         exc::set_cause_abort(true);
-        if *exc::thrown() {
+        if reovim_base::editor_globals::did_throw() {
             if (*(*exc::current()).cast::<Exception>()).kind == 2 {
                 *exc::interrupted().cast_mut() = false;
             }

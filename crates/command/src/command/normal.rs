@@ -361,8 +361,8 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
         *ex_exc::errors() = 0;
         ptr::addr_of_mut!((*saved).interrupted).write(i32::from(*ex_exc::interrupted()));
         *ex_exc::interrupted().cast_mut() = false;
-        ptr::addr_of_mut!((*saved).thrown).write(*ex_exc::thrown());
-        *ex_exc::thrown() = false;
+        ptr::addr_of_mut!((*saved).thrown).write(reovim_base::editor_globals::did_throw());
+        reovim_base::editor_globals::set_did_throw(false);
         ptr::addr_of_mut!((*saved).rethrow)
             .write(i32::from(reovim_base::editor_globals::need_rethrow()));
         reovim_base::editor_globals::set_need_rethrow(false);
@@ -386,7 +386,7 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
         super::ex_docmd_retired::v_throwpoint(saved.throwpoint);
         *ex_exc::errors() = saved.errors;
         *ex_exc::interrupted().cast_mut() = saved.interrupted != 0;
-        *ex_exc::thrown() = saved.thrown;
+        reovim_base::editor_globals::set_did_throw(saved.thrown);
         reovim_base::editor_globals::set_need_rethrow(saved.rethrow != 0);
         *native::check_stack() = saved.check_stack != 0;
         *ex_exc::current() = saved.current;
@@ -644,7 +644,9 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
     unsafe {
         let ex = &*e;
         let cstack = &*stack.cast::<crate::ex_eval::cleanup::ConditionalStack>();
-        let exc_aborting = *ex_exc::errors() != 0 || *ex_exc::interrupted() || *ex_exc::thrown();
+        let exc_aborting = *ex_exc::errors() != 0
+            || *ex_exc::interrupted()
+            || reovim_base::editor_globals::did_throw();
         if should_profile_command(ex.cmdidx, ex.skip != 0, cstack, exc_aborting) {
             let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
             if reovim_cmd_getline_equal(getter, cookie, native::function_getter()) {

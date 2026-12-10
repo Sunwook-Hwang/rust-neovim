@@ -398,12 +398,6 @@ pub mod exc {
             .cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub fn thrown() -> *mut bool {
-        crate::startup::globals_retired::did_throw
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn errors() -> *mut i32 {
         crate::startup::globals_retired::did_emsg
             .get()

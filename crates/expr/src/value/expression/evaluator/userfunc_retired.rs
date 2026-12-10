@@ -351,10 +351,6 @@ pub mod user_host {
         globals_retired::IObuff.get().cast()
     }
     #[inline(always)]
-    pub fn thrown() -> *const bool {
-        globals_retired::did_throw.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn key_typed() -> *const bool {
         globals_retired::KeyTyped.get().cast_const().cast()
     }

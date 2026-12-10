@@ -276,7 +276,7 @@ pub extern "C-unwind" fn reovim_discard_current_exception() {
         if !current.is_null() {
             reovim_discard_exception(current.cast(), false);
         }
-        *exc::thrown() = false;
+        reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_need_rethrow(false);
     }
 }
@@ -366,17 +366,19 @@ pub extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const 
 pub extern "C-unwind" fn reovim_do_intthrow(stack: *mut c_void) -> bool {
     // SAFETY: `stack` is a valid `cstack_T*` on the editor main thread.
     unsafe {
-        if !*exc::interrupted() || (reovim_base::editor_globals::trylevel() == 0 && !*exc::thrown())
+        if !*exc::interrupted()
+            || (reovim_base::editor_globals::trylevel() == 0
+                && !reovim_base::editor_globals::did_throw())
         {
             return false;
         }
         if !(life::interrupt_throws())() {
-            if *exc::thrown() {
+            if reovim_base::editor_globals::did_throw() {
                 reovim_discard_current_exception();
             }
             return true;
         }
-        if *exc::thrown() {
+        if reovim_base::editor_globals::did_throw() {
             let current = (*exc::current()).cast::<Exception>();
             if (*current).kind == ExceptionKind::Interrupt as i32 {
                 return false;

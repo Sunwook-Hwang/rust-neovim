@@ -2887,7 +2887,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
             };
             let in_try = !cmd.stack.is_null()
                 && (*cmd.stack.cast::<ConditionalStack>()).try_level > 0;
-            if (!safe_tv::is_aborting() || *fn_host::thrown()) && (!failed || in_try) {
+            if (!safe_tv::is_aborting() || reovim_base::editor_globals::did_throw()) && (!failed || in_try) {
                 if !super::eval_host::ends_command(i32::from(*cursor)) {
                     if !failed && !safe_tv::is_aborting() {
                         reovim_base::editor_globals::set_emsg_severe(1);

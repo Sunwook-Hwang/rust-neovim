@@ -285,11 +285,7 @@ pub(crate) unsafe fn reovim_timer_due(_watcher: *mut c_void, data: *mut c_void) 
         reovim_callback_call(&mut cb, 1, argv.as_mut_ptr(), &mut ret);
         if hosts::called_emsg() > before && ExpressionFrame::new().with_did_emsg(|d| *d != 0) {
             timer.errors.set(timer.errors.get() + 1);
-            if *crate::startup::globals_retired::did_throw
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            if reovim_base::editor_globals::did_throw() {
                 crate::upcalls_features::reovim_upcall_feat_ex_discard_current_exception();
             }
         }

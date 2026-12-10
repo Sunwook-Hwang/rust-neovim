@@ -122,7 +122,6 @@ pub static deferred_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static did_check_timestamps: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static did_emsg: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static did_swapwrite_msg: SyncCell<Align8<3>> = SyncCell::new(Align8([0; 3]));
-pub static did_throw: SyncCell<Align8<1>> = SyncCell::new(Align8([0; 1]));
 // The real `disptick_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
 #[unsafe(no_mangle)]
 pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

@@ -147,12 +147,6 @@ pub mod helpers_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn throwing() -> *mut bool {
-        crate::startup::globals_retired::did_throw
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn emsg() -> *mut i32 {
         crate::startup::globals_retired::did_emsg
             .get()
@@ -1498,14 +1492,14 @@ pub(crate) fn try_enter(s: &mut TryState) {
             private_messages: ptr::null_mut(),
             messages: *helpers_hf::messages(),
             interrupted: i32::from(*helpers_hf::interrupted()),
-            throwing: *helpers_hf::throwing(),
+            throwing: reovim_base::editor_globals::did_throw(),
             rethrow: i32::from(reovim_base::editor_globals::need_rethrow()),
             emsg: *helpers_hf::emsg(),
         };
         *helpers_hf::messages() = ptr::addr_of_mut!(s.private_messages);
         *helpers_hf::exception() = ptr::null_mut();
         *helpers_hf::interrupted() = false;
-        *helpers_hf::throwing() = false;
+        reovim_base::editor_globals::set_did_throw(false);
         reovim_base::editor_globals::set_need_rethrow(false);
         *helpers_hf::emsg() = 0;
         reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() + 1);
@@ -1519,7 +1513,7 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
         *helpers_hf::emsg() = 0;
         *helpers_hf::force_abort() = false;
         if *helpers_hf::interrupted() {
-            if *helpers_hf::throwing() {
+            if reovim_base::editor_globals::did_throw() {
                 crate::ex_eval::lifecycle::reovim_discard_current_exception();
             }
             set_error(err, 0, b"Keyboard interrupt");
@@ -1537,7 +1531,9 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
             if release {
                 allocation::reovim_xfree(p.cast());
             }
-        } else if *helpers_hf::throwing() || reovim_base::editor_globals::need_rethrow() {
+        } else if reovim_base::editor_globals::did_throw()
+            || reovim_base::editor_globals::need_rethrow()
+        {
             let ex = &*(*helpers_hf::exception()).cast::<crate::ex_eval::lifecycle::Exception>();
             let name = if ex.throw_name.is_null() {
                 b"".as_slice()
@@ -1556,7 +1552,7 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
         *helpers_hf::messages() = s.messages;
         *helpers_hf::exception() = s.exception;
         *helpers_hf::interrupted() = s.interrupted != 0;
-        *helpers_hf::throwing() = s.throwing;
+        reovim_base::editor_globals::set_did_throw(s.throwing);
         reovim_base::editor_globals::set_need_rethrow(s.rethrow != 0);
         *helpers_hf::emsg() = s.emsg;
     }

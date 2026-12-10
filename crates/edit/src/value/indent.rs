@@ -42,10 +42,6 @@ mod host {
         crate::startup::globals_retired::textlock.get().cast()
     }
     #[inline(always)]
-    pub(super) fn did_throw() -> *mut bool {
-        crate::startup::globals_retired::did_throw.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn debug() -> *const *mut u8 {
         crate::startup::globals_retired::p_debug
             .get()
@@ -926,13 +922,13 @@ fn get_expr_indent() -> i32 {
         crate::cursor::reovim_check_cursor_lnum(*host::current_win());
         crate::cursor::reovim_check_cursor_col(*host::current_win());
         *host::state() = state;
-        if *host::did_throw() {
+        if reovim_base::editor_globals::did_throw() {
             let has_t = core::ffi::CStr::from_ptr((*host::debug()).cast())
                 .to_bytes()
                 .contains(&b't');
             if !has_t || reovim_base::editor_globals::trylevel() == 0 {
                 retired::handle_did_throw();
-                *host::did_throw() = false;
+                reovim_base::editor_globals::set_did_throw(false);
             }
         }
         if indent < 0 {

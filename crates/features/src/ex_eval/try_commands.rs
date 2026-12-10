@@ -56,7 +56,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
         }
         if !give_up {
             let mut caught = false;
-            if !*exc::thrown() || (*s).flags[index as usize] & 1 == 0 {
+            if !reovim_base::editor_globals::did_throw() || (*s).flags[index as usize] & 1 == 0 {
                 skipped = true;
             }
             if !skipped
@@ -111,7 +111,7 @@ pub(super) fn reovim_ex_catch(e: *mut c_void) {
                 (*s).flags[index as usize] |= 2 | 4096;
                 *exc::errors() = 0;
                 *exc::interrupted().cast_mut() = false;
-                *exc::thrown() = false;
+                reovim_base::editor_globals::set_did_throw(false);
                 reovim_catch_exception(&mut *(*s).values[index as usize].cast::<Exception>());
                 if (*s).values[(*s).index as usize] != *exc::current() {
                     (life::internal_error())(c"ex_catch()".as_ptr().cast());
@@ -152,7 +152,11 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
                 reovim_do_intthrow(s.cast());
             }
             reovim_cleanup_conditionals(&mut *s, 256, 0);
-            if pending == 1 || *exc::errors() != 0 || *exc::interrupted() || *exc::thrown() {
+            if pending == 1
+                || *exc::errors() != 0
+                || *exc::interrupted()
+                || reovim_base::editor_globals::did_throw()
+            {
                 if (*s).pending[(*s).index as usize] == 24 {
                     reovim_report_discard_pending(24, (*s).values[(*s).index as usize]);
                     reovim_discard_pending_return((*s).values[(*s).index as usize].cast());
@@ -164,12 +168,18 @@ pub(super) fn reovim_ex_finally(e: *mut c_void) {
                         0
                     };
                 } else {
-                    pending |= if *exc::thrown() { 4 } else { 0 };
+                    pending |= if reovim_base::editor_globals::did_throw() {
+                        4
+                    } else {
+                        0
+                    };
                 }
                 pending |= if *exc::errors() != 0 { 1 } else { 0 };
                 pending |= if *exc::interrupted() { 2 } else { 0 };
                 (*s).pending[(*s).index as usize] = pending;
-                if *exc::thrown() && (*s).values[(*s).index as usize] != *exc::current() {
+                if reovim_base::editor_globals::did_throw()
+                    && (*s).values[(*s).index as usize] != *exc::current()
+                {
                     (life::internal_error())(c"ex_finally()".as_ptr().cast());
                 }
             }
@@ -194,19 +204,19 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
         }
         let mut skipped = *exc::errors() != 0
             || *exc::interrupted()
-            || *exc::thrown()
+            || reovim_base::editor_globals::did_throw()
             || (*s).flags[(*s).index as usize] & 1 == 0;
         if (*s).flags[(*s).index as usize] & 256 == 0 {
             (*e.cast::<crate::value::abi_types::Exarg>()).errmsg = get_end_emsg(&*s).cast_mut();
             rewind_conditionals(&mut *s, index, RewindTarget::Loop);
             skipped = true;
-            if *exc::thrown() {
+            if reovim_base::editor_globals::did_throw() {
                 reovim_discard_current_exception();
             }
             *exc::errors() = 0;
         } else {
             index = (*s).index;
-            if *exc::thrown()
+            if reovim_base::editor_globals::did_throw()
                 && (*s).flags[index as usize] & 1 != 0
                 && (*s).flags[index as usize] & 512 == 0
             {
@@ -222,7 +232,8 @@ pub(super) fn reovim_ex_endtry(e: *mut c_void) {
         {
             skipped = true;
             reovim_do_intthrow(s.cast());
-            rethrow = *exc::thrown() && (*s).flags[index as usize] & 512 == 0;
+            rethrow =
+                reovim_base::editor_globals::did_throw() && (*s).flags[index as usize] & 512 == 0;
         }
         if !skipped {
             pending = (*s).pending[index as usize];

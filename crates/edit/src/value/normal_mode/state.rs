@@ -705,7 +705,7 @@ fn normal_redraw() {
 }
 
 fn exception_thrown() -> bool {
-    read_global::<bool, _>(&globals::did_throw)
+    reovim_base::editor_globals::did_throw()
 }
 
 fn terminal_check_refresh() {

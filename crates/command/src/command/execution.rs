@@ -112,7 +112,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             let after_modifier = e.cmd;
             e.skip = (*ex_exc::errors() != 0
                 || *ex_exc::interrupted()
-                || *ex_exc::thrown()
+                || reovim_base::editor_globals::did_throw()
                 || ((*stack).index >= 0 && (*stack).flags[(*stack).index as usize] & 2 == 0))
                 as i32;
             let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast());

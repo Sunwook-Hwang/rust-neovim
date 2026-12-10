@@ -207,6 +207,7 @@ static INCLUDE_DEFAULT: AtomicI32 = AtomicI32::new(0);
 static DID_CURSORHOLD: AtomicBool = AtomicBool::new(true);
 static REDRAWING_DISABLED: AtomicI32 = AtomicI32::new(0);
 static TRYLEVEL: AtomicI32 = AtomicI32::new(0);
+static DID_THROW: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2681,6 +2682,18 @@ pub fn set_trylevel(value: i32) {
     TRYLEVEL.store(value, Ordering::Relaxed);
 }
 
+/// An exception is being thrown and not yet caught (`did_throw`).
+#[inline]
+pub fn did_throw() -> bool {
+    DID_THROW.load(Ordering::Relaxed)
+}
+
+/// Set `did_throw` (raise, catch/discard, or save/restore the throwing state).
+#[inline]
+pub fn set_did_throw(value: bool) {
+    DID_THROW.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3552,6 +3565,16 @@ mod tests {
         assert!(redraw_tabline());
         set_redraw_tabline(false);
         assert!(!redraw_tabline());
+    }
+
+    #[test]
+    fn did_throw_set_clear_roundtrip() {
+        let base = did_throw();
+        set_did_throw(true);
+        assert!(did_throw());
+        set_did_throw(false);
+        assert!(!did_throw());
+        set_did_throw(base);
     }
 
     #[test]

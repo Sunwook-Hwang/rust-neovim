@@ -144,13 +144,18 @@ pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
     unsafe {
         if *exc::errors() != 0
             || *exc::interrupted()
-            || *exc::thrown()
+            || reovim_base::editor_globals::did_throw()
             || reovim_base::editor_globals::need_rethrow()
         {
             cleanup.pending = i32::from(*exc::errors() != 0)
                 | (i32::from(*exc::interrupted()) << 1)
-                | (i32::from(*exc::thrown() | reovim_base::editor_globals::need_rethrow()) << 2);
-            if *exc::thrown() || reovim_base::editor_globals::need_rethrow() {
+                | (i32::from(
+                    reovim_base::editor_globals::did_throw()
+                        | reovim_base::editor_globals::need_rethrow(),
+                ) << 2);
+            if reovim_base::editor_globals::did_throw()
+                || reovim_base::editor_globals::need_rethrow()
+            {
                 cleanup.exception = (*exc::current()).cast();
                 *exc::current() = ptr::null_mut();
             } else {
@@ -161,7 +166,7 @@ pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
                 }
             }
             reovim_base::editor_globals::set_need_rethrow(false);
-            *exc::thrown() = false;
+            reovim_base::editor_globals::set_did_throw(false);
             *exc::interrupted().cast_mut() = false;
             *exc::errors() = 0;
             // Native intentionally reports the local CSTP_NONE, not cleanup.pending.
@@ -240,7 +245,7 @@ pub fn reovim_do_throw(stack: &mut ConditionalStack) {
             stack.flags[slot] &= !2;
             stack.values[slot] = *exc::current();
         }
-        *exc::thrown() = true;
+        reovim_base::editor_globals::set_did_throw(true);
     }
 }
 

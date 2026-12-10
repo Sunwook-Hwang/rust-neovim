@@ -76,7 +76,12 @@ command!(reovim_ex_if, e, {
     } else {
         (*s).index += 1;
         (*s).flags[(*s).index as usize] = 0;
-        let skipped = should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown());
+        let skipped = should_skip_cond(
+            &*s,
+            *exc::errors(),
+            *exc::interrupted(),
+            reovim_base::editor_globals::did_throw(),
+        );
         let mut failed = false;
         let result = l4e::reovim_upcall_l4e_x_eval_to_bool(
             ptr::null(),
@@ -109,7 +114,12 @@ command!(reovim_ex_endif, e, {
 });
 command!(reovim_ex_else, e, {
     let s = stack(e);
-    let mut skipped = should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown());
+    let mut skipped = should_skip_cond(
+        &*s,
+        *exc::errors(),
+        *exc::interrupted(),
+        reovim_base::editor_globals::did_throw(),
+    );
     if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
         if id(e) == retired::reovim_ex_command_ids[0] {
             error(e, 2);
@@ -179,7 +189,12 @@ command!(reovim_ex_while, e, {
         } else {
             16
         };
-        let skipped = should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown());
+        let skipped = should_skip_cond(
+            &*s,
+            *exc::errors(),
+            *exc::interrupted(),
+            reovim_base::editor_globals::did_throw(),
+        );
         let mut failed = false;
         let result;
         if id(e) == retired::reovim_ex_command_ids[2] {
@@ -334,7 +349,12 @@ command!(reovim_ex_try, e, {
         (*s).try_level += 1;
         (*s).flags[(*s).index as usize] = 256;
         (*s).pending[(*s).index as usize] = 0;
-        if !should_skip_cond(&*s, *exc::errors(), *exc::interrupted(), *exc::thrown()) {
+        if !should_skip_cond(
+            &*s,
+            *exc::errors(),
+            *exc::interrupted(),
+            reovim_base::editor_globals::did_throw(),
+        ) {
             (*s).flags[(*s).index as usize] |= 3;
             if *exc::silent() != 0 {
                 let element = reovim_xmalloc(size_of::<SilentState>()).cast::<SilentState>();
