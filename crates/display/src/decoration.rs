@@ -2645,6 +2645,15 @@ pub unsafe extern "C" fn reovim_sign_item_cmp(first: *const c_void, second: *con
         sb.sign_add_id,
     )
 }
+
+/// The sign item `decor` points at, copied out of the decoration table; `None` when `decor`
+/// carries no sign.
+pub fn decor_sign(decor: InlineDecoration) -> Option<SignHighlight> {
+    let ext = decode_inline_decoration(decor).ok()?;
+    let items = decor_items_slice();
+    find_sign_index(items, ext.sign_index).map(|idx| items[idx])
+}
+
 /// # Safety
 /// Decoration and host reference live native sign chains.
 pub unsafe extern "C" fn reovim_decor_find_sign(decor: InlineDecoration) -> *mut SignHighlight {

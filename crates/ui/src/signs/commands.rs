@@ -196,8 +196,7 @@ pub(crate) fn sign_list_placed(requested: Option<BufferRef>, group: Option<&CStr
         }
         show_message(SignMessage::Newline);
         for (i, mark) in signs.iter().enumerate() {
-            // SAFETY: `mark` is a sign marktree key whose decoration names a live sign item.
-            let sign = unsafe { &*crate::decoration::reovim_decor_find_sign(mark_decor(*mark)) };
+            let sign = &placed_sign(*mark);
             let group = (mark.namespace != 0).then(|| {
                 crate::api::extmark::namespace_name(mark.namespace as i32).unwrap_or_default()
             });

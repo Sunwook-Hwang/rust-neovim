@@ -760,6 +760,11 @@ pub(crate) fn mark_decor(mark: crate::marktree::Key) -> crate::decoration::Inlin
     }
 }
 
+/// The sign item of a placed sign mark (`is_sign(mark)`).
+pub(crate) fn placed_sign(mark: crate::marktree::Key) -> SignHighlight {
+    crate::decoration::decor_sign(mark_decor(mark)).expect("sign mark names a live sign item")
+}
+
 pub(crate) fn is_sign(mark: crate::marktree::Key) -> bool {
     mark.flags & ((1 << 10) | (1 << 9)) != 0
 }
@@ -882,14 +887,9 @@ pub(crate) fn sign_row_cmp(a: &crate::marktree::Key, b: &crate::marktree::Key) -
     if let Some(ord) = compare_sign_rows(a.pos.row, b.pos.row) {
         return ord;
     }
-    // SAFETY: Both `a` and `b` are sign marktree keys with valid sign decoration indices.
-    let (sa, sb) = unsafe {
-        let sa = crate::decoration::reovim_decor_find_sign(mark_decor(*a));
-        let sb = crate::decoration::reovim_decor_find_sign(mark_decor(*b));
-        assert!(!sa.is_null() && !sb.is_null());
-        (&*sa, &*sb)
-    };
-    compare_sign_highlights(sa, a.id, sb, b.id)
+    let sa = placed_sign(*a);
+    let sb = placed_sign(*b);
+    compare_sign_highlights(&sa, a.id, &sb, b.id)
 }
 
 fn is_matching_sign_ns(ns: i64, mark_ns: u32) -> bool {
@@ -1057,10 +1057,9 @@ fn sign_get_placed_info_dict_mut<'a>(mark: crate::marktree::Key) -> value::DictM
     let mut dict = value::DictMut::alloc().expect("sign placed info dict alloc");
     dict.add_number(b"id", mark.id as i32 as i64);
     dict.add_number(b"lnum", (mark.pos.row + 1) as i64);
-    // SAFETY: `mark` is a sign marktree key whose decoration names a live sign item.
-    let sign = unsafe { &*crate::decoration::reovim_decor_find_sign(mark_decor(mark)) };
+    let sign = placed_sign(mark);
     dict.add_number(b"priority", sign.priority as i64);
-    dict.add_string(b"name", sign_display_name(sign).unwrap_or_default());
+    dict.add_string(b"name", sign_display_name(&sign).unwrap_or_default());
     let group = crate::api::extmark::namespace_name(mark.namespace as i32);
     dict.add_string(b"group", group.as_deref().unwrap_or_default());
     dict
