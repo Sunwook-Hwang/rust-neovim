@@ -1015,7 +1015,7 @@ pub(in crate::value::normal_mode) fn end_visual_save() {
     const BUF_VISUAL_MODE_EVAL: FieldOffset<BufferTag, i32> = FieldOffset::new(1456);
     crate::cursor::mouse::reovim_setmouse();
     // Don't leave the cursor past the end of the line.
-    write_global(&globals::mouse_dragging, 0i32);
+    reovim_base::editor_globals::set_mouse_dragging(0);
     // Save the current VIsual area for '< and '> marks, and "gv".
     let visual = visual_pos();
     let (cursor, curswant) = with_curwin(|w| (w.read(win::CURSOR), w.read(win::CURSWANT)));

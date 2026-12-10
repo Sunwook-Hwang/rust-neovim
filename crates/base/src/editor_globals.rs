@@ -234,6 +234,7 @@ static MOUSE_PAST_EOL: AtomicBool = AtomicBool::new(false);
 static DID_SWAPWRITE_MSG: AtomicBool = AtomicBool::new(false);
 static REG_RECORDED: AtomicI32 = AtomicI32::new(0);
 static KM_STARTSEL: AtomicBool = AtomicBool::new(false);
+static MOUSE_DRAGGING: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3068,6 +3069,18 @@ pub fn set_km_startsel(value: bool) {
     KM_STARTSEL.store(value, Ordering::Relaxed);
 }
 
+/// Mouse drag scroll-offset mode (`mouse_dragging`): 0 when not dragging, 1 to keep the cursor inside 'scrolloff', 2 to drag to the top row.
+#[inline]
+pub fn mouse_dragging() -> i32 {
+    MOUSE_DRAGGING.load(Ordering::Relaxed)
+}
+
+/// Set `mouse_dragging`.
+#[inline]
+pub fn set_mouse_dragging(value: i32) {
+    MOUSE_DRAGGING.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4206,6 +4219,15 @@ mod tests {
         set_km_startsel(false);
         assert!(!km_startsel());
         set_km_startsel(base);
+    }
+
+    #[test]
+    fn mouse_dragging_roundtrip() {
+        let base = mouse_dragging();
+        set_mouse_dragging(base + 5);
+        assert_eq!(mouse_dragging(), base + 5);
+        set_mouse_dragging(base);
+        assert_eq!(mouse_dragging(), base);
     }
 
     #[test]

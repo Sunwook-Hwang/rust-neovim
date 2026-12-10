@@ -185,9 +185,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
         let paste_start = crate::startup::globals_retired::where_paste_started
             .get()
             .cast::<Position>();
-        let dragging = crate::startup::globals_retired::mouse_dragging
-            .get()
-            .cast::<i32>();
         let showmode = crate::startup::globals_retired::p_smd
             .get()
             .cast_const()
@@ -563,11 +560,13 @@ pub unsafe extern "C" fn reovim_do_mouse(
             && crate::options::reovim_get_scrolloff_value(*crate::value::window::host::current_win())
                 != 0
         {
-            *dragging = if reovim_base::editor_globals::mouse_row() == 0 {
-                2
-            } else {
-                1
-            };
+            reovim_base::editor_globals::set_mouse_dragging(
+                if reovim_base::editor_globals::mouse_row() == 0 {
+                    2
+                } else {
+                    1
+                },
+            );
         }
         if is_drag && reovim_base::editor_globals::mouse_row() < 0 && !status {
             super::super::viewport::scroll::reovim_scroll_redraw(0, 1);

@@ -18,13 +18,6 @@ fn invalid_line_error_ptr() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_invalid_line_number_nr).cast()
 }
 #[inline]
-fn mouse_dragging_ptr() -> *const i32 {
-    crate::startup::globals_retired::mouse_dragging
-        .get()
-        .cast_const()
-        .cast()
-}
-#[inline]
 fn win_buf(win: WindowRef) -> BufferRef {
     BufferRef::from_raw(win_read(win, win::BUFFER)).expect("window has live buffer")
 }
@@ -459,8 +452,8 @@ fn correct(win: WindowRef) {
             crate::options::reovim_get_scrolloff_value(w),
             crate::options::reovim_get_scrolloff_value(w),
         );
-        if *mouse_dragging_ptr() > 0 {
-            above_wanted = i64::from(*mouse_dragging_ptr() - 1);
+        if reovim_base::editor_globals::mouse_dragging() > 0 {
+            above_wanted = i64::from(reovim_base::editor_globals::mouse_dragging() - 1);
             below_wanted = above_wanted;
         }
         if win_read(win, win::TOPLINE) == 1 {
@@ -468,7 +461,9 @@ fn correct(win: WindowRef) {
             below_wanted = below_wanted.min(i64::from(view_height / 2));
         }
         validate_botline(win);
-        if win_read(win, win::BOTLINE) == line_count + 1 && *mouse_dragging_ptr() == 0 {
+        if win_read(win, win::BOTLINE) == line_count + 1
+            && reovim_base::editor_globals::mouse_dragging() == 0
+        {
             below_wanted = 0;
             above_wanted = above_wanted.min(i64::from((view_height - 1) / 2));
         }
@@ -1275,8 +1270,8 @@ fn cursor_top(win: WindowRef, min_scroll: i32, always: bool) {
     // SAFETY: `win` is a live `WindowRef`; viewport, scrolloff, and buffer state are live.
     unsafe {
         let mut off = crate::options::reovim_get_scrolloff_value(w);
-        if *mouse_dragging_ptr() > 0 {
-            off = i64::from(*mouse_dragging_ptr() - 1);
+        if reovim_base::editor_globals::mouse_dragging() > 0 {
+            off = i64::from(reovim_base::editor_globals::mouse_dragging() - 1);
         }
         let mut used = win_read(win, win::CLINE_HEIGHT);
         let mut scrolled = if cur_line < old_top { used } else { 0 };
@@ -1574,8 +1569,8 @@ fn cursor_bot(win: WindowRef, min_scroll: i32, set_topbot: bool) {
         let mut extra = 0;
         let so = crate::options::reovim_get_scrolloff_value(w);
         let wanted = || {
-            if *mouse_dragging_ptr() > 0 {
-                i64::from(*mouse_dragging_ptr() - 1)
+            if reovim_base::editor_globals::mouse_dragging() > 0 {
+                i64::from(reovim_base::editor_globals::mouse_dragging() - 1)
             } else {
                 so
             }
@@ -1698,8 +1693,8 @@ fn update_top(win: WindowRef) {
         if win_flags_get(win) & 128 != 0 {
             return;
         }
-        if *mouse_dragging_ptr() > 0 {
-            *so = i64::from(*mouse_dragging_ptr() - 1);
+        if reovim_base::editor_globals::mouse_dragging() > 0 {
+            *so = i64::from(reovim_base::editor_globals::mouse_dragging() - 1);
         }
         let old_top = win_read(win, win::TOPLINE);
         let old_fill = win_read(win, win::TOPFILL);

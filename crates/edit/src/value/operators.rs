@@ -4536,7 +4536,7 @@ fn finish_pending_visual_selection(
     if !gui_yank {
         write_global(&crate::startup::globals_retired::VIsual_active, false);
         crate::cursor::mouse::reovim_setmouse();
-        write_global(&crate::startup::globals_retired::mouse_dragging, 0i32);
+        reovim_base::editor_globals::set_mouse_dragging(0);
         crate::value::normal_mode::reovim_may_clear_cmdline();
         if (oap.operation == OP_YANK
             || oap.operation == OP_COLON

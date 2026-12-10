@@ -66,10 +66,6 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
     button: i32,
 ) -> i32 {
     unsafe {
-        let dragging = crate::startup::globals_retired::mouse_dragging
-            .get()
-            .cast_const()
-            .cast::<i32>();
         let showmode = crate::startup::globals_retired::p_smd
             .get()
             .cast_const()
@@ -467,7 +463,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 let w = *crate::value::window::host::current_win();
                 let n =
                     (*position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(w))).line;
-                if *dragging > 0
+                if reovim_base::editor_globals::mouse_dragging() > 0
                     && n == reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer(
                         reovim_state::typed_refs::WindowRef::from_raw_unchecked(w),
                     ))
