@@ -3863,8 +3863,8 @@ export!(reovim_set_option_value_for, (name:*const u8,index:i32,value:OptionValue
 export!(reovim_get_tty_option, (name:*const u8) -> OptionValue, {
     let value = match bytes(name) {
         b"t_Co" => {
-            if *TERMINAL_COLORS <= 1 { duplicate_option_text(b"") }
-            else { duplicate_option_text((*TERMINAL_COLORS).to_string().as_bytes()) }
+            if reovim_base::editor_globals::t_colors() <= 1 { duplicate_option_text(b"") }
+            else { duplicate_option_text((reovim_base::editor_globals::t_colors()).to_string().as_bytes()) }
         }
         b"term" => duplicate_option_text(if (*crate::options::retired::reovim_option_terminal_name(0)).is_null() { b"nvim" } else { bytes(*crate::options::retired::reovim_option_terminal_name(0)) }),
         b"ttytype" => duplicate_option_text(if (*crate::options::retired::reovim_option_terminal_name(1)).is_null() { b"nvim" } else { bytes(*crate::options::retired::reovim_option_terminal_name(1)) }),

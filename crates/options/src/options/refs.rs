@@ -276,9 +276,6 @@ pub(crate) const ESCAPE_CHARACTERS: *const *mut u8 =
 /// `&p_shm`
 pub(crate) const SHORT_MESSAGE: *const *mut u8 =
     (crate::options::retired::p_shm.get().cast_const()).cast();
-/// `&t_colors`
-pub(crate) const TERMINAL_COLORS: *const i32 =
-    (crate::options::retired::t_colors.get().cast_const()).cast();
 /// `&p_deco`
 pub(crate) const DELETE_COMBINE: *mut i32 = crate::options::retired::p_deco.get().cast();
 /// `&p_bin`

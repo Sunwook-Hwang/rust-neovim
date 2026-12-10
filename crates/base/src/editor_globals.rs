@@ -238,6 +238,7 @@ static MOUSE_DRAGGING: AtomicI32 = AtomicI32::new(0);
 static VISUAL_SELECT: AtomicBool = AtomicBool::new(false);
 static FINISH_OP: AtomicBool = AtomicBool::new(false);
 static ALLOW_KEYS: AtomicI32 = AtomicI32::new(0);
+static T_COLORS: AtomicI32 = AtomicI32::new(256);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3133,6 +3134,18 @@ pub fn adjust_allow_keys(delta: i32) {
     ALLOW_KEYS.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// Number of terminal colors (`t_colors`, default 256).
+#[inline]
+pub fn t_colors() -> i32 {
+    T_COLORS.load(Ordering::Relaxed)
+}
+
+/// Set `t_colors`.
+#[inline]
+pub fn set_t_colors(value: i32) {
+    T_COLORS.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4313,6 +4326,15 @@ mod tests {
         assert_eq!(allow_keys(), base + 3);
         set_allow_keys(base);
         assert_eq!(allow_keys(), base);
+    }
+
+    #[test]
+    fn t_colors_roundtrip() {
+        let base = t_colors();
+        set_t_colors(base + 5);
+        assert_eq!(t_colors(), base + 5);
+        set_t_colors(base);
+        assert_eq!(t_colors(), base);
     }
 
     #[test]

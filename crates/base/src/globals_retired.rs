@@ -1938,7 +1938,6 @@ pub static starting: SyncCell<Align8<4>> = SyncCell::new(Align8([2, 0, 0, 0]));
 pub static suppress_errthrow: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static swb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static sys_menu: Align8<8> = Align8([0; 8]);
-pub static t_colors: SyncCell<Align8<4>> = SyncCell::new(Align8([0, 1, 0, 0]));
 pub static tab_page_click_defs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static tabpage_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static tc_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));

@@ -418,17 +418,12 @@ fn find_cterm_color_index(name: &[u8]) -> Option<usize> {
 /// # Safety
 /// Name is NUL-terminated; host references native color names and terminal lookup.
 pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated color name and `terminal_colors()` points to initialized `t_colors`.
-    let (name_bytes, terminal_colors) = unsafe {
-        (
-            core::ffi::CStr::from_ptr(name.cast()).to_bytes(),
-            *host::terminal_colors(),
-        )
-    };
+    // SAFETY: Caller passes a valid NUL-terminated color name.
+    let name_bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
     let Some(i) = find_cterm_color_index(name_bytes) else {
         return -1;
     };
-    lookup_color_safe(i, false, terminal_colors).0
+    lookup_color_safe(i, false, reovim_base::editor_globals::t_colors()).0
 }
 #[inline]
 fn cmp_ascii_ignore_case(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
@@ -645,15 +640,16 @@ fn lookup_color_safe(index: usize, foreground: bool, terminal_colors: i32) -> (i
 /// # Safety
 /// Index is within the native terminal color tables; bold is writable.
 pub unsafe extern "C" fn reovim_lookup_color(index: i32, foreground: bool, bold: *mut i32) -> i32 {
-    // SAFETY: `terminal_colors()` points to initialized global `t_colors` and `bold` is writable when set.
-    unsafe {
-        let (color, bold_flag) =
-            lookup_color_safe(index as usize, foreground, *host::terminal_colors());
-        if let Some(flag) = bold_flag {
-            *bold = flag;
-        }
-        color
+    let (color, bold_flag) = lookup_color_safe(
+        index as usize,
+        foreground,
+        reovim_base::editor_globals::t_colors(),
+    );
+    if let Some(flag) = bold_flag {
+        // SAFETY: Caller passes a writable `bold` whenever a bold flag is produced.
+        unsafe { *bold = flag };
     }
+    color
 }
 /// # Safety
 /// Index names a live native group; color/index are writable native slots.
@@ -2528,8 +2524,10 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
                                     if !crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached()
                                         && color >= 0
                                     {
-                                        let dark =
-                                            classify_cterm_dark_bg(*host::terminal_colors(), color);
+                                        let dark = classify_cterm_dark_bg(
+                                            reovim_base::editor_globals::t_colors(),
+                                            color,
+                                        );
                                         if let Some(dark) = dark
                                             && dark != (**host::background() == b'd')
                                             && !crate::options::lifecycle::reovim_option_was_set(

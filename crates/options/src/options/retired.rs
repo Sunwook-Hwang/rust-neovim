@@ -151,7 +151,6 @@ pub(crate) use crate::startup::globals_retired::secure;
 pub(crate) use crate::startup::globals_retired::spo_flags;
 pub(crate) use crate::startup::globals_retired::ssop_flags;
 pub(crate) use crate::startup::globals_retired::starting;
-pub(crate) use crate::startup::globals_retired::t_colors;
 pub(crate) use crate::startup::globals_retired::tc_flags;
 use crate::startup::globals_retired::textlock;
 use crate::startup::globals_retired::typebuf;

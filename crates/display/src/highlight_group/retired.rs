@@ -3280,10 +3280,6 @@ pub(super) mod host_fns {
     };
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error as id_error;
     #[inline(always)]
-    pub(crate) fn terminal_colors() -> *const i32 {
-        globals_retired::t_colors.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn numbers_8() -> &'static [i32] {
         &color_numbers_8
     }

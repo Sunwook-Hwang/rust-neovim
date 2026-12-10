@@ -312,12 +312,7 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
             &mut opts,
             &mut size,
             c"term_colors",
-            integer(i64::from(
-                *crate::startup::globals_retired::t_colors
-                    .get()
-                    .cast_const()
-                    .cast::<i32>(),
-            )),
+            integer(i64::from(reovim_base::editor_globals::t_colors())),
         );
         push_pair(
             &mut opts,

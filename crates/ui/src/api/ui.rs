@@ -1710,12 +1710,7 @@ fn set_option(
         UiOptionEffect::None => false,
         UiOptionEffect::Refresh => true,
         UiOptionEffect::SetTermColors(colors) => {
-            // SAFETY: `t_colors` is a main-thread global option integer.
-            unsafe {
-                *crate::startup::globals_retired::t_colors
-                    .get()
-                    .cast::<i32>() = colors;
-            }
+            reovim_base::editor_globals::set_t_colors(colors);
             false
         }
         UiOptionEffect::EmitExtOption {
