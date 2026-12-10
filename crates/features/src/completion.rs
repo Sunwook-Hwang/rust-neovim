@@ -1566,8 +1566,6 @@ pub struct CompletionRuntime {
     pub column: *mut i32,
     pub show_tail: *mut bool,
     pub may_expand: *mut bool,
-    pub want_active: *const bool,
-    pub want_item: *const i32,
 }
 safe_export!(reovim_cmdline_pum_create, (line:*mut c_void,xp:*mut c_void,matches:*mut *mut u8,count:i32,show_tail:bool,no_select:bool) -> (), {
     let state = crate::completion::retired::reovim_completion_runtime();
@@ -1628,7 +1626,7 @@ safe_export!(reovim_get_next_or_prev_match, (mode:i32,xp:*mut c_void) -> *mut u8
                 index = if index == count-1 { -1 } else if index < 0 { 0 } else { (index+height).min(count-1) };
             }
         }
-        _ => { debug_assert!(*state.want_active); index = *state.want_item; },
+        _ => { let want = reovim_base::editor_globals::PUM_WANT.get(); debug_assert!(want.active); index = want.item; },
     }
     if index < 0 || index >= count {
         index = if !load::<*mut u8>(xp,crate::options::EXPAND_ORIGINAL).is_null() { -1 }
@@ -5460,17 +5458,16 @@ safe_internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, 
             reovim_may_do_incsearch_highlighting(state_load(state,2),state_load(state,9),search);
         }
         if command_load::<bool>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),14) { reovim_command_line_changed(state); }
-        let runtime=crate::completion::retired::reovim_completion_runtime();
-        if *runtime.want_active {
+        if reovim_base::editor_globals::PUM_WANT.get().active {
             if reovim_cmdline_pum_active() {
                 let escape=state_load::<i32>(state,2)!=b'@' as i32;
                 reovim_nextwild(xp,13,0,escape);
-                if *crate::options::host::cmdline_popup_finish() {
+                if reovim_base::editor_globals::PUM_WANT.get().finish {
                     reovim_nextwild(xp,10,0x08,escape);
                     reovim_command_line_end_wildmenu(state,false,state_load(state,3));
                 }
             }
-            *runtime.want_active.cast_mut()=false;
+            reovim_base::editor_globals::PUM_WANT.clear_active();
         }
         if !reovim_base::editor_globals::cmdline_was_last_drawn() { reovim_redrawcmdline(); }
         return 1;

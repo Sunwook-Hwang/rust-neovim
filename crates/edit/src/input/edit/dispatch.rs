@@ -229,27 +229,15 @@ fn popup(s: &mut InsertState) {
     // SAFETY: Single-threaded editor runtime; `pum_want` and completion state are live.
     unsafe {
         let s: *mut InsertState = core::ptr::from_mut(s);
-        if (*crate::startup::globals_retired::pum_want
-            .get()
-            .cast::<crate::value::abi_types::PumWant>())
-        .active
-        {
+        if reovim_base::editor_globals::PUM_WANT.get().active {
             if crate::input::complete::host::popup_visible() {
                 *super::retired::edit_submode_extra() = core::ptr::null_mut();
                 super::controller::reovim_insert_do_complete(&*s);
-                if (*crate::startup::globals_retired::pum_want
-                    .get()
-                    .cast_const()
-                    .cast::<crate::value::abi_types::PumWant>())
-                .finish
-                {
+                if reovim_base::editor_globals::PUM_WANT.get().finish {
                     complete::reovim_ins_compl_prep(25);
                 }
             }
-            (*crate::startup::globals_retired::pum_want
-                .get()
-                .cast::<crate::value::abi_types::PumWant>())
-            .active = false;
+            reovim_base::editor_globals::PUM_WANT.clear_active();
         }
         if *super::buffer().add(UNDO_SYNCED).cast::<bool>() {
             super::with_edit_state(|st| st.ins_need_undo = true);

@@ -1209,6 +1209,7 @@ pub(crate) mod host {
                     .cast_const()
                     .cast::<*const u8>();
                 let g_tsrfu = *global_thesaurus();
+                let pum_want = reovim_base::editor_globals::PUM_WANT.get();
                 Self {
                     ignore_case: *ignore_case() != 0,
                     smart_case: *smart_case(),
@@ -1228,9 +1229,9 @@ pub(crate) mod host {
                     error_silent: reovim_base::editor_globals::emsg_silent() != 0,
                     assert_failure: reovim_base::editor_globals::in_assert_fails(),
                     did_error: reovim_base::editor_globals::did_emsg() != 0,
-                    requested: *requested(),
-                    popup_wants_active: *popup_wants_active(),
-                    popup_wants_insert: *popup_wants_insert(),
+                    requested: pum_want.item,
+                    popup_wants_active: pum_want.active,
+                    popup_wants_insert: pum_want.insert,
                     redraw_disabled: reovim_base::editor_globals::redrawing_disabled(),
                     text_lock: *text_lock(),
                     input_mode: *crate::input::state::state_hf::mode(),

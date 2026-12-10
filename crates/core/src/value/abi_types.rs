@@ -247,15 +247,6 @@ pub struct ClickDefinition {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct PumWant {
-    pub active: bool,
-    pub item: i32,
-    pub insert: bool,
-    pub finish: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct TerminalOptions {
     pub data: *mut c_void,
     pub width: u16,

@@ -22,19 +22,6 @@ use core::{
 };
 use reovim_state::typed_refs::BufferRef;
 
-#[repr(C)]
-struct PumWant {
-    active: bool,
-    item: i32,
-    insert: bool,
-}
-const _: () = {
-    assert!(size_of::<PumWant>() == 12);
-    assert!(offset_of!(PumWant, active) == 0);
-    assert!(offset_of!(PumWant, item) == 4);
-    assert!(offset_of!(PumWant, insert) == 8);
-};
-
 pub(super) const EXPAND_SIZE: usize = 392;
 #[repr(C, align(8))]
 pub(super) struct Expand(pub(super) [u8; EXPAND_SIZE]);
@@ -262,14 +249,6 @@ pub mod host_retired {
         cfg!(windows)
     }
     #[inline(always)]
-    pub fn requested() -> *const i32 {
-        crate::startup::globals_retired::pum_want
-            .get()
-            .cast_const()
-            .wrapping_byte_add(offset_of!(PumWant, item))
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn complete_option_offset() -> usize {
         10256
     }
@@ -398,22 +377,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn navigation_keys() -> [i32; 8] {
         [-30059, -25707, -20075, -13643, -1533, -20587, -13131, -1277]
-    }
-    #[inline(always)]
-    pub fn popup_wants_active() -> *const bool {
-        crate::startup::globals_retired::pum_want
-            .get()
-            .cast_const()
-            .wrapping_byte_add(offset_of!(PumWant, active))
-            .cast::<bool>()
-    }
-    #[inline(always)]
-    pub fn popup_wants_insert() -> *const bool {
-        crate::startup::globals_retired::pum_want
-            .get()
-            .cast_const()
-            .wrapping_byte_add(offset_of!(PumWant, insert))
-            .cast::<bool>()
     }
     #[inline(always)]
     pub fn extra_submode() -> *mut *mut u8 {

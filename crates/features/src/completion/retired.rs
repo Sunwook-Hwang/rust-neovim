@@ -101,14 +101,6 @@ unsafe extern "C" fn get_arglist_name(xp: *mut c_void, idx: i32) -> *mut u8 {
 }
 use crate::environment::users::entry_get_users as get_users;
 
-#[repr(C)]
-struct PumWant {
-    active: bool,
-    item: i32,
-    insert: bool,
-    finish: bool,
-}
-
 // Editor-thread completion state (replaces C file-scope statics from `cmdexpand.c`).
 struct CompletionState {
     cmd_showtail: Cell<bool>,
@@ -273,16 +265,6 @@ pub fn reovim_completion_runtime() -> CompletionRuntime {
         column: s.compl_startcol.as_ptr(),
         show_tail: s.cmd_showtail.as_ptr(),
         may_expand: s.may_expand_pattern.as_ptr(),
-        want_active: globals_retired::pum_want
-            .get()
-            .cast_const()
-            .wrapping_byte_add(core::mem::offset_of!(PumWant, active))
-            .cast(),
-        want_item: globals_retired::pum_want
-            .get()
-            .cast_const()
-            .wrapping_byte_add(core::mem::offset_of!(PumWant, item))
-            .cast(),
     })
 }
 

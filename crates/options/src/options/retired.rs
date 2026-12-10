@@ -140,7 +140,6 @@ pub(crate) use crate::startup::globals_retired::p_wiw;
 pub(crate) use crate::startup::globals_retired::p_wmh;
 use crate::startup::globals_retired::p_wmnu;
 pub(crate) use crate::startup::globals_retired::p_wmw;
-use crate::startup::globals_retired::pum_want;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 pub(crate) use crate::startup::globals_retired::spo_flags;
@@ -1909,10 +1908,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_execute_keys() -> *const i32 {
         CMDLINE_EXECUTE_KEYS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_popup_finish() -> *const bool {
-        pum_want.get().wrapping_byte_add(9).cast()
     }
     #[inline(always)]
     pub fn cmdline_escape_option() -> u8 {

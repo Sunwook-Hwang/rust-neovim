@@ -113,7 +113,6 @@ thread_local! {
 fn pum_state<R>(f: impl FnOnce(&PumRuntimeState) -> R) -> R {
     PUM_STATE.with(f)
 }
-pub use crate::value::abi_types::PumWant as Want;
 const TEXT_HIGHLIGHTS: [i32; 4] = [42, 41, 44, 43];
 const POPUP_ZINDEX: [i32; 2] = [100, 250];
 const KEYS: [i32; 11] = [
@@ -122,10 +121,6 @@ const KEYS: [i32; 11] = [
 const PREVIEW_FLAGS: [u32; 2] = [8, 16];
 const SCRATCH_OPTIONS: [i32; 5] = [297, 28, 29, 27, 70];
 const RENDER_HIGHLIGHTS: [i32; 9] = [49, 50, 41, 45, 47, 42, 46, 48, 51];
-#[inline(always)]
-fn pum_want() -> *mut Want {
-    globals_retired::pum_want.get().cast()
-}
 #[inline(always)]
 fn pum_grid() -> *mut Grid {
     globals_retired::pum_grid.get().cast()
@@ -1236,13 +1231,12 @@ fn ext_select(item: i32, insert: bool, finish: bool) {
     if !pum_state(|s| s.visible.get()) || item < -1 || item >= pum_state(|s| s.size.get()) {
         return;
     }
-    // SAFETY: `pum_want()` points to the live main-thread `PumWant` global.
-    unsafe {
-        (*pum_want()).active = true;
-        (*pum_want()).item = item;
-        (*pum_want()).insert = insert;
-        (*pum_want()).finish = finish;
-    }
+    reovim_base::editor_globals::PUM_WANT.set(reovim_base::editor_globals::PumWant {
+        active: true,
+        item,
+        insert,
+        finish,
+    });
 }
 fn height() -> i32 {
     if pum_state(|s| s.external.get()) {

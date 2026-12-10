@@ -56,6 +56,68 @@ impl PositionCell {
     }
 }
 
+/// A completion-popup selection requested by an external UI through
+/// `nvim_select_popupmenu_item()` (`pum_want`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PumWant {
+    /// Request pending; Insert/Cmdline-mode completion clears it once applied.
+    pub active: bool,
+    /// Item index to select, `-1` for none.
+    pub item: i32,
+    /// Insert the item's text into the buffer/cmdline.
+    pub insert: bool,
+    /// End completion after selecting.
+    pub finish: bool,
+}
+
+/// [`PumWant`] held as relaxed atomics (main-thread state, `Sync` without `unsafe`).
+pub struct PumWantCell {
+    active: AtomicBool,
+    item: AtomicI32,
+    insert: AtomicBool,
+    finish: AtomicBool,
+}
+
+impl PumWantCell {
+    const fn new() -> Self {
+        Self {
+            active: AtomicBool::new(false),
+            item: AtomicI32::new(0),
+            insert: AtomicBool::new(false),
+            finish: AtomicBool::new(false),
+        }
+    }
+
+    /// Current request.
+    #[inline]
+    pub fn get(&self) -> PumWant {
+        PumWant {
+            active: self.active.load(Ordering::Relaxed),
+            item: self.item.load(Ordering::Relaxed),
+            insert: self.insert.load(Ordering::Relaxed),
+            finish: self.finish.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Replace the request.
+    #[inline]
+    pub fn set(&self, want: PumWant) {
+        self.active.store(want.active, Ordering::Relaxed);
+        self.item.store(want.item, Ordering::Relaxed);
+        self.insert.store(want.insert, Ordering::Relaxed);
+        self.finish.store(want.finish, Ordering::Relaxed);
+    }
+
+    /// Mark the request consumed, keeping its other fields.
+    #[inline]
+    pub fn clear_active(&self) {
+        self.active.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Pending external-UI popup-menu selection (`pum_want`).
+pub static PUM_WANT: PumWantCell = PumWantCell::new();
+
 static LAST_MODE: AtomicU32 = AtomicU32::new(u32::from_le_bytes(*b"n\0\0\0"));
 
 /// Short mode name (`mode()` form) that ModeChanged last reported (`last_mode`),
@@ -3586,6 +3648,28 @@ pub fn set_ui_client_channel_id(value: u64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pum_want_set_get_clear_active() {
+        let cell = PumWantCell::new();
+        assert_eq!(cell.get(), PumWant::default());
+        let want = PumWant {
+            active: true,
+            item: 3,
+            insert: true,
+            finish: false,
+        };
+        cell.set(want);
+        assert_eq!(cell.get(), want);
+        cell.clear_active();
+        assert_eq!(
+            cell.get(),
+            PumWant {
+                active: false,
+                ..want
+            }
+        );
+    }
+
     #[test]
     fn last_mode_is_nul_padded_and_truncated() {
         let base = last_mode();
