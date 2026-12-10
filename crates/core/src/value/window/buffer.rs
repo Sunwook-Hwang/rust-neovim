@@ -1685,7 +1685,7 @@ fn chk_modeline(line_number: i32, flags: i32) -> i32 {
     }
 }
 export!(safe reovim_chk_modeline,chk_modeline,(line_number:i32,flags:i32)->i32);
-fn col_print_slice(dst: &mut [u8], col: i32, virtual_col: i32) -> usize {
+pub fn col_print_slice(dst: &mut [u8], col: i32, virtual_col: i32) -> usize {
     if dst.is_empty() {
         return 0;
     }
@@ -1782,7 +1782,7 @@ fn compute_rel_pos_counts(
     (above, below)
 }
 
-fn get_rel_pos(live_win: Option<LiveWindow<'_>>, out: &mut [u8]) -> i32 {
+pub fn get_rel_pos(live_win: Option<LiveWindow<'_>>, out: &mut [u8]) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, win};
     if out.len() < 3 {
         return 0;

@@ -1256,10 +1256,10 @@ export!(reovim_redraw_ruler, () -> (), {
     let mut buffer = [0u8; 70];
     let line = if buf_live.read(buf::MLFLAGS) & 1 != 0 { 0 } else { cursor.line as i64 };
     let mut length = format_line(&mut buffer, line);
-    length += crate::value::window::reovim_col_print(buffer.as_mut_ptr().add(length as usize), buffer.len() - length as usize,
-        if empty_line { 0 } else { cursor.col + 1 }, virtual_column + 1);
+    length += crate::value::window::frame::col_print_slice(&mut buffer[length as usize..],
+        if empty_line { 0 } else { cursor.col + 1 }, virtual_column + 1) as i32;
     let mut relative = [0u8; 70];
-    let relative_length = crate::value::window::reovim_get_rel_pos(win, relative.as_mut_ptr(), relative.len() as i32);
+    let relative_length = crate::value::window::frame::get_rel_pos(Some(win_live), &mut relative);
     let mut occupied = length + slice_text_width(&relative, arabic);
     if win_live.status_height() == 0 && !global { occupied += 1; }
     let column = (reovim_base::editor_globals::ru_col() - (*s.columns() - width)).max((width + 1) / 2);
@@ -1268,7 +1268,7 @@ export!(reovim_redraw_ruler, () -> (), {
             length += crate::grid::controller::schar_write_into(fill, &mut buffer[length as usize..]) as i32;
             occupied += 1;
         }
-        crate::text::reovim_text_strlcpy(buffer.as_mut_ptr().add(length as usize), relative.as_ptr(), buffer.len() - length as usize);
+        reovim_base::text::strlcpy_bytes(&mut buffer[length as usize..], &relative[..relative_length as usize]);
     }
     if crate::ui::reovim_ui_has(4) && !part_of_status {
         let length = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
