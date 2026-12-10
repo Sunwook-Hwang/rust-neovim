@@ -123,9 +123,6 @@ pub(crate) const UPDATE_COUNT: *mut i64 = crate::options::retired::p_uc.get().ca
 pub(crate) const UNDO_LEVELS: *mut i64 = (crate::options::retired::p_ul.get()).cast();
 /// `&Rows`
 pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().cast_const().cast();
-/// `&starting`
-pub(crate) const STARTUP: *const i32 =
-    (crate::options::retired::starting.get().cast_const()).cast();
 /// `&p_mousescroll`
 pub(crate) const MOUSE_SCROLL: *mut *mut u8 = crate::options::retired::p_mousescroll.get().cast();
 /// `&p_shada`

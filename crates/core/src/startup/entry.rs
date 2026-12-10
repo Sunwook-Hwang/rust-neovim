@@ -302,7 +302,7 @@ fn prepare_screen(params: &mut Params) -> bool {
             host::startup_time_msg(c"done waiting for UI");
             host::entry_save_window_height();
         }
-        *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
+        reovim_base::editor_globals::set_starting(NO_BUFFERS);
         screenclear();
         win_new_screensize();
         host::startup_time_msg(c"clear screen");
@@ -379,7 +379,7 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
 fn open_buffers(params: &mut Params) {
     // SAFETY: Caller passes scanned `StartupParams` on the main thread during startup buffer open.
     unsafe {
-        *globals_retired::starting.get().cast::<i32>() = NO_BUFFERS;
+        reovim_base::editor_globals::set_starting(NO_BUFFERS);
         reovim_base::editor_globals::set_no_wait_return(0);
         if !reovim_base::editor_globals::exmode_active() {
             reovim_base::editor_globals::set_msg_scroll(0);
@@ -425,7 +425,7 @@ fn open_buffers(params: &mut Params) {
 fn enter(params: &Params, remote: bool) {
     // SAFETY: Caller passes scanned `StartupParams` on the main thread entering the main loop.
     unsafe {
-        *globals_retired::starting.get().cast::<i32>() = 0;
+        reovim_base::editor_globals::set_starting(0);
         reovim_base::editor_globals::set_redrawing_disabled(0);
         host::entry_redraw_all();
         reovim_base::editor_globals::set_no_wait_return(0);

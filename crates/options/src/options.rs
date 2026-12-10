@@ -1064,7 +1064,7 @@ option_cb!(reovim_did_set_textwidth, (_args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_titlelen, (args:*mut OptionSet) -> *const u8, {
-    if *STARTUP!=2 && (*args).old.number!= *TITLE_LENGTH { reovim_base::editor_globals::set_need_maketitle(1); }
+    if reovim_base::editor_globals::starting()!=2 && (*args).old.number!= *TITLE_LENGTH { reovim_base::editor_globals::set_need_maketitle(1); }
     ptr::null()
 });
 export!(reovim_did_set_global_undolevels, (value:i64,old:i64) -> *const u8, {
@@ -3017,7 +3017,7 @@ export!(reovim_do_spelllang_source, (window:*mut c_void) -> (), {
     }
 });
 export!(reovim_apply_optionset_autocmd, (index:i32, flags:i32, old:OptionValue, old_global:OptionValue, old_local:OptionValue, new:OptionValue, error:*const u8) -> (), {
-    if *STARTUP != 0 || !error.is_null() || *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(OPTION_TYPE_VAR) != 0 { return; }
+    if reovim_base::editor_globals::starting() != 0 || !error.is_null() || *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(OPTION_TYPE_VAR) != 0 { return; }
     let mut old_tv = crate::options::host::option_as_tv(old,false);
     let mut global_tv = crate::options::host::option_as_tv(old_global,false);
     let mut local_tv = crate::options::host::option_as_tv(old_local,false);
@@ -3163,7 +3163,7 @@ export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i
     // OptionSet (not while starting) reads the old values and the new one; a UI
     // option's `option_set` reads the new one. Copy only what one of them can read:
     // did_set_option frees the old values and may change the new one.
-    let fires_optionset = !direct && *STARTUP == 0;
+    let fires_optionset = !direct && reovim_base::editor_globals::starting() == 0;
     let ui_option = load::<u32>(option,OPTION_FLAGS) & (1<<5) != 0;
     let saved_old = fires_optionset.then(|| [used,old_global,old_local].map(|v| reovim_optval_copy(v)));
     let saved_new = (fires_optionset || (!direct && ui_option)).then(|| reovim_optval_copy(value));

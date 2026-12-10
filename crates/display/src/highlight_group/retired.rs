@@ -3440,10 +3440,6 @@ pub(super) mod host_fns {
         K_OPT_BACKGROUND
     }
     #[inline(always)]
-    pub(crate) fn starting() -> *const i32 {
-        globals_retired::starting.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn name_arena() -> *mut crate::allocation::Arena {
         highlight_arena_ptr()
     }

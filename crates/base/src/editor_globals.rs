@@ -254,6 +254,7 @@ static SUPPRESS_ERRTHROW: AtomicBool = AtomicBool::new(false);
 static WILD_MENU_SHOWING: AtomicI32 = AtomicI32::new(0);
 static REDRAW_NOT_ALLOWED: AtomicBool = AtomicBool::new(false);
 static VISUAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static STARTING: AtomicI32 = AtomicI32::new(2);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3353,6 +3354,18 @@ pub fn set_visual_active(value: bool) {
     VISUAL_ACTIVE.store(value, Ordering::Relaxed);
 }
 
+/// Startup phase (C `starting`): NO_SCREEN (2) before the screen is up, NO_BUFFERS (1) before buffers load, 0 once running.
+#[inline]
+pub fn starting() -> i32 {
+    STARTING.load(Ordering::Relaxed)
+}
+
+/// Set the startup phase.
+#[inline]
+pub fn set_starting(value: i32) {
+    STARTING.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4692,6 +4705,15 @@ mod tests {
         set_visual_active(false);
         assert!(!visual_active());
         set_visual_active(base);
+    }
+
+    #[test]
+    fn starting_roundtrip() {
+        let base = starting();
+        set_starting(base + 5);
+        assert_eq!(starting(), base + 5);
+        set_starting(base);
+        assert_eq!(starting(), base);
     }
 
     #[test]

@@ -122,7 +122,7 @@ export!(reovim_autocmd_suspend_resume,(suspend:bool)->(),{
     }
 });
 export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
-    if *STARTING == NO_SCREEN {
+    if reovim_base::editor_globals::starting() == NO_SCREEN {
         return;
     }
     let Some(_guard) = BoolRecursionGuard::try_enter(&retired::reovim_autocmd_ui_recursive) else {
@@ -174,11 +174,6 @@ crate::foundations::layout!(reovim_autocmd_trigger_saved_layout, SavedEvent {});
 
 // Compile-time values that replaced `TriggerHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&starting`
-pub(crate) const STARTING: *const i32 = crate::startup::globals_retired::starting
-    .get()
-    .cast_const()
-    .cast();
 /// `{EVENT_VIMRESUME, EVENT_VIMSUSPEND, EVENT_UIENTER, EVENT_UILEAVE, EVENT_FOCUSGAINED, EVENT_FOCUSLOST, EVENT_FILETYPE}`
 pub(crate) const EVENTS: [i32; 7] = [136, 137, 129, 130, 66, 67, 58];
 /// `NO_SCREEN`

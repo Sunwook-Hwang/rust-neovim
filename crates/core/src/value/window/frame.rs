@@ -2958,7 +2958,7 @@ fn enter_tabpage(
         }
         let cols = super::host::columns_val();
         if super::host::curtab_live().is_some_and(|tp| tp.old_columns() != cols) {
-            if super::host::starting_val() == 0 {
+            if reovim_base::editor_globals::starting() == 0 {
                 win_new_screen_cols();
                 if let Some(mut live_cur) = super::host::curtab_live_mut() {
                     live_cur.write(tb::OLD_COLUMNS, cols);

@@ -982,7 +982,6 @@ use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
 use crate::startup::globals_retired::prevwin;
-pub(crate) use crate::startup::globals_retired::starting;
 use crate::startup::globals_retired::swb_flags;
 pub(crate) use crate::startup::globals_retired::tcl_flags;
 use crate::startup::globals_retired::topframe;

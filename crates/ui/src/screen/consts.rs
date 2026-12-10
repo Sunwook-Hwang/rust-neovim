@@ -89,11 +89,6 @@ pub(crate) const REDRAW_TIME: *const i64 = crate::startup::globals_retired::p_rd
     .cast();
 /// `HLF_CM`
 pub(crate) const MODE_HIGHLIGHT: i32 = 11;
-/// `&starting`
-pub(crate) const STARTING: *const i32 = crate::startup::globals_retired::starting
-    .get()
-    .cast_const()
-    .cast();
 /// `&ns_hl_fast`
 pub(crate) const FAST_NAMESPACE: *mut i32 =
     crate::startup::globals_retired::ns_hl_fast.get().cast();

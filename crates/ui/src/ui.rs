@@ -1239,7 +1239,7 @@ pub fn reovim_ui_flush() {
             crate::allocation::reovim_arena_mem_free(memory);
         }
         let obscured = reovim_ui_cursor_is_behind_floatwin();
-        let starting = crate::value::window::host::starting_val() != 0;
+        let starting = reovim_base::editor_globals::starting() != 0;
         if let Some(index) = with_ui_state(|s| s.take_flush_mode_change(obscured, starting)) {
             let shape_table = &*crate::cursor::shape_retired::shape_table.get();
             let name = usize::try_from(index)
@@ -1553,7 +1553,7 @@ fn may_set_colors() {
 }
 fn default_colors() {
     with_ui_state(|s| s.pending_default_colors = true);
-    if crate::value::window::host::starting_val() == 0 {
+    if reovim_base::editor_globals::starting() == 0 {
         may_set_colors();
     }
 }

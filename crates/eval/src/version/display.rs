@@ -222,7 +222,7 @@ pub(super) fn reovim_list_version(info: &VersionInfo<'_>) {
         }
         let hint = if verbose {
             c"\nRun :checkhealth for more info"
-        } else if crate::value::window::host::starting_val() != 0 {
+        } else if reovim_base::editor_globals::starting() != 0 {
             c"\nRun \"nvim -V1 -v\" for more info"
         } else {
             c"\nRun \":verbose version\" for more info"

@@ -145,7 +145,6 @@ use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 pub(crate) use crate::startup::globals_retired::spo_flags;
 pub(crate) use crate::startup::globals_retired::ssop_flags;
-pub(crate) use crate::startup::globals_retired::starting;
 pub(crate) use crate::startup::globals_retired::tc_flags;
 use crate::startup::globals_retired::textlock;
 use crate::startup::globals_retired::typebuf;

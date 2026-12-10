@@ -1006,7 +1006,7 @@ export!(live_buf reovim_buf_ensure_loaded,buf_ensure_loaded,()->bool);
 fn do_autochdir() {
     use reovim_base::typed_refs::buf;
     if super::host::auto_chdir_val()
-        && super::host::starting_val() == 0
+        && reovim_base::editor_globals::starting() == 0
         && let Some(cur_buf) = super::host::curbuf_live()
         && !cur_buf.read(buf::FULL_NAME).is_null()
     {

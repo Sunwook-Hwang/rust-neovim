@@ -1369,7 +1369,7 @@ fn clear_screen(h: &Screen) {
     unsafe {
         crate::message::reovim_msg_check_for_delay(false);
         let grid = h.default_grid();
-        if host::starting_val() == 2 || (*grid).chars.is_null() {
+        if reovim_base::editor_globals::starting() == 2 || (*grid).chars.is_null() {
             return;
         }
         let grid_rows = usize::try_from((*grid).rows).unwrap_or(0);
@@ -1523,7 +1523,7 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
         if *h.state() != 0x3000 && *h.state() != 0x5000 {
             clear_screen(h);
         }
-        if host::starting_val() != 2 {
+        if reovim_base::editor_globals::starting() != 2 {
             crate::value::window::reovim_maketitle();
             crate::cursor::viewport::reovim_changed_line_abv_curs();
             crate::cursor::viewport::reovim_invalidate_botline_win(

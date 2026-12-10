@@ -8,7 +8,7 @@ use crate::{
     spell_file_read,
     spell_models::{Language, Slang},
     upcalls::{
-        reovim_upcall_ev_ac_apply_autocmds as apply_autocmds, reovim_upcall_l2_undo_global_ptr,
+        reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
         reovim_upcall_l2s_set_bufref as bufref_init,
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
         reovim_upcall_l3_expand_env as expand_env,
@@ -212,7 +212,7 @@ fn load(lang_cstr: &CStr) {
             break;
         }
         if result == 0 {
-            if *reovim_upcall_l2_undo_global_ptr(17).cast::<i32>() != 0 {
+            if reovim_base::editor_globals::starting() != 0 {
                 let mut command = [0u8; 512];
                 join(
                     &mut command,

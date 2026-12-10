@@ -1676,7 +1676,7 @@ fn set_option(
         init,
         key,
         opt_val,
-        crate::value::window::host::starting_val,
+        reovim_base::editor_globals::starting,
         reovim_base::editor_globals::set_stdin_fd,
     );
     if let Some(err) = outcome.error {

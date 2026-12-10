@@ -1294,7 +1294,9 @@ fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
         let mut changed_highlight = false;
         if normal {
             reovim_highlight_attr_set_all();
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5) && *host::starting() == 0 {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5)
+                && reovim_base::editor_globals::starting() == 0
+            {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
             } else {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_default_colors_set();
@@ -2600,7 +2602,9 @@ pub unsafe extern "C-unwind" fn highlight_command(line: *const u8, force: bool, 
         let mut changed_highlight = false;
         if !error && normal {
             reovim_highlight_attr_set_all();
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5) && *host::starting() == 0 {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5)
+                && reovim_base::editor_globals::starting() == 0
+            {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
             } else {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_default_colors_set();

@@ -4,7 +4,6 @@ use self::features_funcs_retired::*;
 use super::*;
 const PROVIDER: *const provider::ProviderHost = &raw const reovim_provider_host;
 const UNIX: bool = cfg!(unix);
-const STARTING: *const i32 = starting.get().cast_const().cast();
 const SHELL_ERROR: i32 = 6;
 
 pub(crate) fn has_wsl() -> bool {
@@ -167,7 +166,7 @@ pub(crate) fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
                     FeatureQuery::NvimVersion => {
                         funcs_retired::native::has_nvim_version(name_ptr.add(5).cast())
                     }
-                    FeatureQuery::VimStarting => *STARTING != 0,
+                    FeatureQuery::VimStarting => reovim_base::editor_globals::starting() != 0,
                     FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
                     FeatureQuery::SyntaxItems => funcs_retired::native::syntax_present(curwin_ptr),
                     FeatureQuery::LookupTableOrProvider => {

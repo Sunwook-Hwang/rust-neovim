@@ -3785,11 +3785,6 @@ pub mod host {
     }
 
     #[inline]
-    pub fn starting_val() -> i32 {
-        read_global(super::STARTING)
-    }
-
-    #[inline]
     pub fn modeline_lines_val() -> i64 {
         read_global(super::MODELINE_LINES)
     }

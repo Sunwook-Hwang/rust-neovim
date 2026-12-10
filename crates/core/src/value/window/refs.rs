@@ -43,11 +43,6 @@ pub(crate) const STATE: *const i32 = crate::value::window::eval_retired::State
     .get()
     .cast_const()
     .cast();
-/// `&starting`
-pub(crate) const STARTING: *const i32 = crate::value::window::eval_retired::starting
-    .get()
-    .cast_const()
-    .cast();
 /// `e_invarg`
 pub(crate) const INVALID_ARGUMENT: *const u8 =
     (&raw const crate::value::window::eval_retired::e_invarg).cast();
