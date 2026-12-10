@@ -138,7 +138,6 @@ pub unsafe fn reovim_file_search_in_line<S: Copy>(
     // SAFETY: Caller passes valid NUL-terminated `line`, nullable `related`/`lnum`, and live `CursorCfg`.
     unsafe {
         let state = &*h.state;
-        let _mb = &*state.mbyte;
         let cluster = |p| {
             reovim_cluster_len(p, 0, false, state.breaks, crate::upcalls::arabic_shaping()) as usize
         };

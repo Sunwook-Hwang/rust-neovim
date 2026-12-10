@@ -170,7 +170,6 @@ unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
 }
 
 static STATE_HOST: StateCfg = StateCfg {
-    mbyte: core::ptr::null(),
     maxpath: MAXPATHL,
     ignore_case: crate::startup::globals_retired::p_fic
         .get()

@@ -54,7 +54,6 @@ fn wild_equal(a: Option<&CStr>, b: Option<&CStr>, h: &StateCfg) -> bool {
     }
     // SAFETY: `a` and `b` are valid NUL-terminated UTF-8 CStrs and `h` holds live `StateCfg` pointers.
     unsafe {
-        let _mb = &*h.mbyte;
         let arabic = crate::upcalls::arabic_shaping();
         let (mut prev, mut older) = (0, 0);
         while *a != 0 && *b != 0 {
