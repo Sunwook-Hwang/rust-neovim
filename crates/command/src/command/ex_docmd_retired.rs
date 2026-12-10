@@ -1841,12 +1841,6 @@ pub mod normal_native {
         cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
     }
     #[inline]
-    pub(crate) fn check_stack() -> *mut bool {
-        crate::startup::globals_retired::check_cstack
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn save_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
         super::save_typeahead(saved.cast())
     }

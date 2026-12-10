@@ -82,7 +82,6 @@ pub static capture_ga: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static caught_stack: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static cb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static ch_before_blocking_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static check_cstack: SyncCell<Align8<2>> = SyncCell::new(Align8([0; 2]));
 pub static cia_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static cmdline_row: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static cmdline_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

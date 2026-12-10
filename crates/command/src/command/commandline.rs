@@ -521,7 +521,7 @@ pub unsafe fn reovim_do_cmdline(
                     > super::ex_docmd_retired::func_level(real_cookie) + 1)
         {
             if !reovim_base::editor_globals::did_throw() {
-                *normal_native::check_stack() = true;
+                reovim_base::editor_globals::set_check_cstack(true);
             }
         } else {
             if equal(normal_native::function_getter()) {
@@ -675,7 +675,7 @@ impl CompiledBody {
                 (ex_life::do_throw())(stack);
             }
             reovim_base::editor_globals::set_need_rethrow(false);
-            *normal_native::check_stack() = false;
+            reovim_base::editor_globals::set_check_cstack(false);
             reovim_do_errthrow(stack, name);
             reovim_base::editor_globals::add_ex_nesting_level(-1);
             *commandline_native::recursive() -= 1;

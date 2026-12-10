@@ -222,6 +222,7 @@ static NEED_CLR_EOS: AtomicBool = AtomicBool::new(false);
 static MSG_NOWAIT: AtomicBool = AtomicBool::new(false);
 static MSG_NO_MORE: AtomicBool = AtomicBool::new(false);
 static EXEC_FROM_REG: AtomicBool = AtomicBool::new(false);
+static CHECK_CSTACK: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2912,6 +2913,18 @@ pub fn set_exec_from_reg(value: bool) {
     EXEC_FROM_REG.store(value, Ordering::Relaxed);
 }
 
+/// True when the command loop must check, after the current command, whether a pending `:finish` / `:return` now completes (set when leaving a nested script or function level).
+#[inline]
+pub fn check_cstack() -> bool {
+    CHECK_CSTACK.load(Ordering::Relaxed)
+}
+
+/// Set the check-condition-stack flag.
+#[inline]
+pub fn set_check_cstack(value: bool) {
+    CHECK_CSTACK.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3931,6 +3944,16 @@ mod tests {
         set_exec_from_reg(false);
         assert!(!exec_from_reg());
         set_exec_from_reg(base);
+    }
+
+    #[test]
+    fn check_cstack_set_clear_roundtrip() {
+        let base = check_cstack();
+        set_check_cstack(true);
+        assert!(check_cstack());
+        set_check_cstack(false);
+        assert!(!check_cstack());
+        set_check_cstack(base);
     }
 
     #[test]
