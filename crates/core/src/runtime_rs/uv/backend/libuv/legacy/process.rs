@@ -132,7 +132,7 @@ pub unsafe fn spawn(p: *mut c_void, on_exit: unsafe extern "C" fn(*mut c_void, i
         for i in 0..3 {
             write(p.byte_add(STDIO + i * STDIO_SIZE), STDIO_FLAGS, IGNORE);
         }
-        if *libuv_proc_host::libuv_proc_hf::forward_stdin() {
+        if reovim_base::editor_globals::ui_client_forward_stdin() {
             write(options, OPTION_COUNT, 4i32);
             let slot = p.byte_add(STDIO + 3 * STDIO_SIZE);
             write(slot, STDIO_DATA, 0i32);

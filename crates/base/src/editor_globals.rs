@@ -226,6 +226,7 @@ static CHECK_CSTACK: AtomicBool = AtomicBool::new(false);
 static QUIT_MORE: AtomicBool = AtomicBool::new(false);
 static STDERR_ISATTY: AtomicBool = AtomicBool::new(true);
 static RECOVERYMODE: AtomicBool = AtomicBool::new(false);
+static UI_CLIENT_FORWARD_STDIN: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2964,6 +2965,18 @@ pub fn set_recoverymode(value: bool) {
     RECOVERYMODE.store(value, Ordering::Relaxed);
 }
 
+/// True when the UI client forwards its non-TTY stdin to the embedded server (set at startup, cleared once consumed).
+#[inline]
+pub fn ui_client_forward_stdin() -> bool {
+    UI_CLIENT_FORWARD_STDIN.load(Ordering::Relaxed)
+}
+
+/// Set the UI-client stdin forwarding flag.
+#[inline]
+pub fn set_ui_client_forward_stdin(value: bool) {
+    UI_CLIENT_FORWARD_STDIN.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4023,6 +4036,16 @@ mod tests {
         set_recoverymode(false);
         assert!(!recoverymode());
         set_recoverymode(base);
+    }
+
+    #[test]
+    fn ui_client_forward_stdin_set_clear_roundtrip() {
+        let base = ui_client_forward_stdin();
+        set_ui_client_forward_stdin(true);
+        assert!(ui_client_forward_stdin());
+        set_ui_client_forward_stdin(false);
+        assert!(!ui_client_forward_stdin());
+        set_ui_client_forward_stdin(base);
     }
 
     #[test]

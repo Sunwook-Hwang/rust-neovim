@@ -331,14 +331,9 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
             c"stdout_tty",
             boolean(reovim_base::editor_globals::stdout_isatty()),
         );
-        if *crate::startup::globals_retired::ui_client_forward_stdin
-            .get()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::ui_client_forward_stdin() {
             push_pair(&mut opts, &mut size, c"stdin_fd", integer(3));
-            *crate::startup::globals_retired::ui_client_forward_stdin
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_ui_client_forward_stdin(false);
         }
         let mut args = [
             integer(i64::from(width)),
@@ -436,10 +431,7 @@ unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8) 
             return 0;
         }
         OWN_SERVER.store(true, Relaxed);
-        if *crate::startup::globals_retired::ui_client_forward_stdin
-            .get()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::ui_client_forward_stdin() {
             retired::reovim_ui_client_replace_stdin(
                 if reovim_base::editor_globals::stderr_isatty() {
                     2

@@ -157,9 +157,9 @@ unsafe fn prespawn_tui_server(params: &Params) -> bool {
         };
         let mut exepath = [0 as c_char; host::MAXPATHL];
         early::resolve_exepath(exename, &mut exepath, true);
-        *globals_retired::ui_client_forward_stdin
-            .get()
-            .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
+        reovim_base::editor_globals::set_ui_client_forward_stdin(
+            !reovim_base::editor_globals::stdin_isatty(),
+        );
         let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, params.argv.cast());
         if channel == 0 {
             return false;
@@ -238,9 +238,9 @@ unsafe fn connect(argc: i32, argv: Argv, params: &mut Params) -> *mut c_char {
             remote::remote_request(params, remote_idx, server_addr, argc, argv, builtin);
         }
         if builtin && reovim_base::editor_globals::ui_client_channel_id() == 0 {
-            *globals_retired::ui_client_forward_stdin
-                .get()
-                .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
+            reovim_base::editor_globals::set_ui_client_forward_stdin(
+                !reovim_base::editor_globals::stdin_isatty(),
+            );
             let channel = ui_client_start_server(
                 host::entry_program_path().cast(),
                 params.argc as usize,
