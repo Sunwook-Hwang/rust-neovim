@@ -208,9 +208,6 @@ pub fn reovim_insert_enter(state: &mut InsertState) {
         } else {
             reovim_base::editor_globals::set_arrow_used(false);
         }
-        *crate::startup::globals_retired::need_start_insertmode
-            .get()
-            .cast::<bool>() = false;
         super::with_edit_state(|st| {
             st.ins_need_undo = true;
             st.can_cindent = true;
