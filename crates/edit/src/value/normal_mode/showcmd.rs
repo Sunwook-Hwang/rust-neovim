@@ -34,7 +34,7 @@ fn format_visual_showcmd_into(out: &mut [u8], spec: VisualShowcmd) -> usize {
 }
 
 const COLS: usize = 10;
-const CAPACITY: usize = 41;
+const CAPACITY: usize = reovim_base::editor_globals::SHOWCMD_BUF_LEN;
 
 /// Safe Rust runtime state for `'showcmd'` push/pop buffer and display flags,
 /// replacing `OLD_SHOWCMD_BUF`, `SHOWCMD_IS_CLEAR`, and `SHOWCMD_VISUAL` `SyncCell`s.
@@ -121,11 +121,7 @@ impl Drop for ShowbreakGuard {
 }
 
 fn with_showcmd_buf_mut<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
-    // SAFETY: Single-threaded editor runtime; `host::showcmd()` points to `CAPACITY`-byte `showcmd_buf`.
-    let buf = unsafe {
-        core::slice::from_raw_parts_mut(crate::value::normal_mode::host::showcmd(), CAPACITY)
-    };
-    f(buf)
+    reovim_base::editor_globals::update_showcmd_buf(|buf| f(buf))
 }
 
 fn showcmd_cstr_len(buf: &[u8]) -> usize {

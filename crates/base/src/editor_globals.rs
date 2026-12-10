@@ -6,7 +6,7 @@
 //! here. All accessors are 100% Safe Rust.
 
 use std::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+    AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering,
 };
 
 use crate::Position;
@@ -135,6 +135,28 @@ pub fn set_last_mode(mode: &[u8]) {
     let len = mode.len().min(3);
     bytes[..len].copy_from_slice(&mode[..len]);
     LAST_MODE.store(u32::from_le_bytes(bytes), Ordering::Relaxed);
+}
+
+/// Capacity of the `'showcmd'` buffer, including its terminating NUL.
+pub const SHOWCMD_BUF_LEN: usize = 41;
+
+static SHOWCMD_BUF: [AtomicU8; SHOWCMD_BUF_LEN] = [const { AtomicU8::new(0) }; SHOWCMD_BUF_LEN];
+
+/// Snapshot of the NUL-terminated `'showcmd'` text (`showcmd_buf`).
+#[inline]
+pub fn showcmd_buf() -> [u8; SHOWCMD_BUF_LEN] {
+    core::array::from_fn(|i| SHOWCMD_BUF[i].load(Ordering::Relaxed))
+}
+
+/// Read-modify-write the `'showcmd'` buffer; `f` must keep it NUL-terminated.
+#[inline]
+pub fn update_showcmd_buf<R>(f: impl FnOnce(&mut [u8; SHOWCMD_BUF_LEN]) -> R) -> R {
+    let mut buf = showcmd_buf();
+    let result = f(&mut buf);
+    for (cell, byte) in SHOWCMD_BUF.iter().zip(buf) {
+        cell.store(byte, Ordering::Relaxed);
+    }
+    result
 }
 
 /// Start of the Visual area (`VIsual`); the other end is the cursor. Only
@@ -3668,6 +3690,19 @@ mod tests {
                 ..want
             }
         );
+    }
+
+    #[test]
+    fn showcmd_buf_update_roundtrip() {
+        let saved = showcmd_buf();
+        let n = update_showcmd_buf(|b| {
+            b[..3].copy_from_slice(b"2d\0");
+            2
+        });
+        assert_eq!(n, 2);
+        assert_eq!(&showcmd_buf()[..3], b"2d\0");
+        update_showcmd_buf(|b| *b = saved);
+        assert_eq!(showcmd_buf(), saved);
     }
 
     #[test]

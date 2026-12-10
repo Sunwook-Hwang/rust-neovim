@@ -1746,10 +1746,6 @@ pub(crate) mod host_retired {
         globals::fdo_flags.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn showcmd() -> *mut u8 {
-        globals::showcmd_buf.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn showbreak() -> *mut *mut u8 {
         globals::p_sbr.get().cast()
     }

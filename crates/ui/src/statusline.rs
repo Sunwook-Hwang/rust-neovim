@@ -220,13 +220,6 @@ pub(crate) mod status_hf {
         [52, 53, 23]
     }
     #[inline(always)]
-    pub(crate) fn showcmd_buffer() -> *const u8 {
-        crate::startup::globals_retired::showcmd_buf
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn path_flags() -> u32 {
         retired::PATH_FLAGS
     }
@@ -1226,7 +1219,7 @@ export!(reovim_draw_tabline, () -> (), {
         crate::grid::controller::abi::reovim_grid_grid_line_fill(column, cols, u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]), fill_attr);
         if *s.showcmd() != 0 && **s.showcmd_location() == b't' {
             let size = 10.min(cols - column - i32::from(count > 1) * 3);
-            if size > 0 { crate::grid::controller::abi::reovim_grid_grid_line_puts(cols - size - i32::from(count > 1) * 2, status_hf::showcmd_buffer(), size, inactive); }
+            if size > 0 { let showcmd = reovim_base::editor_globals::showcmd_buf(); crate::grid::controller::abi::reovim_grid_grid_line_puts(cols - size - i32::from(count > 1) * 2, showcmd.as_ptr(), size, inactive); }
         }
         if count > 1 {
             crate::grid::controller::abi::reovim_grid_grid_line_put_schar(cols - 1, u32::from_ne_bytes([b'X', 0, 0, 0]), inactive);
@@ -2529,7 +2522,9 @@ fn stl_basic_value(
                         || crate::options::lookup::reovim_find_option(*screen.showcmd_location())
                             == option_index)
                 {
-                    v.text = status_hf::showcmd_buffer().cast_mut();
+                    let showcmd = reovim_base::editor_globals::showcmd_buf();
+                    temporary[..showcmd.len()].copy_from_slice(&showcmd);
+                    v.text = temporary.as_mut_ptr();
                 }
             }
             b'a' => {

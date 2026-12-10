@@ -1288,7 +1288,6 @@ pub static scriptout: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static search_match_endcol: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 #[unsafe(no_mangle)]
 pub static search_match_lines: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static showcmd_buf: SyncCell<Align8<41>> = SyncCell::new(Align8([0; 41]));
 pub static spo_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static ssop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static swb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
