@@ -195,6 +195,24 @@ pub fn set_edit_submode(part: EditSubmode, text: Option<&core::ffi::CStr>) {
     EDIT_SUBMODE_TEXT.with_borrow_mut(|parts| parts[part as usize] = text.map(Into::into));
 }
 
+static CHDIR_BY_AUTOCHDIR: AtomicBool = AtomicBool::new(false);
+
+/// Why the current directory last changed outside a `:cd`-family command
+/// (`last_chdir_reason`): `Some(c"autochdir")` after 'autochdir' moved it,
+/// `None` once a `:cd`-family command or a window/tab switch changed it.
+#[inline]
+pub fn last_chdir_reason() -> Option<&'static core::ffi::CStr> {
+    CHDIR_BY_AUTOCHDIR
+        .load(Ordering::Relaxed)
+        .then_some(c"autochdir")
+}
+
+/// Record whether 'autochdir' made the last directory change.
+#[inline]
+pub fn set_chdir_by_autochdir(value: bool) {
+    CHDIR_BY_AUTOCHDIR.store(value, Ordering::Relaxed);
+}
+
 /// Start of the Visual area (`VIsual`); the other end is the cursor. Only
 /// meaningful while Visual mode is active or for `gv`-style reselection.
 pub static VISUAL: PositionCell = PositionCell::new();
@@ -3778,6 +3796,16 @@ mod tests {
         {
             set_edit_submode(part, text.as_deref());
         }
+    }
+
+    #[test]
+    fn last_chdir_reason_tracks_autochdir() {
+        let saved = last_chdir_reason().is_some();
+        set_chdir_by_autochdir(true);
+        assert_eq!(last_chdir_reason(), Some(c"autochdir"));
+        set_chdir_by_autochdir(false);
+        assert_eq!(last_chdir_reason(), None);
+        set_chdir_by_autochdir(saved);
     }
 
     #[test]

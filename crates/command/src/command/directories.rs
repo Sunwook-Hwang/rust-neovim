@@ -123,17 +123,16 @@ pub(crate) extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg) {
                 crate::paths::native::adjust_slashes(native::name());
             }
             if *native::verbose() > 0 {
-                let context = if !(*native::reason()).is_null() {
-                    *native::reason()
-                } else {
-                    pwd_scope_label(
-                        !(*dir_slot(DirSlot::WinLocal)).is_null(),
-                        !(*dir_slot(DirSlot::TabLocal)).is_null(),
-                    )
+                let context = reovim_base::editor_globals::last_chdir_reason()
+                    .unwrap_or_else(|| {
+                        pwd_scope_label(
+                            !(*dir_slot(DirSlot::WinLocal)).is_null(),
+                            !(*dir_slot(DirSlot::TabLocal)).is_null(),
+                        )
+                    })
                     .as_ptr()
                     .cast_mut()
-                    .cast()
-                };
+                    .cast();
                 smsg_fmt(
                     0,
                     c"[%s] %s".as_ptr().cast(),
@@ -186,7 +185,7 @@ pub fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
                 std::process::abort();
             }
         }
-        *native::reason() = ptr::null_mut();
+        reovim_base::editor_globals::set_chdir_by_autochdir(false);
         let cpo = CStr::from_ptr((*native::cpoptions()).cast()).to_bytes();
         let symlink = cpoptions_allows_symlinks(cpo, native::NO_SYMLINKS);
         native::shorten(i32::from(symlink));

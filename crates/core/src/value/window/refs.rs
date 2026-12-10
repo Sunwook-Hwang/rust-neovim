@@ -54,11 +54,6 @@ pub(crate) const EQUAL_DIRECTION: *const *mut u8 = crate::value::window::eval_re
 /// `&globaldir`
 pub(crate) const GLOBAL_DIR: *mut *mut u8 =
     crate::value::window::eval_retired::globaldir.get().cast();
-/// `&last_chdir_reason`
-pub(crate) const LAST_CHDIR_REASON: *mut *mut u8 =
-    crate::value::window::eval_retired::last_chdir_reason
-        .get()
-        .cast();
 /// `(void **)&aucmd_win_vec.items`
 pub(crate) const AUCMD_ITEMS: *mut *mut c_void = crate::value::window::eval_retired::aucmd_win_vec
     .get()

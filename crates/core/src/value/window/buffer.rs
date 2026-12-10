@@ -1014,10 +1014,7 @@ fn do_autochdir() {
             eval_retired::reovim_buffer_chdir_file(name) == 1
         });
         if chdir_ok == Some(true) {
-            // SAFETY: `LAST_CHDIR_REASON` is the main-thread global `*mut u8` slot.
-            unsafe {
-                *super::LAST_CHDIR_REASON = c"autochdir".as_ptr().cast_mut().cast();
-            }
+            reovim_base::editor_globals::set_chdir_by_autochdir(true);
             eval_retired::reovim_window_shorten_names();
         }
     }

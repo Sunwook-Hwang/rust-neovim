@@ -4644,7 +4644,7 @@ fn win_fix_current_dir() {
                 );
                 eval_retired::reovim_window_dirchanged(new_dir_cstr, scope, false);
             }
-            *super::LAST_CHDIR_REASON = ptr::null_mut();
+            reovim_base::editor_globals::set_chdir_by_autochdir(false);
             eval_retired::reovim_window_shorten_names();
         } else if !(*super::GLOBAL_DIR).is_null() {
             let global_cstr = CStr::from_ptr((*super::GLOBAL_DIR).cast());
@@ -4658,7 +4658,7 @@ fn win_fix_current_dir() {
             }
             crate::allocation::xfree((*super::GLOBAL_DIR).cast());
             *super::GLOBAL_DIR = ptr::null_mut();
-            *super::LAST_CHDIR_REASON = ptr::null_mut();
+            reovim_base::editor_globals::set_chdir_by_autochdir(false);
             eval_retired::reovim_window_shorten_names();
         }
     }

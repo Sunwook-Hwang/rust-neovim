@@ -1607,11 +1607,6 @@ pub(crate) mod directory_native {
             .get()
             .cast::<*mut u8>()
     }
-    pub(crate) fn reason() -> *mut *mut u8 {
-        crate::startup::globals_retired::last_chdir_reason
-            .get()
-            .cast::<*mut u8>()
-    }
     pub(crate) fn home() -> *const i32 {
         crate::startup::globals_retired::p_cdh
             .get()

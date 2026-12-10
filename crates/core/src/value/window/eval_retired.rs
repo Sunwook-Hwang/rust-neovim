@@ -931,7 +931,6 @@ pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::globaldir;
 pub(crate) use crate::startup::globals_retired::jop_flags;
 use crate::startup::globals_retired::langmap_mapchar;
-pub(crate) use crate::startup::globals_retired::last_chdir_reason;
 pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
