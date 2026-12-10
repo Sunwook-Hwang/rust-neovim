@@ -15,6 +15,7 @@ use reovim_state::typed_refs::{
     BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut,
     WindowRef, buf, win,
 };
+use std::ffi::CString;
 
 const BUF_VISUAL_START: FieldOffset<BufferTag, Position> =
     FieldOffset::new(super::retired::BUF_VISUAL_START);
@@ -175,27 +176,22 @@ fn cluster_len(bytes: &[u8]) -> usize {
 }
 
 #[inline]
-fn append_bulk_raw(after_line: i32, items: &[(*mut u8, i32)]) -> usize {
-    if items.is_empty() {
+fn append_lines(after_line: i32, lines: &[&CStr]) -> usize {
+    if lines.is_empty() {
         return 0;
     }
-    // SAFETY: Caller passes valid NUL-terminated `(ptr, len)` entries and `curbuf` is live.
-    unsafe { memline::reovim_ml_append_bulk_ptrs(curbuf_live().as_ptr(), after_line, items, 0) }
+    // SAFETY: `curbuf` is live on the editor thread.
+    unsafe { memline::reovim_ml_append_bulk_lines(curbuf_live().as_ptr(), after_line, lines, 0) }
 }
 
 #[inline]
-fn append_one(after_line: i32, c_bytes: &[u8], len: i32) -> i32 {
-    append_bulk_raw(after_line, &[(c_bytes.as_ptr().cast_mut(), len)]) as i32
+fn append_one(after_line: i32, line: &CStr) -> i32 {
+    append_lines(after_line, &[line]) as i32
 }
 
 #[inline]
 fn append_entry(after_line: i32, entry: &ApiString) -> i32 {
-    let ptr = if entry.data.is_null() {
-        c"".as_ptr().cast::<u8>().cast_mut()
-    } else {
-        entry.data
-    };
-    append_bulk_raw(after_line, &[(ptr, (entry.size + 1) as i32)]) as i32
+    append_one(after_line, api_entry_cstr(entry))
 }
 
 #[inline]
@@ -304,13 +300,21 @@ fn tabstop_padding_at(col: i32) -> i32 {
 }
 
 #[inline]
-fn api_entry_bytes(entry: &ApiString) -> &[u8] {
-    if entry.size == 0 || entry.data.is_null() {
-        &[]
-    } else {
-        // SAFETY: Register `ApiString` entries hold `size` readable bytes when `data` is non-null.
-        unsafe { core::slice::from_raw_parts(entry.data, entry.size) }
+/// A register entry's bytes including its NUL terminator.
+fn api_entry_with_nul(entry: &ApiString) -> &[u8] {
+    if entry.data.is_null() {
+        return b"\0";
     }
+    // SAFETY: Non-null register `ApiString` entries hold `size` bytes plus a NUL terminator.
+    unsafe { core::slice::from_raw_parts(entry.data, entry.size + 1) }
+}
+/// A register entry as a C string; the line ends at its first NUL, as memline readers see it.
+fn api_entry_cstr(entry: &ApiString) -> &CStr {
+    CStr::from_bytes_until_nul(api_entry_with_nul(entry)).unwrap_or(c"")
+}
+fn api_entry_bytes(entry: &ApiString) -> &[u8] {
+    let with_nul = api_entry_with_nul(entry);
+    &with_nul[..with_nul.len() - 1]
 }
 
 struct BlockWidthScan {
@@ -626,13 +630,16 @@ fn build_charwise_single_put_line(
     out
 }
 
-/// Pure Safe Rust builder for the appended tail line of a multi-line charwise put (NUL-terminated).
-fn build_charwise_tail_line(last_yank: &[u8], suffix: &[u8]) -> Vec<u8> {
+/// Pure Safe Rust builder for the appended tail line of a multi-line charwise put; like the
+/// memline line it becomes, it ends at its first NUL.
+fn build_charwise_tail_line(last_yank: &[u8], suffix: &[u8]) -> CString {
     let mut out = Vec::with_capacity(last_yank.len() + suffix.len() + 1);
     out.extend_from_slice(last_yank);
     out.extend_from_slice(suffix);
-    out.push(0);
-    out
+    if let Some(nul) = out.iter().position(|&b| b == 0) {
+        out.truncate(nul);
+    }
+    CString::new(out).expect("tail line was cut at its first NUL")
 }
 
 /// Pure Safe Rust builder for the replaced head line of a multi-line charwise put.
@@ -818,7 +825,7 @@ fn put_blockwise(
         let mut appended = 0;
         let total_lines = line_count();
         if cursor_pos().line > total_lines {
-            if append_one(total_lines, b"\0", 1) == 0 {
+            if append_one(total_lines, c"") == 0 {
                 break;
             }
             added += 1;
@@ -1059,7 +1066,7 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
                         build_charwise_head_line(&old_bytes[..split_col], first_yank),
                     )
                 });
-            append_one(number, &tail_line, 0);
+            append_one(number, &tail_line);
             new_line += 1;
             replace(number, head_line);
             with_cursor_mut(|c| c.line = number);
@@ -1068,11 +1075,8 @@ fn put_multiline_or_linewise(entries: &[ApiString], params: MultiLinePutParams) 
         if flags & 1 == 0 && index < size {
             let end_idx = if motion != 0 { size } else { size - 1 };
             if end_idx > index {
-                let bulk: Vec<(*mut u8, i32)> = entries[index..end_idx]
-                    .iter()
-                    .map(|entry| (entry.data, (entry.size + 1) as i32))
-                    .collect();
-                let inserted = append_bulk_raw(number, &bulk);
+                let bulk: Vec<&CStr> = entries[index..end_idx].iter().map(api_entry_cstr).collect();
+                let inserted = append_lines(number, &bulk);
                 new_line += inserted as i32;
                 number += inserted as i32;
                 added += inserted as i32;
@@ -1317,7 +1321,7 @@ fn do_put_inner(
                         )
                     });
                 split = split_idx as i32;
-                append_one(pos.line, &tail_buf, 0);
+                append_one(pos.line, &tail_buf);
                 replace(pos.line, head_buf);
                 added += 1;
                 direction = 1;
@@ -1620,7 +1624,14 @@ mod tests {
         let single = build_charwise_single_put_line(b"abef", 2, b"cd", 2);
         assert_eq!(single.as_slice(), b"abcdcdef");
 
-        assert_eq!(build_charwise_tail_line(b"tail", b"rest"), b"tailrest\0");
+        assert_eq!(
+            build_charwise_tail_line(b"tail", b"rest").as_bytes(),
+            b"tailrest"
+        );
+        assert_eq!(
+            build_charwise_tail_line(b"ta\0il", b"rest").as_bytes(),
+            b"ta"
+        );
         assert_eq!(
             build_charwise_head_line(b"pre", b"first").as_slice(),
             b"prefirst"

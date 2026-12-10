@@ -1141,7 +1141,7 @@ mod memline_tests {
             .unwrap();
         assert!(
             src.contains("fn reovim_ml_delete_range(")
-                && src.contains("fn reovim_ml_append_bulk_ptrs(")
+                && src.contains("fn reovim_ml_append_bulk_lines(")
                 && src.contains("fn delete_block_lines_one_by_one("),
             "RS-088/097/130: memline.rs must provide bulk range delete (with null-chunks fallback) and bulk append helpers"
         );

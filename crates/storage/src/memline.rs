@@ -3339,21 +3339,20 @@ pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, fla
     ml_delete_range_live(&mut buf, first, count, flags)
 }
 
-/// Appends a slice of `(text_ptr, len_with_nul)` lines after 0-based `after_lnum` with
-/// a single upfront flush and open check (`RS-097`/`RS-130`).
-/// Returns the number of lines successfully appended.
+/// Appends `lines` after 0-based `after_lnum` with a single upfront flush and open check
+/// (`RS-097`/`RS-130`). Returns the number of lines successfully appended.
 /// # Safety
-/// Every `(ptr, len)` entry is a valid NUL-terminated buffer of `len` bytes (`len > 0`).
-pub unsafe fn reovim_ml_append_bulk_ptrs(
+/// `b` is a live `buf_T`.
+pub unsafe fn reovim_ml_append_bulk_lines(
     b: *mut c_void,
     after_lnum: i32,
-    items: &[(*mut u8, i32)],
+    lines: &[&CStr],
     flags: i32,
 ) -> usize {
-    if items.is_empty() {
+    if lines.is_empty() {
         return 0;
     }
-    // SAFETY: Caller guarantees live `b`, `host`, and valid `(ptr, len)` slices.
+    // SAFETY: Caller guarantees a live `b`; open/flush callbacks keep the buffer live.
     unsafe {
         let Some(mut buf) = LiveBufferMut::from_raw(b) else {
             return 0;
@@ -3374,9 +3373,8 @@ pub unsafe fn reovim_ml_append_bulk_ptrs(
             ml_flush_live(&mut buf, false);
         }
         let mut appended = 0usize;
-        for (n, &(text, len)) in (after_lnum..).zip(items.iter()) {
-            let slice = core::slice::from_raw_parts(text, len.max(1) as usize);
-            if ml_append_live(&mut buf, n, slice, flags) == 0 {
+        for (n, line) in (after_lnum..).zip(lines) {
+            if ml_append_live(&mut buf, n, line.to_bytes_with_nul(), flags) == 0 {
                 break;
             }
             appended += 1;
