@@ -125,7 +125,7 @@ pub(super) fn full_name_into(name: &CStr, buf: &mut [u8], force: bool, flags: u3
 }
 
 /// Resolves `name` to a NUL-terminated owned byte buffer (`Vec<u8>`), matching `reovim_path_save_full_name`.
-pub(super) fn save_full_name_bytes(name: &CStr, force: bool, flags: u32) -> Vec<u8> {
+pub fn save_full_name_bytes(name: &CStr, force: bool, flags: u32) -> Vec<u8> {
     let mut buf = vec![0u8; MAXPATHL];
     if full_name_into(name, &mut buf, force, flags) != 0 {
         let len = CStr::from_bytes_until_nul(&buf).map_or(0, |s| s.to_bytes().len());

@@ -13,6 +13,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::editor_globals::SharedCStr;
 fn borrowed(text: Option<&CStr>) -> ApiString {
     match text {
         None => ApiString {
@@ -266,26 +267,6 @@ fn match_pattern(pat: &mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u
     }
 }
 
-/// Copies the `Some` NUL-terminated `names` into one allocation. Returns
-/// the allocation (free it once) and each copy, null where the input was `None`.
-pub(super) fn pack_names<const N: usize>(names: [Option<&CStr>; N]) -> (*mut u8, [*mut u8; N]) {
-    let lens = names.map(|n| n.map_or(0, |s| s.to_bytes().len() + 1));
-    // SAFETY: `alloc` returns `total.max(1)` writable bytes and each `s` has `lens[i]` readable bytes.
-    unsafe {
-        let base = reovim_base::array_host::alloc(lens.iter().sum::<usize>().max(1)).cast::<u8>();
-        let mut out = [ptr::null_mut(); N];
-        let mut at = base;
-        for i in 0..N {
-            if let Some(s) = names[i] {
-                ptr::copy_nonoverlapping(s.as_ptr().cast::<u8>(), at, lens[i]);
-                out[i] = at;
-                at = at.add(lens[i]);
-            }
-        }
-        (base, out)
-    }
-}
-
 /// Clears the current entry's borrowed name and drops the reference it held
 /// on `(*apc).last_pattern`.
 pub(super) fn release_stack_name(apc: &ActiveCommand) {
@@ -418,7 +399,8 @@ fn callback(ac: &CallbackSnapshot, apc: &ActiveCommand) -> bool {
                 },
             );
             let orig_cstr = super::groups::opt_cstr(apc.original_file);
-            let match_cstr = super::groups::opt_cstr(*MATCHED);
+            let matched = reovim_base::editor_globals::AUTOCMD_MATCH.get();
+            let match_cstr = matched.as_ref().map(SharedCStr::as_c_str);
             put(c"file", string(orig_cstr));
             put(c"match", string(match_cstr));
             put(
@@ -675,11 +657,6 @@ pub(crate) const SCRIPT: *mut ScriptContext =
 pub(crate) const STACK_NAME: usize = 8;
 /// `offsetof(estack_T, es_info)`
 pub(crate) const STACK_INFO: usize = 24;
-/// `&autocmd_match`
-pub(crate) const MATCHED: *const *mut u8 = crate::startup::globals_retired::autocmd_match
-    .get()
-    .cast_const()
-    .cast();
 /// `EVENT_TERMRESPONSE`
 pub(crate) const RESPONSE_EVENT: i32 = 123;
 

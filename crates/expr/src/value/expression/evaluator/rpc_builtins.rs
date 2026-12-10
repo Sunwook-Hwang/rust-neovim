@@ -165,28 +165,24 @@ pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
     };
     let mut memory = ptr::null_mut();
     let mut saved_script = empty_script_context();
-    let mut saved_filename = ptr::null_mut();
-    let mut saved_pattern = ptr::null_mut();
+    let mut saved_filename = None;
+    let mut saved_pattern = None;
     let mut saved_full = false;
     let mut saved_buffer_number = 0;
     let mut saved_entry = empty_saved_call();
     // SAFETY: `method`, `array`, `result`, and global caller-scope state are valid on the editor main thread.
     unsafe {
-        let scope = super::retired::hosts::provider_caller_scope
-            .get()
-            .cast::<provider::CallerScope>();
         let current_script = super::retired::hosts::current_sctx
             .get()
             .cast::<parser::ScriptContext>();
         let stack = super::retired::hosts::exestack.get().cast::<GArray>();
         if nesting != 0 {
             saved_script = *current_script;
-            saved_filename = *super::retired::hosts::autocmd_fname_ptr();
-            saved_pattern = *super::retired::hosts::autocmd_match_ptr();
             saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
             saved_buffer_number = reovim_base::editor_globals::autocmd_bufnr();
             userfunc::reovim_user_save_funccal(&mut saved_entry);
-            *current_script = (*scope).script;
+            let scope = provider::CALLER_SCOPE.with_borrow(Clone::clone);
+            *current_script = scope.script;
             garray::reovim_ga_grow(stack, 1);
             let stack_ref = &mut *stack;
             let slot = usize::try_from(stack_ref.len).unwrap_or(0);
@@ -194,13 +190,13 @@ pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
                 .data
                 .cast::<provider::StackEntry>()
                 .add(slot)
-                .write((*scope).entry);
+                .write(scope.entry);
             stack_ref.len += 1;
-            *super::retired::hosts::autocmd_fname_ptr() = (*scope).filename;
-            *super::retired::hosts::autocmd_match_ptr() = (*scope).pattern;
-            reovim_base::editor_globals::set_autocmd_fname_full(i32::from((*scope).full));
-            reovim_base::editor_globals::set_autocmd_bufnr((*scope).buffer);
-            userfunc::reovim_user_set_current_funccal((*scope).call.cast());
+            saved_filename = reovim_base::editor_globals::AUTOCMD_FNAME.replace(scope.filename);
+            saved_pattern = reovim_base::editor_globals::AUTOCMD_MATCH.replace(scope.pattern);
+            reovim_base::editor_globals::set_autocmd_fname_full(i32::from(scope.full));
+            reovim_base::editor_globals::set_autocmd_bufnr(scope.buffer);
+            userfunc::reovim_user_set_current_funccal(scope.call.cast());
         }
         let object = funcs_retired::native::rpc_send_call(
             channel,
@@ -213,8 +209,8 @@ pub(crate) fn reovim_rpc_request(args: &mut [Value], result: &mut Value) {
         if nesting != 0 {
             *current_script = saved_script;
             (*stack).len -= 1;
-            *super::retired::hosts::autocmd_fname_ptr() = saved_filename;
-            *super::retired::hosts::autocmd_match_ptr() = saved_pattern;
+            reovim_base::editor_globals::AUTOCMD_FNAME.replace(saved_filename);
+            reovim_base::editor_globals::AUTOCMD_MATCH.replace(saved_pattern);
             reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));
             reovim_base::editor_globals::set_autocmd_bufnr(saved_buffer_number);
             userfunc::reovim_user_restore_funccal();

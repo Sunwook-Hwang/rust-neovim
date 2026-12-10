@@ -7,7 +7,12 @@ use super::{
 use crate::{
     script::api_object::ApiObject, value::abi_types::SavedCall, value::abi_types::SavedRedo,
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    mem::MaybeUninit,
+    ptr,
+};
+use reovim_base::editor_globals::SharedCStr;
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 /// `{offsetof(buf_T, b_changed), b_did_filetype, b_keep_filetype, b_au_did_filetype,
 /// b_nwindows, b_ffname, b_sfname, b_p_syn, b_p_ft, b_next}` (the removed `EngineHost.buffer`).
@@ -152,15 +157,15 @@ pub(super) fn apply(
                 registry::cleanup();
                 break 'run;
             }
-            let saved_fname = *FILENAME;
+            let saved_fname = reovim_base::editor_globals::AUTOCMD_FNAME.get();
             let saved_full = reovim_base::editor_globals::autocmd_fname_full() != 0;
             let saved_number = reovim_base::editor_globals::autocmd_bufnr();
-            let saved_match = *crate::autocmd::execution::MATCHED;
+            let saved_match = reovim_base::editor_globals::AUTOCMD_MATCH.get();
             let saved_busy = reovim_base::editor_globals::autocmd_busy();
             let saved_nested = super::retired::nested();
             let saved_changed = *field::<i32>(*super::CURRENT_BUFFER, BUFFER[0]) != 0;
             let old_buffer = *super::CURRENT_BUFFER;
-            *FILENAME = if !io.is_null() {
+            let original_src = if !io.is_null() {
                 io
             } else if flags & AFILE_NULL != 0 {
                 ptr::null_mut()
@@ -171,12 +176,6 @@ pub(super) fn apply(
             } else {
                 ptr::null_mut()
             };
-            // `<afile>` keeps its own copy: expanding it may replace and free it.
-            let original_src = *FILENAME;
-            if !(*FILENAME).is_null() {
-                *FILENAME = crate::allocation::reovim_xstrnsave(*FILENAME, MAX_PATH);
-                FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            }
             let mut short_src = ptr::null_mut();
             let mut full = ptr::null_mut();
             reovim_base::editor_globals::set_autocmd_fname_full(0);
@@ -214,30 +213,35 @@ pub(super) fn apply(
                     fname = full;
                 }
             }
-            // One allocation holds the names that live exactly as long as this fire.
-            let (pack, [original, packed_short, packed_fname]) = execution::pack_names([
-                super::groups::opt_cstr(original_src),
-                super::groups::opt_cstr(short_src),
-                if full.is_null() {
-                    super::groups::opt_cstr(fname)
-                } else {
-                    None
+            // One shared allocation holds the names of this fire; `<afile>` and
+            // `<amatch>` share it, and expanding `<afile>` replaces only the global.
+            let bytes = |name: *mut u8| super::groups::opt_cstr(name).map(CStr::to_bytes);
+            // `<afile>` is the original name cut to MAX_PATH bytes, like `xstrnsave()`.
+            let original_bytes = bytes(original_src);
+            let cut_bytes = original_bytes
+                .filter(|n| n.len() > MAX_PATH)
+                .map(|n| &n[..MAX_PATH]);
+            let [original_name, cut_name, short_name, match_name] = SharedCStr::pack(
+                [original_bytes, cut_bytes, bytes(short_src), bytes(fname)],
+                // BACKSLASH_IN_FILENAME: forward_slash() on the short name and on fname.
+                |i, name| {
+                    if cfg!(windows) && i > 1 {
+                        reovim_base::paths::forward_slash_bytes(name);
+                    }
                 },
-            ]);
+            );
             FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            let short = packed_short;
-            if full.is_null() {
-                fname = packed_fname;
-            }
-            // BACKSLASH_IN_FILENAME: forward_slash() on the short name and on fname.
-            #[cfg(windows)]
-            {
-                if !short.is_null() {
-                    super::retired::forward_slash(short);
-                }
-                super::retired::forward_slash(fname);
-            }
-            *crate::autocmd::execution::MATCHED.cast_mut() = fname;
+            let name_ptr = |name: &Option<SharedCStr>| {
+                name.as_ref().map_or(ptr::null_mut(), |n| {
+                    n.as_c_str().as_ptr().cast_mut().cast::<u8>()
+                })
+            };
+            let original = name_ptr(&original_name);
+            let short = name_ptr(&short_name);
+            fname = name_ptr(&match_name);
+            reovim_base::editor_globals::AUTOCMD_FNAME
+                .replace(cut_name.or_else(|| original_name.clone()));
+            reovim_base::editor_globals::AUTOCMD_MATCH.replace(match_name.clone());
             FIRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             reovim_base::editor_globals::adjust_redrawing_disabled(1);
             super::retired::estack_push(STACK_TYPE, ptr::null_mut(), 0);
@@ -335,18 +339,16 @@ pub(super) fn apply(
             execution::release_stack_name(&apc);
             super::retired::reovim_autocmd_stack_check(stack_length);
             super::retired::estack_pop();
-            reovim_base::array_host::free((*FILENAME).cast());
-            *FILENAME = saved_fname;
+            reovim_base::editor_globals::AUTOCMD_FNAME.replace(saved_fname);
             reovim_base::editor_globals::set_autocmd_fname_full(i32::from(saved_full));
             reovim_base::editor_globals::set_autocmd_bufnr(saved_number);
-            *crate::autocmd::execution::MATCHED.cast_mut() = saved_match;
+            reovim_base::editor_globals::AUTOCMD_MATCH.replace(saved_match);
             *crate::autocmd::execution::SCRIPT = saved_script;
             super::retired::restore_funccal();
             if reovim_base::editor_globals::do_profiling() == 1 {
                 super::retired::prof_child_exit(&mut wait);
             }
             reovim_base::editor_globals::set_key_typed(key);
-            reovim_base::array_host::free(pack.cast());
             reovim_base::array_host::free(full.cast());
             super::retired::dec_nesting();
             if reovim_base::editor_globals::autocmd_busy() == 0 {
@@ -403,9 +405,6 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
 
 // Compile-time values that replaced `EngineHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&autocmd_fname`
-pub(crate) const FILENAME: *mut *mut u8 =
-    crate::startup::globals_retired::autocmd_fname.get().cast();
 /// `&ENGINE_FLAGS`
 pub(crate) const FLAGS: *const u16 = (&raw const crate::autocmd::retired::ENGINE_FLAGS).cast();
 /// `{offsetof(win_T, w_buffer), offsetof(win_T, w_p_eiw), offsetof(win_T, w_next)}`

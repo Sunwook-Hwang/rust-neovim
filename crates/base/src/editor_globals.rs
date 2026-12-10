@@ -282,6 +282,97 @@ impl CStringCell {
     }
 }
 
+/// An immutable C string inside a shared buffer. Clones share the allocation,
+/// so one name can sit in several globals and outlive a replaced global
+/// without being copied.
+#[derive(Clone)]
+pub struct SharedCStr {
+    buf: std::sync::Arc<[u8]>,
+    start: usize,
+    len: usize,
+}
+
+impl SharedCStr {
+    /// Pack the present `names` NUL-terminated into one allocation, letting
+    /// `edit` rewrite each name's bytes in place first.
+    pub fn pack<const N: usize>(
+        names: [Option<&[u8]>; N],
+        mut edit: impl FnMut(usize, &mut [u8]),
+    ) -> [Option<Self>; N] {
+        let total = names.iter().flatten().map(|n| n.len() + 1).sum::<usize>();
+        let mut buf: std::sync::Arc<[u8]> = std::iter::repeat_n(0u8, total).collect();
+        let mut spans = [None; N];
+        let bytes = std::sync::Arc::get_mut(&mut buf).expect("fresh buffer is unique");
+        let mut at = 0;
+        for (i, name) in names.iter().enumerate() {
+            if let Some(name) = name {
+                let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+                let slot = &mut bytes[at..at + len];
+                slot.copy_from_slice(&name[..len]);
+                edit(i, slot);
+                spans[i] = Some((at, len));
+                at += name.len() + 1;
+            }
+        }
+        spans.map(|span| {
+            span.map(|(start, len)| Self {
+                buf: std::sync::Arc::clone(&buf),
+                start,
+                len,
+            })
+        })
+    }
+
+    /// A single shared copy of `name`.
+    pub fn new(name: &core::ffi::CStr) -> Self {
+        let [Some(shared)] = Self::pack([Some(name.to_bytes())], |_, _| {}) else {
+            unreachable!("a present name is packed");
+        };
+        shared
+    }
+
+    /// The string.
+    #[inline]
+    pub fn as_c_str(&self) -> &core::ffi::CStr {
+        core::ffi::CStr::from_bytes_with_nul(&self.buf[self.start..=self.start + self.len])
+            .expect("packed name is NUL-terminated without interior NUL")
+    }
+}
+
+/// A global holding an optional [`SharedCStr`] (a C `char *` global).
+pub struct SharedCStrCell(std::sync::Mutex<Option<SharedCStr>>);
+
+impl SharedCStrCell {
+    const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<SharedCStr>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The current string (shares its allocation).
+    #[inline]
+    pub fn get(&self) -> Option<SharedCStr> {
+        self.lock().clone()
+    }
+
+    /// Store `value`, returning the previous string.
+    #[inline]
+    pub fn replace(&self, value: Option<SharedCStr>) -> Option<SharedCStr> {
+        core::mem::replace(&mut *self.lock(), value)
+    }
+}
+
+/// File name for the running autocommand, `<afile>` (`autocmd_fname`).
+/// Expanding `<afile>` replaces it with the full path.
+pub static AUTOCMD_FNAME: SharedCStrCell = SharedCStrCell::new();
+
+/// Name the running autocommand pattern matched, `<amatch>` (`autocmd_match`).
+pub static AUTOCMD_MATCH: SharedCStrCell = SharedCStrCell::new();
+
 /// Last executed `:` command line, the `":` register (`last_cmdline`).
 pub static LAST_CMDLINE: CStringCell = CStringCell::new();
 
@@ -3901,6 +3992,34 @@ mod tests {
         table.set(0, 7);
         table.set(8, 42);
         assert_eq!((table.get(0), table.get(1), table.get(8)), (7, 0, 42));
+    }
+
+    #[test]
+    fn shared_cstr_pack_shares_one_buffer() {
+        let [a, none, b] =
+            SharedCStr::pack([Some(&b"x\\y"[..]), None, Some(&b"tail"[..])], |i, s| {
+                if i == 0 {
+                    s.iter_mut()
+                        .filter(|c| **c == b'\\')
+                        .for_each(|c| *c = b'/');
+                }
+            });
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert!(none.is_none());
+        assert_eq!((a.as_c_str(), b.as_c_str()), (c"x/y", c"tail"));
+        assert!(std::sync::Arc::ptr_eq(&a.buf, &b.buf));
+        assert_eq!(SharedCStr::new(c"").as_c_str(), c"");
+    }
+
+    #[test]
+    fn shared_cstr_cell_replace_keeps_old_value() {
+        let cell = SharedCStrCell::new();
+        let old = SharedCStr::new(c"a.txt");
+        assert!(cell.replace(Some(old.clone())).is_none());
+        let prev = cell.replace(Some(SharedCStr::new(c"/full/a.txt"))).unwrap();
+        assert_eq!(prev.as_c_str(), c"a.txt");
+        assert_eq!(cell.get().unwrap().as_c_str(), c"/full/a.txt");
+        assert_eq!(old.as_c_str(), c"a.txt");
     }
 
     #[test]

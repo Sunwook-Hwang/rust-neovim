@@ -36,7 +36,7 @@ pub use crate::message::retired::msg::{
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 
 pub(crate) use crate::runtime::retired::exestack;
-pub(crate) use globals::{current_sctx, provider_caller_scope};
+pub(crate) use globals::current_sctx;
 
 #[inline]
 pub(crate) fn called_emsg() -> i32 {
@@ -58,14 +58,6 @@ pub(crate) fn curwin() -> *mut c_void {
 pub(crate) fn p_verbose() -> i64 {
     // SAFETY: `p_verbose` global is initialized on the editor main thread.
     unsafe { *globals::p_verbose.get().cast_const().cast::<i64>() }
-}
-#[inline]
-pub(crate) const fn autocmd_fname_ptr() -> *mut *mut u8 {
-    globals::autocmd_fname.get().cast()
-}
-#[inline]
-pub(crate) const fn autocmd_match_ptr() -> *mut *mut u8 {
-    globals::autocmd_match.get().cast()
 }
 
 pub(crate) use crate::os_shell::argv::entry_shell_argv_to_str as shell_argv_to_str;

@@ -1711,18 +1711,6 @@ pub mod filename_native {
     pub(crate) fn find_callback() -> *mut ValueCallback {
         ffu_cb_ptr().cast()
     }
-    pub(crate) fn autocmd_name() -> *const *mut u8 {
-        crate::startup::globals_retired::autocmd_fname
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
-    pub(crate) fn autocmd_match() -> *const *mut u8 {
-        crate::startup::globals_retired::autocmd_match
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
     pub(crate) fn complete_getters() -> *const Option<CompleteGetter> {
         reovim_filename_getters.as_ptr()
     }

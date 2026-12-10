@@ -42,8 +42,6 @@ pub static au_new_curbuf: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static au_pending_free_buf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static au_pending_free_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static aucmd_win_vec: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
-pub static autocmd_fname: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static autocmd_match: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static bkc_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static bo_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static breakat_flags: SyncCell<Align8<256>> = SyncCell::new(Align8([0; 256]));
@@ -1259,7 +1257,6 @@ pub static p_write: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static p_ws: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static p_ww: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static prevwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static provider_caller_scope: SyncCell<Align8<88>> = SyncCell::new(Align8([0; 88]));
 pub static pum_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,

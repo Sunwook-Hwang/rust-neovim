@@ -18,6 +18,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr, slice,
 };
+use reovim_base::editor_globals::SharedCStr;
 use reovim_base::options_consts::{EXPAND_LINE, EXPAND_PATTERN, EXPAND_PATTERN_LENGTH, OptionSet};
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
 use reovim_state::typed_refs::{FieldOffset, LiveBuffer, buf};
@@ -493,6 +494,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         let mut tilde = false;
         let mut skip_mod = false;
         let mut number = [0u8; 30];
+        let held_name;
         let mut length;
         if matches!(spec, 2..=4) {
             length = super::ex_docmd_retired::find_ident_under_cursor(
@@ -581,24 +583,14 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     owned = result;
                 }
                 10 => {
-                    if !(*native::autocmd_name()).is_null()
-                        && reovim_base::editor_globals::autocmd_fname_full() == 0
-                    {
-                        reovim_base::editor_globals::set_autocmd_fname_full(1);
-                        result = full_name_save(*native::autocmd_name(), false);
-                        crate::text::reovim_text_strlcpy(
-                            *native::autocmd_name(),
-                            result,
-                            native::PATH_SIZE,
-                        );
-                        reovim_xfree(result.cast());
-                    }
-                    result = *native::autocmd_name();
-                    if result.is_null() {
+                    held_name = afile();
+                    let Some(name) = &held_name else {
                         *error = filename_error_text(1);
                         return ptr::null_mut();
-                    }
-                    result = super::ex_docmd_retired::path_try_shorten_fname(result);
+                    };
+                    result = super::ex_docmd_retired::path_try_shorten_fname(
+                        name.as_c_str().as_ptr().cast_mut().cast(),
+                    );
                 }
                 11 => {
                     if reovim_base::editor_globals::autocmd_bufnr() <= 0 {
@@ -613,11 +605,12 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     result = number.as_mut_ptr();
                 }
                 12 => {
-                    result = *native::autocmd_match();
-                    if result.is_null() {
+                    held_name = reovim_base::editor_globals::AUTOCMD_MATCH.get();
+                    let Some(name) = &held_name else {
                         *error = filename_error_text(3);
                         return ptr::null_mut();
-                    }
+                    };
+                    result = name.as_c_str().as_ptr().cast_mut().cast();
                 }
                 6 | 8 | 9 => {
                     result = super::ex_docmd_retired::reovim_filename_stack(id(match spec {
@@ -691,6 +684,29 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         reovim_xfree(owned.cast());
         result
     }
+}
+/// `<afile>`: the autocommand file name, turned into a full path on first use
+/// (postponed by the autocommand to avoid the delay when `<afile>` is unused).
+fn afile() -> Option<SharedCStr> {
+    let name = reovim_base::editor_globals::AUTOCMD_FNAME.get()?;
+    if reovim_base::editor_globals::autocmd_fname_full() != 0 {
+        return Some(name);
+    }
+    reovim_base::editor_globals::set_autocmd_fname_full(1);
+    let full = crate::paths::resolve::save_full_name_bytes(
+        name.as_c_str(),
+        false,
+        crate::paths::HOST_PATH_FLAGS,
+    );
+    let full = CStr::from_bytes_until_nul(&full).map_or(&[][..], CStr::to_bytes);
+    // Cut to the `xstrlcpy(autocmd_fname, full, MAXPATHL)` capacity.
+    let [full_name] = SharedCStr::pack(
+        [Some(&full[..full.len().min(native::PATH_SIZE - 1)])],
+        |_, _| {},
+    );
+    let name = full_name.expect("a present name is packed");
+    reovim_base::editor_globals::AUTOCMD_FNAME.replace(Some(name.clone()));
+    Some(name)
 }
 /// # Safety
 /// Input is terminated; each replacement transfers Native allocation ownership and repositions scan pointers.

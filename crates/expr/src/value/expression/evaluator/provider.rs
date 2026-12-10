@@ -3,19 +3,41 @@ use super::*;
 pub use crate::value::expr_types::StackEntry;
 use crate::value::expression::safe_tv;
 use crate::value::{ListMut, ScalarSnapshot};
+use core::cell::RefCell;
 use core::ffi::CStr;
+use reovim_base::editor_globals::SharedCStr;
 use reovim_features::safe_facade::TypvalRef;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// Context of the latest provider call, restored while an RPC request the
+/// provider makes runs Vimscript (`provider_caller_scope`).
+#[derive(Clone)]
 pub struct CallerScope {
     pub(super) script: parser::ScriptContext,
     pub(super) entry: StackEntry,
-    pub(super) filename: *mut u8,
-    pub(super) pattern: *mut u8,
+    pub(super) filename: Option<SharedCStr>,
+    pub(super) pattern: Option<SharedCStr>,
     pub(super) full: bool,
     pub(super) buffer: i32,
     pub(super) call: *mut c_void,
+}
+
+thread_local! {
+    pub(super) static CALLER_SCOPE: RefCell<CallerScope> = const {
+        RefCell::new(CallerScope {
+            script: empty_script_context(),
+            entry: StackEntry {
+                line: 0,
+                name: ptr::null_mut(),
+                kind: 0,
+                info: ptr::null_mut(),
+            },
+            filename: None,
+            pattern: None,
+            full: false,
+            buffer: 0,
+            call: ptr::null_mut(),
+        })
+    };
 }
 
 pub type ProviderHost = u8;
@@ -182,7 +204,6 @@ fn provider_call(
 
     // SAFETY: Main-thread provider dispatch; `hosts::*` globals, `exestack`, `arg_ptr`, and `args` are live.
     unsafe {
-        let scope = hosts::provider_caller_scope.get().cast::<CallerScope>();
         let script = hosts::current_sctx
             .get()
             .cast_const()
@@ -200,16 +221,15 @@ fn provider_call(
             kind: 0,
             info: ptr::null_mut(),
         });
-        let saved = *scope;
-        *scope = CallerScope {
+        let saved = CALLER_SCOPE.replace(CallerScope {
             script: *script,
             entry: top_entry,
-            filename: *hosts::autocmd_fname_ptr(),
-            pattern: *hosts::autocmd_match_ptr(),
+            filename: reovim_base::editor_globals::AUTOCMD_FNAME.get(),
+            pattern: reovim_base::editor_globals::AUTOCMD_MATCH.get(),
             full: autocmd_full,
             buffer: autocmd_buf,
             call: current_funccal,
-        };
+        });
         userfunc::reovim_user_save_funccal(&mut entry);
         reovim_base::editor_globals::set_provider_call_nesting(
             reovim_base::editor_globals::provider_call_nesting() + 1,
@@ -227,7 +247,7 @@ fn provider_call(
         );
         crate::value::reovim_tv_list_unref(arg_ptr);
         userfunc::reovim_user_restore_funccal();
-        *scope = saved;
+        CALLER_SCOPE.set(saved);
     }
     reovim_base::editor_globals::set_provider_call_nesting(
         reovim_base::editor_globals::provider_call_nesting() - 1,
