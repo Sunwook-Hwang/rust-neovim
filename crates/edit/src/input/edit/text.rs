@@ -80,11 +80,11 @@ super::redraw::reovim_ins_redraw(false);let shown=redrawing()&&!buffer::reovim_c
 text!(reovim_ins_digraph,()->i32,h,{
 super::with_edit_state(|s| s.put_char = super::PutCharState::None);
  let mut shown=false;if redrawing()&&!buffer::reovim_char_avail(){super::redraw::reovim_ins_redraw(false);super::ui::reovim_edit_putchar(63,true);shown=true;show_character(11);}
- *crate::input::buffer::buffer_hf::no_mapping()+=1;*crate::input::buffer::buffer_hf::allow_keys()+=1;let first=buffer::reovim_plain_vgetc();*crate::input::buffer::buffer_hf::no_mapping()-=1;*crate::input::buffer::buffer_hf::allow_keys()-=1;if shown{super::ui::reovim_edit_unputchar();}
+ *crate::input::buffer::buffer_hf::no_mapping()+=1;reovim_base::editor_globals::adjust_allow_keys(1);let first=buffer::reovim_plain_vgetc();*crate::input::buffer::buffer_hf::no_mapping()-=1;reovim_base::editor_globals::adjust_allow_keys(-1);if shown{super::ui::reovim_edit_unputchar();}
  if first<0||reovim_base::editor_globals::mod_mask()!=0{clear_show();reovim_insert_special(first,1,0);return 0;}
  if first!=27{
   shown=false;if redrawing()&&!buffer::reovim_char_avail(){super::redraw::reovim_ins_redraw(false);if crate::value::expression::text::reovim_char2cells(first)==1{super::redraw::reovim_ins_redraw(false);super::ui::reovim_edit_putchar(first,true);shown=true;}show_character(first);}
-  *crate::input::buffer::buffer_hf::no_mapping()+=1;*crate::input::buffer::buffer_hf::allow_keys()+=1;let second=buffer::reovim_plain_vgetc();*crate::input::buffer::buffer_hf::no_mapping()-=1;*crate::input::buffer::buffer_hf::allow_keys()-=1;if shown{super::ui::reovim_edit_unputchar();}
+  *crate::input::buffer::buffer_hf::no_mapping()+=1;reovim_base::editor_globals::adjust_allow_keys(1);let second=buffer::reovim_plain_vgetc();*crate::input::buffer::buffer_hf::no_mapping()-=1;reovim_base::editor_globals::adjust_allow_keys(-1);if shown{super::ui::reovim_edit_unputchar();}
   if second!=27{buffer::reovim_AppendToRedobuff(c"\x16".as_ptr().cast());let character=digraph::reovim_digraph_get(first,second,true);clear_show();return character;}
  }clear_show();0
 });

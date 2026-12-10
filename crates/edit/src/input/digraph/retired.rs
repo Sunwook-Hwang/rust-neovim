@@ -27,10 +27,6 @@ pub(super) fn no_mapping_ptr() -> *mut i32 {
     crate::startup::globals_retired::no_mapping.get().cast()
 }
 #[inline]
-pub(super) fn allow_keys_ptr() -> *mut i32 {
-    crate::startup::globals_retired::allow_keys.get().cast()
-}
-#[inline]
 pub(super) fn e_number_exp_ptr() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_number_exp).cast()
 }

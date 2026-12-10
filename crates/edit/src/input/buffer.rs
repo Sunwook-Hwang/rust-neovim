@@ -122,11 +122,6 @@ pub(crate) mod host {
     }
 
     #[inline(always)]
-    pub(super) fn allow_keys() -> MutGlobal<i32> {
-        MutGlobal(buffer_hf::allow_keys())
-    }
-
-    #[inline(always)]
     pub(super) fn repeat_lua() -> MutGlobal<i32> {
         MutGlobal(buffer_hf::repeat_lua())
     }
@@ -2525,21 +2520,21 @@ export!(safe reovim_vgetc,()->i32,h,{
             let modified = reovim_base::editor_globals::mod_mask() != 0;
             if modified {
                 host::no_mapping().add(1);
-                host::allow_keys().add(1);
+                reovim_base::editor_globals::adjust_allow_keys(1);
             }
             character = super::reader::reovim_vgetorpeek(true);
             if modified {
                 host::no_mapping().add(-1);
-                host::allow_keys().add(-1);
+                reovim_base::editor_globals::adjust_allow_keys(-1);
             }
             if character == 128 {
-                let allow = host::allow_keys().get();
+                let allow = reovim_base::editor_globals::allow_keys();
                 host::no_mapping().add(1);
-                host::allow_keys().set(0);
+                reovim_base::editor_globals::set_allow_keys(0);
                 let second = super::reader::reovim_vgetorpeek(true);
                 character = super::reader::reovim_vgetorpeek(true);
                 host::no_mapping().add(-1);
-                host::allow_keys().set(allow);
+                reovim_base::editor_globals::set_allow_keys(allow);
                 if second == 252 {
                     reovim_base::editor_globals::set_mod_mask(character);
                     continue;
@@ -2667,7 +2662,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         host::busy(true);
     }
     host::no_mapping().add(1);
-    host::allow_keys().add(1);
+    reovim_base::editor_globals::adjust_allow_keys(1);
     let _no_reduce = retired::NoReduceGuard::enter(!simplify);
     let number = loop {
         if cursor == b'm' || (cursor == 0 && reovim_base::editor_globals::msg_col() > 0) {
@@ -2705,7 +2700,7 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         }
     };
     host::no_mapping().add(-1);
-    host::allow_keys().add(-1);
+    reovim_base::editor_globals::adjust_allow_keys(-1);
     drop(_no_reduce);
     if cursor == b'h' {
         host::busy(false);

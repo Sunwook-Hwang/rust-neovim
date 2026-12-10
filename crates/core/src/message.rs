@@ -3448,7 +3448,7 @@ struct WaitReturnInputScope {
 impl WaitReturnInputScope {
     fn enter() -> Self {
         host::no_mapping_add(1);
-        host::allow_keys_add(1);
+        reovim_base::editor_globals::adjust_allow_keys(1);
         let saved_recording = reovim_base::editor_globals::reg_recording();
         let saved_scriptout = host::scriptout_ptr();
         reovim_base::editor_globals::set_reg_recording(0);
@@ -3463,7 +3463,7 @@ impl WaitReturnInputScope {
 impl Drop for WaitReturnInputScope {
     fn drop(&mut self) {
         host::no_mapping_add(-1);
-        host::allow_keys_add(-1);
+        reovim_base::editor_globals::adjust_allow_keys(-1);
         reovim_base::editor_globals::set_reg_recording(self.saved_recording);
         host::set_scriptout_ptr(self.saved_scriptout);
     }
@@ -5664,14 +5664,6 @@ pub mod host {
     #[inline]
     pub(super) fn no_mapping_add(delta: i32) {
         let slot = crate::startup::globals_retired::no_mapping
-            .get()
-            .cast::<i32>();
-        write_global(slot, read_global(slot) + delta);
-    }
-
-    #[inline]
-    pub(super) fn allow_keys_add(delta: i32) {
-        let slot = crate::startup::globals_retired::allow_keys
             .get()
             .cast::<i32>();
         write_global(slot, read_global(slot) + delta);

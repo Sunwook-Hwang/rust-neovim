@@ -249,10 +249,10 @@ pub fn reovim_ins_ctrl_g() {
     unsafe {
         set_cursor();
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        *crate::input::buffer::buffer_hf::allow_keys() += 1;
+        reovim_base::editor_globals::adjust_allow_keys(1);
         let character = super::super::buffer::reovim_plain_vgetc();
         *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+        reovim_base::editor_globals::adjust_allow_keys(-1);
         if character == UP_KEY || matches!(character, 11 | 107) {
             super::movement::reovim_ins_up(true);
         } else if character == DOWN_KEY || matches!(character, 10 | 106) {

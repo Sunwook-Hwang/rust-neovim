@@ -909,7 +909,6 @@ use crate::startup::globals_retired::Rows;
 pub(crate) use crate::startup::globals_retired::State;
 use crate::startup::globals_retired::VIsual;
 use crate::startup::globals_retired::VIsual_active;
-pub(crate) use crate::startup::globals_retired::allow_keys;
 pub(crate) use crate::startup::globals_retired::au_new_curbuf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_buf;
 pub(crate) use crate::startup::globals_retired::au_pending_free_win;

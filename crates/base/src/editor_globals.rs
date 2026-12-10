@@ -237,6 +237,7 @@ static KM_STARTSEL: AtomicBool = AtomicBool::new(false);
 static MOUSE_DRAGGING: AtomicI32 = AtomicI32::new(0);
 static VISUAL_SELECT: AtomicBool = AtomicBool::new(false);
 static FINISH_OP: AtomicBool = AtomicBool::new(false);
+static ALLOW_KEYS: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3114,6 +3115,24 @@ pub fn replace_finish_op(value: bool) -> bool {
     FINISH_OP.swap(value, Ordering::Relaxed)
 }
 
+/// Nesting depth that lets special keys through while `no_mapping` is set (`allow_keys`).
+#[inline]
+pub fn allow_keys() -> i32 {
+    ALLOW_KEYS.load(Ordering::Relaxed)
+}
+
+/// Set `allow_keys`.
+#[inline]
+pub fn set_allow_keys(value: i32) {
+    ALLOW_KEYS.store(value, Ordering::Relaxed);
+}
+
+/// Add `delta` to `allow_keys` (wrapping, like the C `int` counter it replaces).
+#[inline]
+pub fn adjust_allow_keys(delta: i32) {
+    ALLOW_KEYS.fetch_add(delta, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4283,6 +4302,17 @@ mod tests {
         assert!(!replace_finish_op(true));
         assert!(replace_finish_op(false));
         set_finish_op(base);
+    }
+
+    #[test]
+    fn allow_keys_roundtrip() {
+        let base = allow_keys();
+        set_allow_keys(base + 5);
+        assert_eq!(allow_keys(), base + 5);
+        adjust_allow_keys(-2);
+        assert_eq!(allow_keys(), base + 3);
+        set_allow_keys(base);
+        assert_eq!(allow_keys(), base);
     }
 
     #[test]

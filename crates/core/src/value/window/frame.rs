@@ -7777,13 +7777,13 @@ fn do_window(command: i32, mut count: i32, mut extra: i32) {
             }
             103 => {
                 *super::NO_MAPPING += 1;
-                *super::ALLOW_KEYS += 1;
+                reovim_base::editor_globals::adjust_allow_keys(1);
                 if extra == 0 {
                     extra = super::host::read_key();
                 }
                 extra = eval_retired::reovim_window_langmap_key(extra);
                 *super::NO_MAPPING -= 1;
-                *super::ALLOW_KEYS -= 1;
+                reovim_base::editor_globals::adjust_allow_keys(-1);
                 super::host::show_command_key(extra);
                 match extra {
                     125 | 93 | 29 => {

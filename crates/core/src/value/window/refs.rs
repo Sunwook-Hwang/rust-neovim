@@ -123,8 +123,6 @@ pub(crate) const DEFAULT_GRID: *mut c_void = crate::value::window::eval_retired:
     .cast();
 /// `&no_mapping`
 pub(crate) const NO_MAPPING: *mut i32 = crate::value::window::eval_retired::no_mapping.get().cast();
-/// `&allow_keys`
-pub(crate) const ALLOW_KEYS: *mut i32 = crate::value::window::eval_retired::allow_keys.get().cast();
 /// `&p_pvh`
 pub(crate) const PREVIEW_HEIGHT: *const i64 = crate::value::window::eval_retired::p_pvh
     .get()

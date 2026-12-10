@@ -22,7 +22,7 @@ pub fn reovim_ins_reg() {
             crate::input::edit::text::show_character(18);
         }
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        *crate::input::buffer::buffer_hf::allow_keys() += 1;
+        reovim_base::editor_globals::adjust_allow_keys(1);
         let mut name = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
         if matches!(name, 18 | 15 | 16) {
             literal = name;
@@ -30,7 +30,7 @@ pub fn reovim_ins_reg() {
             name = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
         }
         *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+        reovim_base::editor_globals::adjust_allow_keys(-1);
         reovim_base::editor_globals::set_no_u_sync(reovim_base::editor_globals::no_u_sync() + 1);
         if name == 61 {
             let saved = *cursor();

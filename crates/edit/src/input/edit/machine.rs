@@ -126,10 +126,10 @@ unsafe extern "C" fn execute(state: *mut VimState, key: i32) -> i32 {
         if (*s).character == 28 {
             super::redraw::reovim_ins_redraw(false);
             *crate::input::buffer::buffer_hf::no_mapping() += 1;
-            *crate::input::buffer::buffer_hf::allow_keys() += 1;
+            reovim_base::editor_globals::adjust_allow_keys(1);
             (*s).character = buffer::reovim_plain_vgetc();
             *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-            *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+            reovim_base::editor_globals::adjust_allow_keys(-1);
             if !matches!((*s).character, 14 | 7 | 15) {
                 buffer::reovim_vungetc((*s).character);
                 (*s).character = 28;

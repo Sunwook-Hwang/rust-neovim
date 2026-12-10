@@ -25,7 +25,6 @@ use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::Rows;
 use crate::startup::globals_retired::State;
 pub(crate) use crate::startup::globals_retired::VIsual_active;
-use crate::startup::globals_retired::allow_keys;
 pub(crate) use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::breakat_flags;
 pub(crate) use crate::startup::globals_retired::cia_flags;
@@ -1878,10 +1877,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_no_mapping() -> *mut i32 {
         no_mapping.get().cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_allow_keys() -> *mut i32 {
-        allow_keys.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_delete_keys() -> *const i32 {

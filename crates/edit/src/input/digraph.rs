@@ -310,22 +310,17 @@ pub fn reovim_get_digraph_for_char(character: i32) -> *mut u8 {
 /// Unwind-safe RAII guard that increments `no_mapping` and `allow_keys` while reading a digraph key.
 struct DigraphKeyGuard {
     no_mapping: *mut i32,
-    allow_keys: *mut i32,
 }
 
 impl DigraphKeyGuard {
     fn enter() -> Self {
         let no_mapping = retired::no_mapping_ptr();
-        let allow_keys = retired::allow_keys_ptr();
-        // SAFETY: Single-threaded editor runtime; `no_mapping` and `allow_keys` are initialized globals.
+        // SAFETY: Single-threaded editor runtime; `no_mapping` is an initialized global.
         unsafe {
             *no_mapping += 1;
-            *allow_keys += 1;
         }
-        Self {
-            no_mapping,
-            allow_keys,
-        }
+        reovim_base::editor_globals::adjust_allow_keys(1);
+        Self { no_mapping }
     }
 }
 
@@ -334,8 +329,8 @@ impl Drop for DigraphKeyGuard {
         // SAFETY: Same initialized main-thread globals acquired in `DigraphKeyGuard::enter`.
         unsafe {
             *self.no_mapping -= 1;
-            *self.allow_keys -= 1;
         }
+        reovim_base::editor_globals::adjust_allow_keys(-1);
     }
 }
 

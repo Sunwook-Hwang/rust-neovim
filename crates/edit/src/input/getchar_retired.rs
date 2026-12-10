@@ -482,12 +482,6 @@ pub mod buffer_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn allow_keys() -> *mut i32 {
-        crate::startup::globals_retired::allow_keys
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn modifier_flags() -> [i32; 3] {
         [8, 2, 4]
     }

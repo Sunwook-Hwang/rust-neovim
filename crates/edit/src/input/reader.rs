@@ -280,7 +280,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         }
         if (selected.is_null() || maximum_match > best_length) && keylen != -2 {
             if *crate::input::buffer::buffer_hf::no_mapping() == 0
-                || *crate::input::buffer::buffer_hf::allow_keys() != 0
+                || reovim_base::editor_globals::allow_keys() != 0
             {
                 if first == 128 && ((*t).length < 2 || (*bytes.add(1) == 252 && (*t).length < 4)) {
                     keylen = -1;

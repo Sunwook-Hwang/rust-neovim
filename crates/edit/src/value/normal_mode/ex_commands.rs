@@ -81,10 +81,10 @@ pub(super) fn nv_z_get_count(cap: &mut Command, key: &mut i32) -> bool {
         let mut count = *key - i32::from(b'0');
         loop {
             *crate::input::buffer::buffer_hf::no_mapping() += 1;
-            *crate::input::buffer::buffer_hf::allow_keys() += 1;
+            reovim_base::editor_globals::adjust_allow_keys(1);
             let c = crate::input::reader::language(buffer::reovim_plain_vgetc(), true);
             *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-            *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+            reovim_base::editor_globals::adjust_allow_keys(-1);
             showcmd::add_to_showcmd(c);
             if c == *crate::value::normal_mode::host::keys().add(K_DEL)
                 || c == *crate::value::normal_mode::host::keys().add(K_KDEL)

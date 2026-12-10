@@ -408,7 +408,7 @@ struct CtrlWSuppressionGuard {
 
 fn adjust_mapping_suppression(delta: i32) {
     add_global_i32(&globals::no_mapping, delta);
-    add_global_i32(&globals::allow_keys, delta);
+    reovim_base::editor_globals::adjust_allow_keys(delta);
 }
 
 impl CtrlWSuppressionGuard {

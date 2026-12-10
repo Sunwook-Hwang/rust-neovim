@@ -4133,12 +4133,12 @@ safe_internal!(reovim_command_line_insert_reg, (state:*mut c_void) -> i32, {
     let new_position=crate::completion::ex_getln_retired::c_reovim_cmdline_new_position();
     let saved = *new_position;
     reovim_putcmdline(b'"' as i8,true);
-    *crate::options::host::cmdline_no_mapping()+=1;*crate::options::host::cmdline_allow_keys()+=1;
+    *crate::options::host::cmdline_no_mapping()+=1;reovim_base::editor_globals::adjust_allow_keys(1);
     let mut key=crate::options::host::cmdline_plain_character();
     *state_field::<i32>(state,3)=key;
     if key==15 { key=18; }
     if key==18 { *state_field::<i32>(state,3)=crate::options::host::cmdline_plain_character(); }
-    *crate::options::host::cmdline_no_mapping()-=1;*crate::options::host::cmdline_allow_keys()-=1;
+    *crate::options::host::cmdline_no_mapping()-=1;reovim_base::editor_globals::adjust_allow_keys(-1);
     *new_position = -1;
     if state_load::<i32>(state,3)==b'=' as i32 {
         if command_load::<i32>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),5)==b'=' as i32 || reovim_base::editor_globals::cmdline_star()>0 {
@@ -4164,10 +4164,10 @@ safe_internal!(reovim_command_line_insert_reg, (state:*mut c_void) -> i32, {
     if literally { 2 } else { 1 }
 });
 safe_internal!(reovim_command_line_handle_ctrl_bsl, (state:*mut c_void) -> i32, {
-    *crate::options::host::cmdline_no_mapping()+=1;*crate::options::host::cmdline_allow_keys()+=1;
+    *crate::options::host::cmdline_no_mapping()+=1;reovim_base::editor_globals::adjust_allow_keys(1);
     let key=crate::options::host::cmdline_plain_character();
     *state_field::<i32>(state,3)=key;
-    *crate::options::host::cmdline_no_mapping()-=1;*crate::options::host::cmdline_allow_keys()-=1;
+    *crate::options::host::cmdline_no_mapping()-=1;reovim_base::editor_globals::adjust_allow_keys(-1);
     if key!=14 && key!=7 && (key!=b'e' as i32
         || (command_load::<i32>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),5)==b'=' as i32 && *crate::options::host::key_typed())
         || reovim_base::editor_globals::cmdline_star()>0) {

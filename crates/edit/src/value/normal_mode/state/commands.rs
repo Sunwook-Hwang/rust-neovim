@@ -60,7 +60,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
     // `curbuf`, and input buffers are initialized.
     unsafe {
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        *crate::input::buffer::buffer_hf::allow_keys() += 1;
+        reovim_base::editor_globals::adjust_allow_keys(1);
         reovim_base::editor_globals::set_did_cursorhold(true);
         let g = s.ca.character == i32::from(b'g');
         let mut replace = s.ca.character == i32::from(b'r');
@@ -95,13 +95,13 @@ fn normal_get_additional_char(s: &mut NormalState) {
                 )) == 1;
             if mapped {
                 *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-                *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+                reovim_base::editor_globals::adjust_allow_keys(-1);
                 *crate::value::normal_mode::host::state() = if replace { 0x120 } else { 0x20 };
             }
             *key = buffer::reovim_plain_vgetc();
             if mapped {
                 *crate::input::buffer::buffer_hf::no_mapping() += 1;
-                *crate::input::buffer::buffer_hf::allow_keys() += 1;
+                reovim_base::editor_globals::adjust_allow_keys(1);
             }
             *crate::value::normal_mode::host::state() = 0x1001;
             s.need_flushbuf |= showcmd::add_to_showcmd(*key);
@@ -159,7 +159,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
             }
         }
         *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+        reovim_base::editor_globals::adjust_allow_keys(-1);
     }
 }
 

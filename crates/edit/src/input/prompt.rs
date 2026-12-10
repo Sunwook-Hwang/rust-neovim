@@ -308,16 +308,16 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
         struct PromptInputGuard;
         impl Drop for PromptInputGuard {
             fn drop(&mut self) {
-                // SAFETY: Paired with incrementing `no_mapping` and `allow_keys` on entry.
+                reovim_base::editor_globals::adjust_allow_keys(-1);
+                // SAFETY: Paired with incrementing `no_mapping` on entry.
                 unsafe {
-                    *crate::input::buffer::buffer_hf::allow_keys() -= 1;
                     *crate::input::buffer::buffer_hf::no_mapping() -= 1;
                 }
             }
         }
         flush();
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        *crate::input::buffer::buffer_hf::allow_keys() += 1;
+        reovim_base::editor_globals::adjust_allow_keys(1);
         let _input_guard = PromptInputGuard;
         let response = crate::completion::reovim_getcmdline_prompt(
             -1,
