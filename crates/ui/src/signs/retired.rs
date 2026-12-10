@@ -5,7 +5,6 @@
 //! function (checked by `tests/misc_retired_sign_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Definition, builtins, commands};
-pub(super) use crate::grapheme::utf8proc_grapheme_break;
 pub(super) use crate::startup::globals_retired::{
     decor_items, e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq,
     e_trailing_arg, firstbuf,

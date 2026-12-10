@@ -566,27 +566,6 @@ fn decor_put_sh(item: decoration::SignHighlight) -> u32 {
     unsafe { decoration::reovim_decor_put_sh(item) }
 }
 
-fn init_sign_text_cbytes(bytes: &[u8], out: &mut [u32; 2]) -> bool {
-    let mut nul_buf;
-    let ptr = if bytes.contains(&0) {
-        bytes.as_ptr()
-    } else {
-        nul_buf = Vec::with_capacity(bytes.len() + 1);
-        nul_buf.extend_from_slice(bytes);
-        nul_buf.push(0);
-        nul_buf.as_ptr()
-    };
-    // SAFETY: `out` is a writable `[u32; 2]`, `ptr` is NUL-terminated, and `definition`
-    // is null so `ptr` is never mutated.
-    unsafe {
-        crate::signs::abi::reovim_sign_init_sign_text(
-            ptr::null_mut(),
-            out.as_mut_ptr(),
-            ptr.cast_mut(),
-        ) != 0
-    }
-}
-
 fn active_decor_state_for_buf(buf: LiveBuffer<'_>) -> Option<*mut decoration::DecorState> {
     let state = crate::startup::globals_retired::decor_state
         .get()
@@ -1809,7 +1788,8 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
         }
         if o.has(set_bits::BIT_SIGN_TEXT) {
             spec.sign.text[0] = 0;
-            if !init_sign_text_cbytes(api_str_bytes(&o.sign_text), &mut spec.sign.text) {
+            if !crate::signs::encode_api_sign_text(api_str_bytes(&o.sign_text), &mut spec.sign.text)
+            {
                 helpers::invalid_cstr(err, c"sign_text", Some(b""), 0, true);
                 return Err(());
             }
@@ -2792,7 +2772,7 @@ pub fn apply_diag_show_batch(
             sh.text[0] = 0;
             let txt = &sc.texts[sev];
             if txt.len() > 1 && txt[0] != 0 {
-                if !init_sign_text_cbytes(txt, &mut sh.text) {
+                if !crate::signs::encode_api_sign_text(txt, &mut sh.text) {
                     return false;
                 }
                 sh.flags |= SIGN_FLAG_HAS_SIGN;

@@ -202,10 +202,6 @@ pub(super) fn host_items() -> *mut NativeVec<SignHighlight> {
     retired::decor_items.get().cast()
 }
 #[inline(always)]
-pub(super) fn host_first_break() -> unsafe extern "C" fn(i32, i32) -> bool {
-    retired::utf8proc_grapheme_break
-}
-#[inline(always)]
 pub(super) fn host_error_texts() -> *const *const u8 {
     (&raw const retired::ERROR_TEXTS).cast()
 }
@@ -387,66 +383,29 @@ fn finalize_sign_cells(output: &mut [u32; 2], cells: i32) {
     }
 }
 
-/// # Safety
-/// Arguments retain the corresponding Native sign controller contract.
-pub unsafe extern "C" fn init_sign_text(
-    definition: *mut Definition,
-    output: *mut u32,
-    text: *mut u8,
-) -> i32 {
-    // SAFETY: Caller passes writable `output` (2 `u32` slots) and NUL-terminated `text` on the main thread.
-    unsafe {
-        let len = garray::string_len(text);
-        let bytes = core::slice::from_raw_parts_mut(text, len + 1);
-        let new_len = if definition.is_null() {
-            len
-        } else {
-            let n = unescape_sign_text_in_place(&mut bytes[..len]);
-            bytes[n] = 0;
-            n
-        };
-        let arabic = *crate::startup::globals_retired::p_arshape
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
-            && *crate::startup::globals_retired::p_tbidi
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                == 0;
-        let out = &mut *output.cast::<[u32; 2]>();
+/// Encodes an unescaped sign `text` into at most two screen cells. Returns false when the
+/// text is not one or two cells of printable characters.
+fn encode_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::grid::controller::with_width_table(|table| {
         let mut cells = 0i32;
         let mut offset = 0usize;
-        while offset < new_len {
-            let s = bytes[offset..].as_ptr();
-            let mut code = 0;
-            let mut length = 0;
-            let sc = crate::render::decode_cluster(
-                s,
-                &mut length,
-                &mut code,
-                |c| !(host_first_break())(32, c),
+        while offset < text.len() {
+            let rest = &text[offset..];
+            let (sc, length, code) = crate::render::decode_cluster_slice(
+                rest,
+                |c| !crate::grapheme::utf8proc_grapheme_break(32, c),
                 |a, b, state| {
-                    crate::grapheme::composes(
-                        a,
-                        b,
-                        state,
-                        crate::grapheme::utf8proc_grapheme_break_stateful,
-                        arabic,
-                    )
+                    crate::grapheme::composes_with(a, b, state, arabic, |a, b, s| {
+                        crate::utf8proc::grapheme_break_stateful(a, b, Some(s))
+                    })
                 },
-                |p, len| crate::grid::controller::schar_from_buf(p, len),
+                crate::grid::controller::schar_from_slice,
             );
-            let width_options = crate::value::mbyte::retired::reovim_width_options();
-            if !crate::unicode::reovim_isprint(code, width_options.chartab) {
+            if length <= 0 || !crate::unicode::isprint_with_chartab(code, table.chartab) {
                 break;
             }
-            let width = crate::unicode::reovim_unicode_ptr2cells(
-                s,
-                &width_options,
-                crate::options::host::unicode_property(),
-            );
+            let width = crate::grid::controller::slice_ptr2cells(rest, table);
             if cells + width > 2 {
                 cells += width;
                 break;
@@ -458,17 +417,55 @@ pub unsafe extern "C" fn init_sign_text(
             cells += width;
             offset += length as usize;
         }
-        if offset != new_len || cells > 2 {
-            if !definition.is_null()
-                && let Ok(cstr) = CStr::from_bytes_until_nul(bytes)
-            {
-                report_sign_error(SignError::InvalidSignText, cstr);
-            }
-            return 0;
+        if offset != text.len() || cells > 2 {
+            return false;
         }
         finalize_sign_cells(out, cells);
-        1
+        true
+    })
+}
+
+/// `init_sign_text` over a NUL-terminated `buffer`. For a `:sign define` text (`define`),
+/// unescapes it in place and reports E239 when it is invalid.
+fn init_sign_text_in_place(buffer: &mut [u8], define: bool, out: &mut [u32; 2]) -> bool {
+    let mut len = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    if define {
+        len = unescape_sign_text_in_place(&mut buffer[..len]);
+        if let Some(terminator) = buffer.get_mut(len) {
+            *terminator = 0;
+        }
     }
+    if encode_sign_text(&buffer[..len], out) {
+        return true;
+    }
+    if define && let Ok(text) = CStr::from_bytes_until_nul(buffer) {
+        report_sign_error(SignError::InvalidSignText, text);
+    }
+    false
+}
+
+/// Encodes an API sign text, which ends at its first NUL like the C string it was.
+pub(crate) fn encode_api_sign_text(text: &[u8], out: &mut [u32; 2]) -> bool {
+    let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    encode_sign_text(&text[..len], out)
+}
+
+/// # Safety
+/// `output` is writable for two `u32` cells and `text` is a writable NUL-terminated string.
+pub unsafe extern "C" fn init_sign_text(
+    definition: *mut Definition,
+    output: *mut u32,
+    text: *mut u8,
+) -> i32 {
+    // SAFETY: Caller passes writable `output` (2 `u32` slots) and writable NUL-terminated `text`.
+    let (buffer, out) = unsafe {
+        let len = garray::string_len(text);
+        (
+            core::slice::from_raw_parts_mut(text, len + 1),
+            &mut *output.cast::<[u32; 2]>(),
+        )
+    };
+    i32::from(init_sign_text_in_place(buffer, !definition.is_null(), out))
 }
 
 /// # Safety
@@ -514,7 +511,7 @@ pub(crate) fn sign_define_by_name(name: &CStr, attrs: SignDefineAttrs<'_>, prior
         }
         if let Some(buf) = text_buf.as_mut() {
             let mut text_cells = (*sp).text;
-            if init_sign_text(sp, text_cells.as_mut_ptr(), buf.as_mut_ptr()) == 0 {
+            if !init_sign_text_in_place(buf, true, &mut text_cells) {
                 return 0;
             }
             (*sp).text = text_cells;

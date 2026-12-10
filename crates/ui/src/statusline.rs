@@ -2943,13 +2943,11 @@ unsafe fn reovim_stl_special_value(
             item.start = output.add(length);
             if fold_width == 0 {
                 let sign = &signs[index as usize];
-                let mut text = sign.text;
+                let text = sign.text;
                 let highlight = sign.highlight;
                 if text[0] != 0 && virtual_line_zero {
-                    length += crate::signs::abi::reovim_sign_describe_sign_text(
-                        temporary[length..].as_mut_ptr(),
-                        text.as_mut_ptr(),
-                    );
+                    length +=
+                        crate::signs::describe_sign_text_into(&mut temporary[length..], &text);
                     item.minimum = -if sign_cursorline != 0 {
                         sign_cursorline
                     } else {
