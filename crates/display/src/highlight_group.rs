@@ -103,8 +103,8 @@ pub struct ColorName {
     pub color: i32,
 }
 pub const COLORS_COUNT: usize = 708;
-pub(crate) use host::*;
 pub use host::colors;
+pub(crate) use host::*;
 pub(crate) mod host {
     pub use super::retired::host_fns::*;
     use super::*;
