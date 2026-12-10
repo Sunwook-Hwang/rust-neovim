@@ -292,6 +292,14 @@ pub static NEW_LAST_CMDLINE: CStringCell = CStringCell::new();
 /// `:` command line that `.` repeats (`repeat_cmdline`).
 pub static REPEAT_CMDLINE: CStringCell = CStringCell::new();
 
+/// First error message given while `assert_fails()` runs its command
+/// (`emsg_assert_fails_msg`); cleared when `assert_fails()` returns.
+pub static EMSG_ASSERT_FAILS_MSG: CStringCell = CStringCell::new();
+
+/// Script or function name where that error happened
+/// (`emsg_assert_fails_context`), matched by `assert_fails()`'s fifth argument.
+pub static EMSG_ASSERT_FAILS_CONTEXT: CStringCell = CStringCell::new();
+
 /// Start of the Visual area (`VIsual`); the other end is the cursor. Only
 /// meaningful while Visual mode is active or for `gv`-style reselection.
 pub static VISUAL: PositionCell = PositionCell::new();

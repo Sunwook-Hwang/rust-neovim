@@ -747,11 +747,16 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                 let mut expected_string = ptr::null();
                 let mut found = false;
                 let mut index = 1usize;
-                let mut actual = if (*retired::emsg_assert_fails_msg()).is_null() {
-                    c"[unknown]".as_ptr().cast()
-                } else {
-                    *retired::emsg_assert_fails_msg()
-                };
+                let assert_msg = reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.get();
+                let assert_context = reovim_base::editor_globals::EMSG_ASSERT_FAILS_CONTEXT.get();
+                let context = assert_context
+                    .as_deref()
+                    .map_or(ptr::null_mut(), |c| c.as_ptr().cast_mut().cast());
+                let mut actual: *const u8 = assert_msg
+                    .as_deref()
+                    .unwrap_or(c"[unknown]")
+                    .as_ptr()
+                    .cast();
                 if (*args.add(1)).kind == STRING {
                     expected = reovim_tv_get_string_buf_chk(args.add(1), buffer.as_mut_ptr());
                     found = expected.is_null()
@@ -814,11 +819,8 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         }
                         let pattern = (*args.add(4)).data.string;
                         if !pattern.is_null()
-                            && expression::evaluator::reovim_pattern_match(
-                                pattern,
-                                *retired::emsg_assert_fails_context(),
-                                false,
-                            ) == 0
+                            && expression::evaluator::reovim_pattern_match(pattern, context, false)
+                                == 0
                         {
                             found = true;
                             index = 4;
@@ -838,7 +840,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
                         actual_value.data.number =
                             reovim_base::editor_globals::emsg_assert_fails_lnum();
                     } else if index == 4 {
-                        actual_value.data.string = *retired::emsg_assert_fails_context();
+                        actual_value.data.string = context;
                     }
                     let mut msg = Vec::with_capacity(100);
                     reovim_testing_prepare(&mut msg);
@@ -868,8 +870,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         reovim_base::editor_globals::set_emsg_on_display(false);
         retired::msg_reset_scroll();
         reovim_base::editor_globals::set_lines_left(*retired::Rows());
-        crate::allocation::xfree((*retired::emsg_assert_fails_msg()).cast());
-        (*retired::emsg_assert_fails_msg()) = ptr::null_mut();
+        reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.take();
         crate::allocation::xfree(allocated.cast());
         retired::set_vim_var_string(retired::VV_ERRMSG, ptr::null(), 0);
         if wrong != 0 {

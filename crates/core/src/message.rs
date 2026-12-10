@@ -3857,21 +3857,23 @@ fn error_cstr(
                 return true;
             }
             if reovim_base::editor_globals::in_assert_fails()
-                && host::read_global(host::assert_message()).is_null()
+                && !reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.is_set()
             {
-                host::write_global(host::assert_message(), alloc_c_cstr(text.to_bytes()));
+                reovim_base::editor_globals::EMSG_ASSERT_FAILS_MSG.replace(Some(text.to_owned()));
                 let loc = current_source_location();
                 reovim_base::editor_globals::set_emsg_assert_fails_lnum(i64::from(
                     loc.as_ref().map_or(0, |l| l.line),
                 ));
-                reovim_base::allocation::ops::free(
-                    host::read_global(host::assert_context()).cast(),
-                );
                 let name_bytes = loc
                     .as_ref()
                     .and_then(SourceLocation::name_bytes)
                     .unwrap_or(b"");
-                host::write_global(host::assert_context(), alloc_c_cstr(name_bytes));
+                let name_end = name_bytes
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(name_bytes.len());
+                reovim_base::editor_globals::EMSG_ASSERT_FAILS_CONTEXT
+                    .replace(std::ffi::CString::new(&name_bytes[..name_end]).ok());
             }
             host::v_set_cstr(retired::VV_ERRMSG, text);
             if reovim_base::editor_globals::emsg_silent() != 0 {

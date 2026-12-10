@@ -34,18 +34,6 @@ pub(super) use crate::value::typval_retired::{
 pub(super) fn Rows() -> *mut i32 {
     crate::startup::globals_retired::Rows.get().cast()
 }
-#[inline]
-pub(super) fn emsg_assert_fails_msg() -> *mut *mut u8 {
-    crate::startup::globals_retired::emsg_assert_fails_msg
-        .get()
-        .cast()
-}
-#[inline]
-pub(super) fn emsg_assert_fails_context() -> *mut *mut u8 {
-    crate::startup::globals_retired::emsg_assert_fails_context
-        .get()
-        .cast()
-}
 pub(super) use crate::message::retired::msg::msg_reset_scroll;
 
 /// `VV_ERRMSG`, `VV_EXCEPTION` and `VV_TESTING` of `VimVarIndex`.
