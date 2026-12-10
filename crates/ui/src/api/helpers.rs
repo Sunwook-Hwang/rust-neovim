@@ -153,12 +153,6 @@ pub mod helpers_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn force_abort() -> *mut bool {
-        crate::startup::globals_retired::force_abort
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn script() -> *mut ScriptContext {
         crate::startup::globals_retired::current_sctx
             .get()
@@ -1511,7 +1505,7 @@ pub(crate) fn try_leave(s: &TryState, err: &mut Error) {
         assert!(reovim_base::editor_globals::trylevel() > 0);
         reovim_base::editor_globals::set_trylevel(reovim_base::editor_globals::trylevel() - 1);
         *helpers_hf::emsg() = 0;
-        *helpers_hf::force_abort() = false;
+        reovim_base::editor_globals::set_force_abort(false);
         if *helpers_hf::interrupted() {
             if reovim_base::editor_globals::did_throw() {
                 crate::ex_eval::lifecycle::reovim_discard_current_exception();

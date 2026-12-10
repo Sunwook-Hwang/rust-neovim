@@ -349,8 +349,9 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
     unsafe {
         ptr::addr_of_mut!((*saved).try_level).write(reovim_base::editor_globals::trylevel());
         reovim_base::editor_globals::set_trylevel(0);
-        ptr::addr_of_mut!((*saved).force_abort).write(i32::from(*ex_exc::force_abort()));
-        *ex_exc::force_abort() = false;
+        ptr::addr_of_mut!((*saved).force_abort)
+            .write(i32::from(reovim_base::editor_globals::force_abort()));
+        reovim_base::editor_globals::set_force_abort(false);
         ptr::addr_of_mut!((*saved).caught).write((*ex_life::caught()).cast());
         *ex_life::caught() = ptr::null_mut();
         ptr::addr_of_mut!((*saved).exception)
@@ -380,7 +381,7 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
         let saved = &*saved;
         *ex_life::suppress() = false;
         reovim_base::editor_globals::set_trylevel(saved.try_level);
-        *ex_exc::force_abort() = saved.force_abort != 0;
+        reovim_base::editor_globals::set_force_abort(saved.force_abort != 0);
         *ex_life::caught() = saved.caught.cast();
         super::ex_docmd_retired::v_exception(saved.exception);
         super::ex_docmd_retired::v_throwpoint(saved.throwpoint);
@@ -697,7 +698,7 @@ pub extern "C-unwind" fn reovim_handle_did_throw() {
         crate::ex_eval::lifecycle::reovim_discard_current_exception();
         if *ex_exc::silent() == 0 {
             *ex_life::suppress() = true;
-            *ex_exc::force_abort() = true;
+            reovim_base::editor_globals::set_force_abort(true);
         }
         match payload {
             ThrownPayload::Messages(mut messages) => {

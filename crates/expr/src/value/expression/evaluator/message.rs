@@ -159,11 +159,7 @@ pub(crate) fn reovim_message_execute(command: &mut ExCommand) {
             } else if command.index == CMD_ECHOERR {
                 let saved = *hosts::did_emsg_ptr();
                 hosts::reovim_message_error(ptr);
-                if !*crate::startup::globals_retired::force_abort
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if !reovim_base::editor_globals::force_abort() {
                     *hosts::did_emsg_ptr() = saved;
                 }
             } else if command.index == CMD_EXECUTE {

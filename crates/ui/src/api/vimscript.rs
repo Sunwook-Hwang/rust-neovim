@@ -127,7 +127,7 @@ fn enter_depth_and_reset(kind: VimscriptDepthKind) -> VimscriptDepthGuard {
     if was_outermost {
         // SAFETY: Runs on the main editor thread where Vimscript error globals are live.
         unsafe {
-            *crate::api::helpers::helpers_hf::force_abort() = false;
+            reovim_base::editor_globals::set_force_abort(false);
             *crate::startup::globals_retired::suppress_errthrow
                 .get()
                 .cast::<bool>() = false;

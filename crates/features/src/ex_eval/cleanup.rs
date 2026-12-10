@@ -161,7 +161,9 @@ pub fn reovim_enter_cleanup(cleanup: &mut Cleanup) {
             } else {
                 cleanup.exception = ptr::null_mut();
                 if *exc::errors() != 0 {
-                    *exc::force_abort() |= exc::get_cause_abort();
+                    reovim_base::editor_globals::set_force_abort(
+                        reovim_base::editor_globals::force_abort() | exc::get_cause_abort(),
+                    );
                     exc::set_cause_abort(false);
                 }
             }
@@ -197,8 +199,8 @@ pub fn reovim_leave_cleanup(cleanup: &mut Cleanup) {
             if pending & 4 != 0 {
                 *exc::current() = cleanup.exception.cast();
             } else if pending & 1 != 0 {
-                exc::set_cause_abort(*exc::force_abort());
-                *exc::force_abort() = false;
+                exc::set_cause_abort(reovim_base::editor_globals::force_abort());
+                reovim_base::editor_globals::set_force_abort(false);
             }
             if pending & 1 != 0 {
                 *exc::errors() = 1;

@@ -28,10 +28,16 @@ macro_rules! export_safe {
         }
     };
 }
-export_safe!(pub reovim_aborting,()->bool,{(*exc::errors()!=0 && *exc::force_abort()) || *exc::interrupted() || reovim_base::editor_globals::did_throw()});
-export_safe!(pub reovim_update_force_abort,()->(),{if exc::get_cause_abort() {*exc::force_abort()=true;}});
+export_safe!(pub reovim_aborting,()->bool,{(*exc::errors()!=0 && reovim_base::editor_globals::force_abort()) || *exc::interrupted() || reovim_base::editor_globals::did_throw()});
+pub extern "C-unwind" fn reovim_update_force_abort() {
+    if retired::exc::get_cause_abort() {
+        reovim_base::editor_globals::set_force_abort(true);
+    }
+}
 export_safe!(pub reovim_should_abort,(result:i32)->bool,{(result==0 && reovim_base::editor_globals::trylevel()!=0 && *exc::silent()==0) || reovim_aborting()});
-export_safe!(pub reovim_aborted_in_try,()->bool,{*exc::force_abort()});
+pub extern "C-unwind" fn reovim_aborted_in_try() -> bool {
+    reovim_base::editor_globals::force_abort()
+}
 export_safe!(pub(crate) reovim_discard_pending_return,(value:*mut Value)->(),{reovim_tv_free(value);});
 export_safe!(pub(crate) reovim_free_msglist,(messages:*mut Message)->(),{
     let mut messages = messages;

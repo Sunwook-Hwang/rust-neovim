@@ -212,6 +212,7 @@ static NEED_WAIT_RETURN: AtomicBool = AtomicBool::new(false);
 static NO_WAIT_RETURN: AtomicI32 = AtomicI32::new(0);
 static MSG_SCROLLED: AtomicI32 = AtomicI32::new(0);
 static MSG_ROW: AtomicI32 = AtomicI32::new(0);
+static FORCE_ABORT: AtomicBool = AtomicBool::new(false);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -2758,6 +2759,18 @@ pub fn set_msg_row(value: i32) {
     MSG_ROW.store(value, Ordering::Relaxed);
 }
 
+/// An error inside `:try` forces the rest of the command to abort (`force_abort`).
+#[inline]
+pub fn force_abort() -> bool {
+    FORCE_ABORT.load(Ordering::Relaxed)
+}
+
+/// Set `force_abort` (raised by a nested error, cleared/saved around `:try` and `:normal`).
+#[inline]
+pub fn set_force_abort(value: bool) {
+    FORCE_ABORT.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -3671,6 +3684,16 @@ mod tests {
         set_need_wait_return(false);
         assert!(!need_wait_return());
         set_need_wait_return(base);
+    }
+
+    #[test]
+    fn force_abort_set_clear_roundtrip() {
+        let base = force_abort();
+        set_force_abort(true);
+        assert!(force_abort());
+        set_force_abort(false);
+        assert!(!force_abort());
+        set_force_abort(base);
     }
 
     #[test]

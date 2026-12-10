@@ -342,7 +342,7 @@ pub extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: *const 
     unsafe {
         if exc::get_cause_abort() {
             exc::set_cause_abort(false);
-            *exc::force_abort() = true;
+            reovim_base::editor_globals::set_force_abort(true);
         }
         let messages_slot = *exc::messages();
         if messages_slot.is_null() || (*messages_slot).is_null() {

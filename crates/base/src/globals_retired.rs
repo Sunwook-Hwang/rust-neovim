@@ -940,7 +940,6 @@ pub static firstbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static firstwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static float_anchor_str: [Ptr; 4] =
     [cstr(b"NW\0"), cstr(b"NE\0"), cstr(b"SW\0"), cstr(b"SE\0")];
-pub static force_abort: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));
 pub static garbage_collect_at_exit: SyncCell<Align8<6>> = SyncCell::new(Align8([0; 6]));
 pub static global_alist: SyncCell<Align8<32>> = SyncCell::new(Align8([0; 32]));

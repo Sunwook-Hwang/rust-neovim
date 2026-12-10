@@ -39,8 +39,8 @@ pub(crate) extern "C-unwind" fn reovim_cause_errthrow(
             return false;
         }
         if *exc::errors() == 0 {
-            exc::set_cause_abort(*exc::force_abort());
-            *exc::force_abort() = false;
+            exc::set_cause_abort(reovim_base::editor_globals::force_abort());
+            reovim_base::editor_globals::set_force_abort(false);
         }
         if ((reovim_base::editor_globals::trylevel() == 0 && !exc::get_cause_abort())
             || *exc::silent() != 0)

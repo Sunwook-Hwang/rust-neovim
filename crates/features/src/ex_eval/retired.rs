@@ -404,12 +404,6 @@ pub mod exc {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub fn force_abort() -> *mut bool {
-        crate::startup::globals_retired::force_abort
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn get_cause_abort() -> bool {
         super::CAUSE_ABORT.load(super::Ordering::Relaxed)
     }
