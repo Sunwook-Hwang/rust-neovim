@@ -127,6 +127,15 @@ fn store_items(win: &mut LiveWindowMut<'_>, items: Vec<Item>) {
     }
 }
 
+/// Copy of the name of highlight group `id` (empty for an unknown id).
+fn group_name(id: i32) -> Vec<u8> {
+    // SAFETY: the group table is live on the main thread and its names are NUL-terminated;
+    // the name is copied before anything can change the table.
+    unsafe { CStr::from_ptr(boundary::reovim_group_syn_id2name(id).cast()) }
+        .to_bytes()
+        .to_vec()
+}
+
 /// Whether any match pattern of `win` can match across lines.
 pub(crate) fn any_multiline(win: LiveWindow<'_>) -> bool {
     items(win).iter().any(|item| {
