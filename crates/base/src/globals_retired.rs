@@ -1920,7 +1920,6 @@ pub static rdb_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static redir_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static redir_off: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
 pub static redraw_not_allowed: SyncCell<Align8<7>> = SyncCell::new(Align8([0; 7]));
-pub static reg_recorded: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static repeat_cmdline: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static repeat_luaref: SyncCell<Align8<8>> =
     SyncCell::new(Align8([254, 255, 255, 255, 0, 0, 0, 0]));

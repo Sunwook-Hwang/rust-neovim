@@ -567,7 +567,7 @@ pub(in crate::value::normal_mode) fn page_scroll(dir: i32, count: i32) {
     scroll_pages(dir, count, false);
 }
 pub(in crate::value::normal_mode) fn exec_recorded() -> bool {
-    do_execreg(read_global::<i32, _>(&globals::reg_recorded), 0, 0, 0) != 0
+    do_execreg(reovim_base::editor_globals::reg_recorded(), 0, 0, 0) != 0
 }
 pub(in crate::value::normal_mode) fn show_mode() -> i32 {
     // SAFETY: Single-threaded editor runtime; screen/mode state is initialized.

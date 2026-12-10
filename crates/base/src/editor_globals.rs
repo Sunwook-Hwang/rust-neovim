@@ -233,6 +233,7 @@ static BANGREDO: AtomicBool = AtomicBool::new(false);
 static TYPEBUF_WAS_FILLED: AtomicBool = AtomicBool::new(false);
 static MOUSE_PAST_EOL: AtomicBool = AtomicBool::new(false);
 static DID_SWAPWRITE_MSG: AtomicBool = AtomicBool::new(false);
+static REG_RECORDED: AtomicI32 = AtomicI32::new(0);
 static UI_CLIENT_CHANNEL_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
@@ -3055,6 +3056,18 @@ pub fn set_did_swapwrite_msg(value: bool) {
     DID_SWAPWRITE_MSG.store(value, Ordering::Relaxed);
 }
 
+/// Register name of the last finished `q` recording (`reg_recorded()`, `@@` after `q`; 0 when none).
+#[inline]
+pub fn reg_recorded() -> i32 {
+    REG_RECORDED.load(Ordering::Relaxed)
+}
+
+/// Set the last recorded register name.
+#[inline]
+pub fn set_reg_recorded(value: i32) {
+    REG_RECORDED.store(value, Ordering::Relaxed);
+}
+
 /// Active UI client channel ID (`ui_client_channel_id`, `0` when not a UI client).
 #[inline]
 pub fn ui_client_channel_id() -> u64 {
@@ -4184,6 +4197,15 @@ mod tests {
         set_did_swapwrite_msg(false);
         assert!(!did_swapwrite_msg());
         set_did_swapwrite_msg(base);
+    }
+
+    #[test]
+    fn reg_recorded_roundtrip() {
+        let base = reg_recorded();
+        set_reg_recorded(base + 5);
+        assert_eq!(reg_recorded(), base + 5);
+        set_reg_recorded(base);
+        assert_eq!(reg_recorded(), base);
     }
 
     #[test]

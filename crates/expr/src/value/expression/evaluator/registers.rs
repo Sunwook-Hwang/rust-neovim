@@ -1,5 +1,4 @@
 //! Register builtins own argument decoding, value construction and temporary strings.
-use self::registers_funcs_retired::reg_recorded;
 use super::*;
 use crate::value::expression::text;
 use reovim_features::safe_facade::DictRef;
@@ -11,7 +10,6 @@ const MCHAR: i32 = 0;
 const MLINE: i32 = 1;
 const MBLOCK: i32 = 2;
 const MAUTO: i32 = -1;
-const RECORDED: *const i32 = reg_recorded.get().cast_const().cast();
 
 enum RegContents {
     Text(*mut u8),
@@ -229,9 +227,7 @@ pub(crate) fn reovim_f_reg_recording(ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_reg_recorded(ret: &mut Value) {
-    // SAFETY: `RECORDED` is a main-thread editor global.
-    let recorded = unsafe { *RECORDED };
-    return_register(recorded, ret);
+    return_register(reovim_base::editor_globals::reg_recorded(), ret);
 }
 
 fn parse_setreg_options(bytes: &[u8], kind: &mut i32, width: &mut i32) -> (bool, bool) {
