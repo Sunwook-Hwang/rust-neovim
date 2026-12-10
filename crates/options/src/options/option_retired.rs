@@ -64,7 +64,6 @@ unsafe impl Sync for DependentOptionField {}
 // OptionCompletionState Sync impl moved to reovim_base::options_consts.
 
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::fenc_default;
 use crate::startup::globals_retired::p_ai;
 use crate::startup::globals_retired::p_bin;
 use crate::startup::globals_retired::p_bomb;
@@ -174,8 +173,8 @@ pub(super) static STARTUP_INDICES: [i32; 11] = [
 ];
 /// offsetof(buf_T,b_p_ac), offsetof(buf_T,b_p_ar), offsetof(buf_T,b_p_fs).
 pub(super) static STARTUP_SENTINELS: [usize; 3] = [10104, 10848, 10532];
-pub(super) static STARTUP_CLEAR_STRINGS: crate::value::abi_types::SyncWrap<[*mut *mut u8; 3]> =
-    crate::value::abi_types::SyncWrap([fenc_default.get().cast(), P_TERM.get(), P_TTYTYPE.get()]);
+pub(super) static STARTUP_CLEAR_STRINGS: crate::value::abi_types::SyncWrap<[*mut *mut u8; 2]> =
+    crate::value::abi_types::SyncWrap([P_TERM.get(), P_TTYTYPE.get()]);
 
 static COMPLETION_STATE: OptionCompletionState = OptionCompletionState {
     index: EXPAND_OPTION_IDX.get(),

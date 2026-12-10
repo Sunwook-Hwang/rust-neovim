@@ -113,8 +113,8 @@ option_cb!(reovim_set_init_expand_env,()->(),{
         }
     }
 });
-option_cb!(reovim_set_init_fenc_default,()->(),{
-    let encoding=crate::value::mbyte::retired::enc_locale();
-    let file_encoding = crate::startup::globals_retired::fenc_default.get().cast::<*mut u8>();
-    *file_encoding=if encoding.is_null() {duplicate_option_text(b"utf-8")}else{encoding};
-});
+/// Sets `fenc_default` from the locale's encoding, `"utf-8"` when it names none.
+pub fn set_init_fenc_default() {
+    let encoding = crate::value::mbyte::enc_locale_bytes().unwrap_or_else(|| b"utf-8".to_vec());
+    reovim_base::editor_globals::FENC_DEFAULT.replace(std::ffi::CString::new(encoding).ok());
+}

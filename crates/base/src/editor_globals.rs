@@ -395,6 +395,10 @@ pub static AUTOCMD_FNAME: SharedCStrCell = SharedCStrCell::new();
 /// Name the running autocommand pattern matched, `<amatch>` (`autocmd_match`).
 pub static AUTOCMD_MATCH: SharedCStrCell = SharedCStrCell::new();
 
+/// Default file encoding taken from the locale at startup, `"utf-8"` when the
+/// locale names none (`fenc_default`); `'encoding'`-like options use it for `"default"`.
+pub static FENC_DEFAULT: CStringCell = CStringCell::new();
+
 /// Last executed `:` command line, the `":` register (`last_cmdline`).
 pub static LAST_CMDLINE: CStringCell = CStringCell::new();
 

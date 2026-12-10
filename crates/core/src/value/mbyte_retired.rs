@@ -481,13 +481,6 @@ pub mod mbyte_hf {
     pub fn aliases() -> &'static [Alias] {
         &ENC_ALIAS_TABLE
     }
-    #[inline(always)]
-    pub fn default_encoding() -> *const *const u8 {
-        crate::startup::globals_retired::fenc_default
-            .get()
-            .cast_const()
-            .cast::<*const u8>()
-    }
     pub use super::{
         reovim_mbyte_alnum as locale_alnum, reovim_mbyte_codeset as locale_codeset,
         reovim_mbyte_errno as get_errno, reovim_mbyte_locale as locale_setting,

@@ -217,14 +217,12 @@ fn alloc_c_bytes(bytes: &[u8]) -> *mut u8 {
     unsafe { crate::allocation::xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
 }
 
-/// Reads the editor's live default encoding (`fenc_default`) as owned bytes.
+/// Reads the editor's default encoding (`fenc_default`) as owned bytes.
 fn default_encoding_bytes() -> Vec<u8> {
-    // SAFETY: `default_encoding()` returns a pointer to the editor's live NUL-terminated default encoding string.
-    unsafe {
-        core::ffi::CStr::from_ptr((*retired::mbyte_hf::default_encoding()).cast())
-            .to_bytes()
-            .to_vec()
-    }
+    reovim_base::editor_globals::FENC_DEFAULT
+        .get()
+        .map(std::ffi::CString::into_bytes)
+        .unwrap_or_default()
 }
 
 /// Allocates a C-owned canonicalized encoding name string from `input` bytes.
@@ -243,7 +241,9 @@ pub unsafe extern "C" fn reovim_enc_canonize(name: *mut u8) -> *mut u8 {
     enc_canonize_alloc(input)
 }
 
-fn enc_locale() -> *mut u8 {
+/// Canonical encoding named by the locale (`LC_CTYPE`, `LC_ALL`, `LANG`), or
+/// `None` when the locale names none.
+pub fn enc_locale_bytes() -> Option<Vec<u8>> {
     // SAFETY: Queries locale C strings via `mbyte_hf` and normalizes into a stack buffer.
     let buf = unsafe {
         let mut s = retired::mbyte_hf::locale_codeset();
@@ -260,7 +260,7 @@ fn enc_locale() -> *mut u8 {
             }
         }
         if s.is_null() {
-            return ptr::null_mut();
+            return None;
         }
         let locale_bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
         normalize_locale_encoding(locale_bytes, |b| {
@@ -268,7 +268,11 @@ fn enc_locale() -> *mut u8 {
         })
     };
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    enc_canonize_alloc(&buf[..len])
+    Some(enc_canonize_bytes(&buf[..len]).unwrap_or_else(default_encoding_bytes))
+}
+
+fn enc_locale() -> *mut u8 {
+    enc_locale_bytes().map_or(ptr::null_mut(), |name| alloc_c_bytes(&name))
 }
 
 /// # Safety

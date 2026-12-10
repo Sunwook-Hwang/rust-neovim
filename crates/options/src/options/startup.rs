@@ -43,7 +43,7 @@ option_safe!(reovim_set_init_1,(clean:bool) -> (),{
     }
     reovim_didset_options2();
     crate::environment::locale::lang_init();
-    initial::reovim_set_init_fenc_default();
+    initial::set_init_fenc_default();
     // init_gettext_codeset: a `NULL` host entry (HAVE_WORKING_LIBINTL is unset).
     initial::reovim_set_helplang_default(crate::environment::locale::get_mess_lang());
 });
@@ -138,8 +138,9 @@ option_safe!(reovim_free_all_options, () -> (), {
         super::option_retired::free_tagfunc_option();
         super::option_retired::free_findfunc_option();
     }
+    reovim_base::editor_globals::FENC_DEFAULT.take();
     let clear_strings = super::option_retired::STARTUP_CLEAR_STRINGS.0.as_ptr();
-    for index in 0..3 {
+    for index in 0..2 {
         let slot = *clear_strings.add(index);
         crate::allocation::xfree((*slot).cast());
         *slot = ptr::null_mut();
