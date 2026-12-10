@@ -31,7 +31,7 @@ use crate::{
     cursor,
     decoration::{
         ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiPair as Pair, ApiString as String,
+        ApiString as String,
     },
     extmark,
     input::mapping,
@@ -43,10 +43,7 @@ use crate::{
         window::{self},
     },
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem, ptr,
-};
+use core::{ffi::c_void, mem, ptr};
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
 
 use reovim_state::typed_refs::{
@@ -1370,21 +1367,7 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     guard.finish(e);
     out
 }
-fn put(d: &mut Dict, key: &CStr, value: Object) {
-    assert!(!d.items.is_null() && d.size < d.capacity);
-    let idx = d.size;
-    // SAFETY: `d.items` is non-null with capacity `d.capacity > d.size` checked above.
-    let slots = unsafe { core::slice::from_raw_parts_mut(d.items, d.capacity) };
-    slots[idx] = Pair {
-        key: String {
-            data: key.as_ptr().cast_mut().cast(),
-            size: key.to_bytes().len(),
-        },
-        value,
-    };
-    d.size = idx + 1;
-}
-fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
+fn stats(id: i32, arena: Option<&mut Arena>, e: &mut Error) -> Dict {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::empty_dict();
     };
@@ -1400,44 +1383,23 @@ fn stats(id: i32, arena: *mut Arena, e: &mut Error) -> Dict {
     } else {
         old
     };
-    // SAFETY: `u` (when non-null) is a live undo header on the main thread and `arena` is null or valid writable.
-    unsafe {
-        let mut out = helpers::reovim_api_arena_dict(arena, 7);
-        put(
-            &mut out,
-            c"flush_count",
-            helpers::integer(flush_count as i64),
-        );
-        put(
-            &mut out,
-            c"current_lnum",
-            helpers::integer(current_lnum as i64),
-        );
-        put(&mut out, c"line_dirty", helpers::boolean(line_dirty));
-        put(
-            &mut out,
-            c"dirty_bytes",
-            helpers::integer(dirty_bytes as i64),
-        );
-        put(
-            &mut out,
-            c"dirty_bytes2",
-            helpers::integer(dirty_bytes2 as i64),
-        );
-        put(
-            &mut out,
-            c"virt_blocks",
-            helpers::integer(virt_blocks as i64),
-        );
-        if !u.is_null() {
-            put(
-                &mut out,
-                c"uhp_extmark_size",
-                helpers::integer(read::<usize>(u, 1120usize) as i64),
-            );
-        }
-        out
+    let mut pairs = vec![
+        helpers::pair(c"flush_count", helpers::integer(flush_count as i64)),
+        helpers::pair(c"current_lnum", helpers::integer(current_lnum as i64)),
+        helpers::pair(c"line_dirty", helpers::boolean(line_dirty)),
+        helpers::pair(c"dirty_bytes", helpers::integer(dirty_bytes as i64)),
+        helpers::pair(c"dirty_bytes2", helpers::integer(dirty_bytes2 as i64)),
+        helpers::pair(c"virt_blocks", helpers::integer(virt_blocks as i64)),
+    ];
+    if !u.is_null() {
+        // SAFETY: `u` is a live undo header on the main thread.
+        let extmark_size = unsafe { read::<usize>(u, 1120usize) };
+        pairs.push(helpers::pair(
+            c"uhp_extmark_size",
+            helpers::integer(extmark_size as i64),
+        ));
     }
+    helpers::arena_dict_of(arena, 7, &pairs)
 }
 fn legacy_index(i: i64) -> i64 {
     if i < 0 { i.wrapping_sub(1) } else { i }
@@ -1578,7 +1540,7 @@ entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,ar
     });
     get_mark(id,name_bytes,arena.as_mut(),&mut *e)
 });
-entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena,&mut *e));
+entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena.as_mut(),&mut *e));
 entry!("buf_collect_lines",entry_buf_collect_lines,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->(),collect(BufferRef::from_raw_unchecked(b),n,start,idx,replace,a.as_mut(),state,arena));
 entry!("nvim_buf_set_name",entry_nvim_buf_set_name,(id:i32,name:String,e:*mut Error)->(),set_name(id,name,&mut *e));
 entry!("nvim_buf_call",entry_nvim_buf_call,(id:i32,fun:i32,e:*mut Error)->Object,call(id,fun,&mut *e));

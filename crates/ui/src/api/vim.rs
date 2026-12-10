@@ -284,9 +284,7 @@ pub mod vim_hf {
 }
 
 use crate::screen::load as read;
-pub(crate) use crate::script::api_object::{
-    append, boolean, cstring, dictionary, integer, put, string,
-};
+pub(crate) use crate::script::api_object::{append, boolean, cstring, dictionary, integer, string};
 fn cstr_literal(s: &'static CStr) -> String {
     String {
         data: s.as_ptr().cast_mut().cast(),
@@ -538,13 +536,14 @@ fn load_context(d: Dict, err: &mut Error) -> Object {
 fn get_mode(arena: *mut Arena) -> Dict {
     // SAFETY: `arena` is null or valid writable; mode/input queries run on the main thread.
     unsafe {
-        let mut out = helpers::reovim_api_arena_dict(arena, 2);
         let text = allocation::reovim_arena_alloc(arena, MODE_CAPACITY, false).cast::<u8>();
         state::reovim_get_mode(text);
         let blocking = os::reovim_input_blocking();
-        put(&mut out, c"mode", string(cstring(text)));
-        put(&mut out, c"blocking", boolean(blocking));
-        out
+        let pairs = [
+            helpers::pair(c"mode", string(cstring(text))),
+            helpers::pair(c"blocking", boolean(blocking)),
+        ];
+        helpers::arena_dict_of(arena.as_mut(), 2, &pairs)
     }
 }
 /// The `mode` field of `nvim_get_mode()` for Rust callers.
@@ -581,14 +580,9 @@ fn client_info(
             .iter()
             .any(|p| !p.key.data.is_null() && helpers::bytes(p.key.data) == b"major");
         if !has_major {
-            let mut v = helpers::reovim_api_arena_dict(arena, version.size + 1);
-            if !version_pairs.is_empty() {
-                let dst = core::slice::from_raw_parts_mut(v.items, version_pairs.len());
-                dst.copy_from_slice(version_pairs);
-            }
-            v.size = version.size;
-            put(&mut v, c"major", integer(0));
-            version = v;
+            let mut with_major = version_pairs.to_vec();
+            with_major.push(helpers::pair(c"major", integer(0)));
+            version = helpers::arena_dict_of(arena.as_mut(), with_major.len(), &with_major);
         }
         let cstr_pair = |key: &'static CStr, value: Object| Pair {
             key: cstr_literal(key),
@@ -659,30 +653,24 @@ fn identity_float(f: f64) -> f64 {
 fn stats(arena: *mut Arena) -> Dict {
     // SAFETY: Global stats struct and `arena` are live on the main thread.
     unsafe {
-        let mut out = helpers::reovim_api_arena_dict(arena, 6);
-        put(&mut out, c"fsync", integer((*vim_hf::stats()).fsync));
-        put(
-            &mut out,
-            c"log_skip",
-            integer((*vim_hf::stats()).log_skip as i64),
-        );
-        put(
-            &mut out,
-            c"lua_refcount",
-            integer(executor::reovim_lua_ref_count() as i64),
-        );
-        put(&mut out, c"redraw", integer((*vim_hf::stats()).redraw));
-        put(
-            &mut out,
-            c"arena_alloc_count",
-            integer(reovim_base::editor_globals::arena_alloc_count() as i64),
-        );
-        put(
-            &mut out,
-            c"ts_query_parse_count",
-            integer(reovim_base::editor_globals::tslua_query_parse_count() as i64),
-        );
-        out
+        let pairs = [
+            helpers::pair(c"fsync", integer((*vim_hf::stats()).fsync)),
+            helpers::pair(c"log_skip", integer((*vim_hf::stats()).log_skip as i64)),
+            helpers::pair(
+                c"lua_refcount",
+                integer(executor::reovim_lua_ref_count() as i64),
+            ),
+            helpers::pair(c"redraw", integer((*vim_hf::stats()).redraw)),
+            helpers::pair(
+                c"arena_alloc_count",
+                integer(reovim_base::editor_globals::arena_alloc_count() as i64),
+            ),
+            helpers::pair(
+                c"ts_query_parse_count",
+                integer(reovim_base::editor_globals::tslua_query_parse_count() as i64),
+            ),
+        ];
+        helpers::arena_dict_of(arena.as_mut(), 6, &pairs)
     }
 }
 fn color(name: String) -> i64 {
@@ -2023,18 +2011,17 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
 fn complete_set(index: i64, opts: &CompleteOptions, arena: *mut Arena, err: &mut Error) -> Dict {
     // SAFETY: Popupmenu info and arena dict allocation run on the main thread.
     unsafe {
-        let mut out = helpers::reovim_api_arena_dict(arena, 2);
+        let mut pairs = Vec::with_capacity(2);
         if crate::input::complete::tail::reovim_get_cot_flags() & COMPLETE_POPUP_FLAG == 0 {
             helpers::set_error(err, 0, b"completeopt option does not include popup");
-            return out;
+            return helpers::arena_dict_of(arena.as_mut(), 2, &pairs);
         }
         if opts.present & vim_hf::complete_info_bit() != 0 {
             let info = (!opts.info.data.is_null())
                 .then(|| core::ffi::CStr::from_ptr(opts.info.data.cast()));
             let win = crate::popupmenu::reovim_pum_set_info(index as i32, info);
             if let Some(wref) = LiveWindow::from_raw(win) {
-                put(
-                    &mut out,
+                pairs.push(helpers::pair(
                     c"winid",
                     Object {
                         kind: 9,
@@ -2042,10 +2029,9 @@ fn complete_set(index: i64, opts: &CompleteOptions, arena: *mut Arena, err: &mut
                             integer: wref.handle() as i64,
                         },
                     },
-                );
+                ));
                 if let Some(bref) = wref.read_linked::<BufferTag>(win::BUFFER) {
-                    put(
-                        &mut out,
+                    pairs.push(helpers::pair(
                         c"bufnr",
                         Object {
                             kind: 8,
@@ -2053,11 +2039,11 @@ fn complete_set(index: i64, opts: &CompleteOptions, arena: *mut Arena, err: &mut
                                 integer: bref.number() as i64,
                             },
                         },
-                    );
+                    ));
                 }
             }
         }
-        out
+        helpers::arena_dict_of(arena.as_mut(), 2, &pairs)
     }
 }
 
@@ -2262,24 +2248,24 @@ unsafe fn statusline_highlight(
 ) -> Object {
     // SAFETY: `arena` is null or valid writable; `group` and `combine` are NUL-terminated.
     unsafe {
-        let mut info = helpers::reovim_api_arena_dict(arena, 3);
-        put(&mut info, c"start", integer(start));
-        put(&mut info, c"group", string(cstring(group)));
         let group_items = if include_combine {
             vec![string(cstring(combine)), string(cstring(group))]
         } else {
             vec![string(cstring(group))]
         };
         let groups = helpers::arena_array_of(arena.as_mut(), &group_items);
-        put(
-            &mut info,
-            c"groups",
-            Object {
-                kind: 5,
-                data: ApiData { array: groups },
-            },
-        );
-        dictionary(info)
+        let pairs = [
+            helpers::pair(c"start", integer(start)),
+            helpers::pair(c"group", string(cstring(group))),
+            helpers::pair(
+                c"groups",
+                Object {
+                    kind: 5,
+                    data: ApiData { array: groups },
+                },
+            ),
+        ];
+        dictionary(helpers::arena_dict_of(arena.as_mut(), 3, &pairs))
     }
 }
 fn resolve_statuscol_hl_ids(
@@ -2440,7 +2426,7 @@ fn eval_statusline(
         } else {
             win_live.read(win::WIDTH)
         };
-        let mut out = helpers::reovim_api_arena_dict(arena, 3);
+        let mut pairs = Vec::with_capacity(3);
         let mut scratch = [0u8; MAX_PATH_SCRATCH];
         let buffer = scratch.as_mut_ptr();
         let mut records = ptr::null_mut();
@@ -2470,7 +2456,7 @@ fn eval_statusline(
                 ptr::null_mut()
             },
         );
-        put(&mut out, c"width", integer(width as i64));
+        pairs.push(helpers::pair(c"width", integer(width as i64)));
         win_mut.write(win::CURSORBIND, saved);
         if opts.highlights {
             let mut values = helpers::arena_array(arena, n + 1);
@@ -2518,26 +2504,24 @@ fn eval_statusline(
                     ),
                 );
             }
-            put(
-                &mut out,
+            pairs.push(helpers::pair(
                 c"highlights",
                 Object {
                     kind: 5,
                     data: ApiData { array: values },
                 },
-            );
+            ));
         }
         let rendered = cstring(buffer);
         let dup = allocation::reovim_arena_memdupz(arena, rendered.data, rendered.size);
-        put(
-            &mut out,
+        pairs.push(helpers::pair(
             c"str",
             string(String {
                 data: dup,
                 size: rendered.size,
             }),
-        );
-        out
+        ));
+        helpers::arena_dict_of(arena.as_mut(), 3, &pairs)
     }
 }
 

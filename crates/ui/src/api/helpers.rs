@@ -727,6 +727,45 @@ pub(crate) fn arena_array_of(arena: Option<&mut Arena>, items: &[Object]) -> Arr
         items: dst,
     }
 }
+/// A dictionary pair whose key borrows `key`'s bytes: the key must outlive the `Dict` holding it
+/// (a literal or an editor-owned name), and the `Dict` must not be freed with `api_free_dict`.
+pub(crate) const fn pair(key: &CStr, value: Object) -> Pair {
+    Pair {
+        key: String {
+            data: key.as_ptr().cast_mut().cast(),
+            size: key.count_bytes(),
+        },
+        value,
+    }
+}
+/// Allocates a `Dict` in `arena` (the editor heap when `None`) with room for `capacity` pairs,
+/// holding a copy of `pairs`.
+pub(crate) fn arena_dict_of(arena: Option<&mut Arena>, capacity: usize, pairs: &[Pair]) -> Dict {
+    assert!(pairs.len() <= capacity);
+    let arena = arena_ptr(arena);
+    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`; `arena_dict` returns room
+    // for `capacity >= pairs.len()` non-null pairs, and `pairs` cannot overlap fresh arena memory.
+    let mut dict = unsafe {
+        let dict = arena_dict(arena, capacity);
+        if !pairs.is_empty() {
+            assert!(!dict.items.is_null());
+            ptr::copy_nonoverlapping(pairs.as_ptr(), dict.items, pairs.len());
+        }
+        dict
+    };
+    dict.size = pairs.len();
+    dict
+}
+/// Copies `bytes` into `arena` (the editor heap when `None`) as a NUL-terminated `String`.
+pub(crate) fn arena_bytes(arena: Option<&mut Arena>, bytes: &[u8]) -> String {
+    let borrowed = String {
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len(),
+    };
+    // SAFETY: `arena` is null or an exclusively borrowed live `Arena`, and `borrowed` points to
+    // `bytes.len()` readable bytes for the duration of the copy.
+    unsafe { arena_string(arena_ptr(arena), borrowed) }
+}
 /// # Safety
 /// Retains Neovim's `arena_dict` C entry point contract (`arena` is null or a valid writable `Arena`).
 pub unsafe extern "C" fn arena_dict(arena: *mut Arena, n: usize) -> Dict {

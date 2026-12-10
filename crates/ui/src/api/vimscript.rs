@@ -38,41 +38,6 @@ fn borrowed(key: &CStr) -> String {
     }
 }
 
-fn arena_dict_from_pairs(
-    a: Option<&mut Arena>,
-    capacity: usize,
-    pairs: &[(&'static CStr, Object)],
-) -> Dict {
-    assert!(pairs.len() <= capacity);
-    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    // SAFETY: `arena` is null or a live `Arena`, `arena_dict` allocates `capacity` writable
-    // `ApiPair` slots, and `pairs.len() <= capacity` is asserted above.
-    unsafe {
-        let mut d = helpers::arena_dict(arena, capacity);
-        if !pairs.is_empty() && !d.items.is_null() {
-            let dst = core::slice::from_raw_parts_mut(d.items, pairs.len());
-            for (slot, &(key, value)) in dst.iter_mut().zip(pairs.iter()) {
-                *slot = Pair {
-                    key: borrowed(key),
-                    value,
-                };
-            }
-            d.size = pairs.len();
-        }
-        d
-    }
-}
-
-fn copied_bytes(a: Option<&mut Arena>, bytes: &[u8]) -> Object {
-    let arena = a.map_or(ptr::null_mut(), core::ptr::from_mut);
-    let slice = String {
-        data: bytes.as_ptr().cast_mut(),
-        size: bytes.len(),
-    };
-    // SAFETY: `arena` is null or a live `Arena` and `slice` points to `bytes.len()` readable bytes.
-    string(unsafe { helpers::arena_string(arena, slice) })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VimscriptDepthKind {
     Eval,
@@ -702,23 +667,29 @@ fn parse(
             },
         );
         let mut tree = ast::reovim_viml_parse(state.as_mut_ptr(), bits);
-        let mut ret_pairs: Vec<(&'static CStr, Object)> = Vec::with_capacity(4);
+        let mut ret_pairs: Vec<Pair> = Vec::with_capacity(4);
         let pos = (*state.as_ptr()).position;
-        ret_pairs.push((
+        ret_pairs.push(helpers::pair(
             c"len",
             integer(if pos.line == 1 { expr.size } else { pos.column } as i64),
         ));
         if !tree.error.message.is_null() {
-            let msg = copied_bytes(a.as_deref_mut(), helpers::bytes(tree.error.message));
+            let msg = string(helpers::arena_bytes(
+                a.as_deref_mut(),
+                helpers::bytes(tree.error.message),
+            ));
             let arg_bytes = if tree.error.argument.is_null() || tree.error.length <= 0 {
                 &[][..]
             } else {
                 core::slice::from_raw_parts(tree.error.argument, tree.error.length as usize)
             };
-            let arg = copied_bytes(a.as_deref_mut(), arg_bytes);
-            let err_dict =
-                arena_dict_from_pairs(a.as_deref_mut(), 2, &[(c"message", msg), (c"arg", arg)]);
-            ret_pairs.push((c"error", dictionary(err_dict)));
+            let arg = string(helpers::arena_bytes(a.as_deref_mut(), arg_bytes));
+            let err_dict = helpers::arena_dict_of(
+                a.as_deref_mut(),
+                2,
+                &[helpers::pair(c"message", msg), helpers::pair(c"arg", arg)],
+            );
+            ret_pairs.push(helpers::pair(c"error", dictionary(err_dict)));
         }
         if highlight {
             let colors_ref = &*colors.as_ptr();
@@ -737,7 +708,7 @@ fn parse(
                 ];
                 hl_rows.push(array(helpers::arena_array_of(a.as_deref_mut(), &row)));
             }
-            ret_pairs.push((
+            ret_pairs.push(helpers::pair(
                 c"highlight",
                 array(helpers::arena_array_of(a.as_deref_mut(), &hl_rows)),
             ));
@@ -777,23 +748,26 @@ fn parse(
             let kind = (*node).kind;
             let has_children = frame.children_len.is_some();
             let capacity = ast_node_dict_capacity(kind, has_children);
-            let mut pairs: Vec<(&'static CStr, Object)> = Vec::with_capacity(capacity);
+            let mut pairs: Vec<Pair> = Vec::with_capacity(capacity);
             if let Some(count) = frame.children_len {
                 let start_idx = values.len() - count;
                 let children = helpers::arena_array_of(a.as_deref_mut(), &values[start_idx..]);
                 values.truncate(start_idx);
-                pairs.push((c"children", array(children)));
+                pairs.push(helpers::pair(c"children", array(children)));
             }
-            pairs.push((c"type", string(borrowed(ast_node_type_name(kind)))));
+            pairs.push(helpers::pair(
+                c"type",
+                string(borrowed(ast_node_type_name(kind))),
+            ));
             let start = [
                 integer((*node).start.line as i64),
                 integer((*node).start.column as i64),
             ];
-            pairs.push((
+            pairs.push(helpers::pair(
                 c"start",
                 array(helpers::arena_array_of(a.as_deref_mut(), &start)),
             ));
-            pairs.push((c"len", integer((*node).length as i64)));
+            pairs.push(helpers::pair(c"len", integer((*node).length as i64)));
             match kind {
                 26 | 27 => {
                     let s = (*node).data.string;
@@ -802,30 +776,39 @@ fn parse(
                     } else {
                         core::slice::from_raw_parts(s.value, s.size)
                     };
-                    pairs.push((c"svalue", copied_bytes(a.as_deref_mut(), bytes)));
+                    pairs.push(helpers::pair(
+                        c"svalue",
+                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
+                    ));
                     allocation::reovim_xfree(s.value.cast());
                 }
                 36 => {
                     let v = (*node).data.option;
-                    pairs.push((c"scope", integer(v.scope as i64)));
+                    pairs.push(helpers::pair(c"scope", integer(v.scope as i64)));
                     let bytes = if v.name.is_null() || v.length == 0 {
                         &[][..]
                     } else {
                         core::slice::from_raw_parts(v.name, v.length)
                     };
-                    pairs.push((c"ident", copied_bytes(a.as_deref_mut(), bytes)));
+                    pairs.push(helpers::pair(
+                        c"ident",
+                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
+                    ));
                 }
                 11 | 12 => {
                     let v = (*node).data.variable;
                     if kind == 11 {
-                        pairs.push((c"scope", integer(v.scope as i64)));
+                        pairs.push(helpers::pair(c"scope", integer(v.scope as i64)));
                     }
                     let bytes = if v.identifier.is_null() || v.length == 0 {
                         &[][..]
                     } else {
                         core::slice::from_raw_parts(v.identifier, v.length)
                     };
-                    pairs.push((c"ident", copied_bytes(a.as_deref_mut(), bytes)));
+                    pairs.push(helpers::pair(
+                        c"ident",
+                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
+                    ));
                 }
                 37 => {
                     let v = (*node).data.environment;
@@ -834,16 +817,25 @@ fn parse(
                     } else {
                         core::slice::from_raw_parts(v.identifier, v.length)
                     };
-                    pairs.push((c"ident", copied_bytes(a.as_deref_mut(), bytes)));
+                    pairs.push(helpers::pair(
+                        c"ident",
+                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
+                    ));
                 }
-                4 => pairs.push((c"name", integer((*node).data.scalar as i64))),
+                4 => pairs.push(helpers::pair(c"name", integer((*node).data.scalar as i64))),
                 21 => {
                     let v = (*node).data.comparison;
-                    pairs.push((c"cmp_type", string(borrowed(cmp_type_name(v.kind)))));
-                    pairs.push((c"ccs_strategy", string(borrowed(ccs_strategy_name(v.case)))));
-                    pairs.push((c"invert", boolean(v.inverted)));
+                    pairs.push(helpers::pair(
+                        c"cmp_type",
+                        string(borrowed(cmp_type_name(v.kind))),
+                    ));
+                    pairs.push(helpers::pair(
+                        c"ccs_strategy",
+                        string(borrowed(ccs_strategy_name(v.case))),
+                    ));
+                    pairs.push(helpers::pair(c"invert", boolean(v.inverted)));
                 }
-                25 => pairs.push((
+                25 => pairs.push(helpers::pair(
                     c"fvalue",
                     Object {
                         kind: 3,
@@ -852,13 +844,13 @@ fn parse(
                         },
                     },
                 )),
-                24 => pairs.push((
+                24 => pairs.push(helpers::pair(
                     c"ivalue",
                     integer((*node).data.number.min(i64::MAX as u64) as i64),
                 )),
                 38 => {
                     let n = (*node).data.scalar;
-                    pairs.push((
+                    pairs.push(helpers::pair(
                         c"augmentation",
                         string(if n == 0 {
                             helpers::empty_string()
@@ -870,14 +862,14 @@ fn parse(
                 _ => {}
             }
             assert_eq!(pairs.len(), capacity);
-            let node_dict = arena_dict_from_pairs(a.as_deref_mut(), capacity, &pairs);
+            let node_dict = helpers::arena_dict_of(a.as_deref_mut(), capacity, &pairs);
             allocation::reovim_xfree(node.cast());
             values.push(dictionary(node_dict));
         }
         let output = values.pop().unwrap_or_else(helpers::nil);
         assert!(values.is_empty());
-        ret_pairs.push((c"ast", output));
-        let ret = arena_dict_from_pairs(a, ret_pairs.len(), &ret_pairs);
+        ret_pairs.push(helpers::pair(c"ast", output));
+        let ret = helpers::arena_dict_of(a, ret_pairs.len(), &ret_pairs);
         ast::reovim_viml_free_ast(tree);
         viml::reovim_viml_destroy(state.as_mut_ptr());
         ret

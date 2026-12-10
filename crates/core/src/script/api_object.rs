@@ -100,6 +100,10 @@ impl ApiArena {
         &mut self.0
     }
 
+    pub fn arena_mut(&mut self) -> &mut Arena {
+        &mut self.0
+    }
+
     fn alloc<T>(&mut self, count: usize) -> *mut T {
         if count == 0 {
             return ptr::null_mut();

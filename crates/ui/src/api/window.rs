@@ -7,7 +7,7 @@ use crate::{
     cursor,
     decoration::{
         ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiPair as Pair, ApiString as String,
+        ApiString as String,
     },
     screen, upcalls as executor,
     value::{
@@ -793,20 +793,6 @@ fn set_hl_ns(id: i32, ns: i64, e: &mut Error) {
     w.write(win_fields::HIGHLIGHT_UPDATE, 1);
     redraw_window_later(&mut w, 40);
 }
-fn put(d: &mut Dict, key: &CStr, value: Object) {
-    assert!(!d.items.is_null() && d.size < d.capacity);
-    let idx = d.size;
-    // SAFETY: `d.items` is non-null with capacity `d.capacity > d.size` checked above.
-    let slots = unsafe { core::slice::from_raw_parts_mut(d.items, d.capacity) };
-    slots[idx] = Pair {
-        key: String {
-            data: key.as_ptr().cast_mut().cast(),
-            size: key.to_bytes().len(),
-        },
-        value,
-    };
-    d.size += 1;
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TextHeightMetrics {
@@ -865,9 +851,8 @@ fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error)
     let mut ec = validated.end_vcol;
     let max = validated.max_height;
     let mut fill = 0;
-    // SAFETY: `a` is `None` or a valid exclusive `Arena`, `w` is a live window, and `start`/`end`/`ec`/`fill` are valid.
-    let (mut r, all, fill_extra) = unsafe {
-        let r = helpers::reovim_api_arena_dict(helpers::arena_ptr(a), 4);
+    // SAFETY: `w` is a live window, and `start`/`end`/`ec`/`fill` are valid.
+    let (all, fill_extra) = unsafe {
         let all = cursor::plines::reovim_win_text_height(
             w.as_ptr(),
             start,
@@ -882,13 +867,13 @@ fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error)
         } else {
             0
         };
-        (r, all, fill_extra)
+        (all, fill_extra)
     };
     let metrics = TextHeightMetrics::from_raw(all, fill, fill_extra, end, ec);
-    for (key, value) in metrics.to_entries() {
-        put(&mut r, key, value);
-    }
-    r
+    let pairs = metrics
+        .to_entries()
+        .map(|(key, value)| helpers::pair(key, value));
+    helpers::arena_dict_of(a, 4, &pairs)
 }
 fn list_wins(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
     let Some(t) = helpers::find_tab_live(id, e) else {

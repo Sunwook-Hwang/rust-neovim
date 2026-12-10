@@ -424,31 +424,6 @@ fn autocmds_for_event(ev: i32) -> &'static [Command] {
     }
 }
 
-fn put(d: &mut Dict, k: &'static CStr, v: Object) {
-    assert!(!d.items.is_null() && d.size < d.capacity);
-    // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
-    unsafe {
-        d.items.add(d.size).write(Pair {
-            key: cstr_to_api_string(k),
-            value: v,
-        });
-        d.size += 1
-    }
-}
-
-fn arena_copy_bytes(a: *mut Arena, bytes: &[u8]) -> String {
-    // SAFETY: `a` is a valid arena pointer (or null) and `bytes` is readable for `bytes.len()` bytes.
-    unsafe {
-        helpers::arena_string(
-            a,
-            String {
-                data: bytes.as_ptr().cast_mut(),
-                size: bytes.len(),
-            },
-        )
-    }
-}
-
 fn unpack<'a>(v: Object, k: &CStr, required_value: bool, e: &mut Error) -> Vec<(String, &'a [u8])> {
     match ApiValue::decode(v) {
         Some(ApiValue::String(s, bytes)) => vec![(s, bytes)],
@@ -530,25 +505,25 @@ fn event(s: String, bytes: &[u8], e: &mut Error) -> i32 {
     id
 }
 
-fn local_pattern(a: *mut Arena, buf: i32, e: &mut Error) -> Option<String> {
+fn local_pattern(a: Option<&mut Arena>, buf: i32, e: &mut Error) -> Option<String> {
     let b = helpers::find_buffer_live(buf, e)?;
     let mut text = [0u8; 25];
     let size = format_buflocal_pattern(b.number(), &mut text);
-    Some(arena_copy_bytes(a, &text[..size]))
+    Some(helpers::arena_bytes(a, &text[..size]))
 }
 
 fn patterns(
     pattern: Object,
     buf: Option<i32>,
     fallback: Option<&'static CStr>,
-    a: *mut Arena,
+    mut a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Vec<String> {
     let mut output = Vec::new();
     match ApiValue::decode(pattern) {
         Some(ApiValue::String(_, bytes)) => {
             for pat in split_autocmd_patterns(bytes) {
-                output.push(arena_copy_bytes(a, pat));
+                output.push(helpers::arena_bytes(a.as_deref_mut(), pat));
             }
         }
         Some(ApiValue::Array(arr, items)) => {
@@ -558,7 +533,7 @@ fn patterns(
             for &item in items {
                 if let Some(ApiValue::String(_, bytes)) = ApiValue::decode(item) {
                     for pat in split_autocmd_patterns(bytes) {
-                        output.push(arena_copy_bytes(a, pat));
+                        output.push(helpers::arena_bytes(a.as_deref_mut(), pat));
                     }
                 }
             }
@@ -672,7 +647,13 @@ impl Drop for OwnedCreateResources {
     }
 }
 
-fn create(channel: u64, ev: Object, o: &mut CreateOptions, a: *mut Arena, e: &mut Error) -> i64 {
+fn create(
+    channel: u64,
+    ev: Object,
+    o: &mut CreateOptions,
+    a: Option<&mut Arena>,
+    e: &mut Error,
+) -> i64 {
     let events = unpack(ev, c"event", true, e);
     if has_error(e) {
         return -1;
@@ -795,7 +776,7 @@ fn create(channel: u64, ev: Object, o: &mut CreateOptions, a: *mut Arena, e: &mu
     id
 }
 
-fn clear(o: &ClearOptions, a: *mut Arena, e: &mut Error) {
+fn clear(o: &ClearOptions, a: Option<&mut Arena>, e: &mut Error) {
     let events = unpack(o.event, c"event", false, e);
     if has_error(e) {
         return;
@@ -857,7 +838,7 @@ fn apply_autocmds_group_safe(
     }
 }
 
-fn execute(ev: Object, o: &mut ExecOptions, a: *mut Arena, e: &mut Error) {
+fn execute(ev: Object, o: &mut ExecOptions, a: Option<&mut Arena>, e: &mut Error) {
     let events = unpack(ev, c"event", true, e);
     if has_error(e) {
         return;
@@ -1033,7 +1014,11 @@ fn decode_pattern_filters<'a>(
     Some(filters)
 }
 
-fn collect_autocmds(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Option<Vec<Object>> {
+fn collect_autocmds(
+    o: &GetOptions,
+    mut a: Option<&mut Arena>,
+    e: &mut Error,
+) -> Option<Vec<Object>> {
     let group = resolve_group(o.group, 0, true, e);
     if group == AUGROUP_ERROR {
         return None;
@@ -1071,7 +1056,10 @@ fn collect_autocmds(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Option<Vec<
                         continue;
                     }
                 }
-                let mut info = helpers::arena_dict(a, 12);
+                let mut info = Vec::with_capacity(12);
+                let put = |info: &mut Vec<Pair>, key: &'static CStr, value: Object| {
+                    info.push(helpers::pair(key, value));
+                };
                 if ap.group != AUGROUP_DEFAULT {
                     put(&mut info, c"group", integer(ap.group as i64));
                     put(
@@ -1115,7 +1103,7 @@ fn collect_autocmds(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Option<Vec<
                                 c"callback",
                                 obj_string(borrowed(expression::reovim_callback_to_string(
                                     cb,
-                                    a.cast(),
+                                    helpers::arena_ptr(a.as_deref_mut()).cast(),
                                 ))),
                             );
                         }
@@ -1146,6 +1134,7 @@ fn collect_autocmds(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Option<Vec<
                 }
                 info
             };
+            let info = helpers::arena_dict_of(a.as_deref_mut(), 12, &info);
             output.push(Object {
                 kind: 6,
                 data: ApiData { dict: info },
@@ -1156,7 +1145,7 @@ fn collect_autocmds(o: &GetOptions, a: *mut Arena, e: &mut Error) -> Option<Vec<
 }
 
 fn get(o: &GetOptions, mut a: Option<&mut Arena>, e: &mut Error) -> Array {
-    let output = collect_autocmds(o, helpers::arena_ptr(a.as_deref_mut()), e).unwrap_or_default();
+    let output = collect_autocmds(o, a.as_deref_mut(), e).unwrap_or_default();
     helpers::arena_array_of(a, &output)
 }
 // `api/autocmd.c` is not compiled under REOVIM_RUST_CORE: its Host table, autocmd id counter
@@ -1185,13 +1174,13 @@ macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)-
  }
 };}
 entry_export!("nvim_get_autocmds",entry_nvim_get_autocmds,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array,get(&*o,a.as_mut(),&mut *e));
-entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64,create(channel,ev,&mut *o,a,&mut *e));
+entry_export!("nvim_create_autocmd",entry_nvim_create_autocmd,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64,create(channel,ev,&mut *o,a.as_mut(),&mut *e));
 entry!("nvim_del_autocmd",entry_nvim_del_autocmd,(id:i64,e:*mut Error)->(),del(id,&mut *e));
-entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->(),clear(&*o,a,&mut *e));
+entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->(),clear(&*o,a.as_mut(),&mut *e));
 entry!("nvim_create_augroup",entry_nvim_create_augroup,(channel:u64,name:String,o:*const GroupOptions,e:*mut Error)->i64,group_create(channel,name,&*o,&mut *e));
 entry!("nvim_del_augroup_by_id",entry_nvim_del_augroup_by_id,(id:i64,e:*mut Error)->(),group_del_id(id,&mut *e));
 entry!("nvim_del_augroup_by_name",entry_nvim_del_augroup_by_name,(name:String,e:*mut Error)->(),group_del_name(name,&mut *e));
-entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->(),execute(ev,&mut *o,a,&mut *e));
+entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->(),execute(ev,&mut *o,a.as_mut(),&mut *e));
 
 /// Dispatches `DiagnosticChanged` for `buf` with `modeline = false` and `data = NULL` ONLY when
 /// every registered `DiagnosticChanged` autocmd is a pure Lua callback (`command == NULL` and
@@ -1329,7 +1318,13 @@ pub fn create_autocmd(
         ));
     }
     let mut e = no_error();
-    let id = create(LUA_INTERNAL_CALL, ev, &mut o, arena.as_mut_ptr(), &mut e);
+    let id = create(
+        LUA_INTERNAL_CALL,
+        ev,
+        &mut o,
+        Some(arena.arena_mut()),
+        &mut e,
+    );
     if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o.callback)
         && !(engine == crate::script::ScriptEngine::Lua && id == LUA_NOREF)
     {

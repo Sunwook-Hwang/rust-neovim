@@ -371,34 +371,6 @@ fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
     unsafe { core::slice::from_raw_parts(vec.items, vec.size) }
 }
 
-fn arena_dict_from_pairs(
-    arena: Option<&mut Arena>,
-    capacity: usize,
-    pairs: &[(&CStr, Object)],
-) -> Dict {
-    assert!(pairs.len() <= capacity);
-    let arena = helpers::arena_ptr(arena);
-    // SAFETY: `arena` is null or an exclusively borrowed `Arena`; `arena_dict` allocates
-    // `capacity` writable `ApiPair` slots.
-    unsafe {
-        let mut dict = helpers::arena_dict(arena, capacity);
-        if !pairs.is_empty() && !dict.items.is_null() {
-            let dst = core::slice::from_raw_parts_mut(dict.items, pairs.len());
-            for (slot, &(name, value)) in dst.iter_mut().zip(pairs.iter()) {
-                *slot = crate::decoration::ApiPair {
-                    key: String {
-                        data: name.as_ptr().cast_mut().cast(),
-                        size: name.to_bytes().len(),
-                    },
-                    value,
-                };
-            }
-            dict.size = pairs.len();
-        }
-        dict
-    }
-}
-
 fn empty_native_vec<T>() -> NativeVec<T> {
     NativeVec {
         size: 0,
@@ -694,10 +666,10 @@ fn namespaces(arena: Option<&mut Arena>) -> Dict {
         let mut pairs = Vec::with_capacity(entries.len());
         for (name_nul, id) in entries {
             if let Ok(cstr) = CStr::from_bytes_until_nul(name_nul) {
-                pairs.push((cstr, integer(i64::from(*id))));
+                pairs.push(helpers::pair(cstr, integer(i64::from(*id))));
             }
         }
-        arena_dict_from_pairs(arena, entries.len(), &pairs)
+        helpers::arena_dict_of(arena, entries.len(), &pairs)
     })
 }
 
@@ -779,26 +751,26 @@ fn mark_to_array(
     out.push(integer(start.pos.col as i64));
     if details {
         let mut pairs = Vec::with_capacity(8);
-        pairs.push((c"ns_id", integer(start.namespace as i64)));
-        pairs.push((
+        pairs.push(helpers::pair(c"ns_id", integer(start.namespace as i64)));
+        pairs.push(helpers::pair(
             c"right_gravity",
             boolean(start.flags & marktree::RIGHT != 0),
         ));
         if start.flags & marktree::PAIRED != 0 {
-            pairs.push((c"end_row", integer(mark.end.row as i64)));
-            pairs.push((c"end_col", integer(mark.end.col as i64)));
-            pairs.push((c"end_right_gravity", boolean(mark.end_right)));
+            pairs.push(helpers::pair(c"end_row", integer(mark.end.row as i64)));
+            pairs.push(helpers::pair(c"end_col", integer(mark.end.col as i64)));
+            pairs.push(helpers::pair(c"end_right_gravity", boolean(mark.end_right)));
         }
         if start.flags & MARK_FLAG_NO_UNDO != 0 {
-            pairs.push((c"undo_restore", boolean(false)));
+            pairs.push(helpers::pair(c"undo_restore", boolean(false)));
         }
         if start.flags & MARK_FLAG_INVALIDATE != 0 {
-            pairs.push((c"invalidate", boolean(true)));
+            pairs.push(helpers::pair(c"invalidate", boolean(true)));
         }
         if start.flags & marktree::INVALID != 0 {
-            pairs.push((c"invalid", boolean(true)));
+            pairs.push(helpers::pair(c"invalid", boolean(true)));
         }
-        let mut dict = arena_dict_from_pairs(arena.as_deref_mut(), 36usize, &pairs);
+        let mut dict = helpers::arena_dict_of(arena.as_deref_mut(), 36usize, &pairs);
         let decor = crate::extmark::decor(start);
         let arena_raw = helpers::arena_ptr(arena.as_deref_mut());
         // SAFETY: `dict` has capacity 36 and `arena_raw` is null or an exclusively borrowed `Arena`.

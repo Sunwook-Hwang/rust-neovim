@@ -657,17 +657,6 @@ impl Default for CommandOptions {
         }
     }
 }
-fn put(d: &mut Dict, key: &CStr, v: Object) {
-    assert!(!d.items.is_null() && d.size < d.capacity);
-    // SAFETY: `d.items` is non-null and `d.size < d.capacity` is checked above.
-    unsafe {
-        d.items.add(d.size).write(crate::decoration::ApiPair {
-            key: bytes_to_api_string(key.to_bytes()),
-            value: v,
-        });
-        d.size += 1;
-    }
-}
 const fn empty_exarg() -> Exarg {
     Exarg {
         arg: ptr::null_mut(),
@@ -965,26 +954,21 @@ fn parse(input: String, _opts: *const c_void, a: *mut Arena, e: &mut Error) -> C
         out.addr = cstr_api_string(addr_type_name(ea.addr_type));
         out.nextcmd = helpers::borrowed(ea.nextcmd);
         out.present |= CMD_BITS[9] | CMD_BITS[10];
-        let mut mods = helpers::arena_dict(a, 20);
-        let mut filter = helpers::arena_dict(a, 2);
         let filter_pattern =
             helpers::arena_string(a, helpers::borrowed(info.modifiers.filter_pattern));
-        put(&mut filter, c"pattern", helpers::string(filter_pattern));
-        put(
-            &mut filter,
-            c"force",
-            helpers::boolean(info.modifiers.filter_force),
-        );
-        for (k, v) in build_parse_mods_pairs(&info.modifiers, filter) {
-            put(&mut mods, k, v);
-        }
-        out.mods = mods;
+        let filter = [
+            helpers::pair(c"pattern", helpers::string(filter_pattern)),
+            helpers::pair(c"force", helpers::boolean(info.modifiers.filter_force)),
+        ];
+        let filter = helpers::arena_dict_of(a.as_mut(), 2, &filter);
+        let mods: Vec<_> = build_parse_mods_pairs(&info.modifiers, filter)
+            .into_iter()
+            .map(|(k, v)| helpers::pair(k, v))
+            .collect();
+        out.mods = helpers::arena_dict_of(a.as_mut(), 20, &mods);
         out.present |= CMD_BITS[7];
-        let mut magic = helpers::arena_dict(a, 2);
-        for (k, v) in build_parse_magic_pairs(info.file, info.bar) {
-            put(&mut magic, k, v);
-        }
-        out.magic = magic;
+        let magic = build_parse_magic_pairs(info.file, info.bar).map(|(k, v)| helpers::pair(k, v));
+        out.magic = helpers::arena_dict_of(a.as_mut(), 2, &magic);
         out.present |= CMD_BITS[6];
         dispatch::reovim_undo_cmdmod(&mut info.modifiers);
         out
