@@ -462,7 +462,9 @@ pub const BUFFER_NO_SWAP: i32 = 8192;
 /// `offsetof(buf_T,b_p_ts)`
 pub const BUFFER_TABSTOP_VALUE: usize = 10696;
 /// `offsetof(buf_T,b_p_isk)`
-pub const BUFFER_KEYWORD_OPTION: usize = 10448;
+pub const BUFFER_ISKEYWORD: usize = 10448;
+/// `offsetof(buf_T,b_p_kp)`
+pub const BUFFER_KEYWORD_PROGRAM: usize = 10536;
 /// `K_WILD`
 pub const COMMAND_WILD_KEY: i32 = -27901;
 /// `EVENT_CURSORMOVEDC`

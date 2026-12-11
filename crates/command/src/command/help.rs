@@ -466,7 +466,7 @@ pub fn reovim_help_prepare_buffer() {
     cur_buf.write(buf::HELP, true);
     retired::reovim_help_native_set_option(id(3), c"help".as_ptr().cast(), id(6), 0);
     let keyword_bytes = b"!-~,^*,^|,^\",192-255";
-    let needs_isk = cur_buf.read_cstr_bytes(buf::KEYWORD_OPTION) != keyword_bytes;
+    let needs_isk = cur_buf.read_cstr_bytes(buf::ISKEYWORD) != keyword_bytes;
     if needs_isk {
         let keyword = c"!-~,^*,^|,^\",192-255".as_ptr().cast();
         retired::reovim_help_native_set_option(id(4), keyword, id(6), 0);

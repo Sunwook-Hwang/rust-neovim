@@ -483,7 +483,7 @@ pub fn reovim_nv_ident(cap: &mut Command) {
         let local: *const u8 = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::normal_mode::host::current_buf(),
         )
-        .read(reovim_state::typed_refs::buf::KEYWORD_OPTION)
+        .read(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
         .cast_const();
         let kp = CStr::from_ptr(
             if *local == 0 {

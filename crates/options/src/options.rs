@@ -4424,7 +4424,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
             ptr::write_bytes(BufferRef::from_raw_unchecked(buffer).field(buf::SCRIPT_CONTEXTS).cast::<u8>(),0,BUFFER_CONTEXT_BYTES);
             let preserve_help = (flags & 4 != 0 && BufferRef::from_raw_unchecked(buffer).read(buf::HELP)) || initialized;
             let saved_keywords = if preserve_help {
-                let slot = BufferRef::from_raw_unchecked(buffer).field(buf::KEYWORD_OPTION);
+                let slot = BufferRef::from_raw_unchecked(buffer).field(buf::ISKEYWORD);
                 let value = *slot; *slot = ptr::null_mut(); value
             } else { ptr::null_mut() };
             crate::value::window::reovim_free_buf_options(buffer,!initialized);
@@ -4478,10 +4478,10 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
                 }
             }
             if preserve_help {
-                *BufferRef::from_raw_unchecked(buffer).field(buf::KEYWORD_OPTION) = saved_keywords;
+                *BufferRef::from_raw_unchecked(buffer).field(buf::ISKEYWORD) = saved_keywords;
                 copy_buffer_tabstops(buffer);
             } else {
-                *BufferRef::from_raw_unchecked(buffer).field(buf::KEYWORD_OPTION) = duplicate_option_text(bytes(*KEYWORD_GLOBAL));
+                *BufferRef::from_raw_unchecked(buffer).field(buf::ISKEYWORD) = duplicate_option_text(bytes(*KEYWORD_GLOBAL));
                 buffer_option_context(buffer,crate::options::retired::BUFFER_HELP_CONTEXTS[0],crate::options::retired::BUFFER_HELP_INDICES[0]);
                 did_keyword = true;
                 *BufferRef::from_raw_unchecked(buffer).field(buf::TABSTOP_VALUE) = *BUFFER_TABSTOP_GLOBAL;

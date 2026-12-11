@@ -1506,7 +1506,7 @@ fn init_buf_chartab(
     let lisp = live_buf.read(buf::LISP) != 0;
     let mut keyword = live_buf.read(buf::CHARTAB);
     let ok = {
-        let buf_isk = live_buf.read_cstr_bytes(buf::KEYWORD_OPTION);
+        let buf_isk = live_buf.read_cstr_bytes(buf::ISKEYWORD);
         let opts = ChartabInitOpts {
             lisp,
             global,

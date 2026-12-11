@@ -1748,8 +1748,11 @@ pub mod buf {
         FieldOffset::new(window::BUFFER_OPTIONS_INITIALIZED);
     pub const INSERT_MODE: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_INSERT_MODE);
     pub const KEYMAP: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_KEYMAP);
-    pub const KEYWORD_OPTION: FieldOffset<BufferTag, *mut u8> =
-        FieldOffset::new(oc::BUFFER_KEYWORD_OPTION);
+    /// 'iskeyword' (`b_p_isk`).
+    pub const ISKEYWORD: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_ISKEYWORD);
+    /// 'keywordprg' (`b_p_kp`).
+    pub const KEYWORD_PROGRAM: FieldOffset<BufferTag, *mut u8> =
+        FieldOffset::new(oc::BUFFER_KEYWORD_PROGRAM);
     pub const LISTED: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_LISTED);
     pub const MEMFILE: FieldOffset<BufferTag, *mut c_void> =
         FieldOffset::new(window::BUFFER_MEMFILE);

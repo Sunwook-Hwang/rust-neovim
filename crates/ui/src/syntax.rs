@@ -3821,16 +3821,16 @@ fn syn_cmd_iskeyword(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
             } else {
                 let saved = curbuf_live.read(buf::CHARTAB);
-                let option = curbuf_live.read(buf::KEYWORD_OPTION);
-                curbuf_live.write(buf::KEYWORD_OPTION, syn_hf::duplicate(arg));
+                let option = curbuf_live.read(buf::ISKEYWORD);
+                curbuf_live.write(buf::ISKEYWORD, syn_hf::duplicate(arg));
                 let _ = syn_hf::init_chartab(curbuf, false);
                 let updated = curbuf_live.read(buf::CHARTAB);
                 *field::<[u64; 4]>(window_block().cast(), syn_hf::block_chartab()) = updated;
                 curbuf_live.write(buf::CHARTAB, saved);
                 syn_hf::clear_option(field(window_block().cast(), syn_hf::block_isk()));
                 *field::<*mut u8>(window_block().cast(), syn_hf::block_isk()) =
-                    curbuf_live.read(buf::KEYWORD_OPTION);
-                curbuf_live.write(buf::KEYWORD_OPTION, option);
+                    curbuf_live.read(buf::ISKEYWORD);
+                curbuf_live.write(buf::ISKEYWORD, option);
             }
         }
         reovim_syntax_redraw(syn_hf::curwin(), 40);
