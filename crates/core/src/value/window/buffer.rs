@@ -4750,11 +4750,17 @@ pub(super) fn do_buffer_ext(
 }
 export!(safe reovim_do_buffer_ext,do_buffer_ext,(action:i32,start:i32,direction:i32,count:i32,flags:i32)->i32);
 
-#[repr(C)]
 struct FuzzyBufferCompletion {
     index: i32,
     name: *mut u8,
     score: i32,
+}
+
+/// Orders fuzzy buffer matches like nvim's `fuzzymatches_to_strmatches()` without
+/// function sorting: best score first, ties keep buffer-list order.
+fn sorted_fuzzy_buffer_names(mut matches: Vec<FuzzyBufferCompletion>) -> Vec<*mut u8> {
+    matches.sort_unstable_by(|a, b| b.score.cmp(&a.score).then_with(|| a.index.cmp(&b.index)));
+    matches.into_iter().map(|m| m.name).collect()
 }
 #[allow(non_snake_case)]
 fn ExpandBufnames(
@@ -4789,7 +4795,7 @@ fn ExpandBufnames(
             );
         }
         let mut completions: Option<Vec<(LiveBuffer<'_>, *mut u8)>> = None;
-        let mut fuzzy_completions = ptr::null_mut::<FuzzyBufferCompletion>();
+        let mut fuzzy_completions: Vec<FuzzyBufferCompletion> = Vec::new();
         let mut allocated_cap = 0usize;
         let mut count = 0;
         for round in 1..=2 {
@@ -4848,13 +4854,11 @@ fn ExpandBufnames(
                         out_files[count as usize] = copied;
                     }
                 } else {
-                    let out_fuzzy =
-                        core::slice::from_raw_parts_mut(fuzzy_completions, allocated_cap);
-                    out_fuzzy[count as usize] = FuzzyBufferCompletion {
+                    fuzzy_completions.push(FuzzyBufferCompletion {
                         index: count,
                         name: copied,
                         score,
-                    };
+                    });
                 }
                 count += 1;
             }
@@ -4871,10 +4875,7 @@ fn ExpandBufnames(
                         completions = Some(Vec::with_capacity(allocated_cap));
                     }
                 } else {
-                    fuzzy_completions = crate::allocation::xmalloc(
-                        allocated_cap * core::mem::size_of::<FuzzyBufferCompletion>(),
-                    )
-                    .cast();
+                    fuzzy_completions.reserve_exact(allocated_cap);
                 }
             }
         }
@@ -4890,13 +4891,13 @@ fn ExpandBufnames(
                 let names: Vec<*mut u8> = list.iter().map(|&(_, name)| name).collect();
                 reorder_buffer_completions(&names, move_first_to_end, out_files);
             }
-        } else {
-            let fuzzy_slice = if count <= 0 || fuzzy_completions.is_null() {
-                &mut []
-            } else {
-                core::slice::from_raw_parts_mut(fuzzy_completions, count as usize)
-            };
-            super::host::completion_fuzzy_strings(fuzzy_slice, files);
+        } else if !fuzzy_completions.is_empty() {
+            // The caller frees the returned array with FreeWild(), so it must be xmalloc'ed.
+            let names = sorted_fuzzy_buffer_names(fuzzy_completions);
+            let out = crate::allocation::xmalloc(core::mem::size_of_val(names.as_slice()))
+                .cast::<*mut u8>();
+            ptr::copy_nonoverlapping(names.as_ptr(), out, names.len());
+            *files = out;
         }
         *count_out = count;
         i32::from(count != 0)
@@ -4939,22 +4940,21 @@ mod buffer_layout_tests {
     use super::{
         FuzzyBufferCompletion, RawXfMark, compute_rel_pos_counts, encode_buffer_line_bytes,
         extract_modeline_commands, find_modeline_start, reorder_buffer_completions,
-        resolve_close_buffer_actions, should_append_line_newline,
+        resolve_close_buffer_actions, should_append_line_newline, sorted_fuzzy_buffer_names,
     };
-    use core::mem::{align_of, offset_of, size_of};
+    use core::mem::{offset_of, size_of};
 
     #[test]
-    fn native_completion_layouts() {
-        assert_eq!(
-            [
-                size_of::<FuzzyBufferCompletion>(),
-                align_of::<FuzzyBufferCompletion>(),
-                offset_of!(FuzzyBufferCompletion, index),
-                offset_of!(FuzzyBufferCompletion, name),
-                offset_of!(FuzzyBufferCompletion, score)
-            ],
-            [24, 8, 0, 8, 16]
-        );
+    fn fuzzy_buffer_names_sort_by_score_then_buffer_order() {
+        let names: Vec<*mut u8> = (1..=4usize).map(|n| n as *mut u8).collect();
+        let entry = |index: i32, score: i32| FuzzyBufferCompletion {
+            index,
+            name: names[index as usize],
+            score,
+        };
+        let sorted = sorted_fuzzy_buffer_names(vec![entry(0, 5), entry(1, 9), entry(2, 5), entry(3, 9)]);
+        assert_eq!(sorted, vec![names[1], names[3], names[0], names[2]]);
+        assert!(sorted_fuzzy_buffer_names(Vec::new()).is_empty());
     }
 
     #[test]

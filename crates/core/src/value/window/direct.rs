@@ -1636,18 +1636,6 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str as completion_fuzzy_match;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal as close_terminal_dialog;
     #[inline]
-    pub(crate) fn completion_fuzzy_strings<T>(matches: &mut [T], strings: &mut *mut *mut u8) {
-        // SAFETY: `matches` is a valid mutable slice of `fuzmatch_str_T` and `strings` is a valid out-slot.
-        unsafe {
-            crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(
-                matches.as_mut_ptr().cast(),
-                strings,
-                matches.len() as i32,
-                false,
-            );
-        }
-    }
-    #[inline]
     pub(crate) fn sort_buffer_completions(
         matches: &mut [(reovim_base::typed_refs::LiveBuffer<'_>, *mut u8)],
     ) {
