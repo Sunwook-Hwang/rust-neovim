@@ -5707,38 +5707,8 @@ fn leader_text() -> ApiString {
     }
 }
 
-static SKIP_CURSOR_ORIG_MATCH: AtomicBool = AtomicBool::new(false);
-
-struct SkipCursorOrigGuard;
-impl Drop for SkipCursorOrigGuard {
-    fn drop(&mut self) {
-        SKIP_CURSOR_ORIG_MATCH.store(false, Ordering::Relaxed);
-    }
-}
-
 fn completion_length() -> i32 {
     (cursor_pos(curwin()).col - compl_state(|s| s.column.get())).max(0)
-}
-
-fn compl_line_matches(expected: &[u8]) -> bool {
-    if preinsert_effect() {
-        return false;
-    }
-    let cur = cursor_pos(curwin());
-    if cur.line != compl_state(|s| s.completion_line.get()) {
-        return false;
-    }
-    let start = compl_state(|s| s.column.get());
-    let cur_col = cur.col;
-    if start < 0 || cur_col < start || (cur_col - start) as usize != expected.len() {
-        return false;
-    }
-    host::with_current_line(|line| {
-        if (cur_col as usize) > line.len() {
-            return false;
-        }
-        line.get(start as usize..cur_col as usize) == Some(expected)
-    })
 }
 
 fn cpt_only_builtin_word_sources() -> bool {
@@ -5753,19 +5723,6 @@ fn cpt_only_builtin_word_sources() -> bool {
     let has_tagfunc = !lb.read_cstr_bytes(host::buf_tagfunc()).is_empty() || g.global_tfu_nonempty;
     let has_thesaurusfunc = !local_function_bytes(cur, 2).is_empty() || g.global_tsrfu_nonempty;
     cpt_only_builtin_word_sources_bytes(cpt, has_tagfunc, has_thesaurusfunc)
-}
-
-fn compl_line_matches_at_word_end(expected: &[u8]) -> bool {
-    if !compl_line_matches(expected) {
-        return false;
-    }
-    let cur_col = cursor_pos(curwin()).col.max(0) as usize;
-    host::with_current_line(|line| {
-        if cur_col >= line.len() {
-            return true;
-        }
-        !host::option_value_is_word(&line[cur_col..])
-    })
 }
 
 pub fn reovim_ins_compl_refresh_always() -> bool {
@@ -6163,17 +6120,11 @@ pub fn reovim_ins_compl_bs() -> i32 {
 
 fn ins_compl_new_leader() {
     ins_compl_del_pum();
-    let leader = host::leader_api();
-    if !leader.data.is_null() && compl_line_matches(api_bytes(leader)) {
-        compl_state(|s| s.insertion_end.set(cursor_pos(curwin()).col));
-        host::clear_completed_item();
-    } else {
-        ins_compl_delete(true);
-        let lbytes = api_bytes(host::leader_api());
-        let len = completion_length().max(0) as usize;
-        if len <= lbytes.len() {
-            ins_compl_insert_bytes(&lbytes[len..]);
-        }
+    ins_compl_delete(true);
+    let lbytes = api_bytes(host::leader_api());
+    let len = completion_length().max(0) as usize;
+    if len <= lbytes.len() {
+        ins_compl_insert_bytes(&lbytes[len..]);
     }
     compl_state(|s| s.used_match.set(false));
     if host::ComplGlobals::read().autocomplete_delay > 0 {
@@ -7180,56 +7131,21 @@ fn ins_compl_next(allow_expansion: bool, count: i32, insert_match: bool) -> i32 
     if !host::leader_api().data.is_null() && !shown.is_original() && !fuzzy() {
         ins_compl_update_shown_match();
     }
-    let saved_col = cursor_pos(curwin()).col;
-    let mut skipped_orig_delete = false;
     if allow_expansion
         && insert_match
         && compl_state(|s| !s.get_longest.get() || s.used_match.get())
     {
-        let orig = host::original_api();
-        if no_insert
-            && !started
-            && !preinsert
-            && !preinsert_longest()
-            && compl_state(|s| s.mode.get()) == 0
-            && cpt_only_builtin_word_sources()
-            && !orig.data.is_null()
-            && compl_line_matches_at_word_end(api_bytes(orig))
-        {
-            let compl_col = compl_state(|s| s.column.get());
-            with_cursor_mut(curwin(), |c| c.col = compl_col);
-            compl_state(|s| s.insertion_end.set(compl_col));
-            host::clear_completed_item();
-            skipped_orig_delete = true;
-        } else {
-            ins_compl_delete(false);
-        }
+        ins_compl_delete(false);
     }
     let mut advance = count != 1 || !allow_expansion || !compl_state(|s| s.get_longest.get());
     if compl_state(|s| s.restarting.replace(false)) {
         advance = false;
     }
-    let _skip_guard = if skipped_orig_delete {
-        SKIP_CURSOR_ORIG_MATCH.store(true, Ordering::Relaxed);
-        Some(SkipCursorOrigGuard)
-    } else {
-        None
-    };
-    let found_matches = find_next_completion_match(allow_expansion, count, advance);
-    drop(_skip_guard);
-    let Some(matches) = found_matches else {
-        if skipped_orig_delete && curbuf() == original_buffer {
-            with_cursor_mut(curwin(), |c| c.col = saved_col);
-            compl_state(|s| s.insertion_end.set(saved_col));
-        }
+    let Some(matches) = find_next_completion_match(allow_expansion, count, advance) else {
         return -1;
     };
     if curbuf() != original_buffer {
         return -1;
-    }
-    if skipped_orig_delete {
-        with_cursor_mut(curwin(), |c| c.col = saved_col);
-        compl_state(|s| s.insertion_end.set(saved_col));
     }
     if !started && preinsert_longest() {
         ins_compl_insert(true, true);
@@ -7237,19 +7153,13 @@ fn ins_compl_next(allow_expansion: bool, count: i32, insert_match: bool) -> i32 
             host::update_screen();
         }
     } else if no_insert && !started && !preinsert {
-        let orig = host::original_api();
-        if skipped_orig_delete && !orig.data.is_null() && compl_line_matches(api_bytes(orig)) {
-            compl_state(|s| s.insertion_end.set(cursor_pos(curwin()).col));
-            compl_state(|s| s.used_match.set(false));
-        } else {
-            let orig_bytes = api_bytes(orig);
-            let len = completion_length().max(0) as usize;
-            if len <= orig_bytes.len() {
-                ins_compl_insert_bytes(&orig_bytes[len..]);
-            }
-            compl_state(|s| s.used_match.set(false));
-            tail::reovim_restore_orig_extmarks();
+        let orig_bytes = api_bytes(host::original_api());
+        let len = completion_length().max(0) as usize;
+        if len <= orig_bytes.len() {
+            ins_compl_insert_bytes(&orig_bytes[len..]);
         }
+        compl_state(|s| s.used_match.set(false));
+        tail::reovim_restore_orig_extmarks();
     } else if insert_match {
         let cur_shown =
             shown_match().expect("shown_match is live after find_next_completion_match");
@@ -7907,16 +7817,11 @@ pub fn reovim_ins_compl_stop(character: i32, previous_mode: i32, mut result: boo
             retired::EMPTY_STRING
         };
         let tbytes = api_bytes(text);
-        if !text.data.is_null() && compl_line_matches(tbytes) {
-            compl_state(|s| s.insertion_end.set(cursor_pos(curwin()).col));
-            host::clear_completed_item();
-        } else {
-            ins_compl_delete(false);
-            if !text.data.is_null() {
-                let len = completion_length().max(0) as usize;
-                if len < tbytes.len() {
-                    ins_compl_insert_bytes(&tbytes[len..]);
-                }
+        ins_compl_delete(false);
+        if !text.data.is_null() {
+            let len = completion_length().max(0) as usize;
+            if len < tbytes.len() {
+                ins_compl_insert_bytes(&tbytes[len..]);
             }
         }
         tail::reovim_restore_orig_extmarks();
@@ -8806,14 +8711,6 @@ fn get_next_default_completion(
             } else {
                 (1, 0)
             };
-            let skip_cursor = if current && SKIP_CURSOR_ORIG_MATCH.load(Ordering::Relaxed) {
-                Some((
-                    compl_state(|s| s.completion_line.get()),
-                    compl_state(|s| s.column.get()),
-                ))
-            } else {
-                None
-            };
             let cur_line = cursor_pos(curwin()).line;
             let preinsert = reovim_ins_compl_has_preinsert();
             let filename_opt: Option<&[u8]> = if current {
@@ -8839,7 +8736,7 @@ fn get_next_default_completion(
                 start_pos,
                 compl_state(|s| s.direction.get()),
                 wrap,
-                skip_cursor,
+                None,
                 |idx, hits| {
                     for (hit_i, hit) in hits.iter().enumerate() {
                         if (hit_i & 63) == 63 {
@@ -8953,16 +8850,7 @@ fn get_next_default_completion(
         if result == 0 {
             break;
         }
-        if current
-            && ((cont & 1 != 0 && start.line == cur_pos.line && start.col == cur_pos.col)
-                || (SKIP_CURSOR_ORIG_MATCH.load(Ordering::Relaxed)
-                    && compl_state(|s| s.completion_line.get()) == cur_pos.line
-                    && (if fuzzy_collect {
-                        cur_pos.col.saturating_sub(length)
-                    } else {
-                        cur_pos.col
-                    }) == compl_state(|s| s.column.get())))
-        {
+        if current && cont & 1 != 0 && start.line == cur_pos.line && start.col == cur_pos.col {
             continue;
         }
         let filename_opt: Option<&[u8]> = if current {
