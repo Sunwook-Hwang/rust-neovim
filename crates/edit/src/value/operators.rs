@@ -152,8 +152,23 @@ fn with_option_bytes<R, const N: usize>(
     f(bytes)
 }
 
+/// Named 'cpoptions' flags (C `CPO_*`).
+pub(crate) mod cpo {
+    pub(crate) const EMPTYREGION: u8 = b'E';
+    pub(crate) const DOLLAR: u8 = b'$';
+    pub(crate) const FILTER: u8 = b'!';
+    pub(crate) const JOINCOL: u8 = b'q';
+    pub(crate) const JOINSP: u8 = b'j';
+    pub(crate) const MATCHBSL: u8 = b'M';
+    pub(crate) const REDO: u8 = b'r';
+    pub(crate) const SENTENCE_JOIN: u8 = b'J';
+    pub(crate) const YANK: u8 = b'y';
+    pub(crate) const CHANGEW: u8 = b'_';
+}
+
+/// Whether 'cpoptions' contains `flag` (one of [`cpo`]).
 #[inline]
-fn cpo_has(flag: u8) -> bool {
+pub(crate) fn cpo_has(flag: u8) -> bool {
     with_option_bytes(&crate::startup::globals_retired::p_cpo, |b| {
         b.contains(&flag)
     })
@@ -3223,7 +3238,11 @@ fn do_join(
     // Vi compatible: use the column of the first join
     // vim:             use the column of the last join
     with_cursor_mut(|cur| {
-        cur.col = if cpo_has(b'j') { currsize } else { col };
+        cur.col = if cpo_has(cpo::JOINCOL) {
+            first_line_len
+        } else {
+            col
+        };
         cur.extra = 0;
     });
     crate::cursor::check_cursor_col(crate::cursor::curwin());
@@ -3998,7 +4017,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                 // marks as if it happened.
                 break 'setmarks;
             }
-            if cpo_has(b'E') {
+            if cpo_has(cpo::EMPTYREGION) {
                 crate::input::reader::reovim_beep_flush();
             }
             return 1;
@@ -4151,7 +4170,7 @@ fn op_delete(oap: &mut OperatorArguments) -> i32 {
                     }
 
                     // if 'cpoptions' contains '$', display '$' at end of change
-                    if cpo_has(b'$')
+                    if cpo_has(cpo::DOLLAR)
                         && oap.operation == OP_CHANGE
                         && oap.end.line == cursor_pos().line
                         && !oap.visual
@@ -4599,7 +4618,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
             let mut include_line_break = false;
             // Yank can be redone when 'y' is in 'cpoptions', but not when yanking
             // for the clipboard.
-            let redo_yank = cpo_has(b'y') && !gui_yank;
+            let redo_yank = cpo_has(cpo::YANK) && !gui_yank;
 
             // Avoid a problem with unwanted linebreaks.
             reset_lbr();
@@ -4745,7 +4764,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     && oap.start.extra != oap.end.extra);
             // For delete, change and yank, it's an error to operate on an
             // empty region only when 'E' is in 'cpoptions' (Vi compatible).
-            let empty_region_error = oap.empty && cpo_has(b'E');
+            let empty_region_error = oap.empty && cpo_has(cpo::EMPTYREGION);
 
             // Force a redraw when operating on an empty Visual region, when
             // 'modifiable is off or creating a fold.
@@ -4853,7 +4872,7 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                 OP_FILTER | OP_INDENT | OP_COLON => {
                     if oap.operation == OP_FILTER {
                         // "!\r" goes to the redo buffer, or bangredo is set
-                        if cpo_has(b'!') {
+                        if cpo_has(cpo::FILTER) {
                             crate::input::buffer::retired::AppendToRedobuff(
                                 c"!\r".as_ptr().cast::<u8>(),
                             );

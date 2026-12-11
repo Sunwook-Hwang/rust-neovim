@@ -138,12 +138,7 @@ fn swap_cursor_and_visual() {
     set_visual_pos(old_cur);
 }
 
-#[inline]
-fn cpo_has(flag: u8) -> bool {
-    with_option_bytes(&crate::startup::globals_retired::p_cpo, |b| {
-        b.contains(&flag)
-    })
-}
+use crate::value::operators::{cpo, cpo_has};
 
 #[inline]
 fn selection_first_byte() -> u8 {
@@ -413,7 +408,7 @@ fn findsent(dir: i32, mut count: i32) -> i32 {
 
             // remember the line where the search started
             let startlnum = pos.line;
-            let cpo_j = cpo_has(b'J');
+            let cpo_j = cpo_has(cpo::SENTENCE_JOIN);
 
             loop {
                 // find end of sentence
@@ -1336,7 +1331,7 @@ fn current_block(
     // user wants.
     let save_cpo = swap_global::<*const core::ffi::c_char, _>(
         &crate::startup::globals_retired::p_cpo,
-        if cpo_has(b'M') { c"%M" } else { c"%" }.as_ptr(),
+        if cpo_has(cpo::MATCHBSL) { c"%M" } else { c"%" }.as_ptr(),
     );
     let mut pos = findmatch_pos(what, None);
     if pos.is_some() {

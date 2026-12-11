@@ -251,9 +251,6 @@ const K_OPT_VE_FLAG_ALL: u32 = 4;
 const K_OPT_VE_FLAG_ONEMORE: u32 = 8;
 const K_LUA: i32 = -26621;
 const K_COMMAND: i32 = -26877;
-const CPO_REDO: i32 = 114;
-const CPO_FILTER: i32 = 33;
-const CPO_JOINCOL: i32 = 113;
 const VALID_WROW: i32 = 1;
 const VALID_WCOL: i32 = 2;
 const VALID_VIRTCOL: i32 = 4;
@@ -590,7 +587,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_redo_append_cmd(p: *mut c_void
         let cap = &*p.cast::<Command>();
         let cmdchar = cap.character;
         if cmdchar == i32::from(b'/') || cmdchar == i32::from(b'?') {
-            if !super::cpo_has(CPO_REDO as u8) {
+            if !super::cpo_has(super::cpo::REDO) {
                 AppendToRedobuffLit(cap.search, -1);
             }
             AppendToRedobuff(s(c"\n"));
