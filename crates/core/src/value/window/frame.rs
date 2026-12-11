@@ -5,8 +5,8 @@ use super::{
 };
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use reovim_base::typed_refs::{
-    FieldOffset, FrameLayout, FrameRef, LiveFrame, LiveTabpageMut, LiveWindow, LiveWindowMut,
-    ScreenGridTag, TabpageRef, WinConfigTag, WindowRef, WindowTag,
+    FieldOffset, FrameLayout, FrameRef, GridViewTag, LiveFrame, LiveTabpageMut, LiveWindow,
+    LiveWindowMut, ScreenGridTag, TabpageRef, WinConfigTag, WindowRef, WindowTag,
 };
 
 /// Typed field offset for reading the embedded `Config` struct inside a live `win_T`.
@@ -5708,7 +5708,7 @@ fn ui_ext_win_viewport_live(live_win: &mut LiveWindowMut<'_>) {
     let cursor = live_win.read(win::CURSOR);
     let grid_handle = live_win
         .as_ref()
-        .sub_ref::<ScreenGridTag, c_void>(win::GRID)
+        .sub_ref::<ScreenGridTag, _>(win::GRID)
         .read(screen_grid::HANDLE);
     eval_retired::reovim_window_send_viewport(
         grid_handle,
@@ -6503,7 +6503,7 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
                 eval_retired::reovim_api_indirect_reovim_window_find_api_window(config_copy.window);
             if let Some(anchor) = LiveWindow::from_raw(anchor_ptr) {
                 let anchor_has_chars = !anchor
-                    .sub_ref::<ScreenGridTag, c_void>(win::GRID)
+                    .sub_ref::<ScreenGridTag, _>(win::GRID)
                     .read(screen_grid::CHARS)
                     .is_null();
                 if anchor.read(win::POS_CHANGED)
@@ -6515,7 +6515,7 @@ fn ui_ext_win_position_live(live_win: &mut LiveWindowMut<'_>, validate: bool) {
                 }
                 let (mut row_off, mut col_off) = (0, 0);
                 super::host::alloc_window_grid(anchor_ptr);
-                let anchor_gridview = anchor.sub_ref::<ScreenGridTag, c_void>(win::GRIDVIEW);
+                let anchor_gridview = anchor.sub_ref::<GridViewTag, _>(win::GRIDVIEW);
                 grid_ptr = super::host::adjust_grid(anchor_gridview, &mut row_off, &mut col_off);
                 row += f64::from(row_off);
                 col += f64::from(col_off);

@@ -29,10 +29,10 @@ pub(crate) const GRID: usize = 10304;
 pub(crate) const ALLOCATED_CHARACTERS: usize = 10328;
 #[inline]
 pub(crate) fn grid_start(window: reovim_state::typed_refs::WindowRef, row: i32) {
-    // SAFETY: `window` is a valid `WindowRef` and `win::GRID` is the `w_grid` field.
+    // SAFETY: `window` is a valid `WindowRef` and `win::GRIDVIEW` is its `w_grid` GridView.
     unsafe {
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
-            window.field(reovim_state::typed_refs::win::GRID).cast(),
+            window.field(reovim_state::typed_refs::win::GRIDVIEW).cast(),
             row,
         )
     }

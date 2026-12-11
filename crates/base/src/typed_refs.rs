@@ -335,6 +335,13 @@ pub type LiveScreenGrid<'a> = LiveRef<'a, ScreenGridTag>;
 /// Borrowed live mutable view of a `ScreenGrid`.
 pub type LiveScreenGridMut<'a> = LiveRefMut<'a, ScreenGridTag>;
 
+/// Marker tag for Neovim `GridView` (`win_T.w_grid`): a view onto a `ScreenGrid`
+/// with a row/col offset, distinct from the `ScreenGrid` it targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridViewTag;
+/// Borrowed live read-only view of a `GridView`.
+pub type LiveGridView<'a> = LiveRef<'a, GridViewTag>;
+
 /// Typed `ScreenGrid` field offsets.
 pub mod screen_grid {
     use super::{FieldOffset, ScreenGridTag};
@@ -2082,7 +2089,10 @@ pub mod win {
     pub const CURSORLINE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_CURSORLINE);
     pub const CURSORCOLUMN: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_CURSORCOLUMN);
-    pub const GRIDVIEW: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_GRIDVIEW);
+    /// `w_grid`: the window's `GridView` (pass this to `grid_line_start`).
+    pub const GRIDVIEW: FieldOffset<WindowTag, super::GridViewTag> =
+        FieldOffset::new(window::WIN_GRIDVIEW);
+    /// `w_grid_alloc`: the window's own `ScreenGrid`.
     pub const GRID: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_GRID);
     pub const GRID_HANDLE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::GRID_HANDLE);
     pub const GRID_CHARS: FieldOffset<WindowTag, *mut c_void> =

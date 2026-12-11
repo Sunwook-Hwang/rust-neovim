@@ -774,11 +774,11 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn adjust_grid(
-        g: reovim_base::typed_refs::LiveScreenGrid<'_>,
+        g: reovim_base::typed_refs::LiveGridView<'_>,
         r: &mut i32,
         c: &mut i32,
     ) -> *mut c_void {
-        // SAFETY: `g` is a live `ScreenGrid` and `r`/`c` are writable references on the main thread.
+        // SAFETY: `g` is a live `GridView` and `r`/`c` are writable references on the main thread.
         unsafe {
             crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(g.as_ptr().cast(), r, c).cast()
         }

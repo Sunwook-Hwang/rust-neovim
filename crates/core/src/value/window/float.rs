@@ -241,7 +241,7 @@ fn win_config_float_live(
     w: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
     cfg: &mut crate::value::abi_types::Config,
 ) {
-    use reovim_base::typed_refs::{ScreenGridTag, win};
+    use reovim_base::typed_refs::{GridViewTag, win};
     let show_status = should_show_float_statusline(
         !w.read_cstr_bytes(win::STATUSLINE).is_empty(),
         super::host::last_status_val(),
@@ -316,7 +316,7 @@ fn win_config_float_live(
     {
         row += parent.read(win::ROW);
         col += parent.read(win::COL);
-        let grid = parent.sub_ref::<ScreenGridTag, c_void>(win::GRIDVIEW);
+        let grid = parent.sub_ref::<GridViewTag, _>(win::GRIDVIEW);
         super::host::adjust_grid(grid, &mut row, &mut col);
         if dest.bufpos.line >= 0 {
             let max_line = parent
