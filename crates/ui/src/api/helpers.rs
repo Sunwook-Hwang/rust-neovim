@@ -503,13 +503,11 @@ enum ApiValue {
 
 impl ApiValue {
     /// Decodes a tagged C union [`Object`] into its active Rust variant.
-    ///
-    /// # Safety
-    /// `o.kind` must match the active initialized variant of `o.data`.
     #[inline]
-    unsafe fn decode(o: Object) -> Option<Self> {
+    fn decode(o: Object) -> Option<Self> {
         let kind = ApiObjectKind::from_raw(o.kind)?;
-        // SAFETY: `ApiObjectKind::from_raw` verified `o.kind` matches the active `o.data` field.
+        // SAFETY: An API `Object`'s `kind` names its initialized `data` field, and
+        // `ApiObjectKind::from_raw` rejected unknown kinds.
         unsafe {
             Some(match kind {
                 ApiObjectKind::Nil => Self::Nil,
@@ -688,8 +686,7 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
             set_error(err, 1, &out);
             return false;
         }
-        // SAFETY: `check_string_item_kind` verified `item.kind == ApiObjectKind::String`.
-        let Some(ApiValue::String(s)) = (unsafe { ApiValue::decode(item) }) else {
+        let Some(ApiValue::String(s)) = ApiValue::decode(item) else {
             unreachable!();
         };
         let s_bytes = string_bytes(&s);
@@ -1230,8 +1227,7 @@ pub unsafe extern "C" fn luarefs_dict(d: Dict) {
     }
 }
 pub(crate) fn bool_object(o: Object, what: &[u8], nil_value: bool, err: &mut Error) -> bool {
-    // SAFETY: `o` is a valid initialized `Object` whose `kind` matches its `data` union.
-    let decoded = unsafe { ApiValue::decode(o) };
+    let decoded = ApiValue::decode(o);
     if let Some(value) = decode_bool_value(decoded, nil_value) {
         value
     } else {
@@ -1240,8 +1236,7 @@ pub(crate) fn bool_object(o: Object, what: &[u8], nil_value: bool, err: &mut Err
     }
 }
 pub(crate) fn hl_id(o: Object, what: &[u8], err: &mut Error) -> i32 {
-    // SAFETY: `o` is a valid initialized `Object` whose `kind` matches its `data` union.
-    match unsafe { ApiValue::decode(o) } {
+    match ApiValue::decode(o) {
         Some(ApiValue::String(s)) => {
             if s.size == 0 {
                 0
