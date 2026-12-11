@@ -180,6 +180,30 @@ pub(crate) fn empty_array() -> Array {
         items: ptr::null_mut(),
     }
 }
+/// Item view of an API `Array` received from a C/Lua/RPC caller.
+pub(crate) fn array_items(arr: &Array) -> &[Object] {
+    if arr.size == 0 || arr.items.is_null() {
+        return &[];
+    }
+    // SAFETY: An API `Array` is either empty or owns `size` initialized `Object`s at `items`.
+    unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
+}
+/// Byte view of an API `String` received from a C/Lua/RPC caller.
+pub(crate) fn string_bytes(s: &String) -> &[u8] {
+    if s.size == 0 || s.data.is_null() {
+        return &[];
+    }
+    // SAFETY: An API `String` is either empty or borrows `size` readable bytes at `data`.
+    unsafe { core::slice::from_raw_parts(s.data, s.size) }
+}
+/// Pair view of an API `Dict` received from a C/Lua/RPC caller.
+pub(crate) fn dict_pairs(d: &Dict) -> &[Pair] {
+    if d.size == 0 || d.items.is_null() {
+        return &[];
+    }
+    // SAFETY: An API `Dict` is either empty or owns `size` initialized pairs at `items`.
+    unsafe { core::slice::from_raw_parts(d.items, d.size) }
+}
 pub(crate) unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     // SAFETY: Caller passes a valid NUL-terminated string pointer.
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
@@ -659,13 +683,7 @@ fn format_mark_error(deleting: bool, mark_char: u8) -> Vec<u8> {
 }
 
 pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut Error) -> bool {
-    let items = if arr.size == 0 || arr.items.is_null() {
-        &[]
-    } else {
-        // SAFETY: `arr.items` has `arr.size` initialized `Object`s.
-        unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
-    };
-    for &item in items {
+    for &item in array_items(&arr) {
         if let Err(out) = check_string_item_kind(item.kind, name) {
             set_error(err, 1, &out);
             return false;
@@ -674,12 +692,7 @@ pub(crate) fn check_strings(arr: Array, name: &[u8], no_newline: bool, err: &mut
         let Some(ApiValue::String(s)) = (unsafe { ApiValue::decode(item) }) else {
             unreachable!();
         };
-        let s_bytes = if s.size == 0 || s.data.is_null() {
-            &[]
-        } else {
-            // SAFETY: `s.data` is valid for `s.size` bytes when `s.size > 0`.
-            unsafe { core::slice::from_raw_parts(s.data, s.size) }
-        };
+        let s_bytes = string_bytes(&s);
         if let Err(out) = check_string_item_bytes(s_bytes, name, no_newline) {
             set_error(err, 1, &out);
             return false;
@@ -863,11 +876,7 @@ pub unsafe fn borrowed_n(p: *mut u8, n: usize) -> String {
 fn take_builder(arena: Option<&mut Arena>, b: &mut Builder) -> Array {
     // SAFETY: `b.array.items` holds `b.array.size` initialized `Object`s.
     unsafe {
-        let src = if b.array.size == 0 || b.array.items.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(b.array.items, b.array.size)
-        };
+        let src = array_items(&b.array);
         let result = arena_array_of(arena, src);
         if b.array.items != ptr::addr_of_mut!(b.initial).cast() {
             allocation::reovim_xfree(b.array.items.cast());
@@ -988,11 +997,7 @@ pub unsafe extern "C" fn lines(s: String, crlf: bool, arena: *mut Arena) -> Arra
     // SAFETY: `s.data` is valid for `s.size` bytes when non-empty, and `arena` is null or an
     // exclusively owned live `Arena`.
     let (input, arena) = unsafe {
-        let input = if s.size == 0 || s.data.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(s.data, s.size)
-        };
+        let input = string_bytes(&s);
         (input, arena.as_mut())
     };
     lines_of(input, crlf, arena)
@@ -1390,20 +1395,12 @@ unsafe fn key_table_slice<'a>(table: *const Key) -> &'a [Key] {
 }
 
 pub(crate) unsafe fn dict_to_key(ret: *mut c_void, hash: Hash, d: Dict, err: &mut Error) -> bool {
-    // SAFETY: `ret` points to a keydict struct matching `hash`'s `Key` descriptors, and `d` has `d.size` initialized pairs.
+    // SAFETY: `ret` points to a keydict struct matching `hash`'s `Key` descriptors.
     unsafe {
-        let pairs = if d.size == 0 || d.items.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(d.items, d.size)
-        };
+        let pairs = dict_pairs(&d);
         for pair in pairs {
             let key = pair.key;
-            let key_bytes = truncate_at_nul(if key.size == 0 || key.data.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(key.data, key.size)
-            });
+            let key_bytes = truncate_at_nul(string_bytes(&key));
             let field = hash(key.data, key.size);
             if field.is_null() {
                 key_error(err, key_bytes, false);
@@ -1861,11 +1858,7 @@ const fn empty_message() -> Message {
 pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Message {
     // SAFETY: `chunks.items` has `chunks.size` initialized `Object`s.
     unsafe {
-        let items = if chunks.size == 0 || chunks.items.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(chunks.items, chunks.size)
-        };
+        let items = array_items(&chunks);
         let mut out = OwnedMessageChunks(Vec::with_capacity(items.len()));
         for &item in items {
             if ApiObjectKind::from_raw(item.kind) != Some(ApiObjectKind::Array) {
@@ -1873,11 +1866,7 @@ pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Mes
                 return empty_message();
             }
             let a = item.data.array;
-            let parts = if a.size == 0 || a.items.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(a.items, a.size)
-            };
+            let parts = array_items(&a);
             if parts.is_empty()
                 || parts.len() > 2
                 || ApiObjectKind::from_raw(parts[0].kind) != Some(ApiObjectKind::String)

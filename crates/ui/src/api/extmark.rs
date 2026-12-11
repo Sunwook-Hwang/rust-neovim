@@ -347,22 +347,6 @@ fn decode_object(obj: Object) -> ApiValue {
     }
 }
 
-fn api_str_bytes<'a>(s: &String) -> &'a [u8] {
-    if s.size == 0 || s.data.is_null() {
-        return &[];
-    }
-    // SAFETY: Non-empty `ApiString` owns/borrows `s.size` readable bytes at `s.data`.
-    unsafe { core::slice::from_raw_parts(s.data, s.size) }
-}
-
-fn api_array_slice<'a>(arr: &Array) -> &'a [Object] {
-    if arr.size == 0 || arr.items.is_null() {
-        return &[];
-    }
-    // SAFETY: Non-empty `ApiArray` holds `arr.size` initialized `Object`s at `arr.items`.
-    unsafe { core::slice::from_raw_parts(arr.items, arr.size) }
-}
-
 fn native_vec_slice<'a, T>(vec: &NativeVec<T>) -> &'a [T] {
     if vec.size == 0 || vec.items.is_null() {
         return &[];
@@ -641,7 +625,7 @@ pub(crate) fn free_all() {
 }
 
 pub(crate) fn create_namespace(name: String) -> i64 {
-    let bytes = api_str_bytes(&name);
+    let bytes = helpers::string_bytes(&name);
     let (id, next_id) = NAMESPACES.with(|table| {
         let mut table = table.borrow_mut();
         (table.create(bytes), table.next_id)
@@ -837,7 +821,7 @@ fn get_index(
             true
         }
         ApiValue::Array(p) => {
-            let items = api_array_slice(&p);
+            let items = helpers::array_items(&p);
             if items.len() != 2 {
                 helpers::expect_cstr_bytes(err, c"mark position", b"2 Integer items", None);
                 return false;
@@ -902,7 +886,7 @@ fn get_many(
     }
     let mut filter = 1;
     if opts.present & MANY_FILTER_BIT != 0 {
-        let filter_bytes = helpers::truncate_at_nul(api_str_bytes(&opts.filter));
+        let filter_bytes = helpers::truncate_at_nul(helpers::string_bytes(&opts.filter));
         let Some(f) = parse_extmark_filter(filter_bytes) else {
             helpers::set_expected_bytes(
                 err,
@@ -1036,14 +1020,14 @@ struct ParsedChunk {
 }
 
 fn parse_chunks(chunks: Array, err: &mut Error) -> Option<Vec<ParsedChunk>> {
-    let chunk_objs = api_array_slice(&chunks);
+    let chunk_objs = helpers::array_items(&chunks);
     let mut parsed = Vec::with_capacity(chunk_objs.len());
     for &obj in chunk_objs {
         let ApiValue::Array(chunk) = decode_object(obj) else {
             helpers::expect_cstr_kind(err, c"chunk", helpers::ApiObjectKind::Array, obj.kind);
             return None;
         };
-        let chunk_items = api_array_slice(&chunk);
+        let chunk_items = helpers::array_items(&chunk);
         let Some((&first, rest)) = chunk_items.split_first() else {
             helpers::set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
             return None;
@@ -1059,7 +1043,7 @@ fn parse_chunks(chunks: Array, err: &mut Error) -> Option<Vec<ParsedChunk>> {
         let mut id = -1;
         if let Some(&hl_obj) = rest.first() {
             if let ApiValue::Array(a) = decode_object(hl_obj) {
-                let hl_items = api_array_slice(&a);
+                let hl_items = helpers::array_items(&a);
                 for (j, &item) in hl_items.iter().enumerate() {
                     id = helpers::hl_id(item, b"virt_text highlight", err);
                     if err.kind != -1 {
@@ -1180,7 +1164,7 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
     let ns = ns as u32;
     let mut scoped = true;
     if opts.present & NS_WINS_BIT != 0 {
-        let win_objs = api_array_slice(&opts.wins);
+        let win_objs = helpers::array_items(&opts.wins);
         scoped = !win_objs.is_empty();
         let mut windows = HashSet::with_capacity(win_objs.len());
         for &obj in win_objs {
@@ -1546,7 +1530,7 @@ fn parse_hl_group(
     err: &mut Error,
 ) -> bool {
     if let ApiValue::Array(arr) = decode_object(hl_group) {
-        if let Some((&first, rest)) = api_array_slice(&arr).split_first() {
+        if let Some((&first, rest)) = helpers::array_items(&arr).split_first() {
             hl.highlight = helpers::hl_id(first, b"hl_group item", err);
             if err.kind != -1 {
                 return false;
@@ -1575,7 +1559,7 @@ fn parse_virt_lines_array(
     flags: i32,
     err: &mut Error,
 ) -> Option<(Vec<Vec<ParsedChunk>>, i32)> {
-    let line_objs = api_array_slice(&virt_lines);
+    let line_objs = helpers::array_items(&virt_lines);
     let mut lines = Vec::with_capacity(line_objs.len());
     for &obj in line_objs {
         let ApiValue::Array(line_arr) = decode_object(obj) else {
@@ -1708,7 +1692,7 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
         if o.has(set_bits::BIT_CONCEAL_LINES) {
             spec.hl.flags |= HL_FLAG_CONCEAL_LINES;
             spec.has_hl = true;
-            let cl_bytes = api_str_bytes(&o.conceal_lines);
+            let cl_bytes = helpers::string_bytes(&o.conceal_lines);
             if !cl_bytes.is_empty() && cl_bytes[0] != 0 {
                 helpers::set_error(err, 1, b"conceal_lines has to be an empty string");
                 return Err(());
@@ -1718,7 +1702,7 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
             spec.parsed_vt = Some(parse_chunks(o.virt_text, err).ok_or(())?);
         }
         if o.has(set_bits::BIT_VIRT_TEXT_POS) {
-            let pos_bytes = helpers::truncate_at_nul(api_str_bytes(&o.virt_text_pos));
+            let pos_bytes = helpers::truncate_at_nul(helpers::string_bytes(&o.virt_text_pos));
             let Some(pos) = parse_virt_text_pos(pos_bytes) else {
                 helpers::invalid_cstr(err, c"virt_text_pos", Some(pos_bytes), 0, true);
                 return Err(());
@@ -1739,7 +1723,7 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
             spec.vt.flags |= VT_FLAG_REPEAT_LINEBREAK;
         }
         if o.has(set_bits::BIT_HL_MODE) {
-            let mode_bytes = helpers::truncate_at_nul(api_str_bytes(&o.hl_mode));
+            let mode_bytes = helpers::truncate_at_nul(helpers::string_bytes(&o.hl_mode));
             let Some(mode) = parse_hl_mode(mode_bytes) else {
                 helpers::invalid_cstr(err, c"hl_mode", Some(mode_bytes), 0, true);
                 return Err(());
@@ -1756,7 +1740,8 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
         }
         let mut vl_flags = i32::from(o.virt_lines_leftcol);
         if o.has(set_bits::BIT_VIRT_LINES_OVERFLOW) {
-            let overflow_bytes = helpers::truncate_at_nul(api_str_bytes(&o.virt_lines_overflow));
+            let overflow_bytes =
+                helpers::truncate_at_nul(helpers::string_bytes(&o.virt_lines_overflow));
             let Some(extra) = parse_virt_lines_overflow(overflow_bytes) else {
                 helpers::invalid_cstr(err, c"virt_lines_overflow", Some(overflow_bytes), 0, true);
                 return Err(());
@@ -1782,8 +1767,10 @@ fn set_mark(buf: i32, ns: i64, line: i64, col: i64, o: &SetOptions, err: &mut Er
         }
         if o.has(set_bits::BIT_SIGN_TEXT) {
             spec.sign.text[0] = 0;
-            if !crate::signs::encode_api_sign_text(api_str_bytes(&o.sign_text), &mut spec.sign.text)
-            {
+            if !crate::signs::encode_api_sign_text(
+                helpers::string_bytes(&o.sign_text),
+                &mut spec.sign.text,
+            ) {
                 helpers::invalid_cstr(err, c"sign_text", Some(b""), 0, true);
                 return Err(());
             }

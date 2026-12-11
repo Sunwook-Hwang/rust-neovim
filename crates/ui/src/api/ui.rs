@@ -1181,11 +1181,7 @@ fn decode_incoming_event(
             ext_wildmenu,
             wildmenu_active,
         );
-        let arg_slice = if args.size > 0 && !args.items.is_null() {
-            slice::from_raw_parts(args.items, args.size)
-        } else {
-            &[]
-        };
+        let arg_slice = helpers::array_items(&args);
         let decode_chunks = |arr: Array| -> Vec<(i32, Object)> {
             if arr.size == 0 || arr.items.is_null() {
                 return Vec::new();
@@ -1654,12 +1650,7 @@ fn set_option(
     value: Object,
     e: &mut ApiError,
 ) -> bool {
-    let key = if name.size == 0 || name.data.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller supplies a valid `ApiString` with `name.size` readable bytes.
-        unsafe { slice::from_raw_parts(name.data, name.size) }
-    };
+    let key = helpers::string_bytes(&name);
     let opt_val = UiOptionValue::from_object(value);
     let outcome = apply_ui_option(
         ui,
@@ -1735,13 +1726,7 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
         return;
     }
     let mut ui = Box::new(RemoteUi::new(id, width as i32, height as i32));
-    let opt_items = if options.size > 0 && !options.items.is_null() {
-        // SAFETY: Caller supplies an initialized `ApiDict` of `options.size` pairs.
-        unsafe { slice::from_raw_parts(options.items, options.size) }
-    } else {
-        &[]
-    };
-    for &item in opt_items {
+    for &item in helpers::dict_pairs(&options) {
         set_option(&mut ui, true, item.key, item.value, e);
         if e.kind != -1 {
             return;

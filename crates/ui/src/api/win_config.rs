@@ -571,14 +571,6 @@ fn api_str_bytes<'a>(s: &String) -> &'a [u8] {
     }
 }
 
-fn api_array_slice<'a>(arr: &Array) -> &'a [Object] {
-    if arr.size == 0 || arr.items.is_null() {
-        return &[];
-    }
-    // SAFETY: Non-empty `Array` holds `arr.size` initialized `Object`s at `arr.items`.
-    unsafe { slice::from_raw_parts(arr.items, arr.size) }
-}
-
 fn borrowed_cstrn(bytes: &[u8]) -> String {
     let size = helpers::truncate_at_nul(bytes).len();
     String {
@@ -855,11 +847,11 @@ fn parse_border(style: Object, c: &mut Config, e: &mut Error) {
                 expect_bytes(e, c"border", c"1, 2, 4, or 8 chars", None);
                 return;
             }
-            for (i, &item) in api_array_slice(&a).iter().enumerate() {
+            for (i, &item) in helpers::array_items(&a).iter().enumerate() {
                 let mut hl = 0;
                 let s = match decode_object(item) {
                     ApiValue::Array(pair) => {
-                        let pair_items = api_array_slice(&pair);
+                        let pair_items = helpers::array_items(&pair);
                         if pair_items.is_empty() || pair_items.len() > 2 {
                             expect_bytes(e, c"border", c"1 or 2-item Array", None);
                             return;
@@ -1073,7 +1065,7 @@ fn parse_config_inner(
             generate_error(wp, c"bufpos", e);
             return false;
         }
-        let Some(pos) = parse_bufpos_items(api_array_slice(&o.bufpos)) else {
+        let Some(pos) = parse_bufpos_items(helpers::array_items(&o.bufpos)) else {
             expect_bytes(e, c"bufpos", c"[row, col] array", None);
             return false;
         };

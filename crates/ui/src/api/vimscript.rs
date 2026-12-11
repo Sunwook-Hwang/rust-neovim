@@ -628,11 +628,7 @@ fn parse(
     // SAFETY: `expr`/`flags` are valid API strings, `a` is an optional live `Arena`,
     // and `viml`/`ast` FFI calls run synchronously on the main editor thread.
     unsafe {
-        let flag_bytes = if flags.data.is_null() || flags.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(flags.data, flags.size)
-        };
+        let flag_bytes = helpers::string_bytes(&flags);
         let bits = match parse_viml_flags(flag_bytes) {
             Ok(b) => b,
             Err(text) => {

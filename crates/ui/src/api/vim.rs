@@ -492,11 +492,7 @@ fn get_context(opts: &ContextOptions, arena: *mut Arena, err: &mut Error) -> Dic
         } else {
             0
         };
-        let items = if types.size == 0 || types.items.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(types.items, types.size)
-        };
+        let items = helpers::array_items(&types);
         for &o in items {
             if helpers::ApiObjectKind::from_raw(o.kind) != Some(helpers::ApiObjectKind::String) {
                 continue;
@@ -572,11 +568,7 @@ fn client_info(
 ) {
     // SAFETY: `version.items` has `version.size` initialized pairs; `arena` is caller-owned.
     unsafe {
-        let version_pairs = if version.size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(version.items, version.size)
-        };
+        let version_pairs = helpers::dict_pairs(&version);
         let has_major = version_pairs
             .iter()
             .any(|p| !p.key.data.is_null() && helpers::bytes(p.key.data) == b"major");
@@ -929,11 +921,7 @@ fn format_invalid_modifier_error(b: u8) -> Vec<u8> {
 pub(crate) fn feedkeys(keys: String, mode: String, escape: bool) {
     // SAFETY: `keys` and `mode` are valid `ApiString`s; typebuf/input globals are live on main thread.
     unsafe {
-        let mode_bytes = if mode.size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(mode.data, mode.size)
-        };
+        let mode_bytes = helpers::string_bytes(&mode);
         // Mode is length-delimited; key insertion deliberately retains Native C-string semantics.
         let parsed = parse_feedkeys_mode(mode_bytes);
         if keys.size == 0 && !parsed.execute {
@@ -1025,11 +1013,7 @@ fn input_mouse(
         crate::api::ui::may_trigger_vim_suspend_resume(false);
         let button_bytes = (!button.data.is_null()).then(|| helpers::bytes(button.data));
         let action_bytes = (!action.data.is_null()).then(|| helpers::bytes(action.data));
-        let mod_bytes = if modifier.size == 0 || modifier.data.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(modifier.data, modifier.size)
-        };
+        let mod_bytes = helpers::string_bytes(&modifier);
         (button_bytes, action_bytes, mod_bytes)
     };
     let (Some(button_bytes), Some(action_bytes)) = (button_bytes, action_bytes) else {
@@ -1289,11 +1273,7 @@ fn runtime_named(
     if opts.do_source {
         // SAFETY: `out.items` has `out.size` String objects and `c_do_source` runs on the main thread.
         unsafe {
-            let items = if out.size == 0 || out.items.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(out.items, out.size)
-            };
+            let items = helpers::array_items(&out);
             for item in items {
                 crate::runtime::retired::c_do_source(
                     item.data.string.data,
@@ -1905,11 +1885,7 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
         }
         if has_range {
             let range = opts.range;
-            let range_items = if range.size == 0 || range.items.is_null() {
-                &[]
-            } else {
-                core::slice::from_raw_parts(range.items, range.size)
-            };
+            let range_items = helpers::array_items(&range);
             if range_items.len() != 2
                 || helpers::ApiObjectKind::from_raw(range_items[0].kind)
                     != Some(helpers::ApiObjectKind::Integer)
@@ -2295,11 +2271,7 @@ fn eval_statusline(
 ) -> Dict {
     // SAFETY: Statusline evaluation, window/buffer lookup, and arena allocation run on main thread.
     unsafe {
-        let text_bytes = if text.size == 0 || text.data.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(text.data, text.size)
-        };
+        let text_bytes = helpers::string_bytes(&text);
         if !text_bytes.starts_with(b"%!") {
             let error = crate::options::reovim_check_stl_option(text.data);
             if !error.is_null() {
@@ -2740,23 +2712,11 @@ api_entry!("nvim__screenshot",nvim__screenshot,safe,(path:String)->(),screenshot
 api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,safe,()->(),invalidate_glyphs());
 api_entry!("nvim__unpack",nvim__unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object,unpack(text,arena,&mut *err));
 api_entry!("nvim_del_mark",nvim_del_mark,(name:String,err:*mut Error)->bool,{
-    let name_bytes = (!name.data.is_null()).then(|| {
-        if name.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(name.data, name.size)
-        }
-    });
+    let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
     del_mark(name, name_bytes, &mut *err)
 });
 api_entry!("nvim_get_mark",nvim_get_mark,(name:String,opts:*mut c_void,arena:*mut Arena,err:*mut Error)->Array,{
-    let name_bytes = (!name.data.is_null()).then(|| {
-        if name.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(name.data, name.size)
-        }
-    });
+    let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
     get_mark(name_bytes, opts, arena, &mut *err)
 });
 api_entry!("nvim_eval_statusline",nvim_eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict,eval_statusline(text,&*opts,arena,&mut *err));

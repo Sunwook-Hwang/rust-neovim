@@ -814,11 +814,7 @@ pub(crate) fn set_lines(
                 let rep_items = core::slice::from_raw_parts(replacement.items, n);
                 for item in rep_items {
                     let s = item.data.string;
-                    let bytes = if s.size == 0 || s.data.is_null() {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(s.data, s.size)
-                    };
+                    let bytes = helpers::string_bytes(&s);
                     encoded_lines.push(encode_memline_line(bytes));
                     inserted += s.size as isize + 1;
                 }
@@ -964,11 +960,7 @@ fn set_text(
         };
         let first_item = rep_items[0].data.string;
         let last_item = rep_items[n - 1].data.string;
-        let first_rep = if first_item.size == 0 || first_item.data.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(first_item.data, first_item.size)
-        };
+        let first_rep = helpers::string_bytes(&first_item);
         let mut owned_lines = Vec::with_capacity(n);
         owned_lines.push(build_set_text_line(
             &prefix,
@@ -979,19 +971,11 @@ fn set_text(
         if n > 1 {
             for rep in &rep_items[1..n - 1] {
                 let item = rep.data.string;
-                let item_bytes = if item.size == 0 || item.data.is_null() {
-                    &[][..]
-                } else {
-                    core::slice::from_raw_parts(item.data, item.size)
-                };
+                let item_bytes = helpers::string_bytes(&item);
                 owned_lines.push(encode_memline_line(item_bytes));
                 new_byte += item.size as isize + 1;
             }
-            let last_rep = if last_item.size == 0 || last_item.data.is_null() {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(last_item.data, last_item.size)
-            };
+            let last_rep = helpers::string_bytes(&last_item);
             owned_lines.push(build_set_text_line(&[], last_rep, &suffix));
             new_byte += last_item.size as isize + 1;
         }
@@ -1524,33 +1508,15 @@ entry!("nvim_buf_is_loaded",entry_nvim_buf_is_loaded,safe,(id:i32)->bool,is_load
 entry!("nvim_buf_delete",entry_nvim_buf_delete,(id:i32,opts:*const DeleteOptions,e:*mut Error)->(),delete(id,&*opts,&mut *e));
 entry!("nvim_buf_is_valid",entry_nvim_buf_is_valid,safe,(id:i32)->bool,is_valid(id));
 entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,(id:i32,name:String,e:*mut Error)->bool,{
-    let name_bytes = (!name.data.is_null()).then(|| {
-        if name.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(name.data, name.size)
-        }
-    });
+    let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
     del_mark(id,name,name_bytes,&mut *e)
 });
 entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:*mut Error)->bool,{
-    let name_bytes = (!name.data.is_null()).then(|| {
-        if name.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(name.data, name.size)
-        }
-    });
+    let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
     set_mark(id,name,name_bytes,line,col,opts,&mut *e)
 });
 entry_export!("nvim_buf_get_mark",entry_nvim_buf_get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array,{
-    let name_bytes = (!name.data.is_null()).then(|| {
-        if name.size == 0 {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts(name.data, name.size)
-        }
-    });
+    let name_bytes = (!name.data.is_null()).then(|| helpers::string_bytes(&name));
     get_mark(id,name_bytes,arena.as_mut(),&mut *e)
 });
 entry!("nvim__buf_stats",entry_nvim_buf_stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict,stats(id,arena.as_mut(),&mut *e));

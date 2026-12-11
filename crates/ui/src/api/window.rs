@@ -1072,11 +1072,7 @@ entry!("nvim_win_get_buf",entry_nvim_win_get_buf,(id:i32,e:*mut Error)->i32,get_
 entry!("nvim_win_set_buf",entry_nvim_win_set_buf,(id:i32,bid:i32,e:*mut Error)->(),set_buf(id,bid,&mut *e));
 entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array,get_cursor(id,a.as_mut(),&mut *e));
 entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,(id:i32,pos:Array,e:*mut Error)->(),{
-    let items = if pos.items.is_null() || pos.size == 0 {
-        &[][..]
-    } else {
-        core::slice::from_raw_parts(pos.items, pos.size)
-    };
+    let items = helpers::array_items(&pos);
     let coords = match items {
         [row_obj, col_obj] if row_obj.kind == 2 && col_obj.kind == 2 => {
             Some((row_obj.data.integer, col_obj.data.integer))

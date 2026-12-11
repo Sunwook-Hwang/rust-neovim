@@ -500,11 +500,7 @@ fn atomic(id: u64, calls: Array, a: *mut Arena, e: &mut Error) -> Array {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let call_items = if calls.size > 0 && !calls.items.is_null() {
-            core::slice::from_raw_parts(calls.items, calls.size)
-        } else {
-            &[]
-        };
+        let call_items = helpers::array_items(&calls);
         let mut failed_idx = 0usize;
         let mut malformed = false;
         for (i, &item) in call_items.iter().enumerate() {
@@ -651,11 +647,7 @@ fn write(message: String, error: bool, writeln: bool) {
     // on the main editor thread.
     unsafe {
         reovim_base::editor_globals::adjust_no_wait_return(1);
-        let bytes = if message.size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(message.data, message.size)
-        };
+        let bytes = helpers::string_bytes(&message);
         for &byte in bytes {
             if reovim_base::editor_globals::got_int() {
                 break;

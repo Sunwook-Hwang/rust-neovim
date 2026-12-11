@@ -71,28 +71,6 @@ const fn cstr_api_string(s: &'static CStr) -> String {
     bytes_to_api_string(s.to_bytes())
 }
 
-/// # Safety
-/// `s.data` must be null or valid for reading `s.size` bytes.
-unsafe fn api_str_bytes<'a>(s: String) -> &'a [u8] {
-    if s.size == 0 || s.data.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller guarantees `s.data` is valid for reading `s.size` bytes.
-        unsafe { slice::from_raw_parts(s.data, s.size) }
-    }
-}
-
-/// # Safety
-/// `arr.items` must be null or valid for reading `arr.size` `Object` values.
-unsafe fn api_array_slice<'a>(arr: Array) -> &'a [Object] {
-    if arr.size == 0 || arr.items.is_null() {
-        &[]
-    } else {
-        // SAFETY: Caller guarantees `arr.items` is valid for reading `arr.size` `Object`s.
-        unsafe { slice::from_raw_parts(arr.items, arr.size) }
-    }
-}
-
 fn builtin_commands() -> &'static [lookup::Definition] {
     // SAFETY: `lookup::commands()` points to the static `CMDNAMES` table of `CMD_SIZE` entries.
     unsafe { slice::from_raw_parts(lookup::commands(), usercmd_retired::CMD_SIZE as usize) }
@@ -442,11 +420,11 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
         let contexts = &usercmd_retired::ATTRIBUTE_CONTEXTS;
         let mut scalars = [ApiScalar::Other; 3];
-        for (dst, obj) in scalars.iter_mut().zip([o.nargs, o.range, o.count]) {
+        for (dst, obj) in scalars.iter_mut().zip([&o.nargs, &o.range, &o.count]) {
             *dst = match obj.kind {
                 1 => ApiScalar::Bool(obj.data.boolean),
                 2 => ApiScalar::Int(obj.data.integer),
-                4 => ApiScalar::Str(api_str_bytes(obj.data.string)),
+                4 => ApiScalar::Str(helpers::string_bytes(&obj.data.string)),
                 _ => ApiScalar::Other,
             };
         }
@@ -506,7 +484,7 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
                 let s = o.addr.data.string;
                 if attributes::reovim_parse_addr_type_arg(s.data, s.size as i32, &mut address) == 0
                 {
-                    let addr_text = helpers::truncate_at_nul(api_str_bytes(s));
+                    let addr_text = helpers::truncate_at_nul(helpers::string_bytes(&s));
                     helpers::invalid_cstr(e, c"addr", Some(addr_text), 0, true);
                     break 'validate;
                 }
@@ -535,7 +513,7 @@ fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e:
                         &mut completion_argument,
                     ) == 0
                     {
-                        let compl_text = helpers::truncate_at_nul(api_str_bytes(s));
+                        let compl_text = helpers::truncate_at_nul(helpers::string_bytes(&s));
                         helpers::invalid_cstr(e, c"complete", Some(compl_text), 0, true);
                         break 'validate;
                     }
@@ -1119,10 +1097,10 @@ fn format_command_line(spec: CommandLineSpec<'_>, addr_count: &mut i32) -> Built
 fn build(line: &mut *mut u8, e: &mut Exarg, info: &ParseInfo, args: Array) {
     // SAFETY: `e.cmd` is NUL-terminated and `args` holds `args.size` initialized `String` objects.
     unsafe {
-        let arg_items = api_array_slice(args);
+        let arg_items = helpers::array_items(&args);
         let mut arg_slices = Vec::with_capacity(arg_items.len());
         for item in arg_items {
-            arg_slices.push(api_str_bytes(item.data.string));
+            arg_slices.push(helpers::string_bytes(&item.data.string));
         }
         let built = format_command_line(
             CommandLineSpec {
@@ -1447,7 +1425,7 @@ fn execute(
         let mut ret = helpers::empty_string();
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
         'command: {
-            let cmd_bytes = helpers::truncate_at_nul(api_str_bytes(cmd.cmd));
+            let cmd_bytes = helpers::truncate_at_nul(helpers::string_bytes(&cmd.cmd));
             if cmd_bytes.is_empty() && !((present(1) && cmd.range.size > 0) || present(7)) {
                 helpers::expect_cstr_bytes(e, c"cmd", b"non-empty String", None);
                 break 'command;
@@ -1537,12 +1515,12 @@ fn execute(
             }
             let mut count_arg = false;
             if present(5) {
-                let cmd_args = api_array_slice(cmd.args);
+                let cmd_args = helpers::array_items(&cmd.args);
                 if cmd_args.len() == 1 && ea.argt & masks[10] != 0 && ea.argt & masks[4] == 0 {
                     let first = cmd_args[0];
                     let maybe_count = match first.kind {
                         2 if first.data.integer >= 0 => Some(first.data.integer),
-                        4 => parse_nonneg_count_str(api_str_bytes(first.data.string)),
+                        4 => parse_nonneg_count_str(helpers::string_bytes(&first.data.string)),
                         _ => None,
                     };
                     if let Some(count) = maybe_count {
@@ -1567,7 +1545,7 @@ fn execute(
                                 helpers::string(helpers::arena_string(a, bytes_to_api_string(text)))
                             }
                             4 => {
-                                if is_ascii_blank(api_str_bytes(elem.data.string)) {
+                                if is_ascii_blank(helpers::string_bytes(&elem.data.string)) {
                                     helpers::expect_cstr_bytes(
                                         e,
                                         c"command arg",
@@ -1600,7 +1578,7 @@ fn execute(
                 }
             }
             if !range_only {
-                let first_arg = if let Some(first) = api_array_slice(args).first() {
+                let first_arg = if let Some(first) = helpers::array_items(&args).first() {
                     first.data.string.data
                 } else {
                     ptr::null_mut()
@@ -1615,7 +1593,7 @@ fn execute(
                     helpers::expect_cstr_bytes(e, c"range", b"<=2 elements", None);
                     break 'command;
                 }
-                let range_items = api_array_slice(cmd.range);
+                let range_items = helpers::array_items(&cmd.range);
                 ea.addr_count = range_items.len() as i32;
                 for &item in range_items {
                     if item.kind != 2 || item.data.integer < 0 {
@@ -1668,7 +1646,7 @@ fn execute(
                 if reject_modifier(e, ea.argt & masks[1] != 0, b"register", cmd_bytes) {
                     break 'command;
                 }
-                let reg_bytes = api_str_bytes(cmd.reg);
+                let reg_bytes = helpers::string_bytes(&cmd.reg);
                 if reg_bytes.len() != 1 {
                     let actual =
                         (!cmd.reg.data.is_null()).then(|| helpers::truncate_at_nul(reg_bytes));
@@ -1741,7 +1719,10 @@ fn execute(
                     }
                     if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
                         info.modifiers.filter_force = filter.force;
-                        let pat_first = api_str_bytes(filter.pattern).first().copied().unwrap_or(0);
+                        let pat_first = helpers::string_bytes(&filter.pattern)
+                            .first()
+                            .copied()
+                            .unwrap_or(0);
                         if pat_first != 0 || filter.force {
                             info.modifiers.filter_pattern = helpers::string_cstr(filter.pattern);
                             (*info.modifiers.filter_match.as_mut_ptr()).prog =
@@ -1753,7 +1734,7 @@ fn execute(
                     }
                 }
                 let split_bytes = (mods.present & MOD_BITS[19] != 0)
-                    .then(|| helpers::truncate_at_nul(api_str_bytes(mods.split)));
+                    .then(|| helpers::truncate_at_nul(helpers::string_bytes(&mods.split)));
                 if let Err(err) =
                     apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers)
                 {
@@ -1856,11 +1837,11 @@ macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)-
 }}
 entry!("nvim_parse_cmd",entry_nvim_parse_cmd,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions,parse(input,o,a,&mut *e));
 entry_export!("nvim_cmd",entry_nvim_cmd,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String,execute(id,&*cmd,&*opts,a,&mut *e));
-entry_export!("nvim_create_user_command",entry_nvim_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_global(id,api_str_bytes(name),cmd,&mut *o,&mut *e));
-entry!("nvim_del_user_command",entry_nvim_del_user_command,(name:String,e:*mut Error)->(),delete_global(api_str_bytes(name),&mut *e));
-entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_buffer(id,bid,api_str_bytes(name),cmd,&mut *o,&mut *e));
-entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,(id:i32,name:String,e:*mut Error)->(),delete_buffer(id,api_str_bytes(name),&mut *e));
-entry!("create_user_command",entry_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->(),create(id,api_str_bytes(name),cmd,&mut *o,local,&mut *e));
+entry_export!("nvim_create_user_command",entry_nvim_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_global(id,helpers::string_bytes(&name),cmd,&mut *o,&mut *e));
+entry!("nvim_del_user_command",entry_nvim_del_user_command,(name:String,e:*mut Error)->(),delete_global(helpers::string_bytes(&name),&mut *e));
+entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->(),create_buffer(id,bid,helpers::string_bytes(&name),cmd,&mut *o,&mut *e));
+entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,(id:i32,name:String,e:*mut Error)->(),delete_buffer(id,helpers::string_bytes(&name),&mut *e));
+entry!("create_user_command",entry_create_user_command,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->(),create(id,helpers::string_bytes(&name),cmd,&mut *o,local,&mut *e));
 entry_export!("nvim_get_commands",entry_nvim_get_commands,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_global(&*o,a,&mut *e));
 entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict,get_buffer(id,&*o,a,&mut *e));
 
