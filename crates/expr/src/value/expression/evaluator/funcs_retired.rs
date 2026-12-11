@@ -116,11 +116,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::curtab;
     pub(crate) use crate::startup::globals_retired::e_api_error;
     pub(crate) use crate::startup::globals_retired::e_buffer_is_not_loaded;
-    pub(crate) use crate::startup::globals_retired::e_invalid_column_number_nr;
-    pub(crate) use crate::startup::globals_retired::e_invalid_line_number_nr;
-    pub(crate) use crate::startup::globals_retired::e_invarg2;
-    pub(crate) use crate::startup::globals_retired::e_invargNval;
-    pub(crate) use crate::startup::globals_retired::e_invargval;
     pub(crate) use crate::startup::globals_retired::empty_string_option;
     pub(crate) use crate::startup::globals_retired::firstwin;
     pub(crate) use crate::startup::globals_retired::lastbuf;
@@ -317,7 +312,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::State;
     pub(crate) use crate::startup::globals_retired::curbuf;
     pub(crate) use crate::startup::globals_retired::curwin;
-    pub(crate) use crate::startup::globals_retired::e_invarg;
     #[cfg(windows)]
     pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::startup::globals_retired::typebuf;

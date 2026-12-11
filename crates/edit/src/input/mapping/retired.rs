@@ -122,7 +122,7 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
-        (&raw const globals::e_invarg).cast()
+        reovim_base::errors::E_INVARG.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn no_mapping() -> [*const u8; 2] {

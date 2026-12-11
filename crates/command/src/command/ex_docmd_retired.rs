@@ -900,21 +900,21 @@ pub(crate) fn reovim_ex_lookup_fatal() {
 
 pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
     match RangeErrorKind::from_raw(kind) {
-        RangeErrorKind::InvalidRange => crate::startup::globals_retired::e_invrange
-            .0
+        RangeErrorKind::InvalidRange => reovim_base::errors::E_INVRANGE
             .as_ptr()
+            .cast::<u8>()
             .cast_mut(),
         RangeErrorKind::NoErrors => crate::startup::globals_retired::e_no_errors
             .0
             .as_ptr()
             .cast_mut(),
-        RangeErrorKind::NoRange => crate::startup::globals_retired::e_norange
-            .0
+        RangeErrorKind::NoRange => reovim_base::errors::E_NORANGE
             .as_ptr()
+            .cast::<u8>()
             .cast_mut(),
-        RangeErrorKind::ZeroCount => crate::startup::globals_retired::e_zerocount
-            .0
+        RangeErrorKind::ZeroCount => reovim_base::errors::E_ZEROCOUNT
             .as_ptr()
+            .cast::<u8>()
             .cast_mut(),
         RangeErrorKind::InternalInvalidDflAll => {
             crate::message::iemsg_cstr(

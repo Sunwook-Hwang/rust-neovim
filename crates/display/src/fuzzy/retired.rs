@@ -22,19 +22,19 @@ pub(crate) unsafe extern "C" fn reovim_fuzzy_native_error(
     unsafe {
         match kind {
             0 => semsg_fmt(
-                (&raw const globals_retired::e_listarg).cast(),
+                reovim_base::errors::E_LISTARG.as_ptr().cast(),
                 &[FormatArg::Str(name)],
             ),
             1 => semsg_fmt(
-                (&raw const globals_retired::e_invarg2).cast(),
+                reovim_base::errors::E_INVARG2.as_ptr().cast(),
                 &[FormatArg::Str(name)],
             ),
             2 => semsg_fmt(
-                (&raw const globals_retired::e_invargNval).cast(),
+                reovim_base::errors::E_INVARGNVAL.as_ptr().cast(),
                 &[FormatArg::Str(name), FormatArg::Str(value)],
             ),
             _ => semsg_fmt(
-                (&raw const globals_retired::e_invargval).cast(),
+                reovim_base::errors::E_INVARGVAL.as_ptr().cast(),
                 &[FormatArg::Str(name)],
             ),
         };

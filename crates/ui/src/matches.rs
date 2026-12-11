@@ -181,7 +181,7 @@ pub(crate) fn folding() -> unsafe extern "C" fn(*mut c_void, i32) -> bool {
 }
 #[inline(always)]
 pub(crate) fn trailing_error() -> *const u8 {
-    (&raw const retired::e_trailing_arg).cast()
+    reovim_base::errors::E_TRAILING_ARG.as_ptr().cast()
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]

@@ -47,10 +47,6 @@ pub(super) fn Rows() -> *mut i32 {
     crate::startup::globals_retired::Rows.get().cast()
 }
 #[inline]
-fn e_invarg2() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_invarg2).cast()
-}
-#[inline]
 fn e_noname() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_noname).cast()
 }
@@ -300,7 +296,7 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
             }
             DebugMsg::InvalidArg(arg) => {
                 semsg_fmt(
-                    &raw const (*e_invarg2()),
+                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
                     &[FormatArg::Str(arg.as_ptr().cast())],
                 );
             }

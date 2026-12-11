@@ -93,7 +93,7 @@ pub(super) fn channel_error(err: ChannelError<'_>) {
         match err {
             ChannelError::PtyDetach => {
                 semsg_fmt(
-                    (&raw const globals_retired::e_invarg2).cast(),
+                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
                     &[FormatArg::Str(
                         c"terminal/pty job cannot be detached".as_ptr().cast(),
                     )],

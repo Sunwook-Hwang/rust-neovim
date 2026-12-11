@@ -9,10 +9,7 @@ use super::{
     prepare_search_hl, prepare_search_hl_line, update_search_hl,
 };
 use crate::fold::retired::entry_hasFolding as hasFolding;
-pub(super) use crate::startup::globals_retired::{
-    curwin, e_dictreq, e_invalwindow, e_invarg2, e_invcmd, e_listarg, e_listreq, e_trailing_arg,
-    p_cpo, p_rdt,
-};
+pub(super) use crate::startup::globals_retired::{curwin, e_invalwindow, p_cpo, p_rdt};
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
 
@@ -61,7 +58,7 @@ pub static reovim_match_error_texts: Texts = Texts([
     )
     .as_ptr(),
     prid64!("E801: ID already taken: ", "").as_ptr(),
-    (&raw const e_invarg2).cast(),
+    reovim_base::errors::E_INVARG2.as_ptr().cast(),
     c"E5030: Empty list at position %d".as_ptr().cast(),
     c"E5031: List or number required at position %d"
         .as_ptr()
@@ -72,19 +69,19 @@ pub static reovim_match_error_texts: Texts = Texts([
     )
     .as_ptr(),
     prid64!("E803: ID not found: ", "").as_ptr(),
-    (&raw const e_dictreq).cast(),
+    reovim_base::errors::E_DICTREQ.as_ptr().cast(),
     (&raw const e_invalwindow).cast(),
-    (&raw const e_listreq).cast(),
+    reovim_base::errors::E_LISTREQ.as_ptr().cast(),
     c"E474: List item %d is either not a dictionary or an empty one"
         .as_ptr()
         .cast(),
     c"E474: List item %d is missing one of the required keys"
         .as_ptr()
         .cast(),
-    (&raw const e_listarg).cast(),
+    reovim_base::errors::E_LISTARG.as_ptr().cast(),
     c"E798: ID is reserved for \":match\": %d".as_ptr().cast(),
     c"E798: ID is reserved for \"match\": %d".as_ptr().cast(),
-    (&raw const e_invcmd).cast(),
+    reovim_base::errors::E_INVCMD.as_ptr().cast(),
 ]);
 
 /// The static C callback `reovim_match_folding`, ported.

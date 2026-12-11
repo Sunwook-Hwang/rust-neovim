@@ -20,9 +20,7 @@ const IOSIZE: usize = 1024 + 1;
 // HIST_COUNT
 const HIST_COUNT: usize = 5;
 
-use crate::startup::globals_retired::{
-    Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, p_hi,
-};
+use crate::startup::globals_retired::{Columns, IObuff, cmdmod, p_hi};
 
 /// Thread-local runtime state for command-line history tables (0 `SyncCell`s in `cmdhist_retired.rs`).
 struct CmdhistRuntimeState {
@@ -183,11 +181,11 @@ pub mod input_hf {
     }
     #[inline(always)]
     pub(crate) fn trailing_error() -> *const u8 {
-        (&raw const e_trailing_arg).cast()
+        reovim_base::errors::E_TRAILING_ARG.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn large_value_error() -> *const u8 {
-        (&raw const e_val_too_large).cast()
+        reovim_base::errors::E_VAL_TOO_LARGE.as_ptr().cast()
     }
 }
 

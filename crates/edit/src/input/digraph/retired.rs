@@ -28,7 +28,7 @@ pub(super) fn no_mapping_ptr() -> *mut i32 {
 }
 #[inline]
 pub(super) fn e_number_exp_ptr() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_number_exp).cast()
+    reovim_base::errors::E_NUMBER_EXP.as_ptr().cast()
 }
 #[inline]
 pub(super) fn curbuf_ptr() -> *mut *mut c_void {

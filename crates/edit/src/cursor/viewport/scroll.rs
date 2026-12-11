@@ -15,7 +15,9 @@ fn side_scroll_ptr() -> *const i64 {
 }
 #[inline]
 fn invalid_line_error_ptr() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_invalid_line_number_nr).cast()
+    reovim_base::errors::E_INVALID_LINE_NUMBER_NR
+        .as_ptr()
+        .cast()
 }
 #[inline]
 fn win_buf(win: WindowRef) -> BufferRef {

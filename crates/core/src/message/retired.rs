@@ -114,7 +114,7 @@ pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, e_invarg, main_loop,
+    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, main_loop,
     msg_grid_adj, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,
     p_verbose, rdb_flags, redir_fd, resize_events,
 };
@@ -531,7 +531,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
-        (&raw const super::e_invarg).cast()
+        reovim_base::errors::E_INVARG.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn warning_index() -> i32 {

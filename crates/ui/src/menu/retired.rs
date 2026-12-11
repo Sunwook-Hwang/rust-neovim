@@ -160,7 +160,7 @@ impl MenuTreeError<'_> {
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_translation_error() {
     unsafe {
-        emsg((&raw const globals_retired::e_invarg).cast());
+        emsg(reovim_base::errors::E_INVARG.as_ptr().cast());
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
@@ -175,7 +175,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
             );
         } else {
             crate::message::semsg_fmt(
-                (&raw const globals_retired::e_invarg2).cast(),
+                reovim_base::errors::E_INVARG2.as_ptr().cast(),
                 &[crate::message::FormatArg::Str(argument)],
             );
         }
@@ -204,13 +204,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
             }
             5 => {
                 crate::message::semsg_fmt(
-                    (&raw const globals_retired::e_invarg2).cast(),
+                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
                     &[crate::message::FormatArg::Str(argument)],
                 );
             }
             6 => {
                 crate::message::semsg_fmt(
-                    (&raw const globals_retired::e_trailing_arg).cast(),
+                    reovim_base::errors::E_TRAILING_ARG.as_ptr().cast(),
                     &[crate::message::FormatArg::Str(argument)],
                 );
             }

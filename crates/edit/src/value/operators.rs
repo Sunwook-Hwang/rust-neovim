@@ -1726,7 +1726,7 @@ fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
             retired::opfunc_cb_ptr(),
         ) == 0
         {
-            return ops_hf::e_invarg();
+            return reovim_base::errors::E_INVARG.as_ptr().cast();
         }
         ptr::null()
     }

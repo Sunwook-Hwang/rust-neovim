@@ -3079,7 +3079,7 @@ static reovim_highlight_command_error_texts: [SyncConstPtr; 14] = [
     SyncConstPtr(s(c"E415: Unexpected equal sign: %s")),
     SyncConstPtr(s(c"E423: Illegal argument")),
     SyncConstPtr(s(c"E416: Missing equal sign: %s")),
-    SyncConstPtr((&raw const globals_retired::e_invarg2).cast()),
+    SyncConstPtr(reovim_base::errors::E_INVARG2.as_ptr().cast()),
     SyncConstPtr(s(c"E417: Missing argument: %s")),
     SyncConstPtr(s(c"E418: Illegal value: %s")),
     SyncConstPtr(s(c"E419: FG color unknown")),

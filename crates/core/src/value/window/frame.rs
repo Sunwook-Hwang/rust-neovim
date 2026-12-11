@@ -3292,7 +3292,7 @@ fn check_colorcolumn(
     };
     let mut columns = [0i32; 256];
     let Ok(used) = parse_colorcolumns(input, textwidth, &mut columns) else {
-        return super::INVALID_ARGUMENT;
+        return reovim_base::errors::E_INVARG.as_ptr().cast();
     };
     let Some(mut live_win_mut) = live_win_mut else {
         return ptr::null();

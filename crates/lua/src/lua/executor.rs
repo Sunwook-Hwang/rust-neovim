@@ -1316,7 +1316,7 @@ runtime!(reovim_lua_ex_lua,(h,command:*mut crate::value::expression::evaluator::
         if (*command).address_count > 0 {
             retired::cmd_source_buffer(command.cast(), true);
         } else {
-            retired::emsg((&raw const crate::startup::globals_retired::e_argreq).cast());
+            retired::emsg(reovim_base::errors::E_ARGREQ.as_ptr().cast());
         }
         return;
     }

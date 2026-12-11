@@ -421,13 +421,13 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const
         match code {
             0 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_illvar).cast(),
+                    reovim_base::errors::E_ILLVAR.as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 )
             }
             1 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_dictkey).cast(),
+                    reovim_base::errors::E_DICTKEY.as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 )
             }
@@ -453,13 +453,13 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const
             8 => _ = emsg(c"E111: Missing ']'".as_ptr().cast()),
             9 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_trailing_arg).cast(),
+                    reovim_base::errors::E_TRAILING_ARG.as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 )
             }
             10 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_invarg2).cast(),
+                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 )
             }
@@ -471,17 +471,17 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const
             }
             12 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_illvar).cast(),
+                    reovim_base::errors::E_ILLVAR.as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 )
             }
             13 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_letwrong).cast(),
+                    reovim_base::errors::E_LETWRONG.as_ptr().cast(),
                     &[FormatArg::Str(name)],
                 )
             }
-            14 => _ = emsg((&raw const globals::e_cannot_mod).cast()),
+            14 => _ = emsg(reovim_base::errors::E_CANNOT_MOD.as_ptr().cast()),
             15 => _ = emsg(c"E996: Cannot lock a range".as_ptr().cast()),
             16 => _ = emsg(c"E996: Cannot lock a list or dict".as_ptr().cast()),
             _ => {}
@@ -492,7 +492,9 @@ pub(crate) fn reovim_lvalue_invalid_blob(value: i64) {
     // SAFETY: Main-thread error diagnostic with static NUL-terminated format string.
     unsafe {
         crate::message::semsg_fmt(
-            (&raw const globals::e_invalid_value_for_blob_nr).cast(),
+            reovim_base::errors::E_INVALID_VALUE_FOR_BLOB_NR
+                .as_ptr()
+                .cast(),
             &[crate::message::FormatArg::Signed(value)],
         );
     }
@@ -623,11 +625,11 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
         match code {
             0 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_invarg2).cast(),
+                    reovim_base::errors::E_INVARG2.as_ptr().cast(),
                     &[FormatArg::Str(text)],
                 )
             }
-            1 => _ = emsg((&raw const globals::e_invarg).cast()),
+            1 => _ = emsg(reovim_base::errors::E_INVARG.as_ptr().cast()),
             3 => _ = emsg((&raw const globals::e_invchanjob).cast()),
             4 => _ = emsg((&raw const globals::e_invchan).cast()),
             _ => {
@@ -639,7 +641,7 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
                 };
                 format_single_s(&mut buf, b"'%s' is not executable", cmd_bytes);
                 semsg_fmt(
-                    (&raw const globals::e_invargNval).cast(),
+                    reovim_base::errors::E_INVARGNVAL.as_ptr().cast(),
                     &[
                         FormatArg::Str(c"cmd".as_ptr().cast()),
                         FormatArg::Str(buf.as_ptr()),

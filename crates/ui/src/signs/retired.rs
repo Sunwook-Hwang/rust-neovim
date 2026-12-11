@@ -5,9 +5,7 @@
 //! function (checked by `tests/misc_retired_sign_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Definition, builtins, commands};
-pub(super) use crate::startup::globals_retired::{
-    e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq, e_trailing_arg,
-};
+pub(super) use crate::startup::globals_retired::e_invalid_buffer_name_str;
 use crate::{
     value::abi_types::Exarg,
     value::{List, Value},
@@ -24,17 +22,17 @@ unsafe impl<const N: usize> Sync for Texts<N> {}
 pub(super) static ERROR_TEXTS: Texts<14> = Texts([
     c"E239: Invalid sign text: %s".as_ptr().cast(),
     c"E155: Unknown sign: %s".as_ptr().cast(),
-    (&raw const e_dictreq).cast(),
+    reovim_base::errors::E_DICTREQ.as_ptr().cast(),
     c"E885: Not possible to change sign %s".as_ptr().cast(),
-    (&raw const e_invarg).cast(),
-    (&raw const e_listreq).cast(),
+    reovim_base::errors::E_INVARG.as_ptr().cast(),
+    reovim_base::errors::E_LISTREQ.as_ptr().cast(),
     c"E934: Cannot jump to a buffer that does not have a name"
         .as_ptr()
         .cast(),
     c"E159: Missing sign number".as_ptr().cast(),
-    (&raw const e_argreq).cast(),
-    (&raw const e_invarg2).cast(),
-    (&raw const e_trailing_arg).cast(),
+    reovim_base::errors::E_ARGREQ.as_ptr().cast(),
+    reovim_base::errors::E_INVARG2.as_ptr().cast(),
+    reovim_base::errors::E_TRAILING_ARG.as_ptr().cast(),
     (&raw const e_invalid_buffer_name_str).cast(),
     c"E160: Unknown sign command: %s".as_ptr().cast(),
     c"E156: Missing sign name".as_ptr().cast(),

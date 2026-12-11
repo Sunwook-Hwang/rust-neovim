@@ -51,10 +51,6 @@ impl Default for Typval {
 
 use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
-#[inline]
-fn e_invarg() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_invarg).cast()
-}
 use crate::cursor::mouse::retired::entry_setmouse as setmouse;
 use crate::cursor::plines::retired::entry_charsize_fast as charsize_fast;
 use crate::cursor::plines::retired::entry_charsize_regular as charsize_regular;
@@ -1578,10 +1574,6 @@ pub(crate) mod ops_hf {
     #[inline(always)]
     pub(crate) fn op_size() -> usize {
         OP_SIZE
-    }
-    #[inline(always)]
-    pub(crate) fn e_invarg() -> *const u8 {
-        &raw const (*super::e_invarg())
     }
     pub(crate) use super::reovim_ops_buf_line_len as buf_line_len;
     pub(crate) use super::reovim_ops_is_command_key as is_command_key;
