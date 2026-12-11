@@ -1470,6 +1470,21 @@ pub fn set_cmdline_was_last_drawn(value: bool) {
 /// command line (`escape_chars`, `" \t\\\"|"`).
 pub const ESCAPE_CHARS: &core::ffi::CStr = c" \t\\\"|";
 
+/// UI extension names (`ui_ext_names[]`) in `UIExtension` order; the first
+/// five are the global widgets a Lua `vim.ui_attach()` may request.
+pub const UI_EXT_NAMES: [&core::ffi::CStr; 10] = [
+    c"ext_cmdline",
+    c"ext_popupmenu",
+    c"ext_tabline",
+    c"ext_wildmenu",
+    c"ext_messages",
+    c"ext_linegrid",
+    c"ext_multigrid",
+    c"ext_hlstate",
+    c"ext_termcolors",
+    c"_debug_float",
+];
+
 /// Build-time fall-back for `$VIM` (`default_vim_dir`); shown by `:version`.
 pub const DEFAULT_VIM_DIR: &core::ffi::CStr = c"/usr/local/share/nvim";
 

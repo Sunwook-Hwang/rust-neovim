@@ -614,18 +614,7 @@ pub(crate) mod ui_hf {
 
     pub(crate) use crate::cursor::shape::reovim_cursor_get_mode_idx as mode_idx;
 }
-const UI_EXT_NAMES: [&core::ffi::CStr; EXT_COUNT] = [
-    c"ext_cmdline",
-    c"ext_popupmenu",
-    c"ext_tabline",
-    c"ext_wildmenu",
-    c"ext_messages",
-    c"ext_linegrid",
-    c"ext_multigrid",
-    c"ext_hlstate",
-    c"ext_termcolors",
-    c"_debug_float",
-];
+use reovim_base::editor_globals::UI_EXT_NAMES;
 
 const EMPTY_API_STRING: ApiString = ApiString {
     data: core::ptr::null_mut(),

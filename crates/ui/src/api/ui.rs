@@ -1411,18 +1411,7 @@ const UI_EXT_GLOBAL_COUNT: usize = 5;
 const UI_EXT_LINEGRID: usize = 5;
 const UI_EXT_TERMCOLORS: usize = 8;
 
-const UI_EXT_NAMES: [&CStr; 10] = [
-    c"ext_cmdline",
-    c"ext_popupmenu",
-    c"ext_tabline",
-    c"ext_wildmenu",
-    c"ext_messages",
-    c"ext_linegrid",
-    c"ext_multigrid",
-    c"ext_hlstate",
-    c"ext_termcolors",
-    c"_debug_float",
-];
+use reovim_base::editor_globals::UI_EXT_NAMES;
 
 #[derive(Clone, Copy)]
 enum UiOptionValue {

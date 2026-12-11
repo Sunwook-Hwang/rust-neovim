@@ -1271,18 +1271,6 @@ pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static topframe: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static tpf_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static typebuf: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
-pub static ui_ext_names: [MutPtr; 10] = [
-    cstr_mut(b"ext_cmdline\0"),
-    cstr_mut(b"ext_popupmenu\0"),
-    cstr_mut(b"ext_tabline\0"),
-    cstr_mut(b"ext_wildmenu\0"),
-    cstr_mut(b"ext_messages\0"),
-    cstr_mut(b"ext_linegrid\0"),
-    cstr_mut(b"ext_multigrid\0"),
-    cstr_mut(b"ext_hlstate\0"),
-    cstr_mut(b"ext_termcolors\0"),
-    cstr_mut(b"_debug_float\0"),
-];
 pub static ve_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static vop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
