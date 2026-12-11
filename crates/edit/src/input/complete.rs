@@ -8692,7 +8692,10 @@ fn get_next_default_completion(
         } else {
             true
         };
-        if leader_eligible {
+        // #163: the WordIndex fuzzy path ranks and walks matches differently from nvim and
+        // crashed on a second CTRL-N/CTRL-P; fuzzy collection uses the search path below until
+        // the index reproduces nvim's fuzzy collect order.
+        if leader_eligible && !fuzzy_collect {
             let min_word_len = if fuzzy_collect {
                 1
             } else if leader_slice.len() <= 1 {
