@@ -275,7 +275,7 @@ pub(crate) fn check_moved(win: WindowRef) {
 }
 pub(crate) fn validate_vcol(win: WindowRef) {
     check_moved(win);
-    if super::win_flags_get(win) & 4 != 0 {
+    if super::win_flags_get(win) & super::VALID_VIRTCOL != 0 {
         return;
     }
     let mut vcol = super::win_read(win, win::VIRTUAL_COLUMN);
@@ -284,7 +284,7 @@ pub(crate) fn validate_vcol(win: WindowRef) {
     });
     super::win_write(win, win::VIRTUAL_COLUMN, vcol);
     redraw_column(win);
-    super::win_flags_or(win, 4);
+    super::win_flags_or(win, super::VALID_VIRTCOL);
 }
 pub(super) fn validate_height(win: WindowRef) {
     check_moved(win);

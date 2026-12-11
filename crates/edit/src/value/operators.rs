@@ -1672,7 +1672,7 @@ fn reset_lbr() -> bool {
     }
     // changing 'linebreak' may require w_virtcol to be updated
     crate::cursor::win_write(w, lbr_field, 0);
-    crate::cursor::win_flags_and_not(w, 0x01 | 0x02 | 0x08);
+    crate::cursor::win_flags_and_not(w, crate::cursor::VALID_DISPLAY_COLUMNS);
     true
 }
 export!(safe reovim_reset_lbr,reset_lbr,() -> bool);
@@ -1690,7 +1690,7 @@ fn restore_lbr(lbr_saved: bool) {
 
     // changing 'linebreak' may require w_virtcol to be updated
     crate::cursor::win_write(w, lbr_field, 1);
-    crate::cursor::win_flags_and_not(w, 0x01 | 0x02 | 0x08);
+    crate::cursor::win_flags_and_not(w, crate::cursor::VALID_DISPLAY_COLUMNS);
 }
 export!(safe reovim_restore_lbr,restore_lbr,(lbr_saved:bool) -> ());
 

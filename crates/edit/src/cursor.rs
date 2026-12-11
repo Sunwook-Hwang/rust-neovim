@@ -23,9 +23,9 @@ const VE_FLAG_ALL: u32 = 4;
 const VE_FLAG_ONEMORE: u32 = 8;
 
 /// Window `w_valid` bitflags invalidated when cursor or `w_leftcol` changes.
-const VALID_WROW: i32 = 1;
-const VALID_WCOL: i32 = 2;
-const VALID_VIRTCOL: i32 = 4;
+pub(crate) const VALID_WROW: i32 = 1;
+pub(crate) const VALID_WCOL: i32 = 2;
+pub(crate) const VALID_VIRTCOL: i32 = 4;
 const VALID_CHEIGHT: i32 = 8;
 const VALID_CROW: i32 = 16;
 const VALID_BOTLINE_AP: i32 = 128;
@@ -711,6 +711,10 @@ pub(crate) fn win_flags_get(w: WindowRef) -> i32 {
 pub(crate) fn win_flags_or(w: WindowRef, mask: i32) {
     win_write(w, win::VALID, win_flags_get(w) | mask);
 }
+/// Everything that depends on how wide the cursor line's text displays ('linebreak',
+/// 'showbreak', ...): the cursor's screen row/column and its virtual column.
+pub(crate) const VALID_DISPLAY_COLUMNS: i32 = VALID_WROW | VALID_WCOL | VALID_VIRTCOL;
+
 #[inline]
 pub(crate) fn win_flags_and_not(w: WindowRef, mask: i32) {
     win_write(w, win::VALID, win_flags_get(w) & !mask);
