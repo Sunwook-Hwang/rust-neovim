@@ -255,14 +255,12 @@ pub(super) fn reovim_status_tabline_event(
 }
 /// `local ? _(msg_loclist) : _(msg_qflist)`
 pub(super) fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
-    // SAFETY: `msg_loclist` and `msg_qflist` are process-lifetime static C string pointers.
-    unsafe {
-        if local {
-            *(&raw const globals_retired::msg_loclist).cast::<*mut u8>()
-        } else {
-            *(&raw const globals_retired::msg_qflist).cast::<*mut u8>()
-        }
-    }
+    let name = if local {
+        c"[Location List]"
+    } else {
+        c"[Quickfix List]"
+    };
+    name.as_ptr().cast_mut().cast()
 }
 /// `_(text)`
 pub(super) fn reovim_status_translate_message(text: *const u8) -> *mut u8 {

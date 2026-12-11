@@ -449,8 +449,6 @@ pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
 ]));
 pub static msg_grid_adj: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static msg_list: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static msg_loclist: MutPtr = cstr_mut(b"[Location List]\0");
-pub static msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
 pub static namedfm: SyncCell<Align8<1728>> = SyncCell::new(Align8([0; 1728]));
 pub static namespace_ids: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0; 40]));
