@@ -11,11 +11,12 @@ use crate::{
 use core::{ffi::CStr, ptr};
 
 pub fn reovim_get_lib_dir() -> *mut u8 {
-    // SAFETY: Main-thread read of global `default_lib_dir` and executable path prefix.
+    let default_dir = reovim_base::editor_globals::DEFAULT_LIB_DIR;
+    // SAFETY: `default_dir` is a NUL-terminated constant; the exe prefix is
+    // written into a local buffer of `path_limit()` bytes.
     unsafe {
-        let default_dir = crate::startup::globals_retired::default_lib_dir.0;
-        if !default_dir.is_null() && *default_dir != 0 && reovim_os_isdir(default_dir) {
-            return xstrdup(default_dir);
+        if !default_dir.is_empty() && reovim_os_isdir(default_dir.as_ptr().cast()) {
+            return xstrdup(default_dir.as_ptr().cast());
         }
         let mut path = vec![0; path_limit()];
         reovim_vim_get_prefix_from_exepath(path.as_mut_ptr());

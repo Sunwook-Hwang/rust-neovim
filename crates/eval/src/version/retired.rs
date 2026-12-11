@@ -189,8 +189,8 @@ pub unsafe extern "C-unwind" fn list_lua_version() {
 }
 
 pub unsafe extern "C-unwind" fn list_version() {
-    // SAFETY: Version strings and default path globals remain live static C strings on the main thread.
-    let (long, build_type, versions, vim_dir, runtime_dir) = unsafe {
+    // SAFETY: Version strings remain live static C strings on the main thread.
+    let (long, build_type, versions) = unsafe {
         let ver_ptrs = *Versions.get();
         let versions = [
             CStr::from_ptr(ver_ptrs[0].cast()),
@@ -199,30 +199,10 @@ pub unsafe extern "C-unwind" fn list_version() {
             CStr::from_ptr(ver_ptrs[3].cast()),
             CStr::from_ptr(ver_ptrs[4].cast()),
         ];
-        let vim_ptr = *globals_retired::default_vim_dir
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
-        let runtime_ptr = *globals_retired::default_vimruntime_dir
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
-        let vim_dir = if vim_ptr.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(vim_ptr.cast()))
-        };
-        let runtime_dir = if runtime_ptr.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(runtime_ptr.cast()))
-        };
         (
             CStr::from_ptr((*longVersion.get()).cast()),
             CStr::from_ptr((*version_buildtype.get()).cast()),
             versions,
-            vim_dir,
-            runtime_dir,
         )
     };
     let info = VersionInfo {
@@ -231,8 +211,8 @@ pub unsafe extern "C-unwind" fn list_version() {
         versions,
         cflags: None,
         sys_vimrc: Some(c"$VIM/sysinit.vim"),
-        vim_dir,
-        runtime_dir,
+        vim_dir: Some(reovim_base::editor_globals::DEFAULT_VIM_DIR),
+        runtime_dir: Some(reovim_base::editor_globals::DEFAULT_VIMRUNTIME_DIR),
     };
     display::reovim_list_version(&info);
 }

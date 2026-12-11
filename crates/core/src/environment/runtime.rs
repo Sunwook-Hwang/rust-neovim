@@ -1,6 +1,8 @@
 //! Discovery of the runtime installation and executable search paths.
 use super::access::{getenv_bytes, reovim_os_getenv, reovim_os_setenv};
-use crate::allocation::{xmemdupz, xstrdup};
+use crate::allocation::xmemdupz;
+#[cfg(windows)]
+use crate::allocation::xstrdup;
 use crate::filesystem::reovim_os_isdir as os_isdir;
 use crate::paths::{after_pathsep, path_tail, path_tail_with_sep};
 use crate::text::reovim_text_strlcpy;
@@ -224,17 +226,11 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         if !runtime && key != c"VIM" {
             return ptr::null_mut();
         }
-        let default_vim_dir = *crate::startup::globals_retired::default_vim_dir
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let default_vimruntime_dir = *crate::startup::globals_retired::default_vimruntime_dir
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
+        let default_vim_dir = reovim_base::editor_globals::DEFAULT_VIM_DIR.to_bytes();
+        let default_vimruntime_dir = reovim_base::editor_globals::DEFAULT_VIMRUNTIME_DIR.to_bytes();
         let mut path: *mut u8 = ptr::null_mut();
         if runtime
-            && *default_vimruntime_dir == 0
+            && default_vimruntime_dir.is_empty()
             && let Some(dir) = getenv_bytes(c"VIM")
         {
             let chosen = vim_runtime_dir_bytes(&dir).unwrap_or(dir);
@@ -244,14 +240,14 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
             path = installed_path(runtime);
         }
         if path.is_null() && runtime {
-            if *default_vimruntime_dir != 0 {
-                path = xstrdup(default_vimruntime_dir);
-            } else if *default_vim_dir != 0 {
-                let default_bytes = CStr::from_ptr(default_vim_dir.cast()).to_bytes();
-                path = match vim_runtime_dir_bytes(default_bytes) {
-                    Some(rt) => xmemdupz(rt.as_ptr().cast(), rt.len()).cast(),
-                    None => xstrdup(default_vim_dir),
-                };
+            let chosen = if !default_vimruntime_dir.is_empty() {
+                Some(default_vimruntime_dir.to_vec())
+            } else {
+                vim_runtime_dir_bytes(default_vim_dir)
+                    .or_else(|| (!default_vim_dir.is_empty()).then(|| default_vim_dir.to_vec()))
+            };
+            if let Some(dir) = chosen {
+                path = xmemdupz(dir.as_ptr().cast(), dir.len()).cast();
             }
         }
         if !path.is_null() {

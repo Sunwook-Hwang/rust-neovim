@@ -1466,6 +1466,17 @@ pub fn set_cmdline_was_last_drawn(value: bool) {
     CMDLINE_WAS_LAST_DRAWN.store(value, Ordering::Relaxed);
 }
 
+/// Build-time fall-back for `$VIM` (`default_vim_dir`); shown by `:version`.
+pub const DEFAULT_VIM_DIR: &core::ffi::CStr = c"/usr/local/share/nvim";
+
+/// Build-time fall-back for `$VIMRUNTIME` (`default_vimruntime_dir`); empty
+/// means "derive it from [`DEFAULT_VIM_DIR`]".
+pub const DEFAULT_VIMRUNTIME_DIR: &core::ffi::CStr = c"";
+
+/// Build-time library directory (`default_lib_dir`), tried before the
+/// executable-relative `lib/nvim`.
+pub const DEFAULT_LIB_DIR: &core::ffi::CStr = c"/usr/local/lib/nvim";
+
 /// Whether `$VIM` was set by Nvim (`didset_vim`).
 #[inline]
 pub fn didset_vim() -> bool {
