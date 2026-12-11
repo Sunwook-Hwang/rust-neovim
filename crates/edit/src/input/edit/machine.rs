@@ -442,8 +442,8 @@ fn error(which: i32) {
     unsafe {
         crate::input::buffer::host::error(core::ffi::CStr::from_ptr(
             ([
-                (&raw const crate::startup::globals_retired::e_sandbox).cast(),
-                (&raw const crate::startup::globals_retired::e_textlock).cast(),
+                reovim_base::errors::E_SANDBOX.as_ptr().cast(),
+                reovim_base::errors::E_TEXTLOCK.as_ptr().cast(),
             ])[usize::from(which != 0)],
         ));
     }

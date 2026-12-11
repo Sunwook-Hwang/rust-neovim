@@ -25,7 +25,7 @@ use crate::{
     },
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString},
     event::unpacker::Handler,
-    startup::globals_retired::{e_textlock, textlock},
+    startup::globals_retired::textlock,
 };
 use core::ffi::c_void;
 
@@ -121,7 +121,7 @@ unsafe fn handle_check_textlock(error: *mut ApiError, allow_cmdwin: bool) -> boo
                 error,
                 0,
                 c"%s".as_ptr().cast(),
-                (&raw const e_textlock).cast::<u8>(),
+                reovim_base::errors::E_TEXTLOCK.as_ptr().cast::<u8>(),
             );
             return true;
         }

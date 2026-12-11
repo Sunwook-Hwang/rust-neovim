@@ -147,9 +147,6 @@ const _: () = assert!(size_of::<PrintMessage>() == 24);
 const _: () = assert!(size_of::<ApiObject>() == 32);
 const _: () = assert!(size_of::<GArray>() == 24);
 
-/// `e_outofmem` (errors.h): Rust copy of the message text.
-pub(super) const E_OUTOFMEM: &core::ffi::CStr = c"E41: Out of memory!";
-
 pub(super) const fn s(text: &core::ffi::CStr) -> *const u8 {
     text.as_ptr().cast()
 }

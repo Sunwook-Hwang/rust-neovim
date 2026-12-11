@@ -43,7 +43,7 @@ use crate::{
         c_get_text_locked_msg as get_text_locked_msg, c_text_locked as text_locked,
     },
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString},
-    startup::globals_retired::{e_textlock, textlock},
+    startup::globals_retired::textlock,
 };
 use core::ffi::c_void;
 
@@ -254,7 +254,7 @@ unsafe fn nlua_api_prologue_flags_slow(
                 err,
                 0,
                 c"%s".as_ptr().cast(),
-                (&raw const e_textlock).cast::<u8>(),
+                reovim_base::errors::E_TEXTLOCK.as_ptr().cast::<u8>(),
             );
             return false;
         }

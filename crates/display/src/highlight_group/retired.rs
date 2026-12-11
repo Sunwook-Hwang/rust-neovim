@@ -3066,9 +3066,17 @@ static color_numbers_8: [i32; 28] = [
 
 static reovim_highlight_error_texts: [SyncConstPtr; 4] = [
     SyncConstPtr(s(c"E669: Unprintable character in group name")),
-    SyncConstPtr((&raw const globals_retired::e_highlight_group_name_invalid_char).cast()),
+    SyncConstPtr(
+        reovim_base::errors::E_HIGHLIGHT_GROUP_NAME_INVALID_CHAR
+            .as_ptr()
+            .cast(),
+    ),
     SyncConstPtr(s(c"E849: Too many highlight and syntax groups")),
-    SyncConstPtr((&raw const globals_retired::e_highlight_group_name_too_long).cast()),
+    SyncConstPtr(
+        reovim_base::errors::E_HIGHLIGHT_GROUP_NAME_TOO_LONG
+            .as_ptr()
+            .cast(),
+    ),
 ];
 
 static reovim_highlight_command_error_texts: [SyncConstPtr; 14] = [

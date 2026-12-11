@@ -82,9 +82,9 @@ pub fn reovim_cmdpreview_get_ns() -> i32 {
 }
 pub fn reovim_get_text_locked_msg() -> *const u8 {
     if reovim_base::editor_globals::cmdwin_type() != 0 {
-        (&raw const globals_retired::e_cmdwin).cast()
+        reovim_base::errors::E_CMDWIN.as_ptr().cast()
     } else {
-        (&raw const globals_retired::e_textlock).cast()
+        reovim_base::errors::E_TEXTLOCK.as_ptr().cast()
     }
 }
 safe_internal_boundary!(reovim_text_locked_msg,()->(), {crate::options::retired::error_message(crate::options::retired::translate(reovim_get_text_locked_msg()))});

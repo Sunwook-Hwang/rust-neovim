@@ -554,8 +554,7 @@ pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
             return true;
         }
         if interrupted {
-            let err = CStr::from_ptr((&raw const crate::startup::globals_retired::e_interr).cast());
-            crate::message::emsg_cstr(err);
+            crate::message::emsg_cstr(reovim_base::errors::E_INTERR);
             return true;
         }
     }

@@ -1449,11 +1449,7 @@ fn can_move(wref: LiveWindow<'_>, tp: *mut c_void, e: &mut Error) -> bool {
             != 0
             || crate::command::lifecycle::reovim_cmd_expression_locked()
         {
-            fail(
-                e,
-                0,
-                helpers::truncate_at_nul(&crate::startup::globals_retired::e_textlock.0),
-            );
+            fail(e, 0, reovim_base::errors::E_TEXTLOCK.to_bytes());
             return false;
         }
         if crate::value::window::host::is_window_aucmd(wref) {
@@ -1463,11 +1459,7 @@ fn can_move(wref: LiveWindow<'_>, tp: *mut c_void, e: &mut Error) -> bool {
         if win == crate::value::window::host::command_win_ptr()
             || win == crate::value::window::host::cmdwin_old_win_ptr()
         {
-            fail(
-                e,
-                0,
-                helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
-            );
+            fail(e, 0, reovim_base::errors::E_CMDWIN.to_bytes());
             return false;
         }
         true
@@ -1516,11 +1508,7 @@ fn open_window(bid: i32, enter: bool, o: &Options, e: &mut Error) -> i32 {
     if (reovim_base::editor_globals::cmdwin_type() != 0 && enter)
         || b.as_ptr() == crate::value::window::host::cmdwin_buffer_ptr()
     {
-        fail(
-            e,
-            0,
-            helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
-        );
+        fail(e, 0, reovim_base::errors::E_CMDWIN.to_bytes());
         return 0;
     }
     let mut c = defaults();

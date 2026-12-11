@@ -113,7 +113,6 @@ pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 #[cfg(not(test))]
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-pub(super) use crate::startup::globals_retired::e_intern2;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, main_loop,
     msg_grid_adj, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more, p_report, p_tbidi,

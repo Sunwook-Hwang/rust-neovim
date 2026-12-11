@@ -481,7 +481,7 @@ pub(super) fn source_message(kind: i32, name: Option<&CStr>) {
                 }
             }
             4 => {
-                emsg((&raw const crate::startup::globals_retired::e_interr).cast());
+                emsg(reovim_base::errors::E_INTERR.as_ptr().cast());
             }
             _ => {}
         }

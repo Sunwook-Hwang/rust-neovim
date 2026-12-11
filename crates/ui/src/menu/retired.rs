@@ -130,7 +130,6 @@ impl MenuTreeError<'_> {
         let fixed = |text: &CStr| {
             crate::message::emsg_cstr(text);
         };
-        let shared = |text: &'static [u8]| CStr::from_bytes_until_nul(text).unwrap_or_default();
         let named = |format: &CStr, text: &[u8]| {
             let text = text.split(|&b| b == 0).next().unwrap_or_default();
             let text = std::ffi::CString::new(text).unwrap_or_default();
@@ -144,17 +143,13 @@ impl MenuTreeError<'_> {
         };
         match self {
             Self::NotSubmenu => fixed(c"E327: Part of menu-item path is not sub-menu"),
-            Self::OtherMode => fixed(shared(
-                &globals_retired::e_menu_only_exists_in_another_mode.0,
-            )),
+            Self::OtherMode => fixed(reovim_base::errors::E_MENU_ONLY_EXISTS_IN_ANOTHER_MODE),
             Self::NoMenu(part) => named(c"E329: No menu \"%s\"", part),
             Self::NotItem => fixed(c"E333: Menu path must lead to a menu item"),
             Self::NotFound(path) => named(c"E334: Menu not found: %s", path),
             Self::PathNotSubmenu => fixed(c"E336: Menu path must lead to a sub-menu"),
             Self::NotFoundCheckNames => fixed(c"E337: Menu not found - check menu names"),
-            Self::Locked => fixed(shared(
-                &globals_retired::e_cannot_change_menus_while_listing.0,
-            )),
+            Self::Locked => fixed(reovim_base::errors::E_CANNOT_CHANGE_MENUS_WHILE_LISTING),
         }
     }
 }

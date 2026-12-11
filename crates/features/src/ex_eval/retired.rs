@@ -264,7 +264,7 @@ extern "C" fn reovim_exception_interrupt_throws() -> bool {
 }
 
 extern "C" fn reovim_pending_interrupt() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_interr).cast::<u8>()
+    reovim_base::errors::E_INTERR.as_ptr().cast()
 }
 
 extern "C" fn reovim_pending_errors_throw() -> bool {

@@ -904,9 +904,9 @@ pub(crate) extern "C-unwind" fn reovim_ex_range_error(kind: i32) -> *mut u8 {
             .as_ptr()
             .cast::<u8>()
             .cast_mut(),
-        RangeErrorKind::NoErrors => crate::startup::globals_retired::e_no_errors
-            .0
+        RangeErrorKind::NoErrors => reovim_base::errors::E_NO_ERRORS
             .as_ptr()
+            .cast::<u8>()
             .cast_mut(),
         RangeErrorKind::NoRange => reovim_base::errors::E_NORANGE
             .as_ptr()
@@ -1211,9 +1211,9 @@ pub(crate) extern "C" fn reovim_dispatch_modifiable(buffer: *const c_void) -> bo
 
 pub(crate) fn reovim_dispatch_locked_message() -> *const u8 {
     if reovim_base::editor_globals::cmdwin_type() != 0 {
-        crate::startup::globals_retired::e_cmdwin.0.as_ptr()
+        reovim_base::errors::E_CMDWIN.as_ptr().cast::<u8>()
     } else {
-        crate::startup::globals_retired::e_textlock.0.as_ptr()
+        reovim_base::errors::E_TEXTLOCK.as_ptr().cast::<u8>()
     }
 }
 
@@ -1254,7 +1254,7 @@ impl EditingErrorKind {
                 .cast(),
             Self::EmptyBuffer => reovim_base::errors::E_EMPTY_BUFFER.as_ptr().cast::<u8>(),
             Self::EndOfFile => c"E501: At end-of-file".as_ptr().cast(),
-            Self::AutocmdClose => crate::startup::globals_retired::e_autocmd_close.0.as_ptr(),
+            Self::AutocmdClose => reovim_base::errors::E_AUTOCMD_CLOSE.as_ptr().cast::<u8>(),
         }
     }
 }

@@ -58,10 +58,6 @@ const E_ABBREVIATION_EXISTS: *const u8 = s(c"E226: Abbreviation already exists f
 const E_MAPPING_EXISTS: *const u8 = s(c"E227: Mapping already exists for %s");
 const E_MAPSET_ENTRIES_MISSING: *const u8 = s(c"E460: Entries missing in mapset() dict argument");
 const E_ILLEGAL_MAP_MODE: *const u8 = s(c"E1276: Illegal map mode string: '%s'");
-// `e_nomap` and `e_noabbr` of errors.h, by text: the table only hands them to `emsg`, so
-// Rust copies replace two extern C statics.
-const E_NOMAP: *const u8 = s(c"E31: No such mapping");
-const E_NOABBR: *const u8 = s(c"E24: No such abbreviation");
 
 /// `sizeof(estack_T)` and `offsetof(estack_T, es_lnum)` for `SOURCING_LNUM`.
 const ESTACK_SIZE: usize = 32;
@@ -126,7 +122,10 @@ pub(crate) mod host_retired {
     }
     #[inline(always)]
     pub(crate) fn no_mapping() -> [*const u8; 2] {
-        [E_NOMAP, E_NOABBR]
+        [
+            s(reovim_base::errors::E_NOMAP),
+            s(reovim_base::errors::E_NOABBR),
+        ]
     }
     #[inline(always)]
     pub(crate) fn missing_entries() -> *const u8 {

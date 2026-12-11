@@ -204,7 +204,7 @@ unsafe fn fast_call(state: *mut State, nargs: i32, mut nresults: i32, flags: i32
             if status == crate::lua::converter::executor::retired::LUA_ERRMEM
                 && flags & crate::lua::converter::executor::retired::LUVF_CALLBACK_NOEXIT == 0
             {
-                retired::preserve_exit(retired::s(retired::E_OUTOFMEM).cast());
+                retired::preserve_exit(retired::s(reovim_base::errors::E_OUTOFMEM).cast());
             }
             let text = dup_error_cstring(get_error_bytes(&lua));
             retired::queue(false, retired::nlua_luv_error_event, text, ptr::null_mut());
@@ -241,7 +241,7 @@ unsafe fn thread_call(
                     retired::fprintf(
                         retired::stderr,
                         retired::s(c"%s\n"),
-                        retired::s(retired::E_OUTOFMEM),
+                        retired::s(reovim_base::errors::E_OUTOFMEM),
                     );
                     drop(OwnedLuaState::from_stack(lua));
                     retired::pthread_exit(ptr::null_mut());

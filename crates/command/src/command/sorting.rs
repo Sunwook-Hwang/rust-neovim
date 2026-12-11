@@ -172,7 +172,7 @@ fn sort_error(kind: i32, text: *const u8) {
                 crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
             }
             _ => {
-                crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
+                crate::message::emsg(reovim_base::errors::E_INTERR.as_ptr().cast());
             }
         }
     }

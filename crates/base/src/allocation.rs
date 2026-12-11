@@ -161,7 +161,7 @@ pub mod ops {
 
     #[inline(always)]
     pub fn out_of_memory() -> *const u8 {
-        (&raw const crate::startup::globals_retired::e_outofmem).cast::<u8>()
+        crate::errors::E_OUTOFMEM.as_ptr().cast()
     }
 
     #[inline(always)]

@@ -34,10 +34,7 @@ fn global_message(kind: i32, pattern: *const u8) {
     unsafe {
         match kind {
             0 => {
-                crate::message::reovim_msg(
-                    (&raw const crate::startup::globals_retired::e_interr).cast(),
-                    0,
-                );
+                crate::message::reovim_msg(reovim_base::errors::E_INTERR.as_ptr().cast(), 0);
             }
             1 => {
                 crate::message::smsg_fmt(

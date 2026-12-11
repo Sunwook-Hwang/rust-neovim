@@ -331,10 +331,7 @@ fn window_object(handle: i32) -> Object {
 }
 
 fn emit_cmdwin_error(e: &mut Error) {
-    error(
-        e,
-        helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
-    );
+    error(e, reovim_base::errors::E_CMDWIN.to_bytes());
 }
 
 fn win_set_buf_live(win: LiveWindow<'_>, buf: LiveBuffer<'_>, e: &mut Error) {

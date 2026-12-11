@@ -264,7 +264,7 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn command_window_error() -> *const u8 {
-        ((&raw const crate::startup::globals_retired::e_cmdwin).cast::<u8>())
+        (reovim_base::errors::E_CMDWIN.as_ptr().cast())
     }
     #[inline(always)]
     pub(crate) fn terminal_bits() -> [u64; 2] {
@@ -2145,11 +2145,7 @@ fn open_terminal(id: i32, opts: &mut TerminalOptions, err: &mut Error) -> i64 {
     };
     let b = bref.as_ptr();
     if b == crate::value::window::host::cmdwin_buffer_ptr() {
-        helpers::set_error(
-            err,
-            0,
-            helpers::truncate_at_nul(&crate::startup::globals_retired::e_cmdwin.0),
-        );
+        helpers::set_error(err, 0, reovim_base::errors::E_CMDWIN.to_bytes());
         return 0;
     }
     // SAFETY: `bref` is a live loaded buffer on the main thread; terminal/channel setup runs on main thread.

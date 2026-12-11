@@ -104,3 +104,34 @@ pub static E_STREAMKEY: &CStr =
     c"E5210: dict key '%s' already set for buffered stream in channel %llu";
 /// `e_invalwindow`
 pub static E_INVALWINDOW: &CStr = c"E957: Invalid window number";
+/// `e_autocmd_close`
+pub static E_AUTOCMD_CLOSE: &CStr = c"E813: Cannot close autocmd window";
+/// `e_cannot_change_menus_while_listing`
+pub static E_CANNOT_CHANGE_MENUS_WHILE_LISTING: &CStr = c"E1310: Cannot change menus while listing";
+/// `e_cannot_define_autocommands_for_all_events`
+pub static E_CANNOT_DEFINE_AUTOCOMMANDS_FOR_ALL_EVENTS: &CStr =
+    c"E1155: Cannot define autocommands for ALL events";
+/// `e_cmdwin`
+pub static E_CMDWIN: &CStr = c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits";
+/// `e_highlight_group_name_invalid_char`
+pub static E_HIGHLIGHT_GROUP_NAME_INVALID_CHAR: &CStr = c"E5248: Invalid character in group name";
+/// `e_highlight_group_name_too_long`
+pub static E_HIGHLIGHT_GROUP_NAME_TOO_LONG: &CStr = c"E1249: Highlight group name too long";
+/// `e_intern2`
+pub static E_INTERN2: &CStr = c"E685: Internal error: %s";
+/// `e_interr`
+pub static E_INTERR: &CStr = c"Interrupted";
+/// `e_menu_only_exists_in_another_mode`
+pub static E_MENU_ONLY_EXISTS_IN_ANOTHER_MODE: &CStr = c"E328: Menu only exists in another mode";
+/// `e_no_errors`
+pub static E_NO_ERRORS: &CStr = c"E42: No Errors";
+/// `e_noabbr`
+pub static E_NOABBR: &CStr = c"E24: No such abbreviation";
+/// `e_nomap`
+pub static E_NOMAP: &CStr = c"E31: No such mapping";
+/// `e_outofmem`
+pub static E_OUTOFMEM: &CStr = c"E41: Out of memory!";
+/// `e_sandbox`
+pub static E_SANDBOX: &CStr = c"E48: Not allowed in sandbox";
+/// `e_textlock`
+pub static E_TEXTLOCK: &CStr = c"E565: Not allowed to change text or change window";

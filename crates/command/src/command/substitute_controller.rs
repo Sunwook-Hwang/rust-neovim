@@ -179,7 +179,7 @@ fn sub_error(kind: i32, text: *const u8, length: i32) {
                 crate::message::emsg(c"E476: Invalid command".as_ptr().cast());
             }
             7 => {
-                crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
+                crate::message::emsg(reovim_base::errors::E_INTERR.as_ptr().cast());
             }
             _ => {
                 crate::message::semsg_fmt(

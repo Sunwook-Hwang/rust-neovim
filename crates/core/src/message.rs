@@ -5551,7 +5551,7 @@ fn emsg_invreg(name: i32) {
 }
 
 export!(safe reovim_emsg_invreg,(name:i32)->(), {emsg_invreg(name)});
-export!(reovim_internal_error,(where_:*const u8)->(), {typed_error((&raw const retired::e_intern2).cast(),where_,true)});
+export!(reovim_internal_error,(where_:*const u8)->(), {typed_error(reovim_base::errors::E_INTERN2.as_ptr().cast(),where_,true)});
 export!(safe reovim_msgmore,(n:i32)->(), {more_lines(n)});
 export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8, {let len=crate::garray::string_len(text);let buf=core::slice::from_raw_parts_mut(text,len+1);let id_cstr=core::ffi::CStr::from_ptr(id.cast());let status_cstr=core::ffi::CStr::from_ptr(status.cast());msg_progress_buf(buf,id_cstr,status_cstr,highlight,history,trunc).as_ptr().cast_mut().cast()});
 export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(), {

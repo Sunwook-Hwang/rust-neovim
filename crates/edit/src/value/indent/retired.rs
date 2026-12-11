@@ -26,7 +26,7 @@ pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
     entry_vim_regfree as vim_regfree,
 };
-use crate::startup::globals_retired::{Align8, e_interr};
+use crate::startup::globals_retired::Align8;
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
 use crate::storage::change::retired::{changed_lines, get_leader_len};
 pub(crate) use crate::storage::memline::native::{
@@ -144,12 +144,6 @@ pub(crate) extern "C" fn native_tabstop() -> i32 {
     crate::value::window::host::curbuf_live().map_or(0, |b| {
         b.read(reovim_state::typed_refs::buf::TABSTOP_VALUE) as i32
     })
-}
-
-/// Converts a retired NUL-terminated static error byte array into a `&CStr`.
-#[inline]
-fn static_error_cstr<const N: usize>(bytes: &'static Align8<N>) -> &'static CStr {
-    CStr::from_bytes_with_nul(&bytes.0).unwrap_or(c"")
 }
 
 /// Emits a NUL-terminated diagnostic message via `emsg`.
@@ -281,7 +275,7 @@ pub(super) extern "C" fn native_edit_redraw_inverted() {
     schedule_curbuf_redraw(CurbufRedrawKind::Inverted);
 }
 pub(super) extern "C" fn native_edit_interrupted() {
-    emsg_cstr(static_error_cstr(&e_interr));
+    emsg_cstr(reovim_base::errors::E_INTERR);
 }
 pub(super) extern "C" fn native_edit_redraw_invalid() {
     schedule_curbuf_redraw(CurbufRedrawKind::NotValid);
@@ -454,9 +448,8 @@ entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*m
 #[cfg(test)]
 mod indent_retired_safe_tests {
     use super::{
-        CurbufRedrawKind, OPT_VAL_STRING, UPD_INVERTED, UPD_NOT_VALID, e_interr,
-        format_indent_progress_into, indent_progress_status, static_error_cstr,
-        vartabstop_option_value,
+        CurbufRedrawKind, OPT_VAL_STRING, UPD_INVERTED, UPD_NOT_VALID, format_indent_progress_into,
+        indent_progress_status, vartabstop_option_value,
     };
 
     #[test]
@@ -479,12 +472,12 @@ mod indent_retired_safe_tests {
     }
 
     #[test]
-    fn static_error_cstr_and_safe_helpers_preserve_abi_values() {
+    fn error_texts_and_safe_helpers_preserve_abi_values() {
         assert_eq!(
             reovim_base::errors::E_MODIFIABLE.to_bytes(),
             b"E21: Cannot make changes, 'modifiable' is off"
         );
-        assert_eq!(static_error_cstr(&e_interr).to_bytes(), b"Interrupted");
+        assert_eq!(reovim_base::errors::E_INTERR.to_bytes(), b"Interrupted");
         assert_eq!(
             reovim_base::errors::E_RESULTING_TEXT_TOO_LONG.to_bytes(),
             b"E1240: Resulting text too long"
