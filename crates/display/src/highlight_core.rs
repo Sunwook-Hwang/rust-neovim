@@ -464,36 +464,47 @@ fn read_entry(id: i32) -> Entry {
 fn attr_table_len() -> usize {
     ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
-fn alloc_array(arena: Option<&mut Arena>, capacity: usize) -> ApiArray {
-    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a);
-    // SAFETY: `arena_ptr` is null (heap fallback) or a live mutable `Arena` for `capacity` items.
-    unsafe {
-        ApiArray {
-            size: 0,
-            capacity,
-            items: allocation::reovim_arena_alloc(
-                arena_ptr,
-                capacity * mem::size_of::<ApiObject>(),
-                true,
-            )
-            .cast(),
+/// Allocates an `ApiArray` in `arena` (the editor heap when `None`) holding a copy of `items`.
+fn arena_array_of(arena: Option<&mut Arena>, items: &[ApiObject]) -> ApiArray {
+    let arena_ptr = arena.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `arena_ptr` is null (heap fallback) or an exclusively borrowed live `Arena`; the
+    // allocation is aligned and holds `items.len()` objects, and cannot overlap `items`.
+    let dst = unsafe {
+        let dst = allocation::reovim_arena_alloc(arena_ptr, mem::size_of_val(items), true)
+            .cast::<ApiObject>();
+        if !items.is_empty() {
+            assert!(!dst.is_null());
+            ptr::copy_nonoverlapping(items.as_ptr(), dst, items.len());
         }
+        dst
+    };
+    ApiArray {
+        size: items.len(),
+        capacity: items.len(),
+        items: dst,
     }
 }
-fn alloc_dict(arena: Option<&mut Arena>, capacity: usize) -> ApiDict {
-    let arena_ptr = arena.map_or(ptr::null_mut(), |a| a);
-    // SAFETY: `arena_ptr` is null (heap fallback) or a live mutable `Arena` for `capacity` pairs.
-    unsafe {
-        ApiDict {
-            size: 0,
-            capacity,
-            items: allocation::reovim_arena_alloc(
-                arena_ptr,
-                capacity * mem::size_of::<ApiPair>(),
-                true,
-            )
-            .cast(),
+/// Allocates an `ApiDict` in `arena` (the editor heap when `None`) with room for `capacity`
+/// pairs, holding a copy of `pairs`.
+fn arena_dict_of(arena: Option<&mut Arena>, capacity: usize, pairs: &[ApiPair]) -> ApiDict {
+    assert!(pairs.len() <= capacity);
+    let arena_ptr = arena.map_or(ptr::null_mut(), ptr::from_mut);
+    // SAFETY: `arena_ptr` is null (heap fallback) or an exclusively borrowed live `Arena`; the
+    // zeroed allocation is aligned, holds `capacity >= pairs.len()` pairs and cannot overlap `pairs`.
+    let items = unsafe {
+        let items =
+            allocation::reovim_arena_alloc(arena_ptr, capacity * mem::size_of::<ApiPair>(), true)
+                .cast::<ApiPair>();
+        if !pairs.is_empty() {
+            assert!(!items.is_null());
+            ptr::copy_nonoverlapping(pairs.as_ptr(), items, pairs.len());
         }
+        items
+    };
+    ApiDict {
+        size: pairs.len(),
+        capacity,
+        items,
     }
 }
 fn empty_dict() -> ApiDict {
@@ -515,7 +526,8 @@ fn boolean(value: bool) -> ApiObject {
         data: ApiData { boolean: value },
     }
 }
-fn static_string(text: &'static ::core::ffi::CStr) -> ApiObject {
+/// A string object borrowing `text`'s bytes (`text` must outlive every copy of the object).
+fn borrowed_string(text: &::core::ffi::CStr) -> ApiObject {
     ApiObject {
         kind: 4,
         data: ApiData {
@@ -526,36 +538,53 @@ fn static_string(text: &'static ::core::ffi::CStr) -> ApiObject {
         },
     }
 }
-fn string(text: *const u8) -> ApiObject {
-    // SAFETY: Caller passes null or a NUL-terminated C string `text`.
-    unsafe {
-        ApiObject {
+/// A string object borrowing the name of highlight group `id` (`""` for an invalid id) from the
+/// group table, which keeps every name until exit.
+pub(crate) fn group_name_object(id: i32) -> ApiObject {
+    // SAFETY: `reovim_group_syn_id2name` returns a static `""` or a NUL-terminated name owned by
+    // the group table.
+    let name = unsafe {
+        ::core::ffi::CStr::from_ptr(
+            crate::highlight_group::boundary::reovim_group_syn_id2name(id).cast(),
+        )
+    };
+    borrowed_string(name)
+}
+/// A string object borrowing the `HLF_*` group name at `index` (an empty null string for the
+/// unused slot 0).
+fn hlf_name_object(index: usize) -> ApiObject {
+    match crate::startup::globals_retired::hlf_names[index].0 {
+        p if p.is_null() => ApiObject {
             kind: 4,
             data: ApiData {
                 string: ApiString {
-                    data: text.cast_mut(),
-                    size: if text.is_null() {
-                        0
-                    } else {
-                        garray::string_len(text)
-                    },
+                    data: ptr::null_mut(),
+                    size: 0,
                 },
             },
-        }
+        },
+        // SAFETY: every non-null `hlf_names` entry is a static NUL-terminated literal.
+        p => borrowed_string(unsafe { ::core::ffi::CStr::from_ptr(p.cast()) }),
     }
 }
-/// Appends `name = value`; the key borrows `name`, which is static, so it outlives the dict.
-fn put(dict: *mut ApiDict, name: &'static ::core::ffi::CStr, value: ApiObject) {
-    // SAFETY: Caller passes a live `dict` with spare capacity; `name` is a static C string.
+const fn pair(name: &'static ::core::ffi::CStr, value: ApiObject) -> ApiPair {
+    ApiPair {
+        key: ApiString {
+            data: name.as_ptr().cast_mut().cast(),
+            size: name.count_bytes(),
+        },
+        value,
+    }
+}
+/// Appends `pair` to `dict`.
+///
+/// # Safety
+/// `dict` is a live `ApiDict` with spare capacity.
+unsafe fn push_pair(dict: *mut ApiDict, pair: ApiPair) {
+    // SAFETY: Caller passes a live `dict` with spare capacity.
     unsafe {
         debug_assert!((*dict).size < (*dict).capacity);
-        (*dict).items.add((*dict).size).write(ApiPair {
-            key: ApiString {
-                data: name.as_ptr().cast_mut().cast(),
-                size: name.count_bytes(),
-            },
-            value,
-        });
+        (*dict).items.add((*dict).size).write(pair);
         (*dict).size += 1;
     }
 }
@@ -703,7 +732,7 @@ pub unsafe extern "C" fn ui_send_all_hls(ui: *mut c_void) {
             index += 1;
         }
         for i in 0..retired::HLF_COUNT as usize {
-            let object = string(*self::names().add(i));
+            let object = hlf_name_object(i);
             crate::highlight::core::retired::reovim_hl_remote_group(
                 ui,
                 object.data.string,
@@ -759,33 +788,35 @@ pub unsafe extern "C" fn syn_attr2entry(id: i32) -> HlAttrs {
     syn_attr2entry_safe(id)
 }
 /// # Safety
-/// Arena/error are caller owned and remain valid for returned dictionary storage.
+/// `arena` is null or a live `Arena` owning the returned dictionary; `error` is a live `ApiError`.
 pub unsafe extern "C" fn hl_get_attr_by_id(
     id: i64,
     rgb: bool,
     arena: *mut Arena,
     error: *mut ApiError,
 ) -> ApiDict {
+    // SAFETY: Caller passes null or a live `arena` and a live `error`.
+    let (arena, error) = unsafe { (arena.as_mut(), &mut *error) };
+    hl_get_attr_by_id_safe(id, rgb, arena, error)
+}
+/// The attribute dictionary of attribute `id`, allocated in `arena` (the editor heap when `None`).
+pub fn hl_get_attr_by_id_safe(
+    id: i64,
+    rgb: bool,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> ApiDict {
     if id == 0 {
         return empty_dict();
     }
     if id < 0 || id as usize >= attr_table_len() {
-        // SAFETY: Caller provides a valid `error` output pointer.
+        // SAFETY: `error` is a live, exclusively borrowed `ApiError`.
         unsafe { crate::highlight::core::retired::hl_invalid_attribute(error, id) };
         return empty_dict();
     }
-    // SAFETY: Caller provides a valid `arena` pointer for the returned dictionary.
-    unsafe {
-        let mut dict = alloc_dict(arena.as_mut(), 24);
-        dictionary::hlattrs2dict(
-            &mut dict,
-            ptr::null_mut(),
-            syn_attr2entry_safe(id as i32),
-            rgb,
-            false,
-        );
-        dict
-    }
+    let pairs: Vec<ApiPair> =
+        dictionary::hlattrs_pairs(syn_attr2entry_safe(id as i32), rgb, false).collect();
+    arena_dict_of(arena, 24, &pairs)
 }
 /// # Safety
 /// Namespace lookup and publication services may update tables but remain live.
@@ -1027,66 +1058,57 @@ pub fn hl_inspect_size_safe(id: i32) -> usize {
 pub unsafe extern "C" fn hl_inspect_size(id: i32) -> usize {
     hl_inspect_size_safe(id)
 }
-/// # Safety
-/// Array and arena have sufficient caller-owned capacity for the entry history.
-pub unsafe extern "C" fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena) {
-    // SAFETY: Caller provides valid `array` and `arena` with capacity for the entry history.
-    unsafe {
-        if id <= 0 || id as usize >= attr_table_len() {
+/// Appends the inspection dictionaries of attribute `id` (its composition history, oldest
+/// component first) to `out`, allocating them in `arena` (the editor heap when `None`).
+fn inspect_entries(id: i32, arena: &mut Option<&mut Arena>, out: &mut Vec<ApiObject>) {
+    if id <= 0 || id as usize >= attr_table_len() {
+        return;
+    }
+    let value = read_entry(id);
+    let id_pair = pair(c"id", integer(i64::from(id)));
+    let syntax;
+    let ui;
+    let term;
+    let pairs: &[ApiPair] = match value.kind {
+        2 => {
+            syntax = [
+                pair(c"kind", borrowed_string(c"syntax")),
+                pair(c"hi_name", group_name_object(value.id1)),
+                id_pair,
+            ];
+            &syntax
+        }
+        1 => {
+            let ui_name = if value.id1 == -1 {
+                borrowed_string(c"Normal")
+            } else {
+                hlf_name_object(value.id1 as usize)
+            };
+            ui = [
+                pair(c"kind", borrowed_string(c"ui")),
+                pair(c"ui_name", ui_name),
+                pair(c"hi_name", group_name_object(value.id2)),
+                id_pair,
+            ];
+            &ui
+        }
+        3 => {
+            term = [pair(c"kind", borrowed_string(c"term")), id_pair];
+            &term
+        }
+        4..=6 => {
+            inspect_entries(value.id1, arena, out);
+            inspect_entries(value.id2, arena, out);
             return;
         }
-        let value = read_entry(id);
-        let mut dict = match value.kind {
-            2 => {
-                let mut d = alloc_dict(arena.as_mut(), 3);
-                put(&mut d, c"kind", static_string(c"syntax"));
-                put(
-                    &mut d,
-                    c"hi_name",
-                    string(crate::highlight_group::boundary::reovim_group_syn_id2name(
-                        value.id1,
-                    )),
-                );
-                d
-            }
-            1 => {
-                let mut d = alloc_dict(arena.as_mut(), 4);
-                put(&mut d, c"kind", static_string(c"ui"));
-                let ui_name = if value.id1 == -1 {
-                    static_string(c"Normal")
-                } else {
-                    string(*self::names().add(value.id1 as usize))
-                };
-                put(&mut d, c"ui_name", ui_name);
-                put(
-                    &mut d,
-                    c"hi_name",
-                    string(crate::highlight_group::boundary::reovim_group_syn_id2name(
-                        value.id2,
-                    )),
-                );
-                d
-            }
-            3 => {
-                let mut d = alloc_dict(arena.as_mut(), 2);
-                put(&mut d, c"kind", static_string(c"term"));
-                d
-            }
-            4..=6 => {
-                hl_inspect_impl(array, value.id1, arena);
-                hl_inspect_impl(array, value.id2, arena);
-                return;
-            }
-            _ => return,
-        };
-        put(&mut dict, c"id", integer(id as i64));
-        debug_assert!((*array).size < (*array).capacity);
-        (*array).items.add((*array).size).write(ApiObject {
-            kind: 6,
-            data: ApiData { dict },
-        });
-        (*array).size += 1;
-    }
+        _ => return,
+    };
+    out.push(ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: arena_dict_of(arena.as_deref_mut(), pairs.len(), pairs),
+        },
+    });
 }
 static HL_INSPECT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -1101,16 +1123,17 @@ pub fn dump_hl_inspect_stats() {
 }
 
 /// # Safety
-/// Arena outlives all returned inspection dictionary storage.
+/// `arena` is null or a live `Arena` that outlives the returned inspection array.
 pub unsafe extern "C" fn hl_inspect(id: i32, arena: *mut Arena) -> ApiArray {
+    // SAFETY: Caller passes null or a live, exclusively borrowed `arena`.
+    hl_inspect_safe(id, unsafe { arena.as_mut() })
+}
+/// The inspection array of attribute `id`, allocated in `arena` (the editor heap when `None`).
+pub fn hl_inspect_safe(id: i32, mut arena: Option<&mut Arena>) -> ApiArray {
     HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let size = hl_inspect_size_safe(id);
-    // SAFETY: Caller guarantees `arena` is null or a valid mutable `Arena` for `size` entries.
-    unsafe {
-        let mut array = alloc_array(arena.as_mut(), size);
-        hl_inspect_impl(&mut array, id, arena);
-        array
-    }
+    let mut entries = Vec::with_capacity(hl_inspect_size_safe(id));
+    inspect_entries(id, &mut arena, &mut entries);
+    arena_array_of(arena, &entries)
 }
 /// # Safety
 /// Host and current window remain live through highlight callbacks.

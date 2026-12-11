@@ -4,6 +4,7 @@ use core::cell::Cell;
 pub(crate) const SWAP_FILE: usize = 10672;
 pub(crate) const MODELINE: usize = reovim_base::typed_refs::buf::MODELINE.offset();
 use super::{converter, helpers};
+use crate::grid::controller::{GridPlanesRef, borrow_grid_planes_ref};
 use crate::{
     allocation::{self, Arena},
     command::normal,
@@ -1337,63 +1338,69 @@ fn list_uis(arena: Option<&mut Arena>) -> Array {
 fn select_popup(item: i64, insert: bool, finish: bool, _opts: *mut c_void, _err: *mut Error) {
     crate::popupmenu::reovim_pum_ext_select_item(item as i32, insert || finish, finish);
 }
-fn inspect_cell(grid: i64, row: i64, col: i64, arena: *mut Arena, err: &mut Error) -> Array {
-    // SAFETY: Grid/pum globals and highlight tables are live on the main thread.
+/// The cell planes of the grid with UI handle `handle` (the default grid for `<= 1`): `Err` for
+/// an unknown or unallocated window grid, `Ok(None)` for an unallocated default or pum grid.
+fn inspect_grid(handle: i64) -> Result<Option<GridPlanesRef<'static>>, ()> {
+    let pum = crate::startup::globals_retired::pum_grid
+        .get()
+        .cast::<crate::compositor::Grid>();
+    // SAFETY: the default and pum grids are static editor `Grid`s and a live window's
+    // `w_grid_alloc` is its own `Grid`; all are read on the main thread and outlive this API
+    // call, and `grid_alloc` keeps their non-null planes sized `rows * cols`.
     unsafe {
-        let mut out = helpers::empty_array();
-        let mut g = crate::grid::controller::GridCtl.default();
-        let pum_grid = crate::startup::globals_retired::pum_grid
-            .get()
-            .cast::<crate::compositor::Grid>();
-        if grid == (*pum_grid).handle as i64 {
-            g = pum_grid;
-        } else if grid > 1 {
-            let win = crate::grid::controller::abi::reovim_grid_get_win_by_grid_handle(grid as i32);
-            let Some(wref) = LiveWindow::from_raw(win) else {
-                invalid_integer(err, c"grid handle", grid);
-                return out;
-            };
-            g = wref.field_ptr(win::GRID).cast();
-            if (*g).chars.is_null() {
-                invalid_integer(err, c"grid handle", grid);
-                return out;
-            }
+        if handle == i64::from((*pum).handle) {
+            Ok(borrow_grid_planes_ref(&*pum))
+        } else if handle > 1 {
+            let win =
+                crate::grid::controller::abi::reovim_grid_get_win_by_grid_handle(handle as i32);
+            let window = LiveWindow::from_raw(win).ok_or(())?;
+            borrow_grid_planes_ref(&*window.field_ptr(win::GRID).cast())
+                .ok_or(())
+                .map(Some)
+        } else {
+            Ok(borrow_grid_planes_ref(
+                &*crate::grid::controller::GridCtl.default(),
+            ))
         }
-        if row < 0 || row >= (*g).rows as i64 || col < 0 || col >= (*g).cols as i64 {
-            return out;
-        }
-        out = helpers::arena_array(arena, 3);
-        let line_offsets = core::slice::from_raw_parts((*g).line_offset, (*g).rows as usize);
-        let row_base = line_offsets[row as usize];
-        let cols = (*g).cols as usize;
-        let row_chars = core::slice::from_raw_parts((*g).chars.add(row_base), cols);
-        let row_attrs = core::slice::from_raw_parts((*g).attrs.add(row_base), cols);
-        let text = allocation::reovim_arena_alloc(arena, MAX_SCHAR, false).cast::<u8>();
-        crate::grid::controller::abi::reovim_grid_schar_get(text, row_chars[col as usize]);
-        append(&mut out, string(cstring(text)));
-        let attr = row_attrs[col as usize];
-        append(
-            &mut out,
-            dictionary(hlcore::abi::reovim_hlcore_hl_get_attr_by_id(
-                attr as i64,
-                true,
-                arena,
-                err,
-            )),
-        );
-        if !hlcore::highlight_use_hlstate_safe() {
-            append(
-                &mut out,
-                Object {
-                    kind: 5,
-                    data: ApiData {
-                        array: hlcore::abi::reovim_hlcore_hl_inspect(attr, arena),
-                    },
-                },
-            );
-        }
-        out
     }
+}
+fn inspect_cell(
+    grid: i64,
+    row: i64,
+    col: i64,
+    mut arena: Option<&mut Arena>,
+    err: &mut Error,
+) -> Array {
+    let Ok(planes) = inspect_grid(grid) else {
+        invalid_integer(err, c"grid handle", grid);
+        return helpers::empty_array();
+    };
+    let (Ok(row), Ok(col)) = (i32::try_from(row), i32::try_from(col)) else {
+        return helpers::empty_array();
+    };
+    let Some((sc, attr)) = planes.and_then(|p| p.read_cell(row, col)) else {
+        return helpers::empty_array();
+    };
+    let mut text = [0u8; MAX_SCHAR];
+    let len = crate::grid::controller::schar_write_into(sc, &mut text);
+    let mut items = vec![
+        string(helpers::arena_bytes(arena.as_deref_mut(), &text[..len])),
+        dictionary(hlcore::hl_get_attr_by_id_safe(
+            i64::from(attr),
+            true,
+            arena.as_deref_mut(),
+            err,
+        )),
+    ];
+    if !hlcore::highlight_use_hlstate_safe() {
+        items.push(Object {
+            kind: 5,
+            data: ApiData {
+                array: hlcore::hl_inspect_safe(attr, arena.as_deref_mut()),
+            },
+        });
+    }
+    helpers::arena_array_of(arena, &items)
 }
 use ui_call_screenshot as screenshot;
 fn invalidate_glyphs() {
@@ -2735,7 +2742,7 @@ api_entry_export!("nvim_list_uis",nvim_list_uis,(arena:*mut Arena)->Array,list_u
 api_entry!("nvim_get_proc_children",nvim_get_proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array,proc_children(pid,arena.as_mut(),&mut *err));
 api_entry!("nvim_get_proc",nvim_get_proc,(pid:i64,arena:*mut Arena,err:*mut Error)->Object,proc_info(pid,arena,&mut *err));
 api_entry_export!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,safe,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->(),select_popup(item,insert,finish,opts,err));
-api_entry!("nvim__inspect_cell",nvim__inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array,inspect_cell(grid,row,col,arena,&mut *err));
+api_entry!("nvim__inspect_cell",nvim__inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array,inspect_cell(grid,row,col,arena.as_mut(),&mut *err));
 api_entry!("nvim__screenshot",nvim__screenshot,safe,(path:String)->(),screenshot(path));
 api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,safe,()->(),invalidate_glyphs());
 api_entry!("nvim__unpack",nvim__unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object,unpack(text,arena,&mut *err));

@@ -153,9 +153,7 @@ pub unsafe extern "C" fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault:
         {
             let mut arguments = [
                 integer(i64::from(namespace)),
-                string(crate::highlight_group::boundary::reovim_group_syn_id2name(
-                    id,
-                )),
+                super::group_name_object(id),
                 boolean(link),
             ];
             let array = ApiArray {

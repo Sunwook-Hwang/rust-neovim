@@ -17,8 +17,7 @@ pub use super::{
     hl_get_term_attr as reovim_hlcore_hl_get_term_attr,
     hl_get_ui_attr as reovim_hlcore_hl_get_ui_attr,
     hl_get_underline as reovim_hlcore_hl_get_underline, hl_get_url as reovim_hlcore_hl_get_url,
-    hl_inspect as reovim_hlcore_hl_inspect, hl_inspect_impl as reovim_hlcore_hl_inspect_impl,
-    hl_inspect_size as reovim_hlcore_hl_inspect_size,
+    hl_inspect as reovim_hlcore_hl_inspect, hl_inspect_size as reovim_hlcore_hl_inspect_size,
     hl_invalidate_blends as reovim_hlcore_hl_invalidate_blends,
     namespace::{
         hl_check_ns as reovim_hlcore_hl_check_ns, hl_ns_get_attrs as reovim_hlcore_hl_ns_get_attrs,

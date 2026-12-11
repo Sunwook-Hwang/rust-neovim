@@ -502,6 +502,23 @@ fn collect_hlattrs_entries(value: HlAttrs, rgb: bool, short: bool) -> HlDictEntr
     entries
 }
 
+impl HlDictEntry {
+    fn pair(&self) -> ApiPair {
+        let value = match self.value {
+            HlDictValue::Bool(b) => boolean(b),
+            HlDictValue::Int(i) => integer(i),
+        };
+        pair(self.key, value)
+    }
+}
+
+/// The `hlattrs2dict` pairs of `value` as one flat dictionary; keys borrow static text.
+pub fn hlattrs_pairs(value: HlAttrs, rgb: bool, short: bool) -> impl Iterator<Item = ApiPair> {
+    let entries = collect_hlattrs_entries(value, rgb, short);
+    let len = entries.len;
+    entries.items.into_iter().take(len).map(|e| e.pair())
+}
+
 /// # Safety
 /// Dictionaries provide Native capacity24; output keys borrow static text.
 pub unsafe extern "C" fn hlattrs2dict(
@@ -518,11 +535,7 @@ pub unsafe extern "C" fn hlattrs2dict(
         debug_assert!((*dict).capacity >= 24 && (*attrs_dict).capacity >= 24);
         for entry in entries.as_slice() {
             let target = if entry.to_attrs { attrs_dict } else { dict };
-            let obj = match entry.value {
-                HlDictValue::Bool(b) => boolean(b),
-                HlDictValue::Int(i) => integer(i),
-            };
-            put(target, entry.key, obj);
+            push_pair(target, entry.pair());
         }
     }
 }

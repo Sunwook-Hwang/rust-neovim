@@ -251,7 +251,7 @@ fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {
             return empty;
         }
         let attr = highlight_group::boundary::reovim_group_syn_id2attr(id as i32);
-        crate::highlight::core::abi::reovim_hlcore_hl_get_attr_by_id(attr as i64, rgb, a, e)
+        crate::highlight::core::hl_get_attr_by_id_safe(attr as i64, rgb, a.as_mut(), e)
     }
 }
 fn hl_name(name: String, rgb: bool, a: *mut Arena, e: &mut Error) -> Dict {

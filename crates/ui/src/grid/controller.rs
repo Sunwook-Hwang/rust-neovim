@@ -18,7 +18,7 @@ const BORDER_HL: [usize; 2] = [68, 69];
 
 /// Safe Rust read-only view over a grid's three parallel cell planes (`chars`, `attrs`, `vcols`)
 /// and row-offset table.
-struct GridPlanesRef<'a> {
+pub(crate) struct GridPlanesRef<'a> {
     chars: &'a [u32],
     attrs: &'a [i32],
     vcols: &'a [i32],
@@ -46,7 +46,7 @@ impl<'a> GridPlanesRef<'a> {
         }
     }
 
-    fn read_cell(&self, row: i32, col: i32) -> Option<(u32, i32)> {
+    pub(crate) fn read_cell(&self, row: i32, col: i32) -> Option<(u32, i32)> {
         if row < 0 || col < 0 || row >= self.rows || col >= self.cols {
             return None;
         }
@@ -263,7 +263,7 @@ impl<'a> LineBufPlanesMut<'a> {
 /// # Safety
 /// `g` must have valid `chars`, `attrs`, `vcols`, and `line_offset` allocations matching `rows * cols`
 /// whenever `chars` is non-null.
-unsafe fn borrow_grid_planes_ref<'a>(g: &'a Grid) -> Option<GridPlanesRef<'a>> {
+pub(crate) unsafe fn borrow_grid_planes_ref<'a>(g: &'a Grid) -> Option<GridPlanesRef<'a>> {
     if g.chars.is_null()
         || g.attrs.is_null()
         || g.vcols.is_null()

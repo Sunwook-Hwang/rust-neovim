@@ -714,16 +714,18 @@ fn fill_hlattrs_dict(
         };
         size = 1;
     }
-    let mut dict = Dict {
+    for (slot, pair) in items[size..]
+        .iter_mut()
+        .zip(highlight::dictionary::hlattrs_pairs(attrs, rgb, false))
+    {
+        *slot = pair;
+        size += 1;
+    }
+    Dict {
         size,
         capacity: items.len(),
         items: items.as_mut_ptr(),
-    };
-    // SAFETY: `items` provides 24-pair capacity required by `hlattrs2dict`.
-    unsafe {
-        highlight::dictionary::hlattrs2dict(&mut dict, ptr::null_mut(), attrs, rgb, false);
     }
-    dict
 }
 
 pub(crate) fn attr_define(ui: &mut RemoteUi, id: i64, rgb: HlAttrs, _cterm: HlAttrs, info: Array) {
