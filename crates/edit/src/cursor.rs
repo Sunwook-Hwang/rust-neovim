@@ -23,14 +23,9 @@ const VE_FLAG_ALL: u32 = 4;
 const VE_FLAG_ONEMORE: u32 = 8;
 
 /// Window `w_valid` bitflags invalidated when cursor or `w_leftcol` changes.
-pub(crate) const VALID_WROW: i32 = 1;
-pub(crate) const VALID_WCOL: i32 = 2;
-pub(crate) const VALID_VIRTCOL: i32 = 4;
-const VALID_CHEIGHT: i32 = 8;
-const VALID_CROW: i32 = 16;
-const VALID_BOTLINE_AP: i32 = 128;
+pub(crate) use reovim_base::typed_refs::w_valid::*;
 const VALID_CURSOR_POSITION_MASK: i32 =
-    VALID_WROW | VALID_WCOL | VALID_VIRTCOL | VALID_CHEIGHT | VALID_CROW | VALID_BOTLINE_AP;
+    VALID_WROW | VALID_WCOL | VALID_VIRTCOL | VALID_CHEIGHT | VALID_CROW | VALID_TOPLINE;
 
 /// Pure Safe Rust predicate determining whether the cursor may sit one column past EOL.
 fn allow_past_eol(

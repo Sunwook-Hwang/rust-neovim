@@ -377,7 +377,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 let w = *crate::value::window::host::current_win();
                 super::super::viewport::reovim_check_topfill(w, false);
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::VALID) &= !(1 | 0x10 | 0x20 | 0x40);
+                    .field(reovim_state::typed_refs::win::VALID) &= !(crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_CROW
+                    | crate::cursor::VALID_BOTLINE
+                    | crate::cursor::VALID_BOTLINE_AP);
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, 10);
                 row = 0;
             } else if row
@@ -455,7 +458,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 super::super::viewport::reovim_check_topfill(w, false);
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, 10);
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .field(reovim_state::typed_refs::win::VALID) &= !(1 | 0x10 | 0x20 | 0x40);
+                    .field(reovim_state::typed_refs::win::VALID) &= !(crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_CROW
+                    | crate::cursor::VALID_BOTLINE
+                    | crate::cursor::VALID_BOTLINE_AP);
                 row = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .read(reovim_state::typed_refs::win::VIEW_HEIGHT)
                     - 1;
@@ -472,7 +478,8 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                         .read(reovim_state::typed_refs::win::TOPLINE)
                 {
                     *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .field(reovim_state::typed_refs::win::VALID) &= !0x80;
+                        .field(reovim_state::typed_refs::win::VALID) &=
+                        !crate::cursor::VALID_TOPLINE;
                 }
             }
         }

@@ -178,7 +178,7 @@ pub fn reovim_nv_g_home_m_cmd(cap: &mut Command) {
                 && crate::value::normal_mode::retired::callbacks::one_right()
             {}
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::VALID) &= !2;
+                .field(reovim_state::typed_refs::win::VALID) &= !crate::cursor::VALID_WCOL;
         }
         set_curswant_later(true);
         if crate::fold::reovim_fold_any(w) != 0 {
@@ -263,7 +263,7 @@ pub(super) fn nv_g_dollar_cmd(cap: &mut Command) {
             ) && crate::value::normal_mode::retired::callbacks::one_left()
             {}
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                .field(reovim_state::typed_refs::win::VALID) &= !2;
+                .field(reovim_state::typed_refs::win::VALID) &= !crate::cursor::VALID_WCOL;
         }
     }
 }

@@ -2945,7 +2945,7 @@ pub(crate) fn reovim_win_update_visual(
             from,
             to,
             win.read(win::TOPLINE),
-            win.read(win::VALID) & 32 != 0,
+            win.read(win::VALID) & reovim_base::typed_refs::w_valid::VALID_BOTLINE != 0,
             win.read(win::BOTLINE),
         );
         if *middle_start > 0 {
@@ -3186,7 +3186,7 @@ fn restart_statuscolumn(win: &mut LiveWindowMut<'_>, state: &mut UpdateRows) {
     win.write(win::REDR_STATUSCOL, false);
     state.reset_for_statuscolumn(win.read(win::TOPLINE));
     win.write(win::LINES_VALID, 0);
-    let valid = win.read(win::VALID) & !2;
+    let valid = win.read(win::VALID) & !reovim_base::typed_refs::w_valid::VALID_WCOL;
     win.write(win::VALID, valid);
     crate::decoration::decor_redraw_reset(win.as_ref());
     let win_ptr = win.as_ptr();
@@ -3867,14 +3867,14 @@ pub fn reovim_win_update(win_ref: WindowRef) {
             );
         });
         if reovim_base::editor_globals::dollar_vcol() == -1 || !is_curwin {
-            let valid = win.read(win::VALID) | 32;
+            let valid = win.read(win::VALID) | reovim_base::typed_refs::w_valid::VALID_BOTLINE;
             win.write(win::VALID, valid);
             win.write(win::VIEWPORT_INVALID, true);
             if is_curwin
                 && win.read(win::BOTLINE) != old_bottom
                 && let Some(_recursive_guard) = try_enter_recursive_update()
             {
-                let valid = win.read(win::VALID) & !128;
+                let valid = win.read(win::VALID) & !reovim_base::typed_refs::w_valid::VALID_TOPLINE;
                 win.write(win::VALID, valid);
                 h.update_topline(win.raw());
                 if reovim_base::editor_globals::must_redraw() != 0 {

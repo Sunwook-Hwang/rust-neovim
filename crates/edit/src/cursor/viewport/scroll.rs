@@ -289,7 +289,14 @@ fn correct_sms(win: WindowRef) {
     if col != old_vcol {
         win_write(win, win::CURSWANT, col);
         let rc = crate::cursor::reovim_coladvance(win, col);
-        win_flags_and_not(win, 1 | 2 | 8 | 16 | 4);
+        win_flags_and_not(
+            win,
+            crate::cursor::VALID_WROW
+                | crate::cursor::VALID_WCOL
+                | crate::cursor::VALID_CHEIGHT
+                | crate::cursor::VALID_CROW
+                | crate::cursor::VALID_VIRTCOL,
+        );
         if rc == 0 && win_read(win, win::SKIPCOL) > 0 && cursor_pos(win).line < win_buf_lines(win) {
             validate_vcol(win);
             if win_read(win, win::VIRTUAL_COLUMN) < win_read(win, win::SKIPCOL) + overlap {
@@ -299,7 +306,7 @@ fn correct_sms(win: WindowRef) {
                     pos.extra = 0;
                 });
                 win_write(win, win::CURSWANT, 0);
-                win_flags_and_not(win, 4);
+                win_flags_and_not(win, crate::cursor::VALID_VIRTCOL);
             }
         }
     }
@@ -526,15 +533,27 @@ fn correct(win: WindowRef) {
     } else {
         if cln < top && win_read(win, win::TOPLINE) > 1 {
             with_cursor_mut(win, |pos| pos.line = top);
-            win_flags_and_not(win, 1 | 2 | 8 | 16);
+            win_flags_and_not(
+                win,
+                crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_WCOL
+                    | crate::cursor::VALID_CHEIGHT
+                    | crate::cursor::VALID_CROW,
+            );
         }
         if cln > bot && win_read(win, win::BOTLINE) <= line_count {
             with_cursor_mut(win, |pos| pos.line = bot);
-            win_flags_and_not(win, 1 | 2 | 8 | 16);
+            win_flags_and_not(
+                win,
+                crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_WCOL
+                    | crate::cursor::VALID_CHEIGHT
+                    | crate::cursor::VALID_CROW,
+            );
         }
     }
     check_moved(win);
-    win_flags_or(win, 128);
+    win_flags_or(win, crate::cursor::VALID_TOPLINE);
     win_write(win, win::VIEWPORT_INVALID, true);
 }
 fn down(win: WindowRef, count: i32, byfold: bool) -> bool {
@@ -632,7 +651,10 @@ fn down(win: WindowRef, count: i32, byfold: bool) -> bool {
                 }
             }
             win_write(win, win::BOTLINE, win_read(win, win::BOTLINE) - 1);
-            win_flags_and_not(win, 32 | 64);
+            win_flags_and_not(
+                win,
+                crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP,
+            );
             todo -= 1;
         }
         while win_read(win, win::TOPLINE) > 1
@@ -690,7 +712,14 @@ fn down(win: WindowRef, count: i32, byfold: bool) -> bool {
                 row -= plines::reovim_plines_win(w, n, true);
                 with_cursor_mut(win, |pos| pos.line -= 1);
             }
-            win_flags_and_not(win, 1 | 2 | 8 | 16 | 4);
+            win_flags_and_not(
+                win,
+                crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_WCOL
+                    | crate::cursor::VALID_CHEIGHT
+                    | crate::cursor::VALID_CROW
+                    | crate::cursor::VALID_VIRTCOL,
+            );
             moved = true;
         }
     }
@@ -802,11 +831,21 @@ fn up(win: WindowRef, count: i32, byfold: bool) -> bool {
             win_write(win, win::TOPLINE, top);
         }
     }
-    win_flags_and_not(win, 1 | 16 | 32);
+    win_flags_and_not(
+        win,
+        crate::cursor::VALID_WROW | crate::cursor::VALID_CROW | crate::cursor::VALID_BOTLINE,
+    );
     let top = win_read(win, win::TOPLINE);
     if cursor_pos(win).line < top {
         with_cursor_mut(win, |pos| pos.line = top);
-        win_flags_and_not(win, 1 | 2 | 8 | 16 | 4);
+        win_flags_and_not(
+            win,
+            crate::cursor::VALID_WROW
+                | crate::cursor::VALID_WCOL
+                | crate::cursor::VALID_CHEIGHT
+                | crate::cursor::VALID_CROW
+                | crate::cursor::VALID_VIRTCOL,
+        );
         advance(win, win_read(win, win::CURSWANT));
     }
     old_top != win_read(win, win::TOPLINE) || old_bot != win_read(win, win::BOTLINE)
@@ -860,7 +899,12 @@ fn down_clamp() {
                 win_write(cur, win::TOPLINE, new_top);
             }
             win_write(cur, win::BOTLINE, win_read(cur, win::BOTLINE) - 1);
-            win_flags_and_not(cur, 1 | 16 | 32);
+            win_flags_and_not(
+                cur,
+                crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_CROW
+                    | crate::cursor::VALID_BOTLINE,
+            );
         }
     }
 }
@@ -896,7 +940,12 @@ fn up_clamp() {
                 win_write(cur, win::TOPLINE, next_top + 1);
             }
             win_write(cur, win::BOTLINE, win_read(cur, win::BOTLINE) + 1);
-            win_flags_and_not(cur, 1 | 16 | 32);
+            win_flags_and_not(
+                cur,
+                crate::cursor::VALID_WROW
+                    | crate::cursor::VALID_CROW
+                    | crate::cursor::VALID_BOTLINE,
+            );
         }
     }
 }
@@ -981,7 +1030,7 @@ fn scroll_redraw(forward: bool, count: i32) {
     if so > 0 {
         correct(cur);
         check_moved(cur);
-        win_flags_or(cur, 128);
+        win_flags_or(cur, crate::cursor::VALID_TOPLINE);
         while win_read(cur, win::TOPLINE) == top
             && win_read(cur, win::SKIPCOL) == skip
             && win_read(cur, win::TOPFILL) == fill
@@ -999,7 +1048,7 @@ fn scroll_redraw(forward: bool, count: i32) {
                 break;
             }
             check_moved(cur);
-            win_flags_or(cur, 128);
+            win_flags_or(cur, crate::cursor::VALID_TOPLINE);
         }
     }
     if moved {
@@ -1253,8 +1302,14 @@ fn halfway(win: WindowRef, atend: bool, prefer_above: bool) {
         }
         reovim_check_topfill(w, false);
     }
-    win_flags_and_not(win, 1 | 16 | 32 | 64);
-    win_flags_or(win, 128);
+    win_flags_and_not(
+        win,
+        crate::cursor::VALID_WROW
+            | crate::cursor::VALID_CROW
+            | crate::cursor::VALID_BOTLINE
+            | crate::cursor::VALID_BOTLINE_AP,
+    );
+    win_flags_or(win, crate::cursor::VALID_TOPLINE);
 }
 fn cursor_top(win: WindowRef, min_scroll: i32, always: bool) {
     let w = win.as_ptr();
@@ -1338,9 +1393,15 @@ fn cursor_top(win: WindowRef, min_scroll: i32, always: bool) {
                 || win_read(win, win::SKIPCOL) != old_skip
                 || win_read(win, win::TOPFILL) != old_fill
             {
-                win_flags_and_not(win, 1 | 16 | 32 | 64);
+                win_flags_and_not(
+                    win,
+                    crate::cursor::VALID_WROW
+                        | crate::cursor::VALID_CROW
+                        | crate::cursor::VALID_BOTLINE
+                        | crate::cursor::VALID_BOTLINE_AP,
+                );
             }
-            win_flags_or(win, 128);
+            win_flags_or(win, crate::cursor::VALID_TOPLINE);
             win_write(win, win::VIEWPORT_INVALID, true);
         }
     }
@@ -1502,14 +1563,17 @@ fn cursor_bot(win: WindowRef, min_scroll: i32, set_topbot: bool) {
                 used += lo.height;
             }
             empty_rows(win, used);
-            win_flags_or(win, 32 | 64);
+            win_flags_or(
+                win,
+                crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP,
+            );
             let cur_skip = win_read(win, win::SKIPCOL);
             if win_read(win, win::TOPLINE) != old_top
                 || win_read(win, win::TOPFILL) != old_fill
                 || cur_skip != old_skip
                 || cur_skip != 0
             {
-                win_flags_and_not(win, 1 | 16);
+                win_flags_and_not(win, crate::cursor::VALID_WROW | crate::cursor::VALID_CROW);
                 if cur_skip != old_skip {
                     win_redraw(win, 40);
                 } else {
@@ -1649,7 +1713,7 @@ fn cursor_bot(win: WindowRef, min_scroll: i32, set_topbot: bool) {
         win_write(win, win::EMPTY_ROWS, old_empty);
         win_write(win, win::VALID, old_valid);
     }
-    win_flags_or(win, 128);
+    win_flags_or(win, crate::cursor::VALID_TOPLINE);
     win_write(win, win::VIEWPORT_INVALID, true);
     if set_topbot {
         correct_sms(win);
@@ -1705,7 +1769,10 @@ fn update_top(win: WindowRef) {
             win_write(win, win::TOPLINE, 1);
             win_write(win, win::BOTLINE, 2);
             win_write(win, win::SKIPCOL, 0);
-            win_flags_or(win, 32 | 64);
+            win_flags_or(
+                win,
+                crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP,
+            );
             win_write(win, win::VIEWPORT_INVALID, true);
             win_write(win, win::SCROLLBIND_POS, 1);
         } else {
@@ -1850,7 +1917,7 @@ fn update_top(win: WindowRef) {
                 }
             }
         }
-        win_flags_or(win, 128);
+        win_flags_or(win, crate::cursor::VALID_TOPLINE);
         win_write(win, win::VIEWPORT_INVALID, true);
         anchored(w);
         if win_read(win, win::TOPLINE) != old_top || win_read(win, win::TOPFILL) != old_fill {
@@ -2087,7 +2154,10 @@ pub(super) fn columns_win(win: WindowRef, may_scroll: bool) {
     redraw_column(win);
     win_write(win, win::VALID_LEFTCOL, win_read(win, win::LEFTCOL));
     win_write(win, win::VALID_SKIPCOL, win_read(win, win::SKIPCOL));
-    win_flags_or(win, 2 | 1 | 4);
+    win_flags_or(
+        win,
+        crate::cursor::VALID_WCOL | crate::cursor::VALID_WROW | crate::cursor::VALID_VIRTCOL,
+    );
 }
 scroll!(reovim_curs_columns,(w:*mut c_void,may_scroll:i32)->(),s,{columns_win(WindowRef::from_raw_unchecked(w),may_scroll!=0)});
 

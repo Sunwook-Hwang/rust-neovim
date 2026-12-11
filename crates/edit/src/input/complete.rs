@@ -1828,7 +1828,15 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn changed_line(win: WindowRef) {
-        win_flags_and_not(win, 1 | 2 | 4 | 16 | 8 | 128);
+        win_flags_and_not(
+            win,
+            crate::cursor::VALID_WROW
+                | crate::cursor::VALID_WCOL
+                | crate::cursor::VALID_VIRTCOL
+                | crate::cursor::VALID_CROW
+                | crate::cursor::VALID_CHEIGHT
+                | crate::cursor::VALID_TOPLINE,
+        );
     }
 
     #[inline]

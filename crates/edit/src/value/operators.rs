@@ -4373,7 +4373,7 @@ fn adjust_pending_fold_and_bounds(oap: &mut OperatorArguments) {
         // w_virtcol may have been updated; if the cursor goes back to its
         // previous position w_virtcol becomes invalid and isn't updated
         // automatically.
-        crate::cursor::win_flags_and_not(crate::cursor::curwin(), 0x08);
+        crate::cursor::win_flags_and_not(crate::cursor::curwin(), crate::cursor::VALID_VIRTCOL);
     } else {
         // Include folded lines completely.
         if !visual_active && oap.motion == MT_LINE_WISE {

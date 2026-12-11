@@ -2057,6 +2057,19 @@ pub mod buf {
 }
 
 /// Typed `win_T` field offsets derived from the single-source-of-truth constants.
+/// `win_T.w_valid` bits (`VALID_*` in C `buffer_defs.h`). Use these names; a raw number
+/// once cleared the wrong bit (#160, #502). `tests/w_valid_named_flags_verify.py` enforces it.
+pub mod w_valid {
+    pub const VALID_WROW: i32 = 0x01;
+    pub const VALID_WCOL: i32 = 0x02;
+    pub const VALID_VIRTCOL: i32 = 0x04;
+    pub const VALID_CHEIGHT: i32 = 0x08;
+    pub const VALID_CROW: i32 = 0x10;
+    pub const VALID_BOTLINE: i32 = 0x20;
+    pub const VALID_BOTLINE_AP: i32 = 0x40;
+    pub const VALID_TOPLINE: i32 = 0x80;
+}
+
 pub mod win {
     use super::{FieldOffset, WindowTag};
     use crate::options_consts as oc;

@@ -194,7 +194,7 @@ pub(super) fn redraw_column(win: WindowRef) {
         {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(w, (*position(win)).line);
         }
-        if *flags(win) & 4 != 0 {
+        if *flags(win) & crate::cursor::VALID_VIRTCOL != 0 {
             return;
         }
         if win.read(win::CURSORCOLUMN) != 0 {
@@ -213,7 +213,7 @@ fn redraw_line(win: WindowRef) {
     let w = win.as_ptr();
     // SAFETY: `win` is a live `WindowRef`; redraw upcalls are live on the editor thread.
     unsafe {
-        if *flags(win) & 16 != 0 {
+        if *flags(win) & crate::cursor::VALID_CROW != 0 {
             return;
         }
         if win.read(win::RELATIVENUMBER) != 0
@@ -225,7 +225,17 @@ fn redraw_line(win: WindowRef) {
 }
 fn changed(win: WindowRef) {
     super::win_write(win, win::LINES_VALID, 0);
-    super::win_flags_and_not(win, 1 | 2 | 4 | 8 | 16 | 128 | 32 | 64);
+    super::win_flags_and_not(
+        win,
+        crate::cursor::VALID_WROW
+            | crate::cursor::VALID_WCOL
+            | crate::cursor::VALID_VIRTCOL
+            | crate::cursor::VALID_CHEIGHT
+            | crate::cursor::VALID_CROW
+            | crate::cursor::VALID_TOPLINE
+            | crate::cursor::VALID_BOTLINE
+            | crate::cursor::VALID_BOTLINE_AP,
+    );
     super::win_redraw(win, 40);
 }
 pub(crate) fn check_moved(win: WindowRef) {
@@ -235,7 +245,12 @@ pub(crate) fn check_moved(win: WindowRef) {
         let p = position(win);
         let old = win.field(win::VALID_CURSOR);
         if (*p).line != (*old).line {
-            *flags(win) &= !(1 | 2 | 4 | 8 | 16 | 128);
+            *flags(win) &= !(crate::cursor::VALID_WROW
+                | crate::cursor::VALID_WCOL
+                | crate::cursor::VALID_VIRTCOL
+                | crate::cursor::VALID_CHEIGHT
+                | crate::cursor::VALID_CROW
+                | crate::cursor::VALID_TOPLINE);
             if w == *crate::value::window::host::current_win()
                 && (*old).line > 0
                 && win.read(win::CONCEAL) >= 2
@@ -257,7 +272,13 @@ pub(crate) fn check_moved(win: WindowRef) {
             *win.field(win::VALID_SKIPCOL) = win.read(win::SKIPCOL);
             *win.field(win::VIEWPORT_INVALID) = true;
         } else if win.read(win::SKIPCOL) != win.read(win::VALID_SKIPCOL) {
-            *flags(win) &= !(1 | 2 | 4 | 8 | 16 | 32 | 64);
+            *flags(win) &= !(crate::cursor::VALID_WROW
+                | crate::cursor::VALID_WCOL
+                | crate::cursor::VALID_VIRTCOL
+                | crate::cursor::VALID_CHEIGHT
+                | crate::cursor::VALID_CROW
+                | crate::cursor::VALID_BOTLINE
+                | crate::cursor::VALID_BOTLINE_AP);
             *old = *p;
             *win.field(win::VALID_LEFTCOL) = win.read(win::LEFTCOL);
             *win.field(win::VALID_SKIPCOL) = win.read(win::SKIPCOL);
@@ -265,7 +286,9 @@ pub(crate) fn check_moved(win: WindowRef) {
             || win.read(win::LEFTCOL) != win.read(win::VALID_LEFTCOL)
             || (*p).extra != (*old).extra
         {
-            *flags(win) &= !(1 | 2 | 4);
+            *flags(win) &= !(crate::cursor::VALID_WROW
+                | crate::cursor::VALID_WCOL
+                | crate::cursor::VALID_VIRTCOL);
             (*old).col = (*p).col;
             *win.field(win::VALID_LEFTCOL) = win.read(win::LEFTCOL);
             (*old).extra = (*p).extra;
@@ -290,7 +313,7 @@ pub(super) fn validate_height(win: WindowRef) {
     check_moved(win);
     // SAFETY: `win` is a live `WindowRef`; `w_valid`, `w_cline_height`, and `w_cline_folded` are valid.
     unsafe {
-        if *flags(win) & 8 != 0 {
+        if *flags(win) & crate::cursor::VALID_CHEIGHT != 0 {
             return;
         }
         *win.field(win::CLINE_HEIGHT) = plines::reovim_plines_win_full(
@@ -301,7 +324,7 @@ pub(super) fn validate_height(win: WindowRef) {
             true,
             true,
         );
-        *flags(win) |= 8;
+        *flags(win) |= crate::cursor::VALID_CHEIGHT;
     }
 }
 use crate::value::window::reovim_win_check_anchored_floats as anchored;
@@ -371,7 +394,7 @@ pub(super) fn botline(win: WindowRef) {
     check_moved(win);
     // SAFETY: `win` is a live `WindowRef`; buffer lines and anchored floats are live on the editor thread.
     unsafe {
-        let (mut n, mut done) = if *flags(win) & 16 != 0 {
+        let (mut n, mut done) = if *flags(win) & crate::cursor::VALID_CROW != 0 {
             ((*position(win)).line, win.read(win::CLINE_ROW))
         } else {
             (win.read(win::TOPLINE), 0)
@@ -385,7 +408,7 @@ pub(super) fn botline(win: WindowRef) {
                 *win.field(win::CLINE_HEIGHT) = rows;
                 *win.field(win::CLINE_FOLDED) = folded;
                 redraw_line(win);
-                *flags(win) |= 16 | 8;
+                *flags(win) |= crate::cursor::VALID_CROW | crate::cursor::VALID_CHEIGHT;
             }
             if done + rows > win.read(win::VIEW_HEIGHT) {
                 break;
@@ -394,7 +417,7 @@ pub(super) fn botline(win: WindowRef) {
             n = last + 1;
         }
         *win.field(win::BOTLINE) = n;
-        *flags(win) |= 32 | 64;
+        *flags(win) |= crate::cursor::VALID_BOTLINE | crate::cursor::VALID_BOTLINE_AP;
         *win.field(win::VIEWPORT_INVALID) = true;
         empty_rows(win, done);
         anchored(win.as_ptr());
@@ -562,7 +585,7 @@ pub(super) fn cursor_rows(win: WindowRef) {
             i += 1;
         }
         check_moved(win);
-        if *flags(win) & 8 == 0 {
+        if *flags(win) & crate::cursor::VALID_CHEIGHT == 0 {
             if invalid
                 || i == win.read(win::LINES_VALID)
                 || (i < win.read(win::LINES_VALID)
@@ -591,7 +614,7 @@ pub(super) fn cursor_rows(win: WindowRef) {
             }
         }
         redraw_line(win);
-        *flags(win) |= 16 | 8;
+        *flags(win) |= crate::cursor::VALID_CROW | crate::cursor::VALID_CHEIGHT;
     }
 }
 viewport!(reovim_win_col_off,(w:*mut c_void)->i32,h,{col_off(WindowRef::from_raw_unchecked(w))});
@@ -601,7 +624,7 @@ pub(crate) fn set_valid_virtcol(win: WindowRef, col: i32) {
     // SAFETY: `win` is a live `WindowRef` on the main editor thread.
     unsafe {
         redraw_column(win);
-        *flags(win) |= 4;
+        *flags(win) |= crate::cursor::VALID_VIRTCOL;
     }
 }
 viewport!(reovim_set_valid_virtcol,(w:*mut c_void,col:i32)->(),h,{set_valid_virtcol(WindowRef::from_raw_unchecked(w),col);});
@@ -627,7 +650,15 @@ viewport!(safe reovim_changed_window_setting_all,()->(),h,{
 });
 viewport!(reovim_changed_cline_bef_curs,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(1|2|4|16|8|128);});
 pub fn reovim_changed_line_abv_curs() {
-    super::win_flags_and_not(super::curwin(), 1 | 2 | 4 | 16 | 8 | 128);
+    super::win_flags_and_not(
+        super::curwin(),
+        crate::cursor::VALID_WROW
+            | crate::cursor::VALID_WCOL
+            | crate::cursor::VALID_VIRTCOL
+            | crate::cursor::VALID_CROW
+            | crate::cursor::VALID_CHEIGHT
+            | crate::cursor::VALID_TOPLINE,
+    );
 }
 viewport!(reovim_changed_line_abv_curs_win,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(1|2|4|16|8|128);});
 viewport!(reovim_invalidate_botline_win,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(32|64);});
@@ -640,7 +671,7 @@ viewport!(reovim_check_topfill,(w:*mut c_void,down:bool)->(),h,{
 viewport!(reovim_set_topline,(w:*mut c_void,n:i32)->(),h,{
     let win=WindowRef::from_raw_unchecked(w);let previous=win.read(win::TOPLINE);let mut n=n;crate::value::window::eval_retired::reovim_window_folding(w,n,&mut n,ptr::null_mut());
     *win.field(win::BOTLINE)+=n-win.read(win::TOPLINE);*win.field(win::BOTLINE)=win.read(win::BOTLINE).min(BufferRef::from_raw_unchecked(win.read(win::BUFFER).cast()).read(buf::LINES)+1);
-    *win.field(win::TOPLINE)=n;*win.field(win::TOPLINE_WAS_SET)=1;if n!=previous{*win.field(win::TOPFILL)=0;}*flags(win)&=!(1|16|32|128);redraw(w,10);
+    *win.field(win::TOPLINE)=n;*win.field(win::TOPLINE_WAS_SET)=1;if n!=previous{*win.field(win::TOPFILL)=0;}*flags(win)&=!(crate::cursor::VALID_WROW | crate::cursor::VALID_CROW | crate::cursor::VALID_BOTLINE | crate::cursor::VALID_TOPLINE);redraw(w,10);
 });
 viewport!(safe reovim_scrolljump_value,(win:WindowRef)->i32,_h,{if *scrolljump_ptr()>=0{*scrolljump_ptr() as i32}else{win.read(win::VIEW_HEIGHT)*(-*scrolljump_ptr()) as i32/100}});
 viewport!(reovim_sms_marker_overlap,(w:*mut c_void,extra:i32)->i32,h,{marker(WindowRef::from_raw_unchecked(w),extra)});
@@ -657,9 +688,9 @@ pub fn reovim_adjust_skipcol() {
     adjust_skip();
 }
 viewport!(reovim_validate_cursor_col,(w:*mut c_void)->(),h,{
-    let win=WindowRef::from_raw_unchecked(w);validate_vcol(win);if *flags(win)&2!=0{return;}let off=col_off(win);let mut col=win.read(win::VIRTUAL_COLUMN)+off;let width=win.read(win::VIEW_WIDTH)-off+col_off2(win);
+    let win=WindowRef::from_raw_unchecked(w);validate_vcol(win);if *flags(win)&crate::cursor::VALID_WCOL!=0{return;}let off=col_off(win);let mut col=win.read(win::VIRTUAL_COLUMN)+off;let width=win.read(win::VIEW_WIDTH)-off+col_off2(win);
     if win.read(win::WRAP)!=0&&col>=win.read(win::VIEW_WIDTH)&&width>0{col-=((col-win.read(win::VIEW_WIDTH))/width+1)*width;}
-    col=if col>win.read(win::LEFTCOL){col-win.read(win::LEFTCOL)}else{0};*win.field(win::WCOL)=col;*flags(win)|=2;
+    col=if col>win.read(win::LEFTCOL){col-win.read(win::LEFTCOL)}else{0};*win.field(win::WCOL)=col;*flags(win)|=crate::cursor::VALID_WCOL;
 });
 viewport!(reovim_validate_virtcol,(w:*mut c_void)->(),h,{validate_vcol(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_validate_cheight,(w:*mut c_void)->(),h,{validate_height(WindowRef::from_raw_unchecked(w))});
@@ -672,10 +703,10 @@ pub fn validate_cursor_win(win: WindowRef) {
     }
 }
 viewport!(reovim_validate_cursor,(w:*mut c_void)->(),h,{validate_cursor_win(WindowRef::from_raw_unchecked(w));});
-viewport!(reovim_validate_botline_win,(w:*mut c_void)->(),h,{let win=WindowRef::from_raw_unchecked(w);if *flags(win)&32==0{botline(win);}});
+viewport!(reovim_validate_botline_win,(w:*mut c_void)->(),h,{let win=WindowRef::from_raw_unchecked(w);if *flags(win)&crate::cursor::VALID_BOTLINE==0{botline(win);}});
 viewport!(reovim_set_empty_rows,(w:*mut c_void,used:i32)->(),h,{empty_rows(WindowRef::from_raw_unchecked(w),used)});
 viewport!(reovim_plines_correct_topline,(w:*mut c_void,n:i32,next:*mut i32,limit:bool,folded:*mut bool)->i32,h,{correct_topline(WindowRef::from_raw_unchecked(w),n,next.as_mut(),limit,folded.as_mut())});
-viewport!(reovim_cursor_valid,(w:*mut c_void)->i32,h,{let win=WindowRef::from_raw_unchecked(w);check_moved(win);i32::from(*flags(win)&3==3)});
+viewport!(reovim_cursor_valid,(w:*mut c_void)->i32,h,{let win=WindowRef::from_raw_unchecked(w);check_moved(win);i32::from(*flags(win)&crate::cursor::VALID_WROW | crate::cursor::VALID_WCOL==3)});
 
 pub use reovim_set_topline as set_topline;
 pub use reovim_validate_cursor as validate_cursor;
