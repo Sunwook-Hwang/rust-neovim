@@ -18,6 +18,7 @@ use crate::{
     value::window::{control::win_valid, frame::direct::may_trigger_win_scrolled_resized},
 };
 use core::ffi::CStr;
+use reovim_state::typed_refs::{BufferTag, FieldOffset, buf};
 
 // The native state loop sees the VimState prefix. Terminal mode owns the enclosing state.
 #[repr(C)]
@@ -54,9 +55,6 @@ pub(super) struct Layout {
     pub(super) info_win: usize,
     pub(super) info_valid: usize,
     pub(super) info_opt: usize,
-    pub(super) tick: usize,
-    pub(super) last_i: usize,
-    pub(super) last: usize,
     pub(super) refcount: usize,
     pub(super) destroy: usize,
     pub(super) close: usize,
@@ -198,14 +196,17 @@ fn autocmd(event: i32) {
         crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, *CURBUF);
     }
 }
-fn update_tick(off: usize) {
-    // SAFETY: `CURBUF` is a live main-thread buffer pointer and `off` is a valid `i64` field offset.
-    unsafe {
-        write(
-            *CURBUF,
-            off,
-            read::<i64>(*CURBUF, retired::mode_host().tick),
-        );
+/// `curbuf->b_last_changedtick_i != buf_get_changedtick(curbuf)`
+fn curbuf_changed_since_last_check() -> bool {
+    crate::value::window::host::curbuf_live()
+        .is_some_and(|b| b.read(buf::LAST_INSERT_TICK) != b.changedtick())
+}
+/// `curbuf->{seen} = buf_get_changedtick(curbuf)` for `b_last_changedtick_i` (TextChangedT)
+/// or `b_last_changedtick` (TextChanged).
+fn mark_curbuf_tick_seen(seen: FieldOffset<BufferTag, i64>) {
+    if let Some(mut cur_buf) = crate::value::window::host::curbuf_live_mut() {
+        let tick = cur_buf.as_ref().changedtick();
+        cur_buf.write(seen, tick);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
@@ -247,7 +248,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         showmode();
         ui_cursor_shape();
         reovim_terminal_focus(term, true);
-        update_tick(h.last_i);
+        mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
         retain(term);
         autocmd(h.enter);
         may_trigger_modechanged();
@@ -267,7 +268,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         parse_shape_opt(h.shape);
         reovim_terminal_unset_terminal_winopts(&mut s);
         reovim_terminal_focus(s.term, false);
-        update_tick(h.last);
+        mark_curbuf_tick_seen(buf::LAST_TICK);
         if current() == s.term && !s.close {
             refresh::reovim_terminal_check_cursor();
         }
@@ -332,9 +333,9 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
             crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
         validate_cursor(curwin);
         retain(s.term);
-        if has_event(h.text) && read::<i64>(*CURBUF, h.last_i) != read::<i64>(*CURBUF, h.tick) {
+        if has_event(h.text) && curbuf_changed_since_last_check() {
             autocmd(h.text);
-            update_tick(h.last_i);
+            mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
         }
         may_trigger_win_scrolled_resized();
         release(s.term);

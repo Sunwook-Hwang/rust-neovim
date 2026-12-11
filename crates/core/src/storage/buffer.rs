@@ -25,6 +25,12 @@ pub struct Changedtick {
     pub key: [u8; 12],
 }
 
+// `buf::TICK_VALUE` is the changedtick dict item's typval header and `buf::CHANGEDTICK` its
+// number payload; readers of the number must use `CHANGEDTICK` (`changedtick()`), never the header.
+const _: () = assert!(
+    buf::TICK_VALUE.offset() + core::mem::offset_of!(Value, data) == buf::CHANGEDTICK.offset()
+);
+
 /// Typed classification for `'buftype'` / help-buffer queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BufferTypeKind {
