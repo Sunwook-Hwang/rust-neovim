@@ -1042,18 +1042,22 @@ use reovim_cleanup_jumplist as cleanup_jumplist;
 pub fn reovim_get_jumplist(w: WindowRef, mut count: i32) -> *mut Mark {
     let mut live_w = win_live_mut(w);
     cleanup_jumplist_live(&mut live_w, true);
-    let len = live_w.as_ref().read(win::JUMPLIST_LEN);
-    if len == 0 {
+    if live_w.as_ref().read(win::JUMPLIST_LEN) == 0 {
         return ptr::null_mut();
     }
+    // setpcmark() appends to (and may dedupe or truncate) this jumplist, so the
+    // length and index are read from the window each time, never kept across it.
     loop {
+        let len = live_w.as_ref().read(win::JUMPLIST_LEN);
         let mut idx = live_w.as_ref().read(win::JUMPLIST_IDX);
         if idx.wrapping_add(count) < 0 || idx.wrapping_add(count) >= len {
             return ptr::null_mut();
         }
         if idx == len {
+            // First CTRL-O/CTRL-I after a jump: add the cursor position, then
+            // skip the new entry.
             setpcmark();
-            idx -= 1;
+            idx = live_w.as_ref().read(win::JUMPLIST_IDX) - 1;
             live_w.write(win::JUMPLIST_IDX, idx);
             if idx.wrapping_add(count) < 0 {
                 return ptr::null_mut();
