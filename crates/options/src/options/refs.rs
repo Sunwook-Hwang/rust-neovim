@@ -15,8 +15,7 @@ pub(crate) const UNBALANCED_GROUPS: *const u8 =
 /// `reovim_status_option_error`
 pub(crate) const STATUS_ERROR: *mut u8 = crate::options::retired::STATUS_OPTION_ERROR.get().cast();
 /// `opt_scl_values`
-pub(crate) const SIGN_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_scl_values).cast();
+pub(crate) const SIGN_VALUES: &[&CStr] = crate::options::retired::OPT_SCL_VALUES;
 /// `reovim_string_option_indices`
 pub(crate) const STRING_OPTION_INDICES: *const i32 =
     crate::options::retired::STRING_OPTION_INDICES.as_ptr();
@@ -49,8 +48,7 @@ pub(crate) const SHOWBREAK_ERROR: *const u8 =
 /// `e_comma_required`
 pub(crate) const COMMA_ERROR: *const u8 = crate::options::retired::E_COMMA_REQUIRED.as_ptr().cast();
 /// `opt_cot_values`
-pub(crate) const COMPLETE_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_cot_values).cast();
+pub(crate) const COMPLETE_VALUES: &[&CStr] = crate::options::retired::OPT_COT_VALUES;
 /// `&cot_flags`
 pub(crate) const COMPLETE_FLAGS: *mut u32 = (crate::options::retired::cot_flags.get()).cast();
 /// `&p_isk`
@@ -82,20 +80,15 @@ pub(crate) const SESSION_FLAGS: *mut u32 = (crate::options::retired::ssop_flags.
 /// `&spo_flags`
 pub(crate) const SPELL_FLAGS: *mut u32 = crate::options::retired::spo_flags.get().cast();
 /// `opt_bkc_values`
-pub(crate) const BACKUP_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_bkc_values).cast();
+pub(crate) const BACKUP_VALUES: &[&CStr] = crate::options::retired::OPT_BKC_VALUES;
 /// `opt_tc_values`
-pub(crate) const TAG_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_tc_values).cast();
+pub(crate) const TAG_VALUES: &[&CStr] = crate::options::retired::OPT_TC_VALUES;
 /// `opt_ve_values`
-pub(crate) const VIRTUAL_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_ve_values).cast();
+pub(crate) const VIRTUAL_VALUES: &[&CStr] = crate::options::retired::OPT_VE_VALUES;
 /// `opt_ssop_values`
-pub(crate) const SESSION_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_ssop_values).cast();
+pub(crate) const SESSION_VALUES: &[&CStr] = crate::options::retired::OPT_SSOP_VALUES;
 /// `opt_spo_values`
-pub(crate) const SPELL_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_spo_values).cast();
+pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUES;
 /// `&p_magic`
 pub(crate) const MAGIC: *const i32 = (crate::options::retired::p_magic.get().cast_const()).cast();
 /// `&p_ea`
@@ -186,8 +179,7 @@ pub(crate) const FILE_ENCODING: *mut *mut u8 = crate::options::retired::p_fenc.g
 /// `&p_enc`
 pub(crate) const ENCODING: *mut *mut u8 = crate::options::retired::p_enc.get().cast();
 /// `opt_bt_values`
-pub(crate) const BUFFER_TYPE_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_bt_values).cast();
+pub(crate) const BUFFER_TYPE_VALUES: &[&CStr] = crate::options::retired::OPT_BT_VALUES;
 /// `&set_opt_callback_orig_option`
 pub(crate) const COMPLETION_ORIGINAL: *mut *mut u8 =
     crate::options::retired::set_opt_callback_orig_option.get();
@@ -197,11 +189,10 @@ pub(crate) const COMPLETION_GETTER: *mut Option<OptionGetter> =
 /// `&expand_eiw`
 pub(crate) const EXPAND_EIW: *mut bool = crate::options::retired::expand_eiw.get();
 /// `opt_dip_algorithm_values`
-pub(crate) const DIFF_ALGORITHM_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_dip_algorithm_values).cast();
+pub(crate) const DIFF_ALGORITHM_VALUES: &[&CStr] =
+    crate::options::retired::OPT_DIP_ALGORITHM_VALUES;
 /// `opt_dip_inline_values`
-pub(crate) const DIFF_INLINE_VALUES: *const *const u8 =
-    (&raw const crate::options::retired::opt_dip_inline_values).cast();
+pub(crate) const DIFF_INLINE_VALUES: &[&CStr] = crate::options::retired::OPT_DIP_INLINE_VALUES;
 /// `&p_ruf`
 pub(crate) const RULER_FORMAT: *mut *mut u8 = crate::options::retired::p_ruf
     .get()

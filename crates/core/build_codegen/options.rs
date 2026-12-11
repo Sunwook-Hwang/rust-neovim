@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::lua_value::{LuaParser, LuaValue};
+use super::lua_value::{LuaParser, LuaTable, LuaValue};
 
 /// `#if` state: `Some(active)` for conditions the target decides, `None` when the condition
 /// is not one of the platform macros below (definitions under it must not be used).
@@ -503,6 +503,7 @@ pub fn generate_options_from_lua_with_resolver(
     let mut next_scope_idx = [0i64; 3];
 
     let mut variables: BTreeSet<String> = BTreeSet::new();
+    let mut value_tables: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
     let mut functions: BTreeMap<String, bool> = BTreeMap::new();
     let mut entries: Vec<BTreeMap<String, String>> = Vec::with_capacity(opts_tbl.list.len());
     let mut option_names: Vec<String> = Vec::with_capacity(opts_tbl.list.len());
@@ -628,20 +629,11 @@ pub fn generate_options_from_lua_with_resolver(
 
         // Values
         let has_values = if let Some(LuaValue::Table(vals)) = o.get("values") {
-            let vname = format!(
-                "opt_{}_values",
-                abbreviation.as_deref().unwrap_or(&full_name)
-            );
-            variables.insert(vname.clone());
-            entry.insert(
-                "values".into(),
-                format!("(&raw const {vname}).cast_mut().cast()"),
-            );
-            entry.insert("values_len".into(), vals.list.len().to_string());
+            let abbr = abbreviation.as_deref().unwrap_or(&full_name);
+            let vname = push_value_tables(&mut value_tables, abbr, None, vals);
+            entry.insert("values".into(), vname);
             true
         } else {
-            entry.insert("values".into(), "ptr::null_mut()".into());
-            entry.insert("values_len".into(), "0".into());
             false
         };
 
@@ -732,11 +724,74 @@ pub fn generate_options_from_lua_with_resolver(
         entries.push(entry);
     }
 
-    (
-        render_options_rs_with_resolver(entries, &variables, &functions, resolver),
-        render_option_ids_rs(&option_names),
-        watched,
-    )
+    let mut code = render_options_rs_with_resolver(entries, &variables, &functions, resolver);
+    code.push_str(&render_value_tables(&value_tables));
+    (code, render_option_ids_rs(&option_names), watched)
+}
+
+/// Collects an option's `values` list (and, for `{ 'name:', { ... } }` items, the
+/// sub-value list `opt_<abbr>_<name>_values`, as `gen_options.lua` does) into
+/// `tables`; returns the static name of the option's own list.
+fn push_value_tables(
+    tables: &mut Vec<(String, Vec<Vec<u8>>)>,
+    abbr: &str,
+    sub: Option<&[u8]>,
+    vals: &LuaTable,
+) -> String {
+    let name = match sub {
+        None => format!("OPT_{}_VALUES", abbr.to_ascii_uppercase()),
+        Some(item) => {
+            let item = std::str::from_utf8(item).expect("ASCII value name");
+            let item = item.strip_suffix(':').unwrap_or(item);
+            format!(
+                "OPT_{}_{}_VALUES",
+                abbr.to_ascii_uppercase(),
+                item.to_ascii_uppercase()
+            )
+        }
+    };
+    // Like gen_options.lua: the option's own list first, then its sub-value lists.
+    let slot = tables.len();
+    tables.push((name.clone(), Vec::with_capacity(vals.list.len())));
+    for value in &vals.list {
+        let text = match value {
+            LuaValue::Str(text) => text,
+            LuaValue::Table(pair) => {
+                let [LuaValue::Str(text), LuaValue::Table(subvals)] = pair.list.as_slice() else {
+                    panic!("option {abbr}: values item must be a string or {{ name, {{ ... }} }}");
+                };
+                push_value_tables(tables, abbr, Some(text), subvals);
+                text
+            }
+            other => panic!("option {abbr}: unexpected values item {other:?}"),
+        };
+        tables[slot].1.push(text.clone());
+    }
+    name
+}
+
+/// Renders every collected `values` list as a `&[&CStr]` static (C `opt_*_values[]`).
+pub fn render_value_tables(tables: &[(String, Vec<Vec<u8>>)]) -> String {
+    let mut code = String::new();
+    for (name, values) in tables {
+        let mut literals = Vec::with_capacity(values.len());
+        for value in values {
+            assert!(
+                value
+                    .iter()
+                    .all(|&b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\'),
+                "{name}: value {value:?} needs escaping"
+            );
+            literals.push(format!("c\"{}\"", String::from_utf8_lossy(value)));
+        }
+        writeln!(
+            code,
+            "pub(crate) static {name}: &[&CStr] = &[{}];",
+            literals.join(", ")
+        )
+        .unwrap();
+    }
+    code
 }
 
 /// Renders `OUT_DIR/option_ids.rs`: `K_OPT_INVALID`, `K_OPT_<UPPER_FULL_NAME>`
@@ -851,8 +906,7 @@ pub fn render_options_rs_with_resolver(
         ("flags_var", "ptr::null_mut()"),
         ("scope_idx", "[0, 0, 0]"),
         ("immutable", "false"),
-        ("values", "ptr::null_mut()"),
-        ("values_len", "0"),
+        ("values", "&[]"),
         ("opt_did_set_cb", "None"),
         ("opt_expand_cb", "None"),
         (

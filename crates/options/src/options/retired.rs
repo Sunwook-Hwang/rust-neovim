@@ -18,6 +18,10 @@ use crate::value::abi_types::{CommandContextRule, CommandKeyRule};
 
 // The C globals and functions the tables and helpers name. Other modules declare some of
 // them with other pointee types.
+pub(crate) use super::option_retired::table::{
+    OPT_BKC_VALUES, OPT_BT_VALUES, OPT_COT_VALUES, OPT_DIP_ALGORITHM_VALUES, OPT_DIP_INLINE_VALUES,
+    OPT_SCL_VALUES, OPT_SPO_VALUES, OPT_SSOP_VALUES, OPT_TC_VALUES, OPT_VE_VALUES,
+};
 pub(crate) use crate::options::option_retired::p_vfile;
 use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::NameBuff;
@@ -34,16 +38,6 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
-pub(crate) use crate::startup::globals_retired::opt_bkc_values;
-pub(crate) use crate::startup::globals_retired::opt_bt_values;
-pub(crate) use crate::startup::globals_retired::opt_cot_values;
-pub(crate) use crate::startup::globals_retired::opt_dip_algorithm_values;
-pub(crate) use crate::startup::globals_retired::opt_dip_inline_values;
-pub(crate) use crate::startup::globals_retired::opt_scl_values;
-pub(crate) use crate::startup::globals_retired::opt_spo_values;
-pub(crate) use crate::startup::globals_retired::opt_ssop_values;
-pub(crate) use crate::startup::globals_retired::opt_tc_values;
-pub(crate) use crate::startup::globals_retired::opt_ve_values;
 use crate::startup::globals_retired::p_ari;
 use crate::startup::globals_retired::p_arshape;
 use crate::startup::globals_retired::p_bdir;

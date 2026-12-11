@@ -720,7 +720,7 @@ fn pure_rust_ex_cmds_parser_matches_baseline_generated_header_when_present() {
 fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     use build_codegen::options::{
         Conditionals, OptionNames, TargetPlatform, generate_options_table_from_lua,
-        render_options_rs, rust_cstr,
+        render_options_rs, render_value_tables, rust_cstr,
     };
 
     let root = repo_root();
@@ -728,7 +728,8 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     let lua_path = native.join("options.lua");
     let gen_path = root.join("build/baseline/src/nvim/auto/options.generated.h");
     let enum_path = root.join("build/baseline/src/nvim/auto/options_enum.generated.h");
-    if !lua_path.exists() || !gen_path.exists() || !enum_path.exists() {
+    let vars_path = root.join("build/baseline/src/nvim/auto/option_vars.generated.h");
+    if !lua_path.exists() || !gen_path.exists() || !enum_path.exists() || !vars_path.exists() {
         return;
     }
 
@@ -793,13 +794,13 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
             .unwrap();
         let rust = match field {
             "fullname" | "shortname" => rust_cstr(&names.string(value).0),
-            "type" | "flags" | "scope_flags" | "values_len" => names.number(value).to_string(),
+            // `values` is a `&[&CStr]`: its length is the slice's.
+            "values_len" => continue,
+            "values" if value == "NULL" => continue,
+            "type" | "flags" | "scope_flags" => names.number(value).to_string(),
             "immutable" => value.to_owned(),
-            "values" | "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
-            "values" => {
-                variables.insert(value.to_owned());
-                format!("(&raw const {value}).cast_mut().cast()")
-            }
+            "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
+            "values" => value.to_ascii_uppercase(),
             "flags_var" | "var" => {
                 let place = value.strip_prefix('&').unwrap();
                 if let Some(index) = place
@@ -851,7 +852,39 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
         };
         entry.insert(field.to_owned(), rust);
     }
-    let from_baseline = render_options_rs(entries, &variables, &functions);
+    let mut from_baseline = render_options_rs(entries, &variables, &functions);
+
+    // `opt_*_values[]` from option_vars.generated.h, in declaration order.
+    let vars_text = fs::read_to_string(&vars_path).unwrap();
+    let mut tables: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
+    let mut rest = vars_text.as_str();
+    while let Some(at) = rest.find("EXTERN const char *(opt_") {
+        let decl = &rest[at + "EXTERN const char *(".len()..];
+        let name = &decl[..decl.find('[').unwrap()];
+        let end = decl.find("});").unwrap();
+        let body = &decl[decl.find("= {").unwrap() + 3..end];
+        let values = body
+            .lines()
+            .map(|l| l.trim().trim_end_matches(','))
+            .filter(|l| !l.is_empty() && *l != "NULL")
+            .map(|l| {
+                l.strip_prefix('"')
+                    .unwrap()
+                    .strip_suffix('"')
+                    .unwrap()
+                    .as_bytes()
+                    .to_vec()
+            })
+            .collect();
+        tables.push((name.to_ascii_uppercase(), values));
+        rest = &decl[end..];
+    }
+    assert!(
+        !tables.is_empty(),
+        "no opt_*_values[] in {}",
+        vars_path.display()
+    );
+    from_baseline.push_str(&render_value_tables(&tables));
 
     assert_eq!(
         from_rust, from_baseline,

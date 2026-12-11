@@ -115,10 +115,6 @@ pub const FILEFORMAT_INDEX: i32 = 94;
 pub const OPTION_FLAGS: usize = 16;
 /// `offsetof(vimoption_T,flags_var)`
 pub const OPTION_FLAGS_VAR: usize = 40;
-/// `offsetof(vimoption_T,values)`
-pub const OPTION_VALUES: usize = 80;
-/// `offsetof(vimoption_T,values_len)`
-pub const OPTION_VALUES_LEN: usize = 88;
 /// `ARRAY_SIZE(reovim_string_option_indices)`
 pub const STRING_OPTION_COUNT: usize = 17;
 /// `kOptAmbiwidth`
@@ -271,10 +267,6 @@ pub const MAX_LINE: i32 = 2147483647;
 pub const COMMENTS_INDEX: i32 = 48;
 /// `IOSIZE`
 pub const IO_CAPACITY: usize = 1025;
-/// `ARRAY_SIZE(opt_dip_algorithm_values)-1`
-pub const DIFF_ALGORITHM_VALUES_COUNT: usize = 4;
-/// `ARRAY_SIZE(opt_dip_inline_values)-1`
-pub const DIFF_INLINE_VALUES_COUNT: usize = 4;
 /// `kOptStatusline`
 pub const STATUSLINE_INDEX: i32 = 294;
 /// `sizeof(vimoption_T)`

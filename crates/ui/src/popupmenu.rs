@@ -769,11 +769,11 @@ fn horizontal(target: Option<WindowRef>, cursor: i32, border: i32) {
     });
 }
 fn border_width() -> i32 {
-    // SAFETY: `popup_border` and `opt_winborder_values` hold valid NUL-terminated C strings.
+    // SAFETY: `popup_border` holds a valid NUL-terminated C string.
     unsafe {
         let value = crate::options::bytes(*crate::options::host::popup_border());
-        let none_val = crate::options::bytes(globals_retired::opt_winborder_values[7].0);
-        let shadow_val = crate::options::bytes(globals_retired::opt_winborder_values[3].0);
+        let none_val = b"none";
+        let shadow_val = b"shadow";
         border_width_from_value(value, none_val, shadow_val)
     }
 }
@@ -2729,9 +2729,7 @@ fn redraw() {
                     crate::api::helpers::clear_error_ref(&mut error);
                     return;
                 }
-                if crate::options::bytes(*crate::options::host::popup_border())
-                    == crate::options::bytes(globals_retired::opt_winborder_values[3].0)
-                {
+                if crate::options::bytes(*crate::options::host::popup_border()) == b"shadow" {
                     config.shadow = true;
                     let blend = crate::highlight_group::reovim_syn_check_group(
                         c"PmenuShadow".as_ptr().cast(),

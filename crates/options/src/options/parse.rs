@@ -237,7 +237,7 @@ pub(super) fn validate_statusline(value: &[u8], keys: &[u8]) -> Result<(), Statu
 
 /// Parses `'signcolumn'` into `(min_width, max_width)`.
 ///
-/// `in_sign_values` indicates whether `text` matched the static `opt_scl_values` table.
+/// `in_sign_values` indicates whether `text` matched the static `OPT_SCL_VALUES` table.
 pub(super) fn parse_signcolumn_range(
     text: &[u8],
     in_sign_values: bool,

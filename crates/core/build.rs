@@ -1757,13 +1757,12 @@ fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Dire
             .unwrap_or_else(|| panic!("options[] line {line}"));
         let rust = match field {
             "fullname" | "shortname" => rust_cstr(&names.string(value).0),
-            "type" | "flags" | "scope_flags" | "values_len" => names.number(value).to_string(),
+            "values_len" => continue,
+            "type" | "flags" | "scope_flags" => names.number(value).to_string(),
             "immutable" => value.to_owned(),
-            "values" | "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
-            "values" => {
-                variables.insert(value.to_owned());
-                format!("(&raw mut {value}).cast()")
-            }
+            "values" if value == "NULL" => "&[]".into(),
+            "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
+            "values" => value.to_ascii_uppercase(),
             "flags_var" | "var" => {
                 let place = value.strip_prefix('&').expect("variable address");
                 if let Some(index) = place
