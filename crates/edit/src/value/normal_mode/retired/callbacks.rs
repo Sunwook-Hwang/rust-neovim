@@ -273,7 +273,7 @@ fn build_showcmd_content(
 pub(in crate::value::normal_mode) fn read_global<T: Copy, const N: usize>(
     slot: &reovim_base::SyncCell<globals::Align8<N>>,
 ) -> T {
-    assert!(N >= size_of::<T>() && align_of::<T>() <= 8);
+    const { assert!(N >= size_of::<T>() && align_of::<T>() <= 8) };
     // SAFETY: Single-threaded editor runtime; `slot` is an 8-byte-aligned `Align8<N>` of size >= `T`.
     unsafe { *slot.get().cast_const().cast::<T>() }
 }
@@ -282,7 +282,7 @@ pub(in crate::value::normal_mode) fn swap_global<T: Copy, const N: usize>(
     slot: &reovim_base::SyncCell<globals::Align8<N>>,
     value: T,
 ) -> T {
-    assert!(N >= size_of::<T>() && align_of::<T>() <= 8);
+    const { assert!(N >= size_of::<T>() && align_of::<T>() <= 8) };
     // SAFETY: Single-threaded editor runtime; `slot` is an 8-byte-aligned `Align8<N>` of size >= `T`.
     unsafe { slot.get().cast::<T>().replace(value) }
 }
@@ -298,7 +298,7 @@ pub(in crate::value::normal_mode) fn with_option_bytes<R, const N: usize>(
     slot: &reovim_base::SyncCell<globals::Align8<N>>,
     f: impl FnOnce(&[u8]) -> R,
 ) -> R {
-    assert!(N >= size_of::<*const c_char>() && align_of::<*const c_char>() <= 8);
+    const { assert!(N >= size_of::<*const c_char>() && align_of::<*const c_char>() <= 8) };
     let p = read_global::<*const c_char, N>(slot);
     let bytes = if p.is_null() {
         &[]

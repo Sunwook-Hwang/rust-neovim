@@ -757,8 +757,10 @@ struct ShowbreakGuard {
 
 impl ShowbreakGuard {
     fn enter() -> Self {
-        let empty =
-            super::read_global::<*mut u8, _>(&crate::startup::globals_retired::empty_string_option);
+        // C `p_sbr = empty_string_option`: the address of the static "" array, not its bytes (#145).
+        let empty: *mut u8 = crate::startup::globals_retired::empty_string_option
+            .get()
+            .cast();
         let saved_global_sbr = super::swap_global(&crate::startup::globals_retired::p_sbr, empty);
         let mut win = super::curwin_live_mut();
         let saved_win_sbr = win.as_ref().read(win::SHOWBREAK);

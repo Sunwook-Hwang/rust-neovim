@@ -89,20 +89,18 @@ fn set_cursor_pos(pos: Position) {
 }
 
 #[inline]
-fn global_rw_at<T: Copy, const N: usize>(
+fn global_rw_at<T: Copy, const N: usize, const OFFSET: usize>(
     slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
-    offset: usize,
     write: Option<T>,
 ) -> T {
-    assert!(
-        offset
-            .checked_add(core::mem::size_of::<T>())
-            .is_some_and(|end| end <= N)
-    );
-    assert!(core::mem::align_of::<T>() <= 8 && offset.is_multiple_of(core::mem::align_of::<T>()));
-    // SAFETY: Single-threaded editor runtime; `slot` is 8-byte aligned `Align8<N>` and bounds/alignment were checked.
+    // A `T` that does not fit the slot is a build error, never a runtime abort (#145).
+    const {
+        assert!(OFFSET + size_of::<T>() <= N);
+        assert!(align_of::<T>() <= 8 && OFFSET.is_multiple_of(align_of::<T>()));
+    };
+    // SAFETY: Single-threaded editor runtime; `slot` is 8-byte aligned `Align8<N>` and bounds/alignment were checked at compile time.
     unsafe {
-        let ptr = slot.get().cast::<u8>().add(offset).cast::<T>();
+        let ptr = slot.get().cast::<u8>().add(OFFSET).cast::<T>();
         if let Some(val) = write {
             ptr.replace(val)
         } else {
@@ -115,7 +113,7 @@ fn global_rw_at<T: Copy, const N: usize>(
 fn read_global<T: Copy, const N: usize>(
     slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
 ) -> T {
-    global_rw_at(slot, 0, None)
+    global_rw_at::<T, N, 0>(slot, None)
 }
 
 #[inline]
@@ -123,7 +121,7 @@ fn write_global<T: Copy, const N: usize>(
     slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
     value: T,
 ) {
-    let _ = global_rw_at(slot, 0, Some(value));
+    let _ = global_rw_at::<T, N, 0>(slot, Some(value));
 }
 
 #[inline]
@@ -131,12 +129,12 @@ fn swap_global<T: Copy, const N: usize>(
     slot: &reovim_base::SyncCell<crate::startup::globals_retired::Align8<N>>,
     value: T,
 ) -> T {
-    global_rw_at(slot, 0, Some(value))
+    global_rw_at::<T, N, 0>(slot, Some(value))
 }
 
 #[inline]
 fn cmdmod_keep_op_marks() -> bool {
-    (global_rw_at::<i32, _>(&crate::startup::globals_retired::cmdmod, 8, None) & 0x0040) != 0
+    (global_rw_at::<i32, _, 8>(&crate::startup::globals_retired::cmdmod, None) & 0x0040) != 0
 }
 
 #[inline]
