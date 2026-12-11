@@ -320,7 +320,7 @@ impl<'a> Stream<'a> {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
             } else if **reovim_upcall_l2_undo_global_ptr(15).cast::<*mut u8>() == 0 {
-                state.encoding = current.read(buf::ENCODING);
+                state.encoding = current.read(buf::FILEENCODING);
             } else {
                 next = *reovim_upcall_l2_undo_global_ptr(15).cast::<*mut u8>();
                 state.encoding = reovim_fileio_next_encoding(&mut next, &mut state.owned);

@@ -1740,7 +1740,6 @@ pub mod buf {
     pub const COMPLETE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_COMPLETE);
     pub const COMPLETE_FLAGS: FieldOffset<BufferTag, u32> =
         FieldOffset::new(oc::BUFFER_COMPLETE_FLAGS);
-    pub const ENCODING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_ENCODING);
     pub const EQUAL_PROGRAM: FieldOffset<BufferTag, *mut u8> =
         FieldOffset::new(oc::BUFFER_EQUAL_PROGRAM);
     pub const FILETYPE: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(oc::BUFFER_FILETYPE);
@@ -2050,6 +2049,8 @@ pub mod buf {
     pub const ORIG_MODE: FieldOffset<BufferTag, i32> = FieldOffset::new(368);
     /// `offsetof(buf_T, b_p_fenc)` (`char *`)
     pub const FILEENCODING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10400);
+    /// `offsetof(buf_T, b_p_menc)` (`char *`, buffer-local 'makeencoding')
+    pub const MAKEENCODING: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(10560);
     /// `offsetof(buf_T, b_spell)` (`bool`)
     pub const SPELL: FieldOffset<BufferTag, bool> = FieldOffset::new(11171);
 }

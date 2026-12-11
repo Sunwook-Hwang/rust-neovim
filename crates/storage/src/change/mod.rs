@@ -161,8 +161,8 @@ pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void) {
         raw_buf.write(buf::START_EOL, buf_ref.read(buf::EOL));
         raw_buf.write(buf::START_BOM, buf_ref.read(buf::BOM));
         let old = buf_ref.field_ptr(buf::START_ENCODING);
-        let encoding = buf_ref.read(buf::ENCODING).cast_const();
-        let encoding_bytes = buf_ref.read_cstr_bytes(buf::ENCODING);
+        let encoding = buf_ref.read(buf::FILEENCODING).cast_const();
+        let encoding_bytes = buf_ref.read_cstr_bytes(buf::FILEENCODING);
         let needs_replace =
             (*old).is_null() || buf_ref.read_cstr_bytes(buf::START_ENCODING) != encoding_bytes;
         if needs_replace {
@@ -194,7 +194,7 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
         }
         let start_encoding = (!buf_ref.read(buf::START_ENCODING).is_null())
             .then(|| buf_ref.read_cstr_bytes(buf::START_ENCODING));
-        let current_encoding = buf_ref.read_cstr_bytes(buf::ENCODING);
+        let current_encoding = buf_ref.read_cstr_bytes(buf::FILEENCODING);
         format_differs_pure(
             buf_ref.read(buf::START_FFC),
             *buf_ref.read(buf::FORMAT),

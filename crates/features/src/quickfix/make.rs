@@ -128,7 +128,7 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
         )
-        .field(reovim_state::typed_refs::buf::ENCODING);
+        .field(reovim_state::typed_refs::buf::MAKEENCODING);
         let encoding = if *local != 0 {
             local
         } else {

@@ -679,7 +679,7 @@ pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
         let Some(live_buf) = LiveBuffer::from_raw(buf.cast_mut()) else {
             return;
         };
-        let fenc = live_buf.read(buf::ENCODING).cast_const();
+        let fenc = live_buf.read(buf::FILEENCODING).cast_const();
         let ff_ptr = live_buf.read(buf::FORMAT).cast_const();
         let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
         let bad_char = live_buf.read(buf::BAD_CHAR);

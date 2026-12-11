@@ -105,7 +105,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         if !options {
             super::encoding::reovim_fileio_prep_exarg(
                 &mut ea,
-                live_buf.read(bf::ENCODING).cast_const(),
+                live_buf.read(bf::FILEENCODING).cast_const(),
                 *live_buf.read(bf::FORMAT),
                 live_buf.read(bf::BAD_CHAR),
                 live_buf.read(bf::BINARY) != 0,

@@ -4430,7 +4430,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
             crate::value::window::reovim_free_buf_options(buffer,!initialized);
             if !initialized {
                 *BufferRef::from_raw_unchecked(buffer).field(buf::READONLY) = 0;
-                *BufferRef::from_raw_unchecked(buffer).field(buf::ENCODING) = duplicate_option_text(bytes(*FILE_ENCODING));
+                *BufferRef::from_raw_unchecked(buffer).field(buf::FILEENCODING) = duplicate_option_text(bytes(*FILE_ENCODING));
                 let format = match **crate::options::host::fileformats() {
                     b'm' => c"mac".as_ptr().cast(),b'd' => c"dos".as_ptr().cast(),b'u' => c"unix".as_ptr().cast(),_ => *FILEFORMAT_GLOBAL,
                 };

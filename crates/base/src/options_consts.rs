@@ -555,5 +555,3 @@ pub const BUFFER_READ_LOCK: usize = 152;
 pub const EX_FORCE: usize = 76;
 /// `offsetof(exarg_T,cmd)`
 pub const COMPLETION_EX_COMMAND: usize = 40;
-/// `offsetof(buf_T,b_p_fenc)`
-pub const BUFFER_ENCODING: usize = 10400;
