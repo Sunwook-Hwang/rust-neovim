@@ -10,7 +10,7 @@ use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicUsize};
-use reovim_base::typed_refs::{LiveBuffer, buf, win};
+use reovim_base::typed_refs::{buf, win};
 
 const IOSIZE: usize = 1025;
 pub(super) const UPD_SOME_VALID: i32 = 35;
@@ -204,10 +204,9 @@ thread_local! {
                     incomplete: 0,
                     last_maxcount: 0,
                 },
-                changedtick: 0,
+                text: BufferText::NONE,
                 pattern: ptr::null_mut(),
                 pattern_len: 0,
-                buffer: ptr::null_mut(),
             },
             owned_pattern: None,
         })
@@ -230,10 +229,6 @@ pub(super) fn reovim_search_infercase() -> bool {
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default() };
     not_default
         && crate::value::window::host::curbuf_live().is_some_and(|b| b.read(buf::INFERCASE) != 0)
-}
-
-pub(super) fn reovim_search_changedtick() -> i64 {
-    crate::value::window::host::curbuf_live().map_or(0, LiveBuffer::changedtick)
 }
 
 pub(super) fn reovim_path_resolve(
@@ -966,10 +961,9 @@ mod tests {
                     extra: 0,
                 },
                 stat: SearchStat::default(),
-                changedtick: 0,
+                text: BufferText::NONE,
                 pattern: ptr::null_mut(),
                 pattern_len: 0,
-                buffer: ptr::null_mut(),
             },
             owned_pattern: None,
         };

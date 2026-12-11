@@ -21,10 +21,35 @@ pub struct SearchStat {
 pub struct SearchStatCache {
     pub last: crate::value::mbyte::Position,
     pub stat: SearchStat,
-    pub changedtick: i32,
+    pub text: BufferText,
     pub pattern: *mut u8,
     pub pattern_len: usize,
-    pub buffer: *mut c_void,
+}
+
+/// Which text a search result was computed on: the buffer's number, which is never
+/// reused (a wiped buffer's `buf_T` allocation is, with its changedtick restarting, #503),
+/// and its changedtick.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BufferText {
+    pub handle: i32,
+    pub changedtick: i64,
+}
+
+impl BufferText {
+    /// No buffer: handle 0 is never a buffer number.
+    pub const NONE: Self = Self {
+        handle: 0,
+        changedtick: 0,
+    };
+
+    /// The current buffer's text identity, or [`Self::NONE`].
+    pub fn current() -> Self {
+        crate::value::window::host::curbuf_live().map_or(Self::NONE, |b| Self {
+            handle: b.number(),
+            changedtick: b.changedtick(),
+        })
+    }
 }
 #[repr(C)]
 pub struct SearchArgs {
@@ -1606,8 +1631,7 @@ use std::cell::RefCell;
 /// after 'smartcase', effective magic).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct IndexKey {
-    buf: *mut c_void,
-    changedtick: i64,
+    text: BufferText,
     /// on_bytes sees changed text before changedtick moves (#116).
     splice_epoch: u64,
     ic: i32,
@@ -1633,10 +1657,9 @@ impl MatchIndex {
     }
 }
 
-fn index_key(buf: *mut c_void, changedtick: i64, ic: i32, magic: bool) -> IndexKey {
+fn index_key(text: BufferText, ic: i32, magic: bool) -> IndexKey {
     IndexKey {
-        buf,
-        changedtick,
+        text,
         splice_epoch: crate::storage::updates::SPLICE_EPOCH
             .load(std::sync::atomic::Ordering::Relaxed),
         ic,
@@ -1847,11 +1870,10 @@ pub fn lookup_hl_match(
         if pat_bytes.is_empty() {
             return None;
         }
-        let tick = retired::reovim_search_changedtick();
         let magic = pat_slot.magic;
         MATCH_INDEX.with_borrow(|slot| {
             let idx = slot.as_ref()?;
-            let key = index_key(buf, tick, ic, magic);
+            let key = index_key(BufferText::current(), ic, magic);
             if !idx.matches_key(key, pat_bytes) {
                 return None;
             }
@@ -1894,12 +1916,10 @@ fn update_search_stat(
         let pat_slot_kind = retired::PatternSlot::from_index(
             retired::last_index().load(core::sync::atomic::Ordering::Relaxed),
         );
-        let cur_buf = curbuf_ptr();
-        let cur_tick = retired::reovim_search_changedtick();
+        let cur_text = BufferText::current();
         retired::with_pattern_view(pat_slot_kind, |pat_bytes, pat_cstr, pattern| {
             let cur_key = index_key(
-                cur_buf,
-                cur_tick,
+                cur_text,
                 if pat_bytes.is_empty() {
                     0
                 } else {
@@ -1917,18 +1937,16 @@ fn update_search_stat(
                 entry.cache.stat.exact = exact;
                 entry.cache.stat.incomplete = incomplete;
                 entry.cache.last = p;
-                entry.cache.buffer = cur_buf;
-                entry.cache.changedtick = cur_tick as i32;
+                entry.cache.text = cur_text;
                 *stat = entry.cache.stat;
                 retired::set_wrapscan_val(saved_wrap);
                 return;
             }
 
             let cache_pat_matches = entry.pattern_matches(pat_bytes);
-            if !(i64::from(entry.cache.changedtick) == cur_tick
+            if !(entry.cache.text == cur_text
                 && cache_pat_matches
-                && order(entry.cache.last) == order(*cursor)
-                && entry.cache.buffer == cur_buf)
+                && order(entry.cache.last) == order(*cursor))
                 || wrapped
                 || entry.cache.stat.current < 0
                 || (maxcount > 0 && entry.cache.stat.current > maxcount)
@@ -1943,7 +1961,7 @@ fn update_search_stat(
                     col: 0,
                     extra: 0,
                 };
-                entry.cache.buffer = cur_buf;
+                entry.cache.text = cur_text;
             }
             if order(entry.cache.last) == order(*cursor)
                 && !wrapped
@@ -2054,8 +2072,7 @@ fn update_search_stat(
                     retired::with_pattern_view(pat_slot_kind, |latest_bytes, _, _| {
                         entry.set_pattern(latest_bytes);
                     });
-                    entry.cache.changedtick = retired::reovim_search_changedtick() as i32;
-                    entry.cache.buffer = cur_buf;
+                    entry.cache.text = BufferText::current();
                     entry.cache.last = p;
                 }
             }
@@ -2348,10 +2365,9 @@ fn searchit_impl<const COUNT_ONLY: bool>(
             // Same magic `search_regcomp` used above; `matched.ic` is its ignore-case result.
             // `search_regcomp` reads an empty pattern (`n` passes "") as the last pattern too.
             let (pat_bytes, magic) = resolve_pat_bytes();
-            let cur_tick = retired::reovim_search_changedtick();
             let wrap = retired::is_wrapscan();
             let include_start = (options & 0x100) != 0;
-            let key = index_key(buf, cur_tick, matched.ic, magic);
+            let key = index_key(BufferText::current(), matched.ic, magic);
 
             match lookup_match_index(key, pat_bytes, *pos, dir, count, include_start, wrap) {
                 IndexLookup::Miss => {}
