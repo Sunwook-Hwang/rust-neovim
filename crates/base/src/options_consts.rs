@@ -185,6 +185,8 @@ pub const BUFFER_WARNED: usize = 11169;
 pub const BUFFER_SHIFTWIDTH: usize = 10624;
 /// `offsetof(buf_T,b_p_swf)`
 pub const BUFFER_SWAPFILE: usize = 10672;
+/// `offsetof(buf_T,b_p_smc)`
+pub const BUFFER_SYNMAXCOL: usize = 10680;
 /// `offsetof(buf_T,b_p_ul)`
 pub const BUFFER_UNDOLEVELS: usize = 10928;
 /// `offsetof(buf_T,b_help)`

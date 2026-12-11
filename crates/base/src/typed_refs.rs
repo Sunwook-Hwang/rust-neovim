@@ -1785,6 +1785,7 @@ pub mod buf {
     pub const SOFT_TABSTOP_TEXT: FieldOffset<BufferTag, *mut u8> =
         FieldOffset::new(oc::BUFFER_SOFT_TABSTOP_TEXT);
     pub const SWAPFILE: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_SWAPFILE);
+    pub const SYNMAXCOL: FieldOffset<BufferTag, i64> = FieldOffset::new(oc::BUFFER_SYNMAXCOL);
     pub const SYNBLOCK: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUF_SYNTAX);
     pub const SYNTAX_OPTION: FieldOffset<BufferTag, *mut u8> =
         FieldOffset::new(oc::BUFFER_SYNTAX_OPTION);
