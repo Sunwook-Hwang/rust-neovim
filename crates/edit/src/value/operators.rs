@@ -2920,6 +2920,23 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                             length -= 1;
                         }
 
+                        // Delete the old number, noting the case of its last letter: C formats
+                        // after deleting, and keeps the previous case when there is no letter.
+                        let mut deleted_upper = None;
+                        while todel > 0 {
+                            todel -= 1;
+                            let u = ops_hf::alpha_upper(c);
+                            if u >= 0 {
+                                deleted_upper = Some(u != 0);
+                            }
+                            let _ = crate::storage::change::retired::del_char(false);
+                            c = crate::cursor::reovim_gchar_cursor();
+                        }
+                        let hex_upper = deleted_upper.unwrap_or_else(|| {
+                            HEXUPPER.load(core::sync::atomic::Ordering::Relaxed)
+                        });
+                        HEXUPPER.store(hex_upper, core::sync::atomic::Ordering::Relaxed);
+
                         let mut buf1 = format_addsub_number(AddsubFormatSpec {
                             n,
                             negative,
@@ -2928,21 +2945,11 @@ fn do_addsub(op_type: i32, pos: &mut Position, length_in: i32, prenum1: i32) -> 
                             pre,
                             firstdigit,
                             do_oct,
-                            hex_upper: HEXUPPER.load(core::sync::atomic::Ordering::Relaxed),
+                            hex_upper,
                             length,
                         });
                         let buf1len = buf1.len();
                         buf1.push(0);
-
-                        while todel > 0 {
-                            todel -= 1;
-                            let u = ops_hf::alpha_upper(c);
-                            if u >= 0 {
-                                HEXUPPER.store(u != 0, core::sync::atomic::Ordering::Relaxed);
-                            }
-                            let _ = crate::storage::change::retired::del_char(false);
-                            c = crate::cursor::reovim_gchar_cursor();
-                        }
                         ops_hf::ins_str(buf1.as_mut_ptr(), buf1len);
                         let ep = cursor_pos();
                         with_cursor_mut(|cur| {
