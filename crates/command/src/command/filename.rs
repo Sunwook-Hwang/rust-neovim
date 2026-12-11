@@ -1061,16 +1061,18 @@ pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
 }
 
 fn format_findfunc_error(more: bool, pattern: &[u8]) -> Option<std::ffi::CString> {
-    let prefix = if more {
-        b"E347: No more file \"".as_slice()
+    use crate::paths::file_search::{E_CANT_FIND_FILE, E_NO_MORE_FILE};
+    let template = if more {
+        E_NO_MORE_FILE
     } else {
-        b"E345: Can't find file \"".as_slice()
-    };
-    let suffix = b"\" in path";
-    let mut msg = Vec::with_capacity(prefix.len() + pattern.len() + suffix.len());
-    msg.extend_from_slice(prefix);
+        E_CANT_FIND_FILE
+    }
+    .to_bytes();
+    let at = template.windows(2).position(|w| w == b"%s")?;
+    let mut msg = Vec::with_capacity(template.len() + pattern.len());
+    msg.extend_from_slice(&template[..at]);
     msg.extend_from_slice(pattern);
-    msg.extend_from_slice(suffix);
+    msg.extend_from_slice(&template[at + 2..]);
     std::ffi::CString::new(msg).ok()
 }
 
@@ -1353,7 +1355,7 @@ mod tests {
         );
         assert_eq!(
             format_findfunc_error(true, b"foo.rs").as_deref(),
-            Some(c"E347: No more file \"foo.rs\" in path")
+            Some(c"E347: No more file \"foo.rs\" found in path")
         );
         assert!(format_findfunc_error(false, b"foo\0bar").is_none());
     }

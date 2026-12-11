@@ -252,11 +252,11 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
     init: vim_findfile_init,
     next: vim_findfile,
     errors: [
-        c"E345: Can't find file \"%s\" in path".as_ptr().cast(),
+        E_CANT_FIND_FILE.as_ptr().cast(),
         c"E344: Can't find directory \"%s\" in cdpath"
             .as_ptr()
             .cast(),
-        c"E347: No more file \"%s\" found in path".as_ptr().cast(),
+        E_NO_MORE_FILE.as_ptr().cast(),
         c"E346: No more directory \"%s\" found in cdpath"
             .as_ptr()
             .cast(),
@@ -485,3 +485,8 @@ pub unsafe extern "C-unwind" fn vim_chdir(new_dir: *mut u8) -> i32 {
 pub(crate) fn state_host_ptr() -> *const core::ffi::c_void {
     (&raw const STATE_HOST).cast()
 }
+
+/// `e_cant_find_file_str_in_path`: `%s` is the file name.
+pub const E_CANT_FIND_FILE: &core::ffi::CStr = c"E345: Can't find file \"%s\" in path";
+/// `e_no_more_file_str_found_in_path`: `%s` is the file name.
+pub const E_NO_MORE_FILE: &core::ffi::CStr = c"E347: No more file \"%s\" found in path";
