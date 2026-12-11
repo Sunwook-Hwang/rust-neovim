@@ -12,7 +12,7 @@ pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_se
 pub(super) use crate::event::channel::retired::{
     channel_close, channel_create_event, channel_job_start,
 };
-use crate::startup::globals_retired::{e_api_spawn_failed, firstbuf};
+use crate::startup::globals_retired::{firstbuf};
 pub(super) use crate::value::expression::evaluator::channel_builtins::channel_builtins_funcs_retired::f_jobstop;
 pub(super) use crate::value::expression::evaluator::job_start::job_start_funcs_retired::f_jobstart;
 pub(super) use crate::value::expression::evaluator::retired::find_job;
@@ -31,7 +31,7 @@ pub(super) const fn invalid_argument2() -> *const u8 {
     reovim_base::errors::E_INVARG2.as_ptr().cast()
 }
 pub(super) const fn spawn_failed() -> *const u8 {
-    (&raw const e_api_spawn_failed).cast()
+    reovim_base::errors::E_API_SPAWN_FAILED.as_ptr().cast()
 }
 pub(super) const fn first_buffer() -> *mut *mut c_void {
     firstbuf.get().cast()

@@ -5,7 +5,6 @@
 use crate::{
     ffi::libc_ext::{dup2, fcntl, freopen, stderr},
     runtime_rs::uv::error::UvError,
-    startup::globals_retired,
 };
 use core::{
     ffi::CStr,
@@ -101,7 +100,7 @@ pub(super) fn channel_error(err: ChannelError<'_>) {
             }
             ChannelError::JobSpawn { name, errno } => {
                 semsg_fmt(
-                    (&raw const globals_retired::e_jobspawn).cast(),
+                    reovim_base::errors::E_JOBSPAWN.as_ptr().cast(),
                     &[
                         FormatArg::Str(UvError(errno).message_ptr()),
                         FormatArg::Str(cstr_ptr(name)),
@@ -110,7 +109,7 @@ pub(super) fn channel_error(err: ChannelError<'_>) {
             }
             ChannelError::DuplicateStreamKey { name, id } => {
                 semsg_fmt(
-                    (&raw const globals_retired::e_streamkey).cast(),
+                    reovim_base::errors::E_STREAMKEY.as_ptr().cast(),
                     &[FormatArg::Str(cstr_ptr(name)), FormatArg::Unsigned(id)],
                 );
             }

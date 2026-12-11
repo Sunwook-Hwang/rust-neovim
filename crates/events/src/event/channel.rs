@@ -467,15 +467,15 @@ pub mod channel_hf {
     }
     #[inline(always)]
     pub(crate) fn err_invchan() -> *const u8 {
-        (&raw const globals_retired::e_invchan).cast()
+        reovim_base::errors::E_INVCHAN.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn err_invstream() -> *const u8 {
-        (&raw const globals_retired::e_invstream).cast()
+        reovim_base::errors::E_INVSTREAM.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn err_invstreamrpc() -> *const u8 {
-        (&raw const globals_retired::e_invstreamrpc).cast()
+        reovim_base::errors::E_INVSTREAMRPC.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn err_closed_stream() -> *const u8 {

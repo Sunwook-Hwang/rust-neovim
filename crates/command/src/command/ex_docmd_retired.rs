@@ -1160,11 +1160,7 @@ pub(super) extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *con
             }
         }
         UiCommandError::InvalidChannel => {
-            if let Ok(text) =
-                CStr::from_bytes_until_nul(&crate::startup::globals_retired::e_invchan.0)
-            {
-                crate::message::emsg_cstr(text);
-            }
+            crate::message::emsg_cstr(reovim_base::errors::E_INVCHAN);
         }
         UiCommandError::MissingVimruntime => {
             crate::message::emsg_cstr(c"E5009: $VIMRUNTIME is empty or unset");

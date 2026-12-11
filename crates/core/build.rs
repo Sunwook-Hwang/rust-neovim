@@ -1400,7 +1400,7 @@ fn emit_lua_api_fn(
         writeln!(
             code,
             "            if !nlua_is_deferred_safe() {{\n\
-             \x20               return luaL_error(lstate, (&raw const e_fast_api_disabled).cast::<u8>(), c\"{api_name}\".as_ptr());\n\
+             \x20               return luaL_error(lstate, reovim_base::errors::E_FAST_API_DISABLED.as_ptr().cast(), c\"{api_name}\".as_ptr());\n\
              \x20           }}"
         )
         .unwrap();

@@ -83,3 +83,24 @@ pub static E_NOLASTCMD: &CStr = c"E30: No previous command line";
 pub static E_NOPREVRE: &CStr = c"E35: No previous regular expression";
 /// `e_noident`
 pub static E_NOIDENT: &CStr = c"E349: No identifier under cursor";
+/// `e_api_error`
+pub static E_API_ERROR: &CStr = c"E5555: API call: %s";
+/// `e_api_spawn_failed`
+pub static E_API_SPAWN_FAILED: &CStr = c"E903: Could not spawn API job";
+/// `e_fast_api_disabled`
+pub static E_FAST_API_DISABLED: &CStr = c"E5560: %s must not be called in a fast event context";
+/// `e_invchan`
+pub static E_INVCHAN: &CStr = c"E900: Invalid channel id";
+/// `e_invchanjob`
+pub static E_INVCHANJOB: &CStr = c"E900: Invalid channel id: not a job";
+/// `e_invstream`
+pub static E_INVSTREAM: &CStr = c"E906: invalid stream for channel";
+/// `e_invstreamrpc`
+pub static E_INVSTREAMRPC: &CStr = c"E906: invalid stream for rpc channel, use 'rpc'";
+/// `e_jobspawn`
+pub static E_JOBSPAWN: &CStr = c"E903: Process failed to start: %s: \"%s\"";
+/// `e_streamkey`
+pub static E_STREAMKEY: &CStr =
+    c"E5210: dict key '%s' already set for buffered stream in channel %llu";
+/// `e_invalwindow`
+pub static E_INVALWINDOW: &CStr = c"E957: Invalid window number";

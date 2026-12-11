@@ -165,7 +165,7 @@ pub mod vim_hf {
     }
     #[inline(always)]
     pub(crate) fn invalid_channel() -> *const u8 {
-        ((&raw const crate::startup::globals_retired::e_invchan).cast::<u8>())
+        (reovim_base::errors::E_INVCHAN.as_ptr().cast())
     }
     #[inline(always)]
     pub(crate) fn windows_platform() -> bool {
@@ -612,10 +612,7 @@ pub(crate) fn channel_detach(id: u64, detach: bool, err: &mut Error) {
     unsafe {
         let ch = channel::find(id);
         if ch.is_null() {
-            validation(
-                err,
-                helpers::truncate_at_nul(&crate::startup::globals_retired::e_invchan.0),
-            );
+            validation(err, reovim_base::errors::E_INVCHAN.to_bytes());
             return;
         }
         ch.byte_add(channel::DETACH).cast::<bool>().write(detach);

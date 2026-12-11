@@ -9,7 +9,7 @@ use super::{
     prepare_search_hl, prepare_search_hl_line, update_search_hl,
 };
 use crate::fold::retired::entry_hasFolding as hasFolding;
-pub(super) use crate::startup::globals_retired::{curwin, e_invalwindow, p_cpo, p_rdt};
+pub(super) use crate::startup::globals_retired::{curwin, p_cpo, p_rdt};
 use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
 
@@ -70,7 +70,7 @@ pub static reovim_match_error_texts: Texts = Texts([
     .as_ptr(),
     prid64!("E803: ID not found: ", "").as_ptr(),
     reovim_base::errors::E_DICTREQ.as_ptr().cast(),
-    (&raw const e_invalwindow).cast(),
+    reovim_base::errors::E_INVALWINDOW.as_ptr().cast(),
     reovim_base::errors::E_LISTREQ.as_ptr().cast(),
     c"E474: List item %d is either not a dictionary or an empty one"
         .as_ptr()

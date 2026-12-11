@@ -630,8 +630,8 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
                 )
             }
             1 => _ = emsg(reovim_base::errors::E_INVARG.as_ptr().cast()),
-            3 => _ = emsg((&raw const globals::e_invchanjob).cast()),
-            4 => _ = emsg((&raw const globals::e_invchan).cast()),
+            3 => _ = emsg(reovim_base::errors::E_INVCHANJOB.as_ptr().cast()),
+            4 => _ = emsg(reovim_base::errors::E_INVCHAN.as_ptr().cast()),
             _ => {
                 let mut buf = [0u8; IOSIZE];
                 let cmd_bytes = if text.is_null() {
@@ -693,7 +693,7 @@ pub(crate) unsafe extern "C" fn reovim_provider_diagnostic(
         match code {
             0 => {
                 _ = semsg_fmt(
-                    (&raw const globals::e_fast_api_disabled).cast(),
+                    reovim_base::errors::E_FAST_API_DISABLED.as_ptr().cast(),
                     &[FormatArg::Str(c"Vimscript function".as_ptr().cast())],
                 )
             }
