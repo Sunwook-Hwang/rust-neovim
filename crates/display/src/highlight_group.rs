@@ -1376,9 +1376,10 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
         let attributes = host::highlight_attrs().cast_mut();
         *attributes = 0;
         for builtin in 1..host::builtin_count() {
-            let name = *host::builtin_names().add(builtin as usize);
-            let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-            let id = check_group(name, length);
+            let Some(name) = crate::highlight_core::HLF_NAMES[builtin as usize] else {
+                continue;
+            };
+            let id = check_group(name.as_ptr().cast(), name.count_bytes());
             if id == 0 {
                 std::process::abort();
             }
@@ -1408,8 +1409,8 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
                 }
                 host::group_event(
                     crate::decoration::ApiString {
-                        data: name.cast_mut(),
-                        size: length,
+                        data: name.as_ptr().cast_mut().cast(),
+                        size: name.count_bytes(),
                     },
                     *attributes.add(builtin as usize),
                 );

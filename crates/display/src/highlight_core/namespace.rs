@@ -275,7 +275,7 @@ pub unsafe extern "C" fn hl_ns_get_attrs(
 /// # Safety
 /// Namespace/provider tables remain live through group and UI callbacks.
 pub unsafe extern "C" fn update_ns_hl(ns: i32) {
-    // SAFETY: Main-thread provider, `hlf_names`, and namespace attribute tables have `HLF_COUNT` slots.
+    // SAFETY: Main-thread provider and namespace attribute tables have `HLF_COUNT` slots.
     unsafe {
         if ns <= 0 {
             return;
@@ -285,15 +285,15 @@ pub unsafe extern "C" fn update_ns_hl(ns: i32) {
             return;
         }
         let hlf_count = super::retired::HLF_COUNT as usize;
-        let names = core::slice::from_raw_parts(super::names(), hlf_count);
         let attrs = core::slice::from_raw_parts_mut(
             super::ns_get_or_alloc_attrs_ptr(ns, hlf_count),
             hlf_count,
         );
-        for (index, &name) in names.iter().enumerate().skip(1) {
+        for (index, name) in super::HLF_NAMES.iter().enumerate() {
+            let Some(name) = name else { continue };
             let id = crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                name,
-                core::ffi::CStr::from_ptr(name.cast()).count_bytes(),
+                name.as_ptr().cast(),
+                name.count_bytes(),
             );
             let idx_i32 = index as i32;
             let optional = idx_i32 == super::constants()[0] || idx_i32 == super::constants()[1];

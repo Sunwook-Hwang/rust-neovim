@@ -397,10 +397,86 @@ pub(crate) fn last_attributes() -> *mut i32 {
 pub fn active_attributes() -> *mut *mut i32 {
     crate::startup::globals_retired::hl_attr_active.get().cast()
 }
-#[inline(always)]
-pub(crate) fn names() -> *const *const u8 {
-    (&raw const crate::startup::globals_retired::hlf_names).cast()
-}
+/// Built-in highlight group names (`hlf_names[]`) indexed by `HLF_*`;
+/// `HLF_NONE` (index 0) has no group.
+pub(crate) const HLF_NAMES: [Option<&::core::ffi::CStr>; retired::HLF_COUNT as usize] = [
+    None,
+    Some(c"SpecialKey"),
+    Some(c"EndOfBuffer"),
+    Some(c"TermCursor"),
+    Some(c"NonText"),
+    Some(c"Directory"),
+    Some(c"ErrorMsg"),
+    Some(c"IncSearch"),
+    Some(c"Search"),
+    Some(c"CurSearch"),
+    Some(c"MoreMsg"),
+    Some(c"ModeMsg"),
+    Some(c"LineNr"),
+    Some(c"LineNrAbove"),
+    Some(c"LineNrBelow"),
+    Some(c"CursorLineNr"),
+    Some(c"CursorLineSign"),
+    Some(c"CursorLineFold"),
+    Some(c"Question"),
+    Some(c"StatusLine"),
+    Some(c"StatusLineNC"),
+    Some(c"WinSeparator"),
+    Some(c"VertSplit"),
+    Some(c"Title"),
+    Some(c"Visual"),
+    Some(c"VisualNC"),
+    Some(c"WarningMsg"),
+    Some(c"WildMenu"),
+    Some(c"Folded"),
+    Some(c"FoldColumn"),
+    Some(c"DiffAdd"),
+    Some(c"DiffChange"),
+    Some(c"DiffDelete"),
+    Some(c"DiffText"),
+    Some(c"DiffTextAdd"),
+    Some(c"SignColumn"),
+    Some(c"Conceal"),
+    Some(c"SpellBad"),
+    Some(c"SpellCap"),
+    Some(c"SpellRare"),
+    Some(c"SpellLocal"),
+    Some(c"Pmenu"),
+    Some(c"PmenuSel"),
+    Some(c"PmenuMatch"),
+    Some(c"PmenuMatchSel"),
+    Some(c"PmenuKind"),
+    Some(c"PmenuKindSel"),
+    Some(c"PmenuExtra"),
+    Some(c"PmenuExtraSel"),
+    Some(c"PmenuSbar"),
+    Some(c"PmenuThumb"),
+    Some(c"PmenuBorder"),
+    Some(c"TabLine"),
+    Some(c"TabLineSel"),
+    Some(c"TabLineFill"),
+    Some(c"CursorColumn"),
+    Some(c"CursorLine"),
+    Some(c"ColorColumn"),
+    Some(c"QuickFixLine"),
+    Some(c"Whitespace"),
+    Some(c"NormalNC"),
+    Some(c"MsgSeparator"),
+    Some(c"NormalFloat"),
+    Some(c"MsgArea"),
+    Some(c"FloatBorder"),
+    Some(c"WinBar"),
+    Some(c"WinBarNC"),
+    Some(c"Cursor"),
+    Some(c"FloatTitle"),
+    Some(c"FloatFooter"),
+    Some(c"StatusLineTerm"),
+    Some(c"StatusLineTermNC"),
+    Some(c"StderrMsg"),
+    Some(c"StdoutMsg"),
+    Some(c"OkMsg"),
+    Some(c"PreInsert"),
+];
 #[inline(always)]
 pub(crate) fn constants() -> [i32; 6] {
     [
@@ -553,8 +629,8 @@ pub(crate) fn group_name_object(id: i32) -> ApiObject {
 /// A string object borrowing the `HLF_*` group name at `index` (an empty null string for the
 /// unused slot 0).
 fn hlf_name_object(index: usize) -> ApiObject {
-    match crate::startup::globals_retired::hlf_names[index].0 {
-        p if p.is_null() => ApiObject {
+    HLF_NAMES[index].map_or(
+        ApiObject {
             kind: 4,
             data: ApiData {
                 string: ApiString {
@@ -563,9 +639,8 @@ fn hlf_name_object(index: usize) -> ApiObject {
                 },
             },
         },
-        // SAFETY: every non-null `hlf_names` entry is a static NUL-terminated literal.
-        p => borrowed_string(unsafe { ::core::ffi::CStr::from_ptr(p.cast()) }),
-    }
+        borrowed_string,
+    )
 }
 const fn pair(name: &'static ::core::ffi::CStr, value: ApiObject) -> ApiPair {
     ApiPair {

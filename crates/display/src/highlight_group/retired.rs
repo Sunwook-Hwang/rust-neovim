@@ -3333,10 +3333,6 @@ pub(super) mod host_fns {
         LOADING_COLORS.with(|flag| flag.set(value));
     }
     #[inline(always)]
-    pub(crate) fn builtin_names() -> *const *const u8 {
-        (&raw const globals_retired::hlf_names).cast()
-    }
-    #[inline(always)]
     pub(crate) fn previous_attributes() -> *mut i32 {
         globals_retired::highlight_attr_last.get().cast()
     }
