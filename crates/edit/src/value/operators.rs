@@ -4741,9 +4741,9 @@ fn do_pending_operator(cap: &mut Command, old_col: i32, gui_yank: bool) {
                     == (oap.end.line, oap.end.col, oap.end.extra)
                 && !(reovim_base::editor_globals::virtual_op() != 0
                     && oap.start.extra != oap.end.extra);
-            // For SELECT mode, 'cpo' flag 'E' is ignored: an empty region is
-            // an error then.
-            let empty_region_error = oap.empty && !cpo_has(b'E');
+            // For delete, change and yank, it's an error to operate on an
+            // empty region only when 'E' is in 'cpoptions' (Vi compatible).
+            let empty_region_error = oap.empty && cpo_has(b'E');
 
             // Force a redraw when operating on an empty Visual region, when
             // 'modifiable is off or creating a fold.
