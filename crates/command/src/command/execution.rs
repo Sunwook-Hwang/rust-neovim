@@ -260,13 +260,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     break 'command;
                 }
             }
-            if e.addr_type == 10 && e.addr_count == 0 {
+            if AddrDomain::from_raw(e.addr_type) == Some(AddrDomain::Other) && e.addr_count == 0 {
                 e.line2 = 1;
             }
             reovim_cmd_correct_range(&mut e);
             if (e.argt & 0x40 != 0 || e.addr_count >= 2)
                 && reovim_base::editor_globals::global_busy() == 0
-                && e.addr_type == 0
+                && AddrDomain::from_raw(e.addr_type) == Some(AddrDomain::Lines)
             {
                 crate::command::ex_docmd_retired::hasFolding(
                     *super::ranges::window().cast(),

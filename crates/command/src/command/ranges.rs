@@ -75,7 +75,7 @@ const EX_TRLBAR_WORD: u32 = 0x8000;
 /// Ex command address domain (`ADDR_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
-enum AddrDomain {
+pub(super) enum AddrDomain {
     Lines = 0,
     Windows = 1,
     Arguments = 2,
@@ -91,7 +91,7 @@ enum AddrDomain {
 }
 
 impl AddrDomain {
-    const fn from_raw(raw: i32) -> Option<Self> {
+    pub(super) const fn from_raw(raw: i32) -> Option<Self> {
         match raw {
             0 => Some(Self::Lines),
             1 => Some(Self::Windows),
