@@ -34,7 +34,7 @@ pub unsafe extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u
 /// # Safety
 /// Index is a valid zero-based Native highlight table slot.
 pub unsafe extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
-    super::get_group(index).link
+    super::group_link(index)
 }
 /// # Safety
 /// Count follows the Native list pacing range; host services obey message lifetimes.
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
 /// # Safety
 /// Group array is live.
 pub unsafe extern "C" fn reovim_group_highlight_num_groups() -> i32 {
-    super::groups_len()
+    super::group_count()
 }
 /// # Safety
 /// Current window and namespace/group services obey their Native lifetimes.

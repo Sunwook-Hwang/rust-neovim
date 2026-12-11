@@ -191,6 +191,14 @@ fn command_error(kind: i32, text: Option<&core::ffi::CStr>) {
         }
     }
 }
+/// Number of highlight groups.
+pub fn group_count() -> i32 {
+    host::groups_len()
+}
+/// Link target id (1-based, 0 for none) of the group at zero-based `index`.
+pub fn group_link(index: i32) -> i32 {
+    host::get_group(index).link
+}
 /// Highlight group id for `name` (case-insensitive, at most 200 bytes), or 0.
 pub fn lookup_slice(name: &[u8]) -> i32 {
     if name.is_empty() || name.len() > 200 {
