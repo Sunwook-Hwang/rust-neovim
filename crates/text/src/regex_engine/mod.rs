@@ -982,11 +982,7 @@ pub(crate) fn uses_prev_sub_set(v: bool) {
     USES_PREV_SUB.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub fn had_eol() -> *mut i32 {
-    HAD_EOL.with(core::cell::Cell::as_ptr)
-}
-#[inline(always)]
-pub(crate) fn had_eol_get() -> i32 {
+pub fn had_eol_get() -> i32 {
     HAD_EOL.with(core::cell::Cell::get)
 }
 #[inline(always)]
@@ -1868,15 +1864,11 @@ pub(crate) fn rex_in_use_set(v: bool) {
     REX_IN_USE.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
-pub fn extmatch_flags() -> *mut i32 {
-    REG_DO_EXTMATCH.with(core::cell::Cell::as_ptr)
-}
-#[inline(always)]
 pub(crate) fn extmatch_flags_get() -> i32 {
     REG_DO_EXTMATCH.with(core::cell::Cell::get)
 }
 #[inline(always)]
-pub(crate) fn extmatch_flags_set(v: i32) {
+pub fn extmatch_flags_set(v: i32) {
     REG_DO_EXTMATCH.with(|c| c.set(v));
 }
 #[inline(always)]
