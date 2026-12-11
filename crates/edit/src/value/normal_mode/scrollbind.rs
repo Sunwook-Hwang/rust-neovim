@@ -4,10 +4,12 @@ use crate::cursor::{plines, viewport::scroll};
 use core::{cell::Cell, ffi::CStr};
 use reovim_state::typed_refs::{WindowRef, win};
 
+/// The window and buffer are identified by handle and number, which are never reused:
+/// a freed window or buffer's address can be (#503).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PreviousView {
-    window: *mut c_void,
-    buffer: *mut c_void,
+    window: i32,
+    buffer: i32,
     top: i32,
     left: i32,
 }
@@ -15,12 +17,19 @@ struct PreviousView {
 impl PreviousView {
     const fn empty() -> Self {
         Self {
-            window: ptr::null_mut(),
-            buffer: ptr::null_mut(),
+            window: 0,
+            buffer: 0,
             top: 0,
             left: 0,
         }
     }
+}
+
+/// `curwin`'s handle and its buffer's number (0 when missing).
+fn current_view_ids() -> (i32, i32) {
+    crate::value::window::host::curwin_live().map_or((0, 0), |w| {
+        (w.handle(), w.buffer().map_or(0, |b| b.number()))
+    })
 }
 
 // Normal and Insert commands run on the editor thread. Like the original function
@@ -159,9 +168,9 @@ pub fn reovim_do_check_scrollbind(check: bool) {
             let previous = PREVIOUS.with(Cell::get);
             if reovim_base::editor_globals::did_syncbind() {
                 reovim_base::editor_globals::set_did_syncbind(false);
-            } else if win_ptr == previous.window {
+            } else if current_view_ids().0 == previous.window {
                 let left = win_ref.read(win::LEFTCOL);
-                if (win_ref.read(win::BUFFER) == previous.buffer || win_ref.read(win::DIFF) != 0)
+                if (current_view_ids().1 == previous.buffer || win_ref.read(win::DIFF) != 0)
                     && (top != previous.top || left != previous.left)
                 {
                     check_scrollbind(top - previous.top, left - previous.left);
@@ -176,10 +185,11 @@ pub fn reovim_do_check_scrollbind(check: bool) {
         }
         let win_ptr = *crate::value::normal_mode::host::current_win();
         let win_ref = WindowRef::from_raw_unchecked(win_ptr);
+        let (window, buffer) = current_view_ids();
         PREVIOUS.with(|cell| {
             cell.set(PreviousView {
-                window: win_ptr,
-                buffer: win_ref.read(win::BUFFER).cast(),
+                window,
+                buffer,
                 top,
                 left: win_ref.read(win::LEFTCOL),
             });
