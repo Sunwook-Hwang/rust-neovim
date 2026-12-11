@@ -2959,9 +2959,9 @@ fn matches_heredoc_marker(
 ) -> bool {
     let candidate = match trimmed {
         None => Some(line_bytes),
-        Some(_) if heredoc && line_bytes.iter().all(|b| matches!(b, b' ' | b'\t')) => {
-            Some(line_bytes)
-        }
+        // C: `is_heredoc && skipwhite(theline) == theline` — a `:let =<< trim` marker may sit
+        // unindented at column 0.
+        Some(_) if heredoc && !matches!(line_bytes.first(), Some(b' ' | b'\t')) => Some(line_bytes),
         Some(prefix_bytes) => line_bytes.strip_prefix(prefix_bytes),
     };
     candidate == Some(marker)
@@ -4577,6 +4577,24 @@ mod heredoc_tests {
             true
         ));
         assert!(super::matches_heredoc_marker(b"", b"", Some(b"  "), true));
+        assert!(super::matches_heredoc_marker(
+            b"END",
+            b"END",
+            Some(b"  "),
+            true
+        ));
+        assert!(!super::matches_heredoc_marker(
+            b"END",
+            b"END",
+            Some(b"  "),
+            false
+        ));
+        assert!(!super::matches_heredoc_marker(
+            b"\tEND",
+            b"END",
+            Some(b"  "),
+            true
+        ));
 
         assert!(super::is_valid_funcname_suffix(b"Foo_1"));
         assert!(super::is_valid_funcname_suffix(b"\x80\xfdR12_bar#baz"));
