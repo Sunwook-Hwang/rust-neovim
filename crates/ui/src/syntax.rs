@@ -268,7 +268,6 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::message::msg_advance_safe as advance_col;
     pub(crate) use crate::message::msg_outnum_safe as outnum;
     pub(crate) use crate::message::msg_putchar_safe as putchar;
-    pub(crate) use crate::message::reovim_msg_outtrans_len as msg_outtrans_len;
     pub(crate) use crate::options::reovim_clear_string_option as clear_option;
     pub(crate) use crate::regex::boundaries::reovim_regex_free_program as regfree;
     pub(crate) use crate::text::reovim_save_upper as save_upper;
@@ -4805,83 +4804,56 @@ fn syntime_report() {
         syn_translated_msg(c"No Syntax items defined for this buffer");
         return;
     }
-    // SAFETY: `window_block()` and profile/message hosts are live on the main thread.
-    unsafe {
-        let (entries, total, total_count) = with_patterns(block_key(window_block()), |patterns| {
-            build_syntime_entries(patterns, |t, c| syn_hf::profile_divide(t, c))
-        });
-        let mut profile_buf = [0u8; 32];
-        syn_hf::title(
-            c"  TOTAL      COUNT  MATCH   SLOWEST     AVERAGE   NAME               PATTERN",
-        );
+    let (entries, total, total_count) = with_patterns(block_key(window_block()), |patterns| {
+        build_syntime_entries(patterns, |t, c| syn_hf::profile_divide(t, c))
+    });
+    syn_hf::title(c"  TOTAL      COUNT  MATCH   SLOWEST     AVERAGE   NAME               PATTERN");
+    syn_hf::puts(c"\n");
+    for entry in &entries {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        put_profile_time(entry.total);
+        syn_hf::puts(c" ");
+        syn_hf::advance_col(13);
+        syn_hf::outnum(entry.count);
+        syn_hf::puts(c" ");
+        syn_hf::advance_col(20);
+        syn_hf::outnum(entry.matched);
+        syn_hf::puts(c" ");
+        syn_hf::advance_col(26);
+        put_profile_time(entry.slowest);
+        syn_hf::puts(c" ");
+        syn_hf::advance_col(38);
+        put_profile_time(entry.average);
+        syn_hf::puts(c" ");
+        syn_hf::advance_col(50);
+        syn_hf::msg_outtrans(group_name(entry.id - 1), 0, false);
+        syn_hf::puts(c" ");
+        syn_hf::advance_col(69);
+        let cols = syn_hf::columns();
+        let length = if cols < 80 { 20 } else { cols - 70 };
+        let pattern = entry
+            .pattern
+            .as_deref()
+            .map_or(&[][..], core::ffi::CStr::to_bytes);
+        let length = (length.max(0) as usize).min(pattern.len());
+        crate::message::msg_outtrans_bytes(&pattern[..length], 0, false);
         syn_hf::puts(c"\n");
-        for entry in &entries {
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            syn_hf::puts(core::ffi::CStr::from_ptr(
-                reovim_features::profile::reovim_profile_msg(
-                    entry.total,
-                    profile_buf.as_mut_ptr(),
-                    profile_buf.len(),
-                )
-                .cast(),
-            ));
-            syn_hf::puts(c" ");
-            syn_hf::advance_col(13);
-            syn_hf::outnum(entry.count);
-            syn_hf::puts(c" ");
-            syn_hf::advance_col(20);
-            syn_hf::outnum(entry.matched);
-            syn_hf::puts(c" ");
-            syn_hf::advance_col(26);
-            syn_hf::puts(core::ffi::CStr::from_ptr(
-                reovim_features::profile::reovim_profile_msg(
-                    entry.slowest,
-                    profile_buf.as_mut_ptr(),
-                    profile_buf.len(),
-                )
-                .cast(),
-            ));
-            syn_hf::puts(c" ");
-            syn_hf::advance_col(38);
-            syn_hf::puts(core::ffi::CStr::from_ptr(
-                reovim_features::profile::reovim_profile_msg(
-                    entry.average,
-                    profile_buf.as_mut_ptr(),
-                    profile_buf.len(),
-                )
-                .cast(),
-            ));
-            syn_hf::puts(c" ");
-            syn_hf::advance_col(50);
-            syn_hf::msg_outtrans(group_name(entry.id - 1), 0, false);
-            syn_hf::puts(c" ");
-            syn_hf::advance_col(69);
-            let cols = syn_hf::columns();
-            let length = if cols < 80 { 20 } else { cols - 70 };
-            let (pat_ptr, pat_len) = entry.pattern.as_deref().map_or((ptr::null_mut(), 0), |c| {
-                (c.as_ptr().cast_mut().cast(), c.to_bytes().len() as i32)
-            });
-            let length = length.min(pat_len);
-            syn_hf::msg_outtrans_len(pat_ptr, length, 0, false);
-            syn_hf::puts(c"\n");
-        }
-        if !reovim_base::editor_globals::got_int() {
-            syn_hf::puts(c"\n");
-            syn_hf::puts(core::ffi::CStr::from_ptr(
-                reovim_features::profile::reovim_profile_msg(
-                    total,
-                    profile_buf.as_mut_ptr(),
-                    profile_buf.len(),
-                )
-                .cast(),
-            ));
-            syn_hf::advance_col(13);
-            syn_hf::outnum(total_count);
-            syn_hf::puts(c"\n");
-        }
     }
+    if !reovim_base::editor_globals::got_int() {
+        syn_hf::puts(c"\n");
+        put_profile_time(total);
+        syn_hf::advance_col(13);
+        syn_hf::outnum(total_count);
+        syn_hf::puts(c"\n");
+    }
+}
+/// Puts `time` as Vim's `profile_msg()` text (seconds, `%10.6f`).
+fn put_profile_time(time: u64) {
+    let mut buf = [0u8; 32];
+    let len = reovim_features::profile::format_profile_time(time, &mut buf);
+    crate::message::msg_puts_hl_bytes(&buf[..len], 0, false);
 }
 
 fn reset_expand_highlight() {

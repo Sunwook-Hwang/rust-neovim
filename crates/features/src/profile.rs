@@ -102,7 +102,7 @@ pub extern "C" fn reovim_profile_cmp(left: u64, right: u64) -> i32 {
 }
 /// Formats a profiling nanosecond duration into `out` as `%10.6f` with trailing NUL,
 /// returning the number of non-NUL bytes written.
-pub(crate) fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
+pub fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
     use core::fmt::Write;
     if out.is_empty() {
         return 0;
@@ -127,17 +127,6 @@ pub(crate) fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
     let len = writer.pos;
     out[len] = 0;
     len
-}
-
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_msg(time: u64, buffer: *mut u8, size: usize) -> *const u8 {
-    if !buffer.is_null() && size > 0 {
-        // SAFETY: Caller passes a writable `buffer` of at least `size` bytes.
-        let slice = unsafe { core::slice::from_raw_parts_mut(buffer, size) };
-        format_profile_time(time, slice);
-    }
-    buffer
 }
 
 use crate::profile_retired::{
