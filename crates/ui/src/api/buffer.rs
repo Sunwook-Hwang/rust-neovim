@@ -1312,34 +1312,46 @@ fn get_mark(id: i32, name_bytes: Option<&[u8]>, arena: Option<&mut Arena>, e: &m
     let items = [helpers::integer(line as i64), helpers::integer(col as i64)];
     helpers::arena_array_of(arena, &items)
 }
-struct BufCallGuard {
+/// State of one `nvim_buf_call`. `try_enter` publishes the address of
+/// `saved`'s message list, so this lives in the caller's frame and
+/// [`BufCallGuard`] only borrows it: the guard may move, the state cannot.
+struct BufCallFrame {
     scratch: AutoCommandSave,
     saved: helpers::TryState,
-    restored: bool,
 }
-impl BufCallGuard {
-    fn enter(b: LiveBuffer<'_>) -> Self {
-        let mut guard = Self {
+impl BufCallFrame {
+    fn new() -> Self {
+        Self {
             scratch: empty_autocmd_save(),
             saved: helpers::TryState::default(),
+        }
+    }
+}
+struct BufCallGuard<'a> {
+    frame: &'a mut BufCallFrame,
+    restored: bool,
+}
+impl<'a> BufCallGuard<'a> {
+    fn enter(b: LiveBuffer<'_>, frame: &'a mut BufCallFrame) -> Self {
+        helpers::try_enter(&mut frame.saved);
+        // SAFETY: `frame.scratch` is a valid `AutoCommandSave` and `b` is a live buffer on the main thread.
+        unsafe { aucmd_prepbuf(&mut frame.scratch, b.as_ptr()) };
+        Self {
+            frame,
             restored: false,
-        };
-        helpers::try_enter(&mut guard.saved);
-        // SAFETY: `guard.scratch` is a valid `AutoCommandSave` and `b` is a live buffer on the main thread.
-        unsafe { aucmd_prepbuf(&mut guard.scratch, b.as_ptr()) };
-        guard
+        }
     }
     fn restore(&mut self, err: &mut Error) {
-        // SAFETY: `self.scratch` was initialized by `aucmd_prepbuf` in `enter`.
-        unsafe { aucmd_restbuf(&mut self.scratch) };
-        helpers::try_leave(&self.saved, err);
+        // SAFETY: `self.frame.scratch` was initialized by `aucmd_prepbuf` in `enter`.
+        unsafe { aucmd_restbuf(&mut self.frame.scratch) };
+        helpers::try_leave(&self.frame.saved, err);
     }
     fn finish(mut self, err: &mut Error) {
         self.restored = true;
         self.restore(err);
     }
 }
-impl Drop for BufCallGuard {
+impl Drop for BufCallGuard<'_> {
     fn drop(&mut self) {
         if !self.restored {
             let mut ignore_err = empty_error();
@@ -1352,7 +1364,8 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
     let Some(b) = helpers::find_buffer_live(id, e) else {
         return helpers::nil();
     };
-    let guard = BufCallGuard::enter(b);
+    let mut frame = BufCallFrame::new();
+    let guard = BufCallGuard::enter(b, &mut frame);
     // SAFETY: `b` is active via `BufCallGuard` and `fun` is a live Lua ref on the main thread.
     let out = unsafe {
         executor::reovim_lua_call_ref(
@@ -1564,7 +1577,8 @@ pub fn buf_call<T>(
         return Err(api_error_message(&mut err));
     };
 
-    let guard = BufCallGuard::enter(b);
+    let mut frame = BufCallFrame::new();
+    let guard = BufCallGuard::enter(b, &mut frame);
 
     let result = f();
 

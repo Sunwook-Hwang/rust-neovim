@@ -708,38 +708,59 @@ fn close(id: i32, force: bool, e: &mut Error) {
     });
 }
 
-struct WinCallGuard {
+/// State of one `nvim_win_call`. `try_enter` publishes the address of
+/// `saved`'s message list, so this lives in the caller's frame and
+/// [`WinCallGuard`] only borrows it: the guard may move, the state cannot.
+struct WinCallFrame {
     scratch: WinExecute,
     saved: helpers::TryState,
+}
+
+impl WinCallFrame {
+    fn new() -> Self {
+        Self {
+            scratch: WinExecute::new(),
+            saved: helpers::TryState::default(),
+        }
+    }
+}
+
+struct WinCallGuard<'a> {
+    frame: &'a mut WinCallFrame,
     restored: bool,
 }
 
-impl WinCallGuard {
-    fn enter(win: LiveWindow<'_>, tab: Option<LiveTabpage<'_>>) -> (Self, bool) {
-        let mut guard = Self {
-            scratch: WinExecute::new(),
-            saved: helpers::TryState::default(),
-            restored: false,
-        };
-        helpers::try_enter(&mut guard.saved);
+impl<'a> WinCallGuard<'a> {
+    fn enter(
+        win: LiveWindow<'_>,
+        tab: Option<LiveTabpage<'_>>,
+        frame: &'a mut WinCallFrame,
+    ) -> (Self, bool) {
+        helpers::try_enter(&mut frame.saved);
         let tab_ptr = tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
-        // SAFETY: `scratch` has `win_execute_T` layout and lives in-place across the synchronous call on the main thread.
+        // SAFETY: `scratch` has `win_execute_T` layout and stays in the caller's frame across the synchronous call on the main thread.
         let entered = unsafe {
             window::reovim_win_execute_before(
-                (&raw mut guard.scratch).cast(),
+                (&raw mut frame.scratch).cast(),
                 win.as_ptr(),
                 tab_ptr,
             )
         };
-        (guard, entered)
+        (
+            Self {
+                frame,
+                restored: false,
+            },
+            entered,
+        )
     }
 
     fn restore(&mut self, err: &mut Error) {
         // SAFETY: `scratch` was initialized via `reovim_win_execute_before` in `enter`.
         unsafe {
-            window::reovim_win_execute_after((&raw mut self.scratch).cast());
+            window::reovim_win_execute_after((&raw mut self.frame.scratch).cast());
         }
-        helpers::try_leave(&self.saved, err);
+        helpers::try_leave(&self.frame.saved, err);
     }
 
     fn finish(mut self, err: &mut Error) {
@@ -748,7 +769,7 @@ impl WinCallGuard {
     }
 }
 
-impl Drop for WinCallGuard {
+impl Drop for WinCallGuard<'_> {
     fn drop(&mut self) {
         if !self.restored {
             let mut ignore_err = OwnedError::new();
@@ -762,7 +783,8 @@ fn call(id: i32, fun: i32, e: &mut Error) -> Object {
         return helpers::nil();
     };
     let tab = find_win_tabpage_live(w);
-    let (guard, entered) = WinCallGuard::enter(w, tab);
+    let mut frame = WinCallFrame::new();
+    let (guard, entered) = WinCallGuard::enter(w, tab, &mut frame);
     let result = if entered {
         // SAFETY: `w` is active via `WinCallGuard` and `fun` is a live Lua ref on the main thread.
         unsafe {
@@ -1103,7 +1125,8 @@ pub fn win_call<T>(
     };
     let t = find_win_tabpage_live(w);
 
-    let (guard, entered) = WinCallGuard::enter(w, t);
+    let mut frame = WinCallFrame::new();
+    let (guard, entered) = WinCallGuard::enter(w, t, &mut frame);
     let result = if entered { Some(f()) } else { None };
     guard.finish(err.as_mut());
 
