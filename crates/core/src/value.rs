@@ -2665,28 +2665,19 @@ pub fn validate_blob_range(len: i32, n1: i64, n2: i64) -> bool {
     n2 >= 0 && n2 < i64::from(len) && n2 >= n1
 }
 
-/// Pure Safe Rust normalization for `remove(blob, idx [, end])`.
-/// Returns `Ok((idx, None))` for single-byte removal, `Ok((idx, Some(end)))` for inclusive range
-/// removal, or `Err(bad_index)` for error reporting when either bound is out of range.
+/// Normalizes the inclusive end of `remove(blob, idx, end)` once `idx` (already
+/// resolved) is in range: `Err(bad_end)` when it is out of range or before `idx`.
 #[inline]
-pub fn resolve_blob_remove_range(
-    len: i32,
-    idx_arg: i64,
-    end_arg: Option<i64>,
-) -> Result<(usize, Option<usize>), i64> {
-    let idx = resolve_blob_index(len, idx_arg)?;
-    match end_arg {
-        None => Ok((idx, None)),
-        Some(mut end) => {
-            if end < 0 {
-                end = i64::from(len).wrapping_add(end);
-            }
-            if end >= i64::from(len) || (idx as i64) > end {
-                Err(end)
-            } else {
-                Ok((idx, Some(end as usize)))
-            }
-        }
+pub fn resolve_blob_remove_end(len: i32, idx: usize, end_arg: i64) -> Result<usize, i64> {
+    let end = if end_arg < 0 {
+        i64::from(len).wrapping_add(end_arg)
+    } else {
+        end_arg
+    };
+    if end >= i64::from(len) || (idx as i64) > end {
+        Err(end)
+    } else {
+        Ok(end as usize)
     }
 }
 
@@ -2786,18 +2777,25 @@ kernel!(blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, a
         if !b.is_null() && (crate::value::typval_retired::reovim_value_lock)((*b).lock, arg_error, TV_TRANSLATE) { return; }
         let Some(idx_arg) = eval_args.get(1).and_then(ValueRef::number_checked) else { return; };
         let len = blob_len(b);
-        let end_arg = match eval_args.get(2) {
-            Some(end_val) => match end_val.number_checked() {
-                Some(end) => Some(end),
-                None => return,
-            },
-            None => None,
-        };
-        let (idx, end_opt) = match resolve_blob_remove_range(len, idx_arg, end_arg) {
-            Ok(resolved) => resolved,
+        let idx = match resolve_blob_index(len, idx_arg) {
+            Ok(idx) => idx,
             Err(bad) => {
                 report_blob_index_error(bad);
                 return;
+            }
+        };
+        // Like C, the end index is evaluated only once the start index is in range.
+        let end_opt = match eval_args.get(2) {
+            None => None,
+            Some(end_val) => {
+                let Some(end_arg) = end_val.number_checked() else { return; };
+                match resolve_blob_remove_end(len, idx, end_arg) {
+                    Ok(end) => Some(end),
+                    Err(bad) => {
+                        report_blob_index_error(bad);
+                        return;
+                    }
+                }
             }
         };
         let bytes = core::slice::from_raw_parts_mut((*b).array.data, len as usize);
@@ -3439,18 +3437,18 @@ mod layout_tests {
     }
 
     #[test]
-    fn resolve_blob_remove_range_handles_single_range_and_bounds() {
-        assert_eq!(resolve_blob_remove_range(5, 0, None), Ok((0, None)));
-        assert_eq!(resolve_blob_remove_range(5, -1, None), Ok((4, None)));
-        assert_eq!(resolve_blob_remove_range(5, 5, None), Err(5));
-        assert_eq!(resolve_blob_remove_range(5, -6, None), Err(-1));
-        assert_eq!(resolve_blob_remove_range(0, 0, None), Err(0));
+    fn resolve_blob_remove_bounds() {
+        assert_eq!(resolve_blob_index(5, 0), Ok(0));
+        assert_eq!(resolve_blob_index(5, -1), Ok(4));
+        assert_eq!(resolve_blob_index(5, 5), Err(5));
+        assert_eq!(resolve_blob_index(5, -6), Err(-1));
+        assert_eq!(resolve_blob_index(0, 0), Err(0));
 
-        assert_eq!(resolve_blob_remove_range(5, 1, Some(3)), Ok((1, Some(3))));
-        assert_eq!(resolve_blob_remove_range(5, -3, Some(-1)), Ok((2, Some(4))));
-        assert_eq!(resolve_blob_remove_range(5, 3, Some(1)), Err(1));
-        assert_eq!(resolve_blob_remove_range(5, 1, Some(5)), Err(5));
-        assert_eq!(resolve_blob_remove_range(5, 1, Some(-6)), Err(-1));
+        assert_eq!(resolve_blob_remove_end(5, 1, 3), Ok(3));
+        assert_eq!(resolve_blob_remove_end(5, 2, -1), Ok(4));
+        assert_eq!(resolve_blob_remove_end(5, 3, 1), Err(1));
+        assert_eq!(resolve_blob_remove_end(5, 1, 5), Err(5));
+        assert_eq!(resolve_blob_remove_end(5, 1, -6), Err(-1));
     }
 
     #[test]

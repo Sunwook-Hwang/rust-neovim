@@ -25,13 +25,6 @@ fn format_error_cstr<'a>(buf: &'a mut [u8; 1025], fmt: &[u8], arg: ErrorArg<'_>)
     let max_len = buf.len() - 1;
     let mut pos = 0usize;
     let mut num_buf = [0u8; 22];
-    let arg_bytes = match arg {
-        ErrorArg::String(s) => s,
-        ErrorArg::Signed(n) => {
-            let len = crate::value::format_i64_into(&mut num_buf, n);
-            &num_buf[..len]
-        }
-    };
     let mut replaced = false;
     let mut i = 0usize;
     while i < fmt.len() && pos < max_len {
@@ -42,23 +35,28 @@ fn format_error_cstr<'a>(buf: &'a mut [u8; 1025], fmt: &[u8], arg: ErrorArg<'_>)
                 continue;
             }
             if !replaced {
-                let spec_len = match arg {
-                    ErrorArg::String(_) if fmt.get(i + 1) == Some(&b's') => Some(2),
-                    ErrorArg::Signed(_) => {
+                let spec = match arg {
+                    ErrorArg::String(s) if fmt.get(i + 1) == Some(&b's') => Some((2, s)),
+                    ErrorArg::Signed(n) => {
                         let rest = &fmt[i..];
-                        if rest.starts_with(b"%d") || rest.starts_with(b"%i") {
-                            Some(2)
+                        // C reads `%d` as an `int`: a wider value prints its low 32 bits.
+                        let (len, value) = if rest.starts_with(b"%d") || rest.starts_with(b"%i") {
+                            (2, i64::from(n as i32))
                         } else if rest.starts_with(b"%ld") || rest.starts_with(b"%li") {
-                            Some(3)
+                            (3, n)
                         } else if rest.starts_with(b"%lld") || rest.starts_with(b"%lli") {
-                            Some(4)
+                            (4, n)
                         } else {
-                            None
-                        }
+                            (0, n)
+                        };
+                        (len != 0).then(|| {
+                            let digits = crate::value::format_i64_into(&mut num_buf, value);
+                            (len, &num_buf[..digits])
+                        })
                     }
                     _ => None,
                 };
-                if let Some(len) = spec_len {
+                if let Some((len, arg_bytes)) = spec {
                     push_truncated(buf, &mut pos, arg_bytes);
                     i += len;
                     replaced = true;
@@ -846,6 +844,14 @@ mod tests {
                 ErrorArg::Signed(3)
             ),
             c"E1210: Number required for argument 3"
+        );
+        assert_eq!(
+            format_error_cstr(&mut buf, b"Bool: %d", ErrorArg::Signed(4_294_967_297)),
+            c"Bool: 1"
+        );
+        assert_eq!(
+            format_error_cstr(&mut buf, b"range: %lld", ErrorArg::Signed(4_294_967_297)),
+            c"range: 4294967297"
         );
         let long_arg = [b'x'; 1100];
         let truncated = format_error_cstr(&mut buf, b"prefix:%s", ErrorArg::String(&long_arg));

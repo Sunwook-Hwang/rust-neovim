@@ -1964,16 +1964,6 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
     if error {
         return;
     }
-    let end = match args.get(2) {
-        Some(arg2) if arg2.kind != UNKNOWN => {
-            let (end_val, end_err) = safe_tv::get_number_checked(arg2);
-            if end_err {
-                return;
-            }
-            Some(end_val)
-        }
-        _ => None,
-    };
     let Some(l) = TypvalRef::from_ref(&args[0]).as_list_ptr() else {
         safe_tv::emit_number_error(list_index_err_fmt(), idx);
         return;
@@ -1985,12 +1975,17 @@ fn tv_list_remove_impl(args: &[Value], ret: &mut Value, message: &CStr) {
             safe_tv::emit_number_error(list_index_err_fmt(), idx);
             return;
         }
-        let Some(end_idx) = end else {
+        // Like C, the end index is evaluated only once the start index is found.
+        let Some(end_arg) = args.get(2).filter(|v| v.kind != UNKNOWN) else {
             list_drop(l, item, item);
             *ret = (*item).value;
             crate::allocation::xfree(item.cast());
             return;
         };
+        let (end_idx, end_err) = safe_tv::get_number_checked(end_arg);
+        if end_err {
+            return;
+        }
         let last = list_find(l, end_idx as i32);
         if last.is_null() {
             safe_tv::emit_number_error(list_index_err_fmt(), end_idx);
@@ -3356,12 +3351,16 @@ fn reduce_list(args: &mut [Value], ret: &mut Value) {
     });
 }
 fn reduce_string(args: &mut [Value], ret: &mut Value) {
+    let has_initial = args.get(2).is_some_and(|v| v.kind != UNKNOWN);
+    if has_initial && !safe_tv::check_string_arg(args, 2) {
+        return;
+    }
     let mut buf = [0u8; 65];
     let (arg0_slice, rest_args) = args.split_at_mut(1);
     let s = safe_tv::get_string_buf(&arg0_slice[0], &mut buf).unwrap_or(c"");
     let mut rest = s.to_bytes_with_nul();
     let before = reovim_base::editor_globals::called_emsg();
-    if rest_args.get(1).is_none_or(|v| v.kind == UNKNOWN) {
+    if !has_initial {
         if rest.first().copied().unwrap_or(0) == 0 {
             safe_tv::emit_string_error(
                 c"E998: Reduce of an empty %s with no initial value",
@@ -3373,9 +3372,6 @@ fn reduce_string(args: &mut [Value], ret: &mut Value) {
         safe_tv::set_string_bytes(ret, &rest[..len]);
         rest = &rest[len..];
     } else {
-        if !safe_tv::check_string_arg(rest_args, 1) {
-            return;
-        }
         copy_temporary(&rest_args[1], ret);
     }
     let expr = &mut rest_args[0];
