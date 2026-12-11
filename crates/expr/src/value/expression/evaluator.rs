@@ -2221,19 +2221,22 @@ evaluation!(func_equal, reovim_func_equal, (e, a: *mut Value, b: *mut Value, ic:
         let b_partial = TypvalRef::from_ref(b_ref)
             .as_partial_ptr()
             .map(|p| &*p.cast::<Partial>());
-        let name_bytes = |tv: &Value, partial: Option<&Partial>| -> Option<&[u8]> {
-            let p = if tv.kind == FUNC {
-                TypvalRef::from_ref(tv).as_str_ptr()?
-            } else {
-                partial_name(e, ptr::from_ref(partial?).cast_mut()).cast_const()
-            };
-            if p.is_null() {
-                return None;
-            }
-            let bytes = CStr::from_ptr(p.cast()).to_bytes();
-            (!bytes.is_empty()).then_some(bytes)
+        // C `func_equal`: a NULL or empty name compares as "no name".
+        let partial_bytes = |partial: Option<&Partial>| -> Option<&[u8]> {
+            let p = partial_name(e, ptr::from_ref(partial?).cast_mut());
+            (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes())
         };
-        if name_bytes(a_ref, a_partial) != name_bytes(b_ref, b_partial) {
+        let name_a = if a_ref.kind == FUNC {
+            TypvalRef::from_ref(a_ref).as_func_name().map(CStr::to_bytes)
+        } else {
+            partial_bytes(a_partial)
+        };
+        let name_b = if b_ref.kind == FUNC {
+            TypvalRef::from_ref(b_ref).as_func_name().map(CStr::to_bytes)
+        } else {
+            partial_bytes(b_partial)
+        };
+        if name_a.filter(|n| !n.is_empty()) != name_b.filter(|n| !n.is_empty()) {
             return false;
         }
         let da = a_partial.map_or(ptr::null_mut(), |p| p.dict);

@@ -124,12 +124,32 @@ impl<'a> TypvalRef<'a> {
         None
     }
 
+    /// Returns the function name of a `FUNC` value (`None` if not `FUNC` or its name is NULL).
+    /// `STRING` and `FUNC` share the `string` union member; `as_str_ptr` is `STRING`-only.
+    #[inline]
+    pub fn as_func_name(&self) -> Option<&'a CStr> {
+        self.string_member(FUNC)
+    }
+
+    /// The `string` union member of a `STRING` or `FUNC` value of tag `kind` (`None` for
+    /// another tag or a NULL pointer).
+    #[inline]
+    fn string_member(&self, kind: i32) -> Option<&'a CStr> {
+        if self.0.kind != kind {
+            return None;
+        }
+        // SAFETY: `STRING` and `FUNC` keep `string` as the active union member: NULL or a
+        // NUL-terminated string owned by the value, which outlives `'a`.
+        unsafe {
+            let p = self.0.data.string;
+            (!p.is_null()).then(|| CStr::from_ptr(p.cast()))
+        }
+    }
+
     /// Returns the byte slice of a non-null `STRING` value (`None` if not `STRING` or NULL).
     #[inline]
     pub fn as_nonnull_str_bytes(&self) -> Option<&'a [u8]> {
-        let p = self.as_str_ptr()?;
-        // SAFETY: Non-null Vimscript `v_string` is NUL-terminated and outlives `'a`.
-        Some(unsafe { CStr::from_ptr(p.cast()) }.to_bytes())
+        self.string_member(STRING).map(CStr::to_bytes)
     }
 
     /// Returns the byte slice of a `STRING` value, treating Vim's NULL empty string as `b""`.

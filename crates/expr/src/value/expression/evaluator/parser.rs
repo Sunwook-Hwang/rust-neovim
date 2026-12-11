@@ -2888,14 +2888,7 @@ pub unsafe extern "C-unwind" fn reovim_encode_vim_list_to_buf(
 
 #[inline]
 fn func_name_bytes(tv: &Value) -> Option<&[u8]> {
-    if tv.kind != FUNC {
-        return None;
-    }
-    // SAFETY: `tv.kind == FUNC` guarantees `tv.data.string` is the active union member (NULL or NUL-terminated).
-    unsafe {
-        let s = tv.data.string;
-        (!s.is_null()).then(|| CStr::from_ptr(s.cast()).to_bytes())
-    }
+    TypvalRef::from_ref(tv).as_func_name().map(CStr::to_bytes)
 }
 
 #[inline]
