@@ -2175,7 +2175,12 @@ fn block_prep(oap: &mut OperatorArguments, bdp: &mut BlockDef, lnum: i32, is_del
     // Avoid a problem with unwanted linebreaks.
     let lbr_saved = reset_lbr();
 
-    *bdp = BlockDef::default();
+    // `is_max` is the caller's input ('$' block, curswant == MAXCOL), recorded
+    // before edit() changes curswant; everything else is recomputed here.
+    *bdp = BlockDef {
+        is_max: bdp.is_max,
+        ..BlockDef::default()
+    };
 
     // SAFETY: `bdp` is a valid mutable ref, and `line`/`pstart`/`pend` point into live memline `lnum`.
     unsafe {
