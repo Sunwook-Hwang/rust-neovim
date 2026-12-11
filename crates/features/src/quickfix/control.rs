@@ -3,7 +3,8 @@ use super::{
     Entry, List, Stack,
     adjacent::EntryNode,
     flow,
-    input::{LineStatus, State},
+    flow::NextLine,
+    input::State,
     parser::{self, Fields},
     retired,
 };
@@ -78,12 +79,12 @@ pub(crate) fn reovim_qf_initialize(
                 while !reovim_base::editor_globals::got_int() {
                     match flow::reovim_qf_process_line(&mut *list, formats, &mut state, &mut fields)
                     {
-                        LineStatus::Eof => break,
-                        LineStatus::Error => {
+                        NextLine::Eof => break,
+                        NextLine::Failed => {
                             failed = true;
                             break;
                         }
-                        LineStatus::Line => {}
+                        NextLine::Added | NextLine::Ignored => {}
                     }
                     crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                 }

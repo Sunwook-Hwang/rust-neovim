@@ -15,6 +15,35 @@ use core::{ffi::CStr, ptr};
 const BUFFER_ENTRY: usize = 10168;
 const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
+/// Outcome of parsing one input line against 'errorformat' (C `qf_parse_line`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParsedLine {
+    /// The line yields a new entry (C `QF_OK`).
+    Entry,
+    /// The line was consumed without a new entry: a `%-` match or a `%C`/`%Z` continuation
+    /// merged into the previous entry (C `QF_IGNORE_LINE`). Parsing goes on.
+    Ignored,
+    /// The input is invalid; the whole list is abandoned (C `QF_FAIL`).
+    Failed,
+}
+
+/// Outcome of a `%O`/`%P`/`%Q` file-stack prefix (C `qf_parse_file_pfx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilePrefix {
+    Done,
+    /// The rest of the line after the file name is scanned again (C `QF_MULTISCAN`).
+    RescanTail,
+}
+
+/// Outcome of processing the next quickfix input line (C `qf_init_process_nextline`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NextLine {
+    Added,
+    Ignored,
+    Eof,
+    Failed,
+}
+
 /// Semantic classification of a Vim `errorformat` prefix code byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FormatPrefix {
@@ -218,24 +247,24 @@ fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
         *b.add(crate::value::window::BUF_NUMBER).cast::<i32>()
     }
 }
-fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> i32 {
+fn directory_prefix(code: i32, f: &mut Fields, list: *mut List) -> bool {
     // SAFETY: `list` is a valid pointer on the editor main thread.
     unsafe {
         if code == b'D' as i32 {
             if !f.has_filename() {
                 crate::message::emsg(c"E379: Missing or empty directory name".as_ptr().cast());
-                return 0;
+                return false;
             }
             if push_path(f.filename_ptr(), &mut (*list).directories, false).is_null() {
-                return 0;
+                return false;
             }
         } else if code == b'X' as i32 {
             (*list).directories.pop();
         }
-        1
+        true
     }
 }
-fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> i32 {
+fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> FilePrefix {
     // SAFETY: `list` and optional `tail` are valid pointers on the editor main thread.
     unsafe {
         f.valid = false;
@@ -248,10 +277,10 @@ fn file_prefix(code: i32, f: &mut Fields, list: *mut List, tail: *const u8) -> i
             f.clear_filename();
             if !tail.is_null() && *tail != 0 {
                 (*list).scan = true;
-                return 5;
+                return FilePrefix::RescanTail;
             }
         }
-        1
+        FilePrefix::Done
     }
 }
 fn filename(list: &List, f: &mut Fields) -> *mut u8 {
@@ -264,13 +293,13 @@ fn filename(list: &List, f: &mut Fields) -> *mut u8 {
         ptr::null_mut()
     }
 }
-fn multiline(code: i32, list: *mut List, f: &mut Fields) -> i32 {
+fn multiline(code: i32, list: *mut List, f: &mut Fields) -> ParsedLine {
     // SAFETY: `list` is a live `List` on the editor main thread.
     unsafe {
         if !(*list).ignore {
             let e = (*list).last;
             if e.is_null() {
-                return 0;
+                return ParsedLine::Failed;
             }
             if f.has_message() {
                 let n = crate::text::length((*e).text);
@@ -294,7 +323,7 @@ fn multiline(code: i32, list: *mut List, f: &mut Fields) -> i32 {
             (*list).ignore = false;
         }
         crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-        4
+        ParsedLine::Ignored
     }
 }
 fn line(
@@ -303,7 +332,7 @@ fn line(
     mut len: usize,
     formats: &mut [Format],
     f: &mut Fields,
-) -> i32 {
+) -> ParsedLine {
     // SAFETY: `list` is a live `List` and `text` is a mutable NUL-terminated buffer of `len` bytes.
     unsafe {
         let mut tail = ptr::null_mut();
@@ -314,7 +343,7 @@ fn line(
             let mut matched_idx = None;
             for (idx, fmt) in formats.iter_mut().enumerate().skip(start_idx) {
                 code = fmt.prefix as u8 as i32;
-                let result = parser::parse_fields(
+                if parser::parse_fields(
                     text,
                     len,
                     fmt,
@@ -322,11 +351,7 @@ fn line(
                     (*list).multiline,
                     (*list).scan,
                     &mut tail,
-                );
-                if result == 3 {
-                    return result;
-                }
-                if result == 1 {
+                ) {
                     matched_idx = Some(idx);
                     break;
                 }
@@ -339,11 +364,8 @@ fn line(
                     FormatPrefix::DirectoryEnter | FormatPrefix::DirectoryLeave
                 )
             {
-                if matched_idx.is_some() {
-                    let result = directory_prefix(code, f, list);
-                    if result != 1 {
-                        return result;
-                    }
+                if matched_idx.is_some() && !directory_prefix(code, f, list) {
+                    return ParsedLine::Failed;
                 }
                 let text_slice = if len == 0 || text.is_null() {
                     &[]
@@ -365,18 +387,15 @@ fn line(
                         (*list).ignore = false;
                     }
                     FormatPrefix::MultilineCont | FormatPrefix::MultilineEnd => {
-                        let result = multiline(code, list, f);
-                        if result != 1 {
-                            return result;
-                        }
+                        return multiline(code, list, f);
                     }
                     FormatPrefix::FileOpen | FormatPrefix::FilePush | FormatPrefix::FilePop
-                        if file_prefix(code, f, list, tail) == 5 =>
+                        if file_prefix(code, f, list, tail) == FilePrefix::RescanTail =>
                     {
                         let p = crate::text::reovim_text_skipwhite(tail);
                         let n = crate::text::length(p);
                         if n >= len {
-                            return 4;
+                            return ParsedLine::Ignored;
                         }
                         text = p;
                         len = n;
@@ -388,10 +407,10 @@ fn line(
                     if (*list).multiline {
                         (*list).ignore = true;
                     }
-                    return 4;
+                    return ParsedLine::Ignored;
                 }
             }
-            return 1;
+            return ParsedLine::Entry;
         }
     }
 }
@@ -509,17 +528,16 @@ pub(super) fn reovim_qf_process_line(
     formats: &mut [Format],
     s: &mut State,
     f: &mut Fields,
-) -> LineStatus {
-    let result = s.next_line();
-    if result != LineStatus::Line {
-        return result;
+) -> NextLine {
+    match s.next_line() {
+        LineStatus::Line => {}
+        LineStatus::Eof => return NextLine::Eof,
+        LineStatus::Error => return NextLine::Failed,
     }
-    let result = line(list, s.line_ptr(), s.line_len(), formats, f);
-    if result == 2 {
-        return LineStatus::Eof;
-    }
-    if result != 1 {
-        return LineStatus::Error;
+    match line(list, s.line_ptr(), s.line_len(), formats, f) {
+        ParsedLine::Entry => {}
+        ParsedLine::Ignored => return NextLine::Ignored,
+        ParsedLine::Failed => return NextLine::Failed,
     }
     let dir = list.current_directory_ptr();
     let fname = filename(list, f);
@@ -541,10 +559,10 @@ pub(super) fn reovim_qf_process_line(
         f.user,
         f.valid as i8,
     );
-    match added {
-        1 => LineStatus::Line,
-        2 => LineStatus::Eof,
-        _ => LineStatus::Error,
+    if added == 1 {
+        NextLine::Added
+    } else {
+        NextLine::Failed
     }
 }
 

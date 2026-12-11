@@ -501,18 +501,18 @@ pub(super) fn parse_efm_list(mut input: *mut u8) -> Option<Vec<Format>> {
     }
 }
 
-fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefix: i32) -> i32 {
+fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefix: i32) -> bool {
     // SAFETY: `m` is a completed regex match over a live NUL-terminated input buffer.
     unsafe {
         let p = m.start[index as usize];
         let end = m.end[index as usize];
         if p.is_null() {
-            return 0;
+            return false;
         }
         match code {
             0 => {
                 if end.is_null() {
-                    return 0;
+                    return false;
                 }
                 let c = *end;
                 *end = 0;
@@ -528,13 +528,13 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
                 if b"OPQ".contains(&(prefix as u8))
                     && !crate::filesystem::reovim_os_path_exists(f.filename_ptr())
                 {
-                    return 0;
+                    return false;
                 }
             }
             1 => {
                 let n = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes());
                 if crate::value::window::reovim_buflist_findnr(n).is_null() {
-                    return 0;
+                    return false;
                 }
                 f.buffer = n;
             }
@@ -546,14 +546,14 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
             7 => f.kind = *p as i8,
             8 => {
                 if end.is_null() {
-                    return 0;
+                    return false;
                 }
                 let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
                 f.copy_message(span);
             }
             10 => {
                 if end.is_null() {
-                    return 0;
+                    return false;
                 }
                 let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
                 f.column = pointer_visual_column(span);
@@ -565,14 +565,14 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
             }
             12 => {
                 if end.is_null() {
-                    return 0;
+                    return false;
                 }
                 let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
                 format_search_pattern(span, &mut f.pattern);
             }
             13 => {
                 if end.is_null() {
-                    return 0;
+                    return false;
                 }
                 let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
                 let cap = f.module.len().min(COMMAND_SIZE);
@@ -580,7 +580,7 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
             }
             _ => unreachable!(),
         }
-        1
+        true
     }
 }
 
@@ -593,10 +593,10 @@ fn extract(
     multiline: bool,
     multiscan: bool,
     out: &mut *mut u8,
-) -> i32 {
+) -> bool {
     let prefix = fmt.prefix as u8;
     if matches!(prefix, b'C' | b'Z') && !multiline {
-        return 0;
+        return false;
     }
     f.kind = if b"EWIN".contains(&prefix) {
         prefix as i8
@@ -605,35 +605,35 @@ fn extract(
     };
     for i in 0..14 {
         let n = i32::from(fmt.captures[i]);
-        let status = if i == 0 && n > 0 {
+        let ok = if i == 0 && n > 0 {
             field(m, n, f, 0, i32::from(prefix))
         } else if i == 8 {
             if fmt.flags == b'+' as i8 && !multiscan {
                 f.copy_message(input);
-                1
+                true
             } else if n > 0 {
                 field(m, n, f, 8, 0)
             } else {
-                1
+                true
             }
         } else if i == 9 && n > 0 {
             let p = m.start[n as usize];
             if p.is_null() {
-                0
+                false
             } else {
                 *out = p;
-                1
+                true
             }
         } else if n > 0 {
             field(m, n, f, i, 0)
         } else {
-            1
+            true
         };
-        if status != 1 {
-            return status;
+        if !ok {
+            return false;
         }
     }
-    1
+    true
 }
 
 /// Matches `input` (mutable NUL-terminated buffer of `len` bytes) against `fmt`, populating `fields`.
@@ -646,11 +646,11 @@ pub(super) fn parse_fields(
     multiline: bool,
     multiscan: bool,
     tail: &mut *mut u8,
-) -> i32 {
+) -> bool {
     // SAFETY: `input` is a valid mutable NUL-terminated buffer of at least `len` bytes.
     unsafe {
         if multiscan && !b"OPQ".contains(&(fmt.prefix as u8)) {
-            return 0;
+            return false;
         }
         fields.reset_for_match(multiscan);
         *tail = ptr::null_mut();
@@ -671,7 +671,7 @@ pub(super) fn parse_fields(
             };
             extract(input_slice, fmt, &m, fields, multiline, multiscan, tail)
         } else {
-            0
+            false
         }
     }
 }
