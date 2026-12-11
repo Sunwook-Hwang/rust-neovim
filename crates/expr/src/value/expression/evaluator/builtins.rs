@@ -71,21 +71,21 @@ pub(crate) fn reovim_f_id(args: &mut [Value], ret: &mut Value) {
     let mut buf = Vec::new();
     // SAFETY: `args[0]` is a valid `Value` on the editor main thread; `buf` is sized to `len + 1`.
     let written = unsafe {
-        let len = crate::format::output::reovim_vsnprintf_typval(
+        let len = crate::format::output::vsnprintf_values(
             ptr::null_mut(),
             0,
             format,
-            ptr::null_mut(),
             &mut args[0],
+            crate::format::output::UnusedArgs::Ignore,
         );
         let buf_len = usize::try_from(len).unwrap_or(0);
         buf.resize(buf_len + 1, 0);
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             buf.as_mut_ptr(),
             buf.len(),
             format,
-            ptr::null_mut(),
             &mut args[0],
+            crate::format::output::UnusedArgs::Ignore,
         );
         buf_len
     };

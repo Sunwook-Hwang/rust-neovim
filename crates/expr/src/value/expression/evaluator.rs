@@ -3720,23 +3720,23 @@ pub(crate) fn reovim_f_printf(args: &mut [Value], ret: &mut Value) {
     // SAFETY: `fmt` is NUL-terminated and `tvs` is `UNKNOWN`-terminated; two formatting passes preserve `did_emsg`.
     unsafe {
         let saved = reovim_base::editor_globals::take_did_emsg();
-        let len = crate::format::output::reovim_vsnprintf_typval(
+        let len = crate::format::output::vsnprintf_values(
             ptr::null_mut(),
             0,
             fmt.as_ptr().cast(),
-            ptr::null_mut(),
             tvs.as_mut_ptr(),
+            crate::format::output::UnusedArgs::Error,
         );
         if reovim_base::editor_globals::did_emsg() == 0 {
             let out =
                 crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
             ValueMut::from_value(ret).set_owned_string(out);
-            crate::format::output::reovim_vsnprintf_typval(
+            crate::format::output::vsnprintf_values(
                 out,
                 len as usize + 1,
                 fmt.as_ptr().cast(),
-                ptr::null_mut(),
                 tvs.as_mut_ptr(),
+                crate::format::output::UnusedArgs::Error,
             );
         }
         reovim_base::editor_globals::set_did_emsg(reovim_base::editor_globals::did_emsg() | saved);

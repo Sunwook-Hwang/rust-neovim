@@ -121,12 +121,12 @@ fn format_keymap(out: &mut [u8], format: &CStr, name: &CStr) -> i32 {
     ];
     // SAFETY: `out` is a writable slice and `format`/`name` are NUL-terminated strings.
     unsafe {
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             out.as_mut_ptr(),
             out.len(),
             format.as_ptr().cast(),
-            ptr::null_mut(),
             args.as_mut_ptr(),
+            crate::format::output::UnusedArgs::Ignore,
         )
     }
 }

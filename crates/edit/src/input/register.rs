@@ -423,12 +423,12 @@ fn end_value() -> crate::value::Value {
 fn format(out: &mut [u8], fmt: &CStr, args: &mut [crate::value::Value]) {
     // SAFETY: `out` is bounded by `out.len()`, `fmt` is NUL-terminated, and `args` is end-terminated.
     unsafe {
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             out.as_mut_ptr(),
             out.len(),
             fmt.as_ptr().cast(),
-            ptr::null_mut(),
             args.as_mut_ptr(),
+            crate::format::output::UnusedArgs::Ignore,
         );
     }
 }

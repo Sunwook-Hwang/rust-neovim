@@ -366,12 +366,12 @@ fn format_error_pair(fmt: *const u8, arg1: *const u8, arg2: *const u8) {
     // SAFETY: `fmt`, `arg1`, and `arg2` are NUL-terminated strings and `error_buffer()` has `IO_CAPACITY` bytes.
     unsafe {
         let fmt = (crate::input::prompt::prompt_hf::translate)(fmt);
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             crate::message::host::error_buffer(),
             crate::input::IO_CAPACITY,
             fmt,
-            ptr::null_mut(),
             args.as_mut_ptr(),
+            crate::format::output::UnusedArgs::Ignore,
         );
         crate::message::reovim_semsg();
     }

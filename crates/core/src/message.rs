@@ -5298,7 +5298,6 @@ fn schedule_error(multiple: bool) {
         retired::reovim_message_schedule(text, multiple);
     }
 }
-export!(reovim_message_format,(output:*mut u8,capacity:usize,format:*const u8,context:*mut c_void)->(), {crate::format::output::reovim_vsnprintf_typval(output,capacity,format,context,ptr::null_mut());});
 export!(reovim_smsg,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,false,false))});
 export!(reovim_smsg_keep,(highlight:i32)->i32, {i32::from(message_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true,false))});
 export!(reovim_swmsg,(highlight:bool)->(), {warning_cstr(core::ffi::CStr::from_ptr(host::io_buffer().cast()),highlight,true)});
@@ -5343,12 +5342,12 @@ pub unsafe fn typed_error_value(format: *const u8, value: crate::value::Value, i
                 data: crate::value::Payload { number: 0 },
             },
         ];
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             host::error_buffer(),
             host::io_capacity(),
             format,
-            ptr::null_mut(),
             args.as_mut_ptr(),
+            crate::format::output::UnusedArgs::Ignore,
         );
         error_cstr(
             core::ffi::CStr::from_ptr(host::error_buffer().cast()),
@@ -5562,12 +5561,12 @@ export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,mess
 pub unsafe fn schedule_typed(format: *const u8, args: *mut crate::value::Value, multiple: bool) {
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             host::io_buffer(),
             host::io_capacity(),
             format,
-            ptr::null_mut(),
             args,
+            crate::format::output::UnusedArgs::Ignore,
         );
         schedule_error(multiple);
     }
@@ -6009,12 +6008,12 @@ pub unsafe fn format_values(
     }
     // SAFETY: Main-thread message subsystem state and caller-supplied FFI pointers uphold Neovim invariants.
     unsafe {
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             dst,
             capacity,
             format,
-            ptr::null_mut(),
             values.as_mut_ptr(),
+            crate::format::output::UnusedArgs::Ignore,
         )
     }
 }
@@ -6326,7 +6325,7 @@ pub fn format_into_stack_buf<const N: usize>(
 //   `msg_schedule_semsg_bytes`, `msg_schedule_semsg_multiline_bytes`).
 // - 1 exported data symbol: `msg_hist_last` (move to `message/retired.rs` on C removal).
 // - 1 host table: `reovim_message_core_host` (move to `message/retired.rs` on C removal).
-// - 2 internal helpers (`reovim_semsgv`, `reovim_message_format`): drop with `message.c`.
+// - 1 internal helper (`reovim_semsgv`): drop with `message.c`.
 
 /// Pure Safe Rust formatter for `"Error in <name>:\0"`.
 fn format_error_in_name(name: &[u8], out: &mut [u8]) -> usize {

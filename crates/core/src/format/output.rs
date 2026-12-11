@@ -246,15 +246,27 @@ fn next_builder_capacity(needed: usize) -> usize {
     }
     capacity.wrapping_add(1)
 }
+/// What to do with typed arguments the format string leaves unconsumed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UnusedArgs {
+    /// Vimscript `printf()`: report `E767: Too many arguments to printf()`.
+    Error,
+    /// Internal messages emulating C's `va_list` `vim_snprintf()`: extra arguments are
+    /// ignored, as C ignores surplus variadic arguments.
+    Ignore,
+}
+/// `vim_vsnprintf_typval()` over an `UNKNOWN`-terminated `values` array (or the
+/// va_list emulation when null), with `unused` choosing whether surplus arguments are an error.
+///
 /// # Safety
-/// Host services, native values and va_list context obey their C contracts.
-/// Destination can be NULL only when capacity is zero. Source strings retain C lifetimes.
-pub unsafe extern "C" fn reovim_vsnprintf_typval(
+/// Host services and native values obey their C contracts. Destination can be NULL only
+/// when capacity is zero. Source strings retain C lifetimes.
+pub unsafe fn vsnprintf_values(
     buffer: *mut u8,
     capacity: usize,
     format: *const u8,
-    _context: *mut c_void,
     values: *mut Value,
+    unused: UnusedArgs,
 ) -> i32 {
     unsafe {
         let mut types = ptr::null_mut();
@@ -717,6 +729,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
         if format_result {
             output.terminate();
             if typed
+                && unused == UnusedArgs::Error
                 && (*values.add(if positional != 0 {
                     positional as usize
                 } else {

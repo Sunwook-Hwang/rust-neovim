@@ -377,7 +377,7 @@ fn format_uint_radix(mut value: u32, base: u32, buf: &mut [u8; 16]) -> &[u8] {
 }
 
 /// Pure Safe Rust formatter for numeric statusline items, replacing the C `printf` format-string
-/// builder and `reovim_vsnprintf_typval` FFI call in `reovim_stl_output_item`.
+/// builder and `vsnprintf_values` call in `reovim_stl_output_item`.
 ///
 /// Writes a NUL-terminated result into `out` (truncating to `out.len() - 1` bytes) and returns
 /// the number of bytes written excluding the NUL terminator.

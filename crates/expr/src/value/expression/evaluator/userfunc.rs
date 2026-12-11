@@ -546,12 +546,12 @@ fn end_warning(arg: Option<&core::ffi::CStr>) {
                 data: Payload { number: 0 },
             },
         ];
-        crate::format::output::reovim_vsnprintf_typval(
+        crate::format::output::vsnprintf_values(
             crate::message::host::io_buffer(),
             crate::message::host::io_capacity(),
             format,
-            ptr::null_mut(),
             values.as_mut_ptr(),
+            crate::format::output::UnusedArgs::Ignore,
         );
         crate::message::reovim_swmsg(true);
     }

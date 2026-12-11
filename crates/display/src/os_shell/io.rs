@@ -2,7 +2,6 @@
 use crate::{
     decoration::NativeVec,
     event::stream,
-    format::output::reovim_vsnprintf_typval,
     message::reovim_msg_schedule_semsg,
     storage::memline,
     value::{Payload, Value, window},
@@ -116,12 +115,12 @@ pub(super) fn reovim_shell_write_cb(stream: *mut c_void, status: i32, error: *co
                     data: Payload { number: 0 },
                 },
             ];
-            reovim_vsnprintf_typval(
+            crate::format::output::vsnprintf_values(
                 crate::message::host::io_buffer(),
                 crate::message::host::io_capacity(),
                 error,
-                ptr::null_mut(),
                 args.as_mut_ptr(),
+                crate::format::output::UnusedArgs::Ignore,
             );
             reovim_msg_schedule_semsg();
         }
