@@ -647,6 +647,9 @@ impl Lines {
         if was_null {
             self.chunk_count = 1;
             self.chunks_cap_mut()[0] = Chunk { lines: 1, bytes: 1 };
+            // The cached append position indexes the previous chunk array, possibly of a
+            // freed buffer whose address this one reuses: never valid for a new array.
+            clear_last_buffer();
         }
     }
 }
