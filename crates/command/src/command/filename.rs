@@ -899,12 +899,12 @@ pub unsafe extern "C-unwind" fn reovim_expand_filename(
                 reovim_xfree(old.cast());
             }
             if should_escape_filename_chars((*e).cmdidx, (*e).usefilter, (*e).argt, escaped) {
-                let esc = *native::escape_chars();
-                let esc_slice = CStr::from_ptr(esc.cast()).to_bytes();
+                let esc = native::escape_chars();
+                let esc_slice = esc.to_bytes();
                 let repl_slice = CStr::from_ptr(repl.cast()).to_bytes();
                 if repl_slice.iter().any(|b| esc_slice.contains(b)) {
                     let old = repl;
-                    repl = super::ex_docmd_retired::vim_strsave_escaped(repl, esc);
+                    repl = super::ex_docmd_retired::vim_strsave_escaped(repl, esc.as_ptr().cast());
                     reovim_xfree(old.cast());
                 }
             }

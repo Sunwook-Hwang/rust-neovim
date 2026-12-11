@@ -198,8 +198,6 @@ struct ExDocmdRuntimeState {
     filetype_indent: Cell<i32>,
     prev_dir: Cell<*mut u8>,
     commandline_recursive: Cell<i32>,
-    #[cfg(windows)]
-    filename_nobslash: Cell<*mut u8>,
 }
 
 impl ExDocmdRuntimeState {
@@ -217,8 +215,6 @@ impl ExDocmdRuntimeState {
             filetype_indent: Cell::new(-1), // kNone
             prev_dir: Cell::new(ptr::null_mut()),
             commandline_recursive: Cell::new(0),
-            #[cfg(windows)]
-            filename_nobslash: Cell::new(c" \t\"|".as_ptr().cast::<u8>().cast_mut()),
         }
     }
 }
@@ -285,12 +281,6 @@ fn prev_dir_ptr() -> *mut *mut u8 {
 #[inline]
 fn commandline_recursive_ptr() -> *mut i32 {
     EX_DOCMD_STATE.with(|s| s.commandline_recursive.as_ptr())
-}
-
-#[cfg(windows)]
-#[inline]
-fn filename_nobslash_ptr() -> *const *mut u8 {
-    EX_DOCMD_STATE.with(|s| s.filename_nobslash.as_ptr().cast_const())
 }
 
 #[inline]
@@ -1652,16 +1642,13 @@ pub mod filename_native {
         crate::startup::globals_retired::NameBuff.get().cast::<u8>()
     }
     pub(crate) const PATH_SIZE: usize = MAXPATHL;
-    #[cfg(windows)]
-    pub(crate) fn escape_chars() -> *const *mut u8 {
-        filename_nobslash_ptr()
-    }
-    #[cfg(not(windows))]
-    pub(crate) fn escape_chars() -> *const *mut u8 {
-        crate::startup::globals_retired::escape_chars
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
+    /// `escape_chars`, or `filename_nobslash` on Windows where `\\` is a path separator.
+    pub(crate) fn escape_chars() -> &'static CStr {
+        if cfg!(windows) {
+            c" \t\"|"
+        } else {
+            reovim_base::editor_globals::ESCAPE_CHARS
+        }
     }
     pub(crate) fn cpoptions() -> *const *mut u8 {
         crate::startup::globals_retired::p_cpo

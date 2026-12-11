@@ -1466,6 +1466,10 @@ pub fn set_cmdline_was_last_drawn(value: bool) {
     CMDLINE_WAS_LAST_DRAWN.store(value, Ordering::Relaxed);
 }
 
+/// Characters escaped with a backslash when a file name is inserted on the
+/// command line (`escape_chars`, `" \t\\\"|"`).
+pub const ESCAPE_CHARS: &core::ffi::CStr = c" \t\\\"|";
+
 /// Build-time fall-back for `$VIM` (`default_vim_dir`); shown by `:version`.
 pub const DEFAULT_VIM_DIR: &core::ffi::CStr = c"/usr/local/share/nvim";
 
