@@ -1836,7 +1836,7 @@ struct OwnedMessageChunks(Vec<Chunk>);
 impl Drop for OwnedMessageChunks {
     fn drop(&mut self) {
         for chunk in self.0.drain(..) {
-            // SAFETY: Every chunk text buffer was allocated via `copy_string(_, null_mut())`.
+            // SAFETY: Every chunk text buffer is null or was heap-allocated by `cbuf_slice`.
             unsafe { allocation::reovim_xfree(chunk.text.data.cast()) };
         }
     }
@@ -1851,46 +1851,45 @@ const fn empty_message() -> Message {
 }
 
 pub(crate) fn parse_message(chunks: Array, is_err: bool, err: &mut Error) -> Message {
-    // SAFETY: `chunks.items` has `chunks.size` initialized `Object`s.
-    unsafe {
-        let items = array_items(&chunks);
-        let mut out = OwnedMessageChunks(Vec::with_capacity(items.len()));
-        for &item in items {
-            if ApiObjectKind::from_raw(item.kind) != Some(ApiObjectKind::Array) {
-                expect_cstr_kind(err, c"chunk", ApiObjectKind::Array, item.kind);
-                return empty_message();
-            }
-            let a = item.data.array;
-            let parts = array_items(&a);
-            if parts.is_empty()
-                || parts.len() > 2
-                || ApiObjectKind::from_raw(parts[0].kind) != Some(ApiObjectKind::String)
-            {
-                set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
-                return empty_message();
-            }
-            let text = copy_string(parts[0].data.string, ptr::null_mut());
-            let highlight = if let Some(&hl_obj) = parts.get(1) {
-                hl_id(hl_obj, b"text highlight", err)
-            } else if is_err {
-                HLF_E
-            } else {
-                0
-            };
-            out.0.push(Chunk { text, highlight });
-        }
-        let staged = mem::take(&mut out.0);
-        if staged.is_empty() {
+    let items = array_items(&chunks);
+    let mut out = OwnedMessageChunks(Vec::with_capacity(items.len()));
+    for &item in items {
+        let Some(ApiValue::Array(a)) = ApiValue::decode(item) else {
+            expect_cstr_kind(err, c"chunk", ApiObjectKind::Array, item.kind);
+            return empty_message();
+        };
+        let parts = array_items(&a);
+        let Some(ApiValue::String(s)) = parts.first().and_then(|&o| ApiValue::decode(o)) else {
+            set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
+            return empty_message();
+        };
+        if parts.len() > 2 {
+            set_error(err, 1, b"Invalid chunk: expected Array with 1 or 2 Strings");
             return empty_message();
         }
-        let items =
-            allocation::reovim_xmalloc(staged.len() * mem::size_of::<Chunk>()).cast::<Chunk>();
-        ptr::copy_nonoverlapping(staged.as_ptr(), items, staged.len());
-        Message {
-            size: staged.len(),
-            capacity: staged.len(),
-            items,
-        }
+        let text = if s.data.is_null() {
+            empty_string()
+        } else {
+            cbuf_slice(string_bytes(&s))
+        };
+        let highlight = if let Some(&hl_obj) = parts.get(1) {
+            hl_id(hl_obj, b"text highlight", err)
+        } else if is_err {
+            HLF_E
+        } else {
+            0
+        };
+        out.0.push(Chunk { text, highlight });
+    }
+    let staged = mem::take(&mut out.0);
+    if staged.is_empty() {
+        return empty_message();
+    }
+    let owned = super::extmark::vec_into_native_vec(staged);
+    Message {
+        size: owned.size,
+        capacity: owned.capacity,
+        items: owned.items,
     }
 }
 pub(crate) fn mark(
