@@ -613,7 +613,7 @@ pub(crate) fn reovim_system_missing_buffer(number: i64) {
     // SAFETY: Main-thread error diagnostic with static NUL-terminated format string.
     unsafe {
         crate::message::semsg_fmt(
-            (&raw const globals::e_nobufnr).cast(),
+            reovim_base::errors::E_NOBUFNR.as_ptr().cast(),
             &[crate::message::FormatArg::Signed(number)],
         );
     }

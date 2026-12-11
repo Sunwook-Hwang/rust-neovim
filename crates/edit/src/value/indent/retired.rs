@@ -26,7 +26,7 @@ pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
     entry_vim_regfree as vim_regfree,
 };
-use crate::startup::globals_retired::{Align8, e_interr, e_modifiable, e_resulting_text_too_long};
+use crate::startup::globals_retired::{Align8, e_interr};
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
 use crate::storage::change::retired::{changed_lines, get_leader_len};
 pub(crate) use crate::storage::memline::native::{
@@ -231,7 +231,7 @@ pub(super) extern "C" fn native_edit_modifiable() -> bool {
     if crate::value::window::host::curbuf_live().is_some_and(|b| b.modifiable() != 0) {
         return true;
     }
-    emsg_cstr(static_error_cstr(&e_modifiable));
+    emsg_cstr(reovim_base::errors::E_MODIFIABLE);
     false
 }
 pub(super) extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
@@ -328,7 +328,7 @@ pub(crate) unsafe extern "C" fn native_option_size(p: *const u8, ts: i64, vts: *
 use ml_get_buf_unwind as native_option_buf_line;
 use ml_get_unwind as native_option_line;
 pub(crate) extern "C-unwind" fn native_option_too_long() {
-    emsg_cstr(static_error_cstr(&e_resulting_text_too_long));
+    emsg_cstr(reovim_base::errors::E_RESULTING_TEXT_TOO_LONG);
 }
 
 /// A callback address; immutable and process-lifetime.
@@ -454,9 +454,9 @@ entry!("f_lispindent",entry_f_lispindent,(args:*mut Value,ret:*mut Value,data:*m
 #[cfg(test)]
 mod indent_retired_safe_tests {
     use super::{
-        CurbufRedrawKind, OPT_VAL_STRING, UPD_INVERTED, UPD_NOT_VALID, e_interr, e_modifiable,
-        e_resulting_text_too_long, format_indent_progress_into, indent_progress_status,
-        static_error_cstr, vartabstop_option_value,
+        CurbufRedrawKind, OPT_VAL_STRING, UPD_INVERTED, UPD_NOT_VALID, e_interr,
+        format_indent_progress_into, indent_progress_status, static_error_cstr,
+        vartabstop_option_value,
     };
 
     #[test]
@@ -481,12 +481,12 @@ mod indent_retired_safe_tests {
     #[test]
     fn static_error_cstr_and_safe_helpers_preserve_abi_values() {
         assert_eq!(
-            static_error_cstr(&e_modifiable).to_bytes(),
+            reovim_base::errors::E_MODIFIABLE.to_bytes(),
             b"E21: Cannot make changes, 'modifiable' is off"
         );
         assert_eq!(static_error_cstr(&e_interr).to_bytes(), b"Interrupted");
         assert_eq!(
-            static_error_cstr(&e_resulting_text_too_long).to_bytes(),
+            reovim_base::errors::E_RESULTING_TEXT_TOO_LONG.to_bytes(),
             b"E1240: Resulting text too long"
         );
 

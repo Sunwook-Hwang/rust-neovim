@@ -239,9 +239,7 @@ fn wild_error(command_failed: bool, flags: i32) {
                 );
             }
             message::reovim_msg(
-                reovim_text_gettext(
-                    (&raw const crate::startup::globals_retired::e_wildexpand).cast(),
-                ),
+                reovim_text_gettext(reovim_base::errors::E_WILDEXPAND.as_ptr().cast()),
                 0,
             );
             message::reovim_msg_start();
@@ -273,9 +271,7 @@ fn read_output(name: &CStr) -> Result<Vec<u8>, ReadError> {
         // SAFETY: `name` is a valid C string and `e_cant_read_file_str` is a static format string.
         unsafe {
             crate::message::semsg_fmt(
-                reovim_text_gettext(
-                    (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
-                ),
+                reovim_text_gettext(reovim_base::errors::E_CANT_READ_FILE_STR.as_ptr().cast()),
                 &[crate::message::FormatArg::Str(name.as_ptr().cast())],
             );
         }
@@ -461,7 +457,7 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
         let name = vim_tempname();
         if name.is_null() {
             crate::message::emsg(reovim_text_gettext(
-                (&raw const crate::startup::globals_retired::e_notmp).cast(),
+                reovim_base::errors::E_NOTMP.as_ptr().cast(),
             ));
             return 0;
         }

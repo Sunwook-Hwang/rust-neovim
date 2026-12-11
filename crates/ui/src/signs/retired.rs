@@ -5,7 +5,6 @@
 //! function (checked by `tests/misc_retired_sign_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{Definition, builtins, commands};
-pub(super) use crate::startup::globals_retired::e_invalid_buffer_name_str;
 use crate::{
     value::abi_types::Exarg,
     value::{List, Value},
@@ -33,7 +32,9 @@ pub(super) static ERROR_TEXTS: Texts<14> = Texts([
     reovim_base::errors::E_ARGREQ.as_ptr().cast(),
     reovim_base::errors::E_INVARG2.as_ptr().cast(),
     reovim_base::errors::E_TRAILING_ARG.as_ptr().cast(),
-    (&raw const e_invalid_buffer_name_str).cast(),
+    reovim_base::errors::E_INVALID_BUFFER_NAME_STR
+        .as_ptr()
+        .cast(),
     c"E160: Unknown sign command: %s".as_ptr().cast(),
     c"E156: Missing sign name".as_ptr().cast(),
 ]);

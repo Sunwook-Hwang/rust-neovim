@@ -723,7 +723,7 @@ pub(in crate::value::normal_mode) fn modifiable() -> bool {
     with_curbuf(|b| b.modifiable() != 0)
 }
 pub(in crate::value::normal_mode) fn emsg_modifiable() {
-    let msg = CStr::from_bytes_until_nul(&globals::e_modifiable.0).unwrap_or(c"");
+    let msg = reovim_base::errors::E_MODIFIABLE;
     emsg_cstr(msg);
 }
 pub(in crate::value::normal_mode) fn coladvance_viscol() {
@@ -1064,7 +1064,7 @@ pub(in crate::value::normal_mode) fn ident_missing(string: bool) {
     let msg = if string {
         c"E348: No string under cursor"
     } else {
-        CStr::from_bytes_until_nul(&globals::e_noident.0).unwrap_or(c"")
+        reovim_base::errors::E_NOIDENT
     };
     emsg_cstr(msg);
 }

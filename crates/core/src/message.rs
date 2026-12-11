@@ -1660,7 +1660,7 @@ fn verbose_open() -> i32 {
         let stream = unsafe {
             let stream = retired::os_fopen(path, c"a".as_ptr().cast());
             if stream.is_null() {
-                typed_error((&raw const retired::e_notopen).cast(), path, false);
+                typed_error(reovim_base::errors::E_NOTOPEN.as_ptr().cast(), path, false);
             }
             stream
         };

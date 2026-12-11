@@ -1256,7 +1256,7 @@ impl EditingErrorKind {
             Self::EnteringExMode => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
                 .as_ptr()
                 .cast(),
-            Self::EmptyBuffer => crate::startup::globals_retired::e_empty_buffer.0.as_ptr(),
+            Self::EmptyBuffer => reovim_base::errors::E_EMPTY_BUFFER.as_ptr().cast::<u8>(),
             Self::EndOfFile => c"E501: At end-of-file".as_ptr().cast(),
             Self::AutocmdClose => crate::startup::globals_retired::e_autocmd_close.0.as_ptr(),
         }

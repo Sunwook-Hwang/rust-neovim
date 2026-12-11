@@ -236,7 +236,7 @@ pub mod reg_hf {
     }
     #[inline(always)]
     pub(crate) fn missing_buffer_format() -> *const u8 {
-        (&raw const crate::startup::globals_retired::e_nobufnr).cast()
+        reovim_base::errors::E_NOBUFNR.as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn multiline_error_text() -> *const u8 {
@@ -248,9 +248,9 @@ pub mod reg_hf {
     pub(crate) fn execution_error_texts() -> [*const u8; 4] {
         [
             c"E748: No previously used register".as_ptr().cast(),
-            (&raw const crate::startup::globals_retired::e_nolastcmd).cast(),
-            (&raw const crate::startup::globals_retired::e_noinstext).cast(),
-            (&raw const crate::startup::globals_retired::e_noprevre).cast(),
+            reovim_base::errors::E_NOLASTCMD.as_ptr().cast(),
+            reovim_base::errors::E_NOINSTEXT.as_ptr().cast(),
+            reovim_base::errors::E_NOPREVRE.as_ptr().cast(),
         ]
     }
 }

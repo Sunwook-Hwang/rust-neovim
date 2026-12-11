@@ -14,9 +14,6 @@ use super::{
 use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 
-/// `e_noinstext` from errors.h (gettext keys on the text, not the address).
-pub(crate) static E_NOINSTEXT: &core::ffi::CStr = c"E29: No inserted text yet";
-
 /// `offsetof(buf_T, b_last_insert)`.
 const B_LAST_INSERT: usize = 1504;
 /// `offsetof(buf_T, b_marktree) + offsetof(MarkTree, meta_root) + kMTMetaInline * 4`.

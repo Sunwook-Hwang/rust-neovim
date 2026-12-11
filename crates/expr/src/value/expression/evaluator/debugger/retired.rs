@@ -46,10 +46,6 @@ pub(super) fn State() -> *mut i32 {
 pub(super) fn Rows() -> *mut i32 {
     crate::startup::globals_retired::Rows.get().cast()
 }
-#[inline]
-fn e_noname() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_noname).cast()
-}
 use crate::environment::expand::expand_env_save_c as expand_env_save;
 use crate::environment::home::home_replace_c as home_replace;
 use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
@@ -301,7 +297,7 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
                 );
             }
             DebugMsg::NoName => {
-                emsg(&raw const (*e_noname()));
+                emsg(reovim_base::errors::E_NONAME.as_ptr().cast());
             }
             DebugMsg::NotFound(arg) => {
                 semsg_fmt(

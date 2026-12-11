@@ -151,7 +151,9 @@ fn too_long() {
     // SAFETY: Single-threaded editor runtime; static error message global is live.
     unsafe {
         crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(
-            (&raw const crate::startup::globals_retired::e_resulting_text_too_long).cast::<u8>(),
+            reovim_base::errors::E_RESULTING_TEXT_TOO_LONG
+                .as_ptr()
+                .cast(),
         ));
     }
 }

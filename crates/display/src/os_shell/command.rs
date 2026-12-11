@@ -197,7 +197,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
         }
         let code = if *p_sh == 0 {
             message::emsg(reovim_text_gettext(
-                (&raw const crate::startup::globals_retired::e_shellempty).cast(),
+                reovim_base::errors::E_SHELLEMPTY.as_ptr().cast(),
             ));
             -1
         } else {
@@ -219,9 +219,7 @@ fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
             Some(Ok(data)) => data,
             Some(Err(ReadTempError::Read)) => {
                 message::semsg_fmt(
-                    reovim_text_gettext(
-                        (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
-                    ),
+                    reovim_text_gettext(reovim_base::errors::E_CANT_READ_FILE_STR.as_ptr().cast()),
                     &[message::FormatArg::Str(path.as_ptr().cast())],
                 );
                 return ptr::null_mut();
@@ -229,7 +227,8 @@ fn read_temp(path: &CStr, ret_len: Option<&mut usize>) -> *mut u8 {
             Some(Err(ReadTempError::Open)) | None => {
                 message::semsg_fmt(
                     reovim_text_gettext(
-                        (&raw const crate::startup::globals_retired::e_cannot_read_from_str_2)
+                        reovim_base::errors::E_CANNOT_READ_FROM_STR_2
+                            .as_ptr()
                             .cast(),
                     ),
                     &[message::FormatArg::Str(path.as_ptr().cast())],
@@ -262,7 +261,7 @@ pub unsafe extern "C" fn reovim_get_cmd_output(
         let temp = vim_tempname();
         if temp.is_null() {
             message::emsg(reovim_text_gettext(
-                (&raw const crate::startup::globals_retired::e_notmp).cast(),
+                reovim_base::errors::E_NOTMP.as_ptr().cast(),
             ));
             return ptr::null_mut();
         }

@@ -98,9 +98,7 @@ pub(crate) fn reovim_startup_init(path: *const u8, process: *const u8) {
         if (*slot).is_null() {
             fprintf(
                 reovim_profile_stderr(),
-                reovim_text_gettext(
-                    (&raw const crate::startup::globals_retired::e_notopen).cast::<u8>(),
-                ),
+                reovim_text_gettext(reovim_base::errors::E_NOTOPEN.as_ptr().cast()),
                 path,
             );
             return;

@@ -45,3 +45,37 @@ pub const E_INVRANGE: &CStr = c"E16: Invalid range";
 pub const E_NORANGE: &CStr = c"E481: No range allowed";
 /// `e_invcmd`
 pub const E_INVCMD: &CStr = c"E476: Invalid command";
+/// `e_noname`
+pub const E_NONAME: &CStr = c"E32: No file name";
+/// `e_notopen`
+pub const E_NOTOPEN: &CStr = c"E484: Can't open file %s";
+/// `e_notmp`
+pub const E_NOTMP: &CStr = c"E483: Can't get temp file name";
+/// `e_cant_read_file_str`
+pub const E_CANT_READ_FILE_STR: &CStr = c"E485: Can't read file %s";
+/// `e_cannot_read_from_str_2`
+pub const E_CANNOT_READ_FROM_STR_2: &CStr = c"E282: Cannot read from \"%s\"";
+/// `e_nobufnr`
+pub const E_NOBUFNR: &CStr = c"E86: Buffer %lld does not exist";
+/// `e_invalid_buffer_name_str`
+pub const E_INVALID_BUFFER_NAME_STR: &CStr = c"E158: Invalid buffer name: %s";
+/// `e_buffer_is_not_loaded`
+pub const E_BUFFER_IS_NOT_LOADED: &CStr = c"E681: Buffer is not loaded";
+/// `e_empty_buffer`
+pub const E_EMPTY_BUFFER: &CStr = c"E749: Empty buffer";
+/// `e_modifiable`
+pub const E_MODIFIABLE: &CStr = c"E21: Cannot make changes, 'modifiable' is off";
+/// `e_shellempty`
+pub const E_SHELLEMPTY: &CStr = c"E91: 'shell' option is empty";
+/// `e_wildexpand`
+pub const E_WILDEXPAND: &CStr = c"E79: Cannot expand wildcards";
+/// `e_resulting_text_too_long`
+pub const E_RESULTING_TEXT_TOO_LONG: &CStr = c"E1240: Resulting text too long";
+/// `e_noinstext`
+pub const E_NOINSTEXT: &CStr = c"E29: No inserted text yet";
+/// `e_nolastcmd`
+pub const E_NOLASTCMD: &CStr = c"E30: No previous command line";
+/// `e_noprevre`
+pub const E_NOPREVRE: &CStr = c"E35: No previous regular expression";
+/// `e_noident`
+pub const E_NOIDENT: &CStr = c"E349: No identifier under cursor";

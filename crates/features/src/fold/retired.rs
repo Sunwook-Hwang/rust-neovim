@@ -242,7 +242,7 @@ pub(super) fn reovim_fold_native_text_plural(builtin: bool, count: i32) -> *cons
 pub(super) fn reovim_fold_native_marker_error() {
     // SAFETY: `e_modifiable` is a valid NUL-terminated global error string.
     unsafe {
-        emsg((&raw const globals_retired::e_modifiable).cast());
+        emsg(reovim_base::errors::E_MODIFIABLE.as_ptr().cast());
     }
 }
 pub(super) fn reovim_fold_native_manual_error(create: bool) {

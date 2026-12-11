@@ -28,7 +28,7 @@ pub(crate) fn alphanumeric(c: i32) -> bool {
 pub(crate) use crate::value::normal_mode::showcmd::reovim_clear_showcmd as clear_show;
 #[inline]
 pub(crate) fn no_text() {
-    crate::input::buffer::host::error(crate::input::edit::retired::E_NOINSTEXT);
+    crate::input::buffer::host::error(reovim_base::errors::E_NOINSTEXT);
 }
 pub(crate) use crate::input::complete::host::check_cursor;
 pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_get_string as variable_string;
