@@ -910,14 +910,6 @@ pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
     }
 }
 
-fn list_from_value<'a>(val: ValueRef<'a>) -> Option<&'a crate::value::List> {
-    if val.kind() != crate::value::LIST {
-        return None;
-    }
-    // SAFETY: `val.kind() == LIST` guarantees `data.list` is the active union member.
-    unsafe { (*val.as_ptr()).data.list.as_ref() }
-}
-
 fn iter_list<'a>(list: &'a crate::value::List) -> impl Iterator<Item = ValueRef<'a>> {
     let mut cur = list.first;
     core::iter::from_fn(move || {
@@ -955,14 +947,14 @@ fn parse_cellwidth_row_numbers(
 }
 
 fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
-    let Some(list) = eval_args.get(0).and_then(list_from_value) else {
+    let Some(list) = eval_args.get(0).and_then(ValueRef::as_list) else {
         mbyte_hf::width_error(0, 0);
         return;
     };
     let mut rows = Vec::<CellInterval>::with_capacity(list.len.max(0) as usize);
     for (index, item_val) in iter_list(list).enumerate() {
         let index = index as i64;
-        let Some(row) = list_from_value(item_val) else {
+        let Some(row) = item_val.as_list() else {
             mbyte_hf::width_error(1, index);
             return;
         };

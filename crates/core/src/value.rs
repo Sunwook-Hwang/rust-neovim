@@ -120,6 +120,17 @@ impl Value {
         }
     }
 
+    /// Returns a borrowed [`List`] if this value is a non-null Vimscript `List`
+    /// (`None` for other kinds and for a NULL list such as `v:_null_list`).
+    #[inline]
+    pub fn as_list(&self) -> Option<&List> {
+        if self.kind != LIST {
+            return None;
+        }
+        // SAFETY: `self.kind == LIST` guarantees `self.data.list` is the active union member.
+        unsafe { self.data.list.as_ref() }
+    }
+
     /// Returns a borrowed [`Dict`] if this value is a non-null Vimscript `Dict`.
     #[inline]
     pub fn as_dict(&self) -> Option<&Dict> {
@@ -411,6 +422,12 @@ impl<'a> ValueRef<'a> {
     #[inline]
     pub fn as_dict(self) -> Option<DictRef<'a>> {
         self.0.as_dict().map(DictRef)
+    }
+
+    /// Borrowed list for a non-null `List` value (`None` for other kinds and a NULL list).
+    #[inline]
+    pub fn as_list(self) -> Option<&'a List> {
+        self.0.as_list()
     }
 
     #[inline]
@@ -1151,21 +1168,26 @@ impl List {
         copy
     }
 
-    /// Returns a newly allocated shallow slice covering normalized inclusive bounds `[n1..=n2]`.
-    fn slice(&mut self, mut n1: i64, n2: i64) -> *mut Self {
-        let Some(l) = Self::alloc_new((n2 - n1 + 1) as isize) else {
-            return ptr::null_mut();
+    /// Returns a newly allocated shallow slice of `src` covering normalized inclusive bounds
+    /// `[n1..=n2]`. A NULL list (`None`, e.g. `v:_null_list`) is empty: every normalized range
+    /// over it is empty and the result is a new empty list, as in nvim.
+    fn slice(src: Option<&mut Self>, mut n1: i64, n2: i64) -> Option<&'static mut Self> {
+        let l = Self::alloc_new((n2 - n1 + 1) as isize)?;
+        let Some(src) = src else {
+            debug_assert!(n2 < n1, "non-empty slice of a NULL list");
+            return Some(l);
         };
-        // SAFETY: caller normalizes the range; empty ranges never dereference the lookup result.
+        // SAFETY: caller normalizes the range against `src.len`; empty ranges never
+        // dereference the lookup result.
         unsafe {
-            let mut item = list_find(self, n1 as i32);
+            let mut item = list_find(src, n1 as i32);
             while n1 <= n2 {
                 l.append_clone(&(*item).value);
                 item = (*item).next;
                 n1 += 1;
             }
         }
-        l
+        Some(l)
     }
     /// Attaches a detached watcher `w` to the front of this list's watch chain.
     #[inline]
@@ -2087,11 +2109,13 @@ kernel!(list_slice_index, reovim_tv_list_slice_or_index, (list: *mut List, range
                 return 0;
             }
             Some(ListSliceOp::Range(n1, n2)) => {
-                let l = (*(*tv).data.list).slice(n1, n2);
+                let Some(l) = List::slice((*tv).data.list.as_mut(), n1, n2) else {
+                    return 0;
+                };
                 (*tv).clear();
                 (*tv).kind = LIST;
+                l.refs += 1;
                 (*tv).data.list = l;
-                (*l).refs += 1;
             }
             Some(ListSliceOp::Index(n1)) => {
                 let item = list_find((*tv).data.list, n1 as i32);

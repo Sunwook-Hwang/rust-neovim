@@ -561,23 +561,24 @@ runtime!(reovim_lua_is_thread,(h,state:*mut State)->i32,{
     LuaStack::from_raw(state).get_field(REGISTRY, c"nvim.thread");
     1
 });
+/// The Lua table a List/Dict value was converted from; `None` for other kinds, for
+/// containers not made from a Lua table, and for NULL containers (`v:_null_list`/`_dict`).
+fn lua_table_ref(value: &Value) -> Option<i32> {
+    let r = match (value.as_list(), value.as_dict()) {
+        (Some(list), _) => list.lua_ref,
+        (_, Some(dict)) => dict.lua_ref,
+        _ => return None,
+    };
+    (r != -2).then_some(r)
+}
 runtime!(reovim_lua_is_table,(h,value:*const Value)->bool,{
     let _ = h;
-    match (*value).kind {
-        4 => (*(*value).data.list).lua_ref != -2,
-        5 => (*(*value).data.dict).lua_ref != -2,
-        _ => false,
-    }
+    lua_table_ref(&*value).is_some()
 });
 runtime!(reovim_lua_table_callable,(_h,value:*const Value)->*mut u8,{
-    let ref_ = match (*value).kind {
-        4 => (*(*value).data.list).lua_ref,
-        5 => (*(*value).data.dict).lua_ref,
-        _ => -2,
-    };
-    if ref_ == -2 {
+    let Some(ref_) = lua_table_ref(&*value) else {
         return ptr::null_mut();
-    }
+    };
     let state = *crate::lua::converter::executor::retired::global_lstate.get().cast::<*mut crate::lua::converter::State>();
     if state.is_null() {
         return ptr::null_mut();
