@@ -1345,9 +1345,7 @@ fn percent_atom(flagp: &mut i32, saved_start: i32) -> Option<usize> {
                     }
                 }
                 ungetchr();
-                super::one_exactly_set(1);
-                last = regatom(flagp)?;
-                super::one_exactly_set(0);
+                last = super::with_one_exactly(|| regatom(flagp))?;
             }
             let Some(ret) = ret else {
                 return atom_error(c"E70: Empty %s%%[]", super::reg_magic_get() == 4);

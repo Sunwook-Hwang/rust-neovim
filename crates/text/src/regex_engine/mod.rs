@@ -2066,9 +2066,17 @@ pub(crate) fn backpos_set_or_push(idx: Option<usize>, scan: *mut u8, saved: Save
 pub(crate) fn one_exactly_get() -> i32 {
     ONE_EXACTLY.load(Ordering::Relaxed)
 }
-#[inline(always)]
-pub(crate) fn one_exactly_set(v: i32) {
-    ONE_EXACTLY.store(v, Ordering::Relaxed);
+/// Runs `f` (one `\%[]` item) with "exactly one item" parsing on, and restores the previous
+/// value on every exit path, including `?` error returns and unwinding.
+pub(crate) fn with_one_exactly<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(i32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ONE_EXACTLY.store(self.0, Ordering::Relaxed);
+        }
+    }
+    let _restore = Restore(ONE_EXACTLY.swap(1, Ordering::Relaxed));
+    f()
 }
 /// Bounds-checked atomic storage for the 10 complex brace quantifier slots (`\{n,m\}`).
 pub(crate) struct ComplexBraceSlots {
@@ -3146,6 +3154,7 @@ pub(crate) fn regcomp_start_bytes(s: &[u8], flags: i32) {
     reg_toolong_set(0);
     regflags_set(0);
     had_eol_set(0);
+    ONE_EXACTLY.store(0, Ordering::Relaxed);
 }
 fn use_multibytecode(c: i32) -> bool {
     char_bytes(c) > 1 && (re_multi_type(peekchr()) != 0 || iscomposing(c))
