@@ -216,8 +216,7 @@ pub struct SavedState {
     pub state: i32,
     pub finish: bool,
     pub count: i32,
-    pub register: i32,
-    pub pending_register: bool,
+    pub reg_exec: reovim_base::editor_globals::RegExecState,
     pub typeahead: SavedTypeahead,
 }
 
@@ -241,8 +240,7 @@ impl Default for SavedState {
             state: 0,
             finish: false,
             count: 0,
-            register: 0,
-            pending_register: false,
+            reg_exec: reovim_base::editor_globals::RegExecState::default(),
             typeahead: SavedTypeahead {
                 type_buffer: crate::value::abi_types::TypeBuffer {
                     bytes: ptr::null_mut(),
@@ -309,9 +307,7 @@ pub(crate) extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
         ptr::addr_of_mut!((*saved).state).write(*native::state());
         ptr::addr_of_mut!((*saved).finish).write(reovim_base::editor_globals::finish_op());
         ptr::addr_of_mut!((*saved).count).write(reovim_base::editor_globals::opcount());
-        ptr::addr_of_mut!((*saved).register).write(reovim_base::editor_globals::reg_executing());
-        ptr::addr_of_mut!((*saved).pending_register)
-            .write(reovim_base::editor_globals::pending_end_reg_executing() != 0);
+        ptr::addr_of_mut!((*saved).reg_exec).write(reovim_base::editor_globals::reg_exec_state());
         reovim_base::editor_globals::set_msg_scroll(0);
         reovim_base::editor_globals::set_restart_edit(0);
         native::save_typeahead(ptr::addr_of_mut!((*saved).typeahead));
@@ -331,10 +327,7 @@ pub(crate) extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
         }
         reovim_base::editor_globals::set_finish_op(saved.finish);
         reovim_base::editor_globals::set_opcount(saved.count);
-        reovim_base::editor_globals::set_reg_executing(saved.register);
-        reovim_base::editor_globals::set_pending_end_reg_executing(i32::from(
-            saved.pending_register,
-        ));
+        reovim_base::editor_globals::restore_reg_exec_state(saved.reg_exec);
         reovim_base::editor_globals::set_msg_didout(
             reovim_base::editor_globals::msg_didout() | saved.did_out,
         );

@@ -59,6 +59,29 @@ fn copy_error_bytes(source: &[u8], dst: &mut [u8]) {
     dst[..count].copy_from_slice(&source[..count]);
     dst[count] = 0;
 }
+/// The frame every Ex command runs in, whether `do_one_cmd` dispatches it or it is one
+/// statement of a compiled function body: one more `ex_nesting_level`, and the `@` register
+/// execution state put back when it ends, so a `getchar()`/`input()` inside the command
+/// cannot end the register that is running it.
+#[must_use = "a CommandFrame must be left with `leave`"]
+pub(crate) struct CommandFrame {
+    reg_exec: reovim_base::editor_globals::RegExecState,
+}
+
+impl CommandFrame {
+    pub(crate) fn enter() -> Self {
+        reovim_base::editor_globals::add_ex_nesting_level(1);
+        Self {
+            reg_exec: reovim_base::editor_globals::reg_exec_state(),
+        }
+    }
+
+    pub(crate) fn leave(self) {
+        reovim_base::editor_globals::restore_reg_exec_state(self.reg_exec);
+        reovim_base::editor_globals::add_ex_nesting_level(-1);
+    }
+}
+
 /// # Safety
 /// Command bytes and Native globals remain live throughout synchronous callbacks; modifiers are copied as raw bytes to preserve inactive capture storage.
 pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
@@ -69,12 +92,10 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
     cookie: *mut c_void,
 ) -> *mut u8 {
     unsafe {
-        let saved_register = reovim_base::editor_globals::reg_executing();
-        let saved_pending = reovim_base::editor_globals::pending_end_reg_executing();
+        let frame = CommandFrame::enter();
         let mut e = super::ex_docmd_retired::empty_exarg();
         e.line1 = 1;
         e.line2 = 1;
-        reovim_base::editor_globals::add_ex_nesting_level(1);
         let raw_getter = getter.map_or(ptr::null(), |g| g as *const c_void);
         if *super::lifecycle::quit_more() != 0
             && !reovim_cmd_getline_equal(raw_getter, cookie, normal_native::function_getter())
@@ -432,12 +453,10 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         );
         reovim_undo_cmdmod(dispatch_native::modifiers());
         ptr::copy_nonoverlapping(&raw const saved_mods, dispatch_native::modifiers(), 1);
-        reovim_base::editor_globals::set_reg_executing(saved_register);
-        reovim_base::editor_globals::set_pending_end_reg_executing(saved_pending);
         if !e.nextcmd.is_null() && *e.nextcmd == 0 {
             e.nextcmd = ptr::null_mut();
         }
-        reovim_base::editor_globals::add_ex_nesting_level(-1);
+        frame.leave();
         reovim_xfree(e.cmdline_tofree.cast());
         e.nextcmd
     }

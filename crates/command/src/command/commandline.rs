@@ -599,6 +599,8 @@ pub(crate) struct CompiledBody {
     stack: ConditionalStack,
     cookie: *mut c_void,
     entered_nesting: bool,
+    /// The frame of the statement between `run_pre` and `run_post`.
+    statement: Option<super::execution::CommandFrame>,
 }
 
 /// Error, interrupt and exception state set aside while a `:finally` clause runs.
@@ -623,6 +625,7 @@ impl CompiledBody {
                 stack: ConditionalStack::default(),
                 cookie,
                 entered_nesting: false,
+                statement: None,
             };
             *ex_exc::messages() = &mut *body.private;
             if reovim_do_cmdline_start() == 0 {
@@ -659,8 +662,8 @@ impl CompiledBody {
         // SAFETY: Main-thread command recursion counter is initialized.
         unsafe {
             *commandline_native::recursive() += 1;
-            reovim_base::editor_globals::add_ex_nesting_level(1);
         }
+        self.statement = Some(super::execution::CommandFrame::enter());
     }
 
     /// The part of `run` after the statement: `name` is the NUL-terminated command name.
@@ -676,7 +679,9 @@ impl CompiledBody {
             reovim_base::editor_globals::set_need_rethrow(false);
             reovim_base::editor_globals::set_check_cstack(false);
             reovim_do_errthrow(stack, name);
-            reovim_base::editor_globals::add_ex_nesting_level(-1);
+            if let Some(frame) = self.statement.take() {
+                frame.leave();
+            }
             *commandline_native::recursive() -= 1;
             if reovim_base::editor_globals::did_emsg() != 0
                 && !reovim_base::editor_globals::force_abort()

@@ -2078,6 +2078,31 @@ pub fn set_pending_end_reg_executing(value: i32) {
     PENDING_END_REG_EXECUTING.store(value, Ordering::Relaxed);
 }
 
+/// The `@` register execution state: the register being executed and whether its end is
+/// pending. Saved and restored as one value so no caller can put back half of it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RegExecState {
+    register: i32,
+    pending_end: i32,
+}
+
+/// Snapshot of `reg_executing` and `pending_end_reg_executing`.
+#[inline]
+pub fn reg_exec_state() -> RegExecState {
+    RegExecState {
+        register: reg_executing(),
+        pending_end: pending_end_reg_executing(),
+    }
+}
+
+/// Put back a snapshot taken by [`reg_exec_state`].
+#[inline]
+pub fn restore_reg_exec_state(state: RegExecState) {
+    set_reg_executing(state.register);
+    set_pending_end_reg_executing(state.pending_end);
+}
+
 /// Tabpage number for postponed split (`postponed_split_tab`).
 #[inline]
 pub fn postponed_split_tab() -> i32 {
