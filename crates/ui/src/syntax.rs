@@ -2740,6 +2740,11 @@ fn compile_syn_pattern(pattern: &core::ffi::CStr) -> *mut c_void {
         prog.cast()
     }
 }
+/// The NUL-terminated suffix of `line` starting at `off` (`off <= line.to_bytes().len()`).
+fn c_suffix(line: &core::ffi::CStr, off: usize) -> &core::ffi::CStr {
+    core::ffi::CStr::from_bytes_with_nul(&line.to_bytes_with_nul()[off..])
+        .expect("suffix of a C string is a C string")
+}
 /// The argument text of an Ex command (`eap->arg`) as a C string. Byte offsets into it map
 /// back to command-line pointers (for `eap->arg` / `eap->nextcmd`) through `ptr_at`.
 #[derive(Clone, Copy)]
@@ -2758,8 +2763,7 @@ impl<'a> CmdArg<'a> {
     }
     /// The NUL-terminated suffix starting at `off` (`off <= text().len()`).
     fn tail(self, off: usize) -> &'a core::ffi::CStr {
-        core::ffi::CStr::from_bytes_with_nul(&self.line.to_bytes_with_nul()[off..])
-            .expect("suffix of a C string is a C string")
+        c_suffix(self.line, off)
     }
     /// The command-line pointer for offset `off`.
     fn ptr_at(self, off: usize) -> *mut u8 {
@@ -5223,12 +5227,14 @@ fn syn_cmd_cluster(args: &mut crate::value::abi_types::Exarg, _syncing: i32) {
                     break;
                 };
                 let mut list: Option<IdList> = None;
-                if get_id_list(&mut rest, len as i32, &mut list, command_skipped(args)) == 0 {
-                    syn_hf::error(
-                        syn_hf::SynError::InvalidArgument,
-                        core::ffi::CStr::from_ptr(rest.cast()),
-                    );
-                    break;
+                let rest_line = core::ffi::CStr::from_ptr(rest.cast());
+                match get_id_list(rest_line, 0, len, &mut list, command_skipped(args)) {
+                    Ok(end) => rest = rest.add(end),
+                    Err(end) => {
+                        rest = rest.add(end);
+                        syn_hf::error(syn_hf::SynError::InvalidArgument, c_suffix(rest_line, end));
+                        break;
+                    }
                 }
                 if id >= 0
                     && let Some(ref list_slice) = list
@@ -5392,143 +5398,130 @@ fn classify_id_list_token(token: &[u8]) -> IdListToken<'_> {
     }
 }
 
-fn get_id_list(arg: &mut *mut u8, keylen: i32, list: &mut Option<IdList>, skip: bool) -> i32 {
-    // SAFETY: Caller passes valid `*arg` cursor on the main editor thread.
-    unsafe {
-        let mut p = ptr::null_mut();
-        let mut ids: Vec<i16> = Vec::new();
-        let mut pattern_buf: Vec<u8> = Vec::new();
-        let mut failed = false;
-        let mut has_result = false;
-        let starts_with_c = (**arg).eq_ignore_ascii_case(&b'C');
-        for round in 1..=2 {
-            if round == 2 {
-                ids.clear();
-            }
-            p = skipwhite((*arg).add(keylen as usize));
-            if *p != b'=' {
-                syn_hf::error(
-                    syn_hf::SynError::MissingEqualSign,
-                    core::ffi::CStr::from_ptr((*arg).cast()),
-                );
-                break;
-            }
-            p = skipwhite(p.add(1));
-            if ends_command(*p) {
-                syn_hf::error(
-                    syn_hf::SynError::EmptyArgument,
-                    core::ffi::CStr::from_ptr((*arg).cast()),
-                );
-                break;
-            }
-            let mut count = 0usize;
-            loop {
-                let tail = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
-                let len = next_id_list_token_len(tail);
-                let end = p.add(len);
-                let bytes = &tail[..len];
-                let mut id;
-                match classify_id_list_token(bytes) {
-                    IdListToken::Special { name, base_id } => {
-                        if !starts_with_c || count != 0 {
-                            syn_hf::error(
-                                if !starts_with_c {
-                                    syn_hf::SynError::NotAllowedHere
-                                } else {
-                                    syn_hf::SynError::MustBeFirst
-                                },
-                                name,
-                            );
-                            failed = true;
-                            break;
-                        }
-                        id = base_id + syn_hf::current_syn_inc_tag();
-                    }
-                    IdListToken::Cluster(cluster_name) => {
-                        id = if skip {
-                            -1
-                        } else {
-                            syn_check_cluster(&mut *window_block(), cluster_name)
-                        };
-                    }
-                    IdListToken::Group(group_name) => {
-                        id = reovim_syntax_check_group(
-                            group_name.as_ptr().cast_mut(),
-                            group_name.len(),
+/// Vim's `get_id_list()`: parses `{key}={group},...` starting at offset `from` of `line`,
+/// where the key is `keylen` bytes long. On success stores the group ids in `list` (unless it
+/// already holds a list) and returns the offset after the list; on failure returns the offset
+/// where parsing stopped.
+fn get_id_list(
+    line: &core::ffi::CStr,
+    from: usize,
+    keylen: usize,
+    list: &mut Option<IdList>,
+    skip: bool,
+) -> Result<usize, usize> {
+    let bytes = line.to_bytes_with_nul();
+    let skip_white = |off: usize| off + skipwhite_offset(&bytes[off..]);
+    let mut p = from;
+    let mut ids: Vec<i16> = Vec::new();
+    let mut pattern_buf: Vec<u8> = Vec::new();
+    let mut failed = false;
+    let mut has_result = false;
+    let starts_with_c = bytes[from].eq_ignore_ascii_case(&b'C');
+    for round in 1..=2 {
+        if round == 2 {
+            ids.clear();
+        }
+        p = skip_white(from + keylen);
+        if bytes[p] != b'=' {
+            syn_hf::error(syn_hf::SynError::MissingEqualSign, c_suffix(line, from));
+            break;
+        }
+        p = skip_white(p + 1);
+        if ends_command(bytes[p]) {
+            syn_hf::error(syn_hf::SynError::EmptyArgument, c_suffix(line, from));
+            break;
+        }
+        let mut count = 0usize;
+        loop {
+            let tail = &bytes[p..bytes.len() - 1];
+            let len = next_id_list_token_len(tail);
+            let mut id;
+            match classify_id_list_token(&tail[..len]) {
+                IdListToken::Special { name, base_id } => {
+                    if !starts_with_c || count != 0 {
+                        syn_hf::error(
+                            if !starts_with_c {
+                                syn_hf::SynError::NotAllowedHere
+                            } else {
+                                syn_hf::SynError::MustBeFirst
+                            },
+                            name,
                         );
+                        failed = true;
+                        break;
                     }
-                    IdListToken::Pattern(pattern) => {
-                        pattern_buf.clear();
-                        pattern_buf.reserve(pattern.len() + 3);
-                        pattern_buf.push(b'^');
-                        pattern_buf.extend_from_slice(pattern);
-                        pattern_buf.push(b'$');
-                        pattern_buf.push(0);
-                        let mut m = empty_regex_match();
-                        m.prog = crate::regex::reovim_vim_regcomp(pattern_buf.as_mut_ptr(), 1);
-                        if m.prog.is_null() {
-                            failed = true;
-                            break;
-                        }
-                        m.ic = true;
-                        id = 0;
-                        for i in (0..crate::highlight_group::group_count()).rev() {
-                            if crate::regex::reovim_vim_regexec_string(
-                                &mut m,
-                                reovim_syntax_group_name(i),
-                                0,
-                                false,
-                            ) {
-                                if round == 2 {
-                                    ids.push((i + 1) as i16);
-                                }
-                                count += 1;
-                                id = -1;
+                    id = base_id + syn_hf::current_syn_inc_tag();
+                }
+                IdListToken::Cluster(cluster_name) => {
+                    id = if skip {
+                        -1
+                    } else {
+                        with_window_block(|block| syn_check_cluster(block, cluster_name))
+                    };
+                }
+                IdListToken::Group(group_name) => {
+                    id = check_group_id(group_name);
+                }
+                IdListToken::Pattern(pattern) => {
+                    pattern_buf.clear();
+                    pattern_buf.reserve(pattern.len() + 3);
+                    pattern_buf.push(b'^');
+                    pattern_buf.extend_from_slice(pattern);
+                    pattern_buf.extend_from_slice(b"$\0");
+                    let pattern = core::ffi::CStr::from_bytes_with_nul(&pattern_buf)
+                        .expect("a pattern taken from a C string has no NUL");
+                    let Some(mut regex) = crate::regex::CompiledRegex::compile(pattern, 1) else {
+                        failed = true;
+                        break;
+                    };
+                    regex.set_ignorecase(true);
+                    id = 0;
+                    for i in (0..crate::highlight_group::group_count()).rev() {
+                        if regex.is_match(group_name(i)) {
+                            if round == 2 {
+                                ids.push((i + 1) as i16);
                             }
+                            count += 1;
+                            id = -1;
                         }
-                        syn_hf::regfree(m.prog.cast());
                     }
-                }
-                if id == 0 {
-                    syn_hf::error(
-                        syn_hf::SynError::UnknownGroup,
-                        core::ffi::CStr::from_ptr(p.cast()),
-                    );
-                    failed = true;
-                    break;
-                }
-                if id > 0 {
-                    if round == 2 {
-                        ids.push(id as i16);
-                    }
-                    count += 1;
-                }
-                p = skipwhite(end);
-                if *p != b',' {
-                    break;
-                }
-                p = skipwhite(p.add(1));
-                if ends_command(*p) {
-                    break;
                 }
             }
-            if failed {
+            if id == 0 {
+                syn_hf::error(syn_hf::SynError::UnknownGroup, c_suffix(line, p));
+                failed = true;
                 break;
             }
-            if round == 1 {
-                ids.reserve(count);
-                has_result = true;
+            if id > 0 {
+                if round == 2 {
+                    ids.push(id as i16);
+                }
+                count += 1;
+            }
+            p = skip_white(p + len);
+            if bytes[p] != b',' {
+                break;
+            }
+            p = skip_white(p + 1);
+            if ends_command(bytes[p]) {
+                break;
             }
         }
-        *arg = p;
-        if failed || !has_result {
-            return 0;
+        if failed {
+            break;
         }
-        if list.is_none() {
-            *list = Some(Arc::from(ids));
+        if round == 1 {
+            ids.reserve(count);
+            has_result = true;
         }
-        1
     }
+    if failed || !has_result {
+        return Err(p);
+    }
+    if list.is_none() {
+        *list = Some(Arc::from(ids));
+    }
+    Ok(p)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SynOptionMatch {
@@ -5710,8 +5703,15 @@ fn get_syn_options(
                         2 => (11, &mut opt.cont_in_list),
                         _ => (9, &mut opt.next_list),
                     };
-                    if get_id_list(&mut arg, keylen, list, skip != 0) == 0 {
-                        return ptr::null_mut();
+                    match get_id_list(
+                        std::ffi::CStr::from_ptr(arg.cast()),
+                        0,
+                        keylen,
+                        list,
+                        skip != 0,
+                    ) {
+                        Ok(end) => arg = arg.add(end),
+                        Err(_) => return ptr::null_mut(),
                     }
                 }
                 11 if tail.get(5) == Some(&b'=') => {

@@ -15,6 +15,8 @@ use crate::upcalls::{
     reovim_upcall_l3_verbose_leave as verbose_leave,
 };
 mod bt;
+mod compiled;
+pub use compiled::CompiledRegex;
 mod nfa;
 mod substitute;
 use core::{
