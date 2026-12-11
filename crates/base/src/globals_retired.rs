@@ -349,12 +349,6 @@ pub static grid_line_buf_char: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]
 pub static highlight_attr: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
 pub static highlight_attr_last: SyncCell<Align8<304>> = SyncCell::new(Align8([0; 304]));
 pub static hl_attr_active: SyncCell<MutPtr> = SyncCell::new(MutPtr(highlight_attr.get().cast()));
-pub static hl_mode_str: [Ptr; 4] = [
-    cstr(b"\0"),
-    cstr(b"replace\0"),
-    cstr(b"combine\0"),
-    cstr(b"blend\0"),
-];
 pub static hlf_names: [MutPtr; 76] = [
     MutPtr(ptr::null_mut()),
     cstr_mut(b"SpecialKey\0"),
@@ -1290,14 +1284,6 @@ pub static ui_ext_names: [MutPtr; 10] = [
     cstr_mut(b"_debug_float\0"),
 ];
 pub static ve_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static virt_text_pos_str: [Ptr; 6] = [
-    cstr(b"eol\0"),
-    cstr(b"eol_right_align\0"),
-    cstr(b"inline\0"),
-    cstr(b"overlay\0"),
-    cstr(b"right_align\0"),
-    cstr(b"win_col\0"),
-];
 pub static vop_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static window_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));

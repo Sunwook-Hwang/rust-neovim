@@ -835,14 +835,6 @@ impl Decorations {
         unsafe { crate::decoration_retired::meta_total(buffer, index) }
     }
     #[inline(always)]
-    pub(crate) fn highlight_modes(&self) -> *const *const u8 {
-        (&raw const crate::startup::globals_retired::hl_mode_str).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn virtual_positions(&self) -> *const *const u8 {
-        (&raw const crate::startup::globals_retired::virt_text_pos_str).cast()
-    }
-    #[inline(always)]
     pub fn grids(&self) -> *const c_void {
         ptr::null()
     }
