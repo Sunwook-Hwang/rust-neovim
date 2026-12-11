@@ -3,7 +3,7 @@
 use super::{extmark, helpers};
 pub use crate::value::abi_types::{Config, LinePosition};
 use crate::{
-    allocation::{self, Arena},
+    allocation::Arena,
     compositor,
     decoration::{
         ApiArray as Array, ApiData, ApiError as Error, ApiObject as Object, ApiString as String,
@@ -749,21 +749,10 @@ fn parse_bufpos_items(items: &[Object]) -> Option<LinePosition> {
     })
 }
 fn alloc_single_virt_chunk(text: &[u8]) -> NativeVec<VirtChunk> {
-    // SAFETY: `text` is a valid slice; `reovim_xmalloc` and `reovim_xmemdupz` allocate a
-    // `VirtChunk` array of length 1 and a NUL-terminated text copy owned by `NativeVec`.
-    unsafe {
-        let items = allocation::reovim_xmalloc(mem::size_of::<VirtChunk>()).cast::<VirtChunk>();
-        let copy = allocation::reovim_xmemdupz(text.as_ptr().cast(), text.len()).cast::<u8>();
-        items.write(VirtChunk {
-            text: copy,
-            highlight: -1,
-        });
-        NativeVec {
-            size: 1,
-            capacity: 1,
-            items,
-        }
-    }
+    extmark::vec_into_native_vec(vec![VirtChunk {
+        text: helpers::alloc_nul_bytes(text),
+        highlight: -1,
+    }])
 }
 fn parse_bordertext(text: Object, kind: BorderTextKind, c: &mut Config, e: &mut Error) {
     let (present, chunks, width) = match kind {

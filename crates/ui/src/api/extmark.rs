@@ -381,7 +381,7 @@ fn empty_native_vec<T>() -> NativeVec<T> {
 
 /// Transfers ownership of a Safe Rust `Vec<T>` into a Neovim `xmalloc`-backed `NativeVec<T>`
 /// at the C-ABI boundary in a single allocation (no manual `reovim_xrealloc` growth loops).
-fn vec_into_native_vec<T>(mut items: Vec<T>) -> NativeVec<T> {
+pub(crate) fn vec_into_native_vec<T>(mut items: Vec<T>) -> NativeVec<T> {
     let len = items.len();
     if len == 0 {
         return empty_native_vec();

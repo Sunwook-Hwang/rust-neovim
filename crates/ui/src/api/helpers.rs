@@ -205,7 +205,7 @@ pub(crate) fn take_error_message(err: &mut Error, fallback: &str) -> std::string
 }
 
 /// Allocates a NUL-terminated heap copy of `bytes` using the editor's canonical allocator.
-fn alloc_nul_bytes(bytes: &[u8]) -> *mut u8 {
+pub(crate) fn alloc_nul_bytes(bytes: &[u8]) -> *mut u8 {
     // SAFETY: `bytes.as_ptr()` is valid for reading `bytes.len()` bytes; `reovim_xmemdupz`
     // allocates a fresh NUL-terminated copy.
     unsafe { allocation::reovim_xmemdupz(bytes.as_ptr().cast(), bytes.len()).cast() }
