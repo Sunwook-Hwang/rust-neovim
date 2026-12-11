@@ -795,8 +795,33 @@ struct CharSearchQuery<'a> {
     count: i32,
     stop: bool,
     until: bool,
-    target_byte: i32,
-    target_cluster: &'a [u8],
+    target: CharTarget<'a>,
+}
+
+/// What `f`/`F`/`t`/`T` look for: one byte (`char_len` <= 1) or a multibyte cluster.
+#[derive(Clone, Copy)]
+enum CharTarget<'a> {
+    Byte(i32),
+    Cluster(&'a [u8]),
+}
+
+impl CharTarget<'_> {
+    /// Byte length of the target (C `char_len`; a single byte is 1, never 0).
+    fn len(self) -> i32 {
+        match self {
+            Self::Byte(_) => 1,
+            Self::Cluster(cluster) => cluster.len() as i32,
+        }
+    }
+
+    fn matches_at(self, line: &[u8], pos: usize) -> bool {
+        match self {
+            Self::Byte(byte) => line.get(pos).is_some_and(|&b| i32::from(b) == byte),
+            Self::Cluster(cluster) => line
+                .get(pos..)
+                .is_some_and(|rest| rest.starts_with(cluster)),
+        }
+    }
 }
 
 /// Pure Safe Rust character-search kernel for `f`/`F`/`t`/`T` motions on a UTF-8 line slice.
@@ -806,7 +831,7 @@ fn find_char_in_line(line: &[u8], query: CharSearchQuery<'_>) -> Option<i32> {
     let mut stop = query.stop;
     let dir = query.dir;
     let len = line.len() as i32;
-    let char_len = query.target_cluster.len() as i32;
+    let char_len = query.target.len();
     while count != 0 {
         count -= 1;
         loop {
@@ -825,13 +850,7 @@ fn find_char_in_line(line: &[u8], query: CharSearchQuery<'_>) -> Option<i32> {
                 col -= crate::value::mbyte::utf_head_off_slice(line, prev) as i32 + 1;
             }
             let pos = col as usize;
-            let matched = if char_len <= 1 {
-                line.get(pos)
-                    .is_some_and(|&b| i32::from(b) == query.target_byte)
-            } else {
-                line.get(pos..)
-                    .is_some_and(|rest| rest.starts_with(query.target_cluster))
-            };
+            let matched = query.target.matches_at(line, pos);
             if matched && stop {
                 break;
             }
@@ -1014,8 +1033,11 @@ fn run_char_search(
                         count,
                         stop,
                         until,
-                        target_byte: c,
-                        target_cluster,
+                        target: if target_cluster.is_empty() {
+                            CharTarget::Byte(c)
+                        } else {
+                            CharTarget::Cluster(target_cluster)
+                        },
                     },
                 )
             })
@@ -4819,7 +4841,7 @@ mod tests {
 
     #[test]
     fn check_prevcol_and_find_char_in_line_handle_ascii_and_utf8() {
-        use super::{CharSearchQuery, check_prevcol, find_char_in_line};
+        use super::{CharSearchQuery, CharTarget, check_prevcol, find_char_in_line};
 
         let mut prev = -1;
         assert!(check_prevcol(b"abc", 2, i32::from(b'b'), Some(&mut prev)));
@@ -4836,8 +4858,7 @@ mod tests {
                     count: 2,
                     stop: true,
                     until: false,
-                    target_byte: i32::from(b'a'),
-                    target_cluster: &[],
+                    target: CharTarget::Byte(i32::from(b'a')),
                 }
             ),
             Some(4)
@@ -4851,8 +4872,7 @@ mod tests {
                     count: 1,
                     stop: true,
                     until: true,
-                    target_byte: i32::from(b'a'),
-                    target_cluster: &[],
+                    target: CharTarget::Byte(i32::from(b'a')),
                 }
             ),
             Some(1)
@@ -4866,11 +4886,26 @@ mod tests {
                     count: 3,
                     stop: true,
                     until: false,
-                    target_byte: i32::from(b'a'),
-                    target_cluster: &[],
+                    target: CharTarget::Byte(i32::from(b'a')),
                 }
             ),
             None
+        );
+
+        // Backward `T` on ASCII stops just after the char (char_len 1, #156).
+        assert_eq!(
+            find_char_in_line(
+                b"ababa",
+                CharSearchQuery {
+                    start_col: 4,
+                    dir: -1,
+                    count: 1,
+                    stop: true,
+                    until: true,
+                    target: CharTarget::Byte(i32::from(b'a')),
+                }
+            ),
+            Some(3)
         );
 
         // Backward `F` / `T` on UTF-8 multibyte
@@ -4885,8 +4920,7 @@ mod tests {
                     count: 1,
                     stop: true,
                     until: false,
-                    target_byte: 0,
-                    target_cluster: han,
+                    target: CharTarget::Cluster(han),
                 }
             ),
             Some(1)
@@ -4900,8 +4934,7 @@ mod tests {
                     count: 2,
                     stop: true,
                     until: false,
-                    target_byte: 0,
-                    target_cluster: han,
+                    target: CharTarget::Cluster(han),
                 }
             ),
             Some(5)
@@ -4915,8 +4948,7 @@ mod tests {
                     count: 1,
                     stop: true,
                     until: false,
-                    target_byte: 0,
-                    target_cluster: han,
+                    target: CharTarget::Cluster(han),
                 }
             ),
             Some(5)
@@ -4930,8 +4962,7 @@ mod tests {
                     count: 1,
                     stop: true,
                     until: true,
-                    target_byte: 0,
-                    target_cluster: han,
+                    target: CharTarget::Cluster(han),
                 }
             ),
             Some(8)
