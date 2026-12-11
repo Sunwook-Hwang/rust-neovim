@@ -1309,6 +1309,9 @@ pub(crate) fn msg_ext_set_kind_cstr(kind: &core::ffi::CStr) {
 pub fn msg_putchar_safe(code: i32) {
     put_character(code, 0);
 }
+pub fn msg_outnum_safe(number: i32) {
+    out_number(number);
+}
 pub(crate) fn msg_delay(milliseconds: u64, ignore: bool) {
     delay(milliseconds, ignore);
 }
@@ -2545,7 +2548,18 @@ export!(safe reovim_msg_clr_eos_force,()->(), {clear_eos()});
 export!(safe reovim_msg_clr_eos,()->(), {if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}});
 export!(safe reovim_msg_clr_cmdline,()->(), {reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());reovim_base::editor_globals::set_msg_col(0);clear_eos();});
 export!(safe reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_left(reovim_base::editor_globals::cmdline_row());reovim_base::editor_globals::set_msg_didany(false);});
-export!(safe reovim_msg_advance,(column:i32)->(), {if reovim_base::editor_globals::msg_silent()!=0 {reovim_base::editor_globals::set_msg_col(column);}else{let target=column.min(host::columns_val()-1);loop {if reovim_base::editor_globals::msg_col()>=target {break;}put_character(32,0);}}});
+export!(safe reovim_msg_advance,(column:i32)->(), {msg_advance_safe(column)});
+/// Pads the message line with spaces up to `column` (capped at the last screen column).
+pub fn msg_advance_safe(column: i32) {
+    if reovim_base::editor_globals::msg_silent() != 0 {
+        reovim_base::editor_globals::set_msg_col(column);
+        return;
+    }
+    let target = column.min(host::columns_val() - 1);
+    while reovim_base::editor_globals::msg_col() < target {
+        put_character(32, 0);
+    }
+}
 export!(reovim_set_keep_msg,(text:*const u8,highlight:i32)->(), {
     let bytes = (!text.is_null()).then(|| core::ffi::CStr::from_ptr(text.cast()).to_bytes());
     keep_message_bytes(bytes, highlight);
