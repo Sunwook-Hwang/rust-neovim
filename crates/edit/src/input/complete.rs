@@ -1189,7 +1189,6 @@ pub(crate) mod host {
         pub(super) global_thesaurus_bytes: &'static [u8],
         pub(super) global_tfu_nonempty: bool,
         pub(super) global_tsrfu_nonempty: bool,
-        pub(super) key_typed: bool,
         pub(super) first_ignored_key: i32,
     }
 
@@ -1235,7 +1234,6 @@ pub(crate) mod host {
                     global_thesaurus_bytes: cstr_bytes_opt(g_tsrfu).unwrap_or(&[]),
                     global_tfu_nonempty: !g_tfu.is_null() && *g_tfu != 0,
                     global_tsrfu_nonempty: !g_tsrfu.is_null() && *g_tsrfu != 0,
-                    key_typed: reovim_base::editor_globals::key_typed(),
                     first_ignored_key: crate::input::buffer::buffer_hf::ignored_keys()[0],
                 }
             }
@@ -6850,7 +6848,8 @@ pub fn reovim_ins_compl_check_keys(frequency: i32, in_function: bool) {
         } else {
             character = super::buffer::reovim_safe_vgetc();
             if character != g.first_ignored_key {
-                if character != 18 && g.key_typed {
+                // KeyTyped describes the key safe_vgetc() just returned, not the one before it.
+                if character != 18 && reovim_base::editor_globals::key_typed() {
                     compl_state(|s| s.completion_interrupted.set(true));
                 }
                 super::buffer::reovim_vungetc(character);

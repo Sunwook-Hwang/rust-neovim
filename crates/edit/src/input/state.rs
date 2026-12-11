@@ -156,8 +156,12 @@ pub fn reovim_state_enter(state: &mut VimState) {
         }
         loop {
             let key = loop {
+                // vpeekc() moves a typed key into the typeahead buffer and returns NUL while it
+                // only partially matches a mapping; read the globals after it so safe_vgetc()
+                // runs the 'timeoutlen' wait (and 'showcmd') instead of blocking for a new key.
+                let peeked = super::buffer::reovim_vpeekc();
                 let globals = StateGlobals::read();
-                if super::buffer::reovim_vpeekc() != 0 || globals.typeahead_length > 0 {
+                if peeked != 0 || globals.typeahead_length > 0 {
                     break super::buffer::reovim_safe_vgetc();
                 }
                 if !main_queue_empty() {
