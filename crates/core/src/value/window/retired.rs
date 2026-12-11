@@ -201,10 +201,10 @@ pub use super::control::{
     reovim_curwin_init as curwin_init, reovim_frames_locked as frames_locked,
     reovim_get_last_winid as get_last_winid, reovim_last_window as last_window,
     reovim_min_rows as min_rows, reovim_only_one_window as only_one_window,
-    reovim_prevwin_curwin as prevwin_curwin, reovim_win_default_scroll as win_default_scroll,
-    reovim_win_enter as win_enter, reovim_win_locked as win_locked,
-    reovim_win_setheight as win_setheight, reovim_win_setwidth as win_setwidth,
-    reovim_win_valid as win_valid, reovim_window_layout_lock as window_layout_lock,
+    reovim_win_default_scroll as win_default_scroll, reovim_win_enter as win_enter,
+    reovim_win_locked as win_locked, reovim_win_setheight as win_setheight,
+    reovim_win_setwidth as win_setwidth, reovim_win_valid as win_valid,
+    reovim_window_layout_lock as window_layout_lock,
     reovim_window_layout_unlock as window_layout_unlock,
 };
 pub use super::frame::{

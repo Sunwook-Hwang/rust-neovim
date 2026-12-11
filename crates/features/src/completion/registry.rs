@@ -90,15 +90,13 @@ fn cmd_name_bytes(command: &Command) -> &[u8] {
 }
 #[inline]
 pub(crate) fn local_commands() -> *mut GArray {
-    // SAFETY: Main-thread previous/current window and buffer are initialized.
-    unsafe {
-        let window = crate::value::window::control::reovim_prevwin_curwin();
-        let buffer = *window
-            .cast::<u8>()
-            .add(crate::value::window::WIN_BUFFER)
-            .cast::<*mut u8>();
-        buffer.add(retired::BUF_UCMDS).cast()
-    }
+    super::boundary::command_context_window()
+        .and_then(|window| window.buffer())
+        .map_or(ptr::null_mut(), |buffer| {
+            buffer
+                .field_ptr(reovim_state::typed_refs::buf::USER_COMMANDS)
+                .cast()
+        })
 }
 fn current() -> Option<*mut GArray> {
     // SAFETY: Main-thread `curbuf` is valid (or null before startup / after exit).

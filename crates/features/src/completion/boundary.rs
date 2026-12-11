@@ -89,6 +89,18 @@ pub fn reovim_get_text_locked_msg() -> *const u8 {
 }
 safe_internal_boundary!(reovim_text_locked_msg,()->(), {crate::options::retired::error_message(crate::options::retired::translate(reovim_get_text_locked_msg()))});
 safe_internal_boundary!(reovim_is_in_cmdwin,()->bool, {reovim_base::editor_globals::cmdwin_type()!=0 && reovim_get_cmdline_type()==0});
+/// The window whose buffer-local user commands and `w:`/`b:` variables an Ex command line names
+/// (nvim's `prevwin_curwin()`): the window the cmdline window was opened from while the cmdline
+/// window itself is being edited, otherwise the current window — a command line typed inside
+/// the cmdline window included.
+pub fn command_context_window<'a>() -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
+    let host = || crate::value::window::host::curwin_live();
+    if reovim_is_in_cmdwin() {
+        crate::value::window::host::prevwin_live().or_else(host)
+    } else {
+        host()
+    }
+}
 safe_internal_boundary!(reovim_getcmdline,(first:i32,count:i32,indent:i32)->*mut u8, {reovim_command_line_enter(first,count,indent,true)});
 safe_internal_boundary!(reovim_save_cmdline,(saved:*mut c_void)->(), {ptr::copy_nonoverlapping(ccline().cast::<u8>(),saved.cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE);ptr::write_bytes(ccline().cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE);*command_field::<*mut c_void>(ccline(),19)=saved;*command_field::<*mut u8>(ccline(),0)=ptr::null_mut()});
 safe_internal_boundary!(reovim_restore_cmdline,(saved:*const c_void)->(), {ptr::copy_nonoverlapping(saved.cast::<u8>(),ccline().cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE)});

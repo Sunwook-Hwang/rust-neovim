@@ -1831,11 +1831,12 @@ variable!(reovim_vars_complete,(expand:*const c_void,index:i32)->*mut u8,{
     }
     let global = dict_table(crate::value::expression::evaluator::eval_host::global_dict());
     let removed = crate::hashtab::removed();
+    let context = reovim_features::completion::boundary::command_context_window();
     for scope in 0..4 {
         let table = if scope == 0 {
             global
         } else {
-            completion_table(scope as i32)
+            completion_table(scope as i32, context)
         };
         if !table.is_null() && state.done[scope] < (*table).used {
             let done = state.done[scope];
@@ -2027,17 +2028,16 @@ variable!(reovim_vars_getbufvar,(args:*mut Value,result:*mut Value)->(),{
     )
 });
 
+/// Variable table completed for scope `a0` (1 = `b:`, 2 = `w:`, 3 = `t:`); `b:` and `w:` come
+/// from `context`, the command line's context window.
 #[inline]
-pub(crate) fn completion_table(a0: i32) -> *mut HashTable {
+pub(crate) fn completion_table(
+    a0: i32,
+    context: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+) -> *mut HashTable {
     use reovim_state::typed_refs::{buf, tab, win};
     let dict = if a0 == 1 || a0 == 2 {
-        let live_win = if reovim_base::editor_globals::cmdwin_type() != 0 {
-            crate::value::window::host::prevwin_live()
-                .or_else(crate::value::window::host::curwin_live)
-        } else {
-            crate::value::window::host::curwin_live()
-        };
-        live_win.map_or(ptr::null_mut(), |w| {
+        context.map_or(ptr::null_mut(), |w| {
             if a0 == 1 {
                 w.buffer()
                     .map_or(ptr::null_mut(), |b| b.read(buf::VARS).cast::<Dict>())
