@@ -283,7 +283,7 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
                 emit_iemsg_bytes(text.as_bytes());
             }
         }
-        9 => message::set_keep_msg_cstr(c"--No lines in buffer--", 0),
+        9 => message::set_keep_msg_cstr(reovim_base::errors::NO_LINES_MSG, 0),
         _ => {}
     }
 }

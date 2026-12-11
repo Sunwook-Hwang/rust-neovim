@@ -1,4 +1,5 @@
-//! Shared error message texts (C `e_*` globals) as `&CStr` statics.
+//! Shared error and status message texts (C `e_*` and message globals) as
+//! `&CStr` statics.
 //!
 //! These are `static`, not `const`: like C, callers compare message pointers
 //! (`msg == e_interr` decides "Keyboard interrupt"), and only a static gives one
@@ -135,3 +136,5 @@ pub static E_OUTOFMEM: &CStr = c"E41: Out of memory!";
 pub static E_SANDBOX: &CStr = c"E48: Not allowed in sandbox";
 /// `e_textlock`
 pub static E_TEXTLOCK: &CStr = c"E565: Not allowed to change text or change window";
+/// `no_lines_msg`: shown for an empty buffer by `g CTRL-G`, `CTRL-G` and on load.
+pub static NO_LINES_MSG: &CStr = c"--No lines in buffer--";

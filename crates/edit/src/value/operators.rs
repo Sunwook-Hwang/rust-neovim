@@ -3262,10 +3262,7 @@ fn cursor_pos_info(dict: Option<&mut crate::value::Dict>) {
     unsafe {
         if (curbuf_live().read(buf::MLFLAGS) & ML_EMPTY) != 0 {
             if dict.is_null() {
-                crate::message::retired::msg::msg(
-                    (&raw const crate::startup::globals_retired::no_lines_msg).cast::<u8>(),
-                    0,
-                );
+                crate::message::msg_cstr(reovim_base::errors::NO_LINES_MSG, 0);
                 return;
             }
         } else {

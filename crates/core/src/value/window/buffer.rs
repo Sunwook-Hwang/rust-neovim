@@ -4045,7 +4045,7 @@ fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
         }
         if cur_buf.read(buf::MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
             let text = crate::value::typval_retired::reovim_value_translate(
-                c"--No lines in buffer--".as_ptr().cast(),
+                reovim_base::errors::NO_LINES_MSG.as_ptr().cast(),
             );
             length += fileinfo_append(
                 &mut out_slice[length..],

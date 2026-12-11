@@ -102,7 +102,6 @@ pub static last_cursormoved_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 
 pub static lastbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lastused_tabpage: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lastwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static line_msg: Align8<7> = Align8([32, 108, 105, 110, 101, 32, 0]);
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
 pub static msg_grid: SyncCell<Align8<96>> = SyncCell::new(Align8([
@@ -119,13 +118,8 @@ pub static namespace_localscope: SyncCell<Align8<40>> = SyncCell::new(Align8([0;
 #[unsafe(no_mangle)]
 pub static next_namespace_id: SyncCell<Align8<4>> = SyncCell::new(Align8([1, 0, 0, 0]));
 pub static nlua_global_refs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static no_lines_msg: Align8<24> = Align8([
-    45, 45, 78, 111, 32, 108, 105, 110, 101, 115, 32, 105, 110, 32, 98, 117, 102, 102, 101, 114,
-    45, 45, 0, 0,
-]);
 #[unsafe(no_mangle)]
 pub static no_mapping: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static noargs: Align8<24> = Align8([0; 24]);
 pub static on_print: SyncCell<Align8<16>> = SyncCell::new(Align8([0; 16]));
 pub static opt_ambw_values: [MutPtr; 3] = [
     cstr_mut(b"single\0"),
