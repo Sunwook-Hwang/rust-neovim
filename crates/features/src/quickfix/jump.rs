@@ -114,26 +114,30 @@ struct ListSnapshot {
 }
 
 impl ListSnapshot {
-    fn capture(stack: &Stack) -> Option<Self> {
-        let list = stack.current_slot()?;
-        Some(Self {
-            current: stack.current,
-            changed: list.changed,
-            kind: list.kind,
-            id: list.id,
+    fn capture(stack: StackHandle) -> Option<Self> {
+        stack.with(|stack| {
+            let list = stack.current_slot()?;
+            Some(Self {
+                current: stack.current,
+                changed: list.changed,
+                kind: list.kind,
+                id: list.id,
+            })
         })
     }
 
-    fn is_unchanged(self, stack: &Stack, entry: *const Entry) -> bool {
-        let Some(list) = stack.current_slot() else {
-            return false;
-        };
-        self.current == stack.current
-            && self.changed == list.changed
-            && control::reovim_qf_entry_present(list, entry)
+    /// Re-reads the stack after callbacks: same current list, same changedtick, entry still there.
+    fn is_unchanged(self, stack: StackHandle, entry: *const Entry) -> bool {
+        stack.with(|stack| {
+            stack.current_slot().is_some_and(|list| {
+                self.current == stack.current
+                    && self.changed == list.changed
+                    && control::reovim_qf_entry_present(list, entry)
+            })
+        })
     }
 
-    fn ensure_unchanged(self, stack: &Stack, entry: *const Entry) -> bool {
+    fn ensure_unchanged(self, stack: StackHandle, entry: *const Entry) -> bool {
         if self.is_unchanged(stack, entry) {
             true
         } else {
@@ -143,10 +147,31 @@ impl ListSnapshot {
     }
 }
 
-#[inline]
-fn stack_mut_from_raw<'a>(s: *mut Stack) -> Option<&'a mut Stack> {
-    // SAFETY: Non-null `Stack*` values live on the editor main thread.
-    unsafe { s.as_mut() }
+/// A quickfix/location stack that a jump works on.
+///
+/// A jump runs autocommands (BufEnter, WinEnter, BufReadPost, ...) that may change the stack
+/// through the global or window pointer (`:colder`, `:lolder`, `setqflist()`, ...). A `&mut Stack`
+/// held across such a callback would let the compiler assume the stack is unchanged (`noalias`)
+/// and hide those changes from the E925/E926 checks. The handle therefore only lends borrows
+/// scoped to a closure that must not run editor callbacks; every check re-reads the stack.
+#[derive(Clone, Copy)]
+struct StackHandle(ptr::NonNull<Stack>);
+
+impl StackHandle {
+    fn new(s: *mut Stack) -> Option<Self> {
+        ptr::NonNull::new(s).map(Self)
+    }
+
+    const fn as_ptr(self) -> *mut Stack {
+        self.0.as_ptr()
+    }
+
+    /// Lends the stack for `f`, which must not run autocommands or other editor callbacks.
+    fn with<R>(self, f: impl FnOnce(&mut Stack) -> R) -> R {
+        // SAFETY: the stack is live on the editor main thread for the whole jump, and the borrow
+        // ends with `f`, before any callback can reach the stack through another pointer.
+        f(unsafe { &mut *self.0.as_ptr() })
+    }
 }
 
 #[inline]
@@ -218,7 +243,7 @@ const fn resolve_buffer_outcome(
     }
 }
 
-fn help_window(stack: &mut Stack, new: bool, opened: &mut bool) -> bool {
+fn help_window(stack: StackHandle, new: bool, opened: &mut bool) -> bool {
     let use_existing = window::host::tab_modifier_val() == 0 && !new;
     let existing_help = if use_existing {
         let p = open::reovim_qf_open_find_help();
@@ -230,7 +255,7 @@ fn help_window(stack: &mut Stack, new: bool, opened: &mut bool) -> bool {
     };
     let curwin_width = window::host::curwin_live().map_or(0, LiveWindow::width);
     let columns = window::host::columns_val();
-    let is_loclist_existing = stack.kind == LIST_KIND_LOCATION && !new;
+    let is_loclist_existing = stack.with(|s| s.kind) == LIST_KIND_LOCATION && !new;
 
     // SAFETY: `existing_help` is a live `win_T*` if `Some`; split modifiers, `p_hh`, and
     // window split/resize FFI operate on live main-thread editor state.
@@ -259,7 +284,7 @@ fn help_window(stack: &mut Stack, new: bool, opened: &mut bool) -> bool {
         }
     };
     if is_loclist_existing && let Some(win_ptr) = split_win {
-        lifecycle::reovim_qf_set_location(win_ptr, stack);
+        lifecycle::reovim_qf_set_location(win_ptr, stack.as_ptr());
     }
     reovim_base::editor_globals::set_restart_edit(0);
     true
@@ -376,7 +401,7 @@ fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
 }
 
 fn edit_buffer(
-    stack: &mut Stack,
+    stack: StackHandle,
     entry: EntryTarget,
     force: i32,
     previous_handle: i32,
@@ -386,7 +411,7 @@ fn edit_buffer(
         return JumpStepStatus::Failed;
     };
     let is_help = entry.kind == ENTRY_KIND_HELP;
-    let is_loclist_stack = stack.kind == LIST_KIND_LOCATION;
+    let is_loclist_stack = stack.with(|s| s.kind) == LIST_KIND_LOCATION;
 
     let (curbuf_ptr, win_arg, need_switch, prev_switchable) = if is_help {
         let curbuf_ptr = window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr);
@@ -473,7 +498,7 @@ fn edit_buffer(
     if snapshot.kind == LIST_KIND_LOCATION {
         let prev_win = window::reovim_win_id2wp(previous_handle);
         let cur_ll = window::host::curwin_live().map_or(ptr::null_mut(), retired::win_ll);
-        if prev_win.is_null() && cur_ll != ptr::from_mut(stack) {
+        if prev_win.is_null() && cur_ll != stack.as_ptr() {
             jump_error(JumpError::WinClosed);
             *opened = false;
             return JumpStepStatus::ListChanged;
@@ -490,7 +515,7 @@ fn edit_buffer(
 }
 
 fn to_buffer(
-    stack: &mut Stack,
+    stack: StackHandle,
     index: i32,
     entry: EntryTarget,
     opts: JumpOptions,
@@ -517,14 +542,14 @@ fn to_buffer(
             fold::reovim_fold_open_cursor();
         }
         if opts.print {
-            display::reovim_qf_display_jump(stack, index, entry.ptr, old_buf, old_line);
+            display::reovim_qf_display_jump(stack.as_ptr(), index, entry.ptr, old_buf, old_line);
         }
     }
     JumpStepStatus::Ok
 }
 
 fn open_window(
-    stack: &mut Stack,
+    stack: StackHandle,
     entry: EntryTarget,
     new: bool,
     opened: &mut bool,
@@ -559,30 +584,32 @@ fn open_window(
     OpenWindowStatus::Ready
 }
 
-fn jump_new_with_stack(stack: &mut Stack, direction: i32, number: i32, force: i32, new: bool) {
-    if stack.is_empty() || stack.current_list().is_none_or(List::is_empty) {
+fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i32, new: bool) {
+    if stack.with(|s| s.is_empty() || s.current_list().is_none_or(List::is_empty)) {
         jump_error(JumpError::NoErrors);
         return;
     }
     let old_flags = window::host::switchbuf_flags_val();
     super::reovim_qf_increment_busy();
-    let Some(list) = stack.current_slot_mut() else {
+    let picked = stack.with(|s| {
+        let list = s.current_slot_mut()?;
+        let old_e = list.current;
+        let old_index = list.index;
+        let mut index = old_index;
+        let e = control::reovim_qf_get_entry(list, number, direction, &mut index);
+        if e.is_null() {
+            list.current = old_e;
+            list.index = old_index;
+            return None;
+        }
+        list.index = index;
+        list.current = e;
+        Some((old_e, old_index, index, e))
+    });
+    let Some((old_e, old_index, index, e)) = picked else {
         super::reovim_qf_decrement_busy();
         return;
     };
-    let old_e = list.current;
-    let old_index = list.index;
-    let mut index = old_index;
-    let e = control::reovim_qf_get_entry(list, number, direction, &mut index);
-    if e.is_null() {
-        list.current = old_e;
-        list.index = old_index;
-        super::reovim_qf_decrement_busy();
-        return;
-    }
-
-    list.index = index;
-    list.current = e;
     // SAFETY: `p_swb` is an initialized main-thread global, and `e` is a
     // non-null `Entry*` returned by `reovim_qf_get_entry` for `list`.
     let (old_switch, key, target) = unsafe {
@@ -592,7 +619,7 @@ fn jump_new_with_stack(stack: &mut Stack, direction: i32, number: i32, force: i3
             EntryTarget::from_entry(&*e),
         )
     };
-    let print = !buffer::reovim_qf_buffer_position(stack, old_index);
+    let print = !buffer::reovim_qf_buffer_position(stack.as_ptr(), old_index);
     let previous_win_handle = window::host::curwin_live().map_or(0, LiveWindow::handle);
     let mut opened = false;
 
@@ -627,16 +654,18 @@ fn jump_new_with_stack(stack: &mut Stack, direction: i32, number: i32, force: i3
         // SAFETY: `curwin` is a live window opened during this jump on the editor main thread.
         unsafe { window::reovim_win_close(curwin.as_ptr(), true, false) };
     }
-    if resolution.update_list
-        && let Some(list) = stack.current_slot_mut()
-    {
-        if resolution.restore_old_entry {
-            list.current = old_e;
-            list.index = old_index;
-        } else {
-            list.current = e;
-            list.index = index;
-        }
+    if resolution.update_list {
+        stack.with(|s| {
+            if let Some(list) = s.current_slot_mut() {
+                if resolution.restore_old_entry {
+                    list.current = old_e;
+                    list.index = old_index;
+                } else {
+                    list.current = e;
+                    list.index = index;
+                }
+            }
+        });
     }
     // SAFETY: `p_swb` and `swb_flags` are initialized main-thread globals.
     unsafe {
@@ -665,7 +694,7 @@ pub(crate) fn reovim_qf_jump_new(
     } else {
         s
     };
-    let stack = stack_mut_from_raw(raw).expect("quickfix stack pointer is non-null");
+    let stack = StackHandle::new(raw).expect("quickfix stack pointer is non-null");
     jump_new_with_stack(stack, direction, number, force, new);
 }
 
@@ -676,13 +705,14 @@ pub(crate) fn reovim_qf_jump(s: *mut Stack, direction: i32, number: i32, force: 
 
 /// Restores the list with `id` and jumps to its first entry if non-empty.
 pub(crate) fn reovim_qf_jump_first(s: *mut Stack, id: u32, force: i32) {
-    let Some(stack) = stack_mut_from_raw(s) else {
+    let Some(stack) = StackHandle::new(s) else {
         return;
     };
-    if !stack.restore(id) || !window::reovim_check_can_set_curbuf_forceit(force) {
+    if !stack.with(|s| s.restore(id)) || !window::reovim_check_can_set_curbuf_forceit(force) {
         return;
     }
-    if stack.current_list().is_some_and(|list| !list.is_empty()) {
+    // Autocommands might have cleared the list.
+    if stack.with(|s| s.current_list().is_some_and(|list| !list.is_empty())) {
         jump_new_with_stack(stack, 0, 0, force, false);
     }
 }

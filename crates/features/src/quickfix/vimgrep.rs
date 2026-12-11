@@ -472,8 +472,9 @@ fn matches(
     found
 }
 
+/// `s` stays a raw pointer: the jump runs autocommands that may change the stack.
 fn jump_match(
-    s: &mut Stack,
+    s: *mut Stack,
     force: i32,
     redraw: &mut bool,
     first: Option<BufferRef>,
@@ -726,16 +727,13 @@ pub(crate) fn reovim_qf_vimgrep(e: *mut Exarg) {
                 }
                 let valid = window_state::reovim_qf_valid_id(win, id)
                     && s.as_mut().is_some_and(|stack| stack.restore(id));
-                if valid && let Some(stack) = s.as_mut() {
-                    if !stack.current_list().is_none_or(List::is_empty) {
+                if valid && s.as_ref().is_some() {
+                    if !s
+                        .as_ref()
+                        .is_some_and(|st| st.current_list().is_none_or(List::is_empty))
+                    {
                         if !a.no_jump() {
-                            jump_match(
-                                stack,
-                                exarg.forceit,
-                                &mut redraw,
-                                first,
-                                target.as_deref_mut(),
-                            );
+                            jump_match(s, exarg.forceit, &mut redraw, first, target.as_deref_mut());
                         }
                     } else {
                         let pat_bytes = if a.pattern.is_null() {
