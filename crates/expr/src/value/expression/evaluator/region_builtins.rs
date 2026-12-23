@@ -281,9 +281,9 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
         }
         let curwin_ptr =
             crate::value::window::host::curwin_live().map_or(ptr::null_mut(), |w| w.as_ptr());
-        reovim_base::editor_globals::set_virtual_op(i32::from(
-            funcs_retired::native::virtual_active(curwin_ptr.cast()),
-        ));
+        reovim_base::editor_globals::set_virtual_op(
+            funcs_retired::native::virtual_active(curwin_ptr.cast()).into(),
+        );
         first.col = first.col.wrapping_sub(1);
         last.col = last.col.wrapping_sub(1);
         if !less(first, last) {
@@ -297,7 +297,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
                     );
                 }
                 if inclusive
-                    && reovim_base::editor_globals::virtual_op() == 0
+                    && !reovim_base::editor_globals::virtual_op().is_on()
                     && *funcs_retired::native::ml_get_pos(&last) == 0
                 {
                     inclusive = false;

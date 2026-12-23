@@ -258,7 +258,6 @@ const K_OPT_BO_FLAG_OPERATOR: u32 = 16384;
 const YREG_YANK: i32 = 1;
 const K_MT_LINE_WISE: i32 = 1;
 const EOL_DOS: i32 = 1;
-const K_NONE: i32 = -1;
 const MAXCOL: i32 = 2147483647;
 const STR2NR_BIN: i32 = 1;
 const STR2NR_OCT: i32 = 2;
@@ -400,13 +399,15 @@ pub(super) fn opfunc_cb_ptr() -> *mut Callback {
 /// Unwind-safe RAII guard that saves and restores `virtual_op` and `finish_op`
 /// across `'operatorfunc'` callback invocation.
 struct OpfuncCallGuard {
-    saved_virtual_op: i32,
+    saved_virtual_op: reovim_base::editor_globals::VirtualOp,
     saved_finish_op: bool,
 }
 
 impl OpfuncCallGuard {
     fn enter() -> Self {
-        let saved_virtual_op = reovim_base::editor_globals::replace_virtual_op(K_NONE);
+        let saved_virtual_op = reovim_base::editor_globals::replace_virtual_op(
+            reovim_base::editor_globals::VirtualOp::Unset,
+        );
         let saved_finish_op = reovim_base::editor_globals::replace_finish_op(false);
         Self {
             saved_virtual_op,

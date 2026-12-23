@@ -677,7 +677,7 @@ static KM_STARTSEL: AtomicBool = AtomicBool::new(false);
 static MOUSE_DRAGGING: AtomicI32 = AtomicI32::new(0);
 static VISUAL_SELECT: AtomicBool = AtomicBool::new(false);
 static FINISH_OP: AtomicBool = AtomicBool::new(false);
-static VIRTUAL_OP: AtomicI32 = AtomicI32::new(-1);
+static VIRTUAL_OP: AtomicI32 = AtomicI32::new(VirtualOp::Unset as i32);
 static ALLOW_KEYS: AtomicI32 = AtomicI32::new(0);
 static T_COLORS: AtomicI32 = AtomicI32::new(256);
 static KEY_TYPED: AtomicBool = AtomicBool::new(false);
@@ -3659,23 +3659,67 @@ pub fn replace_finish_op(value: bool) -> bool {
     FINISH_OP.swap(value, Ordering::Relaxed)
 }
 
-/// 'virtualedit' state for the running operator (`virtual_op`): `-1` (kNone) means
-/// "ask `virtual_active()`", `0`/`1` force it off/on, `2` is block-prep "on".
+/// 'virtualedit' state for the running operator (C `TriState virtual_op`).
+///
+/// Every state but `Unset` overrides `virtual_active()`, so a state set for the
+/// duration of an operator must be put back to `Unset` when it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum VirtualOp {
+    /// No operator is running: `virtual_active()` asks the 'virtualedit' option.
+    Unset = -1,
+    Off = 0,
+    On = 1,
+}
+
+impl VirtualOp {
+    /// C truth value of the `TriState`: `kNone` is non-zero, so `Unset` counts as on.
+    #[inline]
+    pub const fn is_on(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// The forced answer for `virtual_active()`, or `None` when the option decides.
+    #[inline]
+    pub const fn forced(self) -> Option<bool> {
+        match self {
+            Self::Unset => None,
+            Self::Off => Some(false),
+            Self::On => Some(true),
+        }
+    }
+
+    const fn from_stored(value: i32) -> Self {
+        match value {
+            0 => Self::Off,
+            1 => Self::On,
+            _ => Self::Unset,
+        }
+    }
+}
+
+impl From<bool> for VirtualOp {
+    fn from(active: bool) -> Self {
+        if active { Self::On } else { Self::Off }
+    }
+}
+
+/// Current `virtual_op`.
 #[inline]
-pub fn virtual_op() -> i32 {
-    VIRTUAL_OP.load(Ordering::Relaxed)
+pub fn virtual_op() -> VirtualOp {
+    VirtualOp::from_stored(VIRTUAL_OP.load(Ordering::Relaxed))
 }
 
 /// Set `virtual_op`.
 #[inline]
-pub fn set_virtual_op(value: i32) {
-    VIRTUAL_OP.store(value, Ordering::Relaxed);
+pub fn set_virtual_op(value: VirtualOp) {
+    VIRTUAL_OP.store(value as i32, Ordering::Relaxed);
 }
 
 /// Set `virtual_op` and return the previous value (save/restore around callbacks).
 #[inline]
-pub fn replace_virtual_op(value: i32) -> i32 {
-    VIRTUAL_OP.swap(value, Ordering::Relaxed)
+pub fn replace_virtual_op(value: VirtualOp) -> VirtualOp {
+    VirtualOp::from_stored(VIRTUAL_OP.swap(value as i32, Ordering::Relaxed))
 }
 
 /// Nesting depth that lets special keys through while `no_mapping` is set (`allow_keys`).
@@ -5303,10 +5347,12 @@ mod tests {
     #[test]
     fn virtual_op_roundtrip_and_replace() {
         let base = virtual_op();
-        set_virtual_op(1);
-        assert_eq!(virtual_op(), 1);
-        assert_eq!(replace_virtual_op(-1), 1);
-        assert_eq!(virtual_op(), -1);
+        set_virtual_op(VirtualOp::On);
+        assert_eq!(virtual_op(), VirtualOp::On);
+        assert_eq!(replace_virtual_op(VirtualOp::Unset), VirtualOp::On);
+        assert_eq!(virtual_op(), VirtualOp::Unset);
+        assert_eq!(virtual_op().forced(), None);
+        assert!(virtual_op().is_on());
         set_virtual_op(base);
     }
 

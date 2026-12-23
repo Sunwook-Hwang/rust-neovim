@@ -3,6 +3,7 @@ use crate::value::expression::evaluator::parser::{reovim_get_v_event, reovim_res
 use crate::value::{reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly};
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::editor_globals::VirtualOp;
 use reovim_state::typed_refs::{BufferRef, WindowRef, buf};
 #[repr(C)]
 pub struct VimState {
@@ -29,7 +30,7 @@ struct StateGlobals {
     mode: i32,
     wait_return: bool,
     interrupted: bool,
-    virtual_operation: i32,
+    virtual_operation: VirtualOp,
     visual_active: bool,
     visual_select: bool,
     finish_operation: bool,
@@ -219,14 +220,14 @@ pub fn reovim_state_handle_k_event() {
 }
 
 const fn is_virtual_active(
-    virtual_operation: i32,
+    virtual_operation: VirtualOp,
     mode: i32,
     flags: u32,
     visual_active: bool,
     visual_mode: i32,
 ) -> bool {
-    if virtual_operation != -1 {
-        return virtual_operation != 0;
+    if let Some(forced) = virtual_operation.forced() {
+        return forced;
     }
     if mode & 0x80 != 0 {
         return true;
@@ -238,8 +239,8 @@ const fn is_virtual_active(
 
 pub fn reovim_virtual_active(window: WindowRef) -> bool {
     let globals = StateGlobals::read();
-    if globals.virtual_operation != -1 {
-        return globals.virtual_operation != 0;
+    if let Some(forced) = globals.virtual_operation.forced() {
+        return forced;
     }
     if globals.mode & 0x80 != 0 {
         return true;
@@ -542,9 +543,9 @@ pub use reovim_state_handle_k_event as state_handle_k_event;
 #[cfg(test)]
 mod tests {
     use super::{
-        ModeFormatInput, VIRTUAL_ALL, VIRTUAL_BLOCK, VIRTUAL_INSERT, build_modechanged_pattern,
-        compute_real_state, format_mode_bytes, is_safe_now, is_virtual_active, is_was_safe,
-        set_was_safe,
+        ModeFormatInput, VIRTUAL_ALL, VIRTUAL_BLOCK, VIRTUAL_INSERT, VirtualOp,
+        build_modechanged_pattern, compute_real_state, format_mode_bytes, is_safe_now,
+        is_virtual_active, is_was_safe, set_was_safe,
     };
 
     fn base_input() -> ModeFormatInput {
@@ -619,13 +620,43 @@ mod tests {
 
     #[test]
     fn state_predicates_and_modechanged_pattern_cover_edge_cases() {
-        assert!(is_virtual_active(1, 0, 0, false, 0));
-        assert!(!is_virtual_active(0, 0x80, VIRTUAL_ALL, true, 22));
-        assert!(is_virtual_active(-1, 0x80, 0, false, 0));
-        assert!(is_virtual_active(-1, 1, VIRTUAL_ALL, false, 0));
-        assert!(is_virtual_active(-1, 1, VIRTUAL_BLOCK, true, 22));
-        assert!(!is_virtual_active(-1, 1, VIRTUAL_BLOCK, true, b'v' as i32));
-        assert!(is_virtual_active(-1, 0x10, VIRTUAL_INSERT, false, 0));
+        assert!(is_virtual_active(VirtualOp::On, 0, 0, false, 0));
+        assert!(!is_virtual_active(
+            VirtualOp::Off,
+            0x80,
+            VIRTUAL_ALL,
+            true,
+            22
+        ));
+        assert!(is_virtual_active(VirtualOp::Unset, 0x80, 0, false, 0));
+        assert!(is_virtual_active(
+            VirtualOp::Unset,
+            1,
+            VIRTUAL_ALL,
+            false,
+            0
+        ));
+        assert!(is_virtual_active(
+            VirtualOp::Unset,
+            1,
+            VIRTUAL_BLOCK,
+            true,
+            22
+        ));
+        assert!(!is_virtual_active(
+            VirtualOp::Unset,
+            1,
+            VIRTUAL_BLOCK,
+            true,
+            b'v' as i32
+        ));
+        assert!(is_virtual_active(
+            VirtualOp::Unset,
+            0x10,
+            VIRTUAL_INSERT,
+            false,
+            0
+        ));
 
         assert_eq!(compute_real_state(1, true, false, false), 0x02);
         assert_eq!(compute_real_state(1, true, true, false), 0x40);
