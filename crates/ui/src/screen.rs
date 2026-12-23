@@ -151,13 +151,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn compatibility(&self) -> *const *mut u8 {
-        crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn default_grid(&self) -> *mut crate::compositor::Grid {
         crate::startup::globals_retired::default_grid.get().cast()
     }
@@ -3940,12 +3933,7 @@ impl Screen {
     }
     #[inline]
     pub(crate) fn cpo_contains(&self, flag: u8) -> bool {
-        // SAFETY: `'cpoptions'` C-string global is initialized on the main editor thread.
-        unsafe {
-            core::ffi::CStr::from_ptr((*self.compatibility()).cast())
-                .to_bytes()
-                .contains(&flag)
-        }
+        reovim_base::option_values::CPOPTIONS.has_flag(flag)
     }
     #[inline]
     pub(crate) fn validate_virtual_column(&self, win: reovim_state::typed_refs::WindowRef) {

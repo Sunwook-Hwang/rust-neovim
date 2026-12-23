@@ -461,15 +461,8 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             ));
             return 0;
         }
-        let p_sh = *crate::startup::globals_retired::p_sh
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let shell = if p_sh.is_null() {
-            &[]
-        } else {
-            CStr::from_ptr(p_sh.cast()).to_bytes()
-        };
+        let shell_option = reovim_base::option_values::SHELL.read();
+        let shell = shell_option.to_bytes();
         let name_cstr = CStr::from_ptr(name.cast());
         let style = style(&pat_slices, shell);
         let (mut cmd, background) = command(&pat_slices, style, name_cstr.to_bytes(), flags, shell);

@@ -319,10 +319,6 @@ const _: () = {
         reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
     let _: unsafe extern "C-unwind" fn(*const u8, usize) =
         crate::upcall_exports_l0::reovim_upcall_l0_semsg_bytes;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8, core::ffi::c_char, bool) -> *mut u8 =
-        reovim_base::upcalls::reovim_upcall_l0_escape_text;
-    let _: unsafe extern "C-unwind" fn(*const u8, *const u8, core::ffi::c_char, bool) -> *mut u8 =
-        reovim_expr::upcall_exports::reovim_upcall_l0_escape_text;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32) =
         reovim_storage::upcalls::reovim_upcall_l2_diff_ml_lines_info;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32) =

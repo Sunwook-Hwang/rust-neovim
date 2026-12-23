@@ -120,13 +120,7 @@ pub(crate) fn col_off2(win: WindowRef) -> i32 {
         let has_statuscolumn = *status != 0;
         let has_number_or_status =
             win.read(win::NUMBER) != 0 || win.read(win::RELATIVENUMBER) != 0 || has_statuscolumn;
-        let cpo = *crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
-        let cpo_n = core::ffi::CStr::from_ptr(cpo.cast())
-            .to_bytes()
-            .contains(&b'n');
+        let cpo_n = reovim_base::option_values::CPOPTIONS.has_flag(b'n');
         let number_width = if has_number_or_status && cpo_n {
             crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w)
         } else {
@@ -158,13 +152,7 @@ pub(crate) fn col_offsets(win: WindowRef) -> (i32, i32) {
         } else {
             0
         };
-        let cpo = *crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
-        let cpo_n = core::ffi::CStr::from_ptr(cpo.cast())
-            .to_bytes()
-            .contains(&b'n');
+        let cpo_n = reovim_base::option_values::CPOPTIONS.has_flag(b'n');
         compute_col_offsets(ColOffsetInputs {
             has_number_or_status,
             has_statuscolumn,

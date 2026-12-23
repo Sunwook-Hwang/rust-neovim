@@ -108,11 +108,7 @@ fn normal_get_additional_char(s: &mut NormalState) {
             if !literal {
                 if *key == 11
                     && (command_flags(s.idx) & 8 != 0 || g)
-                    && !core::ffi::CStr::from_ptr(
-                        (*crate::value::window::host::buffer_cpoptions()).cast(),
-                    )
-                    .to_bytes()
-                    .contains(&b'D')
+                    && !reovim_base::option_values::CPOPTIONS.has_flag(b'D')
                 {
                     s.c = crate::input::digraph::reovim_get_digraph(false);
                     if s.c > 0 {

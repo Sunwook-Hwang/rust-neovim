@@ -496,8 +496,9 @@ pub(crate) fn reovim_filter_command(
 ) -> *mut u8 {
     // SAFETY: `cmd` and shell globals are NUL-terminated; `input` and `output` are NULL or NUL-terminated.
     unsafe {
+        let shell = reovim_base::option_values::SHELL.read();
         let tail_ptr =
-            super::ex_cmds_retired::invocation_path_tail(*native::shell(), ptr::null_mut());
+            super::ex_cmds_retired::invocation_path_tail(shell.as_ptr().cast(), ptr::null_mut());
         let shell_tail = CStr::from_ptr(tail_ptr.cast()).to_bytes();
         let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
         let input_bytes = (!input.is_null()).then(|| CStr::from_ptr(input.cast()).to_bytes());

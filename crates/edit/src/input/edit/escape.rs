@@ -35,16 +35,8 @@ pub fn reovim_ins_esc(count: &mut i32, command: i32, no_move: bool) -> bool {
             }
             *count -= 1;
             if *count > 0 {
-                let mut p = *crate::startup::globals_retired::p_cpo
-                    .get()
-                    .cast_const()
-                    .cast::<*const u8>();
-                while *p != 0 {
-                    if *p == b'X' {
-                        *crate::input::state::state_hf::mode().cast_mut() &= !0x100;
-                        break;
-                    }
-                    p = p.add(1);
+                if reovim_base::option_values::CPOPTIONS.has_flag(b'X') {
+                    *crate::input::state::state_hf::mode().cast_mut() &= !0x100;
                 }
                 super::super::buffer::reovim_start_redo_ins();
                 if matches!(command, 114 | 118) {

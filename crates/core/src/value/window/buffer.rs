@@ -3102,14 +3102,10 @@ fn open_buffer(
             super::host::buffer_parse_cino(*super::host::current_buf());
         }
         if (reovim_base::editor_globals::got_int()
-            && core::ffi::CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                .to_bytes()
-                .contains(&b'i'))
+            && reovim_base::option_values::CPOPTIONS.has_flag(b'i'))
             || super::host::curbuf_live().is_some_and(|b| b.read(buf::MODIFIED_WAS_SET))
             || (super::host::script_aborting()
-                && core::ffi::CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                    .to_bytes()
-                    .contains(&b'i'))
+                && reovim_base::option_values::CPOPTIONS.has_flag(b'i'))
         {
             super::host::mark_buffer_changed(*super::host::current_buf());
         } else if status != 0 && !stdin && !fifo {

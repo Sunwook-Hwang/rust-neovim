@@ -110,11 +110,11 @@ fn init_spellfile() {
             .is_some_and(|tail| tail.windows(7).any(|w| w == b".ascii."))
     });
     buf.push(b'.');
-    buf.extend_from_slice(if ascii {
-        b"ascii"
+    if ascii {
+        buf.extend_from_slice(b"ascii");
     } else {
-        crate::spell_characters::encoding_bytes()
-    });
+        buf.extend_from_slice(&crate::spell_characters::encoding_bytes());
+    }
     buf.extend_from_slice(b".add");
     buf.truncate(MAXPATHL - 1);
     buf.push(0);

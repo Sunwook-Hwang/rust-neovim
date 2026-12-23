@@ -290,7 +290,7 @@ fn report_message(kind: MessageKind, fname: &CStr, lnum: i32, text: Option<&CStr
                 &[
                     s(fname_bytes),
                     s(text_bytes),
-                    s(crate::spell_characters::raw_encoding_cstr().to_bytes()),
+                    s(reovim_base::option_values::ENCODING.read().to_bytes()),
                 ],
             );
         }

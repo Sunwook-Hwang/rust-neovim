@@ -125,16 +125,12 @@ pub(crate) const BUFFER_STRINGS_AFTER_CINO: *const usize =
 pub(crate) const TAGS_GLOBAL: *mut *mut u8 = (crate::options::retired::p_tags.get()).cast();
 /// `&p_path`
 pub(crate) const PATH_GLOBAL: *mut *mut u8 = (crate::options::retired::p_path.get()).cast();
-/// `&p_sps`
-pub(crate) const SPELL_SUGGEST_GLOBAL: *mut *mut u8 = (crate::options::retired::p_sps.get()).cast();
 /// `&p_kp`
 pub(crate) const KEYWORD_PROGRAM: *mut *mut u8 = crate::options::retired::p_kp.get().cast();
 /// `&p_bg`
 pub(crate) const BACKGROUND: *mut *mut u8 = crate::options::retired::p_bg.get().cast();
 /// `&p_fenc`
 pub(crate) const FILE_ENCODING: *mut *mut u8 = crate::options::retired::p_fenc.get().cast();
-/// `&p_enc`
-pub(crate) const ENCODING: *mut *mut u8 = crate::options::retired::p_enc.get().cast();
 /// `opt_bt_values`
 pub(crate) const BUFFER_TYPE_VALUES: &[&CStr] = crate::options::retired::OPT_BT_VALUES;
 /// `&set_opt_callback_orig_option`

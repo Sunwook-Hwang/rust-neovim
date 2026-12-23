@@ -63,8 +63,8 @@ option_safe!(reovim_set_init_3, () -> (), {
     let do_redir = !lifecycle::reovim_option_was_set(redir);
     let do_pipe = !lifecycle::reovim_option_was_set(pipe);
     let mut length = 0;
-    let shell_ptr = *crate::startup::globals_retired::p_sh.get().cast::<*mut u8>();
-    let tail = crate::paths::retired::entry_invocation_path_tail(shell_ptr, &mut length);
+    let shell = reovim_base::option_values::SHELL.read();
+    let tail = crate::paths::retired::entry_invocation_path_tail(shell.as_ptr().cast(), &mut length);
     let shell = duplicate_option_text(core::slice::from_raw_parts(tail, length));
     let csh = crate::paths::retired::entry_path_fnamecmp(shell, c"csh".as_ptr().cast()) == 0
         || crate::paths::retired::entry_path_fnamecmp(shell, c"tcsh".as_ptr().cast()) == 0;

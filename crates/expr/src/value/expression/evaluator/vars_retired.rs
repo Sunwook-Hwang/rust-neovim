@@ -604,10 +604,6 @@ pub mod eval_host_fns {
         c"E697: Missing end of List ']': %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn cpoptions() -> *mut *mut u8 {
-        globals_retired::p_cpo.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn empty_option() -> *mut u8 {
         globals_retired::empty_string_option.get().cast()
     }
@@ -773,10 +769,6 @@ pub mod var_runtime_host {
     #[inline(always)]
     pub(crate) fn expr_options() -> *const i32 {
         (&raw const reovim_vars_expr_options).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn charconvert_expr() -> *mut *mut u8 {
-        globals_retired::p_ccv.get().cast()
     }
     #[inline(always)]
     pub(crate) fn diff_expr() -> *mut *mut u8 {

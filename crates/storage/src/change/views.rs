@@ -253,7 +253,7 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32) {
         common::change_common(super::curbuf(), line, col, line + 1, 0);
         if retired::spell_check_window(reovim_base::live_state::current_window_ptr())
             && line < super::curbuf().line_count()
-            && !reovim_base::live_state::StringOption::CpOptions.has_flag(b'$')
+            && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')
         {
             retired::window_redraw_line(reovim_base::live_state::current_window_ptr(), line + 1);
         }

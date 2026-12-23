@@ -9,8 +9,7 @@ pub struct Arguments {
     timed_out: i32,
     wrapped: i32,
 }
-const CPOPTIONS: *mut *mut u8 = p_cpo.get().cast();
-const EMPTY_OPTION: *mut u8 = empty_string_option.get().cast();
+
 const UNKNOWN_VALUE: Value = Value {
     kind: UNKNOWN,
     lock: 0,
@@ -546,12 +545,11 @@ pub(crate) fn reovim_search_pair(
         None
     };
     let saved_cursor = read_cursor();
-    // SAFETY: `CPOPTIONS`, `saved_option`, `searchit` patterns/positions, `decl`/`incl`, and `setpcmark`
+    // SAFETY: `reovim_base::option_values::CPOPTIONS.as_ptr()`, `saved_option`, `searchit` patterns/positions, `decl`/`incl`, and `setpcmark`
     // operate on live main-thread editor state.
     unsafe {
         let mut returned = 0i32;
-        let saved_option = *CPOPTIONS;
-        *CPOPTIONS = EMPTY_OPTION;
+        let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
         if let Some((s_byte, e_byte)) = fast_pair {
             match fast_search_pair_ascii(s_byte, e_byte, direction, skip, stop, time) {
                 FastPairOutcome::Found(pos) => {
@@ -663,16 +661,10 @@ pub(crate) fn reovim_search_pair(
         if flags & NOMOVE != 0 || returned == 0 {
             write_cursor(saved_cursor);
         }
-        if *CPOPTIONS == EMPTY_OPTION {
-            *CPOPTIONS = saved_option;
-        } else {
-            if **CPOPTIONS == 0 {
-                search_builtins_funcs_retired::reovim_search_restore_option(
-                    (!saved_option.is_null())
-                        .then(|| core::ffi::CStr::from_ptr(saved_option.cast())),
-                );
-            }
-            funcs_retired::native::free_string_option(saved_option);
+        if let Some(saved) = blank_cpo.restore_unless_set()
+            && reovim_base::option_values::CPOPTIONS.first_byte() == 0
+        {
+            search_builtins_funcs_retired::reovim_search_restore_option(Some(&saved));
         }
         returned
     }

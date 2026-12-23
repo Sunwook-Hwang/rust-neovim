@@ -199,7 +199,11 @@ fn source_vim(cookie: &mut Cookie) -> *mut u8 {
             convert_setup(
                 conversion,
                 c"utf-8".as_ptr().cast_mut().cast(),
-                retired::enc_ptr(),
+                reovim_base::option_values::ENCODING
+                    .read()
+                    .as_ptr()
+                    .cast_mut()
+                    .cast(),
             );
             let text = line.add(3);
             let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());

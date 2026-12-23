@@ -3447,8 +3447,7 @@ fn copy_nul_padded(src: &[u8], dst: &mut [u8]) {
 parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize)->*mut u8, {
     // SAFETY: `source` (length `length`), `pattern`, `replacement`, `flags` are valid C strings; `expression`/`result_len` are NULL or live.
     unsafe {
-        let saved = *eval_host::cpoptions();
-        *eval_host::cpoptions() = eval_host::empty_option();
+        let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
         let mut array = OwnedByteGArray::new(200);
         let mut reg = RegMatch {
             ignorecase: super::userfunc::host_ignorecase(),
@@ -3530,16 +3529,12 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
         let out_slice = core::slice::from_raw_parts_mut(out, len + 1);
         copy_nul_padded(core::slice::from_raw_parts(copy, prefix), out_slice);
         drop(array);
-        if *eval_host::cpoptions() == eval_host::empty_option() {
-            *eval_host::cpoptions() = saved;
-        } else {
-            if **eval_host::cpoptions() == 0 {
-                let opt_val: crate::options::OptionValue = core::mem::transmute(OptionValue {
+        if let Some(saved) = blank_cpo.restore_unless_set()
+ && reovim_base::option_values::CPOPTIONS.first_byte() == 0 { let opt_val: crate::options::OptionValue = core::mem::transmute(OptionValue {
                     kind: 2,
                     data: OptionData {
                         string: NativeString {
-                            data: saved,
-                            len: garray::string_len(saved),
+                            data: saved.as_ptr().cast_mut().cast(), len: saved.count_bytes(),
                         },
                     },
                 });
@@ -3547,10 +3542,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
                     crate::options::lookup::reovim_find_option(c"cpoptions".as_ptr().cast()),
                     opt_val,
                     0,
-                );
-            }
-            crate::options::strings::reovim_free_string_option(saved);
-        }
+                );}
         if !result_len.is_null() {
             *result_len = len;
         }

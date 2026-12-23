@@ -396,13 +396,10 @@ pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
     // SAFETY: `wp` is the current window, and 'cpoptions' is null or NUL-terminated.
     let executed = unsafe {
         crate::value::window::host::check_cursor_col(wp);
-        let cpo_ptr = *crate::command::ex_docmd_retired::filename_native::cpoptions();
-        let cpo_bytes = if cpo_ptr.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(cpo_ptr.cast()).to_bytes()
-        };
-        let option = cpoptions_has_flag(cpo_bytes, id(0) as u8);
+        let option = cpoptions_has_flag(
+            reovim_base::option_values::CPOPTIONS.read().to_bytes(),
+            id(0) as u8,
+        );
         let executed = super::ex_docmd_retired::do_execreg(register, 1, i32::from(option), 1) != 0;
         if !executed {
             super::ex_docmd_retired::beep_flush();

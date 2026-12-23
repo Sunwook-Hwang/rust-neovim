@@ -75,7 +75,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
                     *want = (*want)
                         .wrapping_add(col.wrapping_mul(count))
                         .wrapping_sub(i32::from(
-                            **crate::value::normal_mode::host::selection() != b'e',
+                            reovim_base::option_values::SELECTION.first_byte() != b'e',
                         ));
                 } else {
                     *want = col;
@@ -93,7 +93,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
                     .wrapping_add(col.wrapping_mul(count))
                     .wrapping_sub(1);
                 (*cursor()).line = line;
-                if **crate::value::normal_mode::host::selection() == b'e' {
+                if reovim_base::option_values::SELECTION.first_byte() == b'e' {
                     *want = (*want).wrapping_add(1);
                 }
                 crate::value::normal_mode::retired::callbacks::col_advance(*want);
@@ -107,7 +107,7 @@ pub fn reovim_nv_visual(cap: &mut Command) {
             }
             n_start_visual_mode(mode);
             if reovim_base::editor_globals::visual_mode() != i32::from(b'V')
-                && **crate::value::normal_mode::host::selection() == b'e'
+                && reovim_base::option_values::SELECTION.first_byte() == b'e'
             {
                 cap.count_one += 1;
             } else {
@@ -377,7 +377,7 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
                 .cast::<Position>() = buf_ref.read(BUF_OP_START);
             let end = buf_ref.field(BUF_VISUAL_END);
             *end = buf_ref.read(BUF_OP_END);
-            if **crate::value::normal_mode::host::selection() == b'e' {
+            if reovim_base::option_values::SELECTION.first_byte() == b'e' {
                 (crate::storage::memline::native::inc)(end);
             }
         }

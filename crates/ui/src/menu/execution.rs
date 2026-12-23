@@ -157,11 +157,7 @@ pub unsafe fn reovim_execute_menu(
                 });
                 store(curwin, retired::EXECUTION_OFFSETS[4], end);
                 check_cursor(curwin);
-                if **crate::startup::globals_retired::p_sel
-                    .get()
-                    .cast_const()
-                    .cast::<*const u8>()
-                    == b'e'
+                if reovim_base::option_values::SELECTION.first_byte() == b'e'
                     && cursor_character() != 0
                 {
                     let column = load::<i32>(curwin, retired::EXECUTION_OFFSETS[4] + 4);

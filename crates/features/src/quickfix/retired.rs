@@ -71,7 +71,6 @@ global_ptr!(cell p_sp_ptr, p_sp, *mut u8);
 global_ptr!(cell p_mef_ptr, p_mef, *mut u8);
 global_ptr!(cell p_gp_ptr, p_gp, *mut u8);
 global_ptr!(cell p_gefm_ptr, p_gefm, *mut u8);
-global_ptr!(cell p_cpo_ptr, p_cpo, *mut u8);
 
 #[inline]
 pub(super) fn dict_number_buffer_ptr() -> *mut u8 {

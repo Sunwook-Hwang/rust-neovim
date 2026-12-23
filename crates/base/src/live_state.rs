@@ -3,7 +3,7 @@
 //! Lower crates used to fetch these through a numbered slot table returning `*mut c_void` and
 //! cast the result at every call site; here each global has one name and one Rust type.
 
-use core::ffi::{CStr, c_void};
+use core::ffi::c_void;
 
 use crate::SyncCell;
 use crate::globals_retired as globals;
@@ -221,66 +221,6 @@ pub fn arabic_shaping() -> bool {
     option_values::ARABICSHAPE.get() && !option_values::TERMBIDI.get()
 }
 
-/// A global string option.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StringOption {
-    CharConvert,
-    CpOptions,
-    Encoding,
-    FileEncodings,
-    FileFormats,
-    MkSpellMem,
-    Selection,
-    SpellSuggest,
-    UndoDir,
-}
-
-impl StringOption {
-    fn cell(self) -> &'static PointerCell {
-        match self {
-            Self::CharConvert => &globals::p_ccv,
-            Self::CpOptions => &globals::p_cpo,
-            Self::Encoding => &globals::p_enc,
-            Self::FileEncodings => &globals::p_fencs,
-            Self::FileFormats => &globals::p_ffs,
-            Self::MkSpellMem => &globals::p_msm,
-            Self::Selection => &globals::p_sel,
-            Self::SpellSuggest => &globals::p_sps,
-            Self::UndoDir => &globals::p_udir,
-        }
-    }
-
-    /// The value as the C string pointer that host upcalls take; null before initialization.
-    #[inline]
-    pub fn as_ptr(self) -> *const u8 {
-        object_slot(self.cell()).cast_const().cast()
-    }
-
-    /// Runs `read` on the current value (empty before options are initialized). The borrow ends
-    /// with the call, so a later `:set` cannot leave the caller with a freed string.
-    #[inline]
-    pub fn with<R>(self, read: impl FnOnce(&CStr) -> R) -> R {
-        let value: *const core::ffi::c_char = self.as_ptr().cast();
-        if value.is_null() {
-            return read(c"");
-        }
-        // SAFETY: A non-null string option cell holds a live NUL-terminated string.
-        read(unsafe { CStr::from_ptr(value) })
-    }
-
-    /// Whether the value contains the flag character `flag`.
-    #[inline]
-    pub fn has_flag(self, flag: u8) -> bool {
-        self.with(|value| value.to_bytes().contains(&flag))
-    }
-
-    /// First byte of the value, which is how single-word options are told apart.
-    #[inline]
-    pub fn first_byte(self) -> Option<u8> {
-        self.with(|value| value.to_bytes().first().copied())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,9 +231,6 @@ mod tests {
         assert!(current_buffer().is_none());
         assert_eq!(windows().count(), 0);
         assert_eq!(buffers().count(), 0);
-        assert_eq!(StringOption::CpOptions.with(CStr::to_owned), c"".to_owned());
-        assert!(!StringOption::CpOptions.has_flag(b'l'));
-        assert_eq!(StringOption::Selection.first_byte(), None);
     }
 
     #[test]

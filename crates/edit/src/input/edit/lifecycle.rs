@@ -123,15 +123,7 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
             if no_move == 0
                 && reovim_base::editor_globals::did_ai()
                 && (escape != 0
-                    || (!core::ffi::CStr::from_ptr(
-                        (*crate::startup::globals_retired::p_cpo
-                            .get()
-                            .cast_const()
-                            .cast::<*const u8>())
-                        .cast(),
-                    )
-                    .to_bytes()
-                    .contains(&b'I')
+                    || (!reovim_base::option_values::CPOPTIONS.has_flag(b'I')
                         && (*cursor()).line != (*end).line))
                 && (*end).line
                     <= *buffer()

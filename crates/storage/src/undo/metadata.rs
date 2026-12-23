@@ -99,12 +99,8 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
             filename
         };
         let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-        let parts_ptr = reovim_base::live_state::StringOption::UndoDir.as_ptr();
-        let mut rest = if parts_ptr.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(parts_ptr.cast()).to_bytes()
-        };
+        let undodir = reovim_base::option_values::UNDODIR.read();
+        let mut rest = undodir.to_bytes();
         while !rest.is_empty() {
             let (len, consumed) =
                 reovim_base::text::copy_option_part_bytes(rest, b",", &mut directory[..cap]);

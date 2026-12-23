@@ -203,6 +203,8 @@ pub struct Stream<'a> {
     buffer_line: i32,
     buffer_col: i32,
     skip: i32,
+    /// Keeps the text `next` points into: 'charconvert' can set 'fileencodings' between two tries.
+    _fileencodings: reovim_base::option_values::OptionTextRef,
     next: *mut u8,
     fio: i32,
     forced: bool,
@@ -310,6 +312,7 @@ impl<'a> Stream<'a> {
                 current.write(BAD_CHAR, 0);
             }
             let forced = !force_enc_ptr.is_null();
+            let fileencodings = reovim_base::option_values::FILEENCODINGS.read();
             let mut next = ptr::null_mut();
             if forced {
                 state.encoding = reovim_enc_canonize(force_enc_ptr);
@@ -319,15 +322,10 @@ impl<'a> Stream<'a> {
             } else if current.read(buf::HELP) {
                 next = c"latin1".as_ptr().cast_mut().cast();
                 state.encoding = c"utf-8".as_ptr().cast_mut().cast();
-            } else if reovim_base::live_state::StringOption::FileEncodings
-                .first_byte()
-                .is_none()
-            {
+            } else if fileencodings.is_empty() {
                 state.encoding = current.read(buf::FILEENCODING);
             } else {
-                next = reovim_base::live_state::StringOption::FileEncodings
-                    .as_ptr()
-                    .cast_mut();
+                next = fileencodings.as_ptr().cast_mut().cast();
                 state.encoding = reovim_fileio_next_encoding(&mut next, &mut state.owned);
             }
             Self {
@@ -337,6 +335,7 @@ impl<'a> Stream<'a> {
                 buffer_line: 1,
                 buffer_col: 0,
                 skip: 0,
+                _fileencodings: fileencodings,
                 next,
                 fio: 0,
                 forced,
@@ -394,10 +393,7 @@ impl<'a> Stream<'a> {
                 };
             } else if curbuf.read(buf::BINARY) != 0 {
                 s.format = read_lines::UNIX;
-            } else if reovim_base::live_state::StringOption::FileFormats
-                .first_byte()
-                .is_none()
-            {
+            } else if reovim_base::option_values::FILEFORMATS.first_byte() == 0 {
                 s.format = reovim_get_fileformat(curbuf.as_ptr());
             } else {
                 s.format = read_lines::UNKNOWN;
@@ -441,9 +437,7 @@ impl<'a> Stream<'a> {
                 if self.fio == 0 && s.iconv == NO_ICONV {
                     if !self.input.stdin()
                         && !self.input.buffer()
-                        && reovim_base::live_state::StringOption::CharConvert
-                            .first_byte()
-                            .is_some()
+                        && reovim_base::option_values::CHARCONVERT.first_byte() != 0
                         && !self.input.fifo()
                     {
                         self.tried_iconv = false;
@@ -671,10 +665,7 @@ impl<'a> Stream<'a> {
         }
     }
     fn retry_encoding(&mut self) {
-        if reovim_base::live_state::StringOption::CharConvert
-            .first_byte()
-            .is_some()
-            && self.state.iconv != NO_ICONV
+        if reovim_base::option_values::CHARCONVERT.first_byte() != 0 && self.state.iconv != NO_ICONV
         {
             self.tried_iconv = true;
         } else {

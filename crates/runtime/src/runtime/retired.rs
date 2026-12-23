@@ -137,9 +137,7 @@ pub(super) fn wildignore_is_empty() -> bool {
 
 #[inline]
 pub(super) fn cpo_has_c() -> bool {
-    with_cstr_global(&crate::startup::globals_retired::p_cpo, |s| {
-        s.to_bytes().contains(&b'C')
-    })
+    reovim_base::option_values::CPOPTIONS.has_flag(b'C')
 }
 
 #[inline]
@@ -167,15 +165,10 @@ pub(super) fn pp_ptr() -> *const u8 {
     read_global(&crate::startup::globals_retired::p_pp)
 }
 
-#[inline]
-pub(super) fn enc_ptr() -> *mut u8 {
-    read_global(&crate::startup::globals_retired::p_enc)
-}
-
 #[cfg(windows)]
 #[inline]
 pub(super) fn ffs_is_empty() -> bool {
-    with_cstr_global(&crate::startup::globals_retired::p_ffs, CStr::is_empty)
+    reovim_base::option_values::FILEFORMATS.read().is_empty()
 }
 
 #[inline]

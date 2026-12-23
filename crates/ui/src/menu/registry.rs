@@ -422,10 +422,7 @@ pub(crate) unsafe fn reovim_ex_menu(
                     0,
                     2,
                     ptr::null_mut(),
-                    *crate::startup::globals_retired::p_cpo
-                        .get()
-                        .cast_const()
-                        .cast::<*const u8>(),
+                    reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
                 );
             }
             let mut argument = Menu {

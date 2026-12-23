@@ -148,6 +148,7 @@ fn header(out: &mut Packer, limit: usize) -> bool {
             kind: 2,
             data: ApiData { integer: n },
         };
+        let encoding = reovim_base::option_values::ENCODING.read();
         let mut pairs = [
             ApiPair {
                 key: s(b"generator"),
@@ -167,12 +168,7 @@ fn header(out: &mut Packer, limit: usize) -> bool {
             },
             ApiPair {
                 key: s(b"encoding"),
-                value: string(cstring(CStr::from_ptr(
-                    (*crate::startup::globals_retired::p_enc
-                        .get()
-                        .cast::<*mut u8>())
-                    .cast(),
-                ))),
+                value: string(cstring(&encoding)),
             },
         ];
         let mut entry = Entry {

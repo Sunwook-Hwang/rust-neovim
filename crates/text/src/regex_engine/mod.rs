@@ -5296,10 +5296,7 @@ fn reg_match_visual() -> bool {
                 || line == bottom.line
                     && col
                         >= bottom.col
-                            + i32::from(
-                                reovim_base::live_state::StringOption::Selection.first_byte()
-                                    != Some(b'e'),
-                            )
+                            + i32::from(reovim_base::option_values::SELECTION.first_byte() != b'e')
             {
                 return false;
             }
@@ -5337,11 +5334,7 @@ fn reg_match_visual() -> bool {
             );
             if width < start
                 || width
-                    > end
-                        - i32::from(
-                            reovim_base::live_state::StringOption::Selection.first_byte()
-                                == Some(b'e'),
-                        )
+                    > end - i32::from(reovim_base::option_values::SELECTION.first_byte() == b'e')
             {
                 return false;
             }
@@ -5363,8 +5356,7 @@ pub fn cpo_has_literal_backslash(cpo: &[u8]) -> bool {
 }
 
 fn cpo_literal() -> bool {
-    reovim_base::live_state::StringOption::CpOptions
-        .with(|cpo| cpo_has_literal_backslash(cpo.to_bytes()))
+    cpo_has_literal_backslash(reovim_base::option_values::CPOPTIONS.read().to_bytes())
 }
 
 /// Live option key for callers retaining a compiled program with fixed flags.

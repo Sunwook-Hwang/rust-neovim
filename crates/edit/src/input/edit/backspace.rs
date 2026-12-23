@@ -369,23 +369,15 @@ pub fn reovim_ins_bs(character: i32, delete_mode: i32, inserted_space: &mut i32)
         {
             reovim_base::editor_globals::INSSTART_ORIG.update(|p| p.col = (*cursor()).col);
         }
-        let mut opt = *crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
-        while *opt != 0 {
-            if *opt == b'v' {
-                if reovim_base::editor_globals::dollar_vcol() == -1 {
-                    reovim_base::editor_globals::set_dollar_vcol(
-                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
-                            *crate::input::buffer::buffer_hf::current_window(),
-                        )
-                        .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN),
-                    );
-                }
-                break;
-            }
-            opt = opt.add(1);
+        if reovim_base::option_values::CPOPTIONS.has_flag(b'v')
+            && reovim_base::editor_globals::dollar_vcol() == -1
+        {
+            reovim_base::editor_globals::set_dollar_vcol(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::input::buffer::buffer_hf::current_window(),
+                )
+                .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN),
+            );
         }
         if did {
             crate::input::edit::arrow::open_fold();

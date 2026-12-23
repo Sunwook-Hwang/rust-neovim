@@ -8,7 +8,6 @@ use reovim_features::safe_facade::DictRef as FacadeDictRef;
 use reovim_state::typed_refs::{LiveBuffer, win};
 type Pos = mbyte::Position;
 const BUFFER: *mut *mut u8 = curbuf.get().cast();
-const SELECTION: *const *const u8 = p_sel.get().cast_const().cast();
 
 /// Pure Safe Rust parser for `getregion()`/`getregionpos()` `{type}` option (`"v"`, `"V"`, or `"\x16[width]"`).
 #[inline]
@@ -224,7 +223,7 @@ fn resolve_region_setup(args: &mut [Value]) -> Option<RegionSetup> {
         {
             return None;
         }
-        let default_excl = **SELECTION == b'e';
+        let default_excl = reovim_base::option_values::SELECTION.first_byte() == b'e';
         let mut type_buf = [0u8; 65];
         let (exclusive, sel_type_cstr) = if let Some(arg2) = args.get(2)
             && let Some(dict) = safe_tv::dict_ref(arg2)

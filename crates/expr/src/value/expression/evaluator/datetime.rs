@@ -39,11 +39,8 @@ fn with_locale_conversion<R>(
     // SAFETY: `conv_buf` provides aligned zeroed storage for `Conversion`; `p_enc` and `enc` are null or valid NUL-terminated C strings.
     unsafe {
         let conv = &mut *conv_buf.as_mut_ptr().cast::<Conversion>();
-        let p_enc_ptr = *crate::startup::globals_retired::p_enc
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let p_enc_cstr = (!p_enc_ptr.is_null()).then(|| CStr::from_ptr(p_enc_ptr.cast()));
+        let encoding = reovim_base::option_values::ENCODING.read();
+        let p_enc_cstr = Some(&*encoding);
         let enc_cstr = (!enc.is_null()).then(|| CStr::from_ptr(enc.cast()));
         setup(conv, p_enc_cstr, enc_cstr);
         let result = f(conv, enc_cstr, p_enc_cstr);

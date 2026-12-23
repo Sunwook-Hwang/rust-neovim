@@ -25,15 +25,10 @@ const TEMPORARY: *const u8 = if cfg!(target_os = "macos") {
     ptr::null()
 };
 fn shell_contains(needle: &[u8]) -> bool {
-    // SAFETY: Main-thread read of the initialized NUL-terminated `'shell'` global `p_sh`.
-    unsafe {
-        let name = crate::paths::retired::entry_path_tail(
-            *crate::startup::globals_retired::p_sh
-                .get()
-                .cast::<*mut u8>(),
-        );
-        bytes(name).windows(needle.len()).any(|part| part == needle)
-    }
+    let shell = reovim_base::option_values::SHELL.read();
+    crate::paths::native::path_tail_slice(shell.to_bytes())
+        .windows(needle.len())
+        .any(|part| part == needle)
 }
 pub extern "C" fn reovim_csh_like_shell() -> i32 {
     i32::from(shell_contains(b"csh"))

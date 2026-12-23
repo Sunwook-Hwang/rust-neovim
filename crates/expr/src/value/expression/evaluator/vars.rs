@@ -1719,7 +1719,7 @@ variable!(reovim_vars_charconvert,(from:*const u8,to:*const u8,input:*const u8,o
     adopt_option_context(0);
     let mut error = false;
     if reovim_eval_to_bool(
-        *retired::var_runtime_host::charconvert_expr(),
+        reovim_base::option_values::CHARCONVERT.read().as_ptr().cast_mut().cast(),
         &mut error,
         ptr::null_mut(),
         false,

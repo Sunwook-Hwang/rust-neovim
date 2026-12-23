@@ -77,10 +77,6 @@ pub(crate) mod host_retired {
     use super::*;
 
     #[inline(always)]
-    pub(crate) fn compatibility() -> *const *mut u8 {
-        globals::p_cpo.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn current_script() -> *const super::super::MappingScriptContext {
         globals::current_sctx.get().cast_const().cast()
     }

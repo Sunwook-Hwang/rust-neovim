@@ -163,7 +163,7 @@ fn prepare(
     unsafe {
         if path_bytes[0] == b'.'
             && (path_bytes[1] == 0 || separator(path_bytes[1].into(), flags, false))
-            && (ctx.tag == 0 || !reovim_base::live_state::StringOption::CpOptions.has_flag(b'd'))
+            && (ctx.tag == 0 || !reovim_base::option_values::CPOPTIONS.has_flag(b'd'))
             && let Some(related_cstr) = related
         {
             let related_bytes = related_cstr.to_bytes();

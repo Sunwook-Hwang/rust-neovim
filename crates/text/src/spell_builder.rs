@@ -44,11 +44,8 @@ pub fn build(fnames: &[&CStr], ascii: bool, over_write: bool, added_word: bool) 
     unsafe {
         if fcount >= 1 {
             let out = fnames[0].to_bytes();
-            let enc: &[u8] = if ascii {
-                b"ascii"
-            } else {
-                characters::encoding_bytes()
-            };
+            let encoding = characters::encoding_bytes();
+            let enc: &[u8] = if ascii { b"ascii" } else { &encoding };
             if fcount == 1 && out.len() > 4 && out.ends_with(b".add") {
                 // For ":mkspell path/en.latin1.add" output file is "path/en.latin1.add.spl".
                 incount = 1;

@@ -50,10 +50,8 @@ fn set_visual_pos(pos: Pos) {
     reovim_base::editor_globals::VISUAL.set(pos);
 }
 
-fn selection_first_byte() -> Option<u8> {
-    retired::callbacks::with_option_bytes(&crate::startup::globals_retired::p_sel, |b| {
-        b.first().copied()
-    })
+fn selection_first_byte() -> u8 {
+    reovim_base::option_values::SELECTION.first_byte()
 }
 
 fn swap_editor_state(new_state: i32) -> i32 {
@@ -303,7 +301,7 @@ use reovim_unadjust_for_sel_inner as unadjust_for_sel_inner;
 ///
 /// @return  true when backed up to the previous line.
 pub fn reovim_unadjust_for_sel() -> bool {
-    if selection_first_byte() != Some(b'e') {
+    if selection_first_byte() != b'e' {
         return false;
     }
     let cur = cursor_pos();
@@ -329,7 +327,7 @@ pub fn reovim_adjust_for_sel(cap: &mut Command) {
     let inclusive = with_operator(cap, |o| o.inclusive);
     if reovim_base::editor_globals::visual_active()
         && inclusive
-        && selection_first_byte() == Some(b'e')
+        && selection_first_byte() == b'e'
         && crate::cursor::reovim_gchar_cursor() != 0
         && pos_before(vis, cur)
     {
@@ -1348,7 +1346,7 @@ pub fn reovim_nv_csearch(cap: &mut Command) {
     let mut cursor_dec = false;
 
     // If adjusted cursor position previously, unadjust it.
-    if selection_first_byte() == Some(b'e')
+    if selection_first_byte() == b'e'
         && reovim_base::editor_globals::visual_active()
         && reovim_base::editor_globals::visual_mode() == i32::from(b'v')
         && reovim_base::editor_globals::visual_select_exclu_adj() != 0
@@ -1874,7 +1872,7 @@ fn adjust_cursor(o: &mut OperatorArguments) {
     // - 'virtualedit' is not "all" and not "onemore".
     if cursor_pos().col > 0
         && crate::cursor::reovim_gchar_cursor() == 0
-        && (!reovim_base::editor_globals::visual_active() || selection_first_byte() == Some(b'o'))
+        && (!reovim_base::editor_globals::visual_active() || selection_first_byte() == b'o')
         && !retired::callbacks::virtual_is_active()
         && !retired::callbacks::ve_onemore()
     {
@@ -2060,7 +2058,7 @@ pub fn reovim_nv_right(cap: &mut Command) {
     set_motion(cap, MT_CHAR_WISE);
     set_inclusive(cap, false);
     let mut past_line =
-        reovim_base::editor_globals::visual_active() && selection_first_byte() != Some(b'o');
+        reovim_base::editor_globals::visual_active() && selection_first_byte() != b'o';
 
     // In virtual edit mode, there's no such thing as "past_line", as lines
     // are (theoretically) infinitely long.
@@ -2473,7 +2471,7 @@ pub fn reovim_v_swap_corners(c: i32) {
         with_cursor_mut(|cur| cur.line = old_cursor.line);
         // 'selection "exclusive" and cursor at right-bottom corner: move it
         // right one column
-        let exclusive = selection_first_byte() == Some(b'e');
+        let exclusive = selection_first_byte() == b'e';
         let want = if old_cursor.line >= vis.line && exclusive {
             right + 1
         } else {

@@ -279,10 +279,7 @@ pub(crate) extern "C-unwind" fn reovim_uc_add_command(
             0,
             0,
             ptr::null_mut(),
-            *globals_retired::p_cpo
-                .get()
-                .cast_const()
-                .cast::<*const u8>(),
+            reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
         );
         if converted.is_null() {
             converted = crate::allocation::reovim_xstrdup(replacement);

@@ -398,7 +398,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 }
                 if input {
                     if *modifier & id(9) != 0
-                        || !CStr::from_ptr((*wc::cpoptions()).cast())
+                        || !reovim_base::option_values::CPOPTIONS
+                            .read()
                             .to_bytes()
                             .contains(&(id(10) as u8))
                     {
@@ -569,7 +570,7 @@ fn shell_argv() -> Option<Vec<Vec<u8>>> {
     // SAFETY: 'shell' is NUL-terminated; the word list ends with null, owns its words and is freed
     // once.
     unsafe {
-        if **sub::shell() == 0 {
+        if reovim_base::option_values::SHELL.first_byte() == 0 {
             return None;
         }
         let argv = super::ex_cmds_retired::shell_build_argv(ptr::null(), ptr::null());

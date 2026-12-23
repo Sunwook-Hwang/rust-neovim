@@ -748,38 +748,12 @@ pub unsafe extern "C-unwind" fn reovim_spell_cat_line(buf: *mut u8, line: *mut u
     cat_line_bytes(out, src);
 }
 
-pub use reovim_spell_encoding as encoding;
-
-/// Safe main-thread reader for the raw `'encoding'` option C string.
-pub(crate) fn raw_encoding_cstr() -> &'static CStr {
-    // SAFETY: `p_enc_ptr` yields the live NUL-terminated encoding option string.
-    unsafe {
-        CStr::from_ptr(
-            reovim_base::live_state::StringOption::Encoding
-                .as_ptr()
-                .cast(),
-        )
-    }
-}
-
-/// Safe main-thread reader for the effective spell-file `'encoding'` C string (`"latin1"` fallback).
-pub(crate) fn encoding_cstr() -> &'static CStr {
-    let raw = raw_encoding_cstr();
-    if select_encoding_name(raw.to_bytes()).is_some() {
-        raw
-    } else {
-        c"latin1"
-    }
-}
-
-/// Safe main-thread reader for the effective spell-file `'encoding'` bytes.
-#[inline]
-pub(crate) fn encoding_bytes() -> &'static [u8] {
-    encoding_cstr().to_bytes()
-}
-
-pub extern "C-unwind" fn reovim_spell_encoding() -> *mut u8 {
-    encoding_cstr().as_ptr().cast_mut().cast()
+/// `'encoding'` as the spell files use it, `"latin1"` when it has no usable name.
+pub(crate) fn encoding_bytes() -> Vec<u8> {
+    let encoding = reovim_base::option_values::ENCODING.read();
+    select_encoding_name(encoding.to_bytes())
+        .unwrap_or(b"latin1")
+        .to_vec()
 }
 
 pub extern "C-unwind" fn reovim_spell_table_init() {

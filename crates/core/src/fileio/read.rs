@@ -105,8 +105,15 @@ impl Reader {
     }
     fn read_formats(&self) -> Formats {
         // SAFETY: `'fileformats'` global option string is initialized and NUL-terminated on the main thread.
-        let f =
-            unsafe { CStr::from_ptr(crate::options::host::fileformats().read().cast()).to_bytes() };
+        let f = unsafe {
+            CStr::from_ptr(
+                reovim_base::option_values::FILEFORMATS
+                    .as_ptr()
+                    .read()
+                    .cast(),
+            )
+            .to_bytes()
+        };
         Formats {
             unix: i32::from(f.contains(&b'x')),
             dos: i32::from(f.contains(&b'd')),
@@ -124,9 +131,7 @@ impl Reader {
                 if lb.read(buf::FULL_NAME).is_null()
                     && !self.i.filter()
                     && !self.i.name.is_null()
-                    && CStr::from_ptr((*crate::value::window::host::buffer_cpoptions()).cast())
-                        .to_bytes()
-                        .contains(&b'f')
+                    && reovim_base::option_values::CPOPTIONS.has_flag(b'f')
                     && self.i.flags & 0x10 == 0
                     && !read_support::set_name(
                         Some(CStr::from_ptr(self.i.name.cast())),

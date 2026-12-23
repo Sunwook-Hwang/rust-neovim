@@ -166,19 +166,16 @@ pub unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *
 }
 
 pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
-    // SAFETY: `p_sh`/`p_verbose` are initialized editor globals and `cmd`/`extra` are null or NUL-terminated.
+    // SAFETY: `cmd`/`extra` are null or NUL-terminated.
     unsafe {
-        let p_sh = *crate::startup::globals_retired::p_sh
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
+        let shell = reovim_base::option_values::SHELL.read();
         if reovim_base::option_values::VERBOSE.get() > 3 {
             message::reovim_verbose_enter();
             message::smsg_fmt(
                 0,
                 reovim_text_gettext(c"Executing command: \"%s\"".as_ptr().cast()),
                 &[message::FormatArg::Str(if cmd.is_null() {
-                    p_sh
+                    shell.as_ptr().cast_mut().cast()
                 } else {
                     cmd
                 })],
@@ -190,7 +187,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
         if reovim_base::editor_globals::do_profiling() == PROF_YES {
             crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&raw mut time);
         }
-        let code = if *p_sh == 0 {
+        let code = if shell.is_empty() {
             message::emsg(reovim_text_gettext(
                 reovim_base::errors::E_SHELLEMPTY.as_ptr().cast(),
             ));

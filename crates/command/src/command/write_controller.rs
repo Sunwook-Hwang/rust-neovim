@@ -144,7 +144,8 @@ pub(crate) unsafe fn check_overwrite(
             || (!crate::value::window::bt_nofilename(buffer)
                 && (flags & id(2) != 0
                     || (flags & id(3) != 0
-                        && !CStr::from_ptr((*native::cpoptions()).cast())
+                        && !reovim_base::option_values::CPOPTIONS
+                            .read()
                             .to_bytes()
                             .contains(&(id(4) as u8)))
                     || flags & id(5) != 0)))
@@ -264,7 +265,8 @@ pub(crate) fn reovim_do_write(e: &mut ExCommand<'_>) -> i32 {
                 crate::storage::buffer_retired::otherfile(full)
             };
             if other {
-                alternate = if CStr::from_ptr((*native::cpoptions()).cast())
+                alternate = if reovim_base::option_values::CPOPTIONS
+                    .read()
                     .to_bytes()
                     .contains(&(id(7) as u8))
                     || e.cmdidx == id(6)

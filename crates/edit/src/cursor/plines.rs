@@ -10,13 +10,6 @@ fn state_ptr() -> *const i32 {
         .cast_const()
         .cast()
 }
-#[inline]
-fn selection_ptr() -> *const *mut u8 {
-    crate::startup::globals_retired::p_sel
-        .get()
-        .cast_const()
-        .cast()
-}
 use crate::value::mbyte::retired::reovim_width_options as width_options;
 const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
 
@@ -923,8 +916,7 @@ pub(crate) fn vcol(
         }
         if let Some(c) = cursor {
             let normal_mode = *state_ptr() & 1 != 0;
-            let sel_ptr = *selection_ptr();
-            let sel_exclusive = !sel_ptr.is_null() && *sel_ptr == b'e';
+            let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
             let cursor_offset =
                 compute_cursor_off(ctx.left_width, ctx.right_width, on_nul, normal_mode);
             *c = compute_vcol_cursor(VcolCursorInput {
@@ -1219,8 +1211,7 @@ export!(reovim_getvcols,(w:*mut c_void,p1:*mut Position,p2:*mut Position,left:*m
     let (mut from1,mut from2,mut to1,mut to2)=(0,0,0,0);
     vvcol(win,&mut *first,Some(&mut from1),None,Some(&mut to1));
     vvcol(win,&mut *second,Some(&mut from2),None,Some(&mut to2));
-    let sel_ptr=*selection_ptr();
-    let exclusive_sel=!sel_ptr.is_null()&&*sel_ptr==b'e';
+    let exclusive_sel=reovim_base::option_values::SELECTION.first_byte()==b'e';
     let (l,r)=compute_vcol_span(from1,to1,from2,to2,exclusive_sel);
     *left=l;
     *right=r;

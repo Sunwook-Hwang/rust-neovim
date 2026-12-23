@@ -223,7 +223,11 @@ pub(crate) fn reovim_ex_scriptencoding(e: *mut Exarg) {
             &raw mut cookie.conversion,
             name,
             true,
-            retired::enc_ptr(),
+            reovim_base::option_values::ENCODING
+                .read()
+                .as_ptr()
+                .cast_mut()
+                .cast(),
             true,
         );
         if arg != name {

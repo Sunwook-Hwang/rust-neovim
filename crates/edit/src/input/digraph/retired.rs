@@ -28,14 +28,6 @@ pub(super) fn curbuf_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curbuf.get().cast()
 }
 #[inline]
-pub(super) fn p_enc_ptr() -> *mut *mut u8 {
-    crate::startup::globals_retired::p_enc.get().cast()
-}
-#[inline]
-pub(super) fn p_cpo_ptr() -> *mut *mut u8 {
-    crate::startup::globals_retired::p_cpo.get().cast()
-}
-#[inline]
 pub(super) fn curwin_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }

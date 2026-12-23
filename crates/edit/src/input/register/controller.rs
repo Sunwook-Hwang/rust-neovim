@@ -272,11 +272,7 @@ pub unsafe fn reovim_op_yank_reg(
         let mut motion = (*o).motion;
         let mut line_count = (*o).line_count as usize;
         let mut last = (*o).end.line;
-        let sel_is_old = **crate::startup::globals_retired::p_sel
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-            == b'o';
+        let sel_is_old = reovim_base::option_values::SELECTION.first_byte() == b'o';
         if should_promote_yank_to_linewise(
             (*o).motion,
             (*o).start.col,
@@ -352,14 +348,7 @@ pub unsafe fn reovim_op_yank_reg(
             let mut start = 0;
             if (*target).motion == 0
                 && !contains(
-                    CStr::from_ptr(
-                        (*crate::startup::globals_retired::p_cpo
-                            .get()
-                            .cast_const()
-                            .cast::<*mut u8>())
-                        .cast(),
-                    )
-                    .to_bytes(),
+                    reovim_base::option_values::CPOPTIONS.read().to_bytes(),
                     b'>',
                 )
             {

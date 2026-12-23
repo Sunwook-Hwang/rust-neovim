@@ -170,10 +170,6 @@ pub(crate) mod syn_hf {
         EXPAND_WHAT.with(|c| c.set(value));
     }
     #[inline(always)]
-    pub(crate) fn cpo() -> *mut *mut u8 {
-        globals_retired::p_cpo.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn try_next_column() -> bool {
         REOVIM_SYNTAX_TRY_NEXT_COLUMN.with(Cell::get)
     }
@@ -2732,14 +2728,11 @@ fn skip_pattern(line: &core::ffi::CStr, from: usize, delim: u8) -> usize {
 }
 /// Compiles a `:syntax` pattern with 'magic' and an empty 'cpoptions', as Vim does.
 fn compile_syn_pattern(pattern: &core::ffi::CStr) -> *mut c_void {
-    // SAFETY: main editor thread; 'cpoptions' is restored before returning and `pattern`
+    // SAFETY: main editor thread; `pattern`
     // is NUL-terminated.
     unsafe {
-        let saved = *syn_hf::cpo();
-        *syn_hf::cpo() = empty_option();
-        let prog = crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1);
-        *syn_hf::cpo() = saved;
-        prog.cast()
+        let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+        crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 1).cast()
     }
 }
 /// The NUL-terminated suffix of `line` starting at `off` (`off <= line.to_bytes().len()`).

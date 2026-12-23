@@ -8,6 +8,8 @@
 
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 
+pub use crate::option_text::{OptionText, OptionTextRef, OverriddenOption, StringOption};
+
 /// Global value of a boolean option: C `int p_xx`, zero is off.
 ///
 /// `repr(transparent)` over an `i32`-sized atomic because the option setters still write
@@ -427,6 +429,32 @@ pub static WRAPMARGIN: NumberOption = NumberOption::new();
 /// Global `'writedelay'` (`p_wd`).
 pub static WRITEDELAY: NumberOption = NumberOption::new();
 
+/// Global `'charconvert'` (`p_ccv`).
+pub static CHARCONVERT: StringOption = StringOption::new();
+/// Global `'cpoptions'` (`p_cpo`).
+pub static CPOPTIONS: StringOption = StringOption::new();
+/// Global `'encoding'` (`p_enc`).
+pub static ENCODING: StringOption = StringOption::new();
+/// Global `'fileencodings'` (`p_fencs`).
+pub static FILEENCODINGS: StringOption = StringOption::new();
+/// Global `'fileformats'` (`p_ffs`).
+pub static FILEFORMATS: StringOption = StringOption::new();
+/// Global `'mkspellmem'` (`p_msm`).
+pub static MKSPELLMEM: StringOption = StringOption::new();
+/// Global `'selection'` (`p_sel`).
+pub static SELECTION: StringOption = StringOption::new();
+/// Global `'shell'` (`p_sh`).
+pub static SHELL: StringOption = StringOption::new();
+/// Global `'shellcmdflag'` (`p_shcf`).
+pub static SHELLCMDFLAG: StringOption = StringOption::new();
+/// Global `'shellxescape'` (`p_sxe`).
+pub static SHELLXESCAPE: StringOption = StringOption::new();
+/// Global `'shellxquote'` (`p_sxq`).
+pub static SHELLXQUOTE: StringOption = StringOption::new();
+/// Global `'spellsuggest'` (`p_sps`).
+pub static SPELLSUGGEST: StringOption = StringOption::new();
+/// Global `'undodir'` (`p_udir`).
+pub static UNDODIR: StringOption = StringOption::new();
 #[cfg(test)]
 mod tests {
     use super::*;

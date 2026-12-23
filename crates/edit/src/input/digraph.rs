@@ -930,8 +930,8 @@ pub fn reovim_keymap_unload() {
     let array_ptr = curbuf.field_ptr(BUF_KMAP_GA);
     // SAFETY: Single-threaded editor runtime; `curbuf`'s keymap array and `p_cpo` are live globals.
     unsafe {
-        let saved = *retired::p_cpo_ptr();
-        *retired::p_cpo_ptr() = c"C".as_ptr().cast_mut().cast();
+        let c_only_cpo = reovim_base::option_values::CPOPTIONS
+            .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
         let entries = if (*array_ptr).data.is_null() || (*array_ptr).len <= 0 {
             &[]
         } else {
@@ -950,7 +950,7 @@ pub fn reovim_keymap_unload() {
             super::mapping::reovim_do_map(1, command.as_mut_ptr(), 32, false);
         }
         reovim_keymap_ga_clear(&mut *array_ptr);
-        *retired::p_cpo_ptr() = saved;
+        drop(c_only_cpo);
         crate::garray::clear(array_ptr);
         curbuf.write(BUF_KMAP_STATE, curbuf.read(BUF_KMAP_STATE) & !2);
         redraw();
@@ -968,8 +968,10 @@ pub fn reovim_keymap_init() -> *mut u8 {
     }
     // SAFETY: Single-threaded editor runtime; `p_enc` is a live NUL-terminated option string.
     unsafe {
-        let encoding = CStr::from_ptr((*retired::p_enc_ptr()).cast()).to_bytes();
-        let mut file = build_keymap_runtime_path(&name_bytes, Some(encoding));
+        let mut file = build_keymap_runtime_path(
+            &name_bytes,
+            Some(reovim_base::option_values::ENCODING.read().to_bytes()),
+        );
         if retired::source_runtime(file.as_mut_ptr(), 0) == 0 {
             let fallback_name = curbuf_live().read_cstr_bytes(BUF_KEYMAP);
             let mut fallback = build_keymap_runtime_path(fallback_name, None);
@@ -993,7 +995,6 @@ pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
             error(c"E105: Using :loadkeymap not in a sourced file");
             return;
         }
-        let saved = *retired::p_cpo_ptr();
         reovim_keymap_unload();
         let mut curbuf = curbuf_live_mut();
         curbuf.write(BUF_KMAP_STATE, 0);
@@ -1008,7 +1009,8 @@ pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
             },
         );
         let array_ptr = curbuf.field_ptr(BUF_KMAP_GA);
-        *retired::p_cpo_ptr() = c"C".as_ptr().cast_mut().cast();
+        let c_only_cpo = reovim_base::option_values::CPOPTIONS
+            .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
         loop {
             let line =
                 retired::reovim_keymap_line(&mut *command.cast::<crate::value::abi_types::Exarg>());
@@ -1053,7 +1055,7 @@ pub unsafe fn reovim_ex_loadkeymap(command: *mut c_void) {
             );
             super::mapping::reovim_do_map(0, buffer.as_mut_ptr(), 32, false);
         }
-        *retired::p_cpo_ptr() = saved;
+        drop(c_only_cpo);
         curbuf.write(BUF_KMAP_STATE, curbuf.read(BUF_KMAP_STATE) | 2);
         redraw();
     }

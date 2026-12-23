@@ -15,7 +15,7 @@ pub unsafe fn reovim_mapping_add(lhs: *mut u8, rhs: *mut u8, mode: i32, buffer: 
             rhs,
             CStr::from_ptr(rhs.cast()).to_bytes().len(),
             -2,
-            *super::host::compatibility(),
+            reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
             &mut args,
         );
         args.buffer = buffer;

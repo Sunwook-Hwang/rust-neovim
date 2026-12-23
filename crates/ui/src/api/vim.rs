@@ -202,13 +202,6 @@ pub mod vim_hf {
         ([0, -1])
     }
     #[inline(always)]
-    pub(crate) fn compatibility() -> *const *mut u8 {
-        (crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast::<*mut u8>())
-    }
-    #[inline(always)]
     pub(crate) fn key_special() -> [i32; 3] {
         ([128, 254, 88])
     }
@@ -994,7 +987,7 @@ fn replace_termcodes(text: String, from_part: bool, do_lt: bool, special: bool) 
             0,
             flags,
             ptr::null_mut(),
-            *vim_hf::compatibility(),
+            reovim_base::option_values::CPOPTIONS.read().as_ptr().cast(),
         );
         cstring(result)
     }

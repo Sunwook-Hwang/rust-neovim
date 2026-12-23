@@ -913,7 +913,7 @@ pub(in crate::value::normal_mode) fn check_lnum() {
     with_curwin_mut(|w| crate::cursor::check_cursor_lnum(w.raw()));
 }
 pub(in crate::value::normal_mode) fn cpo_changew() -> bool {
-    option_has_byte(&globals::p_cpo, CPO_CHANGEW)
+    reovim_base::option_values::CPOPTIONS.has_flag(crate::value::operators::cpo::CHANGEW)
 }
 pub(in crate::value::normal_mode) fn word_end(count: i32, bigword: bool, stop: bool) -> bool {
     end_word(count, bigword, stop, false) != 0
@@ -933,7 +933,7 @@ pub(in crate::value::normal_mode) fn vcols(
         crate::cursor::plines::vvcol(w.raw(), first, Some(&mut from1), None, Some(&mut to1));
         crate::cursor::plines::vvcol(w.raw(), second, Some(&mut from2), None, Some(&mut to2));
     });
-    let sel_exclusive = with_option_bytes(&globals::p_sel, |b| b.first() == Some(&b'e'));
+    let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
     (*left, *right) = compute_vcols_bounds(from1, to1, from2, to2, sel_exclusive);
 }
 pub(in crate::value::normal_mode) fn save_cursor() -> bool {

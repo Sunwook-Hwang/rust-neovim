@@ -51,11 +51,6 @@ pub(super) struct Fields {
 const IOBUFF: *mut u8 = crate::startup::globals_retired::IObuff.get().cast();
 /// `&NameBuff`
 const NAMEBUFF: *mut u8 = crate::startup::globals_retired::NameBuff.get().cast();
-/// `&p_enc`
-const P_ENC: *const *mut u8 = crate::startup::globals_retired::p_enc
-    .get()
-    .cast_const()
-    .cast();
 /// `&cmdmod`
 const CMDMOD: *const [u64; 16] = crate::startup::globals_retired::cmdmod
     .get()

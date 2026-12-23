@@ -210,12 +210,7 @@ pub(crate) fn reovim_tag_jump(
                 let old_magic = reovim_base::editor_globals::magic_overruled();
                 reovim_base::editor_globals::set_magic_overruled(MAGIC_OFF);
                 let old_highlight = reovim_base::editor_globals::no_hlsearch();
-                let flags = if crate::text_unicode::entry_vim_strchr(
-                    *crate::search::patterns::retired::cpo(),
-                    i32::from(b't'),
-                )
-                .is_null()
-                {
+                let flags = if !reovim_base::option_values::CPOPTIONS.has_flag(b't') {
                     KEEP_SEARCH
                 } else {
                     0

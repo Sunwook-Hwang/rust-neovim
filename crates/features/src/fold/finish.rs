@@ -27,13 +27,7 @@ fn visual() {
             let end_folded = has_fold(w, end.line, None, Some(&mut end.line), true, None);
             if end_folded {
                 end.col = retired::ml_get_len(end.line);
-                if end.col > 0
-                    && **crate::startup::globals_retired::p_sel
-                        .get()
-                        .cast_const()
-                        .cast::<*const u8>()
-                        == b'o'
-                {
+                if end.col > 0 && reovim_base::option_values::SELECTION.first_byte() == b'o' {
                     end.col -= 1;
                 }
             }

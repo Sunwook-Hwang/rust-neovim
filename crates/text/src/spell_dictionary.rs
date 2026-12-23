@@ -494,7 +494,7 @@ pub(crate) fn wordlist_filename(out: &mut [u8]) {
         .as_deref()
         .map_or(&[][..], |b| b.strip_suffix(&[0]).unwrap_or(b));
     let enc = characters::encoding_bytes();
-    let _ = format_wordlist_filename(base, enc, out);
+    let _ = format_wordlist_filename(base, &enc, out);
 }
 pub(crate) fn delete_wordlist() {
     let Some(wl) = clone_int_wordlist() else {

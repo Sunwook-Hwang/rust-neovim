@@ -367,10 +367,11 @@ impl State {
                     (&raw mut self.conversion).cast(),
                     enc,
                     true,
-                    *crate::startup::globals_retired::p_enc
-                        .get()
-                        .cast_const()
-                        .cast::<*mut u8>(),
+                    reovim_base::option_values::ENCODING
+                        .read()
+                        .as_ptr()
+                        .cast_mut()
+                        .cast(),
                     true,
                 );
             }

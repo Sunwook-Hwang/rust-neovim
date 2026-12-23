@@ -80,20 +80,14 @@ pub(super) fn reovim_ex_catch(e: &mut ExCommand<'_>) {
                         saved = *end;
                         *end = 0;
                     }
-                    let cpoptions = crate::startup::globals_retired::p_cpo
-                        .get()
-                        .cast::<*mut u8>();
-                    let saved_cpo = *cpoptions;
-                    *cpoptions = crate::startup::globals_retired::empty_string_option
-                        .get()
-                        .cast::<u8>();
+                    let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
                     reovim_base::editor_globals::add_emsg_off(1);
                     let mut program = retired::reovim_ex_try_compile(pattern, 3);
                     reovim_base::editor_globals::add_emsg_off(-1);
                     if !end.is_null() {
                         *end = saved;
                     }
-                    *cpoptions = saved_cpo;
+                    drop(blank_cpo);
                     if program.is_null() {
                         retired::reovim_ex_try_diagnostic(1, pattern);
                     } else {

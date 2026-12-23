@@ -79,7 +79,7 @@ pub(super) struct Question<'a> {
 
 /// Keeps `u` in 'cpoptions' from starting a new undo entry while the question is open.
 fn holds_undo_sync() -> bool {
-    directory_native::cpoptions().contains(&b'u')
+    reovim_base::option_values::CPOPTIONS.has_flag(b'u')
 }
 
 impl Question<'_> {

@@ -207,8 +207,7 @@ pub(crate) fn reovim_qf_help(e: *mut Exarg) {
         {
             return;
         }
-        let saved = *retired::p_cpo_ptr();
-        *retired::p_cpo_ptr() = crate::options::host::empty();
+        let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
         let mut new = false;
         if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             s = location(&mut new);
@@ -230,25 +229,22 @@ pub(crate) fn reovim_qf_help(e: *mut Exarg) {
             (*list).index = 1;
             (*list).bump_changed();
         }
-        if *retired::p_cpo_ptr() == crate::options::host::empty() {
-            *retired::p_cpo_ptr() = saved;
-        } else {
-            if **retired::p_cpo_ptr() == 0 {
-                options::reovim_set_option_value_give_err(
-                    CPO_OPTION,
-                    OptionValue {
-                        kind: 2,
-                        data: OptionData {
-                            string: OptionString {
-                                data: saved,
-                                size: string_len(saved),
-                            },
+        if let Some(saved) = blank_cpo.restore_unless_set()
+            && reovim_base::option_values::CPOPTIONS.first_byte() == 0
+        {
+            options::reovim_set_option_value_give_err(
+                CPO_OPTION,
+                OptionValue {
+                    kind: 2,
+                    data: OptionData {
+                        string: OptionString {
+                            data: saved.as_ptr().cast_mut().cast(),
+                            size: saved.count_bytes(),
                         },
                     },
-                    0,
-                );
-            }
-            options::free_option(saved);
+                },
+                0,
+            );
         }
         if updated {
             buffer::reovim_qf_buffer_update(s, ptr::null_mut());

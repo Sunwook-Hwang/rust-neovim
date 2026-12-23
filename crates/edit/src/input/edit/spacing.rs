@@ -138,19 +138,7 @@ pub fn reovim_ins_tab() -> bool {
                 p = super::lifecycle::cursor_text();
                 target_cursor = cursor();
             }
-            let mut option = *crate::startup::globals_retired::p_cpo
-                .get()
-                .cast_const()
-                .cast::<*const u8>();
-            let mut list_width = false;
-            while *option != 0 {
-                if *option == b'L' {
-                    list_width = true;
-                    break;
-                }
-                option = option.add(1);
-            }
-            if !list_width {
+            if !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
                 *(*crate::input::buffer::buffer_hf::current_window())
                     .cast::<u8>()
                     .add(crate::input::edit::ui::LIST)

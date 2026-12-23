@@ -673,14 +673,7 @@ fn editor_state() -> i32 {
 }
 #[inline]
 fn selection_first_byte() -> u8 {
-    // SAFETY: Single-threaded editor runtime; `p_sel` is a live optional NUL-terminated option pointer.
-    unsafe {
-        let p: *const *mut u8 = crate::startup::globals_retired::p_sel
-            .get()
-            .cast_const()
-            .cast();
-        if (*p).is_null() { 0 } else { **p }
-    }
+    reovim_base::option_values::SELECTION.first_byte()
 }
 const MAXCOL: i32 = 0x7fffffff;
 pub(crate) fn field<T>(p: *const c_void, offset: usize) -> *mut T {

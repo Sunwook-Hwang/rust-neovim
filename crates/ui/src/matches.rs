@@ -165,10 +165,6 @@ pub(crate) fn current_window() -> *mut *mut c_void {
     retired::curwin.get().cast()
 }
 #[inline(always)]
-pub(crate) fn compatibility() -> *const *const u8 {
-    retired::p_cpo.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn clock() -> extern "C" fn() -> u64 {
     crate::os_time::reovim_os_hrtime
 }
@@ -536,9 +532,7 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
             }
             let col = if s.line == 0 {
                 0
-            } else if !CStr::from_ptr((*compatibility()).cast())
-                .to_bytes()
-                .contains(&b'c')
+            } else if !reovim_base::option_values::CPOPTIONS.has_flag(b'c')
                 || (s.regexp.end[0].line == 0 && s.regexp.end[0].col <= s.regexp.start[0].col)
             {
                 let start = s.regexp.start[0].col;

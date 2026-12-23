@@ -243,12 +243,8 @@ unsafe fn option_text(args: *mut OptionSet) -> *mut u8 {
 /// # Safety
 /// `value` must be `empty_string_option` or an allocation owned by `xmalloc`.
 pub unsafe fn free_option(value: *mut u8) {
-    // SAFETY: Non-sentinel option strings are heap-allocated via `xmalloc`.
-    unsafe {
-        if value != crate::options::host::empty() {
-            crate::allocation::xfree(value.cast());
-        }
-    }
+    // SAFETY: Caller passes the last pointer to `value`; dropping it spares running readers.
+    drop(unsafe { reovim_base::option_values::OptionText::from_raw(value) });
 }
 option_cb!(reovim_did_set_str_generic, (args:*mut OptionSet) -> *const u8, {
     if reovim_check_str_opt((*args).index, (*args).variable.cast()) == 0 {
@@ -603,9 +599,14 @@ export!(reovim_get_fileformat_force, (buffer:*const c_void, command:*const c_voi
     };
     if character == b'u' as i32 { 0 } else if character == b'm' as i32 { 2 } else { 1 }
 });
-option_safe!(reovim_default_fileformat, () -> i32, {
-    match **crate::options::host::fileformats() { b'm' => 2, b'd' => 1, _ => 0 }
-});
+/// Index of the first entry of 'fileformats': 0 for unix, 1 for dos, 2 for mac.
+pub extern "C" fn reovim_default_fileformat() -> i32 {
+    match reovim_base::option_values::FILEFORMATS.first_byte() {
+        b'm' => 2,
+        b'd' => 1,
+        _ => 0,
+    }
+}
 option_safe!(reovim_set_fileformat, (style:i32, flags:i32) -> (), {
     let name = match style { 0 => c"unix".as_ptr(), 1 => c"dos".as_ptr(), 2 => c"mac".as_ptr(), _ => ptr::null() };
     if !name.is_null() {
@@ -798,9 +799,7 @@ fn duplicate_option_text(text: &[u8]) -> *mut u8 {
     duplicate_option_text_with_capacity(text, text.len() + 1)
 }
 export!(reovim_optval_free, (value:OptionValue) -> (), {
-    if value.kind==2 && value.data.string.data!=crate::options::host::empty() {
-        crate::allocation::xfree(value.data.string.data.cast());
-    }
+    if value.kind==2 { free_option(value.data.string.data); }
 });
 export!(reovim_optval_copy, (value:OptionValue) -> OptionValue, {
     if value.kind!=2 { return value; }
@@ -902,13 +901,14 @@ export!(reovim_optval_from_varp, (index:i32,variable:*mut c_void) -> OptionValue
 });
 export!(reovim_set_option_varp, (index:i32,variable:*mut c_void,value:OptionValue,free_old:bool) -> (), {
     debug_assert_eq!(load::<i32>(lifecycle::reovim_get_option(index),OPTION_TYPE),value.kind);
-    if free_old { reovim_optval_free(reovim_optval_from_varp(index,variable)); }
+    let old = free_old.then(|| reovim_optval_from_varp(index,variable));
     match value.kind {
         0=>*variable.cast::<i32>()=value.data.boolean,
         1=>*variable.cast::<i64>()=value.data.number,
         2=>*variable.cast::<*mut u8>()=value.data.string.data,
         _=>std::process::abort(),
     }
+    if let Some(old) = old { reovim_optval_free(old); }
 });
 export!(reovim_optval_to_cstr, (value:OptionValue) -> *mut u8, {
     match value.kind {
@@ -1552,7 +1552,7 @@ export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, {
         return ptr::null_mut();
     }
     let escape = variable == TAGS_GLOBAL.cast() || variable == PATH_GLOBAL.cast();
-    let start = if variable == SPELL_SUGGEST_GLOBAL.cast() { c"file:".as_ptr().cast() } else { ptr::null() };
+    let start = if variable == reovim_base::option_values::SPELLSUGGEST.as_ptr().cast() { c"file:".as_ptr().cast() } else { ptr::null() };
     crate::options::retired::expand_environment(value, crate::options::host::name_buffer(), PATH_CAPACITY, escape, false, start);
     if bytes(crate::options::host::name_buffer()) == bytes(value) { ptr::null_mut() } else { crate::options::host::name_buffer() }
 });
@@ -2084,10 +2084,10 @@ option_cb!(reovim_did_set_encoding, (args:*mut OptionSet) -> *const u8, {
         crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(buffer);
     }
     let canonical = crate::value::mbyte::reovim_enc_canonize(*variable);
-    crate::allocation::xfree((*variable).cast());
+    free_option(*variable);
     *variable = canonical;
-    if variable == ENCODING {
-        if bytes(*ENCODING) != b"utf-8" { return crate::options::host::unsupported_option(); }
+    if variable == reovim_base::option_values::ENCODING.as_ptr() {
+        if reovim_base::option_values::ENCODING.read().to_bytes() != b"utf-8" { return crate::options::host::unsupported_option(); }
         crate::upcalls_l3::reovim_upcall_l3_spell_reload();
     }
     ptr::null()
@@ -2323,7 +2323,7 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
     let mut value = *variable;
     let statusline = (*args).index == STATUSLINE_INDEX;
     if statusline && ((*args).flags & 1 != 0 || (*args).flags & 2 == 0) && *value == 0 {
-        crate::allocation::xfree((*variable).cast());
+        free_option(*variable);
         let default = reovim_get_option_default((*args).index,(*args).flags);
         *variable = duplicate_option_text(bytes(default.data.string.data));
         value = *variable;
@@ -3920,7 +3920,7 @@ option_cb!(reovim_did_set_arabic, (args:*mut OptionSet) -> *const u8, {
             if *rightleft == 0 { *rightleft = 1; crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
             if !reovim_base::option_values::ARABICSHAPE.get() { reovim_base::option_values::ARABICSHAPE.set(true); crate::options::host::all_redraw(40); }
         }
-        if bytes(*ENCODING) != b"utf-8" {
+        if reovim_base::option_values::ENCODING.read().to_bytes() != b"utf-8" {
             let warning = crate::options::retired::translate(c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'".as_ptr().cast());
             crate::message::reovim_msg_source(26);
             crate::message::reovim_msg(warning, 26);
@@ -4427,13 +4427,12 @@ unsafe fn copy_buffer_tabstops(buffer: *mut c_void) {
     }
 }
 export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
-    let cpoptions = *crate::value::window::host::buffer_cpoptions();
+
     let mut should_copy = true;
     let mut did_keyword = false;
-    if !cpoptions.is_null() {
+    if reovim_base::option_values::CPOPTIONS.is_initialized() {
         let initialized = BufferRef::from_raw_unchecked(buffer).read(buf::OPTIONS_INITIALIZED);
-        let cpo = bytes(cpoptions);
-        if (!cpo.contains(&b'S') || flags & 1 == 0) && (initialized || (flags & 1 == 0 && cpo.contains(&b's'))) { should_copy = false; }
+        if (!reovim_base::option_values::CPOPTIONS.has_flag(b'S') || flags & 1 == 0) && (initialized || (flags & 1 == 0 && reovim_base::option_values::CPOPTIONS.has_flag(b's'))) { should_copy = false; }
         if should_copy || flags & 2 != 0 {
             ptr::write_bytes(BufferRef::from_raw_unchecked(buffer).field(buf::SCRIPT_CONTEXTS).cast::<u8>(),0,BUFFER_CONTEXT_BYTES);
             let preserve_help = (flags & 4 != 0 && BufferRef::from_raw_unchecked(buffer).read(buf::HELP)) || initialized;
@@ -4445,7 +4444,7 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), {
             if !initialized {
                 *BufferRef::from_raw_unchecked(buffer).field(buf::READONLY) = 0;
                 *BufferRef::from_raw_unchecked(buffer).field(buf::FILEENCODING) = duplicate_option_text(bytes(*FILE_ENCODING));
-                let format = match **crate::options::host::fileformats() {
+                let format = match reovim_base::option_values::FILEFORMATS.first_byte() {
                     b'm' => c"mac".as_ptr().cast(),b'd' => c"dos".as_ptr().cast(),b'u' => c"unix".as_ptr().cast(),_ => *FILEFORMAT_GLOBAL,
                 };
                 *BufferRef::from_raw_unchecked(buffer).field(buf::FORMAT) = duplicate_option_text(bytes(format));

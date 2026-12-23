@@ -583,8 +583,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
             if reovim_base::live_state::mode_state() & MODE_VREPLACE_FLAG != 0 {
                 let mut curwin = curwin_mut();
                 let old_list = curwin.read(win::LIST);
-                if old_list != 0 && !reovim_base::live_state::StringOption::CpOptions.has_flag(b'L')
-                {
+                if old_list != 0 && !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
                     curwin.write(win::LIST, 0);
                 }
                 let mut column = 0;

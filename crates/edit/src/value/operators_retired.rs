@@ -1503,13 +1503,6 @@ pub(crate) mod ops_hf {
     pub(crate) fn win_curswant() -> usize {
         WIN_CURSWANT
     }
-    #[inline(always)]
-    pub(crate) fn selection() -> *const *const u8 {
-        crate::startup::globals_retired::p_sel
-            .get()
-            .cast_const()
-            .cast::<*const u8>()
-    }
     pub(crate) use super::reovim_ops_vvcol as vvcol;
     #[inline(always)]
     pub(crate) fn buf_fp() -> usize {

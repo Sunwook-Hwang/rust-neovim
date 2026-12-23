@@ -171,7 +171,6 @@ pub static p_bs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_bsk: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_bt: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_cb: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_ccv: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_cdpath: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_cedit: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_cfu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -184,7 +183,6 @@ pub static p_cmp: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_cms: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_com: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_cot: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_cpo: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_cpt: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_debug: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_def: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -198,16 +196,13 @@ pub static p_ead: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ef: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_efm: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ei: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_enc: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ep: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_fcl: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_fcs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_fdo: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_fenc: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_fencs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_fex: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ff: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_ffs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ffu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_flp: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_fo: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -251,7 +246,6 @@ pub static p_mousescroll_vert: SyncCell<Align8<8>> =
     SyncCell::new(Align8([3, 0, 0, 0, 0, 0, 0, 0]));
 pub static p_mp: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_mps: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_msm: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_nf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ofu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_opfunc: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -269,11 +263,8 @@ pub static p_ruf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_sbo: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_sbr: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_sections: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_sel: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_sh: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_shada: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_shadafile: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_shcf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_shm: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_shq: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_slm: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -284,15 +275,12 @@ pub static p_spf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_spk: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_spl: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_spo: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_sps: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_srr: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ssop: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_stl: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_su: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_sua: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_swb: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_sxe: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_sxq: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_syn: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_tags: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_tal: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -304,7 +292,6 @@ pub static p_titlestring: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_tpf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_tsr: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_tsrfu: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static p_udir: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_vdir: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ve: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_vop: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -358,10 +345,10 @@ pub static psepcN: SyncCell<core::ffi::c_char> = SyncCell::new(b'/' as core::ffi
 /// file-pattern and autocmd regex caches.
 #[inline]
 pub fn regex_compile_options_key() -> RegexCompileKey {
-    use crate::live_state::{StringOption, arabic_shaping, regexpengine};
+    use crate::live_state::{arabic_shaping, regexpengine};
     RegexCompileKey {
         engine: regexpengine() as i32,
-        cpo_literal: StringOption::CpOptions.has_flag(b'l'),
+        cpo_literal: crate::option_values::CPOPTIONS.has_flag(b'l'),
         arabic: arabic_shaping(),
     }
 }

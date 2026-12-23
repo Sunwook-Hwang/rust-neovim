@@ -1553,16 +1553,6 @@ pub(crate) mod directory_native {
         crate::startup::globals_retired::NameBuff.get().cast::<u8>()
     }
     pub(crate) const CAPACITY: usize = MAXPATHL;
-    /// Value of 'cpoptions'.
-    pub(crate) fn cpoptions() -> Vec<u8> {
-        let value = crate::startup::globals_retired::p_cpo
-            .get()
-            .cast::<*mut u8>();
-        // SAFETY: a string option is always a NUL-terminated string on the main thread.
-        unsafe { CStr::from_ptr((*value).cast()) }
-            .to_bytes()
-            .to_vec()
-    }
     pub(crate) const NO_SYMLINKS: u8 = 126; // CPO_NOSYMLINKS
     pub(crate) fn chdir(dir: &CStr) -> i32 {
         // SAFETY: `vim_chdir` only reads the NUL-terminated path.
@@ -1610,12 +1600,6 @@ pub mod filename_native {
         } else {
             reovim_base::editor_globals::ESCAPE_CHARS
         }
-    }
-    pub(crate) fn cpoptions() -> *const *mut u8 {
-        crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
     }
     pub(crate) fn grep_program() -> *const *mut u8 {
         crate::startup::globals_retired::p_gp

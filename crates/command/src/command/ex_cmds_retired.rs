@@ -349,12 +349,6 @@ pub(crate) mod substitution_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_substitution_ids[i]
     }
-    pub(crate) fn shell() -> *const *mut u8 {
-        crate::startup::globals_retired::p_sh
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
     pub(crate) fn shell_quote() -> *const *mut u8 {
         crate::startup::globals_retired::p_shq
             .get()
@@ -444,12 +438,6 @@ pub(crate) mod write_controller_native {
     }
     pub(crate) fn id(i: usize) -> i32 {
         reovim_write_controller_ids[i]
-    }
-    pub(crate) fn cpoptions() -> *const *mut u8 {
-        crate::startup::globals_retired::p_cpo
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
     }
     pub(crate) fn directory() -> *const *mut u8 {
         crate::startup::globals_retired::p_dir

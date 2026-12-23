@@ -1732,10 +1732,6 @@ pub(crate) mod host_retired {
         globals::curwin.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn selection() -> *const *const u8 {
-        globals::p_sel.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn commands() -> *const crate::value::normal_mode::command_index::NormalCommand {
         (&raw const NV_CMDS).cast()
     }

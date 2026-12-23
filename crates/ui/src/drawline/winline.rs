@@ -250,7 +250,7 @@ pub(super) fn reovim_winline_visual(
             let (mut top_pos, mut bottom_pos) = order_positions(current_cursor, visual);
             out.in_visual = n >= top_pos.line && n <= bottom_pos.line;
             let mode = reovim_base::editor_globals::visual_mode();
-            let sel_exclusive = **globals::p_sel.get().cast_const().cast::<*mut u8>() == b'e';
+            let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
             if mode == 22 {
                 if out.in_visual {
                     line.from_column = *field::<i32>(w, WINDOW_OLD_FIRST);
@@ -627,15 +627,11 @@ pub(super) fn reovim_winline_finish_row(
         if line.filler_todo <= 0 {
             line.need_showbreak = true;
         }
-        if status.draw && line.row > start_row + line.filler_lines {
-            let cpo_ptr = *globals::p_cpo.get().cast_const().cast::<*const u8>();
-            if !cpo_ptr.is_null()
-                && core::ffi::CStr::from_ptr(cpo_ptr.cast())
-                    .to_bytes()
-                    .contains(&b'n')
-            {
-                status.draw = false;
-            }
+        if status.draw
+            && line.row > start_row + line.filler_lines
+            && reovim_base::option_values::CPOPTIONS.has_flag(b'n')
+        {
+            status.draw = false;
         }
         line.filler_todo -= 1;
         state.virtual_index = -1;

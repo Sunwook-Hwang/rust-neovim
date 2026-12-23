@@ -860,30 +860,13 @@ fn unquote_into(bytes: &[u8], prefix: usize, out: &mut [u8]) {
     out[dst] = 0;
 }
 
-/// # Safety
-/// p has n readable bytes, including any embedded NUL; allocator returns host-owned output.
-pub unsafe extern "C" fn reovim_text_unquote(
-    p: *const u8,
-    n: usize,
-    alloc: crate::text::Alloc,
-) -> *mut u8 {
-    // SAFETY: `p` has `n` readable bytes; `alloc` returns `needed + 1` writable bytes.
-    unsafe {
-        if n == 0 {
-            let out = alloc(1);
-            *out = 0;
-            return out;
-        }
-        let bytes = core::slice::from_raw_parts(p, n);
-        let (prefix, needed) = unquote_needed(bytes);
-        let out = alloc(needed + 1);
-        unquote_into(
-            bytes,
-            prefix,
-            core::slice::from_raw_parts_mut(out, needed + 1),
-        );
-        out
-    }
+/// `text` without its double quotes; inside quotes `\\` and `\"` lose their backslash.
+pub fn unquote(text: &[u8]) -> Vec<u8> {
+    let (prefix, needed) = unquote_needed(text);
+    let mut out = vec![0; needed + 1];
+    unquote_into(text, prefix, &mut out);
+    out.truncate(needed);
+    out
 }
 
 #[inline]
@@ -1025,6 +1008,29 @@ fn escape_general_into(
         w += n;
     }
     dst[w] = 0;
+}
+
+/// `text` with `prefix` before every character that occurs in `chars`. A character that carries
+/// composing characters is left alone, like in C `vim_strsave_escaped_ext()`.
+pub fn escape_chars(text: &[u8], chars: &[u8], prefix: u8, arabic: bool) -> Vec<u8> {
+    let mask = escape_mask_bytes(chars);
+    let mut breaks = |a: i32, b: i32, _: &mut i32| crate::grapheme::utf8proc_grapheme_break(a, b);
+    let mut keep_backslash = |_: usize| false;
+    let needed =
+        escape_general_needed(text, &mask, false, arabic, &mut keep_backslash, &mut breaks);
+    let mut out = vec![0; needed];
+    escape_general_into(
+        text,
+        &mut out,
+        prefix,
+        &mask,
+        false,
+        arabic,
+        &mut keep_backslash,
+        &mut breaks,
+    );
+    out.truncate(needed - 1);
+    out
 }
 
 /// # Safety

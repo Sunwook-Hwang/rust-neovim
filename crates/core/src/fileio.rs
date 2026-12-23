@@ -54,7 +54,7 @@ mod encoding {
                         ),
                         2,
                     );
-                } else if **crate::options::host::fileformats() != 0 {
+                } else if reovim_base::option_values::FILEFORMATS.first_byte() != 0 {
                     reovim_set_fileformat(reovim_default_fileformat(), 2);
                 }
             }

@@ -494,45 +494,16 @@ impl Drop for EmsgSkipGuard {
     }
 }
 
-/// RAII guard that temporarily overrides `p_cpo` with empty options and restores on drop.
-struct CpoptionsGuard {
-    saved: *mut u8,
-}
-
-impl CpoptionsGuard {
-    #[inline]
-    fn enter_empty() -> Self {
-        // SAFETY: `p_cpo` is a main-thread global option pointer; `empty_option()` is static.
-        let saved = unsafe {
-            let slot = eval_host::cpoptions();
-            let prev = *slot;
-            *slot = eval_host::empty_option();
-            prev
-        };
-        Self { saved }
-    }
-}
-
-impl Drop for CpoptionsGuard {
-    #[inline]
-    fn drop(&mut self) {
-        // SAFETY: restores the original `p_cpo` pointer saved by `enter_empty()`.
-        unsafe {
-            *eval_host::cpoptions() = self.saved;
-        }
-    }
-}
-
 /// RAII compiled Vim regex that holds empty `cpoptions` and frees the program on drop.
 struct CompiledRegex {
-    _cpo: CpoptionsGuard,
+    _cpo: reovim_base::option_values::OverriddenOption,
     reg: RegMatch,
 }
 
 impl CompiledRegex {
     #[inline]
     fn compile(pattern: &CStr, ignorecase: bool) -> Option<Self> {
-        let cpo = CpoptionsGuard::enter_empty();
+        let cpo = reovim_base::option_values::CPOPTIONS.blank();
         // SAFETY: `pattern` is a valid NUL-terminated CStr; non-null program is owned by `Self`.
         let program = unsafe {
             crate::regex::reovim_vim_regcomp(pattern.as_ptr().cast(), 3).cast::<c_void>()

@@ -150,8 +150,7 @@ ui!(reovim_get_nolist_virtcol,()->i32,_h,{
  let win_ref = WindowRef::from_raw_unchecked(window().cast());
  let Some(buf_ref) = BufferRef::from_raw(win_ref.read(win::BUFFER)) else { return 0; };
  if buf_ref.read(buf::MEMFILE).is_null() || (*cursor()).line > buf_ref.read(buf::LINES) { return 0; }
- if win_ref.read(win::LIST) != 0 { let mut p = *crate::startup::globals_retired::p_cpo.get().cast_const().cast::<*const u8>(); let mut found = false; while *p != 0 { if *p == b'L' { found = true; break; } p = p.add(1); }
- if !found { return crate::input::edit::movement::start_column(cursor()); } }
+ if win_ref.read(win::LIST) != 0 && !reovim_base::option_values::CPOPTIONS.has_flag(b'L') { return crate::input::edit::movement::start_column(cursor()); }
  validate_virtual(window().cast()); win_ref.read(win::VIRTUAL_COLUMN)
 });
 

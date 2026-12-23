@@ -188,7 +188,10 @@ fn post_chdir(scope: DirScope, trigger: bool) {
         DirScope::Window => replace_window_dir(win::LOCALDIR, Some(&cwd)),
     }
     reovim_base::editor_globals::set_chdir_by_autochdir(false);
-    let symlink = cpoptions_allows_symlinks(&native::cpoptions(), native::NO_SYMLINKS);
+    let symlink = cpoptions_allows_symlinks(
+        reovim_base::option_values::CPOPTIONS.read().to_bytes(),
+        native::NO_SYMLINKS,
+    );
     native::shorten(i32::from(symlink));
     if trigger {
         native::dirchanged(&cwd, scope.as_raw(), false);

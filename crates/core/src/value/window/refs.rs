@@ -118,6 +118,3 @@ pub(crate) const WRITE_PATCH_MODE: *mut *mut u8 =
 /// `&p_bsk`
 pub(crate) const WRITE_BACKUP_SKIP: *mut *mut u8 =
     crate::value::window::eval_retired::p_bsk.get().cast();
-/// `&p_ccv`
-pub(crate) const WRITE_CHARCONVERT: *mut *mut u8 =
-    crate::value::window::eval_retired::p_ccv.get().cast();

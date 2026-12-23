@@ -920,8 +920,6 @@ pub(crate) use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::p_bdir;
 pub(crate) use crate::startup::globals_retired::p_bex;
 pub(crate) use crate::startup::globals_retired::p_bsk;
-pub(crate) use crate::startup::globals_retired::p_ccv;
-use crate::startup::globals_retired::p_cpo;
 pub(crate) use crate::startup::globals_retired::p_ead;
 pub(crate) use crate::startup::globals_retired::p_iconstring;
 use crate::startup::globals_retired::p_langmap;
@@ -1122,10 +1120,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn empty_option() -> *mut u8 {
         super::empty_string_option.get().cast()
-    }
-    #[inline(always)]
-    pub fn buffer_cpoptions() -> *mut *mut u8 {
-        super::p_cpo.get().cast()
     }
 }
 

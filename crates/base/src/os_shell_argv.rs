@@ -1,25 +1,10 @@
 //! Building and displaying shell argument vectors with Vim's quote rules.
 use crate::{
-    allocation::{xcalloc, xfree, xmalloc, xstrdup},
-    text::length,
-    text_unicode::reovim_text_unquote,
+    allocation::{xcalloc, xfree, xmemdupz},
+    option_values,
+    text_unicode::{escape_chars, unquote},
 };
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
-
-extern "C" fn alloc(size: usize) -> *mut u8 {
-    // SAFETY: forwards to the live global editor allocator.
-    unsafe { xmalloc(size).cast() }
-}
-
-/// # Safety
-/// `text` and `esc_chars` are NUL-terminated; the returned allocation uses the editor allocator.
-pub unsafe fn escape_text(text: *const u8, esc_chars: *const u8, cc: c_char, bsl: bool) -> *mut u8 {
-    // SAFETY: caller guarantees `text` and `esc_chars` are valid NUL-terminated C strings.
-    unsafe { crate::upcalls::reovim_upcall_l0_escape_text(text, esc_chars, cc, bsl) }
-}
+use core::ffi::CStr;
 
 fn word_length(bytes: &[u8]) -> usize {
     let mut i = 0;
@@ -62,17 +47,6 @@ fn xquote_suffix(quote: &[u8]) -> &[u8] {
     }
 }
 
-#[inline]
-fn wrap_with_xquote(dst: &mut [u8], quote: &[u8], text: &[u8]) {
-    let suffix = xquote_suffix(quote);
-    let q = quote.len();
-    let t = text.len();
-    dst[..q].copy_from_slice(quote);
-    dst[q..q + t].copy_from_slice(text);
-    dst[q + t..q + t + suffix.len()].copy_from_slice(suffix);
-    dst[q + t + suffix.len()] = 0;
-}
-
 fn format_argv_preview<'a>(args: impl IntoIterator<Item = &'a [u8]>) -> [u8; 256] {
     let mut out = [0u8; 256];
     let mut pos = 0usize;
@@ -103,80 +77,52 @@ fn format_argv_preview<'a>(args: impl IntoIterator<Item = &'a [u8]>) -> [u8; 256
     out
 }
 
-fn shell_xescape_xquote(cmd_cstr: &CStr) -> *mut u8 {
-    let cmd: *const u8 = cmd_cstr.as_ptr().cast();
-    // SAFETY: `p_sxq`/`p_sxe` are live editor option C strings; `cmd_cstr` is NUL-terminated.
-    unsafe {
-        let p_sxq = *crate::startup::globals_retired::p_sxq
-            .get()
-            .cast::<*mut u8>();
-        let p_sxe = *crate::startup::globals_retired::p_sxe
-            .get()
-            .cast::<*mut u8>();
-        let quote = CStr::from_ptr(p_sxq.cast()).to_bytes();
-        if quote.is_empty() {
-            return xstrdup(cmd);
-        }
-        let text = if quote == b"(" && *p_sxe != 0 {
-            escape_text(cmd, p_sxe, b'^' as c_char, false)
-        } else {
-            cmd.cast_mut()
-        };
-        let suffix = xquote_suffix(quote);
-        let len = length(text);
-        let total = quote.len() + len + suffix.len() + 1;
-        let out = alloc(total);
-        wrap_with_xquote(
-            core::slice::from_raw_parts_mut(out, total),
-            quote,
-            core::slice::from_raw_parts(text, len),
-        );
-        if text.cast_const() != cmd {
-            xfree(text.cast());
-        }
-        out
+/// `command` inside the quotes of 'shellxquote'; with `(` the characters of 'shellxescape' get a `^`.
+fn xquote(command: &[u8], quote: &[u8], escape: &[u8]) -> Vec<u8> {
+    if quote == b"(" && !escape.is_empty() {
+        let arabic = crate::live_state::arabic_shaping();
+        let escaped = escape_chars(command, escape, b'^', arabic);
+        [quote, &escaped, xquote_suffix(quote)].concat()
+    } else {
+        [quote, command, xquote_suffix(quote)].concat()
     }
+}
+
+/// The words of 'shell', `extra` and, for a `command`, the words of 'shellcmdflag' and the quoted
+/// command.
+fn shell_words(command: Option<&[u8]>, extra: Option<&[u8]>) -> Vec<Vec<u8>> {
+    let unquoted =
+        |words: &[u8]| -> Vec<Vec<u8>> { tokenize_words(words).into_iter().map(unquote).collect() };
+    let mut argv = unquoted(option_values::SHELL.read().to_bytes());
+    argv.extend(extra.map(<[u8]>::to_vec));
+    if let Some(command) = command {
+        argv.extend(unquoted(option_values::SHELLCMDFLAG.read().to_bytes()));
+        argv.push(xquote(
+            command,
+            option_values::SHELLXQUOTE.read().to_bytes(),
+            option_values::SHELLXESCAPE.read().to_bytes(),
+        ));
+    }
+    argv
 }
 
 /// # Safety
 /// `cmd` and `extra` must be null or valid NUL-terminated strings.
 pub unsafe fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
-    // SAFETY: `p_sh`/`p_shcf` are live editor option C strings; `cmd`/`extra` are null or NUL-terminated.
+    // SAFETY: `cmd`/`extra` are null or NUL-terminated.
+    let (command, extra) = unsafe {
+        let bytes = |p: *const u8| (!p.is_null()).then(|| CStr::from_ptr(p.cast()).to_bytes());
+        (bytes(cmd), bytes(extra))
+    };
+    let words = shell_words(command, extra);
+    debug_assert!(!words.is_empty());
+    // SAFETY: the array has room for every word and its closing NULL; the caller frees all of it
+    // with `reovim_shell_free_argv`.
     unsafe {
-        let p_sh = *crate::startup::globals_retired::p_sh
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let p_shcf = *crate::startup::globals_retired::p_shcf
-            .get()
-            .cast::<*mut u8>();
-        let sh_words = tokenize_words(CStr::from_ptr(p_sh.cast()).to_bytes());
-        let shcf_words = if !cmd.is_null() {
-            tokenize_words(CStr::from_ptr(p_shcf.cast()).to_bytes())
-        } else {
-            Vec::new()
-        };
-        let argc = sh_words.len() + shcf_words.len();
-        let out = alloc((argc + 4) * size_of::<*mut u8>()).cast::<*mut u8>();
-        let mut i = 0;
-        for word in sh_words {
-            *out.add(i) = reovim_text_unquote(word.as_ptr(), word.len(), alloc);
-            i += 1;
+        let out: *mut *mut u8 = xcalloc(words.len() + 1, size_of::<*mut u8>()).cast();
+        for (i, word) in words.iter().enumerate() {
+            out.add(i).write(xmemdupz(word.as_ptr().cast(), word.len()));
         }
-        if !extra.is_null() {
-            *out.add(i) = xstrdup(extra);
-            i += 1;
-        }
-        if !cmd.is_null() {
-            for word in shcf_words {
-                *out.add(i) = reovim_text_unquote(word.as_ptr(), word.len(), alloc);
-                i += 1;
-            }
-            *out.add(i) = shell_xescape_xquote(CStr::from_ptr(cmd.cast()));
-            i += 1;
-        }
-        *out.add(i) = ptr::null_mut();
-        debug_assert!(!(*out).is_null());
         out
     }
 }
@@ -234,9 +180,13 @@ mod tests {
             ]
         );
 
-        let mut dst = [0u8; 16];
-        wrap_with_xquote(&mut dst[..8], b"\"(", b"ls");
-        assert_eq!(&dst[..7], b"\"(ls)\"\0");
+        assert_eq!(xquote(b"ls", b"", b"&"), b"ls");
+        assert_eq!(xquote(b"ls", b"\"(", b"&"), b"\"(ls)\"");
+        assert_eq!(xquote(b"a&b", b"(", b""), b"(a&b)");
+        assert_eq!(
+            xquote("a&한|b".as_bytes(), b"(", b"&|"),
+            "(a^&한^|b)".as_bytes()
+        );
 
         let preview = format_argv_preview([&b"sh"[..], &b"-c"[..], &b"echo hi"[..]]);
         let nul = preview.iter().position(|&b| b == 0).unwrap();

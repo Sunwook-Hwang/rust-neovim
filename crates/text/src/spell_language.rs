@@ -208,7 +208,13 @@ fn load(name: &CStr, asked: bool) {
     let mut find = |state: &mut LoadState<'_>| {
         join(
             &mut file[..80],
-            &[b"spell/", lang, b".", characters::encoding_bytes(), b".spl"],
+            &[
+                b"spell/",
+                lang,
+                b".",
+                &characters::encoding_bytes(),
+                b".spl",
+            ],
         );
         if state.find(pattern(&file), false) {
             return true;
@@ -251,7 +257,7 @@ fn report_missing(lang: &[u8]) {
             b"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\"",
             &[
                 FormatArg::Bytes(lang),
-                FormatArg::Bytes(encoding),
+                FormatArg::Bytes(&encoding),
                 FormatArg::Bytes(lang),
             ],
         );

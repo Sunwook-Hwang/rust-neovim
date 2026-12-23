@@ -169,16 +169,12 @@ pub(crate) mod cpo {
 /// Whether 'cpoptions' contains `flag` (one of [`cpo`]).
 #[inline]
 pub(crate) fn cpo_has(flag: u8) -> bool {
-    with_option_bytes(&crate::startup::globals_retired::p_cpo, |b| {
-        b.contains(&flag)
-    })
+    reovim_base::option_values::CPOPTIONS.has_flag(flag)
 }
 
 #[inline]
 fn selection_first_byte() -> u8 {
-    with_option_bytes(&crate::startup::globals_retired::p_sel, |b| {
-        b.first().copied().unwrap_or(0)
-    })
+    reovim_base::option_values::SELECTION.first_byte()
 }
 
 #[inline]

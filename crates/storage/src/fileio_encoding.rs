@@ -55,26 +55,28 @@ pub(crate) fn detect_bom(prefix: &[u8], flags: i32) -> (Option<&'static CStr>, i
     }
 }
 
-pub unsafe extern "C" fn reovim_fileio_encoding_flags(mut name: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_fileio_encoding_flags(name: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated encoding name; upcalls return valid C strings/props.
     let props = unsafe {
         if *name == 0 {
-            name = reovim_base::live_state::StringOption::Encoding.as_ptr();
+            reovim_upcall_l2_fileio_enc_canon_props(
+                reovim_base::option_values::ENCODING.read().as_ptr().cast(),
+            )
+        } else {
+            reovim_upcall_l2_fileio_enc_canon_props(name)
         }
-        reovim_upcall_l2_fileio_enc_canon_props(name)
     };
     encoding_flags_from_props(props)
 }
 
 pub unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8) -> bool {
-    // SAFETY: Caller passes a valid NUL-terminated encoding name; `p_enc` is a valid C string.
+    let enc = reovim_base::option_values::ENCODING.read(); // SAFETY: Caller passes a valid NUL-terminated encoding name.
     let (enc_flags, flags) = unsafe {
-        let enc = reovim_base::live_state::StringOption::Encoding.as_ptr();
-        if *name == 0 || CStr::from_ptr(name.cast()) == CStr::from_ptr(enc.cast()) {
+        if *name == 0 || CStr::from_ptr(name.cast()) == &*enc {
             return false;
         }
         (
-            reovim_fileio_encoding_flags(enc),
+            reovim_fileio_encoding_flags(enc.as_ptr().cast()),
             reovim_fileio_encoding_flags(name),
         )
     };

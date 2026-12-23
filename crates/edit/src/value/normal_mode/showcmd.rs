@@ -257,10 +257,7 @@ fn count_visual_chars(
 }
 
 fn selection_is_exclusive() -> bool {
-    crate::value::normal_mode::retired::callbacks::with_option_bytes(
-        &crate::startup::globals_retired::p_sel,
-        |bytes| bytes.first().copied() == Some(b'e'),
-    )
+    reovim_base::option_values::SELECTION.first_byte() == b'e'
 }
 
 fn measure_visual_chars(first: &Pos, last: &Pos, inclusive_end: bool) -> (i32, i32) {

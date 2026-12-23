@@ -43,20 +43,12 @@ pub(crate) fn curwin() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
 #[inline]
-pub(crate) fn p_cpo() -> *mut *const u8 {
-    crate::startup::globals_retired::p_cpo.get().cast()
-}
-#[inline]
 pub(crate) fn p_sections() -> *mut *const u8 {
     crate::startup::globals_retired::p_sections.get().cast()
 }
 #[inline]
 pub(crate) fn p_para() -> *mut *const u8 {
     crate::startup::globals_retired::p_para.get().cast()
-}
-#[inline]
-pub(crate) fn p_sel() -> *mut *const u8 {
-    crate::startup::globals_retired::p_sel.get().cast()
 }
 /// `MAXCOL` (pos_defs.h).
 pub(crate) const MAXCOL: i32 = 0x7fff_ffff;

@@ -5520,7 +5520,7 @@ safe_internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, 
         }
     } else { *state_field::<i32>(state,3)=crate::options::host::cmdline_digraph(key); }
     key=state_load(state,3);
-    if matches!(key,10 | 13) || key==keys[21] || (key==27 && (!reovim_base::editor_globals::key_typed() || bytes(*crate::value::window::host::buffer_cpoptions()).contains(&crate::options::host::cmdline_escape_option()))) {
+    if matches!(key,10 | 13) || key==keys[21] || (key==27 && (!reovim_base::editor_globals::key_typed() || reovim_base::option_values::CPOPTIONS.has_flag(crate::options::host::cmdline_escape_option()))) {
         let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();let position=command_load::<i32>(line,3);
         if reovim_base::editor_globals::exmode_active() && key!=27 && position==command_load::<i32>(line,2) && position>0 && *command_load::<*mut u8>(line,0).add(position as usize-1)==b'\\' {
             if key==keys[21] { *state_field::<i32>(state,3)=10; }

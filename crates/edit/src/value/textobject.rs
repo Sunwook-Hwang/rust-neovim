@@ -142,9 +142,7 @@ use crate::value::operators::{cpo, cpo_has};
 
 #[inline]
 fn selection_first_byte() -> u8 {
-    with_option_bytes(&crate::startup::globals_retired::p_sel, |b| {
-        b.first().copied().unwrap_or(0)
-    })
+    reovim_base::option_values::SELECTION.first_byte()
 }
 
 #[inline]
@@ -1315,9 +1313,12 @@ fn current_block(
     // Put this position in start_pos.
     // Ignore quotes here.  Keep the "M" flag in 'cpo', as that is what the
     // user wants.
-    let save_cpo = swap_global::<*const core::ffi::c_char, _>(
-        &crate::startup::globals_retired::p_cpo,
-        if cpo_has(cpo::MATCHBSL) { c"%M" } else { c"%" }.as_ptr(),
+    let percent_cpo = reovim_base::option_values::CPOPTIONS.override_with(
+        reovim_base::option_values::OptionText::copy_of(if cpo_has(cpo::MATCHBSL) {
+            b"%M"
+        } else {
+            b"%"
+        }),
     );
     let mut pos = findmatch_pos(what, None);
     if pos.is_some() {
@@ -1349,7 +1350,7 @@ fn current_block(
             start_pos = found; // the findmatch for end_pos will overwrite *pos
         }
     }
-    write_global(&crate::startup::globals_retired::p_cpo, save_cpo);
+    drop(percent_cpo);
 
     // Search for matching ')', '}', etc.
     // Put this position in curwin->w_cursor.

@@ -36,13 +36,6 @@ fn state_ptr() -> *const i32 {
         .cast_const()
         .cast()
 }
-#[inline]
-fn selection_ptr() -> *const *mut u8 {
-    crate::startup::globals_retired::p_sel
-        .get()
-        .cast_const()
-        .cast()
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParseError {
     MissingColon,
@@ -441,7 +434,11 @@ pub unsafe fn reovim_cursor_get_mode_idx() -> i32 {
         } else if reovim_base::editor_globals::finish_op() {
             7
         } else if reovim_base::editor_globals::visual_active() {
-            if **selection_ptr() == b'e' { 8 } else { 1 }
+            if reovim_base::option_values::SELECTION.first_byte() == b'e' {
+                8
+            } else {
+                1
+            }
         } else {
             0
         }

@@ -440,21 +440,6 @@ fn write_global<T: Copy, const N: usize>(
     }
 }
 
-#[inline]
-fn with_cstr_global<R>(
-    cell: &reovim_base::SyncCell<reovim_base::globals_retired::Align8<8>>,
-    f: impl FnOnce(&CStr) -> R,
-) -> R {
-    let ptr: *const u8 = read_global(cell);
-    let cstr = if ptr.is_null() {
-        c""
-    } else {
-        // SAFETY: String option pointers in `globals_retired` point to live NUL-terminated strings.
-        unsafe { CStr::from_ptr(ptr.cast()) }
-    };
-    f(cstr)
-}
-
 #[inline(always)]
 pub fn patterns() -> *mut Pattern {
     spats.with(|cell| cell.as_ptr().cast())
@@ -615,10 +600,6 @@ pub fn last_until() -> &'static AtomicBool {
     &last_t_cmd
 }
 #[inline(always)]
-pub fn cpo() -> *const *mut u8 {
-    globals::p_cpo.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn state() -> *mut i32 {
     globals::State.get().cast()
 }
@@ -689,13 +670,11 @@ pub(super) fn is_hlsearch() -> bool {
 }
 #[inline(always)]
 pub(super) fn cpo_contains(flag: u8) -> bool {
-    with_cstr_global(&globals::p_cpo, |cstr| cstr.to_bytes().contains(&flag))
+    reovim_base::option_values::CPOPTIONS.has_flag(flag)
 }
 #[inline(always)]
 pub(super) fn is_selection_exclusive() -> bool {
-    with_cstr_global(&globals::p_sel, |cstr| {
-        cstr.to_bytes().first() == Some(&b'e')
-    })
+    reovim_base::option_values::SELECTION.first_byte() == b'e'
 }
 #[inline(always)]
 pub(super) fn scrolloff_val() -> i64 {

@@ -42,7 +42,6 @@ macro_rules! global_ptr {
 }
 global_ptr!(cell curwin_ptr, curwin, *mut c_void);
 global_ptr!(cell curbuf_ptr, curbuf, *mut c_void);
-global_ptr!(cell p_enc_ptr, p_enc, *mut u8);
 
 pub(crate) use crate::message::{
     reovim_verbose_enter as verbose_enter, reovim_verbose_leave as verbose_leave,
@@ -173,7 +172,15 @@ pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
     // SAFETY: `spin` is a valid `spellinfo_T` and `enc` is a NUL-terminated encoding name.
     unsafe {
         let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
-        mbyte::convert_setup(conv, enc, *p_enc_ptr()) == FAIL
+        mbyte::convert_setup(
+            conv,
+            enc,
+            reovim_base::option_values::ENCODING
+                .read()
+                .as_ptr()
+                .cast_mut()
+                .cast(),
+        ) == FAIL
     }
 }
 

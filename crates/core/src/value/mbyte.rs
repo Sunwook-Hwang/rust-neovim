@@ -1051,18 +1051,15 @@ fn utf_find_illegal() {
     let fenc_bytes = curbuf.read_cstr_bytes(buf::FILEENCODING);
     if enc_canon_props_bytes(fenc_bytes) & 1 != 0 {
         let encoding = curbuf.read(buf::FILEENCODING);
-        // SAFETY: `p_enc` and `curbuf`'s `b_p_fenc` are live NUL-terminated encoding strings on the main thread.
-        let (from_cstr, to_cstr) = unsafe {
-            let p_enc = *crate::startup::globals_retired::p_enc
-                .get()
-                .cast_const()
-                .cast::<*mut u8>();
-            (
-                (!p_enc.is_null()).then(|| core::ffi::CStr::from_ptr(p_enc.cast())),
-                (!encoding.is_null()).then(|| core::ffi::CStr::from_ptr(encoding.cast())),
-            )
-        };
-        conv.setup(from_cstr, true, to_cstr, true);
+        // SAFETY: `curbuf`'s `b_p_fenc` is null or a live NUL-terminated encoding name.
+        let to_cstr =
+            (!encoding.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(encoding.cast()) });
+        conv.setup(
+            Some(&reovim_base::option_values::ENCODING.read()),
+            true,
+            to_cstr,
+            true,
+        );
     }
     let mut allocated: *mut u8 = ptr::null_mut();
     let mut pos = saved;

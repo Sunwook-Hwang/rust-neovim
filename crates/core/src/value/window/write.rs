@@ -841,9 +841,7 @@ fn buf_write_do_autocmds(
                     && live_buf.read(buf::CHANGED) != 0
                     && !append
                     && (overwriting
-                        || CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                            .to_bytes()
-                            .contains(&b'+'))
+                        || reovim_base::option_values::CPOPTIONS.has_flag(b'+'))
                 {
                     return 0;
                 }
@@ -1231,12 +1229,8 @@ fn buf_write(
             && !bt_nofilename_live(live_buf_init)
             && !filtering
             && (!append
-                || CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                    .to_bytes()
-                    .contains(&b'P'))
-            && CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                .to_bytes()
-                .contains(&b'F')
+                || reovim_base::option_values::CPOPTIONS.has_flag(b'P'))
+            && reovim_base::option_values::CPOPTIONS.has_flag(b'F')
         {
             if crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
                 filename.cast_const().cast(),
@@ -1322,9 +1316,7 @@ fn buf_write(
         let mut old_info = crate::filesystem::Stat::default();
         let mut backup_copy = false;
         let mut destination = ptr::null_mut();
-        let cpo_warn_readonly = CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-            .to_bytes()
-            .contains(&b'W');
+        let cpo_warn_readonly = reovim_base::option_values::CPOPTIONS.has_flag(b'W');
         let success = 'operation: {
             let fname_cstr = (!filename.is_null()).then(|| CStr::from_ptr(filename.cast()));
             if get_fileinfo(
@@ -1407,9 +1399,7 @@ fn buf_write(
             }
             if force
                 && overwriting
-                && !CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                    .to_bytes()
-                    .contains(&b'Z')
+                && !reovim_base::option_values::CPOPTIONS.has_flag(b'Z')
             {
                 live_buf.write(buf::READONLY, 0);
                 reovim_base::editor_globals::set_need_maketitle(1);
@@ -1480,7 +1470,7 @@ fn buf_write(
                 if state.iconv as usize != usize::MAX {
                     state.converted = vec![0u8; size * super::WRITE_ICONV_MULTIPLIER];
                     state.first = true;
-                } else if **super::WRITE_CHARCONVERT != 0 {
+                } else if reovim_base::option_values::CHARCONVERT.first_byte() != 0 {
                     destination = eval_retired::vim_tempname();
                     if destination.is_null() {
                         error.set_translated(Some(c"E214: Can't find temp file for writing"), None);
@@ -2009,9 +1999,7 @@ fn buf_write(
                 && !append
                 && state.conversion_error == 0
                 && (overwriting
-                    || CStr::from_ptr((*super::host::buffer_cpoptions()).cast())
-                        .to_bytes()
-                        .contains(&b'+'))
+                    || reovim_base::option_values::CPOPTIONS.has_flag(b'+'))
             {
                 super::host::unchanged_buffer_full(buffer, true, false);
                 let tick = live_buf.as_ref().changedtick();

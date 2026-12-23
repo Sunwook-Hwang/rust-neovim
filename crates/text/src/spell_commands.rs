@@ -138,8 +138,8 @@ pub fn ex_mkspell(command: LiveExarg<'_>) {
 pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
     // SAFETY: reads process-lifetime `'mkspellmem'` option string and updates spell compression limits.
     unsafe {
-        let Some(limits) = reovim_base::live_state::StringOption::MkSpellMem
-            .with(|msm| parse_mkspellmem(msm.to_bytes()))
+        let Some(limits) =
+            parse_mkspellmem(reovim_base::option_values::MKSPELLMEM.read().to_bytes())
         else {
             return FAIL;
         };

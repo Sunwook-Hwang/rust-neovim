@@ -19,13 +19,6 @@ fn shada() -> *mut *mut u8 {
         .get()
         .cast::<*mut u8>()
 }
-#[inline(always)]
-fn cpoptions() -> *const *mut u8 {
-    crate::startup::globals_retired::p_cpo
-        .get()
-        .cast_const()
-        .cast::<*mut u8>()
-}
 const ALTERNATE_READ: u8 = 97;
 use super::ranges::cur_buffer as buffer;
 use crate::command::ex_cmds_retired::retired_check_fname as check_name;
@@ -99,11 +92,7 @@ pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
     // SAFETY: 'cpoptions', the argument and the buffer names are NUL-terminated, and `e` is the
     // running command.
     let result = unsafe {
-        if !e.arg().is_empty()
-            && core::ffi::CStr::from_ptr((*cpoptions()).cast())
-                .to_bytes()
-                .contains(&ALTERNATE_READ)
-        {
+        if !e.arg().is_empty() && reovim_base::option_values::CPOPTIONS.has_flag(ALTERNATE_READ) {
             super::ex_docmd_retired::setaltfname(e.arg, e.arg, 1);
         }
         crate::fileio::read::readfile(full, short, e.line2, 0, i32::MAX, e.as_mut_ptr(), 0, false)

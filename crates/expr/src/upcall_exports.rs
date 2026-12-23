@@ -109,34 +109,6 @@ table_callback!(
 );
 table_callback!(float_op_wrapper, ee::funcs_retired::float_op_wrapper);
 
-/// # Safety
-/// `text` and `esc_chars` must be valid NUL-terminated strings.
-#[unsafe(export_name = "reovim_upcall_l0_escape_text")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_escape_text(
-    text: *const u8,
-    esc_chars: *const u8,
-    cc: core::ffi::c_char,
-    bsl: bool,
-) -> *mut u8 {
-    unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
-        // SAFETY: forwards to editor allocator.
-        unsafe { crate::allocation::xmalloc(size).cast() }
-    }
-    // SAFETY: caller guarantees `text` and `esc_chars` are NUL-terminated and the message host is live.
-    unsafe {
-        crate::text_unicode::reovim_text_escape(
-            text,
-            esc_chars,
-            cc,
-            bsl,
-            crate::value::expression::text::reovim_rem_backslash,
-            crate::message::host::breaks(),
-            reovim_base::live_state::arabic_shaping(),
-            alloc,
-        )
-    }
-}
-
 e!(
     reovim_upcall_l3_text_fname,
     (c: i32) -> bool,

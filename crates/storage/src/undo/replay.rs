@@ -81,7 +81,7 @@ pub fn undo_command(mut count: i32, redo: bool) {
         undo_sync(true);
         count = 1;
     }
-    let vi = reovim_base::live_state::StringOption::CpOptions.has_flag(b'u');
+    let vi = reovim_base::option_values::CPOPTIONS.has_flag(b'u');
     retired::set_undo_undoes(next_undo_direction(redo, vi, retired::get_undo_undoes()));
     undo_do(count, false, true);
 }

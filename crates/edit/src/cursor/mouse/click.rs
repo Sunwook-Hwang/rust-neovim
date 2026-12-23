@@ -780,12 +780,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         )) = *matched;
                         if (*oap).motion == 1 {
                             reovim_base::editor_globals::set_visual_mode(86);
-                        } else if **crate::startup::globals_retired::p_sel
-                            .get()
-                            .cast_const()
-                            .cast::<*mut u8>()
-                            == b'e'
-                        {
+                        } else if reovim_base::option_values::SELECTION.first_byte() == b'e' {
                             if less(
                                 *position(reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                     *crate::value::window::host::current_win(),
@@ -824,13 +819,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                                 *crate::value::window::host::current_win(),
                             ),
                         ));
-                        if **crate::startup::globals_retired::p_sel
-                            .get()
-                            .cast_const()
-                            .cast::<*mut u8>()
-                            == b'e'
-                            && *p != 0
-                        {
+                        if reovim_base::option_values::SELECTION.first_byte() == b'e' && *p != 0 {
                             (*position(
                                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                     *crate::value::window::host::current_win(),

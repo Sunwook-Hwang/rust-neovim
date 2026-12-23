@@ -20,10 +20,6 @@ pub mod ids {
 pub mod host {
     use super::*;
     #[inline(always)]
-    pub fn fileformats() -> *mut *mut u8 {
-        crate::startup::globals_retired::p_ffs.get().cast()
-    }
-    #[inline(always)]
     pub fn unicode_property() -> crate::unicode::Property {
         crate::value::mbyte::retired::reovim_unicode_property
     }

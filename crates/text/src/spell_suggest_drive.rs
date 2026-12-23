@@ -25,7 +25,6 @@ use reovim_base::{
     garray::{self, GArray},
     hlf::HLF_COUNT,
     libc_ext::fclose,
-    live_state::StringOption,
     text, utf8,
 };
 
@@ -112,7 +111,7 @@ fn parse_sps(mut option: &[u8]) -> Option<(i32, i32)> {
 
 /// Check the 'spellsuggest' option and set the method flags and the limit.
 pub fn check_sps() -> i32 {
-    let parsed = StringOption::SpellSuggest.with(|option| parse_sps(option.to_bytes()));
+    let parsed = parse_sps(reovim_base::option_values::SPELLSUGGEST.read().to_bytes());
     let (flags, limit) = parsed.unwrap_or((SPS_BEST, 9999));
     sps_flags.store(flags, Ordering::Relaxed);
     sps_limit.store(limit, Ordering::Relaxed);
@@ -465,9 +464,10 @@ pub(crate) fn find_suggest(
         }
 
         // Make a copy of 'spellsuggest', because the expression may change it.
-        let sps_copy =
-            reovim_base::live_state::StringOption::SpellSuggest.with(|sps| sps.to_bytes().to_vec());
-        let mut sps_copy = [sps_copy, vec![0]].concat();
+        let mut sps_copy = reovim_base::option_values::SPELLSUGGEST
+            .read()
+            .to_bytes_with_nul()
+            .to_vec();
         // Loop over the items in 'spellsuggest'.
         let mut p = sps_copy.as_mut_ptr();
         while *p != 0 {

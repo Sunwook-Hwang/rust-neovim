@@ -45,12 +45,10 @@ pub(crate) use crate::startup::globals_retired::p_cedit;
 pub(crate) use crate::startup::globals_retired::p_cia;
 pub(crate) use crate::startup::globals_retired::p_cot;
 use crate::startup::globals_retired::p_dir;
-pub(crate) use crate::startup::globals_retired::p_enc;
 pub(crate) use crate::startup::globals_retired::p_ep;
 pub(crate) use crate::startup::globals_retired::p_fcs;
 pub(crate) use crate::startup::globals_retired::p_fenc;
 pub(crate) use crate::startup::globals_retired::p_ff;
-use crate::startup::globals_retired::p_ffs;
 pub(crate) use crate::startup::globals_retired::p_ffu;
 pub(crate) use crate::startup::globals_retired::p_flp;
 use crate::startup::globals_retired::p_ft;
@@ -74,7 +72,6 @@ pub(crate) use crate::startup::globals_retired::p_ruf;
 pub(crate) use crate::startup::globals_retired::p_sbr;
 pub(crate) use crate::startup::globals_retired::p_shada;
 pub(crate) use crate::startup::globals_retired::p_shm;
-pub(crate) use crate::startup::globals_retired::p_sps;
 use crate::startup::globals_retired::p_syn;
 pub(crate) use crate::startup::globals_retired::p_tags;
 use crate::startup::globals_retired::p_tal;
@@ -537,7 +534,10 @@ static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
     p_cdpath.get().cast_const().cast(),
     p_vdir.get().cast_const().cast(),
     p_tags.get().cast_const().cast(),
-    p_sps.get().cast_const().cast(),
+    reovim_base::option_values::SPELLSUGGEST
+        .as_ptr()
+        .cast_const()
+        .cast(),
 ]);
 
 // Immutable tables (values of the C initializers; `kOptCount` = 374,
@@ -1525,10 +1525,6 @@ pub(super) mod host_fns {
         c"E1577: Invalid format string, only one \"%s\" is allowed"
             .as_ptr()
             .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn fileformats() -> *mut *mut u8 {
-        p_ffs.get().cast()
     }
     #[inline(always)]
     pub fn state() -> *const i32 {

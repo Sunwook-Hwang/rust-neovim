@@ -528,7 +528,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_v_set_tv(N, *mut crate::value::Value);
         reovim_upcall_l4e_v_set_type(N, N);
         reovim_upcall_l4e_v_unref_dict(*mut crate::value::Dict);
-        reovim_upcall_l0_escape_text(U, U, core::ffi::c_char, B) -> *mut u8;
         reovim_upcall_l3_text_fname(N) -> B;
         vim_isprintc(N) -> B;
         reovim_upcall_l4e_x_modify_fname(*mut u8, B, *mut usize, *mut *mut u8, *mut *mut u8, *mut usize) -> N;

@@ -330,7 +330,7 @@ fn message(kind: i32, fname: Option<&CStr>, lnum: i32, text: Option<&CStr>) {
                 &[
                     s(fname),
                     s(text),
-                    FormatArg::Bytes(crate::spell_characters::raw_encoding_cstr().to_bytes()),
+                    FormatArg::Bytes(reovim_base::option_values::ENCODING.read().to_bytes()),
                 ],
             );
         }

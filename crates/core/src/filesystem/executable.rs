@@ -202,13 +202,8 @@ fn shell_contains(token: &[u8]) -> bool {
     // SAFETY: Reads the global `'shell'` option pointer on the main thread.
     unsafe {
         CStr::from_ptr(
-            crate::paths::path_tail(
-                *crate::startup::globals_retired::p_sh
-                    .get()
-                    .cast_const()
-                    .cast::<*mut u8>(),
-            )
-            .cast(),
+            crate::paths::path_tail(reovim_base::option_values::SHELL.read().as_ptr().cast())
+                .cast(),
         )
         .to_bytes()
         .windows(token.len())

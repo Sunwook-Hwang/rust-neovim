@@ -308,14 +308,7 @@ fn word_start(p: &mut Position) {
     });
 }
 fn word_end(p: &mut Position) {
-    // SAFETY: Single-threaded editor runtime; `p_sel` is a live optional NUL-terminated option pointer.
-    let sel_exclusive = unsafe {
-        let sel: *const *mut u8 = crate::startup::globals_retired::p_sel
-            .get()
-            .cast_const()
-            .cast();
-        !(*sel).is_null() && **sel == b'e'
-    };
+    let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
     let table = crate::value::window::host::curbuf_live()
         .expect("live curbuf")
         .read(reovim_state::typed_refs::buf::CHARTAB);

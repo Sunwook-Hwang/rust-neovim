@@ -881,8 +881,7 @@ fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
     let text_ptr = text.as_ptr().cast::<u8>();
     // SAFETY: 'cpoptions' is emptied around compile and exec, then restored; updated `program` is stored back.
     unsafe {
-        let saved = *super::eval_host::cpoptions();
-        *super::eval_host::cpoptions() = super::eval_host::empty_option();
+        let _blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
         let options = crate::regex::compile_options_key();
         let mut program = prog.program.get();
         if program.is_null() || prog.embeds_state.get() || prog.options.get() != options {
@@ -911,7 +910,7 @@ fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
             }
         }
         prog.program.set(program);
-        *super::eval_host::cpoptions() = saved;
+
         found
     }
 }

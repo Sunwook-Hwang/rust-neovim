@@ -493,7 +493,11 @@ pub(crate) fn reovim_tag_stream_start(
                         ptr::addr_of_mut!(s.conversion).cast(),
                         enc_cstr.as_mut_ptr(),
                         true,
-                        *super::retired::p_enc_ptr(),
+                        reovim_base::option_values::ENCODING
+                            .read()
+                            .as_ptr()
+                            .cast_mut()
+                            .cast(),
                         true,
                     );
                     false

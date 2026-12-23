@@ -818,8 +818,8 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
                 p == e_ref.arg.add(1) && *e_ref.arg == b'@',
             ) {
                 // The preceding byte belongs to the command prefix even when p equals arg.
-                let cpo = CStr::from_ptr((*native::cpoptions()).cast()).to_bytes();
-                if (!cpo.contains(&(id(27) as u8)) || e_ref.argt & id(19) as u32 == 0)
+                if (!reovim_base::option_values::CPOPTIONS.has_flag(id(27) as u8)
+                    || e_ref.argt & id(19) as u32 == 0)
                     && *p.sub(1) == b'\\'
                 {
                     let tail_len = CStr::from_ptr(p.cast()).count_bytes();
