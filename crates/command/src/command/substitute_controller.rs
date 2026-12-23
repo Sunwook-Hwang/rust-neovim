@@ -12,14 +12,14 @@ use super::{
     substitution::{Flags, Replacement, SubIgnoreCase, parse_sub_flags, reovim_sub_set},
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::reovim_xstrdup,
     command::ex_docmd_retired::{
         dispatch_native,
         filename_native::{set_textlock, textlock},
     },
     decoration::{ApiString, MarkPos},
     ex_eval::reovim_aborting,
-    regex::reovim_regtilde,
+    regex::expand_tildes,
 };
 use core::{
     cell::Cell,
@@ -286,13 +286,10 @@ pub(crate) fn reovim_do_sub(
             SubIgnoreCase::Match => regex.set_ignore_case(false),
         }
         if !is_sub_expr(new_text.to_bytes()) {
-            let expanded = reovim_regtilde(
-                reovim_xstrdup(new_text.as_ptr().cast()),
-                crate::options::magic_isset() as i32,
-                namespace > 0,
-            );
-            new_text = CStr::from_ptr(expanded.cast()).to_owned();
-            reovim_xfree(expanded.cast());
+            let magic = crate::options::magic_isset();
+            if let Some(expanded) = expand_tildes(&new_text, magic, namespace > 0) {
+                new_text = expanded;
+            }
         }
         let mut line2 = e.line2;
         let literal = pattern

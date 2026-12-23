@@ -5781,47 +5781,30 @@ fn expand_regtilde_bytes(
     Ok(out)
 }
 
-fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
-    // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        let source_len = garray::string_len(source);
-        let source_slice = core::slice::from_raw_parts(source, source_len);
-        let expanded = with_previous_sub(|prev_opt| {
-            let prev_slice = prev_opt.unwrap_or(&[]);
-            let arabic = arabic_enabled();
-            expand_regtilde_bytes(source_slice, prev_slice, magic != 0, |b| {
-                cluster_slice(b, arabic)
-            })
-        });
-
-        let (newsub, new_len) = match expanded {
-            Err(RegtildeTooLong) => {
-                sub_too_long();
-                return source;
-            }
-            Ok(None) => (source, source_len),
-            Ok(Some(buf)) if buf.is_empty() => {
-                *source = 0;
-                (source, 0)
-            }
-            Ok(Some(buf)) => (duplicate(&buf), buf.len()),
-        };
-
-        if !preview {
-            let new_slice = if new_len == 0 {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(newsub, new_len)
-            };
-            set_previous_sub(new_slice);
-        }
-        newsub
-    }
+/// Whether a `:substitute` with a new text ran before, so that `~` stands for something.
+pub fn has_previous_replacement() -> bool {
+    with_previous_sub(|previous| previous.is_some())
 }
-/// # Safety
-/// Writable source and previous replacement ownership follow the pinned editor contract.
-pub unsafe extern "C" fn reovim_regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
-    regtilde(source, magic, preview)
+
+/// `source` with each `~` (`\\~` without `magic`) replaced by the previous new text, or `None` when it
+/// has none or the result is too long, which is reported. Unless this is for a `preview`, the result
+/// is the previous new text from now on.
+pub fn expand_tildes(source: &CStr, magic: bool, preview: bool) -> Option<CString> {
+    let source = source.to_bytes();
+    let arabic = arabic_enabled();
+    let expanded = with_previous_sub(|previous| {
+        expand_regtilde_bytes(source, previous.unwrap_or_default(), magic, |rest| {
+            cluster_slice(rest, arabic)
+        })
+    });
+    let Ok(expanded) = expanded else {
+        sub_too_long();
+        return None;
+    };
+    if !preview {
+        set_previous_sub(expanded.as_deref().unwrap_or(source));
+    }
+    expanded.and_then(|text| CString::new(text).ok())
 }
 
 fn reg_equi_class(c: i32) {
@@ -6324,17 +6307,6 @@ pub unsafe extern "C" fn entry_vim_regexec(rmp: *mut Match, line: *const u8, col
 pub unsafe extern "C" fn entry_vim_regexec_nl(rmp: *mut Match, line: *const u8, col: i32) -> bool {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
     unsafe { boundaries::reovim_regex_exec_newlines(rmp, line, col) }
-}
-
-pub mod direct {
-    use super::reovim_regtilde;
-
-    /// # Safety
-    /// Caller supplies a NUL-terminated `source` string.
-    pub unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
-        // SAFETY: uses process-lifetime `reovim_regex_host`.
-        unsafe { reovim_regtilde(source, magic, preview) }
-    }
 }
 
 /// SIMD-accelerated per-line pre-filter extracted from a compiled `NfaProg`.

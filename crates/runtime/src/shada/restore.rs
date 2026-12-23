@@ -9,7 +9,7 @@ use super::{
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark as free_fmark;
 use crate::{
     options::magic_isset,
-    regex::direct::regtilde,
+    regex::{expand_tildes, has_previous_replacement},
     upcalls_l4_eval::{
         reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
         reovim_upcall_l4e_v_get_list as get_vim_var_list,
@@ -116,6 +116,15 @@ fn replacement(mut e: Entry, force: bool) {
         }
         let extra = e.extra;
         e.disarm();
+        // Without a text for `~` to stand for, the remembered text itself loses each `~`.
+        let first = !has_previous_replacement();
+        let text = match expand_tildes(CStr::from_ptr(text.cast()), magic_isset(), false) {
+            Some(expanded) if first => {
+                xfree(text.cast());
+                xstrdup(expanded.as_ptr().cast()).cast()
+            }
+            _ => text,
+        };
         retired_sub_set_replacement(mem::transmute::<
             Replacement,
             crate::value::abi_types::Replacement,
@@ -124,7 +133,6 @@ fn replacement(mut e: Entry, force: bool) {
             timestamp: e.timestamp,
             extra,
         }));
-        regtilde(text, i32::from(magic_isset()), false);
     }
 }
 fn register(mut e: Entry, force: bool) {
