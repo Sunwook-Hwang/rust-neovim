@@ -536,8 +536,8 @@ fn next_search_hl(win: LiveWindow<'_>, mut target: SearchTarget<'_>, n: i32, min
                 || (s.regexp.end[0].line == 0 && s.regexp.end[0].col <= s.regexp.start[0].col)
             {
                 let start = s.regexp.start[0].col;
-                let line_bytes =
-                    CStr::from_ptr(memline::reovim_ml_get_buf(s.buffer, n).cast()).to_bytes();
+                let (line, len) = memline::ml_get_with_length(s.buffer, n);
+                let line_bytes = core::slice::from_raw_parts(line, len.max(0) as usize);
                 let tail = line_tail(line_bytes, start);
                 if tail.is_empty() {
                     s.line = 0;

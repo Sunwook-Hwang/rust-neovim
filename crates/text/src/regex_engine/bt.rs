@@ -501,12 +501,7 @@ pub(super) fn bt_regexec_both(
                 let c = utf8::reovim_utf_ptr2char((*prog).must);
                 let mut s = text.offset(col as isize);
                 loop {
-                    s = if (*r).ic {
-                        cstrchr(s, c)
-                    } else {
-                        find_char(core::ffi::CStr::from_ptr(s.cast()), c)
-                            .map_or(ptr::null_mut(), |idx| s.add(idx))
-                    };
+                    s = cstrchr(s, c);
                     if s.is_null() {
                         break 'execute;
                     }

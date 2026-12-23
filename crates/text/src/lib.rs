@@ -35,4 +35,5 @@ pub mod spell_wordfile;
 pub mod spell_wordlist;
 pub mod spell_wordtree;
 pub mod spell_write;
+mod terminated;
 pub mod upcalls;

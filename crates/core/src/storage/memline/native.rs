@@ -1065,11 +1065,11 @@ pub fn with_buf_line<R>(
     lnum: i32,
     f: impl FnOnce(&[u8]) -> R,
 ) -> R {
-    // SAFETY: `buf` is a live `buf_T` on the main thread; `ml_get_buf` returns a
-    // NUL-terminated line buffer valid until the next memline access on `buf`.
+    // SAFETY: `buf` is a live `buf_T` on the main thread; the line and its length stay valid
+    // until the next memline access on `buf`.
     let bytes = unsafe {
         let ptr = ml_get_buf(buf.as_ptr(), lnum);
-        core::ffi::CStr::from_ptr(ptr.cast()).to_bytes()
+        core::slice::from_raw_parts(ptr, ml_get_buf_len(buf.as_ptr(), lnum).max(0) as usize)
     };
     f(bytes)
 }

@@ -2,6 +2,7 @@
 pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
+use crate::terminated;
 use crate::upcalls::{
     arabic_shaping as regex_arabic_shaping, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
@@ -2268,11 +2269,6 @@ fn find_char_in_slice(slice: &[u8], c: i32) -> Option<usize> {
     memchr::memmem::find(slice, &encoded[..n])
 }
 
-#[inline]
-fn find_char(p: &core::ffi::CStr, c: i32) -> Option<usize> {
-    find_char_in_slice(p.to_bytes(), c)
-}
-
 #[inline(always)]
 #[allow(non_snake_case)]
 fn no_Magic(x: i32) -> i32 {
@@ -2884,9 +2880,8 @@ kernel!(cstrncmp,(a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
     let r = rex();
     let mut result;
     if !(*r).ic {
-        let a_bytes = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
-        let b_bytes = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
-        result = cstr_strncmp_bytes(a_bytes, b_bytes, *n as usize)
+        let len = *n as usize;
+        result = cstr_strncmp_bytes(terminated::prefix(a, len), terminated::prefix(b, len), len)
     } else {
         let mut p = a;
         let mut left = *n;
@@ -3150,12 +3145,12 @@ fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
 }
 
 kernel!(cstrchr,(s:*const u8,c:i32)->*mut u8, {
-    if !(*rex()).ic {
-        return find_char(core::ffi::CStr::from_ptr(s.cast()), c)
-            .map_or(ptr::null_mut(), |idx| s.add(idx).cast_mut());
-    }
-    let len = garray::string_len(s);
-    cstrchr_known_len(s, len, c)
+    let ic = (*rex()).ic;
+    let arabic = arabic_enabled();
+    terminated::settle(s, |text| {
+        find_char_known_len_slice(text, ic, c, arabic).map(|idx| (idx, idx))
+    })
+    .map_or(ptr::null_mut(), |idx| s.add(idx).cast_mut())
 });
 kernel!(init_regexec_multi,(m:*mut MultiMatch,win:*mut c_void,buf:*mut c_void,n:i32)->(), {
     let r = rex();
@@ -4935,66 +4930,64 @@ fn match_literal_tail_slice(haystack: &[u8], needle: &[u8], ic: bool) -> Option<
     Some(b)
 }
 
+/// Finds the first place in `line` where the character `first` and then `text` match, and returns
+/// its start and end. A composing character may not follow.
+fn find_literal(
+    line: &[u8],
+    first: i32,
+    text: &[u8],
+    ic: bool,
+    arabic: bool,
+) -> Option<(usize, usize)> {
+    let first_len = char_bytes(first);
+    let mut col = 0;
+    loop {
+        let mut first_bytes = first_len;
+        if first_bytes > 1 && utf8::byte_length_slice(line.get(col..)?) != first_bytes {
+            first_bytes = char_bytes(fold(first))
+        }
+        let start_off = col + first_bytes;
+        if let Some(consumed) = line
+            .get(start_off..)
+            .and_then(|tail| match_literal_tail_slice(tail, text, ic))
+        {
+            let end_off = start_off + consumed;
+            let next_byte = line.get(end_off).copied().unwrap_or(0);
+            if next_byte < 128 || !iscomposing(utf8::decode_with_length_slice(&line[end_off..]).1) {
+                return Some((col, end_off));
+            }
+        }
+        col += first_len;
+        col += find_char_known_len_slice(line.get(col..)?, ic, first, arabic)?;
+    }
+}
+
 safe_kernel!(find_match_text,(start:&mut i32,first:i32,text:&core::ffi::CStr)->i32, {
     let r = rex();
     let ic = (*r).ic;
-    let mut col = *start;
-    let first_len = char_bytes(first);
-    let text_slice = text.to_bytes();
-    let total_len = if (*r).single.is_null() {
-        line_len((*r).line_number) as usize
+    let arabic = arabic_enabled();
+    let from = (*r).line.offset(*start as isize);
+    let find = |line: &[u8]| find_literal(line, first, text.to_bytes(), ic, arabic);
+    let found = if (*r).single.is_null() {
+        let len = line_len((*r).line_number) - *start;
+        find(core::slice::from_raw_parts(from, len as usize))
     } else {
-        garray::string_len((*r).line)
+        terminated::settle(from, |line| find(line).map(|(start, end)| (end, (start, end))))
     };
-    let line_slice = core::slice::from_raw_parts((*r).line, total_len);
-    loop {
-        let mut first_bytes = first_len;
-        if first_bytes > 1
-            && utf8::byte_length_slice(&line_slice[col as usize..]) != first_bytes
-        {
-            first_bytes = char_bytes(fold(first))
-        }
-        let start_off = col as usize + first_bytes;
-        if let Some(consumed) = line_slice
-            .get(start_off..)
-            .and_then(|tail| match_literal_tail_slice(tail, text_slice, ic))
-        {
-            let end_off = start_off + consumed;
-            let next_byte = line_slice.get(end_off).copied().unwrap_or(0);
-            if next_byte < 128
-                || !iscomposing(utf8::decode_with_length_slice(&line_slice[end_off..]).1)
-            {
-                cleanup_subexpr();
-                if (*r).single.is_null() {
-                    *(*r).startpos = Pos {
-                        line: (*r).line_number,
-                        col,
-                    };
-                    *(*r).endpos = Pos {
-                        line: (*r).line_number,
-                        col: end_off as i32,
-                    };
-                } else {
-                    *(*r).startp = (*r).line.offset(col as isize);
-                    *(*r).endp = (*r).line.add(end_off);
-                }
-                *start = col;
-                return 1;
-            }
-        }
-        col += first_len as i32;
-        if (col as usize) >= total_len {
-            break;
-        }
-        let Some(off) =
-            find_char_known_len_slice(&line_slice[col as usize..], ic, first, arabic_enabled())
-        else {
-            break;
-        };
-        col += off as i32;
+    let Some((match_start, match_end)) = found else {
+        return 0;
+    };
+    cleanup_subexpr();
+    if (*r).single.is_null() {
+        let line = (*r).line_number;
+        *(*r).startpos = Pos { line, col: *start + match_start as i32 };
+        *(*r).endpos = Pos { line, col: *start + match_end as i32 };
+    } else {
+        *(*r).startp = from.add(match_start);
+        *(*r).endp = from.add(match_end);
     }
-    *start = col;
-    0
+    *start += match_start as i32;
+    1
 });
 static NFA_REGTRY_NO_FIRST_COUNT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -5067,18 +5060,24 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
             return result;
         }
     } else if !(*r).icombine && (*p).anchored == 0 && (*p).first_bytes.is_enabled((*r).ic) {
-        let total_len = if (*r).single.is_null() {
-            line_len((*r).line_number) as usize
-        } else {
-            garray::string_len((*r).line)
-        };
-        if col < 0 || (col as usize) >= total_len {
+        if col < 0 {
             return 0;
         }
-        let slice = core::slice::from_raw_parts(
-            (*r).line.offset(col as isize),
-            total_len - col as usize);
-        match (*p).first_bytes.find_in_slice(slice, (*r).ic) {
+        let from = (*r).line.offset(col as isize);
+        let first_bytes = &(*p).first_bytes;
+        let ic = (*r).ic;
+        let found = if (*r).single.is_null() {
+            let len = line_len((*r).line_number) - col;
+            if len <= 0 {
+                return 0;
+            }
+            first_bytes.find_in_slice(core::slice::from_raw_parts(from, len as usize), ic)
+        } else {
+            terminated::settle(from, |text| {
+                first_bytes.find_in_slice(text, ic).map(|off| (off, off))
+            })
+        };
+        match found {
             Some(off) => col += off as i32,
             None => return 0,
         }
