@@ -149,7 +149,8 @@ pub(crate) fn reovim_win_line(
             area: false,
             attr: 0,
         };
-        if column_rows == 0 && draw_text {
+        let line_drawn = column_rows == 0 && draw_text;
+        if line_drawn {
             prepare::reovim_winline_prepare(win_ref, &mut *line, foldtext, &mut preparation);
             reovim_winline_visual(win_ref, &mut *line, current, foldtext, &mut visual);
         }
@@ -261,6 +262,10 @@ pub(crate) fn reovim_win_line(
                 win_ref,
             );
             (text, position) = reload(win_ref, n, offset);
+        } else if line_drawn {
+            // Without a provider to call, the cursor's column must still be settled here, as
+            // `decor_providers_setup` does: once the line is drawn the closed fold decides it.
+            crate::drawline::Screen.validate_virtual_column(win_ref);
         }
         crate::decoration::decor_redraw_line(win_ref.as_live(), n - 1);
         let mut has_decor = crate::decoration::decor_has_more_decorations(n - 1);
