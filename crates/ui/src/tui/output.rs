@@ -1,36 +1,18 @@
 //! Buffer terminal output and flush complete control sequences with cursor visibility updates.
-use super::{Tui, read, write};
+use super::Tui;
 use crate::{
-    decoration::ApiString,
-    ffi::libc_ext::fwrite,
     runtime_rs::uv::os,
-    terminfo::{Param, terminfo_fmt},
+    terminfo::{
+        Param,
+        entries::{Cap, TermCaps},
+        terminfo_fmt,
+    },
 };
-use core::{ffi::CStr, ptr};
+use std::io::Write;
 
+pub(super) const OUTBUF_SIZE: usize = 0xffff;
 const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
 const SYNC_END: &[u8] = b"\x1b[?2026l";
-
-#[repr(C)]
-pub(super) struct Output {
-    pub(super) buf: usize,
-    pub(super) capacity: usize,
-    pub(super) pos: usize,
-    pub(super) alternate: usize,
-    pub(super) defs: usize,
-    pub(super) rgb: usize,
-    pub(super) sync_output: usize,
-    pub(super) invisible: usize,
-    pub(super) busy: usize,
-    pub(super) want_invisible: usize,
-    pub(super) screenshot: usize,
-    pub(super) screen_or_tmux: usize,
-    pub(super) caps: i32,
-    pub(super) normal: i32,
-    pub(super) hide: i32,
-    pub(super) fg: i32,
-    pub(super) bg: i32,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CursorCapKind {
@@ -121,33 +103,145 @@ impl FlushAffixPlan {
     }
 }
 
-pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
-    // SAFETY: Caller passes a live `Tui` instance and valid capability index `what`.
-    unsafe {
-        tui.byte_add(super::retired::output_host().defs)
-            .cast::<*const u8>()
-            .add(what as usize)
-    }
+fn cursor_cap(ti: &TermCaps, kind: CursorCapKind, dst: &mut [u8]) -> usize {
+    let cap = match kind {
+        CursorCapKind::Hide => Cap::CursorInvisible,
+        CursorCapKind::Normal => Cap::CursorNormal,
+    };
+    ti.get(cap).map_or(0, |text| {
+        terminfo_fmt(dst, text, &mut [Param::default(); 9])
+    })
 }
-pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_str(tui: Tui, what: i32, val: *const u8) {
-    // SAFETY: Caller passes a live `Tui` instance, valid capability index `what`, and live `val`.
-    unsafe {
-        *cap(tui, what) = val;
+
+impl Tui {
+    pub(super) fn term_has_truecolor(&self, colorterm: Option<&[u8]>) -> bool {
+        has_truecolor(
+            colorterm,
+            self.ti.has_rgb(),
+            self.ti.has(Cap::SetRgbForeground),
+            self.ti.has(Cap::SetRgbBackground),
+        )
     }
-}
-pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(
-    tui: Tui,
-    what: i32,
-    val: *const u8,
-) {
-    // SAFETY: Caller passes a live `Tui` instance, valid capability index `what`, and live `val`.
-    unsafe {
-        let slot = cap(tui, what);
-        if (*slot).is_null() {
-            *slot = val;
+
+    pub(super) fn terminfo_print(&mut self, what: Cap, params: &mut [Param<'_>; 9]) {
+        let Some(text) = self.ti.get(what).filter(|text| !text.is_empty()) else {
+            return;
+        };
+        if OUTBUF_SIZE - self.bufpos > 128 {
+            // Expansion may mutate the parameter set before running out of space.
+            let mut copy = *params;
+            let n = terminfo_fmt(&mut self.buf[self.bufpos..], text, &mut copy);
+            if n != 0 {
+                self.bufpos += n;
+                return;
+            }
+        }
+        self.flush_buf();
+        if let Some(text) = self.ti.get(what) {
+            self.bufpos += terminfo_fmt(&mut self.buf[self.bufpos..], text, params);
         }
     }
+    pub(super) fn terminfo_print_num(&mut self, what: Cap, n1: i32, n2: i32, n3: i32) {
+        let mut params = [Param::default(); 9];
+        for (param, n) in params.iter_mut().zip([n1, n2, n3]) {
+            *param = Param::number(n.into());
+        }
+        self.terminfo_print(what, &mut params);
+    }
+
+    pub(super) fn out(&mut self, data: &[u8]) {
+        if data.len() > OUTBUF_SIZE - self.bufpos {
+            self.flush_buf();
+            if data.len() > OUTBUF_SIZE {
+                self.flush_with(Some(data));
+                return;
+            }
+        }
+        self.buf[self.bufpos..self.bufpos + data.len()].copy_from_slice(data);
+        self.bufpos += data.len();
+    }
+    pub(super) fn out_fmt(&mut self, args: core::fmt::Arguments<'_>) {
+        let mut buf = StackOut::<128>::new();
+        let _ = core::fmt::Write::write_fmt(&mut buf, args);
+        self.out(buf.as_slice());
+    }
+    pub(super) fn spaces(&mut self, mut left: usize) {
+        loop {
+            let n = left.min(OUTBUF_SIZE - self.bufpos);
+            self.buf[self.bufpos..self.bufpos + n].fill(b' ');
+            self.bufpos += n;
+            left -= n;
+            if left == 0 {
+                return;
+            }
+            self.flush_buf();
+        }
+    }
+
+    pub(super) fn flush_buf(&mut self) {
+        self.flush_with(None);
+    }
+    /// Write out `direct`, or the buffer without it, between the sequences that hide the cursor.
+    fn flush_with(&mut self, direct: Option<&[u8]>) {
+        let body = direct.unwrap_or(&self.buf[..self.bufpos]);
+        let mut visibility = CursorVisibility {
+            invisible: self.is_invisible,
+            busy: self.busy,
+            want_invisible: self.want_invisible,
+            sync_enabled: self.sync_output && self.has_sync_mode,
+        };
+        if !visibility.needs_flush(body.len()) {
+            return;
+        }
+        let mut pre = [0; 32];
+        let mut post = [0; 32];
+        let pre_len = visibility
+            .plan_start()
+            .write_into(&mut pre, |kind, dst| cursor_cap(&self.ti, kind, dst));
+        let post_len = visibility
+            .plan_end()
+            .write_into(&mut post, |kind, dst| cursor_cap(&self.ti, kind, dst));
+        self.is_invisible = visibility.invisible;
+        let parts = [&pre[..pre_len], body, &post[..post_len]];
+        match &mut self.screenshot {
+            None => self.tty.write(&parts, c"flush_buf"),
+            Some(file) => {
+                for part in parts {
+                    let _ = file.write_all(part);
+                }
+            }
+        }
+        self.bufpos = 0;
+    }
+
+    pub(crate) fn set_busy(&mut self, busy: bool) {
+        self.busy = busy;
+    }
+    pub(crate) fn ui_send(&mut self, content: &[u8]) {
+        self.tty.write(&[content], c"tui_ui_send");
+    }
+
+    pub(super) fn terminfo_out(&mut self, what: Cap) {
+        self.terminfo_print(what, &mut [Param::default(); 9]);
+    }
+
+    pub(crate) fn bell(&mut self) {
+        self.out(b"\x07");
+    }
+
+    pub(crate) fn visual_bell(&mut self) {
+        if self.screen_or_tmux {
+            self.out(b"\x1bg");
+        } else {
+            self.out(b"\x1b[?5h");
+            self.flush_buf();
+            os::sleep_ms(100);
+            self.out(b"\x1b[?5l");
+        }
+        self.flush_buf();
+    }
 }
+
 fn colorterm_has_truecolor(colorterm: Option<&[u8]>) -> bool {
     matches!(colorterm, Some(b"truecolor" | b"24bit"))
 }
@@ -159,117 +253,7 @@ fn has_truecolor(
 ) -> bool {
     colorterm_has_truecolor(colorterm) || has_rgb_cap || (has_fg_cap && has_bg_cap)
 }
-pub(super) unsafe extern "C" fn reovim_tui_term_has_truecolor(
-    tui: Tui,
-    colorterm: *const u8,
-) -> bool {
-    // SAFETY: `colorterm` is either null or a live NUL-terminated env string; `tui` is a live TUI instance.
-    let (colorterm_bytes, has_rgb, has_fg, has_bg) = unsafe {
-        let colorterm_bytes = if colorterm.is_null() {
-            None
-        } else {
-            Some(CStr::from_ptr(colorterm.cast()).to_bytes())
-        };
-        let h = super::retired::output_host();
-        (
-            colorterm_bytes,
-            read::<bool>(tui, h.rgb),
-            !(*cap(tui, h.fg)).is_null(),
-            !(*cap(tui, h.bg)).is_null(),
-        )
-    };
-    has_truecolor(colorterm_bytes, has_rgb, has_fg, has_bg)
-}
 
-pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
-    tui: Tui,
-    what: i32,
-    params: *mut [Param; 9],
-) {
-    // SAFETY: Caller passes a live `Tui`, valid capability index `what`, and valid `params`.
-    unsafe {
-        let h = super::retired::output_host();
-        if what as u32 >= h.caps as u32 {
-            std::process::abort();
-        }
-        let text = *cap(tui, what);
-        if text.is_null() || *text == 0 {
-            return;
-        }
-        let pos = read::<usize>(tui, h.pos);
-        if h.capacity.saturating_sub(pos) > 128 {
-            // Expansion may mutate the parameter set before running out of space.
-            let mut copy = *params;
-            let dst = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
-            let range = dst[pos..].as_mut_ptr_range();
-            let n = terminfo_fmt(range.start, range.end, text, &mut copy);
-            if n != 0 {
-                write(tui, h.pos, pos + n);
-                return;
-            }
-        }
-        reovim_tui_flush_buf(tui);
-        let pos = read::<usize>(tui, h.pos);
-        let dst = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
-        let range = dst[pos..].as_mut_ptr_range();
-        let n = terminfo_fmt(range.start, range.end, text, params);
-        write(tui, h.pos, pos + n);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_tui_terminfo_out(tui: Tui, what: i32) {
-    let mut params = [Param::default(); 9];
-    // SAFETY: Caller passes a live `Tui` handle and valid capability index `what`.
-    unsafe {
-        reovim_tui_terminfo_print(tui, what, &mut params);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_tui_terminfo_print_num(
-    tui: Tui,
-    what: i32,
-    n1: i32,
-    n2: i32,
-    n3: i32,
-) {
-    let mut params = [Param::default(); 9];
-    for (param, n) in params.iter_mut().zip([n1, n2, n3]) {
-        *param = Param::number(n.into());
-    }
-    // SAFETY: Caller passes a live `Tui` handle and valid capability index `what`.
-    unsafe {
-        reovim_tui_terminfo_print(tui, what, &mut params);
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_tui_out(tui: Tui, data: *const u8, len: usize) {
-    // SAFETY: Caller passes a live `Tui` and `data` valid for `len` bytes when `len > 0`.
-    unsafe {
-        let h = super::retired::output_host();
-        if len > h.capacity.saturating_sub(read::<usize>(tui, h.pos)) {
-            reovim_tui_flush_buf(tui);
-            if len > h.capacity {
-                write(tui, h.alternate, data.cast_mut());
-                write(tui, h.pos, len);
-                reovim_tui_flush_buf(tui);
-                return;
-            }
-        }
-        let pos = read::<usize>(tui, h.pos);
-        if len != 0 {
-            let src = core::slice::from_raw_parts(data, len);
-            let buf = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
-            buf[pos..pos + len].copy_from_slice(src);
-        }
-        write(tui, h.pos, pos + len);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_tui_out_len(tui: Tui, data: *const u8) {
-    if !data.is_null() {
-        // SAFETY: Caller passes a live `Tui` and a non-null NUL-terminated C string `data`.
-        unsafe {
-            reovim_tui_out(tui, data, CStr::from_ptr(data.cast()).to_bytes().len());
-        }
-    }
-}
 struct StackOut<const N: usize> {
     buf: [u8; N],
     len: usize,
@@ -313,145 +297,6 @@ impl<const N: usize> core::fmt::Write for StackOut<N> {
             self.overflow = Some(v);
         }
         Ok(())
-    }
-}
-
-pub(in crate::tui) unsafe fn out_fmt(tui: Tui, args: core::fmt::Arguments<'_>) {
-    let mut buf = StackOut::<128>::new();
-    let _ = core::fmt::Write::write_fmt(&mut buf, args);
-    let bytes = buf.as_slice();
-    // SAFETY: Caller passes a live `Tui` handle; `bytes` is a valid initialized slice.
-    unsafe {
-        reovim_tui_out(tui, bytes.as_ptr(), bytes.len());
-    }
-}
-
-unsafe fn cursor_cap(tui: Tui, what: i32, buf: &mut [u8]) -> usize {
-    // SAFETY: Caller guarantees `tui` is a live `Tui` and `what` is a valid capability index.
-    unsafe {
-        let text = *cap(tui, what);
-        if text.is_null() {
-            return 0;
-        }
-        let range = buf.as_mut_ptr_range();
-        terminfo_fmt(range.start, range.end, text, &mut [Param::default(); 9])
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
-    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
-    unsafe {
-        let h = super::retired::output_host();
-        let len = read::<usize>(tui, h.pos);
-        let mut visibility = CursorVisibility {
-            invisible: read::<bool>(tui, h.invisible),
-            busy: read::<bool>(tui, h.busy),
-            want_invisible: read::<bool>(tui, h.want_invisible),
-            sync_enabled: read::<bool>(tui, h.sync_output)
-                && read::<bool>(tui, super::retired::modes().sync_mode),
-        };
-        if !visibility.needs_flush(len) {
-            return;
-        }
-        let mut pre = [0; 32];
-        let mut post = [0; 32];
-        let mut data = read::<*mut u8>(tui, h.alternate);
-        if data.is_null() {
-            data = tui.byte_add(h.buf).cast();
-        }
-        let cap_id = |kind| match kind {
-            CursorCapKind::Hide => h.hide,
-            CursorCapKind::Normal => h.normal,
-        };
-        let pre_len = visibility
-            .plan_start()
-            .write_into(&mut pre, |kind, dst| cursor_cap(tui, cap_id(kind), dst));
-        let post_len = visibility
-            .plan_end()
-            .write_into(&mut post, |kind, dst| cursor_cap(tui, cap_id(kind), dst));
-        write(tui, h.invisible, visibility.invisible);
-        let parts = [
-            ApiString {
-                data: pre.as_mut_ptr(),
-                size: pre_len,
-            },
-            ApiString { data, size: len },
-            ApiString {
-                data: post.as_mut_ptr(),
-                size: post_len,
-            },
-        ];
-        let file: Tui = read(tui, h.screenshot);
-        if file.is_null() {
-            super::retired::tui_write(tui, parts.as_ptr(), 3, c"flush_buf".as_ptr().cast());
-        } else {
-            for part in parts {
-                #[cfg(windows)]
-                let size = part.size as u32 as usize;
-                #[cfg(not(windows))]
-                let size = part.size;
-                fwrite(part.data.cast(), size, 1, file);
-            }
-        }
-        write(tui, h.alternate, ptr::null_mut::<u8>());
-        write(tui, h.pos, 0usize);
-    }
-}
-pub unsafe extern "C" fn reovim_tui_busy_start(tui: Tui) {
-    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
-    unsafe {
-        write(tui, super::retired::output_host().busy, true);
-    }
-}
-pub unsafe extern "C" fn reovim_tui_busy_stop(tui: Tui) {
-    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
-    unsafe {
-        write(tui, super::retired::output_host().busy, false);
-    }
-}
-pub unsafe extern "C" fn reovim_tui_bell(tui: Tui) {
-    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
-    unsafe {
-        super::out(tui, b"\x07");
-    }
-}
-pub unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
-    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
-    unsafe {
-        if read::<bool>(tui, super::retired::output_host().screen_or_tmux) {
-            super::out(tui, b"\x1bg");
-        } else {
-            super::out(tui, b"\x1b[?5h");
-            reovim_tui_flush_buf(tui);
-            os::sleep_ms(100);
-            super::out(tui, b"\x1b[?5l");
-        }
-        reovim_tui_flush_buf(tui);
-    }
-}
-pub unsafe extern "C" fn reovim_tui_ui_send(tui: Tui, content: ApiString) {
-    // SAFETY: Caller passes a live `Tui` instance and valid `ApiString` slice.
-    unsafe {
-        super::retired::tui_write(tui, &content, 1, c"tui_ui_send".as_ptr().cast());
-    }
-}
-
-pub(super) unsafe fn spaces(tui: Tui, mut left: usize) {
-    // SAFETY: Caller passes a live `Tui` instance on the UI thread.
-    unsafe {
-        let h = super::retired::output_host();
-        loop {
-            let pos = read::<usize>(tui, h.pos);
-            let copied = left.min(h.capacity.saturating_sub(pos));
-            let buf = core::slice::from_raw_parts_mut(tui.byte_add(h.buf).cast::<u8>(), h.capacity);
-            buf[pos..pos + copied].fill(b' ');
-            write(tui, h.pos, pos + copied);
-            left -= copied;
-            if left == 0 {
-                return;
-            }
-            reovim_tui_flush_buf(tui);
-        }
     }
 }
 

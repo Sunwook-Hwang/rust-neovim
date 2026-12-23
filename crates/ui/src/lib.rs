@@ -30,6 +30,7 @@ pub mod host_tables {
 pub mod api;
 pub mod compositor;
 pub mod drawline;
+mod event_args;
 pub mod grid;
 pub mod help_native;
 pub mod matches;
@@ -50,7 +51,7 @@ pub mod ui_client;
 #[allow(improper_ctypes_definitions)]
 pub mod upcall_exports {
     use crate::script::api_object::{ApiError, ApiString};
-    use crate::tui::retired as tuir;
+    use crate::tui::{from_callback, retired as tuir};
     use crate::ui_client as uc;
     use crate::ui_client::retired as ucr;
     use crate::value::abi_types::UiClientHandler;
@@ -64,8 +65,8 @@ pub mod upcall_exports {
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(
         tui: *mut c_void,
     ) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_enable_extended_underline(tui.cast()) }
+        // SAFETY: the input stream passes its `tui_data`, from the event loop.
+        unsafe { from_callback(tui) }.enable_extended_underline()
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_handle_term_mode")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(
@@ -73,13 +74,13 @@ pub mod upcall_exports {
         mode: i32,
         state: i32,
     ) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_handle_term_mode(tui.cast(), mode, state) }
+        // SAFETY: the input stream passes its `tui_data`, from the event loop.
+        unsafe { from_callback(tui) }.handle_term_mode(mode, state)
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_query_bg_color")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(tui: *mut c_void) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_query_bg_color(tui.cast()) }
+        // SAFETY: the input stream passes its `tui_data`, from the event loop.
+        unsafe { from_callback(tui) }.query_bg_color()
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_set_size")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(
@@ -87,8 +88,8 @@ pub mod upcall_exports {
         width: i32,
         height: i32,
     ) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_set_size(tui.cast(), width, height) }
+        // SAFETY: the input stream passes its `tui_data`, from the event loop.
+        unsafe { from_callback(tui) }.set_size(width, height)
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_startup_timeout")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(timer: *mut c_void) {

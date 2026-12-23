@@ -1,333 +1,266 @@
 //! TUI startup, suspension, shutdown and native event-loop integration.
 use super::{
-    Tui, device, out,
-    output::{self, reovim_tui_terminfo_out as ti},
-    read, render, reovim_tui_mouse_off, reovim_tui_mouse_on, reovim_tui_reset_key_encoding,
-    reovim_tui_set_term_mode, style, write,
+    Tui, device, from_callback, log,
+    state::{activate, deactivate, with_active},
 };
-use crate::runtime_rs::uv::legacy;
 use crate::{
-    allocation::{self, Arena, reovim_arena_finish, reovim_arena_mem_free, xcalloc, xfree},
-    decoration::ApiString,
     event::{loop_state as lp, multiqueue as q, runtime, watchers},
-    grid::tui::Grid,
-    highlight::HlAttrs,
-    input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
+    input::tui::stream::{controller::tinput_init, tinput_destroy, tinput_start, tinput_stop},
+    runtime_rs::uv::legacy,
+    terminfo::entries::{Cap, TermCaps},
     ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
 };
-use core::{ffi::c_void, ptr};
+use core::{ffi::c_void, ptr, time::Duration};
+use std::{ffi::CString, time::Instant};
 
-#[repr(C)]
-pub(super) struct Life {
-    pub(super) loop_: usize,
-    pub(super) winch_handle: usize,
-    pub(super) startup_delay_timer: usize,
-    pub(super) attrs: usize,
-    pub(super) input: usize,
-    pub(super) tk_ti_hook_fn: usize,
-    pub(super) input_loop: usize,
-    pub(super) did_eof: usize,
-    pub(super) in_fd: usize,
-    pub(super) grid: usize,
-    pub(super) term: usize,
-    pub(super) ti: usize,
-    pub(super) rgb: usize,
-    pub(super) width: usize,
-    pub(super) height: usize,
-    pub(super) is_starting: usize,
-    pub(super) stopped: usize,
-    pub(super) url: usize,
-    pub(super) invalid_regions: usize,
-    pub(super) urlbuf: usize,
-    pub(super) output_handle: usize,
-    pub(super) write_loop: usize,
-    pub(super) ti_arena: usize,
-    pub(super) enable_focus_reporting: usize,
-    pub(super) disable_focus_reporting: usize,
-    pub(super) cursor_has_color: usize,
-    pub(super) mouse_enabled_save: usize,
-    pub(super) size: usize,
-    pub(super) ti_size: usize,
-    pub(super) exit_attribute_mode: i32,
-    pub(super) cursor_normal: i32,
-    pub(super) reset_cursor_style: i32,
-    pub(super) keypad_local: i32,
-    pub(super) reset_cursor_color: i32,
-    pub(super) exit_ca_mode: i32,
-    pub(super) winch: i32,
-    pub(super) stop: i32,
-    pub(super) start: unsafe extern "C" fn(Tui),
-}
-use crate::event::stream::entry_stream_set_blocking as stream_set_blocking;
 #[cfg(unix)]
 use crate::ffi::libc_ext::kill;
-use crate::input::tui::stream::controller::tinput_init;
-pub(crate) unsafe extern "C" fn reovim_tui_start(
-    tui_p: *mut Tui,
-    width: *mut i32,
-    height: *mut i32,
-    term: *mut *mut u8,
-    rgb: *mut bool,
-) {
+
+#[cfg(unix)]
+const SIGWINCH: i32 = 28;
+#[cfg(windows)]
+const SIGWINCH: i32 = 0;
+
+#[cfg(target_os = "macos")]
+const SIGSTOP: i32 = 17;
+#[cfg(all(unix, not(target_os = "macos")))]
+const SIGSTOP: i32 = 19;
+
+/// What the UI client needs to attach: the terminal's size, name and color depth.
+pub(crate) struct Started {
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+    pub(crate) term: *mut u8,
+    pub(crate) rgb: bool,
+}
+
+fn main_loop() -> *mut c_void {
+    crate::startup::globals_retired::main_loop.get().cast()
+}
+
+/// Create the TUI, take over the terminal and wait for its first event.
+pub(crate) fn start() -> Started {
+    let loop_ = main_loop();
+    let data = activate(Tui::new(loop_));
+    // SAFETY: `main_loop` is initialized before the UI client runs. The handles live in the box
+    // `activate` leaked, at a stable address, until `free_all_mem`.
     unsafe {
-        let h = super::retired::life_host();
-        let tui = xcalloc(1, h.size);
-        let loop_ = crate::startup::globals_retired::main_loop.get().cast();
-        write(tui, h.is_starting, true);
-        write(tui, h.loop_, loop_);
-        write(tui, h.url, -1i32);
-        let sig = tui.byte_add(h.winch_handle);
-        watchers::reovim_event_signal_signal_watcher_init(loop_, sig, tui);
-        watchers::reovim_event_signal_signal_watcher_start(sig, winch_cb, h.winch);
-        tui.byte_add(h.attrs)
-            .cast::<Vec<HlAttrs>>()
-            .write(vec![super::render::events::DEFAULT_HL_ATTRS]);
-        tui.byte_add(h.invalid_regions)
-            .cast::<Vec<super::render::events::Rect>>()
-            .write(Vec::new());
-        tui.byte_add(h.urlbuf).cast::<Vec<u8>>().write(Vec::new());
-        write(
-            tui,
-            h.tk_ti_hook_fn,
-            device::reovim_tui_tk_ti_getstr
-                as unsafe extern "C" fn(*const u8, *const u8, Tui) -> *const u8,
-        );
-        tui.byte_add(h.grid).cast::<Grid>().write(Grid::new());
-        reovim_tui_terminal_start(tui);
-        let timer = tui.byte_add(h.startup_delay_timer);
+        let tui = from_callback(data.cast());
+        let signal = (&raw mut tui.winch_handle).cast();
+        watchers::reovim_event_signal_signal_watcher_init(loop_, signal, data.cast());
+        watchers::reovim_event_signal_signal_watcher_start(signal, winch_cb, SIGWINCH);
+        tui.input.tk_ti_hook_fn = Some(device::tk_ti_getstr);
+        tui.input.tui_data = data.cast();
+        tui.terminal_start();
+        let timer = (&raw mut tui.startup_delay_timer).cast();
         legacy::init_timer(legacy::raw_loop(loop_), timer);
-        legacy::set_handle_data(timer, tui);
+        legacy::set_handle_data(timer, data.cast());
         legacy::start_timer(timer, legacy::tui_startup_timeout, 100, 0);
-        *tui_p = tui;
         lp::reovim_event_loop_loop_poll_events(loop_, 1);
-        *width = read(tui, h.width);
-        *height = read(tui, h.height);
-        *term = read(tui, h.term);
-        *rgb = read(tui, h.rgb);
+        from_callback(data.cast()).started()
     }
 }
-unsafe extern "C" fn winch_cb(_: Tui, _: i32, tui: Tui) {
-    unsafe {
-        device::reovim_tui_sigwinch_cb(tui);
+
+/// Shut the TUI down once the terminal has answered every outstanding query.
+pub(crate) fn stop() {
+    if with_active(Tui::begin_stop) != Some(true) {
+        return;
     }
-}
-unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
-    unsafe {
-        let h = super::retired::life_host();
-        write(tui, super::retired::modes().attr, -1i32);
-        (h.start)(tui);
-        let input = tui.byte_add(h.input);
-        if read::<Tui>(tui, h.input_loop).is_null() {
-            tinput_init(
-                input,
-                crate::startup::globals_retired::main_loop.get().cast(),
-                tui.byte_add(h.ti),
-            );
-        }
-        device::reovim_tui_guess_size(tui);
-        tinput_start(input);
-    }
-}
-pub(crate) unsafe fn handle_tui_startup_timeout(timer: Tui) {
-    unsafe {
-        reovim_tui_terminal_after_startup(legacy::handle_data(timer));
-    }
-}
-unsafe extern "C" fn reovim_tui_terminal_after_startup(tui: Tui) {
-    unsafe {
-        output::reovim_tui_out_len(
-            tui,
-            read(tui, super::retired::life_host().enable_focus_reporting),
-        );
-        output::reovim_tui_flush_buf(tui);
-    }
-}
-unsafe extern "C" fn reovim_tui_terminfo_disable(tui: Tui) {
-    unsafe {
-        let h = super::retired::life_host();
-        let m = super::retired::modes();
-        if read::<bool>(tui, m.theme) {
-            reovim_tui_set_term_mode(tui, 2031, false);
-        }
-        style::reovim_tui_mode_change(tui, 0);
-        reovim_tui_mouse_off(tui);
-        for cap in [
-            h.exit_attribute_mode,
-            h.cursor_normal,
-            h.reset_cursor_style,
-            h.keypad_local,
-        ] {
-            ti(tui, cap);
-        }
-        reovim_tui_reset_key_encoding(tui);
-        if read::<bool>(tui, m.resize) {
-            reovim_tui_set_term_mode(tui, 2048, false);
-        }
-        if read::<bool>(tui, m.grapheme) {
-            reovim_tui_set_term_mode(tui, 2027, false);
-        }
-        style::reovim_tui_set_title(
-            tui,
-            ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            },
-        );
-        if read::<bool>(tui, h.cursor_has_color) {
-            ti(tui, h.reset_cursor_color);
-        }
-        reovim_tui_set_term_mode(tui, 2004, false);
-        output::reovim_tui_out_len(tui, read(tui, h.disable_focus_reporting));
-        out(tui, b"\x1b[c");
-        output::reovim_tui_flush_buf(tui);
-    }
-}
-unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
-    unsafe {
-        let h = super::retired::life_host();
-        let exit_status = &mut reovim_base::editor_globals::ui_client_exit_status();
-        let error_exit = reovim_base::editor_globals::ui_client_error_exit();
-        if *exit_status == 0 && error_exit > 0 {
-            *exit_status = error_exit;
-        }
-        if *exit_status == error_exit.max(0) {
-            render::reovim_tui_cursor_goto(tui, read::<i32>(tui, h.height) - 1, 0);
-            ti(tui, h.exit_ca_mode);
-        }
-        output::reovim_tui_flush_buf(tui);
-        legacy::reset_tty_mode();
-        legacy::close_handle(tui.byte_add(h.output_handle), None);
-        let loop_ = tui.byte_add(h.write_loop);
-        legacy::run_loop(loop_, runtime::RUN_DEFAULT);
-        if legacy::close_loop(loop_) != 0 {
-            std::process::abort();
-        }
-        reovim_arena_mem_free(reovim_arena_finish(
-            tui.byte_add(h.ti_arena).cast::<Arena>(),
-        ));
-        ptr::write_bytes(tui.byte_add(h.ti).cast::<u8>(), 0, h.ti_size);
-        write(tui, h.term, ptr::null_mut::<u8>());
-    }
-}
-unsafe extern "C" fn reovim_tui_terminal_stop(tui: Tui) {
-    unsafe {
-        tinput_stop(tui.byte_add(super::retired::life_host().input));
-        reovim_tui_terminfo_stop(tui);
-    }
-}
-unsafe extern "C" fn reovim_tui_stop_cb(tui: Tui) {
-    unsafe {
-        write(tui, super::retired::life_host().stopped, true);
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
-    unsafe {
-        let h = super::retired::life_host();
-        if legacy::handle_is_closing(tui.byte_add(h.output_handle)) != 0 {
-            crate::logging::log_cstr(
-                4,
-                ptr::null(),
+    let loop_ = main_loop();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let done = || with_active(|tui| tui.stopped || tui.input.did_eof()).unwrap_or(true);
+    while !done() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            log(
+                3,
                 c"tui_stop",
-                line!(),
-                true,
-                c"TUI already stopped (race?)",
+                format_args!("TUI: timed out waiting for DA1 response"),
             );
-            write(tui, h.stopped, true);
-            return;
+            break;
         }
-        write(
-            tui,
-            super::retired::modes().primary_cb,
-            Some(reovim_tui_stop_cb as unsafe extern "C" fn(Tui)),
-        );
-        reovim_tui_terminfo_disable(tui);
-        let loop_: Tui = read(tui, h.loop_);
-        let mut remaining = 1000i64;
-        let mut before = crate::os_time::reovim_os_hrtime();
-        while !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.did_eof) {
-            let events = read::<*mut q::Queue>(loop_, runtime::LOOP_EVENTS);
+        // SAFETY: `main_loop` outlives the TUI, and no borrow of the TUI is live here.
+        unsafe {
+            let events = *loop_.byte_add(runtime::LOOP_EVENTS).cast::<*mut q::Queue>();
             if !events.is_null() && !q::reovim_multiqueue_empty(events) {
                 q::reovim_multiqueue_process_events(events);
             } else {
-                lp::reovim_event_loop_loop_poll_events(loop_, remaining);
-            }
-            let now = crate::os_time::reovim_os_hrtime();
-            remaining -= ((now - before) / 1_000_000) as i64;
-            before = now;
-            if remaining <= 0 {
-                break;
+                // Round up: a zero timeout would spin until the deadline.
+                let ms = remaining.as_millis() as i64 + 1;
+                lp::reovim_event_loop_loop_poll_events(loop_, ms);
             }
         }
-        if !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.did_eof) {
-            crate::logging::log_cstr(
-                3,
-                ptr::null(),
-                c"tui_stop",
-                line!(),
-                true,
-                c"TUI: timed out waiting for DA1 response",
-            );
-        }
-        write(tui, h.stopped, true);
-        reovim_tui_terminal_stop(tui);
-        stream_set_blocking(read(tui, h.in_fd), true);
-        tinput_destroy(tui.byte_add(h.input));
-        let sig = tui.byte_add(h.winch_handle);
-        watchers::reovim_event_signal_signal_watcher_stop(sig);
-        watchers::reovim_event_signal_signal_watcher_close(sig, None);
-        legacy::close_handle(tui.byte_add(h.startup_delay_timer), None);
     }
+    with_active(Tui::finish_stop);
 }
-pub unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {
-    unsafe {
-        if super::retired::life_host().stop != 0 {
+
+pub(crate) fn free_all_mem() {
+    super::attrs::clear_urls();
+    drop(deactivate());
+}
+
+impl Tui {
+    fn started(&self) -> Started {
+        Started {
+            width: self.width,
+            height: self.height,
+            term: self.term.as_ptr().cast_mut().cast(),
+            rgb: self.rgb,
+        }
+    }
+
+    fn input_ptr(&mut self) -> *mut c_void {
+        (&raw mut self.input).cast()
+    }
+
+    fn terminal_start(&mut self) {
+        self.print_attr_id = -1;
+        self.terminfo_start();
+        let input = self.input_ptr();
+        // SAFETY: `input` and `ti` stay at these addresses until `tinput_destroy`.
+        unsafe {
+            if self.input.loop_.is_null() {
+                let ti = ptr::from_ref(self.ti.entry()).cast_mut().cast();
+                tinput_init(input, main_loop(), ti);
+            }
+            self.guess_size();
+            tinput_start(input);
+        }
+    }
+
+    fn terminal_after_startup(&mut self) {
+        self.out(self.enable_focus_reporting);
+        self.flush_buf();
+    }
+
+    fn terminfo_disable(&mut self) {
+        if self.mode_theme_updates {
+            self.set_term_mode(2031, false);
+        }
+        self.mode_change(0);
+        self.mouse_off();
+        for cap in [
+            Cap::ExitAttributeMode,
+            Cap::CursorNormal,
+            Cap::ResetCursorStyle,
+            Cap::KeypadLocal,
+        ] {
+            self.terminfo_out(cap);
+        }
+        self.reset_key_encoding();
+        if self.mode_resize_events {
+            self.set_term_mode(2048, false);
+        }
+        if self.mode_grapheme_clusters {
+            self.set_term_mode(2027, false);
+        }
+        self.set_title(b"");
+        if self.cursor_has_color {
+            self.terminfo_out(Cap::ResetCursorColor);
+        }
+        self.set_term_mode(2004, false);
+        self.out(self.disable_focus_reporting);
+        self.out(b"\x1b[c");
+        self.flush_buf();
+    }
+
+    fn terminal_stop(&mut self) {
+        // SAFETY: `tinput_start` ran on this input.
+        unsafe { tinput_stop(self.input_ptr()) };
+        let exit_status = reovim_base::editor_globals::ui_client_exit_status();
+        let error_exit = reovim_base::editor_globals::ui_client_error_exit();
+        let exit_status = if exit_status == 0 {
+            error_exit.max(0)
+        } else {
+            exit_status
+        };
+        if exit_status == error_exit.max(0) {
+            self.cursor_goto(self.height - 1, 0);
+            self.terminfo_out(Cap::ExitCaMode);
+        }
+        self.flush_buf();
+        legacy::reset_tty_mode();
+        self.tty.close();
+        self.ti = TermCaps::new();
+    }
+
+    /// Ask the terminal for a last response. `false` when the TUI has already stopped.
+    fn begin_stop(&mut self) -> bool {
+        if self.tty.is_closing() {
+            log(4, c"tui_stop", format_args!("TUI already stopped (race?)"));
+            self.stopped = true;
+            return false;
+        }
+        self.input.primary_device_attr_cb = Some(stop_cb);
+        self.terminfo_disable();
+        true
+    }
+
+    fn finish_stop(&mut self) {
+        self.stopped = true;
+        self.terminal_stop();
+        self.input.set_blocking(true);
+        let signal = (&raw mut self.winch_handle).cast();
+        // SAFETY: `start` initialized the input and both handles, and this runs once.
+        unsafe {
+            tinput_destroy(self.input_ptr());
+            watchers::reovim_event_signal_signal_watcher_stop(signal);
+            watchers::reovim_event_signal_signal_watcher_close(signal, None);
+            legacy::close_handle((&raw mut self.startup_delay_timer).cast(), None);
+        }
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped
+    }
+
+    pub(crate) fn suspend(&mut self) {
+        if cfg!(unix) {
             reovim_ui_client_detach();
-            write(
-                tui,
-                super::retired::life_host().mouse_enabled_save,
-                read::<bool>(tui, super::retired::modes().mouse),
-            );
-            write(
-                tui,
-                super::retired::modes().primary_cb,
-                Some(reovim_tui_suspend_cb as unsafe extern "C" fn(Tui)),
-            );
-            reovim_tui_terminfo_disable(tui);
+            self.mouse_enabled_save = self.mouse_enabled;
+            self.input.primary_device_attr_cb = Some(suspend_cb);
+            self.terminfo_disable();
         }
     }
-}
-unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
-    unsafe {
-        let h = super::retired::life_host();
-        reovim_tui_terminal_stop(tui);
-        stream_set_blocking(read(tui, h.in_fd), true);
+
+    fn stop_and_resume(&mut self) {
+        self.terminal_stop();
+        self.input.set_blocking(true);
         #[cfg(unix)]
-        kill(0, h.stop);
-        reovim_tui_terminal_start(tui);
-        reovim_tui_terminal_after_startup(tui);
-        if read::<bool>(tui, h.mouse_enabled_save) {
-            reovim_tui_mouse_on(tui);
+        // SAFETY: a plain signal to this process group; execution continues here on SIGCONT.
+        unsafe {
+            kill(0, SIGSTOP);
         }
-        stream_set_blocking(read(tui, h.in_fd), false);
-        reovim_ui_client_attach(
-            read(tui, h.width),
-            read(tui, h.height),
-            read(tui, h.term),
-            read(tui, h.rgb),
-        );
+        self.terminal_start();
+        self.terminal_after_startup();
+        if self.mouse_enabled_save {
+            self.mouse_on();
+        }
+        self.input.set_blocking(false);
+        let Started {
+            width,
+            height,
+            term,
+            rgb,
+        } = self.started();
+        // SAFETY: `term` is this TUI's terminal name, copied by the request.
+        unsafe { reovim_ui_client_attach(width, height, term, rgb) };
     }
 }
-pub(crate) unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
-    unsafe {
-        let h = super::retired::life_host();
-        ptr::drop_in_place(tui.byte_add(h.grid).cast::<Grid>());
-        ptr::drop_in_place(
-            tui.byte_add(h.invalid_regions)
-                .cast::<Vec<super::render::events::Rect>>(),
-        );
-        super::attrs::clear_urls();
-        ptr::drop_in_place(tui.byte_add(h.attrs).cast::<Vec<HlAttrs>>());
-        ptr::drop_in_place(tui.byte_add(h.urlbuf).cast::<Vec<u8>>());
-        xfree(tui);
-    }
+
+unsafe extern "C" fn winch_cb(_: *mut c_void, _: i32, data: *mut c_void) {
+    // SAFETY: the watcher's data is the TUI that owns it, and signals arrive from the event loop.
+    unsafe { from_callback(data) }.sigwinch();
+}
+pub(crate) unsafe fn handle_tui_startup_timeout(timer: *mut c_void) {
+    // SAFETY: `start` set the timer's data to the TUI that owns it.
+    unsafe { from_callback(legacy::handle_data(timer)) }.terminal_after_startup();
+}
+unsafe extern "C" fn stop_cb(data: *mut c_void) {
+    // SAFETY: the input stream passes its `tui_data`, from the event loop.
+    unsafe { from_callback(data) }.stopped = true;
+}
+unsafe extern "C" fn suspend_cb(data: *mut c_void) {
+    // SAFETY: the input stream passes its `tui_data`, from the event loop.
+    unsafe { from_callback(data) }.stop_and_resume();
 }

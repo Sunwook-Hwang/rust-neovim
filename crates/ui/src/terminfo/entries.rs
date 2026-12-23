@@ -1,15 +1,13 @@
 //! Terminal families, optional database capabilities, and the verbose startup report.
 use super::reader::Terminfo;
 use crate::{
-    allocation::{Arena, reovim_arena_strdup},
-    decoration::ApiString,
-    format::output::Builder,
-    value::expression::text::reovim_kv_transstr,
+    decoration::ApiString, format::output::Builder, value::expression::text::reovim_kv_transstr,
 };
 use core::{
     ffi::{CStr, c_char},
     ptr,
 };
+use std::ffi::CString;
 
 pub(super) const CAPS: usize = 49;
 pub(super) const STANDARD: usize = 41;
@@ -18,6 +16,7 @@ pub(super) const FKEYS: usize = 63;
 pub(super) type Text = *const c_char;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Entry {
     pub(crate) bce: bool,
     pub(super) rgb: bool,
@@ -29,10 +28,9 @@ pub(crate) struct Entry {
     pub(super) keys: [[Text; 2]; KEYS],
     pub(super) fkeys: [Text; FKEYS],
 }
-#[repr(C)]
 pub(super) struct Builtin {
-    pub(super) name: Text,
-    pub(super) entry: *const Entry,
+    pub(super) name: &'static CStr,
+    pub(super) entry: &'static Entry,
 }
 #[repr(C)]
 pub(super) struct Database {
@@ -44,7 +42,7 @@ pub(super) struct Database {
     pub(super) caps: [i32; STANDARD],
     pub(super) keys: [[i32; 2]; KEYS],
     pub(super) fkeys: [i32; FKEYS],
-    pub(super) ext_names: [Text; CAPS - STANDARD],
+    pub(super) ext_names: [&'static CStr; CAPS - STANDARD],
 }
 
 pub(crate) fn family(term: &[u8], name: &[u8]) -> bool {
@@ -62,38 +60,105 @@ unsafe extern "C" fn terminfo_is_term_family(term: Text, name: Text) -> bool {
         }
 }
 
-pub(crate) unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
+pub(crate) fn is_bsd_console(_term: &[u8]) -> bool {
     #[cfg(any(
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly"
     ))]
-    if !_term.is_null() {
-        let term = unsafe { CStr::from_ptr(_term) };
-        if matches!(term.to_bytes(), b"vt220" | b"vt100") {
-            return true;
-        }
-        #[cfg(target_os = "freebsd")]
-        if term == c"xterm" {
-            return unsafe {
-                crate::environment::reovim_os_env_exists(c"XTERM_VERSION".as_ptr().cast(), true)
-            };
-        }
+    if matches!(_term, b"vt220" | b"vt100") {
+        return true;
+    }
+    #[cfg(target_os = "freebsd")]
+    if _term == b"xterm" {
+        return std::env::var_os("XTERM_VERSION").is_some_and(|version| !version.is_empty());
     }
     false
 }
 
-pub(crate) unsafe extern "C" fn terminfo_from_builtin(
-    term: Text,
-    termname: *mut Text,
-) -> *const Entry {
-    unsafe {
-        let term = if term.is_null() {
-            &[][..]
-        } else {
-            CStr::from_ptr(term).to_bytes()
-        };
+/// Capability slots, in `Entry::caps` order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub(crate) enum Cap {
+    CarriageReturn,
+    ChangeScrollRegion,
+    ClearScreen,
+    ClrEol,
+    ClrEos,
+    CursorAddress,
+    CursorDown,
+    CursorInvisible,
+    CursorLeft,
+    CursorHome,
+    CursorNormal,
+    CursorUp,
+    CursorRight,
+    DeleteLine,
+    EnterBlinkMode,
+    EnterBoldMode,
+    EnterCaMode,
+    EnterDimMode,
+    EnterItalicsMode,
+    EnterReverseMode,
+    EnterSecureMode,
+    EnterStandoutMode,
+    EnterUnderlineMode,
+    EraseChars,
+    ExitAttributeMode,
+    ExitCaMode,
+    FromStatusLine,
+    InsertLine,
+    KeypadLocal,
+    KeypadXmit,
+    ParmDeleteLine,
+    ParmDownCursor,
+    ParmInsertLine,
+    ParmLeftCursor,
+    ParmRightCursor,
+    ParmUpCursor,
+    SetABackground,
+    SetAForeground,
+    SetAttributes,
+    SetLrMargin,
+    ToStatusLine,
+    ResetCursorStyle,
+    SetCursorStyle,
+    EnterStrikethroughMode,
+    SetRgbForeground,
+    SetRgbBackground,
+    SetCursorColor,
+    ResetCursorColor,
+    SetUnderlineStyle,
+}
+
+/// The capabilities of the running terminal: the C-layout table libtermkey reads, and the
+/// storage behind every string that did not come from a static table.
+pub(crate) struct TermCaps {
+    entry: Entry,
+    owned: Vec<CString>,
+}
+
+impl TermCaps {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entry: Entry {
+                bce: false,
+                rgb: false,
+                underline: false,
+                max_colors: 0,
+                lines: 0,
+                columns: 0,
+                caps: [ptr::null(); CAPS],
+                keys: [[ptr::null(); 2]; KEYS],
+                fkeys: [ptr::null(); FKEYS],
+            },
+            owned: Vec::new(),
+        }
+    }
+
+    /// The built-in entry that fits `term`, and its name.
+    pub(crate) fn from_builtin(term: &[u8]) -> (Self, &'static CStr) {
         let term = match term {
             b"xterm-ghostty" => &b"ghostty"[..],
             _ if [b"iterm2".as_slice(), b"iTerm.app", b"iTerm2.app"]
@@ -107,72 +172,106 @@ pub(crate) unsafe extern "C" fn terminfo_from_builtin(
         };
         let selected = super::retired::reovim_ti_builtins
             .iter()
-            .find(|e| {
-                let name = CStr::from_ptr(e.name).to_bytes();
-                if name == b"ghostty" {
-                    term == name
-                } else {
-                    family(term, name)
-                }
+            .find(|e| match e.name.to_bytes() {
+                b"ghostty" => term == b"ghostty",
+                name => family(term, name),
             })
             .unwrap_or(&super::retired::reovim_ti_builtins[0]);
-        *termname = selected.name;
-        selected.entry
+        let caps = Self {
+            entry: *selected.entry,
+            owned: Vec::new(),
+        };
+        (caps, selected.name)
     }
-}
 
-pub(crate) unsafe extern "C" fn terminfo_from_database(
-    ti: *mut Entry,
-    name: Text,
-    arena: *mut Arena,
-) -> bool {
-    unsafe {
-        let Some(db) = super::retired::reovim_ti_database.0.as_ref() else {
-            return false;
-        };
-        let Some(term) = Terminfo::from_term(CStr::from_ptr(name).to_bytes()) else {
-            return false;
-        };
-        let copy = |s: Option<&CStr>| -> Text {
-            match s {
-                None => ptr::null(),
-                Some(s) => reovim_arena_strdup(arena, s.as_ptr().cast()).cast(),
-            }
-        };
-        (*ti).bce = term.get_bool(db.bce);
-        (*ti).max_colors = term.get_num(db.max_colors);
-        (*ti).lines = term.get_num(db.lines);
-        (*ti).columns = term.get_num(db.columns);
-        (*ti).rgb = false;
-        (*ti).underline = false;
+    /// The system terminfo entry for `name`.
+    pub(crate) fn from_database(name: &[u8]) -> Option<Self> {
+        let db = super::retired::reovim_ti_database;
+        let term = Terminfo::from_term(name)?;
+        let mut this = Self::new();
+        this.entry.bce = term.get_bool(db.bce);
+        this.entry.max_colors = term.get_num(db.max_colors);
+        this.entry.lines = term.get_num(db.lines);
+        this.entry.columns = term.get_num(db.columns);
         for name in term.ext_bool_names() {
             match name.to_bytes() {
-                b"Tc" | b"RGB" => (*ti).rgb = true,
-                b"Su" => (*ti).underline = true,
+                b"Tc" | b"RGB" => this.entry.rgb = true,
+                b"Su" => this.entry.underline = true,
                 _ => {}
             }
         }
         for (i, &id) in db.caps.iter().enumerate() {
-            (*ti).caps[i] = copy(term.get_str(id));
+            this.entry.caps[i] = this.keep(term.get_str(id));
         }
         for (i, &cap) in db.ext_names.iter().enumerate() {
-            let cap = CStr::from_ptr(cap);
             if let Some((_, value)) = term.ext_strs().find(|&(name, _)| name == cap) {
-                (*ti).caps[STANDARD + i] = copy(value);
+                this.entry.caps[STANDARD + i] = this.keep(value);
             }
         }
         for (i, &[key, shift]) in db.keys.iter().enumerate() {
             if let Some(data) = term.get_str(key) {
-                (*ti).keys[i][0] = copy(Some(data));
+                this.entry.keys[i][0] = this.keep(Some(data));
                 if shift != db.no_shift {
-                    (*ti).keys[i][1] = copy(term.get_str(shift));
+                    this.entry.keys[i][1] = this.keep(term.get_str(shift));
                 }
             }
         }
         for (i, &key) in db.fkeys.iter().enumerate() {
-            (*ti).fkeys[i] = copy(term.get_str(key));
+            this.entry.fkeys[i] = this.keep(term.get_str(key));
         }
-        true
+        Some(this)
+    }
+
+    fn keep(&mut self, text: Option<&CStr>) -> Text {
+        text.map_or(ptr::null(), |text| {
+            self.owned.push(text.to_owned());
+            self.owned[self.owned.len() - 1].as_ptr()
+        })
+    }
+
+    pub(crate) fn entry(&self) -> &Entry {
+        &self.entry
+    }
+    pub(crate) fn has_rgb(&self) -> bool {
+        self.entry.rgb
+    }
+    /// The size the entry declares, as `(lines, columns)`.
+    pub(crate) fn size(&self) -> (i32, i32) {
+        (self.entry.lines, self.entry.columns)
+    }
+    pub(crate) fn set_bce(&mut self, bce: bool) {
+        self.entry.bce = bce;
+    }
+    pub(crate) fn set_max_colors(&mut self, colors: i32) {
+        self.entry.max_colors = colors;
+    }
+
+    pub(crate) fn has(&self, cap: Cap) -> bool {
+        !self.entry.caps[cap as usize].is_null()
+    }
+    pub(crate) fn get(&self, cap: Cap) -> Option<&[u8]> {
+        let text = self.entry.caps[cap as usize];
+        // SAFETY: `caps` is private to this module and `retired`, which store only NUL-terminated
+        // strings that are static or held by `owned` for as long as `self` lives.
+        (!text.is_null()).then(|| unsafe { CStr::from_ptr(text) }.to_bytes())
+    }
+    pub(crate) fn set(&mut self, cap: Cap, text: Option<&'static CStr>) {
+        self.entry.caps[cap as usize] = text.map_or(ptr::null(), CStr::as_ptr);
+    }
+    pub(crate) fn set_if_missing(&mut self, cap: Cap, text: &'static CStr) {
+        if !self.has(cap) {
+            self.set(cap, Some(text));
+        }
+    }
+    /// Replace a present capability with `edit` of its text; `None` leaves it alone.
+    pub(crate) fn rewrite(&mut self, cap: Cap, edit: impl FnOnce(&[u8]) -> Option<&[u8]>) {
+        let text = self
+            .get(cap)
+            .and_then(edit)
+            .and_then(|text| CString::new(text).ok());
+        if let Some(text) = text {
+            self.entry.caps[cap as usize] = self.keep(Some(&text));
+        }
     }
 }
 

@@ -12,12 +12,6 @@ pub struct SyncText(pub Text);
 // SAFETY: pointers name static NUL-terminated string literals.
 unsafe impl Sync for SyncText {}
 
-/// Wrapper for `*const Database` exported as `reovim_ti_database`.
-#[repr(transparent)]
-pub struct DatabasePtr(pub *const Database);
-// SAFETY: pointer names the immutable static `UNIBI` table.
-unsafe impl Sync for DatabasePtr {}
-
 // SAFETY: `Entry`, `Builtin`, and `Database` hold only immutable static pointers and scalars.
 unsafe impl Sync for Entry {}
 unsafe impl Sync for Builtin {}
@@ -2315,68 +2309,68 @@ static VTPCON_TERMINFO: Entry = Entry {
 
 pub static reovim_ti_builtins: [Builtin; 16] = [
     Builtin {
-        name: c"ansi".as_ptr(),
-        entry: &raw const ANSI_TERMINFO,
+        name: c"ansi",
+        entry: &ANSI_TERMINFO,
     },
     Builtin {
-        name: c"ghostty".as_ptr(),
-        entry: &raw const GHOSTTY_TERMINFO,
+        name: c"ghostty",
+        entry: &GHOSTTY_TERMINFO,
     },
     Builtin {
-        name: c"xterm".as_ptr(),
-        entry: &raw const XTERM_TERMINFO,
+        name: c"xterm",
+        entry: &XTERM_TERMINFO,
     },
     Builtin {
-        name: c"screen".as_ptr(),
-        entry: &raw const SCREEN_TERMINFO,
+        name: c"screen",
+        entry: &SCREEN_TERMINFO,
     },
     Builtin {
-        name: c"tmux".as_ptr(),
-        entry: &raw const TMUX_TERMINFO,
+        name: c"tmux",
+        entry: &TMUX_TERMINFO,
     },
     Builtin {
-        name: c"rxvt".as_ptr(),
-        entry: &raw const RXVT_TERMINFO,
+        name: c"rxvt",
+        entry: &RXVT_TERMINFO,
     },
     Builtin {
-        name: c"putty".as_ptr(),
-        entry: &raw const PUTTY_TERMINFO,
+        name: c"putty",
+        entry: &PUTTY_TERMINFO,
     },
     Builtin {
-        name: c"linux".as_ptr(),
-        entry: &raw const LINUX_TERMINFO,
+        name: c"linux",
+        entry: &LINUX_TERMINFO,
     },
     Builtin {
-        name: c"interix".as_ptr(),
-        entry: &raw const INTERIX_TERMINFO,
+        name: c"interix",
+        entry: &INTERIX_TERMINFO,
     },
     Builtin {
-        name: c"iterm".as_ptr(),
-        entry: &raw const ITERM_TERMINFO,
+        name: c"iterm",
+        entry: &ITERM_TERMINFO,
     },
     Builtin {
-        name: c"st".as_ptr(),
-        entry: &raw const ST_TERMINFO,
+        name: c"st",
+        entry: &ST_TERMINFO,
     },
     Builtin {
-        name: c"vte".as_ptr(),
-        entry: &raw const VTE_TERMINFO,
+        name: c"vte",
+        entry: &VTE_TERMINFO,
     },
     Builtin {
-        name: c"cygwin".as_ptr(),
-        entry: &raw const CYGWIN_TERMINFO,
+        name: c"cygwin",
+        entry: &CYGWIN_TERMINFO,
     },
     Builtin {
-        name: c"win32con".as_ptr(),
-        entry: &raw const WIN32CON_TERMINFO,
+        name: c"win32con",
+        entry: &WIN32CON_TERMINFO,
     },
     Builtin {
-        name: c"conemu".as_ptr(),
-        entry: &raw const CONEMU_TERMINFO,
+        name: c"conemu",
+        entry: &CONEMU_TERMINFO,
     },
     Builtin {
-        name: c"vtpcon".as_ptr(),
-        entry: &raw const VTPCON_TERMINFO,
+        name: c"vtpcon",
+        entry: &VTPCON_TERMINFO,
     },
 ];
 
@@ -2553,15 +2547,8 @@ static UNIBI: Database = Database {
         346, 347, 348, 349, 350, 351, 352, 353, 354,
     ],
     ext_names: [
-        c"Se".as_ptr(),
-        c"Ss".as_ptr(),
-        c"smxx".as_ptr(),
-        c"setrgbf".as_ptr(),
-        c"setrgbb".as_ptr(),
-        c"Cs".as_ptr(),
-        c"Cr".as_ptr(),
-        c"Smulx".as_ptr(),
+        c"Se", c"Ss", c"smxx", c"setrgbf", c"setrgbb", c"Cs", c"Cr", c"Smulx",
     ],
 };
 
-pub static reovim_ti_database: DatabasePtr = DatabasePtr(&raw const UNIBI);
+pub static reovim_ti_database: &Database = &UNIBI;

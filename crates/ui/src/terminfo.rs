@@ -34,36 +34,40 @@ use core::{
     slice::Iter,
 };
 
+/// One capability parameter: a number, plus the text a `%s` conversion prints.
 #[derive(Clone, Copy, Default)]
-#[repr(C)]
-pub(crate) struct Param {
+pub(crate) struct Param<'a> {
     num: c_long,
-    pub(crate) string: *const u8,
+    string: Option<&'a [u8]>,
 }
 
-impl Param {
+impl<'a> Param<'a> {
     pub(crate) const fn number(num: c_long) -> Self {
+        Self { num, string: None }
+    }
+
+    pub(crate) const fn text(text: &'a [u8]) -> Self {
         Self {
-            num,
-            string: ptr::null(),
+            num: 0,
+            string: Some(text),
         }
     }
 }
 
 #[derive(Default)]
-struct Stack {
-    items: [Param; 20],
+struct Stack<'a> {
+    items: [Param<'a>; 20],
     len: usize,
 }
 
-impl Stack {
-    fn push(&mut self, value: Param) -> Option<()> {
+impl<'a> Stack<'a> {
+    fn push(&mut self, value: Param<'a>) -> Option<()> {
         *self.items.get_mut(self.len)? = value;
         self.len += 1;
         Some(())
     }
 
-    fn pop(&mut self) -> Param {
+    fn pop(&mut self) -> Param<'a> {
         if self.len == 0 {
             return Param::number(0);
         }
@@ -300,7 +304,7 @@ fn skip_branch(input: &mut Iter<'_, u8>, stop_at_else: bool) {
     }
 }
 
-fn expand(out: &mut Output<'_>, text: &[u8], params: &mut [Param; 9]) -> Option<usize> {
+fn expand<'a>(out: &mut Output<'_>, text: &[u8], params: &mut [Param<'a>; 9]) -> Option<usize> {
     let mut input = text.iter();
     let mut stack = Stack::default();
     let mut variables = [0; 52];
@@ -318,21 +322,13 @@ fn expand(out: &mut Output<'_>, text: &[u8], params: &mut [Param; 9]) -> Option<
         match spec.code {
             b'c' => out.ochar(stack.pop().num as u8)?,
             b's' => {
-                let value = stack.pop().string;
-                if !value.is_null() {
-                    // SAFETY: non-null terminfo string parameters are NUL-terminated C strings.
-                    let bytes = unsafe { CStr::from_ptr(value.cast()).to_bytes() };
-                    out.string_bytes(spec, bytes)?;
+                if let Some(text) = stack.pop().string {
+                    out.string_bytes(spec, text)?;
                 }
             }
             b'd' | b'o' | b'x' | b'X' => out.onum(spec, stack.pop().num)?,
             b'l' => {
-                let string = stack.pop().string;
-                let len = if string.is_null() {
-                    0
-                } else {
-                    unsafe { CStr::from_ptr(string.cast()).to_bytes().len() as c_long }
-                };
+                let len = stack.pop().string.map_or(0, |text| text.len() as c_long);
                 stack.push(Param::number(len))?;
             }
             b'p' => {
@@ -422,23 +418,9 @@ fn expand(out: &mut Output<'_>, text: &[u8], params: &mut [Param; 9]) -> Option<
     Some(out.len)
 }
 
-pub(crate) unsafe extern "C" fn terminfo_fmt(
-    start: *mut u8,
-    end: *mut u8,
-    text: *const u8,
-    params: *mut [Param; 9],
-) -> usize {
-    unsafe {
-        let cap = end.offset_from_unsigned(start);
-        let buf = core::slice::from_raw_parts_mut(start, cap);
-        let mut out = Output::new(buf);
-        expand(
-            &mut out,
-            CStr::from_ptr(text.cast()).to_bytes(),
-            &mut *params,
-        )
-        .unwrap_or(0)
-    }
+/// Expand `text` into `dst`. Returns the length written, or 0 when it does not fit.
+pub(crate) fn terminfo_fmt(dst: &mut [u8], text: &[u8], params: &mut [Param<'_>; 9]) -> usize {
+    expand(&mut Output::new(dst), text, params).unwrap_or(0)
 }
 
 #[cfg(test)]

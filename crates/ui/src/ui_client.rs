@@ -13,7 +13,6 @@ use core::{ffi::c_void, ptr};
 /// Safe Rust runtime state for UI client TUI/restart bookkeeping, replacing all 7 raw `SyncCell`
 /// globals in `ui_client_retired.rs`.
 struct UiClientState {
-    tui: *mut c_void,
     tui_width: i32,
     tui_height: i32,
     tui_term: *mut u8,
@@ -25,7 +24,6 @@ struct UiClientState {
 impl UiClientState {
     const fn new() -> Self {
         Self {
-            tui: ptr::null_mut(),
             tui_width: 0,
             tui_height: 0,
             tui_term: c"".as_ptr().cast_mut().cast(),
@@ -44,8 +42,7 @@ impl UiClientState {
         self.tui_height = height;
     }
 
-    fn set_started(&mut self, tui: *mut c_void, width: i32, height: i32, term: *mut u8, rgb: bool) {
-        self.tui = tui;
+    fn set_started(&mut self, width: i32, height: i32, term: *mut u8, rgb: bool) {
         self.tui_width = width;
         self.tui_height = height;
         self.tui_term = term;
@@ -94,11 +91,6 @@ std::thread_local! {
 #[inline]
 fn with_client_state<R>(f: impl FnOnce(&mut UiClientState) -> R) -> R {
     CLIENT_STATE.with(|s| f(&mut s.borrow_mut()))
-}
-
-#[inline]
-pub(super) fn tui_ptr() -> *mut c_void {
-    with_client_state(|s| s.tui)
 }
 
 /// Pure Safe Rust validator for `grid_resize` event arg kinds (`[grid, width, height]`, all integer).
@@ -464,7 +456,7 @@ fn resize(args: ApiArray) {
         }
         let width = (*args.items.add(1)).data.integer;
         let height = (*args.items.add(2)).data.integer;
-        crate::tui::reovim_tui_grid_resize(tui_ptr(), width, height);
+        crate::tui::with_active(|tui| tui.grid_resize(width, height));
         if reovim_base::editor_globals::grid_line_buf_size() < width as usize {
             reovim_base::allocation::ops::free(
                 (*crate::startup::globals_retired::grid_line_buf_char
@@ -524,7 +516,11 @@ fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
             &mut err,
         );
         if url {
-            attrs.url = crate::tui::reovim_tui_add_url(key.url.data);
+            attrs.url = if key.url.data.is_null() {
+                -1
+            } else {
+                crate::tui::add_url(&crate::logging::cstr_lossy(key.url.data))
+            };
         }
         attrs
     }
@@ -601,10 +597,13 @@ fn restart() {
 fn run() -> ! {
     // SAFETY: Main UI client entry point initializes TUI state and runs the event loop.
     unsafe {
-        let (mut tui, mut width, mut height, mut term, mut rgb) =
-            with_client_state(|s| (s.tui, s.tui_width, s.tui_height, s.tui_term, s.tui_rgb));
-        crate::tui::reovim_tui_start(&mut tui, &mut width, &mut height, &mut term, &mut rgb);
-        with_client_state(|s| s.set_started(tui, width, height, term, rgb));
+        let crate::tui::Started {
+            width,
+            height,
+            term,
+            rgb,
+        } = crate::tui::start();
+        with_client_state(|s| s.set_started(width, height, term, rgb));
         attach(width, height, term.cast_const(), rgb);
         if crate::environment::reovim_os_env_exists(c"__NVIM_TEST_LOG".as_ptr().cast(), true) {
             retired::reovim_ui_client_log(5, ptr::null(), ptr::null(), 0);
@@ -661,7 +660,7 @@ internal!(reovim_ui_client_start_server,(exepath:*const u8,argc:usize,argv:*cons
 export!(reovim_ui_client_attach,(width:i32,height:i32,term:*const u8,rgb:bool)->(),{attach(width,height,term,rgb)});
 internal!(safe reovim_ui_client_detach,()->(),{crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(reovim_base::editor_globals::ui_client_channel_id(),c"nvim_ui_detach".as_ptr().cast(),ApiArray{size:0,capacity:0,items:ptr::null_mut()});reovim_base::editor_globals::set_ui_client_attached(false);});
 internal!(safe_body reovim_ui_client_run,()->!,{run()});
-export!(safe reovim_ui_client_stop,()->(),{reovim_base::editor_globals::set_ui_client_attached(false);let tui=tui_ptr();if !crate::tui::reovim_tui_is_stopped(tui){crate::tui::reovim_tui_stop(tui);}});
+export!(safe_body reovim_ui_client_stop,()->(),{reovim_base::editor_globals::set_ui_client_attached(false);if crate::tui::with_active(|tui|!tui.is_stopped())==Some(true){crate::tui::stop();}});
 export!(safe reovim_ui_client_set_size,(width:i32,height:i32)->(),{if reovim_base::editor_globals::ui_client_attached(){let mut args=[integer(i64::from(width)),integer(i64::from(height))];crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(reovim_base::editor_globals::ui_client_channel_id(),c"nvim_ui_try_resize".as_ptr().cast(),ApiArray{size:2,capacity:2,items:args.as_mut_ptr()});}with_client_state(|s|s.set_size(width,height));});
 internal!(reovim_ui_client_get_redraw_handler,(name:*const u8,length:usize,error:*mut ApiError)->Handler,{let _=error;let hash=retired::ui_client_handler_hash(name,length);if hash<0{Handler{name:ptr::null(),function:None}}else{*(crate::ui_client::retired::EVENT_HANDLERS.0.as_ptr()).add(hash as usize)}});
 internal!(reovim_handle_ui_client_redraw,(channel:u64,args:ApiArray,arena:*mut crate::allocation::Arena,error:*mut ApiError)->ApiObject,{let _=(channel,args,arena);crate::api::incoming::reovim_api_indirect_reovim_ui_client_request_error(error);ApiObject{kind:0,data:ApiData{integer:0}}});
@@ -673,12 +672,21 @@ pub unsafe extern "C" fn reovim_ui_client_event_grid_line(args: ApiArray) {
     let _ = args;
     std::process::abort();
 }
-export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),{let g=&*line;let (end,clear)=raw_line_span(g.args[2],g.column,g.clear);crate::tui::reovim_tui_raw_line(tui_ptr(),i64::from(g.args[1]),i64::from(g.args[2]),end,clear,i64::from(g.attribute),i32::from(g.wrap),*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*mut u32>(),*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*mut i32>());});
+export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),{
+    let g=&*line;
+    let (end,clear)=raw_line_span(g.args[2],g.column,g.clear);
+    let start=g.args[2];
+    let len=(end as i32-start).max(0) as usize;
+    let chars=core::slice::from_raw_parts(*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*const u32>(),len);
+    let attrs=core::slice::from_raw_parts(*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*const i32>(),len);
+    let cells=chars.iter().zip(attrs).map(|(&data,&attr)|crate::grid::tui::Cell{data,attr});
+    crate::tui::with_active(|tui|tui.raw_line(g.args[1],start,clear as i32,g.attribute,g.wrap,cells));
+});
 internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),{if args.size<1 || (*args.items).kind!=4 {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size).cast();OWN_SERVER.store(false,Relaxed);retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address);reovim_base::editor_globals::set_ui_client_channel_id(u64::MAX);});
 export!(reovim_ui_client_event_restart,(args:ApiArray)->(),{let copied=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());let prev=with_client_state(|s|s.schedule_restart(copied));crate::api::incoming::reovim_api_direct_api_free_array(prev);});
 export!(safe_body reovim_ui_client_attach_to_restarted_server,()->(),{restart()});
 export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),{let first_kind=(args.size>=1 && !args.items.is_null()).then(||(*args.items).kind);if !validate_error_exit_kind(first_kind){retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}reovim_base::editor_globals::set_ui_client_error_exit((*args.items).data.integer as i32);});
-internal!(safe reovim_ui_client_free_all_mem,()->(),{crate::tui::reovim_tui_free_all_mem(tui_ptr());reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*mut u32>()).cast());reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*mut i32>()).cast());});
+internal!(safe reovim_ui_client_free_all_mem,()->(),{crate::tui::free_all_mem();reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*mut u32>()).cast());reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*mut i32>()).cast());});
 pub use self::connect_event as reovim_channel_connect_callback;
 
 #[cfg(test)]
@@ -688,16 +696,9 @@ mod tests {
     #[test]
     fn ui_client_state_lifecycle_and_restart_handoff() {
         let mut s = UiClientState::new();
-        assert!(s.tui.is_null());
         assert!(s.take_pending_restart().is_none());
 
-        s.set_started(
-            core::ptr::dangling_mut(),
-            120,
-            40,
-            c"xterm-256color".as_ptr().cast_mut().cast(),
-            true,
-        );
+        s.set_started(120, 40, c"xterm-256color".as_ptr().cast_mut().cast(), true);
         assert_eq!(s.attach_params().0, 120);
         assert_eq!(s.attach_params().1, 40);
         assert!(s.attach_params().3);

@@ -33,49 +33,6 @@ const CALLBACK_READER_FWD_ERR_OFFSET: usize = 50;
 const LOGLVL_ERR: i32 = 4;
 const HIGHLIGHT_URL_KEY_MASK: u64 = 0x20;
 
-/// Strongly-typed Neovim API `ObjectType` tags handled by UI client event decoders.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ApiObjectKind {
-    Boolean,
-    Integer,
-    String,
-    Array,
-    Dict,
-}
-
-impl ApiObjectKind {
-    #[inline]
-    const fn from_raw(kind: i32) -> Option<Self> {
-        match kind {
-            1 => Some(Self::Boolean),
-            2 => Some(Self::Integer),
-            4 => Some(Self::String),
-            5 => Some(Self::Array),
-            6 => Some(Self::Dict),
-            _ => None,
-        }
-    }
-}
-
-/// Validates that `items` starts with elements matching every kind in `expected`.
-#[inline]
-fn expect_kinds(items: &[ApiObject], expected: &[ApiObjectKind]) -> bool {
-    items.len() >= expected.len()
-        && items
-            .iter()
-            .zip(expected)
-            .all(|(item, &want)| ApiObjectKind::from_raw(item.kind) == Some(want))
-}
-
-/// Validates that `items` starts with at least `count` integer elements.
-#[inline]
-fn has_leading_integers(items: &[ApiObject], count: usize) -> bool {
-    items.len() >= count
-        && items[..count]
-            .iter()
-            .all(|item| ApiObjectKind::from_raw(item.kind) == Some(ApiObjectKind::Integer))
-}
-
 /// Typed UI client diagnostic log kinds mapped from legacy numeric tags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UiLogKind {
@@ -121,19 +78,11 @@ use crate::event::runtime::{LOOP_EVENTS, LOOP_FAST_EVENTS};
 #[cfg(windows)]
 use crate::os_win_console::reovim_os_open_conin_fd as os_open_conin_fd;
 pub(super) use crate::startup::main_retired::os_exit;
-use crate::tui::retired::{
-    c_tui_bell as tui_bell, c_tui_busy_start as tui_busy_start, c_tui_busy_stop as tui_busy_stop,
-    c_tui_chdir as tui_chdir, c_tui_default_colors_set as tui_default_colors_set,
-    c_tui_flush as tui_flush, c_tui_grid_clear as tui_grid_clear,
-    c_tui_grid_cursor_goto as tui_grid_cursor_goto, c_tui_grid_scroll as tui_grid_scroll,
-    c_tui_hl_attr_define as tui_hl_attr_define, c_tui_mode_change as tui_mode_change,
-    c_tui_mode_info_set as tui_mode_info_set, c_tui_mouse_off as tui_mouse_off,
-    c_tui_mouse_on as tui_mouse_on, c_tui_option_set as tui_option_set,
-    c_tui_screenshot as tui_screenshot, c_tui_set_icon as tui_set_icon,
-    c_tui_set_title as tui_set_title, c_tui_suspend as tui_suspend, c_tui_ui_send as tui_ui_send,
-    c_tui_update_menu as tui_update_menu, c_tui_visual_bell as tui_visual_bell,
-};
 use crate::value::{Callback, expression::evaluator::CallbackReader};
+use crate::{
+    event_args::{Arg, leading},
+    tui::with_active,
+};
 
 #[repr(transparent)]
 pub(crate) struct EventHandlers(pub(crate) [Handler; 27]);
@@ -528,453 +477,200 @@ pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32
 
 // Generated `ui_client_event_*` handlers from `ui_events_client.generated.h` (22).
 
-#[inline]
-fn log_event_error(func: &core::ffi::CStr, msg: &core::ffi::CStr) {
-    // SAFETY: `func` and `msg` are valid NUL-terminated C strings.
+/// Report event handler `func` as called with arguments of the wrong shape.
+fn log_event_error(func: &core::ffi::CStr) {
+    let name = func.to_string_lossy();
+    let event = name.trim_start_matches("ui_client_event_");
+    // SAFETY: a null context is allowed; the other arguments are safe references.
     unsafe {
-        crate::logging::log_cstr(LOGLVL_ERR, ptr::null(), func, 0, true, msg);
+        crate::logging::log_fmt(
+            LOGLVL_ERR,
+            ptr::null(),
+            func,
+            0,
+            true,
+            format_args!("Error handling ui event '{event}'"),
+        );
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
-    let handled = if args.size < 2 || args.items.is_null() {
-        false
+    if let Some([Arg::Bool(enabled), Arg::Array(modes)]) = leading(&args) {
+        with_active(|tui| tui.mode_info_set(enabled, modes));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, a1, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::Boolean, ApiObjectKind::Array])
-            {
-                tui_mode_info_set(super::tui_ptr(), a0.data.boolean, a1.data.array);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_mode_info_set",
-            c"Error handling ui event 'mode_info_set'",
-        );
+        log_event_error(c"ui_client_event_mode_info_set");
     }
 }
 
-pub unsafe extern "C" fn ui_client_event_update_menu(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_update_menu(super::tui_ptr());
-    }
-}
+pub unsafe extern "C" fn ui_client_event_update_menu(_args: ApiArray) {}
 
 pub unsafe extern "C" fn ui_client_event_busy_start(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_busy_start(super::tui_ptr());
-    }
+    with_active(|tui| tui.set_busy(true));
 }
 
 pub unsafe extern "C" fn ui_client_event_busy_stop(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_busy_stop(super::tui_ptr());
-    }
+    with_active(|tui| tui.set_busy(false));
 }
 
 pub unsafe extern "C" fn ui_client_event_mouse_on(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_mouse_on(super::tui_ptr());
-    }
+    with_active(|tui| tui.mouse_on());
 }
 
 pub unsafe extern "C" fn ui_client_event_mouse_off(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_mouse_off(super::tui_ptr());
-    }
+    with_active(|tui| tui.mouse_off());
 }
 
 pub unsafe extern "C" fn ui_client_event_mode_change(args: ApiArray) {
-    let handled = if args.size < 2 || args.items.is_null() {
-        false
+    if let Some([Arg::Str(_), Arg::Int(mode)]) = leading(&args) {
+        with_active(|tui| tui.mode_change(mode as i32));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, a1, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::String, ApiObjectKind::Integer])
-            {
-                tui_mode_change(super::tui_ptr(), a0.data.string, a1.data.integer);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_mode_change",
-            c"Error handling ui event 'mode_change'",
-        );
+        log_event_error(c"ui_client_event_mode_change");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_bell(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_bell(super::tui_ptr());
-    }
+    with_active(|tui| tui.bell());
 }
 
 pub unsafe extern "C" fn ui_client_event_visual_bell(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_visual_bell(super::tui_ptr());
-    }
+    with_active(|tui| tui.visual_bell());
 }
 
 pub unsafe extern "C" fn ui_client_event_flush(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_flush(super::tui_ptr());
-    }
+    with_active(|tui| tui.flush());
 }
 
 pub unsafe extern "C" fn ui_client_event_suspend(_args: ApiArray) {
-    // SAFETY: `tui_ptr()` is live on the main UI thread.
-    unsafe {
-        tui_suspend(super::tui_ptr());
-    }
+    with_active(|tui| tui.suspend());
 }
 
 pub unsafe extern "C" fn ui_client_event_set_title(args: ApiArray) {
-    let handled = if args.size < 1 || args.items.is_null() {
-        false
+    if let Some([Arg::Str(title)]) = leading(&args) {
+        with_active(|tui| tui.set_title(title));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::String])
-            {
-                tui_set_title(super::tui_ptr(), a0.data.string);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_set_title",
-            c"Error handling ui event 'set_title'",
-        );
+        log_event_error(c"ui_client_event_set_title");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_set_icon(args: ApiArray) {
-    let handled = if args.size < 1 || args.items.is_null() {
-        false
-    } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::String])
-            {
-                tui_set_icon(super::tui_ptr(), a0.data.string);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_set_icon",
-            c"Error handling ui event 'set_icon'",
-        );
+    // Terminals have no icon to set.
+    if !matches!(leading(&args), Some([Arg::Str(_)])) {
+        log_event_error(c"ui_client_event_set_icon");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_screenshot(args: ApiArray) {
-    let handled = if args.size < 1 || args.items.is_null() {
-        false
+    if let Some([Arg::Str(path)]) = leading(&args) {
+        with_active(|tui| tui.screenshot(path));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::String])
-            {
-                tui_screenshot(super::tui_ptr(), a0.data.string);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_screenshot",
-            c"Error handling ui event 'screenshot'",
-        );
+        log_event_error(c"ui_client_event_screenshot");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_option_set(args: ApiArray) {
-    let handled = if args.size < 2 || args.items.is_null() {
-        false
+    if let Some([Arg::Str(name), value]) = leading(&args) {
+        with_active(|tui| tui.option_set(name, &value));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, a1, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::String])
-            {
-                tui_option_set(super::tui_ptr(), a0.data.string, *a1);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_option_set",
-            c"Error handling ui event 'option_set'",
-        );
+        log_event_error(c"ui_client_event_option_set");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_chdir(args: ApiArray) {
-    let handled = if args.size < 1 || args.items.is_null() {
-        false
+    if let Some([Arg::Str(path)]) = leading(&args) {
+        crate::tui::chdir(path);
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::String])
-            {
-                tui_chdir(super::tui_ptr(), a0.data.string);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(c"ui_client_event_chdir", c"Error handling ui event 'chdir'");
+        log_event_error(c"ui_client_event_chdir");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_ui_send(args: ApiArray) {
-    let handled = if args.size < 1 || args.items.is_null() {
-        false
+    if let Some([Arg::Str(content)]) = leading(&args) {
+        with_active(|tui| tui.ui_send(content));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, ..] = items
-                && expect_kinds(items, &[ApiObjectKind::String])
-            {
-                tui_ui_send(super::tui_ptr(), a0.data.string);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_ui_send",
-            c"Error handling ui event 'ui_send'",
-        );
+        log_event_error(c"ui_client_event_ui_send");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
-    let handled = if args.size < 5 || args.items.is_null() {
-        false
+    if let Some(
+        [
+            Arg::Int(fg),
+            Arg::Int(bg),
+            Arg::Int(sp),
+            Arg::Int(cterm_fg),
+            Arg::Int(cterm_bg),
+        ],
+    ) = leading(&args)
+    {
+        with_active(|tui| tui.default_colors_set(fg, bg, sp, cterm_fg, cterm_bg));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, a1, a2, a3, a4, ..] = items
-                && has_leading_integers(items, 5)
-            {
-                tui_default_colors_set(
-                    super::tui_ptr(),
-                    a0.data.integer,
-                    a1.data.integer,
-                    a2.data.integer,
-                    a3.data.integer,
-                    a4.data.integer,
-                );
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_default_colors_set",
-            c"Error handling ui event 'default_colors_set'",
-        );
+        log_event_error(c"ui_client_event_default_colors_set");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
-    let handled = if args.size < 4 || args.items.is_null() {
-        false
-    } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, a1, a2, a3, ..] = items
-                && expect_kinds(
-                    items,
-                    &[
-                        ApiObjectKind::Integer,
-                        ApiObjectKind::Dict,
-                        ApiObjectKind::Dict,
-                        ApiObjectKind::Array,
-                    ],
-                )
-            {
-                let arg_1 = a0.data.integer;
-                let arg_2 = reovim_ui_client_dict2hlattrs(a1.data.dict, true);
-                let arg_3 = reovim_ui_client_dict2hlattrs(a2.data.dict, false);
-                let arg_4 = a3.data.array;
-                tui_hl_attr_define(super::tui_ptr(), arg_1, arg_2, arg_3, arg_4);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_hl_attr_define",
-            c"Error handling ui event 'hl_attr_define'",
+    if let Some(
+        [
+            Arg::Int(id),
+            Arg::Dict(rgb),
+            Arg::Dict(cterm),
+            Arg::Array(_),
+        ],
+    ) = leading(&args)
+    {
+        let dict = |pairs: &[crate::decoration::ApiPair]| ApiDict {
+            size: pairs.len(),
+            capacity: pairs.len(),
+            items: pairs.as_ptr().cast_mut(),
+        };
+        let (rgb, cterm) = (
+            reovim_ui_client_dict2hlattrs(dict(rgb), true),
+            reovim_ui_client_dict2hlattrs(dict(cterm), false),
         );
+        with_active(|tui| tui.hl_attr_define(id, rgb, cterm));
+    } else {
+        log_event_error(c"ui_client_event_hl_attr_define");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_grid_clear(args: ApiArray) {
-    let handled = if args.size < 1 || args.items.is_null() {
-        false
+    if let Some([Arg::Int(_)]) = leading(&args) {
+        with_active(|tui| tui.grid_clear());
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, ..] = items
-                && has_leading_integers(items, 1)
-            {
-                tui_grid_clear(super::tui_ptr(), a0.data.integer);
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_grid_clear",
-            c"Error handling ui event 'grid_clear'",
-        );
+        log_event_error(c"ui_client_event_grid_clear");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_grid_cursor_goto(args: ApiArray) {
-    let handled = if args.size < 3 || args.items.is_null() {
-        false
+    if let Some([Arg::Int(_), Arg::Int(row), Arg::Int(col)]) = leading(&args) {
+        with_active(|tui| tui.grid_cursor_goto(row, col));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, a1, a2, ..] = items
-                && has_leading_integers(items, 3)
-            {
-                tui_grid_cursor_goto(
-                    super::tui_ptr(),
-                    a0.data.integer,
-                    a1.data.integer,
-                    a2.data.integer,
-                );
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_grid_cursor_goto",
-            c"Error handling ui event 'grid_cursor_goto'",
-        );
+        log_event_error(c"ui_client_event_grid_cursor_goto");
     }
 }
 
 pub unsafe extern "C" fn ui_client_event_grid_scroll(args: ApiArray) {
-    let handled = if args.size < 7 || args.items.is_null() {
-        false
+    if let Some(
+        [
+            Arg::Int(_),
+            Arg::Int(top),
+            Arg::Int(bot),
+            Arg::Int(left),
+            Arg::Int(right),
+            Arg::Int(rows),
+            Arg::Int(_),
+        ],
+    ) = leading(&args)
+    {
+        with_active(|tui| tui.grid_scroll(top, bot, left, right, rows));
     } else {
-        // SAFETY: `args.items` is non-null for `args.size` initialized `ApiObject`s; `tui_ptr()` is live on the UI thread.
-        unsafe {
-            let items = core::slice::from_raw_parts(args.items, args.size);
-            if let [a0, a1, a2, a3, a4, a5, a6, ..] = items
-                && has_leading_integers(items, 7)
-            {
-                tui_grid_scroll(
-                    super::tui_ptr(),
-                    a0.data.integer,
-                    a1.data.integer,
-                    a2.data.integer,
-                    a3.data.integer,
-                    a4.data.integer,
-                    a5.data.integer,
-                    a6.data.integer,
-                );
-                true
-            } else {
-                false
-            }
-        }
-    };
-    if !handled {
-        log_event_error(
-            c"ui_client_event_grid_scroll",
-            c"Error handling ui event 'grid_scroll'",
-        );
+        log_event_error(c"ui_client_event_grid_scroll");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ApiObjectKind, EVENT_HANDLER_NAMES, EVENT_HANDLERS, UiLogKind, expect_kinds,
-        has_leading_integers, ui_client_handler_hash_bytes,
-    };
-    use crate::decoration::{ApiData, ApiObject};
-
-    fn int_obj(n: i64) -> ApiObject {
-        ApiObject {
-            kind: 2,
-            data: ApiData { integer: n },
-        }
-    }
-
-    fn bool_obj(b: bool) -> ApiObject {
-        ApiObject {
-            kind: 1,
-            data: ApiData { boolean: b },
-        }
-    }
+    use super::{EVENT_HANDLER_NAMES, EVENT_HANDLERS, UiLogKind, ui_client_handler_hash_bytes};
 
     #[test]
     fn ui_client_handler_hash_matches_all_27_handlers() {
@@ -998,36 +694,6 @@ mod tests {
         assert_eq!(ui_client_handler_hash_bytes(b"bells"), -1);
         assert_eq!(ui_client_handler_hash_bytes(b"grid_lines"), -1);
         assert_eq!(ui_client_handler_hash_bytes(b"unknown_event_name"), -1);
-    }
-
-    #[test]
-    fn api_object_kind_and_arg_validators_match_expected_shapes() {
-        assert_eq!(ApiObjectKind::from_raw(1), Some(ApiObjectKind::Boolean));
-        assert_eq!(ApiObjectKind::from_raw(2), Some(ApiObjectKind::Integer));
-        assert_eq!(ApiObjectKind::from_raw(4), Some(ApiObjectKind::String));
-        assert_eq!(ApiObjectKind::from_raw(5), Some(ApiObjectKind::Array));
-        assert_eq!(ApiObjectKind::from_raw(6), Some(ApiObjectKind::Dict));
-        assert_eq!(ApiObjectKind::from_raw(0), None);
-        assert_eq!(ApiObjectKind::from_raw(99), None);
-
-        let items = [bool_obj(true), int_obj(7), int_obj(9)];
-        assert!(expect_kinds(
-            &items,
-            &[ApiObjectKind::Boolean, ApiObjectKind::Integer]
-        ));
-        assert!(!expect_kinds(
-            &items,
-            &[ApiObjectKind::Integer, ApiObjectKind::Integer]
-        ));
-        assert!(!expect_kinds(
-            &items[..1],
-            &[ApiObjectKind::Boolean, ApiObjectKind::Integer]
-        ));
-
-        let ints = [int_obj(1), int_obj(2), int_obj(3)];
-        assert!(has_leading_integers(&ints, 3));
-        assert!(!has_leading_integers(&ints, 4));
-        assert!(!has_leading_integers(&items, 2));
     }
 
     #[test]

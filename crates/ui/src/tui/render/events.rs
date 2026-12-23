@@ -1,67 +1,18 @@
 //! Apply UI grid events and repaint invalid rectangles.
-use super::*;
 use crate::{
-    decoration::ApiString,
-    event::{loop_state, runtime},
-    grid::controller::abi::reovim_grid_schar_cache_clear_if_full,
+    event::loop_state,
+    grid::{
+        controller::{schar_cache_clear_if_full, schar_get_ascii},
+        tui::Cell,
+    },
     highlight::HlAttrs,
+    terminfo::entries::Cap,
+    tui::{Tui, log},
     ui_client::reovim_ui_client_set_size,
 };
 
-use core::cell::RefCell;
-
 const LINE_FLAG_WRAP: i32 = 1;
 
-thread_local! {
-    static PENDING_WRAPS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
-}
-
-fn mark_pending_wrap(row: i32) {
-    PENDING_WRAPS.with(|w| {
-        let mut w = w.borrow_mut();
-        if !w.contains(&row) {
-            w.push(row);
-        }
-    });
-}
-
-fn take_pending_wrap(row: i32) -> bool {
-    PENDING_WRAPS.with(|w| {
-        let mut w = w.borrow_mut();
-        if let Some(pos) = w.iter().position(|&r| r == row) {
-            w.swap_remove(pos);
-            true
-        } else {
-            false
-        }
-    })
-}
-
-fn clear_pending_wraps() {
-    PENDING_WRAPS.with(|w| w.borrow_mut().clear());
-}
-
-#[repr(C)]
-pub(in crate::tui) struct Layout {
-    pub(in crate::tui) row: usize,
-    pub(in crate::tui) col: usize,
-    pub(in crate::tui) loop_: usize,
-    pub(in crate::tui) invalid_regions: usize,
-    pub(in crate::tui) pending_resize_events: usize,
-    pub(in crate::tui) is_starting: usize,
-    pub(in crate::tui) can_scroll: usize,
-    pub(in crate::tui) can_change_scroll_region: usize,
-    pub(in crate::tui) can_set_lr_margin: usize,
-    pub(in crate::tui) attrs: usize,
-    pub(in crate::tui) clear_attrs: usize,
-    pub(in crate::tui) set_default_colors: usize,
-    pub(in crate::tui) stopped: usize,
-    pub(in crate::tui) delete_line: i32,
-    pub(in crate::tui) parm_delete_line: i32,
-    pub(in crate::tui) insert_line: i32,
-    pub(in crate::tui) parm_insert_line: i32,
-}
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Rect {
     top: i32,
@@ -124,15 +75,8 @@ fn set_hl_attr_slot(slots: &mut Vec<HlAttrs>, index: usize, mut attrs: HlAttrs, 
     slots[index] = attrs;
 }
 
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
-    tui: Tui,
-    top: i32,
-    bot: i32,
-    left: i32,
-    right: i32,
-) {
-    // SAFETY: `tui` holds a valid `Vec<Rect>` at `invalid_regions`.
-    unsafe {
+impl Tui {
+    pub(in crate::tui) fn invalidate(&mut self, top: i32, bot: i32, left: i32, right: i32) {
         if top >= bot || left >= right {
             return;
         }
@@ -142,110 +86,161 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
             left,
             right,
         };
-        let v = &mut *tui
-            .byte_add(super::super::retired::grid_events_host().invalid_regions)
-            .cast::<Vec<Rect>>();
-        if merge_dirty_rect(v, incoming) {
-            return;
+        if !merge_dirty_rect(&mut self.invalid_regions, incoming) {
+            self.invalid_regions.push(incoming);
         }
-        v.push(incoming);
     }
-}
-pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, height: i64) {
-    unsafe {
-        let h = super::super::retired::grid_events_host();
-        let g = grid(tui);
-        clear_pending_wraps();
-        (*g).resize(width as i32, height as i32);
-        let v = &mut *tui.byte_add(h.invalid_regions).cast::<Vec<Rect>>();
-        for r in v.iter_mut() {
-            r.bot = r.bot.min((*g).height);
-            r.right = r.right.min((*g).width);
+
+    pub(in crate::tui) fn invalidate_all(&mut self) {
+        self.invalidate(0, self.grid.height, 0, self.grid.width);
+    }
+
+    fn mark_pending_wrap(&mut self, row: i32) {
+        if !self.pending_wraps.contains(&row) {
+            self.pending_wraps.push(row);
         }
-        let pending = read::<i32>(tui, h.pending_resize_events);
-        if pending == 0 && !read::<bool>(tui, h.is_starting) {
-            super::super::output::out_fmt(
-                tui,
-                format_args!("\x1b[8;{};{}t", height as i32, width as i32),
-            );
+    }
+
+    fn take_pending_wrap(&mut self, row: i32) -> bool {
+        let found = self.pending_wraps.iter().position(|&r| r == row);
+        if let Some(pos) = found {
+            self.pending_wraps.swap_remove(pos);
+        }
+        found.is_some()
+    }
+
+    fn print_cells(&mut self, row: i32, left: i32, right: i32) {
+        let safe_right = right.min(self.width - 1);
+        let mut run = [0u8; 256];
+        let mut col = left;
+        while col < right {
+            let line = &self.grid.row_slice(row as usize)[..right as usize];
+            let cell = line[col as usize];
+            let len = scan_ascii_run(line, col, safe_right, right, cell.attr, &mut run);
+            if len > 0 {
+                self.cursor_goto(row, col);
+                self.update_attrs(cell.attr);
+                self.out(&run[..len]);
+                self.grid.col += len as i32;
+                col += len as i32;
+                continue;
+            }
+            let double = line
+                .get(col as usize + 1)
+                .is_some_and(|next| next.data == 0);
+            self.print_cell_at_pos(row, col, cell, double);
+            col += 1;
+        }
+    }
+
+    fn region_covered_by_invalid(&self, top: i32, bot: i32, left: i32, right: i32) -> bool {
+        self.invalid_regions
+            .iter()
+            .any(|r| r.top <= top && bot <= r.bot && r.left <= left && right <= r.right)
+    }
+
+    /// Repaint every dirty rectangle.
+    fn flush_invalid_regions(&mut self) {
+        let mut regions = core::mem::take(&mut self.invalid_regions);
+        for r in regions.drain(..) {
+            let top = r.top.max(0);
+            let bot = r.bot.min(self.grid.height);
+            let left = r.left.max(0);
+            let right = r.right.min(self.grid.width);
+            if top >= bot || left >= right {
+                continue;
+            }
+            for row in top..bot {
+                self.flush_row(row, left, right);
+            }
+        }
+        self.invalid_regions = regions;
+    }
+
+    fn flush_row(&mut self, row: i32, left: i32, right: i32) {
+        let cells = &self.grid.row_slice(row as usize)[left as usize..right as usize];
+        let attr = cells[cells.len() - 1].attr;
+        let blank = cells
+            .iter()
+            .rev()
+            .take_while(|cell| {
+                cell.data == u32::from_ne_bytes([b' ', 0, 0, 0]) && cell.attr == attr
+            })
+            .count();
+        let col = right - blank as i32;
+        self.print_cells(row, left, col);
+        if col < right {
+            self.clear_region(row, row + 1, col, right, attr);
+        }
+        let grid_width = self.grid.width;
+        if self.take_pending_wrap(row) && self.width == grid_width && row + 1 < self.grid.height {
+            if col != grid_width {
+                let line = self.grid.row_slice(row as usize);
+                let last = grid_width - 1;
+                let double = line[last as usize].data == 0;
+                let wrap_col = last - i32::from(double);
+                let cell = line[wrap_col as usize];
+                self.print_cell_at_pos(row, wrap_col, cell, double);
+            }
+            self.final_column_wrap();
+        }
+    }
+
+    pub(crate) fn grid_resize(&mut self, width: i64, height: i64) {
+        self.pending_wraps.clear();
+        self.grid.resize(width as i32, height as i32);
+        for r in &mut self.invalid_regions {
+            r.bot = r.bot.min(self.grid.height);
+            r.right = r.right.min(self.grid.width);
+        }
+        if self.pending_resize_events == 0 && !self.is_starting {
+            self.out_fmt(format_args!("\x1b[8;{};{}t", height as i32, width as i32));
         } else {
-            write(
-                tui,
-                h.pending_resize_events,
-                if pending > 0 { pending - 1 } else { 0 },
-            );
-            (*g).row = -1;
+            self.pending_resize_events = (self.pending_resize_events - 1).max(0);
+            self.grid.row = -1;
         }
     }
-}
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
-    unsafe {
-        let h = super::super::retired::render_host();
-        (*grid(tui)).clear();
-        reovim_grid_schar_cache_clear_if_full();
-        (*tui
-            .byte_add(super::super::retired::grid_events_host().invalid_regions)
-            .cast::<Vec<Rect>>())
-        .clear();
-        clear_pending_wraps();
-        reovim_tui_clear_region(tui, 0, read(tui, h.height), 0, read(tui, h.width), 0);
+
+    pub(crate) fn grid_clear(&mut self) {
+        self.grid.clear();
+        schar_cache_clear_if_full();
+        self.invalid_regions.clear();
+        self.pending_wraps.clear();
+        self.clear_region(0, self.height, 0, self.width, 0);
     }
-}
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_cursor_goto(tui: Tui, row: i64, col: i64) {
-    unsafe {
-        let h = super::super::retired::grid_events_host();
-        write(tui, h.row, row as i32);
-        write(tui, h.col, col as i32);
+
+    pub(crate) fn grid_cursor_goto(&mut self, row: i64, col: i64) {
+        self.row = row as i32;
+        self.col = col as i32;
     }
-}
-pub unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32, height: i32) {
-    unsafe {
-        let h = super::super::retired::grid_events_host();
-        let r = super::super::retired::render_host();
-        write(
-            tui,
-            h.pending_resize_events,
-            read::<i32>(tui, h.pending_resize_events).wrapping_add(1),
-        );
-        write(tui, r.width, width);
-        write(tui, r.height, height);
-        reovim_ui_client_set_size(width, height);
-    }
-}
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
-    tui: Tui,
-    startrow: i64,
-    endrow: i64,
-    startcol: i64,
-    endcol: i64,
-    rows: i64,
-) {
-    unsafe {
-        let h = super::super::retired::grid_events_host();
-        let r = super::super::retired::render_host();
+
+    pub(crate) fn grid_scroll(
+        &mut self,
+        startrow: i64,
+        endrow: i64,
+        startcol: i64,
+        endcol: i64,
+        rows: i64,
+    ) {
         let (top, bot, left, right) = (
             startrow as i32,
             endrow as i32 - 1,
             startcol as i32,
             endcol as i32 - 1,
         );
-        let fullwidth = left == 0 && right == read::<i32>(tui, r.width) - 1;
-        let full = fullwidth && top == 0 && bot == read::<i32>(tui, r.height) - 1;
-        if !(&*tui.byte_add(h.invalid_regions).cast::<Vec<Rect>>()).is_empty() {
-            if region_covered_by_invalid(tui, top, bot + 1, left, right + 1) {
-                (*grid(tui)).scroll(top, bot, left, right, rows as i32);
+        let fullwidth = left == 0 && right == self.width - 1;
+        let full = fullwidth && top == 0 && bot == self.height - 1;
+        if !self.invalid_regions.is_empty() {
+            if self.region_covered_by_invalid(top, bot + 1, left, right + 1) {
+                self.grid.scroll(top, bot, left, right, rows as i32);
                 return;
             }
-            flush_invalid_regions(tui);
+            self.flush_invalid_regions();
         }
-        (*grid(tui)).scroll(top, bot, left, right, rows as i32);
-        let lr = read::<bool>(tui, super::super::retired::modes().margins)
-            && read::<bool>(tui, h.can_set_lr_margin);
-        if !read::<bool>(tui, h.can_scroll)
-            || !(full || read::<bool>(tui, h.can_change_scroll_region) && (fullwidth || lr))
-        {
-            reovim_tui_invalidate(
-                tui,
+        self.grid.scroll(top, bot, left, right, rows as i32);
+        let lr = self.has_left_and_right_margin_mode && self.can_set_lr_margin;
+        if !self.can_scroll || !(full || self.can_change_scroll_region && (fullwidth || lr)) {
+            self.invalidate(
                 if rows > 0 {
                     top
                 } else {
@@ -262,21 +257,84 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
             return;
         }
         if !full {
-            reovim_tui_set_scroll_region(tui, top, bot, left, right);
+            self.set_scroll_region(top, bot, left, right);
         }
-        reovim_tui_cursor_goto(tui, top, left);
-        (r.attrs)(tui, 0);
+        self.cursor_goto(top, left);
+        self.update_attrs(0);
         match rows {
-            1 => ti(tui, h.delete_line),
-            -1 => ti(tui, h.insert_line),
-            n if n > 0 => num(tui, h.parm_delete_line, n as i32, 0, 0),
-            n => num(tui, h.parm_insert_line, -(n as i32), 0, 0),
+            1 => self.terminfo_out(Cap::DeleteLine),
+            -1 => self.terminfo_out(Cap::InsertLine),
+            n if n > 0 => self.terminfo_print_num(Cap::ParmDeleteLine, n as i32, 0, 0),
+            n => self.terminfo_print_num(Cap::ParmInsertLine, -(n as i32), 0, 0),
         }
         if !full {
-            reovim_tui_reset_scroll_region(tui, fullwidth);
+            self.reset_scroll_region(fullwidth);
         }
     }
+
+    pub(crate) fn hl_attr_define(&mut self, id: i64, attrs: HlAttrs, cterm: HlAttrs) {
+        if let Ok(id) = usize::try_from(id) {
+            set_hl_attr_slot(&mut self.attrs, id, attrs, cterm);
+        }
+    }
+
+    pub fn default_colors_set(&mut self, fg: i64, bg: i64, sp: i64, cterm_fg: i64, cterm_bg: i64) {
+        let clear = &mut self.clear_attrs;
+        clear.rgb_fg_color = fg as i32;
+        clear.rgb_bg_color = bg as i32;
+        clear.rgb_sp_color = sp as i32;
+        clear.cterm_fg_color = cterm_fg as i16;
+        clear.cterm_bg_color = cterm_bg as i16;
+        self.print_attr_id = -1i32;
+        self.set_default_colors = true;
+        self.invalidate(0, self.grid.height, 0, self.grid.width);
+    }
+
+    /// Store one `grid_line` event: `cells` from column `start`, then blanks up to `clear`.
+    pub(crate) fn raw_line(
+        &mut self,
+        row: i32,
+        start: i32,
+        clear: i32,
+        attr: i32,
+        wrap: bool,
+        cells: impl ExactSizeIterator<Item = Cell>,
+    ) {
+        let end = start + cells.len() as i32;
+        let line = &mut self.grid.row_slice_mut(row as usize)[start as usize..end as usize];
+        for (slot, cell) in line.iter_mut().zip(cells) {
+            *slot = cell;
+        }
+        if clear > end {
+            self.grid.clear_chunk(row, end, clear, attr);
+        }
+        self.invalidate(row, row + 1, start, clear.max(end));
+        if wrap {
+            self.mark_pending_wrap(row);
+        } else if clear >= self.grid.width {
+            self.take_pending_wrap(row);
+        }
+    }
+
+    pub(crate) fn flush(&mut self) {
+        // SAFETY: `loop_` is the main loop, which outlives the TUI.
+        let n = unsafe { loop_state::reovim_event_loop_loop_size(self.loop_) };
+        if n > 1_000_000 {
+            log(
+                3,
+                c"tui_flush",
+                format_args!("TUI event-queue flooded (thread_events={n}); purging"),
+            );
+            // SAFETY: as above.
+            unsafe { loop_state::reovim_event_loop_loop_purge(self.loop_) };
+            self.busy = false;
+        }
+        self.flush_invalid_regions();
+        self.cursor_goto(self.row, self.col);
+        self.flush_buf();
+    }
 }
+
 pub(in crate::tui) const DEFAULT_HL_ATTRS: HlAttrs = HlAttrs {
     rgb_ae_attr: 0,
     cterm_ae_attr: 0,
@@ -289,45 +347,6 @@ pub(in crate::tui) const DEFAULT_HL_ATTRS: HlAttrs = HlAttrs {
     url: -1,
 };
 
-pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
-    tui: Tui,
-    id: i64,
-    attrs: HlAttrs,
-    cterm: HlAttrs,
-) {
-    // SAFETY: `tui` holds a valid `Vec<HlAttrs>` at `attrs`.
-    unsafe {
-        if id < 0 {
-            return;
-        }
-        let v = &mut *tui
-            .byte_add(super::super::retired::grid_events_host().attrs)
-            .cast::<Vec<HlAttrs>>();
-        set_hl_attr_slot(v, id as usize, attrs, cterm);
-    }
-}
-pub unsafe extern "C" fn reovim_tui_default_colors_set(
-    tui: Tui,
-    fg: i64,
-    bg: i64,
-    sp: i64,
-    cterm_fg: i64,
-    cterm_bg: i64,
-) {
-    unsafe {
-        let h = super::super::retired::grid_events_host();
-        let g = grid(tui);
-        let clear = &mut *tui.byte_add(h.clear_attrs).cast::<HlAttrs>();
-        clear.rgb_fg_color = fg as i32;
-        clear.rgb_bg_color = bg as i32;
-        clear.rgb_sp_color = sp as i32;
-        clear.cterm_fg_color = cterm_fg as i16;
-        clear.cterm_bg_color = cterm_bg as i16;
-        write(tui, super::super::retired::modes().attr, -1i32);
-        write(tui, h.set_default_colors, true);
-        reovim_tui_invalidate(tui, 0, (*g).height, 0, (*g).width);
-    }
-}
 /// Scan a contiguous run of single-width ASCII cells starting at `col` (up to `safe_right`,
 /// capped at `out.len()`) that share `attr`.
 fn scan_ascii_run(
@@ -356,162 +375,6 @@ fn scan_ascii_run(
     }
     len
 }
-
-unsafe fn print_cells(tui: Tui, row: i32, left: i32, right: i32) {
-    unsafe {
-        let g = grid(tui);
-        let h = super::super::retired::render_host();
-        let line = (*g).row_slice(row as usize).as_ptr();
-        let width = read::<i32>(tui, h.width);
-        let safe_right = right.min(width - 1);
-        let mut run_buf = [0u8; 256];
-        let mut col = left;
-        while col < right {
-            let cell = line.add(col as usize);
-            let double = col < right - 1 && (*cell.add(1)).data == 0;
-            if col < safe_right
-                && !double
-                && crate::grid::controller::schar_get_ascii((*cell).data) != 0
-            {
-                let attr = (*cell).attr;
-                let row_slice = core::slice::from_raw_parts(line, right as usize);
-                let len = scan_ascii_run(row_slice, col, safe_right, right, attr, &mut run_buf);
-                if len > 0 {
-                    reovim_tui_cursor_goto(tui, row, col);
-                    (h.attrs)(tui, attr);
-                    out(tui, &run_buf[..len]);
-                    (*g).col += len as i32;
-                    col += len as i32;
-                    continue;
-                }
-            }
-            reovim_tui_print_cell_at_pos(tui, row, col, cell, double);
-            col += 1;
-        }
-    }
-}
-unsafe fn region_covered_by_invalid(tui: Tui, top: i32, bot: i32, left: i32, right: i32) -> bool {
-    unsafe {
-        let v = &*tui
-            .byte_add(super::super::retired::grid_events_host().invalid_regions)
-            .cast::<Vec<Rect>>();
-        v.iter()
-            .any(|r| r.top <= top && bot <= r.bot && r.left <= left && right <= r.right)
-    }
-}
-unsafe fn flush_invalid_regions(tui: Tui) {
-    unsafe {
-        let v = tui
-            .byte_add(super::super::retired::grid_events_host().invalid_regions)
-            .cast::<Vec<Rect>>();
-        let g = grid(tui);
-        let tui_width = read::<i32>(tui, super::super::retired::render_host().width);
-        let count = (*v).len();
-        for idx in 0..count {
-            let r = (&*v)[idx];
-            let top = r.top.max(0);
-            let bot = r.bot.min((*g).height);
-            let left = r.left.max(0);
-            let right = r.right.min((*g).width);
-            if top >= bot || left >= right {
-                continue;
-            }
-            for row in top..bot {
-                let line = (*g).row_slice(row as usize).as_ptr();
-                let attr = (*line.add((right - 1) as usize)).attr;
-                let mut col = right;
-                while col > left {
-                    let cell = *line.add((col - 1) as usize);
-                    if cell.data != u32::from_ne_bytes([b' ', 0, 0, 0]) || cell.attr != attr {
-                        break;
-                    }
-                    col -= 1;
-                }
-                print_cells(tui, row, left, col);
-                if col < right {
-                    reovim_tui_clear_region(tui, row, row + 1, col, right, attr);
-                }
-                if take_pending_wrap(row) && tui_width == (*g).width && row + 1 < (*g).height {
-                    if col != (*g).width {
-                        let last = (*g).width - 1;
-                        let double = (*line.add(last as usize)).data == 0;
-                        let wrap_col = last - i32::from(double);
-                        reovim_tui_print_cell_at_pos(
-                            tui,
-                            row,
-                            wrap_col,
-                            line.add(wrap_col as usize),
-                            double,
-                        );
-                    }
-                    reovim_tui_final_column_wrap(tui);
-                }
-            }
-        }
-        (*v).clear();
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
-    tui: Tui,
-    row: i64,
-    start: i64,
-    end: i64,
-    clear: i64,
-    attr: i64,
-    flags: i32,
-    chunk: *const u32,
-    attrs: *const i32,
-) {
-    unsafe {
-        let g = grid(tui);
-        let row = row as i32;
-        let line = (*g).row_slice_mut(row as usize);
-        for i in start..end {
-            let off = (i - start) as usize;
-            line[i as usize] = Cell {
-                data: *chunk.add(off),
-                attr: *attrs.add(off),
-            };
-        }
-        if clear > end {
-            (*g).clear_chunk(row, end as i32, clear as i32, attr as i32);
-        }
-        let span_right = clear.max(end) as i32;
-        reovim_tui_invalidate(tui, row, row + 1, start as i32, span_right);
-        if flags & LINE_FLAG_WRAP != 0 {
-            mark_pending_wrap(row);
-        } else if clear >= i64::from((*g).width) {
-            let _ = take_pending_wrap(row);
-        }
-    }
-}
-pub unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
-    unsafe {
-        let h = super::super::retired::grid_events_host();
-        let loop_ = read(tui, h.loop_);
-        let n = loop_state::reovim_event_loop_loop_size(loop_);
-        if n > 1_000_000 {
-            crate::logging::log_fmt(
-                3,
-                core::ptr::null(),
-                c"tui_flush",
-                line!(),
-                true,
-                format_args!("TUI event-queue flooded (thread_events={n}); purging"),
-            );
-            loop_state::reovim_event_loop_loop_purge(loop_);
-            output::reovim_tui_busy_stop(tui);
-        }
-        flush_invalid_regions(tui);
-        reovim_tui_cursor_goto(tui, read(tui, h.row), read(tui, h.col));
-        output::reovim_tui_flush_buf(tui);
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_tui_is_stopped(tui: Tui) -> bool {
-    unsafe { read(tui, super::super::retired::grid_events_host().stopped) }
-}
-pub unsafe extern "C" fn reovim_tui_update_menu(_: Tui) {}
-pub unsafe extern "C" fn reovim_tui_set_icon(_: Tui, _: ApiString) {}
 
 #[cfg(test)]
 mod tests {

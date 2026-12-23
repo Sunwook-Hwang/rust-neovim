@@ -1,266 +1,122 @@
 //! Load, patch and activate the terminal's capabilities before starting input.
-use super::{
-    Tui,
-    output::{self, reovim_tui_terminfo_out as ti},
-    profile, read, reovim_tui_query_bg_color_noflush, reovim_tui_query_extended_underline,
-    reovim_tui_query_kitty_keyboard, reovim_tui_request_term_mode, reovim_tui_set_term_mode, write,
-};
-use crate::runtime_rs::uv::{error::UvError, legacy};
-use crate::{
-    allocation::{Arena, reovim_arena_strdup, xfree},
-    environment::{reovim_os_env_exists as os_env_exists, reovim_os_getenv},
-    input::os::reovim_os_isatty,
-    terminfo::entries::{self, Entry},
-};
-use core::{ffi::CStr, ptr};
-#[repr(C)]
-pub(super) struct Startup {
-    pub(super) bufpos: usize,
-    pub(super) default_attr: usize,
-    pub(super) can_clear_attr: usize,
-    pub(super) is_invisible: usize,
-    pub(super) want_invisible: usize,
-    pub(super) busy: usize,
-    pub(super) set_cursor_color_as_str: usize,
-    pub(super) cursor_has_color: usize,
-    pub(super) resize_events_enabled: usize,
-    pub(super) grapheme_clusters: usize,
-    pub(super) resize_events: usize,
-    pub(super) theme_updates: usize,
-    pub(super) showing_mode: usize,
-    pub(super) enable_focus_reporting: usize,
-    pub(super) disable_focus_reporting: usize,
-    pub(super) out_fd: usize,
-    pub(super) out_isatty: usize,
-    pub(super) tui_data: usize,
-    pub(super) ti_arena: usize,
-    pub(super) term: usize,
-    pub(super) ti: usize,
-    pub(super) terminfo_found_in_db: usize,
-    pub(super) screen_or_tmux: usize,
-    pub(super) rgb: usize,
-    pub(super) can_change_scroll_region: usize,
-    pub(super) can_set_lr_margin: usize,
-    pub(super) can_scroll: usize,
-    pub(super) can_erase_chars: usize,
-    pub(super) immediate_wrap_after_last_column: usize,
-    pub(super) bce: usize,
-    pub(super) has_left_and_right_margin_mode: usize,
-    pub(super) has_sync_mode: usize,
-    pub(super) output_handle: usize,
-    pub(super) write_loop: usize,
-    pub(super) change_scroll_region: i32,
-    pub(super) set_lr_margin: i32,
-    pub(super) delete_line: i32,
-    pub(super) parm_delete_line: i32,
-    pub(super) insert_line: i32,
-    pub(super) parm_insert_line: i32,
-    pub(super) erase_chars: i32,
-    pub(super) enter_ca_mode: i32,
-    pub(super) keypad_xmit: i32,
-    pub(super) clear_screen: i32,
-    pub(super) set_underline_style: i32,
-    pub(super) stdout_fd: i32,
-    pub(super) intr: i32,
+use super::{Tui, env, profile::Terminal};
+use crate::terminfo::entries::{self, Cap, TermCaps};
+use std::ffi::CString;
+
+/// `atoi()` of environment variable `name`, or `fallback` when it is unset.
+fn env_number(name: &str, fallback: i32) -> i32 {
+    env(name).map_or(fallback, |text| crate::api::command::parse_c_atoi(&text))
 }
-struct Env(*mut u8);
-impl Env {
-    fn get(name: &CStr) -> Self {
-        Self(unsafe { reovim_os_getenv(name.as_ptr().cast()) })
-    }
-    fn bytes(&self) -> &[u8] {
-        if self.0.is_null() {
-            &[]
-        } else {
-            unsafe { CStr::from_ptr(self.0.cast()).to_bytes() }
-        }
-    }
-    fn num(&self, fallback: i32) -> i32 {
-        if self.0.is_null() {
-            fallback
-        } else {
-            crate::api::command::parse_c_atoi(self.bytes())
-        }
-    }
-}
-impl Drop for Env {
-    fn drop(&mut self) {
+
+/// `$TERM`; on Windows, falling back to a guess from the console.
+fn term_name() -> Option<Vec<u8>> {
+    let term = env("TERM");
+    #[cfg(windows)]
+    if term.is_none() {
+        let mut guessed = core::ptr::null();
+        // SAFETY: the guess is null or a static NUL-terminated name.
+        // UV_TTY_SUPPORTED == 0 in libuv's uv_tty_vtermstate_t.
         unsafe {
-            xfree(self.0.cast());
-        }
-    }
-}
-fn check(operation: &CStr, code: i32) {
-    if code != 0 {
-        // SAFETY: `operation` is a valid `&CStr` and `UvError(code).message_ptr()` returns a static C string.
-        unsafe {
-            crate::logging::log_fmt(
-                4,
-                ptr::null(),
-                c"terminfo_start",
-                line!(),
-                true,
-                format_args!(
-                    "{} failed: {}",
-                    operation.to_string_lossy(),
-                    crate::logging::cstr_lossy(UvError(code).message_ptr()),
-                ),
-            );
-        }
-    }
-}
-pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
-    unsafe {
-        let h = super::retired::startup_host();
-        write(tui, h.bufpos, 0usize);
-        for offset in [
-            h.default_attr,
-            h.can_clear_attr,
-            h.want_invisible,
-            h.busy,
-            h.set_cursor_color_as_str,
-            h.cursor_has_color,
-            h.resize_events_enabled,
-            h.grapheme_clusters,
-            h.resize_events,
-            h.theme_updates,
-        ] {
-            write(tui, offset, false);
-        }
-        write(tui, h.is_invisible, true);
-        write(tui, h.showing_mode, 0i32);
-        for o in [h.enable_focus_reporting, h.disable_focus_reporting] {
-            write(tui, o, ptr::null::<u8>());
-        }
-        write(tui, h.out_fd, h.stdout_fd);
-        let tty = reovim_os_isatty(h.stdout_fd);
-        write(tui, h.out_isatty, tty);
-        write(tui, h.tui_data, tui);
-        let arena = tui.byte_add(h.ti_arena).cast::<Arena>();
-        arena.write(Arena {
-            block: ptr::null_mut(),
-            position: 0,
-            size: 0,
-        });
-        debug_assert!(read::<*const u8>(tui, h.term).is_null());
-        let term = Env::get(c"TERM");
-        #[cfg(windows)]
-        let term = {
-            let mut term = term;
-            let mut guessed = ptr::null();
-            // UV_TTY_SUPPORTED == 0 in libuv's uv_tty_vtermstate_t.
-            crate::os_win_console::reovim_os_tty_guess_term(&mut guessed, h.stdout_fd, 0);
-            if term.0.is_null() && !guessed.is_null() {
-                term.0 = crate::allocation::xstrdup(guessed);
+            crate::os_win_console::reovim_os_tty_guess_term(&mut guessed, 1, 0);
+            if !guessed.is_null() {
                 crate::environment::reovim_os_setenv(c"TERM".as_ptr().cast(), guessed, 1);
+                let name = core::ffi::CStr::from_ptr(guessed.cast());
+                return Some(name.to_bytes().to_vec());
             }
-            term
-        };
-        let ent = tui.byte_add(h.ti).cast::<Entry>();
-        let found = !term.0.is_null() && entries::terminfo_from_database(ent, term.0.cast(), arena);
-        write(tui, h.terminfo_found_in_db, found);
-        if found {
-            write(tui, h.term, reovim_arena_strdup(arena, term.0));
-        } else {
-            let mut name = ptr::null();
-            let builtin = entries::terminfo_from_builtin(term.0.cast(), &mut name);
-            ptr::copy_nonoverlapping(builtin, ent, 1);
-            write(tui, h.term, name);
         }
-        let color = Env::get(c"COLORTERM");
-        let prog = Env::get(c"TERM_PROGRAM");
-        let vte = Env::get(c"VTE_VERSION");
-        let konsole = Env::get(c"KONSOLE_VERSION");
-        let version = Env::get(c"TERM_PROGRAM_VERSION");
-        let family = |name: &[u8]| entries::family(term.bytes(), name);
-        let app = prog.bytes();
-        let iterm = app.windows(9).any(|s| s == b"iTerm.app");
-        let nsterm = app.windows(14).any(|s| s == b"Apple_Terminal") || family(b"nsterm");
-        let k = family(b"konsole")
-            || os_env_exists(c"KONSOLE_PROFILE_NAME".as_ptr().cast(), true)
-            || os_env_exists(c"KONSOLE_DBUS_SESSION".as_ptr().cast(), true);
-        let kv = konsole.num(i32::from(k));
-        let vv = vte.num(0);
+    }
+    term
+}
+
+impl Tui {
+    pub(super) fn terminfo_start(&mut self) {
+        self.bufpos = 0;
+        self.default_attr = false;
+        self.can_clear_attr = false;
+        self.is_invisible = true;
+        self.want_invisible = false;
+        self.busy = false;
+        self.set_cursor_color_as_str = false;
+        self.cursor_has_color = false;
+        self.resize_events_enabled = false;
+        self.mode_grapheme_clusters = false;
+        self.mode_resize_events = false;
+        self.mode_theme_updates = false;
+        self.showing_mode = 0;
+        self.enable_focus_reporting = b"";
+        self.disable_focus_reporting = b"";
+        self.tty.detect();
+
+        let term = term_name();
+        let from_database = term.as_deref().and_then(TermCaps::from_database);
+        self.terminfo_found_in_db = from_database.is_some();
+        let term = term.unwrap_or_default();
+        (self.ti, self.term) = match from_database {
+            Some(caps) => (caps, CString::new(term.as_slice()).unwrap_or_default()),
+            None => {
+                let (caps, name) = TermCaps::from_builtin(&term);
+                (caps, name.to_owned())
+            }
+        };
+
+        let color = env("COLORTERM");
+        let app = env("TERM_PROGRAM").unwrap_or_default();
+        let version = env("TERM_PROGRAM_VERSION");
+        let family = |name: &[u8]| entries::family(&term, name);
+        let has_program = |name: &[u8]| app.windows(name.len()).any(|s| s == name);
+        let nsterm = has_program(b"Apple_Terminal") || family(b"nsterm");
+        let konsole = family(b"konsole")
+            || env("KONSOLE_PROFILE_NAME").is_some()
+            || env("KONSOLE_DBUS_SESSION").is_some();
         let screen = family(b"screen");
-        let tmux = family(b"tmux") || os_env_exists(c"TMUX".as_ptr().cast(), true);
-        let wez = if app == b"WezTerm" {
-            version.0
-        } else {
-            ptr::null_mut()
+        let tmux = family(b"tmux") || env("TMUX").is_some();
+        let terminal = Terminal {
+            term: &term,
+            colorterm: color.as_deref(),
+            vte: env_number("VTE_VERSION", 0),
+            konsole: env_number("KONSOLE_VERSION", i32::from(konsole)),
+            wezterm: version.as_deref().filter(|_| app == b"WezTerm"),
+            iterm: has_program(b"iTerm.app"),
+            nsterm,
         };
-        write(tui, h.screen_or_tmux, screen || tmux);
+        self.screen_or_tmux = screen || tmux;
         // Detect native truecolor before adding fallback RGB capabilities.
-        write(
-            tui,
-            h.rgb,
-            output::reovim_tui_term_has_truecolor(tui, color.0),
-        );
-        profile::reovim_tui_patch_terminfo_bugs(tui, term.0, color.0, vv, kv, iterm, nsterm);
-        profile::reovim_tui_augment_terminfo(tui, term.0, vv, kv, wez, iterm, nsterm);
-        let has = |id: i32| !(*output::cap(tui, id)).is_null();
-        write(tui, h.can_change_scroll_region, has(h.change_scroll_region));
-        write(tui, h.can_set_lr_margin, has(h.set_lr_margin));
-        write(
-            tui,
-            h.can_scroll,
-            [
-                h.delete_line,
-                h.parm_delete_line,
-                h.insert_line,
-                h.parm_insert_line,
-            ]
-            .into_iter()
-            .all(has),
-        );
-        write(tui, h.can_erase_chars, has(h.erase_chars));
-        write(
-            tui,
-            h.immediate_wrap_after_last_column,
-            family(b"conemu") || family(b"cygwin") || family(b"win32con") || family(b"interix"),
-        );
-        write(tui, h.bce, (*ent).bce);
-        reovim_base::editor_globals::set_t_colors((*ent).max_colors);
-        for id in [h.enter_ca_mode, h.keypad_xmit, h.clear_screen] {
-            ti(tui, id);
+        self.rgb = self.term_has_truecolor(color.as_deref());
+        self.patch_terminfo_bugs(&terminal);
+        self.augment_terminfo(&terminal);
+        self.can_change_scroll_region = self.ti.has(Cap::ChangeScrollRegion);
+        self.can_set_lr_margin = self.ti.has(Cap::SetLrMargin);
+        self.can_scroll = [
+            Cap::DeleteLine,
+            Cap::ParmDeleteLine,
+            Cap::InsertLine,
+            Cap::ParmInsertLine,
+        ]
+        .into_iter()
+        .all(|cap| self.ti.has(cap));
+        self.can_erase_chars = self.ti.has(Cap::EraseChars);
+        self.immediate_wrap_after_last_column =
+            family(b"conemu") || family(b"cygwin") || family(b"win32con") || family(b"interix");
+        self.bce = self.ti.entry().bce;
+        reovim_base::editor_globals::set_t_colors(self.ti.entry().max_colors);
+        for cap in [Cap::EnterCaMode, Cap::KeypadXmit, Cap::ClearScreen] {
+            self.terminfo_out(cap);
         }
-        reovim_tui_set_term_mode(tui, 2004, true);
-        write(tui, h.has_left_and_right_margin_mode, false);
-        write(tui, h.has_sync_mode, false);
+        self.set_term_mode(2004, true);
+        self.has_left_and_right_margin_mode = false;
+        self.has_sync_mode = false;
         if !nsterm {
-            for m in [69, 2026, 2027, 2031, 2048] {
-                reovim_tui_request_term_mode(tui, m);
+            for mode in [69, 2026, 2027, 2031, 2048] {
+                self.request_term_mode(mode);
             }
         }
         // Screen, tmux and Terminal.app cannot reliably answer DECRQSS.
-        if !(has(h.set_underline_style) || screen || tmux || nsterm) {
-            reovim_tui_query_extended_underline(tui);
+        if !(self.ti.has(Cap::SetUnderlineStyle) || screen || tmux || nsterm) {
+            self.query_extended_underline();
         }
-        reovim_tui_query_kitty_keyboard(tui);
-        reovim_tui_query_bg_color_noflush(tui);
-        let loop_ = tui.byte_add(h.write_loop);
-        let handle = tui.byte_add(h.output_handle);
-        legacy::init_loop(loop_);
-        if tty {
-            check(
-                c"uv_tty_init",
-                legacy::init_tty(loop_, handle, h.stdout_fd, 0),
-            );
-            #[cfg(not(windows))]
-            {
-                let mut remaining = 10;
-                let code = loop {
-                    let code = legacy::set_tty_mode(handle, 2);
-                    if code != h.intr || remaining == 0 {
-                        break code;
-                    }
-                    remaining -= 1;
-                };
-                check(c"uv_tty_set_mode", code);
-            }
-        } else {
-            check(c"uv_pipe_init", legacy::init_pipe(loop_, handle, 0));
-            check(c"uv_pipe_open", legacy::open_pipe(handle, h.stdout_fd));
-        }
-        output::reovim_tui_flush_buf(tui);
+        self.query_kitty_keyboard();
+        self.query_bg_color_noflush();
+        self.tty.open();
+        self.flush_buf();
     }
 }

@@ -1,56 +1,34 @@
 //! Cursor shapes, terminal UI options, and screen capture.
-use super::{Tui, out, output, read, render, reovim_tui_mouse_off, reovim_tui_mouse_on, write};
-use crate::runtime_rs::uv::{error::UvError, legacy, os};
+use super::{Tui, log, uv_message};
 use crate::{
-    allocation::xfree,
-    cursor::shape::Entry,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
-    grid::controller::abi::reovim_grid_schar_get,
-    highlight::HlAttrs,
+    event_args::Arg,
     input::tui::stream::{boolean, send, string},
-    terminfo::{Param, entries::terminfo_info_msg},
+    runtime_rs::uv::os,
+    terminfo::{
+        Param,
+        entries::{Cap, terminfo_info_msg},
+    },
 };
-use core::{
-    ffi::CStr,
-    ptr,
+use std::{
+    borrow::Cow,
+    fs::File,
+    io::Write,
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
-use std::io::Write;
 
-#[repr(C)]
-pub(super) struct Style {
-    pub(super) cursor_shapes: usize,
-    pub(super) showing_mode: usize,
-    pub(super) set_cursor_color_as_str: usize,
-    pub(super) cursor_has_color: usize,
-    pub(super) want_invisible: usize,
-    pub(super) out_isatty: usize,
-    pub(super) output_handle: usize,
-    pub(super) verbose: usize,
-    pub(super) title_enabled: usize,
-    pub(super) can_set_title: usize,
-    pub(super) ti: usize,
-    pub(super) term: usize,
-    pub(super) terminfo_found_in_db: usize,
-    pub(super) ttimeout: usize,
-    pub(super) ttimeoutlen: usize,
-    pub(super) sync_output: usize,
-    pub(super) attrs: usize,
-    pub(super) rgb: usize,
-    pub(super) is_starting: usize,
-    pub(super) screenshot: usize,
-    pub(super) bufpos: usize,
-    pub(super) clear_screen: i32,
-    pub(super) set_cursor_color: i32,
-    pub(super) reset_cursor_color: i32,
-    pub(super) set_cursor_style: i32,
-    pub(super) reset_cursor_style: i32,
-    pub(super) to_status_line: i32,
-    pub(super) from_status_line: i32,
-    pub(super) unix_platform: bool,
+/// The part of a 'guicursor' mode the terminal can show.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CursorShape {
+    shape: i32,
+    blinkon: i32,
+    blinkoff: i32,
+    attr_id: i32,
 }
+
 static ENABLED: AtomicBool = AtomicBool::new(false);
-use crate::ffi::libc_ext::{fclose, fopen, fprintf};
+
 fn decode_cursor_shape_bytes(name: &[u8]) -> Option<i32> {
     match name {
         b"block" => Some(0),
@@ -59,238 +37,199 @@ fn decode_cursor_shape_bytes(name: &[u8]) -> Option<i32> {
         _ => None,
     }
 }
-unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
-    // SAFETY: Caller passes a valid NUL-terminated cursor shape name from the UI API dict.
-    let bytes = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
-    if let Some(shape) = decode_cursor_shape_bytes(bytes) {
-        return shape;
-    }
-    // SAFETY: `name` is a valid NUL-terminated string for diagnostic logging.
-    unsafe {
-        crate::logging::log_fmt(
+
+fn decode_cursor_shape(name: &[u8]) -> i32 {
+    decode_cursor_shape_bytes(name).unwrap_or_else(|| {
+        log(
             3,
-            ptr::null(),
             c"tui_cursor_decode_shape",
-            line!(),
-            true,
-            format_args!("Unknown shape value '{}'", crate::logging::cstr_lossy(name)),
+            format_args!("Unknown shape value '{}'", String::from_utf8_lossy(name)),
         );
-    }
-    0
+        0
+    })
 }
-unsafe fn decode_cursor_entry(args: ApiDict) -> Entry {
-    unsafe {
-        let mut r = ptr::read(
-            crate::cursor::shape_retired::shape_table
-                .get()
-                .cast::<crate::cursor::shape::Entry>(),
-        );
-        for i in 0..args.size {
-            let pair = *args.items.add(i);
-            match CStr::from_ptr(pair.key.data.cast()).to_bytes() {
-                b"cursor_shape" => r.shape = tui_cursor_decode_shape(pair.value.data.string.data),
-                b"blinkon" => r.blinkon = pair.value.data.integer as i32,
-                b"blinkoff" => r.blinkoff = pair.value.data.integer as i32,
-                b"attr_id" => r.id = pair.value.data.integer as i32,
-                _ => {}
-            }
+
+fn decode_cursor_entry(info: &[ApiPair], default: CursorShape) -> CursorShape {
+    let mut shape = default;
+    for (key, value) in crate::event_args::pairs(info) {
+        match (key, value) {
+            (b"cursor_shape", Arg::Str(name)) => shape.shape = decode_cursor_shape(name),
+            (b"blinkon", Arg::Int(ms)) => shape.blinkon = ms as i32,
+            (b"blinkoff", Arg::Int(ms)) => shape.blinkoff = ms as i32,
+            (b"attr_id", Arg::Int(id)) => shape.attr_id = id as i32,
+            _ => {}
         }
-        r
     }
+    shape
 }
-unsafe extern "C" fn reovim_tui_cursor_reset_style(tui: Tui) {
-    unsafe {
-        output::reovim_tui_terminfo_out(tui, super::retired::style_host().reset_cursor_style);
+
+/// The bytes of `path` as an OS path, up to a NUL as C would read it.
+fn os_path(path: &[u8]) -> PathBuf {
+    let path = path.split(|&byte| byte == 0).next().unwrap_or_default();
+    #[cfg(unix)]
+    let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path).into();
+    #[cfg(not(unix))]
+    let path = String::from_utf8_lossy(path).into_owned().into();
+    path
+}
+
+impl Tui {
+    fn cursor_reset_style(&mut self) {
+        self.terminfo_out(Cap::ResetCursorStyle);
     }
-}
-pub unsafe extern "C" fn reovim_tui_mode_info_set(tui: Tui, enabled: bool, args: ApiArray) {
-    unsafe {
+
+    pub(crate) fn mode_info_set(&mut self, enabled: bool, modes: &[ApiObject]) {
         ENABLED.store(enabled, Ordering::Relaxed);
         if !enabled {
-            reovim_tui_cursor_reset_style(tui);
+            self.cursor_reset_style();
             return;
         }
-        let h = super::retired::style_host();
-        let shapes = tui.byte_add(h.cursor_shapes).cast::<Entry>();
-        for i in 0..args.size {
-            shapes
-                .add(i)
-                .write(decode_cursor_entry((*args.items.add(i)).data.dict));
+        let default = CursorShape::initial();
+        for (slot, mode) in self.cursor_shapes.iter_mut().zip(modes) {
+            if let Arg::Dict(info) = Arg::from(mode) {
+                *slot = decode_cursor_entry(info, default);
+            }
         }
-        reovim_tui_set_mode(tui, read(tui, h.showing_mode));
+        self.set_mode(self.showing_mode);
     }
-}
-unsafe extern "C" fn reovim_tui_set_mode(tui: Tui, mode: i32) {
-    unsafe {
-        let h = super::retired::style_host();
+
+    fn set_mode(&mut self, mode: i32) {
         if !ENABLED.load(Ordering::Relaxed) {
-            reovim_tui_cursor_reset_style(tui);
+            self.cursor_reset_style();
             return;
         }
-        let c = &*tui
-            .byte_add(h.cursor_shapes)
-            .cast::<Entry>()
-            .add(mode as usize);
-        let attrs = &*tui.byte_add(h.attrs).cast::<Vec<HlAttrs>>();
-        if c.id > 0 && (c.id as usize) < attrs.len() && read::<bool>(tui, h.rgb) {
-            let a = attrs[c.id as usize];
+        let c = self
+            .cursor_shapes
+            .get(mode as usize)
+            .copied()
+            .unwrap_or_default();
+        let attrs = usize::try_from(c.attr_id)
+            .ok()
+            .filter(|&id| id > 0 && self.rgb)
+            .and_then(|id| self.attrs.get(id).copied());
+        if let Some(a) = attrs {
             let hide = a.hl_blend == 100;
-            write(tui, h.want_invisible, hide);
+            self.want_invisible = hide;
             if !hide && a.rgb_ae_attr & 1 != 0 {
-                output::reovim_tui_terminfo_out(tui, h.reset_cursor_color);
+                self.terminfo_out(Cap::ResetCursorColor);
             } else if !hide && a.rgb_bg_color >= 0 {
                 let mut params = [Param::default(); 9];
-                let mut hex = [0u8; 8];
-                if read::<bool>(tui, h.set_cursor_color_as_str) {
-                    let _ = write!(&mut hex[..7], "#{:06x}", a.rgb_bg_color);
-                    params[0].string = hex.as_ptr();
+                let hex = format!("#{:06x}", a.rgb_bg_color);
+                params[0] = if self.set_cursor_color_as_str {
+                    Param::text(hex.as_bytes())
                 } else {
-                    params[0] = Param::number(a.rgb_bg_color.into());
-                }
-                output::reovim_tui_terminfo_print(tui, h.set_cursor_color, &mut params);
-                write(tui, h.cursor_has_color, true);
+                    Param::number(a.rgb_bg_color.into())
+                };
+                self.terminfo_print(Cap::SetCursorColor, &mut params);
+                self.cursor_has_color = true;
             }
-        } else if c.id == 0
-            && (read::<bool>(tui, h.want_invisible) || read::<bool>(tui, h.cursor_has_color))
-        {
-            write(tui, h.want_invisible, false);
-            write(tui, h.cursor_has_color, false);
-            output::reovim_tui_terminfo_out(tui, h.reset_cursor_color);
+        } else if c.attr_id == 0 && (self.want_invisible || self.cursor_has_color) {
+            self.want_invisible = false;
+            self.cursor_has_color = false;
+            self.terminfo_out(Cap::ResetCursorColor);
         }
         let shape = match c.shape {
             0 => 1,
             1 => 3,
             _ => 5,
         };
-        output::reovim_tui_terminfo_print_num(
-            tui,
-            h.set_cursor_style,
-            shape + i32::from(c.blinkon == 0 || c.blinkoff == 0),
-            0,
-            0,
-        );
+        let steady = i32::from(c.blinkon == 0 || c.blinkoff == 0);
+        self.terminfo_print_num(Cap::SetCursorStyle, shape + steady, 0, 0);
     }
-}
-pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
-    unsafe {
-        let h = super::retired::style_host();
-        let starting = read::<bool>(tui, h.is_starting);
-        if h.unix_platform
+
+    pub(crate) fn mode_change(&mut self, mode: i32) {
+        let starting = self.is_starting;
+        if cfg!(unix)
             && starting
-            && read::<bool>(tui, h.out_isatty)
+            && self.tty.is_tty()
             && !reovim_base::editor_globals::stdin_isatty()
         {
             for tty_mode in [0, 2] {
-                let ret = legacy::set_tty_mode(tui.byte_add(h.output_handle), tty_mode);
-                if ret != 0 {
-                    crate::logging::log_fmt(
+                let code = self.tty.set_mode(tty_mode);
+                if code != 0 {
+                    log(
                         4,
-                        ptr::null(),
                         c"tui_mode_change",
-                        line!(),
-                        true,
-                        format_args!(
-                            "uv_tty_set_mode failed: {}",
-                            crate::logging::cstr_lossy(UvError(ret).message_ptr()),
-                        ),
+                        format_args!("uv_tty_set_mode failed: {}", uv_message(code)),
                     );
                 }
             }
         }
-        reovim_tui_set_mode(tui, mode as i32);
-        if starting && read::<i64>(tui, h.verbose) >= 3 {
-            reovim_tui_show_verbose_terminfo(tui);
+        self.set_mode(mode);
+        if starting && self.verbose >= 3 {
+            self.show_verbose_terminfo();
         }
-        write(tui, h.is_starting, false);
-        write(tui, h.showing_mode, mode as i32);
+        self.is_starting = false;
+        self.showing_mode = mode;
     }
-}
-pub unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString) {
-    unsafe {
-        let h = super::retired::style_host();
-        if !read::<bool>(tui, h.can_set_title) {
+
+    pub(crate) fn set_title(&mut self, title: &[u8]) {
+        if !self.can_set_title {
             return;
         }
-        if title.size > 4096 {
-            crate::logging::log_cstr(
+        if title.len() > 4096 {
+            log(
                 4,
-                ptr::null(),
                 c"tui_set_title",
-                line!(),
-                true,
-                c"set_title: title string too long!",
+                format_args!("set_title: title string too long!"),
             );
         }
-        if (1..=4096).contains(&title.size) {
-            if !read::<bool>(tui, h.title_enabled) {
-                out(tui, b"\x1b[22;0t");
-                write(tui, h.title_enabled, true);
+        if (1..=4096).contains(&title.len()) {
+            if !self.title_enabled {
+                self.out(b"\x1b[22;0t");
+                self.title_enabled = true;
             }
-            if 65535 - read::<usize>(tui, h.bufpos) < title.size + 256 {
-                output::reovim_tui_flush_buf(tui);
+            if self.buf.len() - self.bufpos < title.len() + 256 {
+                self.flush_buf();
             }
-            output::reovim_tui_terminfo_out(tui, h.to_status_line);
-            output::reovim_tui_out(tui, title.data, title.size);
-            output::reovim_tui_terminfo_out(tui, h.from_status_line);
-        } else if read::<bool>(tui, h.title_enabled) {
-            out(tui, b"\x1b[23;0t");
-            write(tui, h.title_enabled, false);
+            self.terminfo_out(Cap::ToStatusLine);
+            self.out(title);
+            self.terminfo_out(Cap::FromStatusLine);
+        } else if self.title_enabled {
+            self.out(b"\x1b[23;0t");
+            self.title_enabled = false;
         }
     }
-}
-pub unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
-    unsafe {
-        let f = fopen(path.data, c"w".as_ptr().cast());
-        if f.is_null() {
+
+    pub(crate) fn screenshot(&mut self, path: &[u8]) {
+        let Ok(mut file) = File::create(os_path(path)) else {
             return;
-        }
-        let h = super::retired::style_host();
-        let g = render::grid(tui);
-        output::reovim_tui_flush_buf(tui);
-        (*g).row = 0;
-        (*g).col = 0;
-        write(tui, h.screenshot, f);
-        fprintf(f, c"%d,%d\n".as_ptr().cast(), (*g).height, (*g).width);
-        output::reovim_tui_terminfo_out(tui, h.clear_screen);
-        for row in 0..(*g).height {
-            render::reovim_tui_cursor_goto(tui, row, 0);
-            let width = (*g).width as usize;
-            for col in 0..width {
-                let cell = (*g).row_slice(row as usize)[col];
-                let mut buf = [0u8; 32];
-                reovim_grid_schar_get(buf.as_mut_ptr(), cell.data);
-                render::reovim_tui_print_cell(tui, buf.as_ptr(), cell.attr);
+        };
+        self.flush_buf();
+        self.grid.row = 0;
+        self.grid.col = 0;
+        let newline = if cfg!(windows) { "\r\n" } else { "\n" };
+        let _ = write!(file, "{},{}{newline}", self.grid.height, self.grid.width);
+        self.screenshot = Some(file);
+        self.terminfo_out(Cap::ClearScreen);
+        for row in 0..self.grid.height {
+            self.cursor_goto(row, 0);
+            for col in 0..self.grid.width as usize {
+                self.print_cell(self.grid.row_slice(row as usize)[col]);
             }
         }
-        output::reovim_tui_flush_buf(tui);
-        write(tui, h.screenshot, ptr::null_mut::<core::ffi::c_void>());
-        fclose(f);
+        self.flush_buf();
+        self.screenshot = None;
     }
-}
-pub unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value: ApiObject) {
-    unsafe {
-        let h = super::retired::style_host();
-        let m = super::retired::modes();
-        match CStr::from_ptr(name.data.cast()).to_bytes() {
-            b"mousemoveevent" => {
-                let on = value.data.boolean;
-                let enabled = read::<bool>(tui, m.mouse);
-                if read::<bool>(tui, m.mouse_move) != on {
+
+    pub(crate) fn option_set(&mut self, name: &[u8], value: &Arg<'_>) {
+        match (name, value) {
+            (b"mousemoveevent", &Arg::Bool(on)) => {
+                if self.mouse_move_enabled != on {
+                    let enabled = self.mouse_enabled;
                     if enabled {
-                        reovim_tui_mouse_off(tui);
+                        self.mouse_off();
                     }
-                    write(tui, m.mouse_move, on);
+                    self.mouse_move_enabled = on;
                     if enabled {
-                        reovim_tui_mouse_on(tui);
+                        self.mouse_on();
                     }
                 }
             }
-            b"termguicolors" => {
-                let rgb = value.data.boolean;
-                let g = render::grid(tui);
-                write(tui, h.rgb, rgb);
-                write(tui, m.attr, -1i32);
-                render::events::reovim_tui_invalidate(tui, 0, (*g).height, 0, (*g).width);
+            (b"termguicolors", &Arg::Bool(rgb)) => {
+                self.rgb = rgb;
+                self.print_attr_id = -1;
+                self.invalidate_all();
                 if reovim_base::editor_globals::ui_client_channel_id() != 0 {
                     send(
                         c"nvim_ui_set_option",
@@ -298,53 +237,24 @@ pub unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value:
                     );
                 }
             }
-            b"ttimeout" => write(tui, h.ttimeout, value.data.boolean),
-            b"ttimeoutlen" => write(tui, h.ttimeoutlen, value.data.integer),
-            b"verbose" => write(tui, h.verbose, value.data.integer),
-            b"termsync" => write(tui, h.sync_output, value.data.boolean),
+            (b"ttimeout", &Arg::Bool(on)) => self.input.ttimeout = on,
+            (b"ttimeoutlen", &Arg::Int(ms)) => self.input.ttimeoutlen = ms,
+            (b"verbose", &Arg::Int(level)) => self.verbose = level,
+            (b"termsync", &Arg::Bool(on)) => self.sync_output = on,
             _ => {}
         }
     }
-}
-pub(super) unsafe extern "C" fn reovim_tui_chdir(path: ApiString) {
-    unsafe {
-        let ret = os::chdir_legacy(path.data);
-        if ret != 0 {
-            crate::logging::log_fmt(
-                4,
-                ptr::null(),
-                c"tui_chdir",
-                line!(),
-                true,
-                format_args!(
-                    "Failed to chdir to {}: {}",
-                    crate::logging::cstr_lossy(path.data),
-                    crate::logging::cstr_lossy(UvError(ret).message_ptr()),
-                ),
-            );
-        }
-    }
-}
-fn array(parts: &mut [ApiObject]) -> ApiObject {
-    ApiObject {
-        kind: 5,
-        data: ApiData {
-            array: ApiArray {
-                size: parts.len(),
-                capacity: parts.len(),
-                items: parts.as_mut_ptr(),
-            },
-        },
-    }
-}
-unsafe extern "C" fn reovim_tui_show_verbose_terminfo(tui: Tui) {
-    unsafe {
-        let h = super::retired::style_host();
-        let text = terminfo_info_msg(
-            &*tui.byte_add(h.ti).cast(),
-            read(tui, h.term),
-            read(tui, h.terminfo_found_in_db),
-        );
+
+    /// Echo the terminfo in use, as `nvim -V3` does.
+    fn show_verbose_terminfo(&self) {
+        // SAFETY: the name and entry are live for the call; the text it returns is ours to free.
+        let text = unsafe {
+            terminfo_info_msg(
+                self.ti.entry(),
+                self.term.as_ptr(),
+                self.terminfo_found_in_db,
+            )
+        };
         let title = string(b"Title".as_ptr(), 5);
         let banner = b"\n\n--- Terminal info --- {{{\n";
         let mut first = [string(banner.as_ptr(), banner.len()), title];
@@ -369,7 +279,55 @@ unsafe extern "C" fn reovim_tui_show_verbose_terminfo(tui: Tui) {
             },
         };
         send(c"nvim_echo", &mut [array(&mut chunks), boolean(true), dict]);
-        xfree(text.data.cast());
+        // SAFETY: allocated by `terminfo_info_msg`.
+        unsafe { crate::allocation::xfree(text.data.cast()) };
+    }
+}
+
+impl CursorShape {
+    /// The normal mode's shape, which every mode starts from.
+    fn initial() -> Self {
+        // SAFETY: `shape_table` is a static table; its first row is plain data.
+        let normal = unsafe {
+            &*crate::cursor::shape_retired::shape_table
+                .get()
+                .cast::<crate::cursor::shape::Entry>()
+        };
+        Self {
+            shape: normal.shape,
+            blinkon: normal.blinkon,
+            blinkoff: normal.blinkoff,
+            attr_id: normal.id,
+        }
+    }
+}
+
+pub(crate) fn chdir(path: &[u8]) {
+    let name: Cow<'_, str> = String::from_utf8_lossy(path);
+    let Ok(target) = std::ffi::CString::new(path) else {
+        return;
+    };
+    // SAFETY: `target` is NUL-terminated.
+    let code = unsafe { os::chdir_legacy(target.as_ptr().cast()) };
+    if code != 0 {
+        log(
+            4,
+            c"tui_chdir",
+            format_args!("Failed to chdir to {name}: {}", uv_message(code)),
+        );
+    }
+}
+
+fn array(parts: &mut [ApiObject]) -> ApiObject {
+    ApiObject {
+        kind: 5,
+        data: ApiData {
+            array: ApiArray {
+                size: parts.len(),
+                capacity: parts.len(),
+                items: parts.as_mut_ptr(),
+            },
+        },
     }
 }
 
