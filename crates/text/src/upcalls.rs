@@ -97,7 +97,7 @@ unsafe extern "C-unwind" {
         force: bool,
         buf: *mut c_void,
     ) -> bool;
-    pub fn reovim_upcall_l4e_do_cmdline_cmd(cmd: *const u8);
+    pub fn reovim_upcall_l4e_do_cmdline_cmd(cmd: *const u8) -> i32;
     pub fn reovim_upcall_l2s_set_bufref(bufref: *mut c_void, buf: *mut c_void);
     pub fn reovim_upcall_l3_bufref_and_win_valid(bufref: *mut c_void, w: *mut c_void) -> bool;
     pub fn reovim_upcall_l6s_redraw_later(w: *mut c_void, kind: i32);
