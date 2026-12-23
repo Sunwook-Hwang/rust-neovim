@@ -1052,7 +1052,12 @@ fn verbose_msg(fmt: &[u8], arg: &[u8]) {
     }
 }
 
-fn load(name: &CStr, lang: Option<&CStr>, old: Option<&mut Slang>, silent: bool) -> *mut Slang {
+pub(crate) fn load(
+    name: &CStr,
+    lang: Option<&CStr>,
+    old: Option<&mut Slang>,
+    silent: bool,
+) -> *mut Slang {
     let name_bytes = name.to_bytes();
     let Some(file) = CFileGuard::open(name) else {
         if !silent {

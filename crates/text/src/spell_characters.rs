@@ -25,13 +25,8 @@ pub static spelltab: SyncCell<Table> = SyncCell::new(Table {
 #[allow(non_upper_case_globals)]
 pub static did_set_spelltab: SyncCell<bool> = SyncCell::new(false);
 
-pub const OFF_W_S: usize = 16;
 pub const OFF_W_P_SPELL: usize = 1036;
 pub const OFF_B_P_SPL: usize = 1104;
-pub const OFF_B_LANGP: usize = 792;
-pub const OFF_B_SPELL_ISMW: usize = 816;
-pub const OFF_B_SPELL_ISMW_MB: usize = 1072;
-pub const OFF_B_CJK: usize = 1124;
 pub const OFF_B_CHARTAB: usize = 5592;
 
 #[repr(C)]
@@ -107,9 +102,11 @@ fn decode_first_char(bytes: &[u8]) -> (usize, i32) {
     }
 }
 
-pub(crate) fn syntax(w: *const c_void) -> *mut c_void {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe { *field(w, OFF_W_S) }
+/// The word character and case tables.
+fn table() -> &'static Table {
+    // SAFETY: only `init_table` writes the tables, on the main thread, and calls nothing that keeps
+    // the reference returned here.
+    unsafe { &*spelltab.get() }
 }
 
 pub fn upper(c: i32) -> bool {
@@ -117,8 +114,7 @@ pub fn upper(c: i32) -> bool {
         // SAFETY: `mb_isupper` accepts any non-ASCII codepoint on the main thread.
         unsafe { mb_isupper(c) }
     } else if let Ok(idx) = usize::try_from(c) {
-        // SAFETY: `spelltab` is initialized on the main thread and `idx < 128`.
-        unsafe { (*spelltab.get()).upper[idx] }
+        table().upper[idx]
     } else {
         false
     }
@@ -136,8 +132,7 @@ fn fold(c: i32) -> i32 {
     if c >= 128 {
         fold_non_ascii(c)
     } else if let Ok(idx) = usize::try_from(c) {
-        // SAFETY: `spelltab` is initialized on the main thread and `idx < 128`.
-        unsafe { (*spelltab.get()).fold[idx].into() }
+        table().fold[idx].into()
     } else {
         c
     }
@@ -148,8 +143,7 @@ pub fn capital(c: i32) -> i32 {
         // SAFETY: `mb_toupper` accepts any non-ASCII codepoint on the main thread.
         unsafe { mb_toupper(c) }
     } else if let Ok(idx) = usize::try_from(c) {
-        // SAFETY: `spelltab` is initialized on the main thread and `idx < 128`.
-        unsafe { (*spelltab.get()).capitals[idx].into() }
+        table().capitals[idx].into()
     } else {
         c
     }
@@ -188,59 +182,50 @@ pub fn class(c: i32) -> i32 {
 /// Safe main-thread check for whether codepoint `c` is a non-midword spell word character
 /// in the current window.
 pub(crate) fn is_word_char_curwin(c: i32) -> bool {
-    // SAFETY: Main-thread read of current window's `OFF_B_CJK` and initialized `spelltab`.
-    let (table, cjk) = unsafe {
-        let curwin = reovim_base::live_state::current_window_ptr();
-        (
-            &*spelltab.get(),
-            *field::<i32>(syntax(curwin), OFF_B_CJK) != 0,
-        )
-    };
-    is_word_codepoint(c, table, cjk, class)
+    is_word_codepoint(c, table(), SpellBlock::current().cjk(), class)
 }
 
 struct WindowWordTable<'a> {
-    table: &'a Table,
-    mid_ascii: &'a [bool; 256],
-    mid_mb: Option<&'a [u8]>,
+    table: &'static Table,
+    block: SpellBlock<'a>,
     cjk: bool,
     arabic: bool,
 }
 
 impl<'a> WindowWordTable<'a> {
+    fn of_window(window: LiveWindow<'a>) -> Self {
+        let block = SpellBlock::of_window(window);
+        Self {
+            table: table(),
+            cjk: block.cjk(),
+            block,
+            arabic: arabic_shaping(),
+        }
+    }
+
     /// # Safety
     /// `w` must be a live window pointer on the main thread, and the returned
     /// borrows must not outlive the current main-thread call.
     unsafe fn from_window(w: *const c_void) -> Self {
         // SAFETY: Caller guarantees `w` is a live window pointer on the main thread.
-        unsafe {
-            let s = syntax(w);
-            let m = *field::<*const u8>(s, OFF_B_SPELL_ISMW_MB);
-            Self {
-                table: &*spelltab.get(),
-                mid_ascii: &*field::<[bool; 256]>(s, OFF_B_SPELL_ISMW),
-                mid_mb: (!m.is_null()).then(|| CStr::from_ptr(m.cast()).to_bytes()),
-                cjk: *field::<i32>(s, OFF_B_CJK) != 0,
-                arabic: arabic_shaping(),
-            }
-        }
+        Self::of_window(unsafe { LiveWindow::from_raw(w.cast_mut()) }.expect("window is not null"))
     }
 
     fn with_curwin<R>(f: impl FnOnce(&WindowWordTable<'_>) -> R) -> R {
-        // SAFETY: `curwin` and `spelltab` are initialized on the main thread.
-        let wt = unsafe {
-            let curwin = reovim_base::live_state::current_window_ptr();
-            WindowWordTable::from_window(curwin)
-        };
-        f(&wt)
+        let window = reovim_base::live_state::current_window().expect("curwin is set");
+        f(&WindowWordTable::of_window(window))
+    }
+
+    fn mid_mb(&self) -> Option<&[u8]> {
+        Some(self.block.multibyte_midwords()).filter(|bytes| !bytes.is_empty())
     }
 
     fn is_word(&self, bytes: &[u8]) -> bool {
         is_word_slice(
             bytes,
             self.table,
-            self.mid_ascii,
-            self.mid_mb,
+            self.block.midwords(),
+            self.mid_mb(),
             self.cjk,
             self.arabic,
             class,
@@ -251,7 +236,7 @@ impl<'a> WindowWordTable<'a> {
         let Some(&first) = slice.first() else {
             return false;
         };
-        let next = if is_midword_codepoint(first, self.mid_ascii, self.mid_mb) {
+        let next = if is_midword_codepoint(first, self.block.midwords(), self.mid_mb()) {
             slice.get(1).copied().unwrap_or(0)
         } else {
             first
@@ -732,9 +717,12 @@ pub unsafe extern "C-unwind" fn reovim_spell_check_window(w: *mut c_void) -> boo
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_no_check(w: *mut c_void) -> bool {
     // SAFETY: Caller passes a live window pointer `w`.
-    let checks = unsafe { LiveWindow::from_raw(w) }.is_some_and(|window| {
-        checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty()
-    });
+    unsafe { LiveWindow::from_raw(w) }.is_none_or(no_check)
+}
+
+/// Gives an error and returns true when `window` cannot check spelling.
+pub(crate) fn no_check(window: LiveWindow<'_>) -> bool {
+    let checks = checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty();
     if !checks {
         no_spell_error();
     }
@@ -823,13 +811,10 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword(p: *const u8, w: *const c_vo
     // SAFETY: Caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe {
         let first = *p;
-        let s = syntax(w);
-        let mid_ascii = &*field::<[bool; 256]>(s, OFF_B_SPELL_ISMW);
-        let table = &*spelltab.get();
-        if first.is_ascii() && !mid_ascii[first as usize] {
-            return table.word[first as usize];
-        }
         let wt = WindowWordTable::from_window(w);
+        if first.is_ascii() && !wt.block.midwords()[first as usize] {
+            return wt.table.word[first as usize];
+        }
         wt.is_word(CStr::from_ptr(p.cast()).to_bytes())
     }
 }
@@ -840,8 +825,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword_nmw(p: *const u8, w: *const 
     // SAFETY: Caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe {
         let c = utf8::reovim_utf_ptr2char(p);
-        let cjk = *field::<i32>(syntax(w), OFF_B_CJK) != 0;
-        is_word_codepoint(c, &*spelltab.get(), cjk, class)
+        let wt = WindowWordTable::from_window(w);
+        is_word_codepoint(c, wt.table, wt.cjk, class)
     }
 }
 
@@ -947,8 +932,12 @@ pub unsafe extern "C-unwind" fn reovim_spell_word_end(start: *mut u8, w: *mut c_
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_valid_language(value: *const u8) -> bool {
     // SAFETY: caller guarantees `value` is NUL-terminated.
-    let bytes = unsafe { CStr::from_ptr(value.cast()).to_bytes() };
-    is_valid_option_name(bytes, b".-_,@")
+    is_valid_language(unsafe { CStr::from_ptr(value.cast()).to_bytes() })
+}
+
+/// Whether `name` has only characters that `'spelllang'` allows.
+pub(crate) fn is_valid_language(name: &[u8]) -> bool {
+    is_valid_option_name(name, b".-_,@")
 }
 
 /// # Safety

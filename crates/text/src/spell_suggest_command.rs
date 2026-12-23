@@ -1,14 +1,15 @@
 //! The `z=` command: find the bad word under the cursor, list the suggestions, let the user
 //! pick one and replace the word.
-use crate::spell_characters::{self as characters, OFF_B_P_SPL, OFF_W_P_SPELL};
+use crate::spell_characters::{self as characters, OFF_W_P_SPELL};
 use crate::spell_dictionary;
-use crate::spell_language as language;
+use crate::spell_language::parse;
 use crate::spell_navigation as navigation;
 use crate::spell_suggest_drive::{self as suggest_drive, sps_limit};
 use crate::spell_suggest_list::{self as suggest_list, SugInfo};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::sps_flags;
 use crate::spell_suggest_walk::spell_suggest_timeout;
+use crate::spell_window::SpellBlock;
 use crate::upcalls::{
     reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
     reovim_upcall_l3_out_msg_putchar as msg_putchar, reovim_upcall_l3_smsg_bytes as smsg_bytes,
@@ -211,16 +212,10 @@ pub unsafe extern "C-unwind" fn suggest(count: i32) {
 
         'skip: {
             if wo_spell_save == 0 {
-                language::reovim_spell_language_parse_direct(
-                    reovim_base::live_state::current_window_ptr(),
-                );
+                parse(reovim_base::live_state::current_window().expect("curwin is set"));
                 *spell_slot() = 1;
             }
-            let spl = *characters::syntax(reovim_base::live_state::current_window_ptr())
-                .cast::<u8>()
-                .add(OFF_B_P_SPL)
-                .cast::<*const u8>();
-            if *spl == 0 {
+            if SpellBlock::current().spelllang().is_empty() {
                 reovim_spell_sugcommand_message(M_NO_SPELL, 0, &[]);
                 break 'skip;
             }

@@ -22,7 +22,6 @@ use reovim_base::paths::{is_pathsep, path_tail_with_sep_cstr as path_tail_with_s
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::typed_refs::{SynBlockTag, synblock, win};
 
-const OFF_B_P_SPF: usize = 1096;
 const SPELL_ADD_BAD: i32 = 1;
 const SPELL_ADD_RARE: i32 = 2;
 
@@ -139,11 +138,7 @@ pub(crate) fn add_word(word_bytes: &[u8], what: i32, idx: i32, undo: bool) {
     let len = word_bytes.len() as i32;
     // SAFETY: `word_z` is NUL-terminated for all FFI upcalls on the main editor thread.
     unsafe {
-        let get_spellfile = || -> *mut u8 {
-            let syn =
-                crate::spell_characters::syntax(reovim_base::live_state::current_window_ptr());
-            *syn.cast::<u8>().add(OFF_B_P_SPF).cast::<*mut u8>()
-        };
+        let get_spellfile = || SpellBlock::current().spellfile_ptr();
         let mut buffer: *mut c_void = ptr::null_mut();
         let mut new_spf = false;
         let mut fnamebuf = vec![0u8; MAXPATHL];

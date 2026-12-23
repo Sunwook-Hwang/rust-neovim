@@ -2,9 +2,8 @@
 //! and reloading a spell file after it changed.
 use crate::spell_affix as affix;
 use crate::spell_builder as builder;
-use crate::spell_dictionary as dictionary;
-use crate::spell_file_read as file_read;
-use crate::spell_language::{reovim_spell_language_parse_direct, same_file};
+use crate::spell_dictionary::SpellFile;
+use crate::spell_language::{parse, same_file};
 use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
@@ -13,6 +12,7 @@ use crate::upcalls::{
     reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::live_state;
 
 const CMD_SPELLWRONG: i32 = 427;
 const CMD_SPELLRARE: i32 = 425;
@@ -76,32 +76,17 @@ pub fn parse_mkspellmem(input: &[u8]) -> Option<MkspellMemLimits> {
 /// Reload every loaded language that uses the spell file `fname`.
 pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
     let mut didit = false;
-    let mut slang = dictionary::first_lang_get();
-    // SAFETY: Walks live `first_lang` chain and reloads matching `.spl` files on the main thread.
-    unsafe {
-        while !slang.is_null() {
-            if same_file(Some(fname), (*slang).fname_cstr()) {
-                dictionary::clear(&mut *slang);
-                if file_read::reovim_spell_file_load(
-                    fname.as_ptr().cast_mut().cast(),
-                    ptr::null_mut(),
-                    slang,
-                    false,
-                )
-                .is_null()
-                {
-                    // reloading failed, clear the language
-                    dictionary::clear(&mut *slang);
-                }
-                redraw_all_later(35);
-                didit = true;
-            }
-            slang = (*slang).sl_next;
+    for file in SpellFile::all() {
+        if same_file(Some(fname), file.get().fname_cstr()) {
+            file.reload(fname);
+            // SAFETY: main thread, no window is being drawn.
+            unsafe { redraw_all_later(35) };
+            didit = true;
         }
-        // When a word was added to a new file, 'spelllang' needs to find it.
-        if added_word && !didit {
-            reovim_spell_language_parse_direct(reovim_base::live_state::current_window_ptr());
-        }
+    }
+    // When a word was added to a new file, 'spelllang' needs to find it.
+    if added_word && !didit {
+        parse(live_state::current_window().expect("curwin is set"));
     }
 }
 pub unsafe fn ex_spell(eap: *mut c_void) {

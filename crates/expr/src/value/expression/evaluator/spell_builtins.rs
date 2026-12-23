@@ -30,8 +30,7 @@ fn prepare_spell_window<'a>() -> Option<(reovim_base::typed_refs::LiveWindowMut<
     let mut cw = crate::value::window::host::curwin_live_mut()?;
     let saved = cw.read(win::SPELL);
     if saved == 0 {
-        // SAFETY: `cw` is a live window on the main editor thread.
-        unsafe { funcs_retired::native::reovim_spell_language_parse_direct(cw.as_ptr()) };
+        crate::spell::language::parse(cw.as_ref());
         cw.write(win::SPELL, 1);
     }
     let has_lang = cw

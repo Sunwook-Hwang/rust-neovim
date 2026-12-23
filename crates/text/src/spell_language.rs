@@ -2,14 +2,15 @@
 #[cfg(not(unix))]
 use crate::upcalls::reovim_upcall_l3_same_file_nonunix as same_file_nonunix;
 use crate::{
-    regex_types::Prog,
-    spell_characters::{self as characters, OFF_B_CJK, OFF_B_LANGP, OFF_B_P_SPL},
-    spell_dictionary as dictionary, spell_file_read,
+    spell_affix::{FormatArg, smsg_fmt},
+    spell_characters::{self as characters, is_valid_language},
+    spell_dictionary::{self as dictionary, SpellFile},
+    spell_lookup::cstr_prefix_eq,
     spell_models::{Language, Slang},
+    spell_output::case_equal,
+    spell_window::SpellBlock,
     upcalls::{
         reovim_upcall_ev_ac_apply_autocmds as apply_autocmds,
-        reovim_upcall_l2s_set_bufref as bufref_init,
-        reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
         reovim_upcall_l3_expand_env as expand_env,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_vim_regcomp as vim_regcomp,
@@ -20,69 +21,26 @@ use crate::{
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
 };
-use reovim_base::SyncCell;
-use reovim_base::paths::path_tail_cstr as path_tail;
-use reovim_base::text::copy_option_part_cstr as copy_option_part;
-use reovim_base::typed_refs::win;
-use reovim_base::upcalls::path_fnamecmp as fnamecmp;
 use reovim_base::{
-    garray::{self, GArray},
+    editor_globals, live_state,
+    paths::{HOST_PATH_FLAGS, tail_bytes},
     text,
+    typed_refs::{LiveBuffer, LiveWindow, buf, win},
+    upcalls::path_fnamecmp as fnamecmp,
 };
 
 const UPD_NOT_VALID: i32 = 40;
+/// Accept the words of all regions; also what `match_region_code` returns for an unknown region.
+const REGION_ALL: i32 = 255;
+const EVENT_SPELLFILEMISSING: i32 = 106;
+const RE_MAGIC: i32 = 1;
 
-#[allow(non_upper_case_globals)]
-static reovim_spell_language_recursive: SyncCell<bool> = SyncCell::new(false);
+/// `parse` is running.
+static PARSING: AtomicBool = AtomicBool::new(false);
 
-pub const OFF_W_BUFFER: usize = 8;
-const OFF_B_LOCKED: usize = 144;
-const OFF_B_FNAME: usize = 176;
-pub const OFF_B_P_SPF: usize = 1096;
-const OFF_B_P_SPC: usize = 1080;
-const OFF_B_CAP_PROG: usize = 1088;
-
-#[repr(C)]
-struct BufRefRaw {
-    buffer: *mut c_void,
-    number: i32,
-    free_count: i32,
-}
-
-impl Default for BufRefRaw {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            buffer: ptr::null_mut(),
-            number: 0,
-            free_count: 0,
-        }
-    }
-}
-
-#[repr(C)]
-pub struct LoadState {
-    pub sl_lang: [u8; 255],
-    pub sl_slang: *mut Slang,
-    pub sl_nobreak: i32,
-}
-
-impl Default for LoadState {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            sl_lang: [0u8; 255],
-            sl_slang: ptr::null_mut(),
-            sl_nobreak: 0,
-        }
-    }
-}
-
-use crate::spell_characters::syntax;
-use crate::spell_dictionary::field;
-use crate::spell_output::buffer as current_buffer;
 /// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
 pub fn same_file(a: Option<&CStr>, b: Option<&CStr>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
@@ -128,499 +86,567 @@ pub fn join(out: &mut [u8], parts: &[&[u8]]) {
     }
     out[used] = 0;
 }
-fn callback(count: i32, names: *mut *mut u8, all: bool, state: *mut LoadState) -> bool {
-    // SAFETY: Caller passes `count` NUL-terminated filenames in `names` and a live `LoadState`.
-    unsafe {
-        for i in 0..count {
-            let lang = spell_file_read::reovim_spell_file_load(
-                *names.add(i as usize),
-                (*state).sl_lang.as_mut_ptr(),
-                ptr::null_mut(),
-                false,
-            );
-            if lang.is_null() {
-                continue;
-            }
-            if (*state).sl_nobreak != 0 && (*lang).sl_add {
-                (*lang).sl_nobreak = true;
-            } else if (*lang).sl_nobreak {
-                (*state).sl_nobreak = 1;
-            }
-            (*state).sl_slang = lang;
-            if !all {
-                break;
-            }
+/// The language that `load` looks for in `'runtimepath'`.
+struct LoadState<'a> {
+    name: &'a CStr,
+    loaded: bool,
+    /// nvim forgets the name when a file does not load, and gives the next files an empty name.
+    failed: bool,
+    nobreak: bool,
+}
+
+impl LoadState<'_> {
+    fn load_file(&mut self, path: &CStr) -> bool {
+        let name = if self.failed { c"" } else { self.name };
+        let Some(file) = SpellFile::load(path, name, false) else {
+            self.failed = true;
+            return false;
+        };
+        if self.nobreak && file.get().sl_add {
+            file.set_nobreak();
+        } else if file.get().sl_nobreak {
+            self.nobreak = true;
         }
-        count > 0
+        self.loaded = true;
+        true
+    }
+
+    /// Loads the first file in `'runtimepath'` that matches `pattern`, or `all` of them.
+    fn find(&mut self, pattern: &CStr, all: bool) -> bool {
+        let cookie = ptr::from_mut(self).cast();
+        // SAFETY: `load_found_files` gets `cookie` back during this call only.
+        unsafe {
+            do_in_runtimepath(
+                pattern.as_ptr().cast(),
+                i32::from(all),
+                load_found_files,
+                cookie,
+            ) != 0
+        }
     }
 }
-unsafe extern "C" fn runtime_callback(
+
+unsafe extern "C" fn load_found_files(
     count: i32,
-    names: *mut *mut u8,
+    paths: *mut *mut u8,
     all: bool,
     cookie: *mut c_void,
 ) -> bool {
-    callback(count, names, all, cookie.cast::<LoadState>())
-}
-/// Loads the spell files of `lang_cstr`. `again`: an earlier call for the same part of `'spelllang'`
-/// already ran the SpellFileMissing autocommands and gave the warning.
-fn load(lang_cstr: &CStr, again: bool) {
-    let lang: *const u8 = lang_cstr.as_ptr().cast();
-    // SAFETY: `lang` is a valid NUL-terminated `CStr`; runtimepath and buffer lock run on the main thread.
-    unsafe {
-        let mut filename = [0u8; 85];
-        let mut state = LoadState::default();
-        let lang_bytes = lang_cstr.to_bytes();
-        let copy_len = lang_bytes.len().min(state.sl_lang.len() - 1);
-        state.sl_lang[..copy_len].copy_from_slice(&lang_bytes[..copy_len]);
-        state.sl_lang[copy_len] = 0;
-        *field::<i32>(current_buffer(), OFF_B_LOCKED) += 1;
-        let mut result = 0;
-        for round in 1..=2 {
-            let enc_bytes = characters::encoding_bytes();
-            join(
-                &mut filename[..80],
-                &[b"spell/", lang_bytes, b".", enc_bytes, b".spl"],
-            );
-            result = do_in_runtimepath(
-                filename.as_mut_ptr(),
-                0,
-                runtime_callback,
-                (&mut state as *mut LoadState).cast(),
-            );
-            if result == 0 && state.sl_lang[0] != 0 {
-                join(&mut filename[..80], &[b"spell/", lang_bytes, b".ascii.spl"]);
-                result = do_in_runtimepath(
-                    filename.as_mut_ptr(),
-                    0,
-                    runtime_callback,
-                    (&mut state as *mut LoadState).cast(),
-                );
-                if result == 0
-                    && state.sl_lang[0] != 0
-                    && round == 1
-                    && !again
-                    && apply_autocmds(
-                        106,
-                        lang.cast_mut(),
-                        *field(current_buffer(), OFF_B_FNAME),
-                        false,
-                        current_buffer(),
-                    )
-                {
-                    continue;
-                }
-                break;
-            }
+    let Ok(count @ 1..) = usize::try_from(count) else {
+        return false;
+    };
+    // SAFETY: `do_in_runtimepath` passes `count` paths and the `LoadState` of `LoadState::find`.
+    let (paths, state) = unsafe {
+        (
+            core::slice::from_raw_parts(paths, count),
+            &mut *cookie.cast::<LoadState<'_>>(),
+        )
+    };
+    for path in paths {
+        // SAFETY: each path is a NUL-terminated string.
+        let path = unsafe { CStr::from_ptr(path.cast()) };
+        if state.load_file(path) && !all {
             break;
         }
-        if result == 0 {
-            if again {
-                // The user has seen the warning.
-            } else if reovim_base::editor_globals::starting() != 0 {
-                let mut command = [0u8; 512];
-                join(
-                    &mut command,
-                    &[
-                        b"autocmd VimEnter * call v:lua.require'nvim.spellfile'.get('",
-                        lang_bytes,
-                        b"')|set spell",
-                    ],
-                );
-                do_cmdline_cmd(command.as_ptr());
-            } else {
-                crate::spell_affix::smsg_fmt(
-                    0,
-                    b"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\"",
-                    &[
-                        crate::spell_affix::FormatArg::Bytes(lang_bytes),
-                        crate::spell_affix::FormatArg::Bytes(characters::encoding_bytes()),
-                        crate::spell_affix::FormatArg::Bytes(lang_bytes),
-                    ],
-                );
-            }
-        } else if !state.sl_slang.is_null() {
-            let end = text::length(filename.as_ptr());
-            ptr::copy_nonoverlapping(
-                c"add.spl".as_ptr().cast::<u8>(),
-                filename.as_mut_ptr().add(end - 3),
-                8,
-            );
-            do_in_runtimepath(
-                filename.as_mut_ptr(),
-                1,
-                runtime_callback,
-                (&mut state as *mut LoadState).cast(),
-            );
-        }
-        *field::<i32>(current_buffer(), OFF_B_LOCKED) -= 1;
+    }
+    true
+}
+
+/// Runs the SpellFileMissing autocommands for `name`; false when there are none.
+fn ask_for_spell_file(name: &CStr) -> bool {
+    let Some(buffer) = live_state::current_buffer() else {
+        return false;
+    };
+    let name = name.as_ptr().cast_mut().cast();
+    // SAFETY: `name` and the name of the live current buffer are NUL-terminated.
+    unsafe {
+        apply_autocmds(
+            EVENT_SPELLFILEMISSING,
+            name,
+            buffer.read(buf::FNAME),
+            false,
+            buffer.as_ptr(),
+        )
     }
 }
-fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
-    // SAFETY: caller guarantees valid `input`, writable `out[..capacity]`.
-    unsafe { copy_option_part(input, out, capacity, c",".as_ptr().cast_mut().cast()) }
-}
-fn append(array: &mut GArray, lang: *mut Slang, region: i32, explicit: bool) {
-    // SAFETY: `array` is a valid `GArray` of `Language` initialized in `parse`.
-    unsafe {
-        garray::reovim_ga_grow(array, 1);
-        let p = array.data.cast::<Language>().add(array.len as usize);
-        array.len += 1;
-        (*p).lp_slang = lang;
-        (*p).lp_region = region;
-        if explicit {
-            (*p).lp_sallang = ptr::null_mut();
-            (*p).lp_replang = ptr::null_mut();
-        }
+
+/// Keeps autocommands from deleting the current buffer.
+fn lock_current_buffer(change: i32) {
+    if let Some(mut buffer) = live_state::current_buffer_mut() {
+        buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) + change);
     }
 }
-pub unsafe fn parse(w: *mut c_void) -> *mut u8 {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe {
-        let mut reference = BufRefRaw::default();
-        bufref_init((&raw mut reference).cast(), *field(w, OFF_W_BUFFER));
-        if *reovim_spell_language_recursive.get() {
-            return ptr::null_mut();
+
+fn run_command(command: &CStr) {
+    // SAFETY: `command` is NUL-terminated.
+    unsafe { do_cmdline_cmd(command.as_ptr().cast()) };
+}
+
+fn pattern(buffer: &[u8]) -> &CStr {
+    CStr::from_bytes_until_nul(buffer).unwrap_or_default()
+}
+
+/// Loads the spell files of language `name`. `asked`: an earlier call for the same part of
+/// `'spelllang'` already ran the SpellFileMissing autocommands and gave the warning.
+fn load(name: &CStr, asked: bool) {
+    let mut state = LoadState {
+        name,
+        loaded: false,
+        failed: false,
+        nobreak: false,
+    };
+    let lang = name.to_bytes();
+    // nvim's buffer: 80 bytes for the name, 5 more for "add." in front of the "spl".
+    let mut file = [0u8; 85];
+    let mut find = |state: &mut LoadState<'_>| {
+        join(
+            &mut file[..80],
+            &[b"spell/", lang, b".", characters::encoding_bytes(), b".spl"],
+        );
+        if state.find(pattern(&file), false) {
+            return true;
         }
-        *reovim_spell_language_recursive.get() = true;
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: mem::size_of::<Language>() as i32,
-            growsize: 2,
-            data: ptr::null_mut(),
-        };
-        dictionary::clear_midword(w);
-        let spl_bytes =
-            CStr::from_ptr((*field::<*const u8>(syntax(w), OFF_B_P_SPL)).cast()).to_bytes();
-        let mut copy_buf = Vec::with_capacity(spl_bytes.len() + 1);
-        copy_buf.extend_from_slice(spl_bytes);
-        copy_buf.push(0);
-        let copy = copy_buf.as_mut_ptr();
-        *field::<i32>(syntax(w), OFF_B_CJK) = 0;
-        let mut names = [0u8; 255];
-        let name = names.as_mut_ptr();
-        let mut region_bytes = [0u8; 3];
-        let region_copy = region_bytes.as_mut_ptr();
-        let mut filename = [0u8; 4096];
-        let file = filename.as_mut_ptr();
-        let mut use_region: *mut u8 = ptr::null_mut();
-        let mut dont_use_region = false;
-        let mut nobreak = false;
-        let result = 'parse: {
-            let mut source = copy;
-            // The part of 'spelllang' up to here was visited before an autocommand freed the files.
-            let mut visited = copy;
-            while *source != 0 {
-                let again = source < visited;
-                let len = part(&mut source, name, 254);
-                let mut region: *mut u8 = ptr::null_mut();
-                if !characters::reovim_spell_valid_language(name) {
-                    continue;
-                }
-                if crate::spell_suggest_drive::bytes(name) == b"cjk" {
-                    *field::<i32>(syntax(w), OFF_B_CJK) = 1;
-                    continue;
-                }
-                let filename = len > 4 && fnamecmp(name.add(len - 4), c".spl".as_ptr().cast()) == 0;
-                if filename {
-                    let tail = path_tail(name);
-                    let tail_bytes = CStr::from_ptr(tail.cast()).to_bytes();
-                    if let Some((pos, reg)) = find_spl_filename_region(tail_bytes) {
-                        let p = tail.add(pos);
-                        ptr::copy_nonoverlapping(reg.as_ptr(), region_copy, 2);
-                        *region_copy.add(2) = 0;
-                        ptr::copy(p.add(3), p, len - p.offset_from(name) as usize - 2);
-                        region = region_copy;
-                    } else {
-                        dont_use_region = true;
-                    }
-                } else if len > 3 && *name.add(len - 3) == 95 {
-                    region = name.add(len - 2);
-                    *name.add(len - 3) = 0;
-                } else {
-                    dont_use_region = true;
-                }
-                let mut language = dictionary::first_lang_get();
-                while !language.is_null() {
-                    let matched = if filename {
-                        same_file(Some(CStr::from_ptr(name.cast())), (*language).fname_cstr())
-                    } else {
-                        crate::spell_output::case_equal(
-                            CStr::from_ptr(name.cast()).to_bytes(),
-                            (*language).name_bytes(),
-                            i32::MAX as usize,
-                        )
-                    };
-                    if matched {
-                        break;
-                    }
-                    language = (*language).sl_next;
-                }
-                if !region.is_null() {
-                    if !use_region.is_null()
-                        && crate::spell_suggest_drive::bytes(region)
-                            != crate::spell_suggest_drive::bytes(use_region)
-                    {
-                        dont_use_region = true;
-                    }
-                    use_region = region;
-                }
-                if language.is_null() {
-                    if filename {
-                        spell_file_read::reovim_spell_file_load(name, name, ptr::null_mut(), false);
-                    } else {
-                        let freed = dictionary::times_freed();
-                        load(CStr::from_ptr(name.cast()), again);
-                        if !bufref_and_win_valid((&raw mut reference).cast(), w) {
-                            break 'parse c"E797: SpellFileMissing autocommand deleted buffer"
-                                .as_ptr()
-                                .cast_mut()
-                                .cast();
-                        }
-                        if dictionary::times_freed() != freed {
-                            // `array` points at freed spell files: collect the languages again.
-                            array.len = 0;
-                            dictionary::clear_midword(w);
-                            use_region = ptr::null_mut();
-                            dont_use_region = false;
-                            nobreak = false;
-                            visited = source;
-                            source = copy;
-                            continue;
-                        }
-                    }
-                }
-                language = dictionary::first_lang_get();
-                while !language.is_null() {
-                    let matched = if filename {
-                        same_file(Some(CStr::from_ptr(name.cast())), (*language).fname_cstr())
-                    } else {
-                        crate::spell_output::case_equal(
-                            CStr::from_ptr(name.cast()).to_bytes(),
-                            (*language).name_bytes(),
-                            i32::MAX as usize,
-                        )
-                    };
-                    if matched {
-                        let mut mask = 255;
-                        if !filename && !region.is_null() {
-                            let found = dictionary::match_region_code(
-                                &(*language).sl_regions,
-                                core::slice::from_raw_parts(region, 2),
-                            );
-                            if found == 255 {
-                                if (*language).sl_add {
-                                    if (*language).sl_regions[0] != 0 {
-                                        mask = 0;
-                                    }
-                                } else if source >= visited {
-                                    crate::spell_affix::smsg_fmt(
-                                        0,
-                                        b"Warning: region %s not supported",
-                                        &[crate::spell_affix::FormatArg::Bytes(
-                                            CStr::from_ptr(region.cast()).to_bytes(),
-                                        )],
-                                    );
-                                }
-                            } else {
-                                mask = 1 << found;
-                            }
-                        }
-                        if mask != 0 {
-                            append(&mut array, language, mask, false);
-                            dictionary::midword(&*language, w);
-                            if (*language).sl_nobreak {
-                                nobreak = true;
-                            }
-                        }
-                    }
-                    language = (*language).sl_next;
-                }
-            }
-            // The source is reovim_base::live_state::current_window_ptr()'s spellfile, deliberately distinct from wp in Native.
-            let mut spellfile = *field::<*mut u8>(
-                syntax(reovim_base::live_state::current_window_ptr()),
-                OFF_B_P_SPF,
-            );
-            let mut round = 0;
-            while round == 0 || *spellfile != 0 {
-                let current_round = round;
-                round += 1;
-                if current_round == 0 {
-                    if !dictionary::has_int_wordlist() {
-                        continue;
-                    }
-                    dictionary::wordlist_filename(core::slice::from_raw_parts_mut(file, 4096));
-                } else {
-                    let len = part(&mut spellfile, file, 4092);
-                    ptr::copy_nonoverlapping(c".spl".as_ptr().cast::<u8>(), file.add(len), 5);
-                    let mut i = 0;
-                    while i < array.len {
-                        let old = (*(*array.data.cast::<Language>().add(i as usize)).lp_slang)
-                            .fname_cstr();
-                        if old.is_some() && same_file(Some(CStr::from_ptr(file.cast())), old) {
-                            break;
-                        }
-                        i += 1;
-                    }
-                    if i < array.len {
-                        continue;
-                    }
-                }
-                let mut language = dictionary::first_lang_get();
-                while !language.is_null() {
-                    if same_file(Some(CStr::from_ptr(file.cast())), (*language).fname_cstr()) {
-                        break;
-                    }
-                    language = (*language).sl_next;
-                }
-                if language.is_null() {
-                    if current_round == 0 {
-                        ptr::copy_nonoverlapping(
-                            c"internal wordlist".as_ptr().cast::<u8>(),
-                            name,
-                            18,
-                        );
-                    } else {
-                        text::reovim_text_strlcpy(name, path_tail(file), 255);
-                        let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-                        let stem_len = stem_before_dot_len(name_bytes);
-                        if stem_len < name_bytes.len() {
-                            *name.add(stem_len) = 0;
-                        }
-                    }
-                    language =
-                        spell_file_read::reovim_spell_file_load(file, name, ptr::null_mut(), true);
-                    if !language.is_null() && nobreak {
-                        (*language).sl_nobreak = true;
-                    }
-                }
-                if !language.is_null() {
-                    let mut mask = 255;
-                    if !use_region.is_null() && !dont_use_region {
-                        let found = dictionary::match_region_code(
-                            &(*language).sl_regions,
-                            core::slice::from_raw_parts(use_region, 2),
-                        );
-                        if found != 255 {
-                            mask = 1 << found;
-                        } else if (*language).sl_regions[0] != 0 {
-                            mask = 0;
-                        }
-                    }
-                    if mask != 0 {
-                        append(&mut array, language, mask, true);
-                        dictionary::midword(&*language, w);
-                    }
-                }
-            }
-            let target = field::<GArray>(syntax(w), OFF_B_LANGP);
-            garray::reovim_ga_clear(target);
-            // Native transfers ownership while retaining a local metadata view.
-            ptr::copy_nonoverlapping(&array, field::<GArray>(syntax(w), OFF_B_LANGP), 1);
-            let mut i = 0;
-            while i < array.len {
-                let p = array.data.cast::<Language>().add(i as usize);
-                let lang = (*p).lp_slang;
-                if (*lang).sl_sal.has_rules() {
-                    (*p).lp_sallang = lang;
-                } else {
-                    let mut j = 0;
-                    while j < array.len {
-                        let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
-                        if (*other).sl_sal.has_rules()
-                            && crate::spell_lookup::cstr_prefix_eq(
-                                (*lang).name_bytes(),
-                                (*other).name_bytes(),
-                                2,
-                            )
-                        {
-                            (*p).lp_sallang = other;
-                            break;
-                        }
-                        j += 1;
-                    }
-                }
-                if !(*lang).sl_rep.is_empty() {
-                    (*p).lp_replang = lang;
-                } else {
-                    let mut j = 0;
-                    while j < array.len {
-                        let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
-                        if !(*other).sl_rep.is_empty()
-                            && crate::spell_lookup::cstr_prefix_eq(
-                                (*lang).name_bytes(),
-                                (*other).name_bytes(),
-                                2,
-                            )
-                        {
-                            (*p).lp_replang = other;
-                            break;
-                        }
-                        j += 1;
-                    }
-                }
-                i += 1;
-            }
-            redraw_later(w, UPD_NOT_VALID);
-            ptr::null_mut()
-        };
-        *reovim_spell_language_recursive.get() = false;
-        result
+        join(&mut file[..80], &[b"spell/", lang, b".ascii.spl"]);
+        state.find(pattern(&file), false)
+    };
+    lock_current_buffer(1);
+    let mut found = find(&mut state);
+    if !found && !asked && ask_for_spell_file(name) {
+        found = find(&mut state);
+    }
+    if found && state.loaded {
+        let end = pattern(&file).count_bytes();
+        file[end - 3..end + 5].copy_from_slice(b"add.spl\0");
+        state.find(pattern(&file), true);
+    } else if !found && !asked {
+        report_missing(lang);
+    }
+    lock_current_buffer(-1);
+}
+
+fn report_missing(lang: &[u8]) {
+    if editor_globals::starting() != 0 {
+        // Asking to download the file has to wait until the user can answer.
+        let mut command = [0u8; 512];
+        join(
+            &mut command,
+            &[
+                b"autocmd VimEnter * call v:lua.require'nvim.spellfile'.get('",
+                lang,
+                b"')|set spell",
+            ],
+        );
+        run_command(pattern(&command));
+    } else {
+        let encoding = characters::encoding_bytes();
+        smsg_fmt(
+            0,
+            b"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\"",
+            &[
+                FormatArg::Bytes(lang),
+                FormatArg::Bytes(encoding),
+                FormatArg::Bytes(lang),
+            ],
+        );
     }
 }
-fn option() -> *const u8 {
-    let curbuf = reovim_base::live_state::current_buffer();
-    reovim_base::live_state::windows()
-        .find(|w| w.buffer() == curbuf && w.read(win::SPELL) != 0)
-        .map_or(ptr::null(), |w| {
-            // SAFETY: `w` is a live window of the current tab page.
-            unsafe { parse(w.as_ptr()) }
-        })
+
+/// Names the window and its buffer across autocommands, which can delete both.
+struct ParsedWindow {
+    window: i32,
+    buffer: Option<i32>,
 }
-fn compile(syn: *mut c_void) -> *const u8 {
-    // SAFETY: caller guarantees `syn` is a valid syntax/buffer struct with `OFF_B_CAP_PROG`/`OFF_B_P_SPC`.
-    unsafe {
-        let slot = field::<*mut Prog>(syn, OFF_B_CAP_PROG);
-        let old = *slot;
-        let pattern = *field::<*mut u8>(syn, OFF_B_P_SPC);
-        if pattern.is_null() || *pattern == 0 {
-            *slot = ptr::null_mut();
+impl ParsedWindow {
+    fn new(window: LiveWindow<'_>) -> Self {
+        Self {
+            window: window.handle(),
+            buffer: window.buffer().map(LiveBuffer::number),
+        }
+    }
+    fn exists(&self) -> bool {
+        let buffer = |number| live_state::buffers().any(|b| b.number() == number);
+        self.buffer.is_some_and(buffer)
+            && live_state::all_windows().any(|w| w.handle() == self.window)
+    }
+}
+
+/// Where a region code is. nvim keeps a pointer into the name buffer, which the next name overwrites,
+/// so "en_us,en_ca" compares a region with itself.
+#[derive(Clone, Copy)]
+enum RegionAt {
+    Name(usize),
+    FileName,
+}
+
+/// The part of `'spelllang'` or `'spellfile'` that is looked up.
+struct PartName {
+    text: [u8; 255],
+    file_region: [u8; 3],
+}
+impl PartName {
+    fn cstr(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.text).unwrap_or_default()
+    }
+    fn bytes(&self) -> &[u8] {
+        self.cstr().to_bytes()
+    }
+    /// Overwrites the start of the buffer and keeps what is behind the terminating NUL.
+    fn set(&mut self, name: &[u8]) {
+        let len = name.len().min(self.text.len() - 1);
+        self.text[..len].copy_from_slice(&name[..len]);
+        self.text[len] = 0;
+    }
+    /// The buffer from the region code on: the code is the first two bytes.
+    fn region(&self, at: RegionAt) -> &[u8] {
+        match at {
+            RegionAt::Name(offset) => &self.text[offset..],
+            RegionAt::FileName => &self.file_region,
+        }
+    }
+    fn region_text(&self, at: RegionAt) -> &[u8] {
+        CStr::from_bytes_until_nul(self.region(at))
+            .unwrap_or_default()
+            .to_bytes()
+    }
+    /// Takes the region out of "en_us" or "path/en_us.utf-8.spl"; `len` is the length of the name.
+    fn split_region(&mut self, len: usize, is_file: bool) -> Option<RegionAt> {
+        if is_file {
+            let tail = len - file_tail(self.bytes()).len();
+            let (at, code) = find_spl_filename_region(&self.text[tail..len])?;
+            self.file_region[..2].copy_from_slice(&code);
+            self.text.copy_within(tail + at + 3..=len, tail + at);
+            Some(RegionAt::FileName)
+        } else if len > 3 && self.text[len - 3] == b'_' {
+            self.text[len - 3] = 0;
+            Some(RegionAt::Name(len - 2))
         } else {
-            let pat_bytes = CStr::from_ptr(pattern.cast()).to_bytes();
-            let mut joined = Vec::with_capacity(pat_bytes.len() + 2);
-            joined.push(b'^');
-            joined.extend_from_slice(pat_bytes);
-            joined.push(0);
-            *slot = vim_regcomp(joined.as_mut_ptr(), 1).cast::<Prog>();
-            if (*slot).is_null() {
-                *slot = old;
-                return c"E474: Invalid argument".as_ptr().cast();
-            }
+            None
         }
-        regex_free_program(old);
-        ptr::null()
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Native supplies live language/window records and the original callback ownership contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{
-    // SAFETY: Caller satisfies the exported spell language ABI contract.
-    unsafe{$inner($($a),*)}
+
+fn file_tail(path: &[u8]) -> &[u8] {
+    tail_bytes(path, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic())
 }
-};}
-export!(reovim_spell_language_parse,parse,(w:*mut c_void)->*mut u8);
+
+/// Takes the next comma separated part off `list`; returns its length in `out`.
+fn next_part(list: &mut &[u8], out: &mut [u8]) -> usize {
+    let (len, used) = text::copy_option_part_bytes(list, b",", out);
+    *list = &list[used..];
+    *list = &list[text::skip_to_option_part_offset(list)..];
+    len
+}
+
+fn has_spl_extension(name: &CStr) -> bool {
+    let name = name.to_bytes_with_nul();
+    // SAFETY: both arguments are NUL-terminated.
+    name.len() > 5
+        && unsafe { fnamecmp(name[name.len() - 5..].as_ptr(), c".spl".as_ptr().cast()) } == 0
+}
+
+/// The languages `parse` found so far, and what it knows about the regions.
+struct Collector {
+    languages: Vec<(SpellFile, i32)>,
+    name: PartName,
+    use_region: Option<RegionAt>,
+    dont_use_region: bool,
+    nobreak: bool,
+}
+
+impl Collector {
+    fn new(window: LiveWindow<'_>) -> Self {
+        let mut block = SpellBlock::of_window(window);
+        block.clear_midwords();
+        block.set_cjk(false);
+        Self {
+            languages: Vec::new(),
+            name: PartName {
+                text: [0; 255],
+                file_region: [0; 3],
+            },
+            use_region: None,
+            dont_use_region: false,
+            nobreak: false,
+        }
+    }
+
+    fn add(&mut self, window: LiveWindow<'_>, file: SpellFile, region: i32) {
+        self.languages.push((file, region));
+        if let Some(midword) = file.get().sl_midword.as_deref() {
+            // Looked up each time: an autocommand can have given the window another block.
+            SpellBlock::of_window(window).add_midwords(midword);
+        }
+    }
+
+    fn matches(&self, file: SpellFile, is_file: bool) -> bool {
+        if is_file {
+            same_file(Some(self.name.cstr()), file.get().fname_cstr())
+        } else {
+            case_equal(self.name.bytes(), file.get().name_bytes(), usize::MAX)
+        }
+    }
+
+    /// Adds the languages of one part of `'spelllang'`, which `self.name` holds. `asked` and `warned`:
+    /// an earlier visit of this part ran the autocommands, or gave the warning about the region.
+    fn add_language(
+        &mut self,
+        window: LiveWindow<'_>,
+        len: usize,
+        asked: bool,
+        warned: bool,
+    ) -> Result<(), Interrupted> {
+        let is_file = has_spl_extension(self.name.cstr());
+        let region = self.name.split_region(len, is_file);
+        match (region, self.use_region) {
+            (None, _) => self.dont_use_region = true,
+            (Some(new), Some(old)) if self.name.region_text(new) != self.name.region_text(old) => {
+                self.dont_use_region = true;
+            }
+            _ => {}
+        }
+        self.use_region = region.or(self.use_region);
+
+        if !SpellFile::all().any(|file| self.matches(file, is_file)) {
+            if is_file {
+                let name = self.name.cstr();
+                if SpellFile::load(name, name, false).is_none() {
+                    self.name.set(b"");
+                }
+            } else {
+                let target = ParsedWindow::new(window);
+                let freed = dictionary::times_freed();
+                load(self.name.cstr(), asked);
+                if !target.exists() {
+                    return Err(Interrupted::WindowGone);
+                }
+                if dictionary::times_freed() != freed {
+                    return Err(Interrupted::FilesFreed);
+                }
+            }
+        }
+        for file in SpellFile::all() {
+            if self.matches(file, is_file)
+                && let Some(mask) = self.region_mask(file.get(), region, is_file, warned)
+            {
+                self.add(window, file, mask);
+                self.nobreak |= file.get().sl_nobreak;
+            }
+        }
+        Ok(())
+    }
+
+    /// The regions of `slang` to accept words from; `None` leaves the language out.
+    fn region_mask(
+        &self,
+        slang: &Slang,
+        region: Option<RegionAt>,
+        is_file: bool,
+        warned: bool,
+    ) -> Option<i32> {
+        let Some(region) = region.filter(|_| !is_file) else {
+            return Some(REGION_ALL);
+        };
+        match dictionary::match_region_code(&slang.sl_regions, self.name.region(region)) {
+            REGION_ALL if slang.sl_add => (slang.sl_regions[0] == 0).then_some(REGION_ALL),
+            REGION_ALL => {
+                if !warned {
+                    smsg_fmt(
+                        0,
+                        b"Warning: region %s not supported",
+                        &[FormatArg::Bytes(self.name.region_text(region))],
+                    );
+                }
+                Some(REGION_ALL)
+            }
+            found => Some(1 << found),
+        }
+    }
+
+    /// Adds the word list in `path`, which is known as `name` when it is not loaded yet.
+    fn add_word_list(&mut self, window: LiveWindow<'_>, path: &CStr, name: &[u8], stem_len: usize) {
+        let loaded = SpellFile::all().find(|file| same_file(Some(path), file.get().fname_cstr()));
+        let file = loaded.or_else(|| {
+            self.name.set(name);
+            if let Some(end) = self.name.text.get_mut(stem_len) {
+                *end = 0;
+            }
+            let file = SpellFile::load(path, self.name.cstr(), true);
+            match file {
+                Some(file) if self.nobreak => file.set_nobreak(),
+                Some(_) => {}
+                None => self.name.set(b""),
+            }
+            file
+        });
+        let Some(file) = file else { return };
+        let regions = &file.get().sl_regions;
+        let mask = match self.use_region.filter(|_| !self.dont_use_region) {
+            None => REGION_ALL,
+            Some(at) => match dictionary::match_region_code(regions, self.name.region(at)) {
+                REGION_ALL if regions[0] != 0 => return,
+                REGION_ALL => REGION_ALL,
+                found => 1 << found,
+            },
+        };
+        self.add(window, file, mask);
+    }
+
+    /// `file` when it has the wanted items, else the first file of the same language that has them.
+    fn with_items(&self, file: SpellFile, has_items: impl Fn(&Slang) -> bool) -> *mut Slang {
+        let same_language = |other: &SpellFile| {
+            cstr_prefix_eq(file.get().name_bytes(), other.get().name_bytes(), 2)
+        };
+        let mut others = self.languages.iter().map(|&(other, _)| other);
+        if has_items(file.get()) {
+            Some(file)
+        } else {
+            others.find(|other| has_items(other.get()) && same_language(other))
+        }
+        .map_or(ptr::null_mut(), SpellFile::as_ptr)
+    }
+
+    fn entries(&self) -> Vec<Language> {
+        self.languages
+            .iter()
+            .map(|&(file, region)| Language {
+                lp_slang: file.as_ptr(),
+                lp_sallang: self.with_items(file, |slang| slang.sl_sal.has_rules()),
+                lp_replang: self.with_items(file, |slang| !slang.sl_rep.is_empty()),
+                lp_region: region,
+            })
+            .collect()
+    }
+}
+
+/// What a SpellFileMissing autocommand did to the languages under construction.
+enum Interrupted {
+    WindowGone,
+    /// `:set encoding` freed the spell files collected so far.
+    FilesFreed,
+}
+
+/// Collects the languages of `spelllang`. When an autocommand frees the spell files it starts again;
+/// the parts visited before that give no second warning or autocommand, so this ends.
+fn collect_languages(window: LiveWindow<'_>, spelllang: &[u8]) -> Option<Collector> {
+    let mut unvisited = spelllang.len();
+    'restart: loop {
+        let mut found = Collector::new(window);
+        let mut rest = spelllang;
+        while !rest.is_empty() {
+            let asked = rest.len() > unvisited;
+            let len = next_part(&mut rest, &mut found.name.text[..254]);
+            if !is_valid_language(found.name.bytes()) {
+                continue;
+            }
+            if found.name.bytes() == b"cjk" {
+                SpellBlock::of_window(window).set_cjk(true);
+                continue;
+            }
+            match found.add_language(window, len, asked, rest.len() > unvisited) {
+                Ok(()) => {}
+                Err(Interrupted::WindowGone) => return None,
+                Err(Interrupted::FilesFreed) => {
+                    unvisited = rest.len();
+                    continue 'restart;
+                }
+            }
+        }
+        return Some(found);
+    }
+}
+
+fn parse_languages(window: LiveWindow<'_>) -> Option<&'static CStr> {
+    let spelllang = SpellBlock::of_window(window).spelllang().to_vec();
+    let Some(mut found) = collect_languages(window, &spelllang) else {
+        return Some(c"E797: SpellFileMissing autocommand deleted buffer");
+    };
+    let mut path = [0u8; 4096];
+    if dictionary::has_int_wordlist() {
+        dictionary::wordlist_filename(&mut path);
+        let name = b"internal wordlist";
+        let path = CStr::from_bytes_until_nul(&path).unwrap_or_default();
+        found.add_word_list(window, path, name, name.len());
+    }
+    // nvim takes 'spellfile' of the current window, also when it parses for another one.
+    let spellfile = SpellBlock::current().spellfile().to_vec();
+    let mut rest = spellfile.as_slice();
+    while !rest.is_empty() {
+        let len = next_part(&mut rest, &mut path[..4092]);
+        path[len..len + 5].copy_from_slice(b".spl\0");
+        let path = CStr::from_bytes_until_nul(&path).unwrap_or_default();
+        let known = |&(file, _): &(SpellFile, i32)| same_file(Some(path), file.get().fname_cstr());
+        if !found.languages.iter().any(known) {
+            let name = file_tail(path.to_bytes());
+            found.add_word_list(window, path, name, stem_before_dot_len(name));
+        }
+    }
+    SpellBlock::of_window(window).set_languages(&found.entries());
+    redraw_window(window);
+    None
+}
+
+fn redraw_window(window: LiveWindow<'_>) {
+    // SAFETY: `window` is live.
+    unsafe { redraw_later(window.as_ptr(), UPD_NOT_VALID) }
+}
+
+/// Loads the languages of `'spelllang'` for `window`; returns the error message when that fails.
+pub fn parse(window: LiveWindow<'_>) -> Option<&'static CStr> {
+    // Loading a spell file can run autocommands that set 'spelllang'.
+    if PARSING.swap(true, Ordering::Relaxed) {
+        return None;
+    }
+    let error = parse_languages(window);
+    PARSING.store(false, Ordering::Relaxed);
+    error
+}
+
+fn message_ptr(message: Option<&'static CStr>) -> *mut u8 {
+    message.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast())
+}
+
+fn option() -> Option<&'static CStr> {
+    let curbuf = live_state::current_buffer();
+    live_state::windows()
+        .find(|w| w.buffer() == curbuf && w.read(win::SPELL) != 0)
+        .and_then(parse)
+}
+
+/// Compiles `'spellcapcheck'` of `block`; keeps the old program when the pattern is not valid.
+fn compile(mut block: SpellBlock<'_>) -> Option<&'static CStr> {
+    let mut program = ptr::null_mut();
+    if !block.cap_pattern().is_empty() {
+        let mut pattern = [b"^", block.cap_pattern(), b"\0"].concat();
+        // SAFETY: `pattern` is NUL-terminated.
+        program = unsafe { vim_regcomp(pattern.as_mut_ptr(), RE_MAGIC) };
+        if program.is_null() {
+            return Some(c"E474: Invalid argument");
+        }
+    }
+    let old = block.replace_cap_program(program);
+    // SAFETY: the block owned `old`, which is null or came from `vim_regcomp`.
+    unsafe { regex_free_program(old) };
+    None
+}
+
+/// # Safety
+/// `w` is null or a live window; main thread only.
+pub unsafe extern "C-unwind" fn reovim_spell_language_parse(w: *mut c_void) -> *mut u8 {
+    // SAFETY: the caller guarantees it.
+    message_ptr(unsafe { LiveWindow::from_raw(w) }.and_then(parse))
+}
+pub use reovim_spell_language_parse as reovim_spell_language_parse_direct;
+
 /// # Safety
 /// Called on the main editor thread when `'spelllang'` option is evaluated.
 pub unsafe extern "C-unwind" fn reovim_spell_language_option() -> *const u8 {
-    option()
+    message_ptr(option())
 }
 /// # Safety
-/// Called on the main editor thread with a live syntax/buffer struct pointer.
+/// `s` is null or a live `synblock_T`; main thread only.
 pub unsafe extern "C-unwind" fn reovim_spell_language_compile(s: *mut c_void) -> *const u8 {
-    compile(s)
+    // SAFETY: the caller guarantees it.
+    message_ptr(unsafe { SpellBlock::from_raw(s) }.and_then(compile))
 }
 /// Pure Safe Rust extractor for a 2-letter `_XX` region suffix inside a `.spl` filename tail.
 /// Returns `(underscore_index, [reg0, reg1])` when the first `_` is followed by exactly two ASCII
@@ -642,13 +668,9 @@ pub fn stem_before_dot_len(name: &[u8]) -> usize {
     name.iter().position(|&b| b == b'.').unwrap_or(name.len())
 }
 
-/// # Safety
-/// Native's immutable production language host and live window follow the parse contract.
-pub use parse as reovim_spell_language_parse_direct;
-
 #[cfg(test)]
 mod spell_language_safe_tests {
-    use super::{find_spl_filename_region, stem_before_dot_len};
+    use super::{PartName, RegionAt, find_spl_filename_region, next_part, stem_before_dot_len};
 
     #[test]
     fn spl_filename_region_and_dot_stem_parse_safely() {
@@ -665,5 +687,46 @@ mod spell_language_safe_tests {
         assert_eq!(stem_before_dot_len(b"en.utf-8.spl"), 2);
         assert_eq!(stem_before_dot_len(b".hidden"), 0);
         assert_eq!(stem_before_dot_len(b"plain"), 5);
+    }
+
+    fn part_name(text: &[u8]) -> PartName {
+        let mut name = PartName {
+            text: [0; 255],
+            file_region: [0; 3],
+        };
+        name.set(text);
+        name
+    }
+
+    #[test]
+    fn spelllang_parts_split_into_name_and_region() {
+        let mut name = part_name(b"en_us");
+        let region = name.split_region(5, false).unwrap();
+        assert_eq!(
+            (name.bytes(), name.region_text(region)),
+            (&b"en"[..], &b"us"[..])
+        );
+        // A region of an earlier part is read from the text of the later one, like in nvim.
+        name.set(b"de_at");
+        assert_eq!(name.region_text(region), b"at");
+        assert!(part_name(b"en").split_region(2, false).is_none());
+
+        let path = b"a_b/en_us.utf-8.spl";
+        let mut name = part_name(path);
+        let region = name.split_region(path.len(), true).unwrap();
+        assert!(matches!(region, RegionAt::FileName));
+        assert_eq!(name.bytes(), b"a_b/en.utf-8.spl");
+        assert_eq!(name.region_text(region), b"us");
+    }
+
+    #[test]
+    fn next_part_walks_a_comma_separated_list() {
+        let (mut list, mut out) = (&b"en, de\\,x,,cjk"[..], [0u8; 254]);
+        let mut parts = Vec::new();
+        while !list.is_empty() {
+            let len = next_part(&mut list, &mut out);
+            parts.push(out[..len].to_vec());
+        }
+        assert_eq!(parts, [&b"en"[..], b"de,x", b"", b"cjk"]);
     }
 }

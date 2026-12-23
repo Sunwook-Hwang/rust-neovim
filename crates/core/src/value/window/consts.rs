@@ -586,6 +586,18 @@ pub const BUFFER_KEYMAP_STATE: usize = 7856;
 pub const WINDOW_TOPLINE_WAS_SET: usize = 368;
 /// `offsetof(synblock_T,b_langp)`
 pub const SYNTAX_LANGUAGES: usize = 792;
+/// `offsetof(synblock_T,b_spell_ismw)`
+pub const SYNTAX_MIDWORDS: usize = 816;
+/// `offsetof(synblock_T,b_spell_ismw_mb)`
+pub const SYNTAX_MIDWORDS_MULTIBYTE: usize = 1072;
+/// `offsetof(synblock_T,b_p_spc)`
+pub const SYNTAX_CAP_PATTERN: usize = 1080;
+/// `offsetof(synblock_T,b_cap_prog)`
+pub const SYNTAX_CAP_PROGRAM: usize = 1088;
+/// `offsetof(synblock_T,b_p_spf)`
+pub const SYNTAX_SPELL_FILE: usize = 1096;
+/// `offsetof(synblock_T,b_cjk)`
+pub const SYNTAX_CJK: usize = 1124;
 /// `offsetof(synblock_T,b_p_spl)`
 pub const SYNTAX_SPELL_LANGUAGE: usize = 1104;
 /// `EVENT_BUFWINENTER`

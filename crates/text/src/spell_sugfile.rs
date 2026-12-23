@@ -1,6 +1,6 @@
 //! Builder and writer of the suggestion (.sug) file: the sound-folded word tree and the
 //! word-number table. Everything lives in Native-visible structures.
-use crate::spell_dictionary as dictionary;
+use crate::spell_dictionary::{self as dictionary, SpellFile};
 use crate::spell_file_read as file_read;
 use crate::spell_language::same_file;
 use crate::spell_models::{Slang, SpellInfo};
@@ -204,28 +204,16 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
     // Use the loaded language when there is one, otherwise read the .spl file back to
     // get the compressed tree of case-folded words.
     let mut free_slang = false;
-    let mut slang_ptr = dictionary::first_lang_get();
-    // SAFETY: Walks live `first_lang` linked list and optionally loads `.spl` via `reovim_spell_file_load`.
-    unsafe {
-        while !slang_ptr.is_null() {
-            if same_file(Some(wfname), (*slang_ptr).fname_cstr()) {
-                break;
-            }
-            slang_ptr = (*slang_ptr).sl_next;
-        }
+    let mut slang_ptr = SpellFile::all()
+        .find(|file| same_file(Some(wfname), file.get().fname_cstr()))
+        .map_or(ptr::null_mut(), SpellFile::as_ptr);
+    if slang_ptr.is_null() {
+        say(spin, c"Reading back spell file...");
+        slang_ptr = file_read::load(wfname, None, None, false);
         if slang_ptr.is_null() {
-            say(spin, c"Reading back spell file...");
-            slang_ptr = file_read::reovim_spell_file_load(
-                wfname.as_ptr().cast_mut().cast(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-            );
-            if slang_ptr.is_null() {
-                return;
-            }
-            free_slang = true;
+            return;
         }
+        free_slang = true;
     }
 
     // Clear the info in "spin" that is used.

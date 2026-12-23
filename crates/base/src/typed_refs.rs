@@ -306,6 +306,20 @@ pub mod synblock {
         FieldOffset::new(window::SYNTAX_LANGUAGES);
     pub const SPELL_LANGUAGE: FieldOffset<SynBlockTag, *mut u8> =
         FieldOffset::new(window::SYNTAX_SPELL_LANGUAGE);
+    pub const MIDWORDS: FieldOffset<SynBlockTag, [bool; 256]> =
+        FieldOffset::new(window::SYNTAX_MIDWORDS);
+    pub const MIDWORDS_MULTIBYTE: FieldOffset<SynBlockTag, *mut u8> =
+        FieldOffset::new(window::SYNTAX_MIDWORDS_MULTIBYTE);
+    pub const CAP_PATTERN: FieldOffset<SynBlockTag, *mut u8> =
+        FieldOffset::new(window::SYNTAX_CAP_PATTERN);
+    /// `regprog_T *b_cap_prog`: the owner of the type is the regex engine.
+    pub const CAP_PROGRAM: FieldOffset<SynBlockTag, *mut core::ffi::c_void> =
+        FieldOffset::new(window::SYNTAX_CAP_PROGRAM);
+    pub const SPELL_FILE: FieldOffset<SynBlockTag, *mut u8> =
+        FieldOffset::new(window::SYNTAX_SPELL_FILE);
+    pub const SPELL_OPTIONS: FieldOffset<SynBlockTag, u32> =
+        FieldOffset::new(crate::options_consts::SYNTAX_SPELL_FLAGS);
+    pub const CJK: FieldOffset<SynBlockTag, i32> = FieldOffset::new(window::SYNTAX_CJK);
 }
 
 /// Marker tag for Neovim `xfmark_T` pointers.

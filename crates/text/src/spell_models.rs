@@ -307,6 +307,7 @@ pub struct FromTo {
     pub ft_to: *mut u8,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Language {
     pub lp_slang: *mut Slang,
     pub lp_sallang: *mut Slang,

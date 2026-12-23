@@ -1,9 +1,9 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
 use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
-use crate::spell_language::reovim_spell_language_parse_direct;
+use crate::spell_language::parse;
 use crate::spell_window::{SpellBlock, checks_spelling, owns_block};
 use crate::{
-    spell_characters::{self as characters, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB},
+    spell_characters as characters,
     spell_models::*,
     upcalls::{
         reovim_upcall_l2s_ml_open as storage_open,
@@ -15,8 +15,11 @@ use crate::{
     },
 };
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use core::{ffi::c_void, ptr};
-use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf, win};
+use core::{
+    ffi::{CStr, c_void},
+    ptr::{self, NonNull},
+};
+use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf};
 use reovim_base::{allocation, live_state};
 use reovim_base::{grapheme, render, utf8proc};
 use std::sync::Mutex;
@@ -103,8 +106,6 @@ pub(crate) fn clone_repl_pair() -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 const OFF_B_SPELL: usize = 11171;
-
-use characters::arabic_shaping;
 
 /// Pure Safe Rust grapheme cluster decoder returning `(base_codepoint, cluster_byte_len)`.
 fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (i32, usize) {
@@ -323,20 +324,6 @@ pub(crate) fn count_syllables_bytes(slang: &Slang, mut word: &[u8], arabic: bool
     count
 }
 
-pub(crate) fn clear_midword(w: *mut c_void) {
-    // SAFETY: Caller passes a live window pointer `w` whose syntax buffer has valid midword fields.
-    unsafe {
-        let Some(win) = LiveWindow::from_raw(w) else {
-            return;
-        };
-        let s = win.read(win::SYNTAX);
-        (&mut *field::<[bool; 256]>(s, OFF_B_SPELL_ISMW)).fill(false);
-        let mb_slot = field::<*mut u8>(s, OFF_B_SPELL_ISMW_MB);
-        allocation::xfree((*mb_slot).cast());
-        *mb_slot = ptr::null_mut();
-    }
-}
-
 /// Partition `mid` into single-byte/Latin-1 flags (`code < 256 && len <= 2`) and multibyte bytes.
 pub(crate) fn partition_midword_bytes(
     mut mid: &[u8],
@@ -358,36 +345,6 @@ pub(crate) fn partition_midword_bytes(
     }
 }
 
-pub(crate) fn midword(slang: &Slang, w: *mut c_void) {
-    let Some(mid) = slang.sl_midword.as_deref() else {
-        return;
-    };
-    // SAFETY: Caller passes a live window pointer `w` on the main editor thread.
-    unsafe {
-        let Some(win) = LiveWindow::from_raw(w) else {
-            return;
-        };
-        let syntax = win.read(win::SYNTAX);
-        let ascii = &mut *field::<[bool; 256]>(syntax, OFF_B_SPELL_ISMW);
-        let mut added_mb = Vec::new();
-        partition_midword_bytes(mid, arabic_shaping(), ascii, &mut added_mb);
-        if !added_mb.is_empty() {
-            let slot = field::<*mut u8>(syntax, OFF_B_SPELL_ISMW_MB);
-            if (*slot).is_null() {
-                *slot =
-                    allocation::reovim_xmemdupz(added_mb.as_ptr().cast(), added_mb.len()).cast();
-            } else {
-                let existing = core::ffi::CStr::from_ptr((*slot).cast()).to_bytes();
-                let mut combined = Vec::with_capacity(existing.len() + added_mb.len());
-                combined.extend_from_slice(existing);
-                combined.extend_from_slice(&added_mb);
-                allocation::xfree((*slot).cast());
-                *slot =
-                    allocation::reovim_xmemdupz(combined.as_ptr().cast(), combined.len()).cast();
-            }
-        }
-    }
-}
 /// Pure Safe Rust check for whether `(word, split)` matches any adjacent pair of patterns in `patterns`.
 pub fn matches_compound_pattern(word: &[u8], split: usize, patterns: &[Vec<u8>]) -> bool {
     patterns
@@ -436,7 +393,7 @@ pub(crate) fn can_compound(slang: &mut Slang, word: &[u8], flag_bytes: &[u8]) ->
         return false;
     }
     if slang.sl_compsylmax < 254
-        && count_syllables_bytes(slang, word, arabic_shaping()) > slang.sl_compsylmax
+        && count_syllables_bytes(slang, word, characters::arabic_shaping()) > slang.sl_compsylmax
     {
         return (flag_bytes.len() as i32) < slang.sl_compmax;
     }
@@ -580,6 +537,64 @@ pub(crate) fn times_freed() -> u32 {
     TIMES_FREED.load(Ordering::Relaxed)
 }
 
+/// A spell file in the list of loaded ones, which owns it until `free_all`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SpellFile {
+    slang: NonNull<Slang>,
+    /// `times_freed()` when the file was in the list.
+    epoch: u32,
+}
+
+impl SpellFile {
+    /// `slang` is null or in the list of loaded files.
+    fn listed(slang: *mut Slang) -> Option<Self> {
+        let epoch = times_freed();
+        NonNull::new(slang).map(|slang| Self { slang, epoch })
+    }
+
+    /// The loaded spell files, last loaded first.
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        core::iter::successors(Self::listed(first_lang_get()), |file| {
+            Self::listed(file.get().sl_next)
+        })
+    }
+
+    /// Reads the spell file `path` as language `name` and adds it to the list.
+    pub(crate) fn load(path: &CStr, name: &CStr, silent: bool) -> Option<Self> {
+        Self::listed(crate::spell_file_read::load(path, Some(name), None, silent))
+    }
+
+    /// The spell file as the C layout of `Language` refers to it.
+    pub(crate) fn as_ptr(self) -> *mut Slang {
+        assert_eq!(self.epoch, times_freed(), "spell file was freed");
+        self.slang.as_ptr()
+    }
+
+    pub(crate) fn get(&self) -> &Slang {
+        // SAFETY: only `free_all` frees listed files, and `as_ptr` checked that it did not run.
+        unsafe { &*self.as_ptr() }
+    }
+
+    fn get_mut(&mut self) -> &mut Slang {
+        // SAFETY: as in `get`; callers do not keep a reference from another handle meanwhile.
+        unsafe { &mut *self.as_ptr() }
+    }
+
+    /// Reads the words of the listed file again from `path`; leaves it empty when that fails.
+    pub(crate) fn reload(mut self, path: &CStr) {
+        let slang = self.get_mut();
+        clear(slang);
+        if crate::spell_file_read::load(path, None, Some(slang), false).is_null() {
+            clear(slang);
+        }
+    }
+
+    /// Marks the language as one that has no word breaks.
+    pub(crate) fn set_nobreak(mut self) {
+        self.get_mut().sl_nobreak = true;
+    }
+}
+
 pub(crate) fn free_all() {
     TIMES_FREED.fetch_add(1, Ordering::Relaxed);
     for buffer in live_state::buffers() {
@@ -590,7 +605,8 @@ pub(crate) fn free_all() {
     }
     while !first_lang_get().is_null() {
         let p = first_lang_get();
-        // SAFETY: `p` is the head of the list of loaded spell files; no block refers to it any more.
+        // SAFETY: `p` is the head of the list of loaded spell files; no block refers to it any more,
+        // and `SpellFile` gives none out after `TIMES_FREED` changed.
         first_lang_set(unsafe { (*p).sl_next });
         free(p);
     }
@@ -608,7 +624,7 @@ pub(crate) fn reload() {
         .collect();
     free_all();
     if let Some(w) = live_state::windows().find(|&w| checks_spelling(w)) {
-        parse_window(w);
+        parse(w);
     }
     for handle in own_blocks {
         let window = live_state::all_windows().find(|w| w.handle() == handle);
@@ -616,15 +632,8 @@ pub(crate) fn reload() {
             && checks_spelling(w)
             && SpellBlock::of_window(w).languages().is_empty()
         {
-            parse_window(w);
+            parse(w);
         }
-    }
-}
-
-fn parse_window(window: LiveWindow<'_>) {
-    // SAFETY: `window` is live.
-    unsafe {
-        reovim_spell_language_parse_direct(window.as_ptr());
     }
 }
 
@@ -816,11 +825,5 @@ mod spell_safe_helper_tests {
         let m = crate::regex_types::Match::default();
         assert!(m.prog.is_null());
         assert!(!m.ic);
-        let ls = crate::spell_language::LoadState::default();
-        assert!(ls.sl_slang.is_null());
-        assert_eq!(ls.sl_lang[0], 0);
-        let mi = crate::spell_lookup::MatchInfo::default();
-        assert!(mi.mi_lp.is_null());
-        assert_eq!(mi.mi_fword[0], 0);
     }
 }

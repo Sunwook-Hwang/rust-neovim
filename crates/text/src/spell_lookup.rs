@@ -1,15 +1,15 @@
 //! Word/prefix/compound trees share one Rust lookup state and dictionary owner.
 use crate::{
-    regex_types::Prog,
-    spell_characters::{self as characters, OFF_B_LANGP},
+    spell_characters::{self as characters},
     spell_dictionary::{self as dictionary},
     spell_models::Language,
+    spell_window::SpellBlock,
     upcalls::reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::upcalls::emsg_cstr as emsg;
 use reovim_base::{
-    garray::GArray, grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, utf8,
+    grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, typed_refs::LiveWindow, utf8,
 };
 
 const OPT_SPO_FLAG_CAMEL: u32 = 1;
@@ -18,12 +18,10 @@ const HLF_SPC: i32 = 38;
 const HLF_SPR: i32 = 39;
 const HLF_SPL: i32 = 40;
 
-pub const OFF_B_P_SPO_FLAGS: usize = 1120;
-pub const OFF_B_CAP_PROG: usize = 1088;
-
-#[repr(C)]
-pub struct MatchInfo {
-    pub mi_lp: *mut Language,
+pub struct MatchInfo<'a> {
+    /// The languages of `mi_win`, and the one that is tried now.
+    languages: &'a [Language],
+    pub mi_lp: &'a Language,
     pub mi_word: *mut u8,
     pub mi_end: *mut u8,
     pub mi_fend: *mut u8,
@@ -45,11 +43,12 @@ pub struct MatchInfo {
     pub mi_end2: *mut u8,
 }
 
-impl Default for MatchInfo {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            mi_lp: ptr::null_mut(),
+impl<'a> MatchInfo<'a> {
+    /// `None` when `window` has no languages.
+    fn new(window: *mut c_void, languages: &'a [Language]) -> Option<Self> {
+        Some(Self {
+            languages,
+            mi_lp: languages.first()?,
             mi_word: ptr::null_mut(),
             mi_end: ptr::null_mut(),
             mi_fend: ptr::null_mut(),
@@ -66,10 +65,10 @@ impl Default for MatchInfo {
             mi_compextra: 0,
             mi_result: 0,
             mi_capflags: 0,
-            mi_win: ptr::null_mut(),
+            mi_win: window,
             mi_result2: 0,
             mi_end2: ptr::null_mut(),
-        }
+        })
     }
 }
 const FOLD: i32 = 0;
@@ -82,11 +81,7 @@ const RARE: i32 = 0;
 const OK: i32 = 1;
 const LOCAL: i32 = 2;
 const BAD: i32 = 3;
-use crate::spell_dictionary::field;
 use crate::spell_navigation::back;
-fn languages(w: *mut c_void) -> *mut GArray {
-    field(characters::syntax(w), OFF_B_LANGP)
-}
 use characters::{reovim_spell_isword as word, reovim_spell_isword_nmw as word_nmw};
 /// Pure Safe Rust C `strncmp(a, b, n) == 0` on NUL-trimmed byte slices.
 pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
@@ -164,10 +159,10 @@ fn more(m: &mut MatchInfo) -> i32 {
         len
     }
 }
-fn prefix(m: &mut MatchInfo, mode: i32) {
+fn prefix(m: &mut MatchInfo<'_>, mode: i32) {
     // SAFETY: Caller ensures `m.mi_lp`, `m.mi_fend`, and `m.mi_word` are valid live pointers.
     unsafe {
-        let p = (*m.mi_lp).lp_slang;
+        let p = m.mi_lp.lp_slang;
         let bytes = (*p).sl_ptrie.byts.as_slice();
         if bytes.is_empty() {
             return;
@@ -222,10 +217,10 @@ fn prefix(m: &mut MatchInfo, mode: i32) {
         }
     }
 }
-fn find(m: &mut MatchInfo, mode: i32) {
+fn find(m: &mut MatchInfo<'_>, mode: i32) {
     // SAFETY: Caller ensures `m`'s language, word, and window pointers are valid.
     unsafe {
-        let p = (*m.mi_lp).lp_slang;
+        let p = m.mi_lp.lp_slang;
         let (input, mut remaining, bytes, indices, mut length) =
             if mode == KEEP || mode == KEEP_COMPOUND {
                 (
@@ -508,14 +503,12 @@ fn find(m: &mut MatchInfo, mode: i32) {
                     if flags & 0x800 != 0 {
                         m.mi_compextra += 1;
                     }
+                    let languages = m.languages;
                     let mut language_index = 0;
-                    while language_index < (*languages(m.mi_win)).len {
+                    while let Some(language) = languages.get(language_index) {
                         if (*p).sl_nobreak {
-                            m.mi_lp = (*languages(m.mi_win))
-                                .data
-                                .cast::<Language>()
-                                .add(language_index as usize);
-                            let lang = (*m.mi_lp).lp_slang;
+                            m.mi_lp = language;
+                            let lang = m.mi_lp.lp_slang;
                             if (*lang).sl_ftrie.is_empty() || !(*lang).sl_nobreak {
                                 language_index += 1;
                                 continue;
@@ -550,7 +543,7 @@ fn find(m: &mut MatchInfo, mode: i32) {
                 let result = if flags & 0x10 != 0 {
                     BANNED
                 } else if flags & 1 != 0 {
-                    if (*m.mi_lp).lp_region as u32 & (flags >> 16) != 0 {
+                    if m.mi_lp.lp_region as u32 & (flags >> 16) != 0 {
                         OK
                     } else {
                         LOCAL
@@ -595,16 +588,17 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
         if *input <= 32 {
             return 1;
         }
-        if (*languages(w)).len <= 0 {
+        let window = LiveWindow::from_raw(w).expect("window is not null");
+        let mut block = SpellBlock::of_window(window);
+        let list = SpellBlock::of_window(window);
+        let Some(mut state) = MatchInfo::new(w, list.languages()) else {
             return 1;
-        }
-        let syn = characters::syntax(w);
+        };
         let mut number = 0usize;
         let mut wrong_caps = 0usize;
         let mut count = count;
-        let camel = *field::<u32>(syn, OFF_B_P_SPO_FLAGS) & OPT_SPO_FLAG_CAMEL != 0;
+        let camel = block.options() & OPT_SPO_FLAG_CAMEL != 0;
         let mut is_camel = false;
-        let mut state = MatchInfo::default();
         let m = &mut state;
         if (*input).is_ascii_digit() {
             let end = if *input == b'0' && matches!(*input.add(1), b'b' | b'B') {
@@ -632,7 +626,7 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
             }
             if !cap.is_null()
                 && *cap == 0
-                && !(*field::<*mut Prog>(syn, OFF_B_CAP_PROG)).is_null()
+                && !block.cap_program().is_null()
                 && !characters::upper(utf8::reovim_utf_ptr2char(input))
             {
                 wrong_caps = m.mi_fend.offset_from(input) as usize;
@@ -644,7 +638,6 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
         m.mi_end = m.mi_fend;
         m.mi_capflags = 0;
         m.mi_cend = ptr::null_mut();
-        m.mi_win = w;
         if *m.mi_fend != 0 {
             m.mi_fend = advance(m.mi_fend);
         }
@@ -661,11 +654,9 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
         }
         m.mi_result = BAD;
         m.mi_result2 = BAD;
-        let mut i = 0;
-        while i < (*languages(w)).len {
-            m.mi_lp = (*languages(w)).data.cast::<Language>().add(i as usize);
-            let p = (*m.mi_lp).lp_slang;
-            i += 1;
+        for language in m.languages {
+            m.mi_lp = language;
+            let p = m.mi_lp.lp_slang;
             if (*p).sl_ftrie.is_empty() {
                 continue;
             }
@@ -695,12 +686,12 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
                     return number;
                 }
             } else if !word_nmw(input, w) {
-                let prog = field::<*mut Prog>(characters::syntax(w), OFF_B_CAP_PROG);
-                if !cap.is_null() && !(*prog).is_null() {
-                    let mut matched = crate::regex_types::Match::for_prog(*prog, false);
+                let prog = block.cap_program();
+                if !cap.is_null() && !prog.is_null() {
+                    let mut matched = crate::regex_types::Match::for_prog(prog, false);
                     let result =
                         crate::regex_engine::boundaries::reovim_regex_exec(&mut matched, input, 0);
-                    *prog = matched.prog;
+                    block.replace_cap_program(matched.prog);
                     if result {
                         *cap = matched.end[0].offset_from(input) as i32;
                     }
@@ -708,12 +699,10 @@ fn check(w: *mut c_void, input: *mut u8, attr: *mut i32, cap: *mut i32, count: b
                 return advance(input).offset_from(input) as usize;
             } else if m.mi_end == input {
                 m.mi_end = advance(m.mi_end);
-            } else if m.mi_result == BAD
-                && (*(*(*languages(w)).data.cast::<Language>()).lp_slang).sl_nobreak
-            {
+            } else if m.mi_result == BAD && (*m.languages[0].lp_slang).sl_nobreak {
                 let saved = m.mi_result;
-                m.mi_lp = (*languages(w)).data.cast();
-                if !(*(*m.mi_lp).lp_slang).sl_ftrie.is_empty() {
+                m.mi_lp = &m.languages[0];
+                if !(*m.mi_lp.lp_slang).sl_ftrie.is_empty() {
                     let mut p = m.mi_word;
                     let mut folded = m.mi_fword.as_mut_ptr();
                     loop {
