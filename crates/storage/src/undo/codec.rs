@@ -155,18 +155,24 @@ fn unserialize_entry(b: &mut BufferInfo, error: &mut bool, name: &CStr) -> *mut 
             (*e).lines =
                 allocation::reovim_xcalloc((*e).size as usize, size_of::<*mut u8>()).cast();
         }
-        let count = (*e).size.max(0) as usize;
-        if count > 0 {
-            let lines = core::slice::from_raw_parts_mut((*e).lines, count);
+        let report_line_length = || {
+            retired::reovim_undo_native_corruption(
+                c"line length".as_ptr().cast(),
+                name.as_ptr().cast(),
+            );
+        };
+        if (*e).size < 0 {
+            // The record ends before its line count; nvim asks for a first line all the same.
+            report_line_length();
+            *error = true;
+        } else if (*e).size > 0 {
+            let lines = core::slice::from_raw_parts_mut((*e).lines, (*e).size as usize);
             for slot in lines {
                 let len = b.read_i32(NumberWidth::U32);
                 let line = if len >= 0 {
                     b.read_string(len as usize)
                 } else {
-                    retired::reovim_undo_native_corruption(
-                        c"line length".as_ptr().cast(),
-                        name.as_ptr().cast(),
-                    );
+                    report_line_length();
                     ptr::null_mut()
                 };
                 if line.is_null() {
