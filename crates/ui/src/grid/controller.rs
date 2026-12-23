@@ -449,7 +449,7 @@ impl GridLineState {
             self.first = start;
             self.last = start;
         }
-        self.clear_to = end;
+        self.clear_to = end.min(self.maxcol);
         self.bg_attr = bg;
         self.clear_attr = clear_attr;
     }
@@ -463,9 +463,9 @@ impl GridLineState {
     }
 
     fn finish_mirror(&mut self, first: i32, last: i32, clear_to: i32) {
-        self.first = first;
-        self.last = last;
-        self.clear_to = clear_to;
+        self.first = first.min(self.maxcol);
+        self.last = last.min(self.maxcol);
+        self.clear_to = clear_to.min(self.maxcol);
         self.flags |= SLF_RIGHTLEFT;
     }
 
@@ -1406,7 +1406,7 @@ pub unsafe extern "C" fn grid_put_linebuf(
     coloff: i32,
     mut col: i32,
     mut end: i32,
-    clear: i32,
+    mut clear: i32,
     bg: i32,
     clear_attr: i32,
     last_vcol: i32,
@@ -1438,10 +1438,15 @@ pub unsafe extern "C" fn grid_put_linebuf(
         )
     };
     debug_assert!(row >= 0 && row < rows);
-    end = end.min(cols);
     if row < 0 || row >= rows || coloff < 0 || coloff >= cols {
         return;
     }
+    // A window can be wider than its grid: the frames of a tab page entered while starting up keep
+    // the width of an earlier 'columns'. What does not fit in the grid row is not drawn.
+    let room = cols - coloff;
+    col = col.min(room);
+    end = end.min(room);
+    clear = clear.min(room);
     let Some(mut planes) = planes_opt else {
         return;
     };
@@ -2267,6 +2272,17 @@ mod tests {
         state.start(fake_grid, 2, 24, 40, 4, 0);
         assert!(state.take_flush().is_none());
         assert!(state.grid.is_null());
+
+        // What a window wider than the grid clears or mirrors past the last column is cut off.
+        state.start(fake_grid, 2, 24, 40, 4, 5);
+        state.clear_end(1, 75, 0, 0);
+        assert_eq!(state.clear_to, 35);
+        state.finish_mirror(10, 40, 80);
+        let flushed = state.take_flush().expect("dirty line flushes");
+        assert_eq!(
+            (flushed.first, flushed.last, flushed.clear_to),
+            (10, 35, 35)
+        );
     }
 
     #[test]
