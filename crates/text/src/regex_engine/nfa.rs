@@ -640,7 +640,7 @@ pub(super) fn nfa_regtry(prog: *mut NfaProg, col: i32, time: *mut u64, timed_out
                     }
                 } else {
                     let pos = subs.syntax.positions.single[i];
-                    if !pos.start.is_null() && !pos.end.is_null() {
+                    if !pos.start.is_null() && pos.end >= pos.start {
                         groups.set_group(
                             i,
                             core::slice::from_raw_parts(

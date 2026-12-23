@@ -573,7 +573,10 @@ impl CompiledRegex {
                 if !s.is_null() && !e.is_null() {
                     let start_off = s.cast_const().offset_from(base_ptr) as usize;
                     let end_off = e.cast_const().offset_from(base_ptr) as usize;
-                    caps[i] = Some((start_off, end_off));
+                    let len = reovim_text::regex_types::group_len(start_off, end_off, || {
+                        bytes_len - start_off
+                    });
+                    caps[i] = Some((start_off, start_off + len));
                 }
             }
             Some(caps)

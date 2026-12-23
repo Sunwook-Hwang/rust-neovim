@@ -509,6 +509,11 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
         if p.is_null() {
             return false;
         }
+        let span = m
+            .group_len(index as usize, |s| {
+                core::ffi::CStr::from_ptr(s.cast()).count_bytes()
+            })
+            .map(|len| core::slice::from_raw_parts(p, len));
         match code {
             0 => {
                 if end.is_null() {
@@ -545,17 +550,15 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
             6 => f.end_column = parse_c_i32(core::ffi::CStr::from_ptr(p.cast()).to_bytes()),
             7 => f.kind = *p as i8,
             8 => {
-                if end.is_null() {
+                let Some(span) = span else {
                     return false;
-                }
-                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                };
                 f.copy_message(span);
             }
             10 => {
-                if end.is_null() {
+                let Some(span) = span else {
                     return false;
-                }
-                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                };
                 f.column = pointer_visual_column(span);
                 f.visual = true;
             }
@@ -564,17 +567,15 @@ fn field(m: &crate::regex::Match, index: i32, f: &mut Fields, code: usize, prefi
                 f.visual = true;
             }
             12 => {
-                if end.is_null() {
+                let Some(span) = span else {
                     return false;
-                }
-                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                };
                 format_search_pattern(span, &mut f.pattern);
             }
             13 => {
-                if end.is_null() {
+                let Some(span) = span else {
                     return false;
-                }
-                let span = core::slice::from_raw_parts(p, end.offset_from(p) as usize);
+                };
                 let cap = f.module.len().min(COMMAND_SIZE);
                 append_cstr_bounded(&mut f.module[..cap], span);
             }

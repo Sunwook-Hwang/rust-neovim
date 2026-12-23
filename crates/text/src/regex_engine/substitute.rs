@@ -275,6 +275,8 @@ fn vim_regsub_both_inner<const BULK: bool>(
                 } else {
                     let n = no as usize;
                     let mut line_number = 0;
+                    // A group that ends before it starts counts one byte past its line, so the
+                    // copy below reaches the NUL and reports E43 as in nvim.
                     let mut remaining = 0;
                     let mut s;
                     if (*super::rex()).single.is_null() {
@@ -285,7 +287,10 @@ fn vim_regsub_both_inner<const BULK: bool>(
                         } else {
                             s = line(line_number).add((*m).start[n].col as usize);
                             remaining = if (*m).end[n].line == line_number {
-                                (*m).end[n].col - (*m).start[n].col
+                                let (start, end) = ((*m).start[n].col, (*m).end[n].col);
+                                group_len(start as usize, end as usize, || {
+                                    garray::string_len(s) + 1
+                                }) as i32
                             } else {
                                 line_len(line_number) - (*m).start[n].col
                             };
@@ -296,7 +301,9 @@ fn vim_regsub_both_inner<const BULK: bool>(
                         if (*m).end[n].is_null() {
                             s = ptr::null_mut();
                         } else {
-                            remaining = (*m).end[n].offset_from(s) as i32;
+                            remaining = group_len(s.addr(), (*m).end[n].addr(), || {
+                                garray::string_len(s) + 1
+                            }) as i32;
                         }
                     }
                     if !s.is_null() {

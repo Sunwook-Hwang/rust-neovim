@@ -357,6 +357,7 @@ pub struct ParseState {
     pub prev_start: i32,
     pub groups: i32,
 }
+use crate::regex_types::group_len;
 pub use crate::regex_types::{Match, Prog};
 #[repr(C)]
 pub struct MultiMatch {
@@ -5639,15 +5640,9 @@ fn reg_submatch(no: i32) -> *mut u8 {
         let rsm = rsm();
         if !(*rsm).single.is_null() {
             let m = (*rsm).single;
-            let start = (*m).start[n];
-            let end = (*m).end[n];
-            return if start.is_null() || end.is_null() {
-                ptr::null_mut()
-            } else {
-                duplicate(core::slice::from_raw_parts(
-                    start,
-                    end.offset_from(start) as usize,
-                ))
+            return match (*m).group_len(n, |s| garray::string_len(s)) {
+                Some(len) => duplicate(core::slice::from_raw_parts((*m).start[n], len)),
+                None => ptr::null_mut(),
             };
         }
         let mut output: *mut u8 = ptr::null_mut();
@@ -5665,7 +5660,9 @@ fn reg_submatch(no: i32) -> *mut u8 {
             let s = s.add(start.col as usize);
             let mut len;
             if start.line == end.line {
-                len = (end.col - start.col) as usize;
+                len = group_len(start.col as usize, end.col as usize, || {
+                    garray::string_len(s)
+                });
                 if round == 1 {
                     ptr::copy_nonoverlapping(s, output, len);
                     *output.add(len) = 0;

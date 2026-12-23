@@ -32,6 +32,22 @@ impl Match {
             ic,
         }
     }
+
+    /// Length of the text of capture group `n`, which begins at `start[n]`, or `None` when the
+    /// group did not take part in the match. `rest` measures from a group's start to its line end.
+    pub fn group_len(&self, n: usize, rest: impl FnOnce(*const u8) -> usize) -> Option<usize> {
+        let (start, end) = (self.start[n], self.end[n]);
+        (!start.is_null() && !end.is_null())
+            .then(|| group_len(start.addr(), end.addr(), || rest(start)))
+    }
+}
+
+/// Length of the capture group `start..end`, both offsets in one line.
+///
+/// A group inside a look-around can end before it starts (`\(\w\@<!\)\@=`). Its text then runs
+/// from its start to the end of the line, as in nvim; `rest` gives that length.
+pub fn group_len(start: usize, end: usize, rest: impl FnOnce() -> usize) -> usize {
+    end.checked_sub(start).unwrap_or_else(rest)
 }
 
 impl Default for Match {

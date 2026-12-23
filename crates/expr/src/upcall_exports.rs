@@ -404,12 +404,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_eval_expr(
             let m = ACTIVE_SINGLE_MATCH.get();
             let mut item = (*list).first;
             for i in 0..10 {
-                let start = (*m).start[i];
-                let end = (*m).end[i];
-                let s = if start.is_null() || end.is_null() {
-                    core::ptr::null_mut()
-                } else {
-                    crate::allocation::xmemdupz(start.cast(), end.offset_from(start) as usize)
+                let text_len = |s: *const u8| core::ffi::CStr::from_ptr(s.cast()).count_bytes();
+                let s = match (*m).group_len(i, text_len) {
+                    Some(len) => crate::allocation::xmemdupz((*m).start[i].cast(), len),
+                    None => core::ptr::null_mut(),
                 };
                 (*item).value.kind = 2;
                 (*item).value.data.string = s;

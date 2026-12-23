@@ -446,7 +446,7 @@ fn regtry(prog: *mut BtProg, col: i32, tm: *mut u64, timed_out: *mut i32) -> i32
                 } else {
                     let a = super::zsub_get_ptr(false, i);
                     let b = super::zsub_get_ptr(true, i);
-                    if a.is_null() || b.is_null() {
+                    if a.is_null() || b < a {
                         continue;
                     }
                     (a, b.offset_from(a) as usize)
