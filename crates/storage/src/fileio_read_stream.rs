@@ -233,6 +233,7 @@ struct LargeFilePlan {
     format: i32,
     update_fileformat: bool,
     lines_added: i32,
+    file_size: u64,
     tail: Vec<u8>,
 }
 
@@ -786,23 +787,8 @@ impl<'a> Stream<'a> {
     }
 
     #[cfg(unix)]
-    fn try_mmap_fast_path(&mut self) -> bool {
-        struct MmapGuard {
-            ptr: *mut c_void,
-            len: usize,
-        }
-        impl Drop for MmapGuard {
-            fn drop(&mut self) {
-                // SAFETY: `ptr` and `len` came from a successful `mmap` call in `try_mmap_fast_path`.
-                unsafe {
-                    reovim_base::libc_ext::munmap(self.ptr, self.len);
-                }
-            }
-        }
-
-        const MIN_MMAP_BYTES: i64 = 4096;
-        const PROT_READ: core::ffi::c_int = 1;
-        const MAP_PRIVATE: core::ffi::c_int = 2;
+    fn try_bulk_fast_path(&mut self) -> bool {
+        const MIN_BULK_BYTES: i64 = 4096;
         const SEEK_END: i32 = 2;
 
         if !self.input.newfile()
@@ -823,7 +809,7 @@ impl<'a> Stream<'a> {
         }
 
         // SAFETY: `self.state.fd` is an open file descriptor owned by `Reader`, the current buffer
-        // and read host are live on the main thread, and `MmapGuard` unmaps before returning.
+        // and read host are live on the main thread.
         unsafe {
             let mut current =
                 LiveBufferMut::from_raw(reovim_base::live_state::current_buffer_ptr())
@@ -833,7 +819,7 @@ impl<'a> Stream<'a> {
             }
 
             let file_size = reovim_base::libc_ext::lseek(self.state.fd, 0, SEEK_END);
-            if file_size < MIN_MMAP_BYTES || file_size > i64::from(i32::MAX / 2) {
+            if !(MIN_BULK_BYTES..=MAX_BULK_BYTES).contains(&file_size) {
                 if file_size >= 0 {
                     read_rewind(self.state.fd);
                 }
@@ -844,8 +830,8 @@ impl<'a> Stream<'a> {
             }
 
             // WS-S1: For regular UTF-8 files >= LARGE_FILE_THRESHOLD (default 16 MiB), stream via
-            // `pread` into a sparse 64-line index + CoW piece-table instead of `mmap` + copying
-            // the entire file into 4 KiB `memline` DataBlocks. Eliminates SIGBUS and cuts RSS.
+            // `pread` into a sparse 64-line index + CoW piece-table instead of copying the entire
+            // file into 4 KiB `memline` DataBlocks.
             if !self.state.read_undo && (file_size as u64) >= crate::large_file::threshold_bytes() {
                 if let Some(plan) =
                     self.try_large_file_fast_path(current.as_ref(), file_size as u64)
@@ -857,7 +843,7 @@ impl<'a> Stream<'a> {
                     self.apply_fast_path_state(
                         plan.formats,
                         plan.format,
-                        file_size,
+                        plan.file_size as i64,
                         plan.lines_added,
                         &plan.tail,
                     );
@@ -869,31 +855,17 @@ impl<'a> Stream<'a> {
                 }
             }
 
-            let map_len = file_size as usize;
-            let mapped = reovim_base::libc_ext::mmap(
-                ptr::null_mut(),
-                map_len,
-                PROT_READ,
-                MAP_PRIVATE,
-                self.state.fd,
-                0,
-            );
-            if mapped.is_null() || mapped == usize::MAX as *mut c_void {
+            let text = read_plain_utf8(self.state.fd, file_size as usize);
+            if !read_rewind(self.state.fd) {
                 return false;
             }
-            let _guard = MmapGuard {
-                ptr: mapped,
-                len: map_len,
+            let Some(raw) = text.as_deref() else {
+                return false;
             };
-            let raw = core::slice::from_raw_parts(mapped.cast::<u8>(), map_len);
             let Some(enc) = self.probe_fast_path_encoding(current.as_ref(), raw) else {
                 return false;
             };
-
             let body = &raw[enc.bom_len..];
-            if core::str::from_utf8(body).is_err() || memchr::memchr(0, body).is_some() {
-                return false;
-            }
 
             let mut formats_copy = self.input.formats;
             let was_unknown = self.state.format == read_lines::UNKNOWN;
@@ -987,6 +959,7 @@ impl<'a> Stream<'a> {
             fmt = read_lines::UNIX;
         }
         let tail = core::mem::take(&mut idx.tail);
+        let file_size = idx.file_size;
         let lines_added = ml_attach_large_file_current(idx)?;
 
         Some(LargeFilePlan {
@@ -995,12 +968,13 @@ impl<'a> Stream<'a> {
             format: fmt,
             update_fileformat: self.input.set_options && (was_unknown || switched_to_unix),
             lines_added,
+            file_size,
             tail,
         })
     }
 
     #[cfg(not(unix))]
-    fn try_mmap_fast_path(&mut self) -> bool {
+    fn try_bulk_fast_path(&mut self) -> bool {
         false
     }
 
@@ -1045,7 +1019,7 @@ impl<'a> Stream<'a> {
                 }
                 if !tried_fast_path {
                     tried_fast_path = true;
-                    if self.try_mmap_fast_path() {
+                    if self.try_bulk_fast_path() {
                         break 'retry;
                     }
                 }
@@ -1149,6 +1123,40 @@ impl<'a> Stream<'a> {
     }
 }
 
+/// Largest file whose text is loaded in one piece.
+#[cfg(unix)]
+const MAX_BULK_BYTES: i64 = (i32::MAX / 2) as i64;
+
+/// Reads `fd` to its end, or returns `None` as soon as the text turns out not to be plain UTF-8.
+///
+/// The text is a copy: the file belongs to the user, and another process may truncate it at any
+/// moment. `expected` is only a hint for the size.
+#[cfg(unix)]
+fn read_plain_utf8(fd: i32, expected: usize) -> Option<Vec<u8>> {
+    const CHUNK: usize = 1024 * 1024;
+    let mut text = Vec::new();
+    text.try_reserve_exact(expected + CHUNK).ok()?;
+    let mut checked = 0;
+    loop {
+        let before = text.len();
+        text.resize(before + CHUNK, 0);
+        let got = usize::try_from(read_eintr_slice(fd, &mut text[before..])).ok()?;
+        text.truncate(before + got);
+        if text.len() as i64 > MAX_BULK_BYTES || memchr::memchr(0, &text[before..]).is_some() {
+            return None;
+        }
+        checked += match core::str::from_utf8(&text[checked..]) {
+            Ok(valid) => valid.len(),
+            // A character may be cut at the end of a chunk, but not at the end of the file.
+            Err(e) if e.error_len().is_none() && got > 0 => e.valid_up_to(),
+            Err(_) => return None,
+        };
+        if got == 0 {
+            return Some(text);
+        }
+    }
+}
+
 #[cfg(unix)]
 fn has_bare_lf(body: &[u8]) -> bool {
     memchr::memchr_iter(b'\n', body).any(|idx| idx == 0 || body[idx - 1] != b'\r')
@@ -1159,7 +1167,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_stream_gates_undo_hash_on_existing_undofile_and_uses_mmap_fast_path() {
+    fn read_stream_gates_undo_hash_on_existing_undofile_and_uses_bulk_fast_path() {
         let src = include_str!("fileio_read_stream.rs")
             .split("#[cfg(test)]")
             .next()
@@ -1169,8 +1177,8 @@ mod tests {
             "read_stream must check undofile existence before enabling per-line SHA-256 hashing"
         );
         assert!(
-            src.contains("try_mmap_fast_path("),
-            "read_stream must provide an mmap + SIMD + bulk DataBlock fast path for regular UTF-8 files"
+            src.contains("try_bulk_fast_path("),
+            "read_stream must provide a SIMD + bulk DataBlock fast path for regular UTF-8 files"
         );
     }
 

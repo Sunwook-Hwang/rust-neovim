@@ -12,6 +12,8 @@
 //!   spans (`LineSpan::File` vs bounded `OwnedPage` contiguous arenas), guaranteeing O(1) sequential
 //!   mutations and O(log N) random access/edits with zero unbounded scans or per-line heap churn.
 
+mod swap_image;
+
 use core::ffi::c_void;
 use reovim_base::typed_refs::LiveBuffer;
 use std::cell::RefCell;
@@ -19,11 +21,15 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Seek, Write};
 use std::mem::ManuallyDrop;
+use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::{DirBuilderExt, FileExt};
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub use swap_image::SwapStep;
+use swap_image::{ChunkImage, GroupImage, SwapImage};
 
 /// Default threshold above which regular UTF-8 files use lazy `LargeFileStore` (16 MiB).
 pub const DEFAULT_LARGE_FILE_THRESHOLD: u64 = 16 * 1024 * 1024;
@@ -48,6 +54,7 @@ const SPAN_GROUP_MIN: usize = 16;
 
 static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(1);
+static PAGE_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// Safe Rust MRU registry for active `LargeFileStore` instances.
 ///
@@ -152,40 +159,69 @@ pub fn detach(buf: *mut c_void) {
     }
 }
 
-/// Detaches `buf`'s `LargeFileStore` and streams every line `1..=total_lines` (NUL-terminated)
-/// to `cb` so callers such as `:preserve` can materialize the full buffer into `memline`.
-///
-/// # Safety
-/// `buf` must be a live `buf_T*` on the main editor thread.
-pub unsafe fn materialize_and_detach<F>(buf: *mut c_void, mut cb: F) -> Option<i32>
-where
-    F: FnMut(i32, *mut u8, usize) -> bool,
-{
-    if !has_active() {
-        return None;
-    }
-    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
-    let buffer = (unsafe { LiveBuffer::from_raw(buf) })?;
-    let fnum = buffer.number();
-    let mut store = STORES.with_borrow_mut(|reg| {
-        reg.get(buf as usize, fnum)?;
-        reg.remove(buf as usize)
-    })?;
-    ACTIVE_COUNT.fetch_sub(1, Ordering::Relaxed);
-
-    let total = store.total_lines;
-    for lnum in 1..=total {
-        let (ptr, len_with_nul) = store.get_line(lnum);
-        if !cb(lnum, ptr, len_with_nul) {
-            return Some(lnum - 1);
-        }
-    }
-    Some(total)
-}
-
 /// Returns the number of currently active `LargeFileStore` instances (diagnostic/leak check).
 pub fn active_count() -> usize {
     ACTIVE_COUNT.load(Ordering::Relaxed)
+}
+
+/// A `Vec` that remembers whether it, or anything inside it, may have changed since the swap file
+/// was last written. Every mutable access counts as a change.
+struct Tracked<T> {
+    items: Vec<T>,
+    changed: bool,
+}
+
+impl<T> Tracked<T> {
+    /// Mutable access that does not change the text: caches and swap bookkeeping.
+    fn untracked_mut(&mut self) -> &mut Vec<T> {
+        &mut self.items
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Tracked<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.iter()
+    }
+}
+
+impl<T> Default for Tracked<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> From<Vec<T>> for Tracked<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self {
+            items,
+            changed: true,
+        }
+    }
+}
+
+impl<T> Deref for Tracked<T> {
+    type Target = Vec<T>;
+
+    #[inline(always)]
+    fn deref(&self) -> &Vec<T> {
+        &self.items
+    }
+}
+
+impl<T> DerefMut for Tracked<T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        self.changed = true;
+        &mut self.items
+    }
+}
+
+#[inline]
+fn next_page_version() -> u64 {
+    PAGE_VERSION.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Bounded contiguous arena holding up to `OWNED_PAGE_MAX` NUL-terminated CoW lines.
@@ -199,6 +235,8 @@ pub(crate) struct OwnedPage {
     lines: Vec<(u32, u32)>,
     /// Exact sum of `len_with_nul` across all live lines in `lines`.
     byte_len: u64,
+    /// Unique to this text: every change takes a new number.
+    version: u64,
 }
 
 impl OwnedPage {
@@ -207,6 +245,7 @@ impl OwnedPage {
             data: Vec::with_capacity(bytes_with_nul.len().max(64) + 1),
             lines: Vec::with_capacity(8),
             byte_len: 0,
+            version: next_page_version(),
         };
         page.push_line(bytes_with_nul);
         page
@@ -257,6 +296,7 @@ impl OwnedPage {
     /// Appends a line and returns its `len_with_nul`.
     #[inline]
     fn push_line(&mut self, bytes_with_nul: &[u8]) -> u64 {
+        self.version = next_page_version();
         let (start, len) = self.append_bytes_nul(bytes_with_nul);
         self.lines.push((start, len));
         self.byte_len += u64::from(len);
@@ -266,6 +306,7 @@ impl OwnedPage {
     /// Inserts a line at `idx` (`<= self.lines.len()`) and returns its `len_with_nul`.
     #[inline]
     fn insert_line(&mut self, idx: usize, bytes_with_nul: &[u8]) -> u64 {
+        self.version = next_page_version();
         let (start, len) = self.append_bytes_nul(bytes_with_nul);
         self.lines.insert(idx, (start, len));
         self.byte_len += u64::from(len);
@@ -276,6 +317,7 @@ impl OwnedPage {
     /// Overwrites in-place when `new_len <= old_len` to avoid arena growth and compaction.
     #[inline]
     fn replace_line(&mut self, idx: usize, bytes_with_nul: &[u8]) -> (u64, u64) {
+        self.version = next_page_version();
         let (old_start, old_len) = self.lines[idx];
         let needs_nul = bytes_with_nul.last() != Some(&0);
         let new_len = bytes_with_nul.len() + usize::from(needs_nul);
@@ -298,6 +340,7 @@ impl OwnedPage {
     }
 
     fn drain_range(&mut self, start: usize, end: usize) {
+        self.version = next_page_version();
         let mut removed_bytes = 0u64;
         for &(_, len) in &self.lines[start..end] {
             removed_bytes += u64::from(len);
@@ -323,6 +366,7 @@ impl OwnedPage {
 
     /// Splits this page into two balanced halves, returning the right half.
     fn split_half(&mut self) -> OwnedPage {
+        self.version = next_page_version();
         let mid = self.lines.len() / 2;
         let right_desc = self.lines.split_off(mid);
         let mut right_bytes = 0u64;
@@ -342,10 +386,12 @@ impl OwnedPage {
             data: right_data,
             lines: right_lines,
             byte_len: right_bytes,
+            version: next_page_version(),
         }
     }
 
     fn extend_from_page(&mut self, other: &OwnedPage) {
+        self.version = next_page_version();
         self.data.reserve(other.byte_len as usize);
         self.lines.reserve(other.lines.len());
         for &(s, l) in &other.lines {
@@ -374,6 +420,7 @@ impl OwnedPage {
             data,
             lines,
             byte_len: bytes,
+            version: next_page_version(),
         }
     }
 }
@@ -404,7 +451,8 @@ impl LineSpan {
 }
 
 struct SpanChunk {
-    spans: Vec<LineSpan>,
+    spans: Tracked<LineSpan>,
+    image: ChunkImage,
     total_lines: u32,
     /// Exact sum of `(byte_end - byte_start)` across `File` spans in this chunk,
     /// or `u64::MAX` if any `File` span has uncomputed byte bounds.
@@ -418,7 +466,8 @@ struct SpanChunk {
 impl SpanChunk {
     fn from_spans(spans: Vec<LineSpan>) -> Self {
         let mut c = Self {
-            spans,
+            spans: spans.into(),
+            image: ChunkImage::default(),
             total_lines: 0,
             file_bytes: 0,
             file_lines: 0,
@@ -484,7 +533,8 @@ impl SpanChunk {
 }
 
 struct SpanGroup {
-    chunks: Vec<SpanChunk>,
+    chunks: Tracked<SpanChunk>,
+    image: GroupImage,
     total_lines: u32,
     file_bytes: u64,
     file_lines: u32,
@@ -495,7 +545,8 @@ struct SpanGroup {
 impl SpanGroup {
     fn from_chunks(chunks: Vec<SpanChunk>) -> Self {
         let mut g = Self {
-            chunks,
+            chunks: chunks.into(),
+            image: GroupImage::default(),
             total_lines: 0,
             file_bytes: 0,
             file_lines: 0,
@@ -551,7 +602,7 @@ impl SpanGroup {
 /// group line offsets so `locate`, `find_offset`, `insert_line`, `replace_line`, and
 /// `delete_range` stay O(log N) / O(1) even at millions of lines and thousands of chunks.
 struct SpanTree {
-    groups: Vec<SpanGroup>,
+    groups: Tracked<SpanGroup>,
     /// `group_starts[gi]` = total lines strictly before `groups[gi]`.
     group_starts: Vec<u32>,
 }
@@ -559,7 +610,7 @@ struct SpanTree {
 impl SpanTree {
     fn from_spans(spans: Vec<LineSpan>) -> Self {
         Self {
-            groups: vec![SpanGroup::from_chunks(vec![SpanChunk::from_spans(spans)])],
+            groups: vec![SpanGroup::from_chunks(vec![SpanChunk::from_spans(spans)])].into(),
             group_starts: vec![0],
         }
     }
@@ -696,14 +747,14 @@ impl SpanTree {
             && group.chunks[ci].spans.len() + group.chunks[ci + 1].spans.len() <= SPAN_CHUNK_MAX
         {
             let right = group.chunks.remove(ci + 1);
-            group.chunks[ci].spans.extend(right.spans);
+            group.chunks[ci].spans.extend(right.spans.items);
             group.chunks[ci].recompute_meta();
             group.recompute_meta();
         } else if ci > 0
             && group.chunks[ci - 1].spans.len() + group.chunks[ci].spans.len() <= SPAN_CHUNK_MAX
         {
             let cur = group.chunks.remove(ci);
-            group.chunks[ci - 1].spans.extend(cur.spans);
+            group.chunks[ci - 1].spans.extend(cur.spans.items);
             group.chunks[ci - 1].recompute_meta();
             group.recompute_meta();
         }
@@ -722,14 +773,14 @@ impl SpanTree {
             && self.groups[gi].chunks.len() + self.groups[gi + 1].chunks.len() <= SPAN_GROUP_MAX
         {
             let right = self.groups.remove(gi + 1);
-            self.groups[gi].chunks.extend(right.chunks);
+            self.groups[gi].chunks.extend(right.chunks.items);
             self.groups[gi].recompute_meta();
             merged = true;
         } else if gi > 0
             && self.groups[gi - 1].chunks.len() + self.groups[gi].chunks.len() <= SPAN_GROUP_MAX
         {
             let cur = self.groups.remove(gi);
-            self.groups[gi - 1].chunks.extend(cur.chunks);
+            self.groups[gi - 1].chunks.extend(cur.chunks.items);
             self.groups[gi - 1].recompute_meta();
             merged = true;
         }
@@ -903,6 +954,8 @@ pub struct IndexedFile {
     pub line_count: i32,
     /// Bytes consumed from `body` (after `bom_len`), ending right after the last `\n`.
     pub consumed: usize,
+    /// Size of the snapshot. The file on disk may have grown or shrunk since it was opened.
+    pub file_size: u64,
     /// Trailing bytes after the last `\n` (empty if file ends with `\n`).
     pub tail: Vec<u8>,
 }
@@ -972,7 +1025,7 @@ fn private_snapshot(source: &File, min_len: u64) -> Option<File> {
 }
 
 /// Validates UTF-8, checks for NUL/CRLF, and builds a sparse `BLOCK_LINES`-line checkpoint table
-/// by streaming `fd` with `pread` (`File::read_at`) in 1 MiB chunks. Never uses `mmap`.
+/// by streaming `fd` with `pread` (`File::read_at`) in 1 MiB chunks.
 ///
 /// Indexes a private snapshot of `fd`, which the store then reads from.
 ///
@@ -992,6 +1045,7 @@ pub fn index_fd_streaming(
     }
     // SAFETY: `dup_fd` is a newly created valid file descriptor.
     let file = private_snapshot(&unsafe { File::from_raw_fd(dup_fd) }, file_size)?;
+    let file_size = file.metadata().ok()?.len();
 
     let body_start = bom_len as u64;
     if file_size < body_start {
@@ -1120,6 +1174,7 @@ pub fn index_fd_streaming(
         checkpoints,
         line_count: line_count as i32,
         consumed: (body_consumed_abs - body_start) as usize,
+        file_size,
         tail,
     })
 }
@@ -1179,6 +1234,7 @@ pub struct LargeFileStore {
     last_locate: Option<(i32, i32, usize, usize, usize)>,
     /// O(1) sequential block cache slot: `(block_idx, slot_idx)`.
     last_slot: Option<(u32, usize)>,
+    swap: SwapImage,
 }
 
 impl LargeFileStore {
@@ -1209,6 +1265,7 @@ impl LargeFileStore {
             marked: MarkedLines::default(),
             last_locate: None,
             last_slot: None,
+            swap: SwapImage::new(),
         }
     }
 
@@ -1311,7 +1368,8 @@ impl LargeFileStore {
             self.last_locate = Some((lo, lo + sp_len - 1, gi, ci, si));
             (gi, ci, si, off)
         };
-        match &mut self.spans.groups[gi].chunks[ci].spans[si] {
+        let chunk = &mut self.spans.groups.untracked_mut()[gi].chunks.untracked_mut()[ci];
+        match &mut chunk.spans.untracked_mut()[si] {
             LineSpan::Owned(page) => page.line_ptr_len(off),
             LineSpan::File { orig_start, .. } => {
                 let orig_line = *orig_start + off as u32;
@@ -2603,6 +2661,34 @@ pub fn read_failed(buf: LiveBuffer<'_>) -> bool {
 }
 
 /// Attaches an `IndexedFile` as a `LargeFileStore` for `buf`.
+/// Whether recovery of `buf` would read lines from the original file. False if `buf` has no store.
+pub fn swap_needs_original(buf: LiveBuffer<'_>) -> bool {
+    STORES.with_borrow(|reg| {
+        reg.get(buf.as_ptr() as usize, buf.number())
+            .is_some_and(LargeFileStore::swap_needs_original)
+    })
+}
+
+/// Forgets what the swap file of `buf` holds, after a new one was opened.
+pub fn reset_swap(buf: LiveBuffer<'_>) {
+    STORES.with_borrow_mut(|reg| {
+        if let Some(store) = reg.get_mut(buf.as_ptr() as usize, buf.number()) {
+            store.reset_swap();
+        }
+    });
+}
+
+/// Brings the swap file of `buf` one step closer to the buffer text; repeat on [`SwapStep::More`].
+/// `swap` is its name. With `embed` the swap file gets every line and recovery no longer needs the original file.
+pub fn sync_swap_step(buf: LiveBuffer<'_>, swap: &Path, page: usize, embed: bool) -> SwapStep {
+    STORES.with_borrow_mut(|reg| {
+        reg.get_mut(buf.as_ptr() as usize, buf.number())
+            .map_or(SwapStep::Failed, |store| {
+                store.sync_swap_step(swap, page, embed)
+            })
+    })
+}
+
 pub fn attach(buf: LiveBuffer<'_>, idx: IndexedFile) -> i32 {
     let fnum = buf.number();
     let line_count = idx.line_count;

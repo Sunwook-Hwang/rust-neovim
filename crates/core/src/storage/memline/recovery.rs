@@ -347,6 +347,20 @@ pub(crate) fn reovim_storage_recover(check_extension: bool) {
                                 if !cannot_open {
                                     line_count = (*entry).count;
                                     let old = (*entry).old_line;
+                                    // Every read starts at the top of the original file, so
+                                    // entries that continue each other there are read at once.
+                                    while index + 1 < i32::from((*pointer).count) {
+                                        let next = entries.add(index as usize + 1);
+                                        if (*next).number >= 0
+                                            || (*next).count <= 0
+                                            || i64::from((*next).old_line)
+                                                != i64::from(old) + i64::from(line_count)
+                                        {
+                                            break;
+                                        }
+                                        line_count += (*next).count;
+                                        index += 1;
+                                    }
                                     let full = crate::value::window::host::curbuf_live()
                                         .expect("live curbuf")
                                         .read(buf::FULL_NAME)

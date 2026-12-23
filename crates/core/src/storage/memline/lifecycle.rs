@@ -3,8 +3,10 @@ use super::*;
 use crate::allocation::reovim_xstrdup;
 use core::ffi::CStr;
 use reovim_base::typed_refs::{
-    LiveBuffer, LiveBufferMut, MemfileTag, buf, memfile as memfile_fields, win,
+    FieldOffset, LiveBuffer, LiveBufferMut, LiveMemfile, MemfileTag, buf,
+    memfile as memfile_fields, win,
 };
+use std::os::unix::ffi::OsStrExt;
 #[repr(C)]
 #[derive(Default)]
 pub struct FileStat {
@@ -410,6 +412,7 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
                 continue;
             }
             if memfile::reovim_mf_open_file(m, name) == 1 {
+                reovim_storage::large_file::reset_swap(buf_mut.as_ref());
                 (*m).dirty = 2;
                 reovim_storage_update_header(b, 1);
                 if memfile::reovim_mf_sync(m, 8) == 1 {
@@ -575,6 +578,45 @@ pub(crate) fn preserve_before_write(b: LiveBuffer<'_>, fsync: bool) {
     preserve(b, false, fsync, true);
 }
 
+const MEMFILE_PAGE_SIZE: FieldOffset<MemfileTag, u32> =
+    FieldOffset::new(core::mem::offset_of!(memfile::MemFile, page_size));
+
+/// Writes the text of a buffer with a `LargeFileStore` to its swap file and returns the number of
+/// blocks in it. Returns `None` if that failed or `stop` interrupted it: the swap file then still
+/// holds the previous complete text, and the next call continues the work.
+///
+/// With `embed` recovery no longer needs the original file.
+fn sync_large_file(
+    buf: LiveBuffer<'_>,
+    mf: LiveMemfile<'_>,
+    embed: bool,
+    mut stop: impl FnMut() -> bool,
+) -> Option<i64> {
+    use reovim_storage::large_file::{SwapStep, sync_swap_step};
+    let page = mf.read(MEMFILE_PAGE_SIZE) as usize;
+    let interrupted = reovim_base::editor_globals::got_int();
+    reovim_base::editor_globals::set_got_int(false);
+    let step = loop {
+        let name = std::ffi::OsStr::from_bytes(mf.read_cstr_bytes(memfile_fields::FNAME));
+        let step = sync_swap_step(buf, name.as_ref(), page, embed);
+        if step != SwapStep::More || stop() || reovim_base::editor_globals::got_int() {
+            break step;
+        }
+    };
+    reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | interrupted);
+    match step {
+        SwapStep::Done(blocks) => {
+            memfile::report_write_result(true);
+            Some(blocks)
+        }
+        SwapStep::Failed => {
+            memfile::report_write_result(false);
+            None
+        }
+        SwapStep::More => None,
+    }
+}
+
 fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bool) {
     let b = live_b.as_ptr();
     // SAFETY: `live_b` is a live `buf_T` with an initialized memline on the main thread.
@@ -589,42 +631,31 @@ fn preserve(live_b: LiveBuffer<'_>, message: bool, fsync: bool, before_write: bo
         }
         reovim_base::editor_globals::set_got_int(false);
         reovim_ml_flush(b, false);
-        // Explicit `:preserve` on a lazy `LargeFileStore` buffer: materialize all lines into
-        // `memline` so `mf_sync` writes a complete, recoverable swapfile instead of a 1-line stub.
-        if !before_write && message && reovim_storage::large_file::is_active(b) {
-            let l = line_state(b);
-            let was_empty = ((*l).flags & 1) != 0;
-            (*l).count = 1;
-            (*l).flags &= !1;
-            (*l).number = 0;
-            if !(*l).chunks.is_null() {
-                crate::allocation::reovim_xfree((*l).chunks.cast());
-                (*l).chunks = ptr::null_mut();
-                (*l).chunk_capacity = 0;
-            }
-            (*l).chunk_count = 0;
-            reovim_storage::memline::clear_last_buffer();
-            let _ =
-                reovim_storage::large_file::materialize_and_detach(b, |lnum, ptr, len_with_nul| {
-                    if lnum == 1 {
-                        reovim_storage::memline::reovim_ml_replace_buf(b, 1, ptr, true, false) != 0
-                    } else {
-                        reovim_storage::memline::reovim_ml_append_impl(
-                            b,
-                            lnum - 1,
-                            ptr,
-                            len_with_nul as i32,
-                            0,
-                        ) != 0
-                    }
+        if reovim_storage::large_file::is_active(b) {
+            let (_, flags) = preserve_sync_flags(before_write, fsync, false);
+            let blocks = live_b
+                .read_linked::<MemfileTag>(buf::MEMFILE)
+                .and_then(|mf| {
+                    sync_large_file(live_b, mf, true, || {
+                        super::native::line_breakcheck();
+                        false
+                    })
                 });
-            reovim_ml_flush(b, false);
-            if (*l).chunks.is_null() && (*l).count == 1 {
-                reovim_storage::memline::reovim_ml_update_chunk(b, 1, 1, 3);
+            let done = blocks.is_some_and(|blocks| {
+                (*m).infile = (*m).infile.max(blocks);
+                memfile::reovim_mf_sync(m, flags) == 1
+            });
+            reovim_base::editor_globals::set_got_int(
+                reovim_base::editor_globals::got_int() | saved,
+            );
+            if message {
+                super::native::storage_error(if done {
+                    super::native::StorageError::FilePreserved
+                } else {
+                    super::native::StorageError::PreserveFailed
+                });
             }
-            if was_empty && (*l).count == 1 {
-                (*l).flags |= 1;
-            }
+            return;
         }
         reovim_ml_find(b, 0, 2);
         // The target file flush can cover a swap barrier only along the write path.
@@ -694,7 +725,8 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
             let has_full_name = !buf_ref.read(buf::FULL_NAME).is_null();
             if crate::value::window::host::is_buffer_changed(buf_ref)
                 && check_file != 0
-                && memfile::reovim_mf_need_translation(m)
+                && (memfile::reovim_mf_need_translation(m)
+                    || reovim_storage::large_file::swap_needs_original(buf_ref))
                 && has_full_name
                 && std::ffi::CString::new(buf_ref.read_cstr_bytes(buf::FULL_NAME))
                     .ok()
@@ -721,7 +753,23 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                     fsync,
                     crate::value::window::host::is_buffer_changed(buf_ref),
                 );
-                memfile::reovim_mf_sync(mf_now.as_ptr().cast::<memfile::MemFile>(), flags);
+                let m = mf_now.as_ptr().cast::<memfile::MemFile>();
+                let blocks = if reovim_storage::large_file::is_active(b) {
+                    sync_large_file(buf_ref, mf_now, false, || {
+                        let typed = check_char != 0
+                            && crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail();
+                        if !typed {
+                            super::native::line_breakcheck();
+                        }
+                        typed
+                    })
+                } else {
+                    Some(0)
+                };
+                if let Some(blocks) = blocks {
+                    (*m).infile = (*m).infile.max(blocks);
+                    memfile::reovim_mf_sync(m, flags);
+                }
                 if check_char != 0 && crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail() {
                     break;
                 }

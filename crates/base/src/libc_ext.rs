@@ -332,17 +332,6 @@ unsafe extern "C" {
 // Consolidated libc declarations moved from os_pty/os_proc/os_signal/os_time/tag/ex_session.
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
-    #[cfg(unix)]
-    pub fn mmap(
-        addr: *mut c_void,
-        len: usize,
-        prot: c_int,
-        flags: c_int,
-        fd: c_int,
-        offset: i64,
-    ) -> *mut c_void;
-    #[cfg(unix)]
-    pub fn munmap(addr: *mut c_void, len: usize) -> c_int;
     pub fn mi_collect(force: bool);
     pub fn mi_option_set(option: i32, value: core::ffi::c_long);
     pub fn mi_option_set_default(option: i32, value: core::ffi::c_long);

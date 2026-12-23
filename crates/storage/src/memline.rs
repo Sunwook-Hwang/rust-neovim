@@ -109,8 +109,8 @@ pub struct DataBlock {
     pub count: i64,
     pub indices: [u32; 0],
 }
-const DATA_HEADER_BYTES: usize = mem::offset_of!(DataBlock, indices);
-const POINTER_HEADER_BYTES: usize = mem::offset_of!(PointerBlock, entries);
+pub(crate) const DATA_HEADER_BYTES: usize = mem::offset_of!(DataBlock, indices);
+pub(crate) const POINTER_HEADER_BYTES: usize = mem::offset_of!(PointerBlock, entries);
 /// `offsetof(buf_T, b_ml)`.
 pub const LINES_OFFSET: usize = 8;
 const BUF_LINES_STRUCT: FieldOffset<BufferTag, Lines> = FieldOffset::new(LINES_OFFSET);
@@ -3776,6 +3776,13 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
         }
     }
     bump_edit_generation();
+    let raw = buf.as_ptr();
+    let file = lines_mut(&mut buf).file;
+    // SAFETY: `raw` is the live current buffer and owns `file`; the flush unlocks its data block.
+    unsafe {
+        reovim_ml_find(raw, 0, 2);
+        memfile::free_text_blocks(file);
+    }
     let line_count = crate::large_file::attach(buf.as_ref(), idx);
     let l = lines_mut(&mut buf);
     l.count = line_count + 1;

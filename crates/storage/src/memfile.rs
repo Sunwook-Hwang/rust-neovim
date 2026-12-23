@@ -453,6 +453,30 @@ pub unsafe extern "C" fn reovim_mf_free(m: *mut MemFile, b: *mut Block) {
         }
     }
 }
+/// Frees every block but the header. A `LargeFileStore` writes the text blocks of the swap file
+/// itself, so no block of the memline may be written over them.
+///
+/// # Safety
+/// m is live and none of its blocks is locked.
+pub(crate) unsafe fn free_text_blocks(m: *mut MemFile) {
+    // SAFETY: Caller guarantees `m` is live and its map values are live unlocked blocks.
+    unsafe {
+        for number in 1..(*m).maximum {
+            let b = lookup(&raw mut (*m).blocks, number);
+            if !b.is_null() {
+                reovim_mf_free(m, b);
+            }
+        }
+        (*m).dirty = 1.max((*m).dirty);
+    }
+}
+/// Reports a swap file write that failed, once until a write succeeds.
+pub fn report_write_result(ok: bool) {
+    if !ok && !reovim_base::editor_globals::did_swapwrite_msg() {
+        error(5);
+    }
+    reovim_base::editor_globals::set_did_swapwrite_msg(!ok);
+}
 /// # Safety
 /// m is live; input polling follows Native recursion and interrupt contracts.
 pub unsafe extern "C-unwind" fn reovim_mf_sync(m: *mut MemFile, flags: i32) -> i32 {
