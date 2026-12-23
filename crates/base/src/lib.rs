@@ -32,6 +32,7 @@ pub mod environment_users;
 pub mod errors;
 pub mod filesystem_attributes;
 pub mod format;
+pub mod frame_store;
 pub mod garray;
 pub mod garray_retired;
 

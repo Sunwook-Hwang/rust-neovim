@@ -29,8 +29,6 @@ const LOWEST_WIN_ID: i32 = 1000;
 const FR_LEAF: i32 = 0;
 const FR_ROW: i32 = 1;
 /// `LOGLVL_DBG` (`log.h`).
-const LOGLVL_DBG: i32 = 1;
-
 use crate::startup::globals_retired::tabpage_handles;
 use crate::startup::globals_retired::window_handles;
 
@@ -62,47 +60,6 @@ static min_set_ch: AtomicI64 = AtomicI64::new(1);
 static command_frame_height: AtomicBool = AtomicBool::new(true);
 static last_win_id: AtomicI32 = AtomicI32::new(LOWEST_WIN_ID - 1);
 static did_initial_scroll_size_snapshot: AtomicBool = AtomicBool::new(false);
-
-pub(super) fn reovim_window_frame_trace(
-    phase: i32,
-    layout: i32,
-    width: i32,
-    height: i32,
-    win_width: i32,
-    win_height: i32,
-    id: i32,
-) {
-    if cfg!(debug_assertions) {
-        let func = c"reovim_window_frame_trace";
-        // SAFETY: Emits debug-only frame layout trace via main-thread logger with static strings.
-        unsafe {
-            if phase == 1 {
-                crate::logging::log_cstr(LOGLVL_DBG, ptr::null(), func, line!(), true, c"children");
-            } else if phase == 2 {
-                crate::logging::log_cstr(
-                    LOGLVL_DBG,
-                    ptr::null(),
-                    func,
-                    line!(),
-                    true,
-                    c"END of children",
-                );
-            } else {
-                let kind = frame_layout_label(layout);
-                crate::logging::log_fmt(
-                    LOGLVL_DBG,
-                    ptr::null(),
-                    func,
-                    line!(),
-                    true,
-                    format_args!(
-                        "layout {kind}, wi: {width}, he: {height}, wwi: {win_width}, whe: {win_height}, id: {id}"
-                    ),
-                );
-            }
-        }
-    }
-}
 
 pub fn reovim_window_frame_lock() -> &'static AtomicI32 {
     &frame_locked
@@ -227,8 +184,8 @@ pub use super::frame::{
     reovim_win_move_after as win_move_after, reovim_win_new_tabpage as win_new_tabpage,
     reovim_win_remove as win_remove, reovim_win_set_buf as win_set_buf,
     reovim_win_setheight_win as win_setheight_win, reovim_win_setwidth_win as win_setwidth_win,
-    reovim_win_split as win_split, reovim_win_split_ins as win_split_ins,
-    reovim_win_splitmove as win_splitmove, reovim_win_valid_any_tab as win_valid_any_tab,
+    reovim_win_split as win_split, reovim_win_splitmove as win_splitmove,
+    reovim_win_valid_any_tab as win_valid_any_tab,
     reovim_window_layout_locked as window_layout_locked, reovim_winframe_remove as winframe_remove,
 };
 pub use super::{

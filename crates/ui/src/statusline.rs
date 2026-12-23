@@ -7,7 +7,7 @@ fn grid_host() -> *const crate::grid::controller::GridCtl {
 use crate::screen::Screen;
 use crate::value::window::host::{
     buffers_live_iter, curbuf_live, curtab_live, curwin_live, firstwin_live, is_window_aucmd,
-    tabpages_live_iter, topframe_live,
+    tabpages_live_iter,
 };
 use core::{ffi::c_void, ptr};
 use reovim_state::typed_refs::{
@@ -569,7 +569,7 @@ fn is_window_connected(w: LiveWindow<'_>) -> bool {
         let Some(parent) = fr.parent() else {
             break;
         };
-        if parent.layout_raw() == crate::screen::FRAME_COL as u8 {
+        if parent.layout() == reovim_base::typed_refs::FrameLayout::Col {
             if fr.next().is_some() {
                 break;
             }
@@ -1113,7 +1113,7 @@ export!(reovim_draw_tabline, () -> (), {
         let mut attr = inactive;
         let mut count = 0;
         let cur_tab_ptr = curtab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-        let topframe_ptr = topframe_live().map_or(ptr::null_mut(), |f| f.as_ptr());
+        let topframe = reovim_base::frame_store::topframe();
         for tab in tabpages_live_iter() {
             if column >= cols - 4 { break; }
             let start = column;
@@ -1123,7 +1123,7 @@ export!(reovim_draw_tabline, () -> (), {
                 (tab.current_win(), tab.first_win())
             };
             let current_window = current_window_live.map_or(ptr::null_mut(), |w| w.as_ptr());
-            let is_topframe = tab.frame().is_some_and(|f| f.as_ptr() == topframe_ptr);
+            let is_topframe = topframe.is_some() && tab.frame() == topframe;
             if is_topframe { attr = crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[1]); }
             if separators && column > 0 { crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b'|', 0, 0, 0]), attr); column += 1; }
             if !is_topframe { attr = crate::screen::retired::reovim_screen_window_highlight(current_window, status_hf::tab_groups()[0]); }

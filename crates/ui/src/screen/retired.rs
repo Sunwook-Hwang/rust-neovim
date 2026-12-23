@@ -228,7 +228,7 @@ entry!(@emit status_redraw_buf, (buf: *mut c_void), {
     }
 });
 entry!(safe redraw_statuslines => reovim_redraw_statuslines, ());
-entry!(win_redraw_last_status => reovim_win_redraw_last_status, (frp: *const c_void));
+entry!(safe win_redraw_last_status => reovim_win_redraw_last_status, ());
 entry!(@emit conceal_cursor_line, (wp: *const c_void) -> bool,
     reovim_state::typed_refs::WindowRef::from_raw(wp.cast_mut())
         .is_some_and(reovim_conceal_cursor_line));

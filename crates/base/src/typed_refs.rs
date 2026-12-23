@@ -10,6 +10,8 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
+use crate::arena::FrameId;
+
 /// Marker tag for Neovim `buf_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BufferTag;
@@ -21,10 +23,6 @@ pub struct WindowTag;
 /// Marker tag for Neovim `tabpage_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabpageTag;
-
-/// Marker tag for Neovim `frame_T` pointers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FrameTag;
 
 /// Layout kind of a Neovim window `frame_T` (`fr_layout`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,9 +110,6 @@ pub type WindowRef = TypedRef<WindowTag>;
 /// Typed handle to a live `tabpage_T`.
 pub type TabpageRef = TypedRef<TabpageTag>;
 
-/// Typed handle to a live `frame_T`.
-pub type FrameRef = TypedRef<FrameTag>;
-
 /// Borrowed, liveness-validated read-only view over a native editor struct.
 ///
 /// The liveness invariant is established **once** at construction (`TypedRef::as_live` or
@@ -187,10 +182,6 @@ pub type LiveWindowMut<'a> = LiveRefMut<'a, WindowTag>;
 pub type LiveTabpage<'a> = LiveRef<'a, TabpageTag>;
 /// Borrowed live mutable view of a `tabpage_T`.
 pub type LiveTabpageMut<'a> = LiveRefMut<'a, TabpageTag>;
-/// Borrowed live read-only view of a `frame_T`.
-pub type LiveFrame<'a> = LiveRef<'a, FrameTag>;
-/// Borrowed live mutable view of a `frame_T`.
-pub type LiveFrameMut<'a> = LiveRefMut<'a, FrameTag>;
 
 /// Marker tag for Neovim `wininfo_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -666,10 +657,6 @@ impl LinkedListTag for TabpageTag {
     const NEXT: FieldOffset<Self, *mut c_void> = tab::NEXT;
 }
 
-impl LinkedListTag for FrameTag {
-    const NEXT: FieldOffset<Self, *mut c_void> = frame::NEXT;
-}
-
 /// Safe iterator over a native intrusive linked list (`buf_T`, `win_T`, or `tabpage_T`).
 ///
 /// The safety invariant is established once at construction (`from_raw` / `from_ref` / `iter`):
@@ -746,9 +733,6 @@ pub type WindowIter = ListIter<WindowTag>;
 
 /// Iterator over a `tabpage_T` linked list (`tp_next`).
 pub type TabpageIter = ListIter<TabpageTag>;
-
-/// Iterator over a `frame_T` sibling linked list (`fr_next`).
-pub type FrameIter = ListIter<FrameTag>;
 
 impl<'a, Tag> LiveRef<'a, Tag> {
     /// Wraps a raw pointer as a live read-only handle, returning `None` if null.
@@ -1154,8 +1138,8 @@ impl<'a> LiveWindow<'a> {
     }
 
     #[inline(always)]
-    pub fn frame(self) -> Option<LiveFrame<'a>> {
-        self.read_linked(win::FRAME)
+    pub fn frame(self) -> Option<FrameId> {
+        self.read(win::FRAME).filter(|frame| frame.is_live())
     }
 
     #[inline(always)]
@@ -1254,11 +1238,8 @@ impl<'a> LiveWindowMut<'a> {
     }
 
     #[inline(always)]
-    pub fn set_frame(&mut self, fr: Option<FrameRef>) {
-        self.write(
-            win::FRAME,
-            fr.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
-        );
+    pub fn set_frame(&mut self, fr: Option<FrameId>) {
+        self.write(win::FRAME, fr);
     }
 
     #[inline(always)]
@@ -1269,159 +1250,6 @@ impl<'a> LiveWindowMut<'a> {
     #[inline(always)]
     pub fn into_prev(self) -> Option<LiveWindowMut<'a>> {
         self.into_linked_mut(win::PREV)
-    }
-}
-
-impl<'a> LiveFrame<'a> {
-    #[inline(always)]
-    pub fn layout_raw(self) -> u8 {
-        self.read(frame::LAYOUT)
-    }
-
-    #[inline(always)]
-    pub fn layout(self) -> Option<FrameLayout> {
-        FrameLayout::from_raw(self.layout_raw())
-    }
-
-    #[inline(always)]
-    pub fn is_leaf(self) -> bool {
-        self.layout_raw() == FrameLayout::Leaf as u8
-    }
-
-    #[inline(always)]
-    pub fn width(self) -> i32 {
-        self.read(frame::WIDTH)
-    }
-
-    #[inline(always)]
-    pub fn height(self) -> i32 {
-        self.read(frame::HEIGHT)
-    }
-
-    #[inline(always)]
-    pub fn new_width(self) -> i32 {
-        self.read(frame::NEW_WIDTH)
-    }
-
-    #[inline(always)]
-    pub fn new_height(self) -> i32 {
-        self.read(frame::NEW_HEIGHT)
-    }
-
-    #[inline(always)]
-    pub fn size(self, vertical: bool) -> i32 {
-        if vertical {
-            self.height()
-        } else {
-            self.width()
-        }
-    }
-
-    #[inline(always)]
-    pub fn parent(self) -> Option<LiveFrame<'a>> {
-        self.read_linked(frame::PARENT)
-    }
-
-    #[inline(always)]
-    pub fn next(self) -> Option<LiveFrame<'a>> {
-        self.read_linked(frame::NEXT)
-    }
-
-    #[inline(always)]
-    pub fn prev(self) -> Option<LiveFrame<'a>> {
-        self.read_linked(frame::PREV)
-    }
-
-    #[inline(always)]
-    pub fn child(self) -> Option<LiveFrame<'a>> {
-        self.read_linked(frame::CHILD)
-    }
-
-    #[inline(always)]
-    pub fn win(self) -> Option<LiveWindow<'a>> {
-        self.read_linked(frame::WIN)
-    }
-}
-
-impl<'a> LiveFrameMut<'a> {
-    #[inline(always)]
-    pub fn set_layout(&mut self, layout: FrameLayout) {
-        self.write(frame::LAYOUT, layout as u8);
-    }
-
-    #[inline(always)]
-    pub fn set_width(&mut self, width: i32) {
-        self.write(frame::WIDTH, width);
-    }
-
-    #[inline(always)]
-    pub fn set_height(&mut self, height: i32) {
-        self.write(frame::HEIGHT, height);
-    }
-
-    #[inline(always)]
-    pub fn set_new_width(&mut self, width: i32) {
-        self.write(frame::NEW_WIDTH, width);
-    }
-
-    #[inline(always)]
-    pub fn set_new_height(&mut self, height: i32) {
-        self.write(frame::NEW_HEIGHT, height);
-    }
-
-    #[inline(always)]
-    pub fn set_parent(&mut self, parent: Option<FrameRef>) {
-        self.write(
-            frame::PARENT,
-            parent.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
-        );
-    }
-
-    #[inline(always)]
-    pub fn set_next(&mut self, next: Option<FrameRef>) {
-        self.write(
-            frame::NEXT,
-            next.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
-        );
-    }
-
-    #[inline(always)]
-    pub fn set_prev(&mut self, prev: Option<FrameRef>) {
-        self.write(
-            frame::PREV,
-            prev.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
-        );
-    }
-
-    #[inline(always)]
-    pub fn set_child(&mut self, child: Option<FrameRef>) {
-        self.write(
-            frame::CHILD,
-            child.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
-        );
-    }
-
-    #[inline(always)]
-    pub fn set_win(&mut self, win: Option<WindowRef>) {
-        self.write(
-            frame::WIN,
-            win.map_or(core::ptr::null_mut(), WindowRef::as_ptr),
-        );
-    }
-
-    #[inline(always)]
-    pub fn win_mut(&mut self) -> Option<LiveWindowMut<'_>> {
-        self.linked_mut(frame::WIN)
-    }
-
-    #[inline(always)]
-    pub fn child_mut(&mut self) -> Option<LiveFrameMut<'_>> {
-        self.linked_mut(frame::CHILD)
-    }
-
-    #[inline(always)]
-    pub fn into_next(self) -> Option<LiveFrameMut<'a>> {
-        self.into_linked_mut(frame::NEXT)
     }
 }
 
@@ -1437,8 +1265,8 @@ impl<'a> LiveTabpage<'a> {
     }
 
     #[inline(always)]
-    pub fn frame(self) -> Option<LiveFrame<'a>> {
-        self.read_linked(tab::FRAME)
+    pub fn frame(self) -> Option<FrameId> {
+        self.read(tab::FRAME).filter(|frame| frame.is_live())
     }
 
     // `tp_curwin`, `tp_prevwin`, `tp_firstwin` and `tp_lastwin` are saved when a tab page is
@@ -1509,11 +1337,8 @@ impl<'a> LiveTabpageMut<'a> {
     }
 
     #[inline(always)]
-    pub fn set_frame(&mut self, fr: Option<FrameRef>) {
-        self.write(
-            tab::FRAME,
-            fr.map_or(core::ptr::null_mut(), FrameRef::as_ptr),
-        );
+    pub fn set_frame(&mut self, fr: Option<FrameId>) {
+        self.write(tab::FRAME, fr);
     }
 
     #[inline(always)]
@@ -1684,13 +1509,6 @@ impl TabpageRef {
         /// # Safety
         /// `self` must point to a live `tabpage_T`.
         last_win -> WindowRef, tab::LAST
-    );
-    typed_getter!(
-        /// Returns the top frame pointer of this tabpage (`tp_topframe`).
-        ///
-        /// # Safety
-        /// `self` must point to a live `tabpage_T`.
-        frame -> *mut c_void, tab::FRAME
     );
     typed_getter!(
         /// Returns the tab-local variable dict pointer (`tp_vars`).
@@ -2092,7 +1910,7 @@ pub mod w_valid {
 }
 
 pub mod win {
-    use super::{FieldOffset, WindowTag};
+    use super::{FieldOffset, FrameId, WindowTag};
     use crate::options_consts as oc;
     use crate::window_consts as window;
     use core::ffi::c_void;
@@ -2258,7 +2076,7 @@ pub mod win {
     pub const FOCUSABLE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_FOCUSABLE);
     pub const FOLDCOLUMN: FieldOffset<WindowTag, *mut u8> =
         FieldOffset::new(window::WIN_FOLDCOLUMN);
-    pub const FRAME: FieldOffset<WindowTag, *mut c_void> = FieldOffset::new(window::WIN_FRAME);
+    pub const FRAME: FieldOffset<WindowTag, Option<FrameId>> = FieldOffset::new(window::WIN_FRAME);
     pub const HEIGHT_REQUEST: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_HEIGHT_REQUEST);
     pub const HIDE: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_HIDE);
@@ -2489,13 +2307,13 @@ pub mod win {
 
 /// Typed `tabpage_T` field offsets derived from the single-source-of-truth constants.
 pub mod tab {
-    use super::{FieldOffset, TabpageTag};
+    use super::{FieldOffset, FrameId, TabpageTag};
     use crate::window_consts as window;
     use core::ffi::c_void;
 
     pub const HANDLE: FieldOffset<TabpageTag, i32> = FieldOffset::new(window::TAB_HANDLE);
     pub const NEXT: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_NEXT);
-    pub const FRAME: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_FRAME);
+    pub const FRAME: FieldOffset<TabpageTag, Option<FrameId>> = FieldOffset::new(window::TAB_FRAME);
     pub const CURRENT: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_CURRENT);
     pub const PREV: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_PREV);
     pub const FIRST: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_FIRST);
@@ -2508,39 +2326,12 @@ pub mod tab {
         FieldOffset::new(window::TAB_DIFF_INVALID);
     /// `offsetof(tabpage_T, tp_diff_update)` (`int`)
     pub const DIFF_UPDATE: FieldOffset<TabpageTag, i32> = FieldOffset::new(164);
-    pub const SNAPSHOT: FieldOffset<TabpageTag, *mut c_void> =
+    pub const SNAPSHOT: FieldOffset<TabpageTag, Option<FrameId>> =
         FieldOffset::new(window::TAB_SNAPSHOT);
     pub const WINVAR: FieldOffset<TabpageTag, c_void> = FieldOffset::new(window::TAB_WINVAR);
     pub const VARS: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_VARS);
     pub const LOCALDIR: FieldOffset<TabpageTag, *mut u8> = FieldOffset::new(window::TAB_LOCALDIR);
     pub const PREVDIR: FieldOffset<TabpageTag, *mut u8> = FieldOffset::new(window::TAB_PREVDIR);
-}
-
-/// Typed `frame_T` field offsets matching Neovim's `frame_T` ABI layout.
-pub mod frame {
-    use super::{FieldOffset, FrameTag};
-    use core::ffi::c_void;
-
-    /// `offsetof(frame_T, fr_layout)` (`char` / `u8`)
-    pub const LAYOUT: FieldOffset<FrameTag, u8> = FieldOffset::new(0);
-    /// `offsetof(frame_T, fr_width)` (`int`)
-    pub const WIDTH: FieldOffset<FrameTag, i32> = FieldOffset::new(4);
-    /// `offsetof(frame_T, fr_newwidth)` (`int`)
-    pub const NEW_WIDTH: FieldOffset<FrameTag, i32> = FieldOffset::new(8);
-    /// `offsetof(frame_T, fr_height)` (`int`)
-    pub const HEIGHT: FieldOffset<FrameTag, i32> = FieldOffset::new(12);
-    /// `offsetof(frame_T, fr_newheight)` (`int`)
-    pub const NEW_HEIGHT: FieldOffset<FrameTag, i32> = FieldOffset::new(16);
-    /// `offsetof(frame_T, fr_parent)` (`frame_T *`)
-    pub const PARENT: FieldOffset<FrameTag, *mut c_void> = FieldOffset::new(24);
-    /// `offsetof(frame_T, fr_next)` (`frame_T *`)
-    pub const NEXT: FieldOffset<FrameTag, *mut c_void> = FieldOffset::new(32);
-    /// `offsetof(frame_T, fr_prev)` (`frame_T *`)
-    pub const PREV: FieldOffset<FrameTag, *mut c_void> = FieldOffset::new(40);
-    /// `offsetof(frame_T, fr_child)` (`frame_T *`)
-    pub const CHILD: FieldOffset<FrameTag, *mut c_void> = FieldOffset::new(48);
-    /// `offsetof(frame_T, fr_win)` (`win_T *`)
-    pub const WIN: FieldOffset<FrameTag, *mut c_void> = FieldOffset::new(56);
 }
 
 // Compile-time zero-overhead layout and niche invariants.
@@ -2554,9 +2345,6 @@ const _: () = {
     assert!(core::mem::size_of::<TabpageRef>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::size_of::<Option<TabpageRef>>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::align_of::<TabpageRef>() == core::mem::align_of::<*mut c_void>());
-    assert!(core::mem::size_of::<FrameRef>() == core::mem::size_of::<*mut c_void>());
-    assert!(core::mem::size_of::<Option<FrameRef>>() == core::mem::size_of::<*mut c_void>());
-    assert!(core::mem::align_of::<FrameRef>() == core::mem::align_of::<*mut c_void>());
     assert!(core::mem::size_of::<LiveWindow<'static>>() == core::mem::size_of::<*mut c_void>());
     assert!(
         core::mem::size_of::<Option<LiveWindow<'static>>>() == core::mem::size_of::<*mut c_void>()
@@ -2566,15 +2354,6 @@ const _: () = {
         core::mem::size_of::<Option<LiveWindowMut<'static>>>()
             == core::mem::size_of::<*mut c_void>()
     );
-    assert!(core::mem::size_of::<LiveFrame<'static>>() == core::mem::size_of::<*mut c_void>());
-    assert!(
-        core::mem::size_of::<Option<LiveFrame<'static>>>() == core::mem::size_of::<*mut c_void>()
-    );
-    assert!(core::mem::size_of::<LiveFrameMut<'static>>() == core::mem::size_of::<*mut c_void>());
-    assert!(
-        core::mem::size_of::<Option<LiveFrameMut<'static>>>()
-            == core::mem::size_of::<*mut c_void>()
-    );
     assert!(core::mem::size_of::<LiveBuffer<'static>>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::size_of::<LiveBufferMut<'static>>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::size_of::<LiveTabpage<'static>>() == core::mem::size_of::<*mut c_void>());
@@ -2582,7 +2361,6 @@ const _: () = {
     assert!(core::mem::size_of::<FieldOffset<BufferTag, i64>>() == core::mem::size_of::<usize>());
     assert!(core::mem::size_of::<FieldOffset<WindowTag, i64>>() == core::mem::size_of::<usize>());
     assert!(core::mem::size_of::<FieldOffset<TabpageTag, i64>>() == core::mem::size_of::<usize>());
-    assert!(core::mem::size_of::<FieldOffset<FrameTag, i64>>() == core::mem::size_of::<usize>());
 };
 
 #[cfg(test)]
@@ -3568,16 +3346,6 @@ mod tests {
         assert_aligned(win::STATUSCOL_LINE_COUNT);
         assert_aligned(win::NRWIDTH_WIDTH);
         assert_aligned(tab::DIFF_UPDATE);
-        assert_aligned(frame::LAYOUT);
-        assert_aligned(frame::WIDTH);
-        assert_aligned(frame::NEW_WIDTH);
-        assert_aligned(frame::HEIGHT);
-        assert_aligned(frame::NEW_HEIGHT);
-        assert_aligned(frame::PARENT);
-        assert_aligned(frame::NEXT);
-        assert_aligned(frame::PREV);
-        assert_aligned(frame::CHILD);
-        assert_aligned(frame::WIN);
     }
 
     #[test]
@@ -3599,15 +3367,6 @@ mod tests {
         assert!(FrameLayout::Col.is_col());
         assert!(!FrameLayout::Col.is_leaf());
         assert!(!FrameLayout::Col.is_row());
-    }
-
-    #[test]
-    fn frame_ref_null_and_roundtrip() {
-        assert!(FrameRef::from_raw(core::ptr::null_mut()).is_none());
-        let mut dummy = 0u64;
-        let raw = (&raw mut dummy).cast::<c_void>();
-        let fref = FrameRef::from_raw(raw).expect("non-null frame ref");
-        assert_eq!(fref.as_ptr(), raw);
     }
 
     #[test]

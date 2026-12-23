@@ -1,7 +1,9 @@
 //! Session window selection, frame traversal and output on Native FILE storage.
 use crate::ffi::libc_ext::{fprintf, fwrite, putc};
+use crate::value::window::LeafWindow;
 use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
-use reovim_base::typed_refs::{LiveFrame, LiveWindow, buf, win};
+use reovim_base::arena::FrameId;
+use reovim_base::typed_refs::{FrameLayout, LiveWindow, buf, win};
 use std::io::{self, Write};
 /// # Safety
 /// File is a live writable Native FILE stream.
@@ -110,8 +112,8 @@ fn ses_do_win_decision(
     1
 }
 
-fn ses_frame_split_commands(frame_layout: u8) -> (&'static str, char) {
-    if frame_layout == 2 {
+fn ses_frame_split_commands(frame_layout: FrameLayout) -> (&'static str, char) {
+    if frame_layout == FrameLayout::Col {
         ("split\n", 'k')
     } else {
         ("vsplit\n", 'h')
@@ -135,7 +137,7 @@ pub(super) fn ses_do_win(window: LiveWindow<'_>, ssop_flags: u32) -> bool {
     ) != 0
 }
 
-fn ses_do_frame(frame: LiveFrame<'_>, ssop_flags: u32) -> bool {
+fn ses_do_frame(frame: FrameId, ssop_flags: u32) -> bool {
     if frame.is_leaf() {
         return frame.win().is_some_and(|w| ses_do_win(w, ssop_flags));
     }
@@ -149,7 +151,7 @@ fn ses_do_frame(frame: LiveFrame<'_>, ssop_flags: u32) -> bool {
     false
 }
 
-fn ses_skipframe<'a>(mut frame: Option<LiveFrame<'a>>, ssop_flags: u32) -> Option<LiveFrame<'a>> {
+fn ses_skipframe(mut frame: Option<FrameId>, ssop_flags: u32) -> Option<FrameId> {
     while let Some(fr) = frame {
         if ses_do_frame(fr, ssop_flags) {
             return Some(fr);
@@ -167,8 +169,7 @@ pub(super) fn ses_winsizes(
 ) -> bool {
     if restore && ssop_flags & 8 != 0 {
         let mut index = 0;
-        let topframe_height =
-            crate::value::window::host::topframe_live().map_or(0, LiveFrame::height);
+        let topframe_height = reovim_base::frame_store::topframe().map_or(0, FrameId::height);
         let rows = crate::value::window::host::rows_val();
         let columns = crate::value::window::host::columns_val();
         while let Some(win) = window {
@@ -207,9 +208,9 @@ pub(super) fn ses_winsizes(
     true
 }
 
-pub(super) fn ses_win_rec(out: &mut impl Write, frame: LiveFrame<'_>, ssop_flags: u32) -> bool {
-    let layout = frame.layout_raw();
-    if layout == 0 {
+pub(super) fn ses_win_rec(out: &mut impl Write, frame: FrameId, ssop_flags: u32) -> bool {
+    let layout = frame.layout();
+    if layout.is_leaf() {
         return true;
     }
     let (split, dir) = ses_frame_split_commands(layout);
@@ -304,7 +305,10 @@ mod tests {
 
     #[test]
     fn ses_frame_split_commands_maps_column_and_row_frames() {
-        assert_eq!(ses_frame_split_commands(2), ("split\n", 'k'));
-        assert_eq!(ses_frame_split_commands(1), ("vsplit\n", 'h'));
+        assert_eq!(ses_frame_split_commands(FrameLayout::Col), ("split\n", 'k'));
+        assert_eq!(
+            ses_frame_split_commands(FrameLayout::Row),
+            ("vsplit\n", 'h')
+        );
     }
 }

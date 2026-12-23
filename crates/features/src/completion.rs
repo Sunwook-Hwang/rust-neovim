@@ -1994,7 +1994,7 @@ safe_export!(reovim_wildmenu_cleanup, (line:*mut c_void) -> (), {
         reovim_base::editor_globals::set_save_p_ls(-1);
         reovim_base::editor_globals::set_wild_menu_showing(0);
     } else {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_win_redraw_last_status(*crate::value::window::host::topframe());
+        crate::upcalls_l6_screen::reovim_upcall_l6s_win_redraw_last_status();
         reovim_base::editor_globals::set_wild_menu_showing(0);
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
     }
@@ -5276,7 +5276,7 @@ safe_export!(reovim_redraw_wildmenu, (xp:*mut c_void,count:i32,matches:*mut *mut
         }
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_fill(cells, *crate::value::window::host::columns(), fill, attribute);crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
     }
-    crate::upcalls_l6_screen::reovim_upcall_l6s_win_redraw_last_status(*crate::value::window::host::topframe());
+    crate::upcalls_l6_screen::reovim_upcall_l6s_win_redraw_last_status();
 });
 
 // Small public adapters are migrated support, excluded from new body counts.

@@ -43,7 +43,7 @@ check_upcall_l6s!(reovim_upcall_l6s_status_redraw_all, ());
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_buf, (*mut c_void));
 check_upcall_l6s!(reovim_upcall_l6s_status_redraw_curbuf, ());
 check_upcall_l6s!(reovim_upcall_l6s_redraw_statuslines, ());
-check_upcall_l6s!(reovim_upcall_l6s_win_redraw_last_status, (*const c_void));
+check_upcall_l6s!(reovim_upcall_l6s_win_redraw_last_status, ());
 check_upcall_l6s!(reovim_upcall_l6s_conceal_cursor_line, (*const c_void) -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_win_cursorline_standout, (*const c_void) -> bool);
 check_upcall_l6s!(reovim_upcall_l6s_conceal_check_cursor_line, ());

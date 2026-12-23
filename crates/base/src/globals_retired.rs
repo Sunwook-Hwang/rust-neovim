@@ -496,7 +496,6 @@ pub static tabpage_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48])
 #[unsafe(no_mangle)]
 pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static topframe: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static typebuf: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 pub static wim_flags: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static window_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));

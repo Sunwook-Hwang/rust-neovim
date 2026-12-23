@@ -193,7 +193,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
             if ssop_flags & 32768 != 0 {
                 if Some(tab) == current_tab {
                     first = first_window;
-                    top = crate::value::window::host::topframe_live();
+                    top = reovim_base::frame_store::topframe();
                 } else {
                     first = tab.first_win();
                     top = tab.frame();
@@ -207,7 +207,7 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
                 };
                 tab = ct;
                 first = first_window;
-                top = crate::value::window::host::topframe_live();
+                top = reovim_base::frame_store::topframe();
             }
             let mut win_opt = first;
             while let Some(window) = win_opt {

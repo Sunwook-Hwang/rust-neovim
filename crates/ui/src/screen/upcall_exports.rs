@@ -70,7 +70,11 @@ upcall_export!(
     (),
     super::redraw_statuslines()
 );
-upcall_export!(reovim_upcall_l6s_win_redraw_last_status, (frame: *const c_void), super::reovim_win_redraw_last_status(frame));
+upcall_export!(
+    safe reovim_upcall_l6s_win_redraw_last_status,
+    (),
+    super::reovim_win_redraw_last_status()
+);
 upcall_export!(reovim_upcall_l6s_conceal_cursor_line, (window: *const c_void) -> bool, super::reovim_conceal_cursor_line(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())));
 upcall_export!(reovim_upcall_l6s_win_cursorline_standout, (window: *const c_void) -> bool, super::reovim_win_cursorline_standout(reovim_state::typed_refs::WindowRef::from_raw_unchecked(window.cast_mut())));
 upcall_export!(

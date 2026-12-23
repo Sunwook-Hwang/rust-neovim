@@ -4,8 +4,6 @@
 
 /// `offsetof(tabpage_T, tp_lastwin)`
 pub const TAB_LAST: usize = 48;
-/// `FR_ROW`
-pub const FRAME_ROW: i32 = 1;
 /// `offsetof(win_execute_T,wp)`
 pub const EXEC_WIN: usize = 0;
 /// `offsetof(win_execute_T,curpos)`
@@ -28,8 +26,6 @@ pub const WIN_FIXWIDTH: usize = 992;
 pub const WIN_FRACTION: usize = 10904;
 /// `offsetof(tabpage_T,tp_snapshot)`
 pub const TAB_SNAPSHOT: usize = 168;
-/// `sizeof(frame_T)`
-pub const FRAME_SIZE: usize = 64;
 /// `FRACTION_MULT`
 pub const FRACTION_MULT: i32 = 16384;
 /// `offsetof(win_T,w_pos_changed)`
@@ -186,10 +182,6 @@ pub const BUFFER_SPLIT_LOCK: usize = 148;
 pub const COMMAND_TABNEW: i32 = 462;
 /// `kErrorTypeNone`
 pub const ERROR_NONE: i32 = -1;
-/// `offsetof(frame_T,fr_newheight)`
-pub const FRAME_NEW_HEIGHT: usize = 16;
-/// `offsetof(frame_T,fr_newwidth)`
-pub const FRAME_NEW_WIDTH: usize = 8;
 /// `EVENT_TABCLOSEDPRE`
 pub const EVENT_TABCLOSEDPRE: i32 = 112;
 /// `EVENT_WINCLOSED`
@@ -804,8 +796,6 @@ pub const SHORTMESS_OVERWRITE_FLAG: i32 = 111;
 pub const SHORTMESS_WRITE_FLAG: i32 = 87;
 /// `SHM_WRI`
 pub const SHORTMESS_ABBREVIATION_FLAG: i32 = 119;
-/// `offsetof(frame_T,fr_prev)`
-pub const FRAME_PREV: usize = 40;
 /// `offsetof(win_T,w_grid_alloc.handle)`
 pub const GRID_HANDLE: usize = 10320;
 /// `offsetof(win_T,w_viewport_invalid)`
@@ -896,14 +886,6 @@ pub const TAB_FRAME: usize = 16;
 pub const BUF_NUMBER: usize = 0;
 /// `offsetof(buf_T, b_ml.ml_line_count)`
 pub const BUF_LINES: usize = 8;
-/// `offsetof(frame_T, fr_layout)`
-pub const FRAME_LAYOUT: usize = 0;
-/// `offsetof(frame_T, fr_win)`
-pub const FRAME_WIN: usize = 56;
-/// `offsetof(frame_T, fr_child)`
-pub const FRAME_CHILD: usize = 48;
-/// `offsetof(frame_T, fr_next)`
-pub const FRAME_NEXT: usize = 32;
 /// `offsetof(win_T,w_localdir)`
 pub const WIN_LOCALDIR: usize = 792;
 /// `offsetof(tabpage_T,tp_localdir)`
@@ -928,12 +910,6 @@ pub const WIN_FIXBUF: usize = 984;
 pub const WIN_VSEP: usize = 452;
 /// `offsetof(win_T,w_hsep_height)`
 pub const WIN_HSEP: usize = 448;
-/// `offsetof(frame_T,fr_parent)`
-pub const FRAME_PARENT: usize = 24;
-/// `offsetof(frame_T,fr_height)`
-pub const FRAME_HEIGHT: usize = 12;
-/// `offsetof(frame_T,fr_width)`
-pub const FRAME_WIDTH: usize = 4;
 /// `offsetof(win_T,w_p_wbr)`
 pub const WIN_LOCALBAR: usize = 1088;
 /// `offsetof(win_T,w_status_click_defs)`

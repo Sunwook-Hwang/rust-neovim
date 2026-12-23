@@ -1219,7 +1219,7 @@ fn split_dir(wref: LiveWindow<'_>) -> i32 {
         return 0;
     };
     let next = frame.next().is_some();
-    if parent.layout_raw() == 2 {
+    if parent.layout() == reovim_base::typed_refs::FrameLayout::Col {
         if next { 2 } else { 3 }
     } else if next {
         0
@@ -1527,13 +1527,12 @@ fn open_window_inner(
             let mut saved = helpers::TryState::default();
             helpers::try_enter(&mut saved);
             let created = if parent.is_null() || parent == curwin_ptr {
-                window::reovim_win_split_ins(size, flags, ptr::null_mut(), 0, ptr::null_mut())
+                window::win_split_ins(size, flags, None, 0, None)
             } else {
                 let mut switched = mem::MaybeUninit::<window::SwitchWin>::uninit();
                 let result = window::reovim_switch_win(switched.as_mut_ptr(), parent, tp, true);
                 debug_assert_eq!(result, 1);
-                let created =
-                    window::reovim_win_split_ins(size, flags, ptr::null_mut(), 0, ptr::null_mut());
+                let created = window::win_split_ins(size, flags, None, 0, None);
                 window::reovim_restore_win(switched.as_mut_ptr(), true);
                 created
             };
@@ -1849,7 +1848,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
             }
         }
         let mut direction = 0;
-        let mut unflat = ptr::null_mut();
+        let mut unflat = None;
         let alt;
         if was_split {
             let Some(frame_parent) = wref.frame().and_then(|f| f.parent()) else {
@@ -1914,7 +1913,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
             let result = window::reovim_switch_win(switched.as_mut_ptr(), parent, parent_tp, true);
             debug_assert_eq!(result, 1);
         }
-        let success = !window::reovim_win_split_ins(0, flags, win, 0, unflat).is_null();
+        let success = !window::win_split_ins(0, flags, Some(wref), 0, unflat).is_null();
         if !success {
             let prev_win = wref.prev().map_or(ptr::null_mut(), LiveWindow::as_ptr);
             let cur_tab_now = crate::value::window::host::curtab_live()
@@ -1927,7 +1926,7 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
         helpers::try_leave(&saved, e);
         if !success {
             if was_split {
-                window::reovim_winframe_restore(win, direction, unflat);
+                window::winframe_restore(wref, direction, unflat);
             }
             if e.kind == -1 {
                 let message = format!("Failed to move window {} into split", wref.handle());

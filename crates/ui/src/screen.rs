@@ -1,12 +1,13 @@
 //! Redraw scheduling traverses native windows without C forwarding between Rust kernels.
+use crate::value::window::LeafWindow;
 use crate::value::window::host;
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr;
+use reovim_base::arena::FrameId;
 use reovim_state::typed_refs::{
-    BufferRef, BufferTag, FieldOffset, FrameLayout, LiveBuffer, LiveBufferMut, LiveFrame,
-    LiveFrameMut, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef,
-    WindowTag, buf, tab, win,
+    BufferRef, BufferTag, FieldOffset, FrameLayout, LiveBuffer, LiveBufferMut, LiveTabpage,
+    LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef, WindowTag, buf, tab, win,
 };
 
 /// `offsetof(win_T, w_grid_view)` (`GridView`).
@@ -114,8 +115,6 @@ fn fold_info_direct(win: reovim_state::typed_refs::WindowRef, line: i32) -> Fold
     let info = unsafe { crate::fold::reovim_fold_info(win.as_ptr(), line) };
     info.into()
 }
-/// `FR_COL`
-pub(crate) const FRAME_COL: i32 = 2;
 /// `offsetof(win_T, w_nrwidth_line_count)`
 pub(crate) const WIN_NRWIDTH_LINE_COUNT: usize = 10912;
 /// `offsetof(win_T, w_p_rl)`
@@ -446,39 +445,26 @@ pub fn reovim_redraw_statuslines() {
         }
     }
 }
-fn last_status(frame: &mut LiveFrameMut<'_>) {
-    match frame.as_ref().layout() {
-        Some(FrameLayout::Leaf) => {
+/// Marks the status lines along the bottom edge of the layout tree under `frame` for redraw.
+fn last_status(frame: FrameId) {
+    match frame.layout() {
+        FrameLayout::Leaf => {
             if let Some(mut win) = frame.win_mut() {
                 win.set_redr_status(true);
             }
         }
-        Some(FrameLayout::Row) => {
-            let mut child = frame.child_mut();
-            while let Some(mut cur) = child {
-                last_status(&mut cur);
-                child = cur.into_next();
+        FrameLayout::Row => frame.children().for_each(last_status),
+        FrameLayout::Col => {
+            if let Some(bottom) = frame.children().last() {
+                last_status(bottom);
             }
         }
-        Some(FrameLayout::Col) => {
-            let mut child = frame.child_mut();
-            while let Some(mut cur) = child {
-                if cur.as_ref().next().is_none() {
-                    last_status(&mut cur);
-                    break;
-                }
-                child = cur.into_next();
-            }
-        }
-        None => debug_assert!(false, "invalid frame layout"),
     }
 }
-/// # Safety
-/// Frame is a non-null native frame tree; host points to live editor state.
-pub unsafe extern "C" fn reovim_win_redraw_last_status(frame: *const c_void) {
-    // SAFETY: Caller guarantees `frame` points to a live `frame_T` tree.
-    if let Some(mut live_frame) = unsafe { LiveFrameMut::from_raw(frame.cast_mut()) } {
-        last_status(&mut live_frame);
+/// Redraws the status lines that touch the command line.
+pub extern "C" fn reovim_win_redraw_last_status() {
+    if let Some(top) = reovim_base::frame_store::topframe() {
+        last_status(top);
     }
 }
 #[repr(C)]
@@ -794,7 +780,7 @@ fn end_row(win: LiveWindow<'_>) -> i32 {
 fn end_col(win: LiveWindow<'_>) -> i32 {
     win.col() + win.width()
 }
-fn frame_window(mut frame: LiveFrame<'_>) -> Option<LiveWindow<'_>> {
+fn frame_window(mut frame: FrameId) -> Option<LiveWindow<'static>> {
     while !frame.is_leaf() {
         frame = frame.child()?;
     }
@@ -895,7 +881,7 @@ impl SepAxis {
         }
     }
 
-    fn next_sibling<'a>(self, frame: LiveFrame<'a>, before: bool) -> Option<LiveFrame<'a>> {
+    fn next_sibling(self, frame: FrameId, before: bool) -> Option<FrameId> {
         if before { frame.prev() } else { frame.next() }
     }
 }
@@ -928,7 +914,7 @@ fn separator_connected(win: LiveWindow<'_>, corner: i32, horizontal: bool) -> bo
         return false;
     };
     while let Some(parent) = frame.parent() {
-        if parent.layout() == Some(layout)
+        if parent.layout() == layout
             && let Some(sibling) = axis.next_sibling(frame, before)
         {
             frame = sibling;
@@ -943,7 +929,7 @@ fn separator_connected(win: LiveWindow<'_>, corner: i32, horizontal: bool) -> bo
         let Some(mut child) = frame.child() else {
             return false;
         };
-        let parent_matches = child.parent().is_some_and(|p| p.layout() == Some(layout));
+        let parent_matches = child.parent().is_some_and(|p| p.layout() == layout);
         if parent_matches && before {
             while let Some(next) = child.next() {
                 child = next;
@@ -1041,7 +1027,7 @@ fn draw_sep_connectors_win(w: LiveWindow<'_>) {
             continue;
         };
         while let Some(parent) = frame.parent() {
-            if parent.layout() == Some(layout) && frame.prev().is_some() {
+            if parent.layout() == layout && frame.prev().is_some() {
                 break;
             }
             frame = parent;

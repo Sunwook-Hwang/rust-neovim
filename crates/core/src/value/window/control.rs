@@ -152,48 +152,6 @@ pub fn reovim_window_layout_unlock() {
     super::host::split_lock_inc(-1);
     super::host::close_lock_inc(-1);
 }
-fn log_frame_live(frame: reovim_base::typed_refs::LiveFrame<'_>) {
-    let (win_w, win_h, win_id) = frame
-        .win()
-        .map_or((-1, -1, -1), |w| (w.width(), w.height(), w.handle()));
-    retired::reovim_window_frame_trace(
-        0,
-        i32::from(frame.layout_raw()),
-        frame.width(),
-        frame.height(),
-        win_w,
-        win_h,
-        win_id,
-    );
-    let child = frame.child();
-    let next = frame.next();
-    if let Some(child_frame) = child {
-        retired::reovim_window_frame_trace(1, 0, 0, 0, 0, 0, 0);
-        log_frame_live(child_frame);
-        if next.is_some() {
-            retired::reovim_window_frame_trace(2, 0, 0, 0, 0, 0, 0);
-        }
-    }
-    if let Some(next_frame) = next {
-        log_frame_live(next_frame);
-    }
-}
-
-fn log_frame_opt(frame: Option<reovim_base::typed_refs::LiveFrame<'_>>) {
-    // `log_frame` traced through `reovim_window_frame_trace` only in debug builds (the host
-    // field was NULL otherwise).
-    if !cfg!(debug_assertions) {
-        return;
-    }
-    if let Some(live_frame) = frame {
-        log_frame_live(live_frame);
-    }
-}
-export!(live_frame log_frame, log_frame_opt, () -> ());
-/// # Safety
-/// The borrowed frame tree is live and trace is a non-mutating Native logging sink.
-pub use log_frame as reovim_log_frame_layout;
-
 pub use reovim_only_one_window as only_one_window;
 pub(crate) use reovim_win_enter as win_enter;
 pub use reovim_win_valid as win_valid;

@@ -55,23 +55,6 @@ impl<Tag> SlotId<Tag> {
         Self(nz, PhantomData)
     }
 
-    /// Reconstructs a [`SlotId`] from its packed [`NonZeroU64`] representation,
-    /// returning `None` if the upper 32-bit generation field is `0`.
-    #[inline]
-    pub const fn from_raw(raw: NonZeroU64) -> Option<Self> {
-        if (raw.get() >> 32) == 0 {
-            None
-        } else {
-            Some(Self(raw, PhantomData))
-        }
-    }
-
-    /// Returns the packed [`NonZeroU64`] representation.
-    #[inline]
-    pub const fn raw(self) -> NonZeroU64 {
-        self.0
-    }
-
     /// Returns the 0-based slot index.
     #[inline]
     pub const fn index(self) -> u32 {
@@ -561,12 +544,7 @@ mod tests {
         assert_eq!(next_generation(u32::MAX - 1), u32::MAX);
         assert_eq!(next_generation(u32::MAX), 1);
 
-        // `from_raw` rejects a zero generation in the upper 32 bits.
-        let zero_gen = NonZeroU64::new(42).expect("42 != 0");
-        assert_eq!(FrameId::from_raw(zero_gen), None);
-
         let valid = FrameId::from_parts(7, u32::MAX);
-        assert_eq!(FrameId::from_raw(valid.raw()), Some(valid));
         assert_eq!(valid.index(), 7);
         assert_eq!(valid.generation(), u32::MAX);
     }

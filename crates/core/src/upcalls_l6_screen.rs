@@ -23,7 +23,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6s_status_redraw_buf(buffer: *mut c_void);
     pub fn reovim_upcall_l6s_status_redraw_curbuf();
     pub fn reovim_upcall_l6s_redraw_statuslines();
-    pub fn reovim_upcall_l6s_win_redraw_last_status(frame: *const c_void);
+    pub fn reovim_upcall_l6s_win_redraw_last_status();
     pub fn reovim_upcall_l6s_conceal_cursor_line(window: *const c_void) -> bool;
     pub fn reovim_upcall_l6s_win_cursorline_standout(window: *const c_void) -> bool;
     pub fn reovim_upcall_l6s_conceal_check_cursor_line();
@@ -90,7 +90,7 @@ mod link_test_stubs {
         reovim_upcall_l6s_unshowmode(bool);
         reovim_upcall_l6s_update_screen() -> i32;
         reovim_upcall_l6s_win_cursorline_standout(*const c_void) -> bool;
-        reovim_upcall_l6s_win_redraw_last_status(*const c_void);
+        reovim_upcall_l6s_win_redraw_last_status();
         reovim_upcall_l6s_win_scroll_lines(*mut c_void, i32, i32);
     }
 }

@@ -15,7 +15,7 @@ use reovim_features::upcall_exports::{
     reovim_upcall_feat_cmp_text_locked as text_locked,
 };
 use reovim_state::typed_refs::{
-    FrameRef, LiveFrame, LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef, tab, win,
+    LiveTabpage, LiveTabpageMut, LiveWindow, TabpageRef, WindowRef, tab, win,
 };
 
 #[repr(i32)]
@@ -308,12 +308,6 @@ pub(crate) fn last_window() -> *mut *mut c_void {
 #[inline(always)]
 pub(crate) fn last_tab_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::lastused_tabpage
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
-pub(crate) fn topframe() -> *mut *mut c_void {
-    crate::startup::globals_retired::topframe
         .get()
         .cast::<*mut c_void>()
 }
@@ -721,12 +715,10 @@ pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
         return;
     }
     frame::goto_tabpage(n);
-    let top_frame: Option<FrameRef> = host::topframe_live().map(LiveFrame::raw);
+    let top_frame = reovim_base::frame_store::topframe();
     for _ in 0..1000 {
         let mut stop = false;
-        if let Some(tab) =
-            host::tabpages_live_iter().find(|t| t.frame().map(LiveFrame::raw) != top_frame)
-        {
+        if let Some(tab) = host::tabpages_live_iter().find(|t| t.frame() != top_frame) {
             let tab_ref = tab.raw();
             close_other_tab(tab_ref, e.forceit);
             if find_live_tab(tab_ref).is_some() {

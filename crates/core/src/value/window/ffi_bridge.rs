@@ -454,7 +454,6 @@ pub fn with_bridge_mut<R>(f: impl FnOnce(&mut HandleRegistry) -> R) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reovim_base::typed_refs::FrameLayout;
 
     #[test]
     fn sync_and_bidirectional_lookup_with_handle_zero_resolution() {
@@ -462,9 +461,7 @@ mod tests {
         let buf2 = editor
             .buffers
             .create_buffer(Some(b"second.rs".to_vec()), true);
-        let (_f_split, win2) = editor
-            .split_window(win1, FrameLayout::Row, Some(buf2), 40, 24)
-            .expect("split");
+        let win2 = editor.windows.open_window(buf2, None, Some(tab1), 40, 24);
         let (tab2, _f2, win3, buf3) = editor.open_tab(None).expect("open_tab");
 
         let mut reg = HandleRegistry::new();
@@ -497,11 +494,9 @@ mod tests {
 
     #[test]
     fn stale_handles_rejected_even_before_resync() {
-        let (mut editor, _tab1, _f1, win1, _buf1) = EditorState::new_with_initial_tab(80, 24);
+        let (mut editor, tab1, _f1, _win1, _buf1) = EditorState::new_with_initial_tab(80, 24);
         let buf2 = editor.buffers.create_buffer(Some(b"b.rs".to_vec()), true);
-        let (_f_split, win2) = editor
-            .split_window(win1, FrameLayout::Col, Some(buf2), 80, 12)
-            .expect("split");
+        let win2 = editor.windows.open_window(buf2, None, Some(tab1), 80, 12);
 
         let mut reg = HandleRegistry::new();
         reg.sync_from_editor(&editor);
@@ -509,7 +504,7 @@ mod tests {
         let b2_handle = reg.buffer_handle(buf2).expect("b2 handle");
 
         // Close win2 and wipe buf2 without resyncing the registry yet.
-        assert!(editor.close_window(win2));
+        assert!(editor.windows.close_window(win2).is_some());
         assert!(editor.wipe_buffer(buf2));
 
         // Generational liveness check rejects stale entries immediately.

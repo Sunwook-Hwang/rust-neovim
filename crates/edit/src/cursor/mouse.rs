@@ -429,11 +429,11 @@ fn inner(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
     if *gridp > 1 {
         return ptr::null_mut();
     }
-    let mut frame = crate::value::window::host::topframe_live().expect("live topframe");
+    let mut frame = reovim_base::frame_store::topframe().expect("live topframe");
     let first_win = crate::value::window::host::firstwin_live().expect("live firstwin");
     *rowp -= first_win.row();
     while !frame.is_leaf() {
-        let row_layout = frame.layout() == Some(reovim_state::typed_refs::FrameLayout::Row);
+        let row_layout = frame.layout() == reovim_state::typed_refs::FrameLayout::Row;
         frame = frame.child().expect("non-leaf frame child");
         while let Some(next_frame) = frame.next() {
             let width = frame.size(!row_layout);
@@ -445,10 +445,10 @@ fn inner(gridp: &mut i32, rowp: &mut i32, colp: &mut i32) -> *mut c_void {
             frame = next_frame;
         }
     }
-    let candidate = frame.win().map_or(ptr::null_mut(), |w| w.as_ptr());
+    let candidate = frame.win_ref();
     let mut win = Some(first_win);
     while let Some(w) = win {
-        if w.as_ptr() == candidate {
+        if Some(w.raw()) == candidate {
             *rowp -= w.bar_height();
             return w.as_ptr();
         }

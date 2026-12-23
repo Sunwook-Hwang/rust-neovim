@@ -82,25 +82,6 @@ macro_rules! export {
             $kernel(unsafe { reovim_base::typed_refs::LiveTabpage::from_raw(tab) }, $($arg),*)
         }
     };
-    (live_frame $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub unsafe extern "C" fn $symbol(fr: *mut c_void, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller guarantees `fr` is null or a live `frame_T*` on the editor main thread.
-            $kernel(unsafe { reovim_base::typed_refs::LiveFrame::from_raw(fr) }, $($arg),*)
-        }
-    };
-    (live_frame_mut_bool $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `fr` must be null or a live writable `frame_T*` on the editor main thread.
-        pub unsafe extern "C" fn $symbol(fr: *mut c_void) -> bool {
-            // SAFETY: Caller passes null or a live writable `frame_T*` on the editor main thread.
-            let Some(mut live_fr) = (unsafe { reovim_base::typed_refs::LiveFrameMut::from_raw(fr) }) else {
-                return false;
-            };
-            $kernel(&mut live_fr)
-        }
-    };
     (live_win_tab $symbol:ident, $kernel:ident, ($a1:ident: $t1:ty $(, $arg:ident: $ty:ty)*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -211,7 +192,7 @@ macro_rules! export {
             window: *mut c_void,
             direction: *mut i32,
             tab: *mut c_void
-            $(, $out: *mut *mut c_void)?
+            $(, $out: *mut Option<FrameId>)?
         ) -> *mut c_void {
             // SAFETY: Caller guarantees `window`/`tab` are null or live and out-pointers are null or writable on the main thread.
             let (live_win, dir_ref, live_tab $(, $out)?) = unsafe {
@@ -255,15 +236,6 @@ macro_rules! export {
             $kernel(unsafe { reovim_base::typed_refs::LiveTabpageMut::from_raw(tp) }, $($arg),*)
         }
     };
-    (live_frame_mut $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// `fr` must be null or a live writable `frame_T` on the editor main thread.
-        #[allow(non_snake_case)]
-        pub unsafe extern "C" fn $symbol(fr: *mut c_void, $($arg: $ty),*) -> $ret {
-            // SAFETY: Caller passes null or a live writable `frame_T` on the editor main thread.
-            $kernel(unsafe { reovim_base::typed_refs::LiveFrameMut::from_raw(fr) }, $($arg),*)
-        }
-    };
     (live_win_append $symbol:ident, $kernel:ident) => {
         /// # Safety
         /// `after`, `wp`, and `tp` are null or live writable pointers on the editor main thread.
@@ -277,20 +249,6 @@ macro_rules! export {
                 )
             };
             $kernel(live_after, live_wp, live_tp);
-        }
-    };
-    (live_win_i32_frame $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `win` and `alternate` are null or live pointers on the editor main thread.
-        pub unsafe extern "C" fn $symbol(win: *mut c_void, direction: i32, alternate: *mut c_void) {
-            // SAFETY: Caller guarantees `win` and `alternate` are null or live pointers.
-            let (live_win, live_alt) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveWindow::from_raw(win),
-                    reovim_base::typed_refs::LiveFrame::from_raw(alternate),
-                )
-            };
-            $kernel(live_win, direction, live_alt);
         }
     };
     (live_tab_buf $symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -427,26 +385,6 @@ macro_rules! export {
                 )
             };
             $kernel(after, name_cstr, enter, first_ref)
-        }
-    };
-    (win_split_ins $symbol:ident, $kernel:ident) => {
-        /// # Safety
-        /// `new` and `flatten` are null or live pointers on the editor main thread.
-        pub unsafe extern "C" fn $symbol(
-            size: i32,
-            flags: i32,
-            new: *mut c_void,
-            direction: i32,
-            flatten: *mut c_void,
-        ) -> *mut c_void {
-            // SAFETY: Caller guarantees `new` and `flatten` are null or live pointers on the main thread.
-            let (live_new, live_flatten) = unsafe {
-                (
-                    reovim_base::typed_refs::LiveWindow::from_raw(new),
-                    reovim_base::typed_refs::LiveFrame::from_raw(flatten),
-                )
-            };
-            $kernel(size, flags, live_new, direction, live_flatten)
         }
     };
     (otherfile_buf $symbol:ident, $kernel:ident) => {
@@ -696,9 +634,11 @@ macro_rules! export {
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret $body
     };
 }
+use reovim_base::arena::FrameId;
+use reovim_base::frame_store::{Frame, set_topframe, topframe};
 use reovim_base::typed_refs::{
-    FrameTag, LiveFrame, LiveFrameMut, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut,
-    TabpageRef, WindowRef, buf, frame as frame_field, tab, win,
+    FrameLayout, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef,
+    buf, tab, win,
 };
 
 fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
@@ -972,11 +912,7 @@ pub unsafe extern "C" fn reovim_find_tabwin(w: *mut Value, t: *mut Value) -> *mu
     find_tabwin_live(wv, tv).map_or(ptr::null_mut(), |win| win.as_ptr())
 }
 /// Pure Safe Rust recursive serializer for `winlayout()` frame trees.
-fn get_framelayout_live(
-    fr: reovim_base::typed_refs::LiveFrame<'_>,
-    list: &mut ListMut<'_>,
-    outer: bool,
-) {
+fn get_framelayout_live(fr: FrameId, list: &mut ListMut<'_>, outer: bool) {
     if !outer {
         if let Some(mut inner) = list.append_new_list(2) {
             get_framelayout_live(fr, &mut inner, true);
@@ -984,14 +920,14 @@ fn get_framelayout_live(
         return;
     }
     match fr.layout() {
-        Some(reovim_base::typed_refs::FrameLayout::Leaf) => {
+        FrameLayout::Leaf => {
             if let Some(wp) = fr.win() {
                 list.append_bytes(b"leaf");
                 list.append_number(i64::from(wp.handle()));
             }
         }
         layout => {
-            let label: &[u8] = if layout == Some(reovim_base::typed_refs::FrameLayout::Row) {
+            let label: &[u8] = if layout == FrameLayout::Row {
                 b"row"
             } else {
                 b"col"
@@ -2093,9 +2029,32 @@ fn one_window_opt(
 }
 export!(live_win_opt_tab reovim_one_window, one_window_opt);
 use reovim_one_window as one_window;
+/// Window access for the leaves of a live layout tree. Do not use it on snapshot frames, which
+/// outlive the windows they recorded; compare [`FrameId::win_ref`] with the window list instead.
+pub trait LeafWindow {
+    fn win(self) -> Option<LiveWindow<'static>>;
+    fn win_mut(self) -> Option<LiveWindowMut<'static>>;
+}
+
+impl LeafWindow for FrameId {
+    fn win(self) -> Option<LiveWindow<'static>> {
+        self.win_ref().map(|win| {
+            // SAFETY: a window's frame is unlinked and freed before the window itself.
+            unsafe { win.as_live() }
+        })
+    }
+
+    fn win_mut(self) -> Option<LiveWindowMut<'static>> {
+        self.win_ref().map(|win| {
+            // SAFETY: a window's frame is unlinked and freed before the window itself.
+            unsafe { win.as_live_mut() }
+        })
+    }
+}
+
 pub(super) fn frame2win_live(
-    mut fr: reovim_base::typed_refs::LiveFrame<'_>,
-) -> Option<reovim_base::typed_refs::LiveWindow<'_>> {
+    mut fr: FrameId,
+) -> Option<reovim_base::typed_refs::LiveWindow<'static>> {
     loop {
         if let Some(wp) = fr.win() {
             return Some(wp);
@@ -2104,7 +2063,7 @@ pub(super) fn frame2win_live(
     }
 }
 /// Pure Safe Rust recursive search for `target` inside a live frame subtree.
-fn frame_has_win_live(fr: reovim_base::typed_refs::LiveFrame<'_>, target: WindowRef) -> bool {
+fn frame_has_win_live(fr: FrameId, target: WindowRef) -> bool {
     if fr.is_leaf() {
         return fr.win().map(reovim_base::typed_refs::LiveWindow::raw) == Some(target);
     }
@@ -2124,8 +2083,7 @@ pub(super) fn is_bottom_win_live(wp: reovim_base::typed_refs::LiveWindow<'_>) ->
         return true;
     };
     while let Some(parent) = fr.parent() {
-        if parent.layout() == Some(reovim_base::typed_refs::FrameLayout::Col) && fr.next().is_some()
-        {
+        if parent.layout() == reovim_base::typed_refs::FrameLayout::Col && fr.next().is_some() {
             return false;
         }
         fr = parent;
@@ -2134,7 +2092,7 @@ pub(super) fn is_bottom_win_live(wp: reovim_base::typed_refs::LiveWindow<'_>) ->
 }
 
 /// Pure Safe Rust check whether a frame subtree has fixed height (`HEIGHT = true`) or fixed width.
-fn fixed_frame_live<const HEIGHT: bool>(fr: reovim_base::typed_refs::LiveFrame<'_>) -> bool {
+fn fixed_frame_live<const HEIGHT: bool>(fr: FrameId) -> bool {
     if let Some(wp) = fr.win() {
         return if HEIGHT {
             wp.fixheight()
@@ -2147,7 +2105,7 @@ fn fixed_frame_live<const HEIGHT: bool>(fr: reovim_base::typed_refs::LiveFrame<'
     } else {
         reovim_base::typed_refs::FrameLayout::Col
     };
-    let any = fr.layout() == Some(any_layout);
+    let any = fr.layout() == any_layout;
     let mut child = fr.child();
     while let Some(c) = child {
         if fixed_frame_live::<HEIGHT>(c) == any {
@@ -2160,26 +2118,21 @@ fn fixed_frame_live<const HEIGHT: bool>(fr: reovim_base::typed_refs::LiveFrame<'
 
 /// Pure Safe Rust sync of a leaf window's enclosing frame width to `w_width + w_vsep`.
 pub(super) fn frame_fix_width_live(wp: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {
-    use reovim_base::typed_refs::{FrameTag, win};
     let width = wp.as_ref().width() + wp.as_ref().vsep();
-    if let Some(mut fr) = wp.linked_mut::<FrameTag>(win::FRAME) {
+    if let Some(fr) = wp.as_ref().frame() {
         fr.set_width(width);
     }
 }
 
 /// Pure Safe Rust sync of a leaf window's enclosing frame height to `w_height + w_hsep + w_status_height`.
 pub(super) fn frame_fix_height_live(wp: &mut reovim_base::typed_refs::LiveWindowMut<'_>) {
-    use reovim_base::typed_refs::{FrameTag, win};
     let height = wp.as_ref().height() + wp.as_ref().hsep() + wp.as_ref().status_height();
-    if let Some(mut fr) = wp.linked_mut::<FrameTag>(win::FRAME) {
+    if let Some(fr) = wp.as_ref().frame() {
         fr.set_height(height);
     }
 }
 pub(super) fn unuse_tabpage_live(tab_mut: &mut LiveTabpageMut<'_>) {
-    tab_mut.write(
-        tab::FRAME,
-        host::topframe_live().map_or(ptr::null_mut(), LiveFrame::as_ptr),
-    );
+    tab_mut.set_frame(topframe());
     tab_mut.write(
         tab::FIRST,
         host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
@@ -2204,7 +2157,7 @@ export!(live_tab_mut reovim_unuse_tabpage, unuse_tabpage_opt, () -> ());
 pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
     host::set_current_tab(live_tp.map_or(ptr::null_mut(), LiveTabpage::as_ptr));
     if let Some(tp) = live_tp {
-        host::set_topframe(tp.read(tab::FRAME));
+        set_topframe(tp.read(tab::FRAME));
         host::set_first_win(tp.read(tab::FIRST));
         host::set_last_win(tp.read(tab::LAST));
         host::set_current_win(tp.read(tab::CURRENT));
@@ -2267,26 +2220,7 @@ fn win_find_tabpage(target: *mut c_void) -> *mut c_void {
 pub fn reovim_win_find_tabpage(target: *mut c_void) -> *mut c_void {
     win_find_tabpage(target)
 }
-/// Pure Safe Rust helper unlinking `fr_mut` from its sibling and parent links.
-fn frame_remove_live(mut fr_mut: LiveFrameMut<'_>) {
-    let prev_ref = fr_mut.as_ref().prev().map(LiveFrame::raw);
-    let next_ref = fr_mut.as_ref().next().map(LiveFrame::raw);
-    if let Some(mut prev_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::PREV) {
-        prev_mut.set_next(next_ref);
-    } else if let Some(mut parent_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::PARENT) {
-        parent_mut.set_child(next_ref);
-    }
-    if let Some(mut next_mut) = fr_mut.linked_mut::<FrameTag>(frame_field::NEXT) {
-        next_mut.set_prev(prev_ref);
-    }
-}
 
-fn frame_remove_opt(fr: Option<LiveFrameMut<'_>>) {
-    if let Some(fr_mut) = fr {
-        frame_remove_live(fr_mut);
-    }
-}
-export!(live_frame_mut reovim_frame_remove, frame_remove_opt, () -> ());
 /// Pure Safe Rust cursor vertical fraction computation for `set_fraction`.
 fn compute_window_fraction(wrow: i32, view_height: i32) -> Option<i32> {
     (view_height > 1).then(|| (wrow * FRACTION_MULT + FRACTION_MULT / 2) / view_height)
@@ -2369,52 +2303,34 @@ fn check_can_set_curbuf_disabled() -> bool {
 pub fn reovim_check_can_set_curbuf_disabled() -> bool {
     check_can_set_curbuf_disabled()
 }
-/// Allocates a freshly zeroed `frame_T` wrapped as a `LiveFrameMut`.
-fn alloc_snapshot_frame() -> Option<LiveFrameMut<'static>> {
-    // SAFETY: `FRAME_SIZE` matches `sizeof(frame_T)` and `xcalloc` returns zeroed memory (or null) on the main thread.
-    unsafe { LiveFrameMut::from_raw(crate::allocation::xcalloc(1, FRAME_SIZE)) }
+/// Copies the layout tree at `src` with its following siblings, recording only the current window.
+fn make_snapshot_rec_live(src: FrameId) -> FrameId {
+    let frame = src.get();
+    let next = src.next().map(make_snapshot_rec_live);
+    let child = src.child().map(make_snapshot_rec_live);
+    let current = host::curwin_live().map(LiveWindow::raw);
+    FrameId::alloc(Frame {
+        layout: frame.layout,
+        width: frame.width,
+        height: frame.height,
+        next,
+        child,
+        win: frame
+            .win
+            .filter(|_| frame.layout.is_leaf() && frame.win == current),
+        ..Frame::EMPTY
+    })
 }
 
-/// Deep-clones a live frame tree into a newly allocated snapshot `frame_T` root.
-fn make_snapshot_rec_live(src: LiveFrame<'_>) -> *mut c_void {
-    let Some(mut dst) = alloc_snapshot_frame() else {
-        return ptr::null_mut();
-    };
-    let copy = dst.as_ptr();
-    dst.write(frame_field::LAYOUT, src.layout_raw());
-    dst.set_width(src.width());
-    dst.set_height(src.height());
-    if let Some(next) = src.next() {
-        let next_copy = make_snapshot_rec_live(next);
-        dst.write(frame_field::NEXT, next_copy);
-    }
-    if let Some(child) = src.child() {
-        let child_copy = make_snapshot_rec_live(child);
-        dst.write(frame_field::CHILD, child_copy);
-    }
-    if src.layout_raw() == 0
-        && let (Some(src_win), Some(cur_win)) = (src.win(), host::curwin_live())
-        && src_win.raw() == cur_win.raw()
-    {
-        dst.write(frame_field::WIN, cur_win.as_ptr());
-    }
-    copy
-}
-
-/// Recursively frees an owned snapshot `frame_T` tree in post-order.
-fn clear_snapshot_rec_live(fr: Option<LiveFrame<'_>>) {
-    let Some(live_fr) = fr else {
+/// Frees a snapshot tree with its following siblings.
+fn clear_snapshot_rec_live(fr: Option<FrameId>) {
+    let Some(fr) = fr else {
         return;
     };
-    clear_snapshot_rec_live(live_fr.next());
-    clear_snapshot_rec_live(live_fr.child());
-    // SAFETY: `live_fr` is an owned snapshot `frame_T` allocated by `make_snapshot_rec_live`.
-    unsafe {
-        crate::allocation::xfree(live_fr.as_ptr());
-    }
+    clear_snapshot_rec_live(fr.next());
+    clear_snapshot_rec_live(fr.child());
+    fr.free();
 }
-
-export!(live_frame reovim_clear_snapshot_rec, clear_snapshot_rec_live, () -> ());
 
 /// Pure Safe Rust lookup of `target` in `tab`'s live window list.
 pub(super) fn find_tabpage_win_live<'a>(
@@ -2454,50 +2370,41 @@ pub(super) fn tabpage_win_valid_live(
     find_tabpage_win_live(tab, target).is_some()
 }
 
-/// Pure Safe Rust recursive search for the saved current window in a snapshot frame tree.
-fn get_snapshot_curwin_rec_live<'a>(
-    fr: reovim_base::typed_refs::LiveFrame<'a>,
-) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
-    if let Some(next) = fr.next()
-        && let Some(wp) = get_snapshot_curwin_rec_live(next)
-    {
-        return Some(wp);
-    }
-    if let Some(child) = fr.child()
-        && let Some(wp) = get_snapshot_curwin_rec_live(child)
-    {
-        return Some(wp);
-    }
-    fr.win()
+/// Window recorded in a snapshot tree. It may have been closed since the snapshot was made.
+fn get_snapshot_curwin_rec_live(fr: FrameId) -> Option<WindowRef> {
+    fr.next()
+        .and_then(get_snapshot_curwin_rec_live)
+        .or_else(|| fr.child().and_then(get_snapshot_curwin_rec_live))
+        .or_else(|| fr.win_ref())
 }
-const TAB_SNAPSHOT_SLOTS: [reovim_base::typed_refs::FieldOffset<
-    reovim_base::typed_refs::TabpageTag,
-    *mut c_void,
->; SNAPSHOT_COUNT as usize] = [
-    reovim_base::typed_refs::FieldOffset::new(tab::SNAPSHOT.offset()),
-    reovim_base::typed_refs::FieldOffset::new(
-        tab::SNAPSHOT.offset() + core::mem::size_of::<*mut c_void>(),
-    ),
-    reovim_base::typed_refs::FieldOffset::new(
-        tab::SNAPSHOT.offset() + 2 * core::mem::size_of::<*mut c_void>(),
-    ),
-];
+
+type SnapshotSlot =
+    reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::TabpageTag, Option<FrameId>>;
+
+const TAB_SNAPSHOT_SLOTS: [SnapshotSlot; SNAPSHOT_COUNT as usize] = {
+    let first = tab::SNAPSHOT.offset();
+    let step = core::mem::size_of::<Option<FrameId>>();
+    [
+        SnapshotSlot::new(first),
+        SnapshotSlot::new(first + step),
+        SnapshotSlot::new(first + 2 * step),
+    ]
+};
 
 const _: () = assert!(SNAPSHOT_COUNT == 3);
 
 /// Pure Safe Rust typed field offset for `tp_snapshot[index]` when `index` is in `0..SNAPSHOT_COUNT`.
 #[inline]
-fn tab_snapshot_slot_offset(
-    index: i32,
-) -> Option<reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::TabpageTag, *mut c_void>>
-{
+fn tab_snapshot_slot_offset(index: i32) -> Option<SnapshotSlot> {
     let idx = usize::try_from(index).ok()?;
     TAB_SNAPSHOT_SLOTS.get(idx).copied()
 }
 
 /// Returns the live snapshot root frame for `index` in `tab`'s `tp_snapshot[SNAPSHOT_COUNT]` array.
-fn tab_snapshot_frame<'a>(tab: LiveTabpage<'a>, index: i32) -> Option<LiveFrame<'a>> {
-    tab_snapshot_slot_offset(index).and_then(|offset| tab.read_linked(offset))
+fn tab_snapshot_frame(tab: LiveTabpage<'_>, index: i32) -> Option<FrameId> {
+    tab_snapshot_slot_offset(index)
+        .and_then(|slot| tab.read(slot))
+        .filter(|frame| frame.is_live())
 }
 
 /// Pure Safe Rust lookup of the saved current window in snapshot `index` of the current tabpage.
@@ -2505,7 +2412,7 @@ pub(super) fn get_snapshot_curwin_live(index: i32) -> *mut c_void {
     host::curtab_live()
         .and_then(|tab| tab_snapshot_frame(tab, index))
         .and_then(get_snapshot_curwin_rec_live)
-        .map_or(ptr::null_mut(), LiveWindow::as_ptr)
+        .map_or(ptr::null_mut(), WindowRef::as_ptr)
 }
 pub fn reovim_get_snapshot_curwin(index: i32) -> *mut c_void {
     get_snapshot_curwin_live(index)
@@ -2513,11 +2420,8 @@ pub fn reovim_get_snapshot_curwin(index: i32) -> *mut c_void {
 
 /// Pure Safe Rust structural verification that snapshot tree `sn` matches live frame tree `fr`
 /// and every referenced window is still valid in the current tabpage.
-fn check_snapshot_rec_live(
-    sn: reovim_base::typed_refs::LiveFrame<'_>,
-    fr: reovim_base::typed_refs::LiveFrame<'_>,
-) -> bool {
-    if sn.layout_raw() != fr.layout_raw() {
+fn check_snapshot_rec_live(sn: FrameId, fr: FrameId) -> bool {
+    if sn.layout() != fr.layout() {
         return false;
     }
     match (sn.next(), fr.next()) {
@@ -2530,23 +2434,25 @@ fn check_snapshot_rec_live(
         (None, None) => {}
         _ => return false,
     }
-    match sn.win() {
+    match sn.win_ref() {
         None => true,
-        Some(wp) => host::curtab_live().is_some_and(|ct| tabpage_win_valid_live(ct, wp.raw())),
+        Some(wp) => host::curtab_live().is_some_and(|ct| tabpage_win_valid_live(ct, wp)),
     }
 }
 /// Pure Safe Rust check that `fr` (and, when laid out along the orthogonal axis, all its
 /// immediate children) match `value` on the requested dimension (`height == true` -> height,
 /// `false` -> width).
-pub(super) fn frame_check_dimension_live(
-    fr: reovim_base::typed_refs::LiveFrame<'_>,
-    value: i32,
-    height: bool,
-) -> bool {
+pub(super) fn frame_check_dimension_live(fr: FrameId, value: i32, height: bool) -> bool {
     if fr.size(height) != value {
         return false;
     }
-    if fr.layout_raw() == if height { 1 } else { 2 } {
+    if fr.layout()
+        == if height {
+            FrameLayout::Row
+        } else {
+            FrameLayout::Col
+        }
+    {
         let mut child = fr.child();
         while let Some(cur) = child {
             if cur.size(height) != value {
@@ -2557,10 +2463,7 @@ pub(super) fn frame_check_dimension_live(
     }
     true
 }
-pub(super) fn frame_minimum_live<const HEIGHT: bool>(
-    fr: reovim_base::typed_refs::LiveFrame<'_>,
-    next: Option<WindowRef>,
-) -> i32 {
+pub(super) fn frame_minimum_live<const HEIGHT: bool>(fr: FrameId, next: Option<WindowRef>) -> i32 {
     if let Some(wp) = fr.win() {
         let min = if HEIGHT {
             host::min_height_val()
@@ -2584,7 +2487,12 @@ pub(super) fn frame_minimum_live<const HEIGHT: bool>(
         }
         return value;
     }
-    let maximum = fr.layout_raw() == if HEIGHT { 1 } else { 2 };
+    let maximum = fr.layout()
+        == if HEIGHT {
+            FrameLayout::Row
+        } else {
+            FrameLayout::Col
+        };
     let mut value = 0;
     let mut child = fr.child();
     while let Some(cur) = child {
@@ -2627,22 +2535,17 @@ fn win_new_width_opt(win: Option<LiveWindowMut<'_>>, width: i32) {
 export!(live_win_mut reovim_win_new_width, win_new_width_opt, (width: i32) -> ());
 
 /// Pure Safe Rust recursive frame width distributor.
-pub(super) fn frame_new_width_live(
-    fr: &mut LiveFrameMut<'_>,
-    mut width: i32,
-    leftfirst: bool,
-    fixed: bool,
-) {
-    let layout = fr.as_ref().layout_raw();
-    if layout == 0 {
+pub(super) fn frame_new_width_live(fr: FrameId, mut width: i32, leftfirst: bool, fixed: bool) {
+    let layout = fr.layout();
+    if layout.is_leaf() {
         let mut clear_vsep = false;
-        let mut current = fr.as_ref();
+        let mut current = fr;
         loop {
             let Some(parent) = current.parent() else {
                 clear_vsep = true;
                 break;
             };
-            if parent.layout_raw() == 1 && current.next().is_some() {
+            if parent.layout() == FrameLayout::Row && current.next().is_some() {
                 break;
             }
             current = parent;
@@ -2653,34 +2556,34 @@ pub(super) fn frame_new_width_live(
         }
         let vsep = wp.as_ref().vsep();
         win_new_width_live(&mut wp, width - vsep);
-    } else if layout == 2 {
+    } else if layout == FrameLayout::Col {
         loop {
             let mut restarted = false;
-            let mut child = fr.child_mut();
-            while let Some(mut cur) = child {
-                frame_new_width_live(&mut cur, width, leftfirst, fixed);
-                let actual = cur.as_ref().width();
+            let mut child = fr.child();
+            while let Some(cur) = child {
+                frame_new_width_live(cur, width, leftfirst, fixed);
+                let actual = cur.width();
                 if actual > width {
                     width = actual;
                     restarted = true;
                     break;
                 }
-                child = cur.into_next();
+                child = cur.next();
             }
             if !restarted {
                 break;
             }
         }
     } else {
-        let old_width = fr.as_ref().width();
-        let mut child = fr.child_mut();
+        let old_width = fr.width();
+        let mut child = fr.child();
         if fixed {
             while let Some(cur) = child {
-                if !fixed_frame_live::<false>(cur.as_ref()) {
+                if !fixed_frame_live::<false>(cur) {
                     child = Some(cur);
                     break;
                 }
-                child = cur.into_next();
+                child = cur.next();
                 if child.is_none() {
                     return;
                 }
@@ -2688,8 +2591,8 @@ pub(super) fn frame_new_width_live(
         }
         if !leftfirst {
             while let Some(cur) = child {
-                if cur.as_ref().next().is_some() {
-                    child = cur.into_next();
+                if cur.next().is_some() {
+                    child = cur.next();
                 } else {
                     child = Some(cur);
                     break;
@@ -2697,8 +2600,8 @@ pub(super) fn frame_new_width_live(
             }
             if fixed {
                 while let Some(cur) = child {
-                    if fixed_frame_live::<false>(cur.as_ref()) {
-                        child = cur.into_linked_mut::<FrameTag>(frame_field::PREV);
+                    if fixed_frame_live::<false>(cur) {
+                        child = cur.prev();
                     } else {
                         child = Some(cur);
                         break;
@@ -2708,30 +2611,20 @@ pub(super) fn frame_new_width_live(
         }
         let mut extra = width - old_width;
         if extra < 0 {
-            while let Some(mut cur) = child {
-                let minimum = frame_minimum_live::<false>(cur.as_ref(), None);
-                let old = cur.as_ref().width();
+            while let Some(cur) = child {
+                let minimum = frame_minimum_live::<false>(cur, None);
+                let old = cur.width();
                 if old + extra < minimum {
                     extra += old - minimum;
-                    frame_new_width_live(&mut cur, minimum, leftfirst, fixed);
+                    frame_new_width_live(cur, minimum, leftfirst, fixed);
                 } else {
-                    frame_new_width_live(&mut cur, old + extra, leftfirst, fixed);
+                    frame_new_width_live(cur, old + extra, leftfirst, fixed);
                     break;
                 }
                 child = Some(cur);
                 loop {
-                    child = child.and_then(|c| {
-                        if leftfirst {
-                            c.into_next()
-                        } else {
-                            c.into_linked_mut::<FrameTag>(frame_field::PREV)
-                        }
-                    });
-                    if !fixed
-                        || !child
-                            .as_ref()
-                            .is_some_and(|c| fixed_frame_live::<false>(c.as_ref()))
-                    {
+                    child = child.and_then(|c| if leftfirst { c.next() } else { c.prev() });
+                    if !fixed || !child.is_some_and(fixed_frame_live::<false>) {
                         break;
                     }
                 }
@@ -2740,29 +2633,20 @@ pub(super) fn frame_new_width_live(
                 }
             }
         } else if extra > 0
-            && let Some(mut cur) = child
+            && let Some(cur) = child
         {
-            let target = cur.as_ref().width() + extra;
-            frame_new_width_live(&mut cur, target, leftfirst, fixed);
+            let target = cur.width() + extra;
+            frame_new_width_live(cur, target, leftfirst, fixed);
         }
     }
     fr.set_width(width);
 }
 
-fn frame_new_width_opt(fr: Option<LiveFrameMut<'_>>, width: i32, leftfirst: bool, fixed: bool) {
-    if let Some(mut fr_mut) = fr {
-        frame_new_width_live(&mut fr_mut, width, leftfirst, fixed);
-    }
-}
-export!(live_frame_mut reovim_frame_new_width, frame_new_width_opt, (width: i32, leftfirst: bool, fixed: bool) -> ());
 /// Pure Safe Rust tree walk setting `w_status_height = 1` (`status == true`) or `w_hsep = 1`
 /// (`status == false`) on the bottom-most leaf windows of `fr`.
-pub(super) fn frame_add_edge_live(
-    fr: &mut reovim_base::typed_refs::LiveFrameMut<'_>,
-    status: bool,
-) {
-    let layout = fr.as_ref().layout_raw();
-    if layout == 0 {
+pub(super) fn frame_add_edge_live(fr: FrameId, status: bool) {
+    let layout = fr.layout();
+    if layout.is_leaf() {
         if let Some(mut wp) = fr.win_mut() {
             if status {
                 wp.set_status_height(1);
@@ -2770,29 +2654,18 @@ pub(super) fn frame_add_edge_live(
                 wp.set_hsep(1);
             }
         }
-    } else if layout == 1 {
-        let mut child = fr.child_mut();
-        while let Some(mut cur) = child {
-            frame_add_edge_live(&mut cur, status);
-            child = cur.into_next();
+    } else if layout == FrameLayout::Row {
+        for child in fr.children() {
+            frame_add_edge_live(child, status);
         }
-    } else if let Some(mut cur) = fr.child_mut() {
-        loop {
-            if cur.as_ref().next().is_none() {
-                frame_add_edge_live(&mut cur, status);
-                break;
-            }
-            let Some(next) = cur.into_next() else {
-                break;
-            };
-            cur = next;
-        }
+    } else if let Some(bottom) = fr.children().last() {
+        frame_add_edge_live(bottom, status);
     }
 }
 /// Pure Safe Rust tree walk adding or removing the vertical separator on right-most leaves.
-pub(super) fn frame_set_vsep_live(fr: &mut LiveFrameMut<'_>, add: bool) {
-    let layout = fr.as_ref().layout_raw();
-    if layout == 0 {
+pub(super) fn frame_set_vsep_live(fr: FrameId, add: bool) {
+    let layout = fr.layout();
+    if layout.is_leaf() {
         let mut wp = fr.win_mut().expect("leaf frame win");
         let width = wp.as_ref().width();
         let separator = wp.as_ref().vsep();
@@ -2805,39 +2678,20 @@ pub(super) fn frame_set_vsep_live(fr: &mut LiveFrameMut<'_>, add: bool) {
             win_new_width_live(&mut wp, width + 1);
             wp.set_vsep(0);
         }
-    } else if layout == 2 {
-        let mut child = fr.child_mut();
-        while let Some(mut cur) = child {
-            frame_set_vsep_live(&mut cur, add);
-            child = cur.into_next();
+    } else if layout == FrameLayout::Col {
+        for child in fr.children() {
+            frame_set_vsep_live(child, add);
         }
-    } else if let Some(mut cur) = fr.child_mut() {
-        loop {
-            if cur.as_ref().next().is_none() {
-                frame_set_vsep_live(&mut cur, add);
-                break;
-            }
-            let Some(next) = cur.into_next() else {
-                break;
-            };
-            cur = next;
-        }
+    } else if let Some(right) = fr.children().last() {
+        frame_set_vsep_live(right, add);
     }
 }
-
-fn frame_set_vsep_opt(fr: Option<LiveFrameMut<'_>>, add: bool) {
-    if let Some(mut fr_mut) = fr {
-        frame_set_vsep_live(&mut fr_mut, add);
-    }
-}
-export!(live_frame_mut reovim_frame_set_vsep, frame_set_vsep_opt, (add: bool) -> ());
 
 /// Safe kernel clearing a tabpage snapshot slot at `index` (if in range).
 pub(super) fn clear_snapshot_live(tab_mut: &mut LiveTabpageMut<'_>, index: i32) {
     if let Some(offset) = tab_snapshot_slot_offset(index) {
-        let snap = tab_mut.as_ref().read_linked::<FrameTag>(offset);
-        clear_snapshot_rec_live(snap);
-        tab_mut.write(offset, ptr::null_mut());
+        clear_snapshot_rec_live(tab_mut.read(offset));
+        tab_mut.write(offset, None);
     }
 }
 
@@ -2852,10 +2706,10 @@ export!(live_tab_mut reovim_clear_snapshot, clear_snapshot_opt, (index: i32) -> 
 pub(super) fn make_snapshot_live(index: i32) {
     if let Some(mut cur_tab) = host::curtab_live_mut() {
         clear_snapshot_live(&mut cur_tab, index);
-        if let Some(top) = host::topframe_live()
+        if let Some(top) = topframe()
             && let Some(offset) = tab_snapshot_slot_offset(index)
         {
-            cur_tab.write(offset, make_snapshot_rec_live(top));
+            cur_tab.write(offset, Some(make_snapshot_rec_live(top)));
         }
     }
 }
@@ -2929,18 +2783,18 @@ fn clamp_topframe_height(
 }
 
 /// Pure Safe Rust recursive frame height distributor.
-pub(super) fn frame_new_height_live(
-    fr: &mut LiveFrameMut<'_>,
+pub fn frame_new_height_live(
+    fr: FrameId,
     mut height: i32,
     topfirst: bool,
     fixed: bool,
     set_ch: bool,
 ) {
-    if fr.as_ref().parent().is_none() && set_ch {
+    if fr.parent().is_none() && set_ch {
         let min = retired::reovim_window_min_ch();
         let cur_min = min.load(core::sync::atomic::Ordering::Relaxed);
         let cur_ch = host::command_height_val();
-        let new = compute_topframe_cmdheight(cur_min, cur_ch, fr.as_ref().height(), height);
+        let new = compute_topframe_cmdheight(cur_min, cur_ch, fr.height(), height);
         if new != cur_ch {
             host::set_ch(new);
             min.store(cur_min, core::sync::atomic::Ordering::Relaxed);
@@ -2960,34 +2814,34 @@ pub(super) fn frame_new_height_live(
         let hsep = wp.as_ref().hsep();
         let stl = wp.as_ref().status_height();
         win_new_height_live(&mut wp, height - hsep - stl);
-    } else if fr.as_ref().layout_raw() == 1 {
+    } else if fr.layout() == FrameLayout::Row {
         loop {
             let mut restarted = false;
-            let mut child = fr.child_mut();
-            while let Some(mut cur) = child {
-                frame_new_height_live(&mut cur, height, topfirst, fixed, set_ch);
-                let actual = cur.as_ref().height();
+            let mut child = fr.child();
+            while let Some(cur) = child {
+                frame_new_height_live(cur, height, topfirst, fixed, set_ch);
+                let actual = cur.height();
                 if actual > height {
                     height = actual;
                     restarted = true;
                     break;
                 }
-                child = cur.into_next();
+                child = cur.next();
             }
             if !restarted {
                 break;
             }
         }
     } else {
-        let old_height = fr.as_ref().height();
-        let mut child = fr.child_mut();
+        let old_height = fr.height();
+        let mut child = fr.child();
         if fixed {
             while let Some(cur) = child {
-                if !fixed_frame_live::<true>(cur.as_ref()) {
+                if !fixed_frame_live::<true>(cur) {
                     child = Some(cur);
                     break;
                 }
-                child = cur.into_next();
+                child = cur.next();
                 if child.is_none() {
                     return;
                 }
@@ -2995,8 +2849,8 @@ pub(super) fn frame_new_height_live(
         }
         if !topfirst {
             while let Some(cur) = child {
-                if cur.as_ref().next().is_some() {
-                    child = cur.into_next();
+                if cur.next().is_some() {
+                    child = cur.next();
                 } else {
                     child = Some(cur);
                     break;
@@ -3004,8 +2858,8 @@ pub(super) fn frame_new_height_live(
             }
             if fixed {
                 while let Some(cur) = child {
-                    if fixed_frame_live::<true>(cur.as_ref()) {
-                        child = cur.into_linked_mut::<FrameTag>(frame_field::PREV);
+                    if fixed_frame_live::<true>(cur) {
+                        child = cur.prev();
                     } else {
                         child = Some(cur);
                         break;
@@ -3015,30 +2869,20 @@ pub(super) fn frame_new_height_live(
         }
         let mut extra = height - old_height;
         if extra < 0 {
-            while let Some(mut cur) = child {
-                let minimum = frame_minimum_live::<true>(cur.as_ref(), None);
-                let old = cur.as_ref().height();
+            while let Some(cur) = child {
+                let minimum = frame_minimum_live::<true>(cur, None);
+                let old = cur.height();
                 if old + extra < minimum {
                     extra += old - minimum;
-                    frame_new_height_live(&mut cur, minimum, topfirst, fixed, set_ch);
+                    frame_new_height_live(cur, minimum, topfirst, fixed, set_ch);
                 } else {
-                    frame_new_height_live(&mut cur, old + extra, topfirst, fixed, set_ch);
+                    frame_new_height_live(cur, old + extra, topfirst, fixed, set_ch);
                     break;
                 }
                 child = Some(cur);
                 loop {
-                    child = child.and_then(|c| {
-                        if topfirst {
-                            c.into_next()
-                        } else {
-                            c.into_linked_mut::<FrameTag>(frame_field::PREV)
-                        }
-                    });
-                    if !fixed
-                        || !child
-                            .as_ref()
-                            .is_some_and(|c| fixed_frame_live::<true>(c.as_ref()))
-                    {
+                    child = child.and_then(|c| if topfirst { c.next() } else { c.prev() });
+                    if !fixed || !child.is_some_and(fixed_frame_live::<true>) {
                         break;
                     }
                 }
@@ -3047,53 +2891,30 @@ pub(super) fn frame_new_height_live(
                 }
             }
         } else if extra > 0
-            && let Some(mut cur) = child
+            && let Some(cur) = child
         {
-            let target = cur.as_ref().height() + extra;
-            frame_new_height_live(&mut cur, target, topfirst, fixed, set_ch);
+            let target = cur.height() + extra;
+            frame_new_height_live(cur, target, topfirst, fixed, set_ch);
         }
     }
     fr.set_height(height);
 }
 
-fn frame_new_height_opt(
-    fr: Option<LiveFrameMut<'_>>,
-    height: i32,
-    topfirst: bool,
-    fixed: bool,
-    set_ch: bool,
-) {
-    if let Some(mut fr_mut) = fr {
-        frame_new_height_live(&mut fr_mut, height, topfirst, fixed, set_ch);
-    }
-}
-export!(live_frame_mut reovim_frame_new_height, frame_new_height_opt, (height: i32, topfirst: bool, fixed: bool, set_ch: bool) -> ());
-
 /// Pure Safe Rust helper adjusting a frame's height by `n` and propagating up to ancestors.
-pub(super) fn frame_add_height_live(fr_mut: &mut LiveFrameMut<'_>, n: i32) {
-    let initial_height = fr_mut.as_ref().height();
+pub(super) fn frame_add_height_live(fr_mut: FrameId, n: i32) {
+    let initial_height = fr_mut.height();
     frame_new_height_live(fr_mut, initial_height + n, false, false, false);
-    let mut parent = fr_mut.linked_mut::<FrameTag>(frame_field::PARENT);
-    while let Some(mut cur) = parent {
-        let h = cur.as_ref().height();
+    let mut parent = fr_mut.parent();
+    while let Some(cur) = parent {
+        let h = cur.height();
         cur.set_height(h + n);
-        parent = cur.into_linked_mut::<FrameTag>(frame_field::PARENT);
+        parent = cur.parent();
     }
 }
 
-fn frame_add_height_opt(fr: Option<LiveFrameMut<'_>>, n: i32) {
-    if let Some(mut fr_mut) = fr {
-        frame_add_height_live(&mut fr_mut, n);
-    }
-}
-export!(live_frame_mut reovim_frame_add_height, frame_add_height_opt, (n: i32) -> ());
-fn frame_comp_pos_live(
-    fr: &mut reovim_base::typed_refs::LiveFrameMut<'_>,
-    row: &mut i32,
-    col: &mut i32,
-) {
-    let fr_height = fr.as_ref().height();
-    let fr_layout = fr.as_ref().layout_raw();
+fn frame_comp_pos_live(fr: FrameId, row: &mut i32, col: &mut i32) {
+    let fr_height = fr.height();
+    let fr_layout = fr.layout();
     if let Some(mut wp) = fr.win_mut() {
         if wp.as_ref().row() != *row || wp.as_ref().col() != *col {
             wp.set_row(*row);
@@ -3107,23 +2928,23 @@ fn frame_comp_pos_live(
         *col += wp.as_ref().width() + wp.as_ref().vsep();
     } else {
         let (startrow, startcol) = (*row, *col);
-        let mut child = fr.child_mut();
-        while let Some(mut c) = child {
-            if fr_layout == 1 {
+        let mut child = fr.child();
+        while let Some(c) = child {
+            if fr_layout == FrameLayout::Row {
                 *row = startrow;
             } else {
                 *col = startcol;
             }
-            frame_comp_pos_live(&mut c, row, col);
-            child = c.into_next();
+            frame_comp_pos_live(c, row, col);
+            child = c.next();
         }
     }
 }
 fn win_comp_pos() -> i32 {
     let mut row = tabline_height();
     let mut col = 0;
-    if let Some(mut top) = host::topframe_live_mut() {
-        frame_comp_pos_live(&mut top, &mut row, &mut col);
+    if let Some(top) = topframe() {
+        frame_comp_pos_live(top, &mut row, &mut col);
     }
     let mut wp = host::lastwin_live_mut();
     while let Some(mut win) = wp {
@@ -3169,27 +2990,23 @@ pub extern "C" fn reovim_min_rows_for_all_tabpages() -> i32 {
     min_rows_for_all_tabpages()
 }
 /// Pure Safe Rust recursive snapshot restore returning the saved focus window (if any).
-fn restore_snapshot_rec_live(
-    live_sn: LiveFrame<'_>,
-    mut live_fr: LiveFrameMut<'_>,
-) -> Option<WindowRef> {
+fn restore_snapshot_rec_live(live_sn: FrameId, live_fr: FrameId) -> Option<WindowRef> {
     let mut wp = None;
     let height = live_sn.height();
     let width = live_sn.width();
     live_fr.set_height(height);
     live_fr.set_width(width);
-    if live_fr.as_ref().layout_raw() == 0 {
-        frame_new_height_live(&mut live_fr, height, false, false, false);
-        frame_new_width_live(&mut live_fr, width, false, false);
-        wp = live_sn.win().map(LiveWindow::raw);
+    if live_fr.layout() == FrameLayout::Leaf {
+        frame_new_height_live(live_fr, height, false, false, false);
+        frame_new_width_live(live_fr, width, false, false);
+        wp = live_sn.win_ref();
     }
-    let child_found =
-        if let (Some(sn_child), Some(fr_child)) = (live_sn.child(), live_fr.child_mut()) {
-            restore_snapshot_rec_live(sn_child, fr_child)
-        } else {
-            None
-        };
-    if let (Some(sn_next), Some(fr_next)) = (live_sn.next(), live_fr.into_next())
+    let child_found = if let (Some(sn_child), Some(fr_child)) = (live_sn.child(), live_fr.child()) {
+        restore_snapshot_rec_live(sn_child, fr_child)
+    } else {
+        None
+    };
+    if let (Some(sn_next), Some(fr_next)) = (live_sn.next(), live_fr.next())
         && let Some(found) = restore_snapshot_rec_live(sn_next, fr_next)
     {
         wp = Some(found);
@@ -3205,14 +3022,12 @@ pub(super) fn restore_snapshot_live(index: i32, close: i32) {
     let Some(cur_tab) = host::curtab_live() else {
         return;
     };
-    if let (Some(live_sn), Some(live_fr)) =
-        (tab_snapshot_frame(cur_tab, index), host::topframe_live())
+    if let (Some(live_sn), Some(live_fr)) = (tab_snapshot_frame(cur_tab, index), topframe())
         && live_sn.width() == live_fr.width()
         && live_sn.height() == live_fr.height()
         && check_snapshot_rec_live(live_sn, live_fr)
-        && let Some(top_mut) = host::topframe_live_mut()
     {
-        let wp = restore_snapshot_rec_live(live_sn, top_mut);
+        let wp = restore_snapshot_rec_live(live_sn, live_fr);
         win_comp_pos();
         if let Some(target_win) = wp
             && close != 0
@@ -3241,7 +3056,6 @@ pub mod editor_state;
 pub mod eval_retired;
 pub mod ffi_bridge;
 pub mod frame;
-pub mod frame_store;
 pub mod retired;
 pub mod tabpage_store;
 pub mod win_store;
@@ -3412,11 +3226,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn set_topframe(ptr: *mut c_void) {
-        write_global(topframe(), ptr);
-    }
-
-    #[inline]
     pub(crate) fn set_first_win(ptr: *mut c_void) {
         write_global(first_win(), ptr);
     }
@@ -3581,16 +3390,6 @@ pub mod host {
     #[inline]
     pub fn lastused_tab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
         live_global(lastused_tab())
-    }
-
-    #[inline]
-    pub fn topframe_live<'a>() -> Option<reovim_base::typed_refs::LiveFrame<'a>> {
-        live_global(topframe())
-    }
-
-    #[inline]
-    pub fn topframe_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveFrameMut<'a>> {
-        live_global_mut(topframe())
     }
 
     #[inline]
@@ -3855,9 +3654,8 @@ pub use frame::{
 pub use frame::{
     reovim_check_split_disallowed_err, reovim_clear_float_config, reovim_merge_win_config,
     reovim_win_append, reovim_win_float_find_altwin, reovim_win_new_float, reovim_win_remove,
-    reovim_win_set_minimal_style, reovim_win_split_ins, reovim_win_valid_any_tab,
-    reovim_window_layout_locked_err, reovim_winframe_find_altwin, reovim_winframe_remove,
-    reovim_winframe_restore,
+    reovim_win_set_minimal_style, reovim_win_valid_any_tab, reovim_window_layout_locked_err,
+    reovim_winframe_find_altwin, reovim_winframe_remove, win_split_ins, winframe_restore,
 };
 
 pub use frame::reovim_wipe_buffer;

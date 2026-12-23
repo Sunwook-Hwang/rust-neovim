@@ -11,7 +11,7 @@ use core::{
     ptr,
 };
 use reovim_base::SyncCell;
-use reovim_base::typed_refs::{LiveBuffer, LiveExarg, LiveFrame, LiveWindow, buf, exarg, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveExarg, LiveWindow, buf, exarg, win};
 use std::ffi::CString;
 
 const NVIM_VERSION_MAJOR: c_int = 0;
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
 pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
     let laststatus = crate::value::window::host::last_status_val();
     let frame_height = if laststatus > 1 {
-        crate::value::window::host::topframe_live().map_or(0, LiveFrame::height)
+        reovim_base::frame_store::topframe().map_or(0, reovim_base::arena::FrameId::height)
     } else {
         0
     };

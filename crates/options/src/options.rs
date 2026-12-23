@@ -3333,12 +3333,16 @@ option_cb!(reovim_did_set_laststatus, (args:*mut OptionSet) -> *const u8, {
     let old = (*args).old.number;
     let new = (*args).new.number;
     if new == 3 && old != 3 {
-        crate::value::window::reovim_frame_new_height(*crate::value::window::host::topframe(),load::<i32>(*crate::value::window::host::topframe(),crate::value::window::FRAME_HEIGHT)-STATUS_HEIGHT,false,false,false);
+        if let Some(top) = reovim_base::frame_store::topframe() {
+            crate::value::window::frame_new_height_live(top, top.height() - STATUS_HEIGHT, false, false, false);
+        }
         crate::value::window::reovim_win_comp_pos();
         reovim_base::editor_globals::set_clear_cmdline(true);
     }
     if old == 3 && new != 3 {
-        crate::value::window::reovim_frame_new_height(*crate::value::window::host::topframe(),load::<i32>(*crate::value::window::host::topframe(),crate::value::window::FRAME_HEIGHT)+STATUS_HEIGHT,false,false,false);
+        if let Some(top) = reovim_base::frame_store::topframe() {
+            crate::value::window::frame_new_height_live(top, top.height() + STATUS_HEIGHT, false, false, false);
+        }
         crate::value::window::reovim_win_comp_pos();
     }
     crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf();
@@ -3350,7 +3354,7 @@ option_cb!(reovim_did_set_cmdheight, (args:*mut OptionSet) -> *const u8, {
     let maximum = *crate::value::window::host::rows() as i64 - crate::value::window::control::min_rows(*crate::value::window::host::current_tab()) as i64 + 1;
     if *crate::value::window::host::command_height() > maximum { *crate::value::window::host::command_height().cast_mut() = *crate::value::window::host::rows() as i64 - crate::value::window::control::min_rows(*crate::value::window::host::current_tab()) as i64 + 1; }
     if (*crate::value::window::host::command_height() != (*args).old.number
-        || (crate::value::window::reovim_tabline_height()+crate::value::window::reovim_global_stl_height()+load::<i32>(*crate::value::window::host::topframe(),crate::value::window::FRAME_HEIGHT)) as i64 != *crate::value::window::host::rows() as i64 - *crate::value::window::host::command_height())
+        || (crate::value::window::reovim_tabline_height()+crate::value::window::reovim_global_stl_height()+reovim_base::frame_store::topframe().map_or(0, reovim_base::arena::FrameId::height)) as i64 != *crate::value::window::host::rows() as i64 - *crate::value::window::host::command_height())
         && reovim_base::editor_globals::full_screen() { crate::value::window::reovim_command_height(); }
     ptr::null()
 });

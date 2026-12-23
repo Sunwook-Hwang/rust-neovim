@@ -26,10 +26,6 @@ pub(crate) const VIRTUALEDIT_BLOCK: u32 = 5;
 pub(crate) const MATCH_NEXT: usize = 0;
 /// `offsetof(matchitem_T, mit_match.regprog)`
 pub(crate) const MATCH_PROGRAM: usize = 24;
-/// `FR_LEAF`
-pub(crate) const FRAME_LEAF: i32 = 0;
-/// `FR_ROW`
-pub(crate) const FRAME_ROW: i32 = 1;
 /// `&p_icon`
 pub(crate) const ICON: *const i32 = crate::startup::globals_retired::p_icon
     .get()

@@ -976,7 +976,6 @@ use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
 use crate::startup::globals_retired::prevwin;
-use crate::startup::globals_retired::topframe;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
@@ -1130,10 +1129,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn acd() -> *const i32 {
         super::p_acd.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn topframe() -> *mut *mut c_void {
-        super::topframe.get().cast()
     }
     #[inline(always)]
     pub fn min_height() -> *const i64 {

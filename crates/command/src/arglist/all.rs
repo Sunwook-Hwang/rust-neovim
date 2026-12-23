@@ -266,12 +266,9 @@ fn move_open(s: &mut State, i: i32, a: &AllCfg) -> bool {
                     .read(reovim_state::typed_refs::win::FLOATING)
                 {
                     let parent = |win| {
-                        load::<*mut c_void>(
-                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                                .read(reovim_state::typed_refs::win::FRAME)
-                                .cast(),
-                            crate::value::window::FRAME_PARENT,
-                        )
+                        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .read(reovim_state::typed_refs::win::FRAME)
+                            .and_then(|frame| frame.parent())
                     };
                     if parent(win) != parent(*crate::value::window::host::current_win()) {
                         (a.command_error)(false);
