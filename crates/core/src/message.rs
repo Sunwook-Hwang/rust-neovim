@@ -1116,7 +1116,12 @@ fn unicode_cells_slice(bytes: &[u8]) -> i32 {
     }
 }
 
-fn outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
+fn outtrans_bytes(text: &[u8], highlight: i32, history: bool) -> i32 {
+    outtrans_part(text, highlight, history, text.is_empty())
+}
+/// Prints `bytes`, a part of a message text; it may be empty although the text is not.
+/// Only an empty text (`empty_text`) is shown to an ext_messages UI as an "empty" message.
+fn outtrans_part(bytes: &[u8], highlight: i32, history: bool, empty_text: bool) -> i32 {
     let mut result = 0;
     let mut pos = 0usize;
     let mut plain = 0usize;
@@ -1173,7 +1178,7 @@ fn outtrans_bytes(bytes: &[u8], highlight: i32, history: bool) -> i32 {
         }
     }
     if (pos > plain || plain == 0) && !reovim_base::editor_globals::got_int() {
-        deliver_bytes(&bytes[plain..pos], highlight, history, bytes.is_empty());
+        deliver_bytes(&bytes[plain..pos], highlight, history, empty_text);
     }
     reovim_base::editor_globals::set_got_int(reovim_base::editor_globals::got_int() | saved);
     result
@@ -1374,7 +1379,7 @@ export!(reovim_msg_outtrans_len,(text:*const u8,length:i32,highlight:i32,history
         0
     } else {
         let slice = core::slice::from_raw_parts(text, length as usize);
-        outtrans_bytes(slice, highlight, history)
+        outtrans_part(slice, highlight, history, length == 0 && *text == 0)
     }
 });
 export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*const u8, {
@@ -3317,7 +3322,7 @@ fn multiline_bytes(bytes: &[u8], highlight: i32, interrupt: bool, history: bool,
             return;
         }
         if matches!(b, b'\n' | b'\t' | b'\r' | 7) {
-            outtrans_bytes(&bytes[chunk_start..i], highlight, history);
+            outtrans_part(&bytes[chunk_start..i], highlight, history, false);
             if b != b'\t' && *clear {
                 if reovim_base::editor_globals::msg_silent() == 0 {
                     clear_eos();
