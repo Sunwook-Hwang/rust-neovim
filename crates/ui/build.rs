@@ -18,6 +18,8 @@ fn main() {
     let ui_lib_rs = manifest_dir.join("src/lib.rs");
     let spec_root = manifest_dir.join("../../spec");
 
+    link_unit_tests();
+
     println!("cargo:rerun-if-changed=build.rs");
     for rel in [
         "../core/build_codegen/mod.rs",
@@ -77,5 +79,34 @@ fn main() {
             "#[unsafe(no_mangle)]\npub static method_handlers: SyncHandlers<0> = SyncHandlers([]);\npub(super) static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\npub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n",
         )
         .expect("write stub api_dispatch_wrappers.rs");
+    }
+}
+
+/// Functions of the layers above this crate whose address is in one of its static tables. The macOS
+/// loader wants an address for them when the test binary starts; every other missing function is
+/// looked up at its first call.
+const TABLE_UPCALLS: [&str; 7] = [
+    "did_set_runtimepackpath",
+    "ex_doautoall",
+    "ex_trust",
+    "f_getscriptinfo",
+    "f_getstacktrace",
+    "reovim_upcall_ev_ac_getnextac",
+    "reovim_upcall_rt_getsourceline",
+];
+
+/// The unit tests link this crate without the layers above it, libuv and LuaJIT, which only the
+/// final binary has. Their symbols stay unresolved, so a test that calls one of them crashes.
+/// The arguments are for this crate's own link steps only: they never reach the `rvi` link.
+fn link_unit_tests() {
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => {
+            println!("cargo:rustc-link-arg=-Wl,-undefined,dynamic_lookup");
+            for name in TABLE_UPCALLS {
+                println!("cargo:rustc-link-arg=-Wl,-alias,_rust_eh_personality,_{name}");
+            }
+        }
+        Ok("linux") => println!("cargo:rustc-link-arg=-Wl,--unresolved-symbols=ignore-all"),
+        _ => {}
     }
 }

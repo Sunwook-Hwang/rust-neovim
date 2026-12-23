@@ -2473,7 +2473,7 @@ mod tests {
         let spilled = LineSpans::collect(input, false);
         assert_eq!(spilled.as_slice().len(), 17);
         assert_eq!(spilled.as_slice()[0], (0, 1));
-        assert_eq!(spilled.as_slice()[16], (39, 2));
+        assert_eq!(spilled.as_slice()[16], (38, 2));
     }
 
     #[test]

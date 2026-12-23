@@ -919,6 +919,8 @@ mod tests {
         assert_eq!(hl.cterm_bg_color, 3);
         assert_eq!(hl.rgb_ae_attr, pen.flags);
 
+        fg.type_ = COLOR_DEFAULT_FG;
+        bg.type_ = COLOR_DEFAULT_BG;
         let default_pen = resolve_pen(
             &highlight,
             &color_set,

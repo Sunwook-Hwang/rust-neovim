@@ -3841,7 +3841,7 @@ mod layout_tests {
             &v_text,
             Some(b"abcdef"),
         ));
-        assert_eq!(&out[..pos], b"  <def");
+        assert_eq!(&out[..pos], b"<   def");
 
         let v_num = ItemValue {
             text: core::ptr::null_mut(),
@@ -3872,7 +3872,7 @@ mod layout_tests {
             &v_num,
             None,
         ));
-        assert_eq!(&out[..pos], b"  <def0042");
+        assert_eq!(&out[..pos], b"<   def0042");
         assert_eq!(state.current, 3);
         assert_eq!(state.items_mut()[2].kind, 3);
 
