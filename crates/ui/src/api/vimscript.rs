@@ -1,23 +1,27 @@
 //! Vimscript API execution and AST object conversion share canonical Rust owners.
 use super::helpers::{try_enter as begin, try_leave as end};
-use super::{converter, helpers};
+use super::{
+    converter, helpers,
+    parsed_expression::{self, Content, Parsed},
+};
 use crate::{
-    allocation::{self, Arena},
+    allocation::Arena,
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair as Pair, ApiString as String,
     },
+    event_args::ApiValue,
     garray::{self, GArray},
     runtime::reovim_do_source_str as source_text,
     script::api_object::{boolean, cstring, dictionary, integer, string},
     value::{
-        self, Dict as VimDict, Value,
+        Value,
         expression::evaluator::{self, EvalArg},
-        typval_retired::entry_tv_clear as clear,
     },
-    viml::{self, expressions as ast},
+    viml::expressions as ast,
 };
-use core::{cell::Cell, ffi::CStr, mem::MaybeUninit, ptr};
+use core::{cell::Cell, ffi::CStr, ptr};
+use reovim_features::safe_facade::TypvalRef;
 
 #[repr(C)]
 pub struct ExecOptions {
@@ -211,20 +215,13 @@ pub(crate) fn exec_impl(id: u64, src: String, o: &ExecOptions, e: &mut Error) ->
 fn exec(id: u64, src: String, o: &ExecOptions, e: &mut Error) -> Dict {
     let text = exec_impl(id, src, o, e);
     if e.kind == -1 && o.output {
-        // SAFETY: Allocates a 1-entry heap `Dict` and writes its single `"output"` pair.
         // This result is heap-owned and `free_dict` frees its keys too;
         // AST arena dictionaries below deliberately use borrowed static keys.
-        unsafe {
-            let mut d = helpers::arena_dict(ptr::null_mut(), 1);
-            let key = helpers::arena_string(ptr::null_mut(), borrowed(c"output"));
-            let slot = core::slice::from_raw_parts_mut(d.items, 1);
-            slot[0] = Pair {
-                key,
-                value: string(text),
-            };
-            d.size = 1;
-            return d;
-        }
+        let output = Pair {
+            key: helpers::arena_bytes(None, b"output"),
+            value: string(text),
+        };
+        return helpers::arena_dict_of(None, 1, &[output]);
     }
     helpers::empty_dict()
 }
@@ -259,13 +256,6 @@ const fn empty_value() -> Value {
     }
 }
 
-fn clear_value(v: &mut Value) {
-    // SAFETY: `v` is an initialized Vimscript `Value` on the main editor thread.
-    unsafe {
-        clear(v);
-    }
-}
-
 /// RAII owner that clears a Vimscript `Value` (`typval_T`) on drop when `must_free` is set.
 struct OwnedValue {
     value: Value,
@@ -284,20 +274,18 @@ impl OwnedValue {
 impl Drop for OwnedValue {
     fn drop(&mut self) {
         if self.must_free {
-            clear_value(&mut self.value);
+            self.value.clear();
         }
     }
 }
 
-/// Evaluates an expression `Object` (`kind == 4`) into an owned `Value` via `reovim_eval0`.
-fn eval_expr_to_value(expr_obj: Object, format_error: bool, e: &mut Error) -> Option<OwnedValue> {
+/// Evaluates the expression `expr` into an owned `Value` via `reovim_eval0`.
+fn eval_expr_to_value(expr: &String, format_error: bool, e: &mut Error) -> Option<OwnedValue> {
     let mut owned = OwnedValue::new(true);
     let mut s = helpers::TryState::default();
     begin(&mut s);
-    // SAFETY: Caller passes a valid string `ApiObject` (`kind == 4`) and `EVALARG_EVALUATE` is live
-    // on the main editor thread.
-    let (ok, expr_slice) = unsafe {
-        let expr = expr_obj.data.string;
+    // SAFETY: an API string is NUL-terminated and `EVALARG_EVALUATE` is live on the main editor thread.
+    let ok = unsafe {
         let ok = evaluator::reovim_eval0(
             expr.data,
             &mut owned.value,
@@ -312,12 +300,7 @@ fn eval_expr_to_value(expr_obj: Object, format_error: bool, e: &mut Error) -> Op
                 .cast::<EvalArg>(),
             ptr::null_mut(),
         );
-        let expr_bytes = if ok == 0 && format_error && !expr.data.is_null() {
-            helpers::bytes(expr.data)
-        } else {
-            &[][..]
-        };
-        (ok, expr_bytes)
+        ok
     };
     end(&s, e);
     if e.kind != -1 {
@@ -326,7 +309,7 @@ fn eval_expr_to_value(expr_obj: Object, format_error: bool, e: &mut Error) -> Op
     if ok == 0 {
         if format_error {
             let mut message = [0u8; EVAL_ERROR_BUF_LEN];
-            let message_len = format_eval_error(expr_slice, &mut message);
+            let message_len = format_eval_error(helpers::text_bytes(expr), &mut message);
             helpers::set_error(e, 0, &message[..message_len]);
         } else {
             assert!(ok != 0);
@@ -338,96 +321,97 @@ fn eval_expr_to_value(expr_obj: Object, format_error: bool, e: &mut Error) -> Op
 
 fn eval(expr: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
     let _depth = enter_depth_and_reset(VimscriptDepthKind::Eval);
-    let Some(mut owned) = eval_expr_to_value(string(expr), true, e) else {
+    let Some(mut owned) = eval_expr_to_value(&expr, true, e) else {
         return helpers::nil();
     };
     converter::vim_to_object(&mut owned.value, a, false)
 }
 
-/// Invoke a Vimscript function directly with caller-owned `Value` (`typval_T`) arguments.
-///
-/// # Safety
-/// Must be called on the main editor thread. `name` must be a valid NUL-terminated
-/// byte slice (`name.data` NUL-terminated at `name.size`), `values` must point to `count`
-/// initialized `Value` slots (`count <= 20`) followed by a `VAR_UNKNOWN` (`kind == 0`)
-/// sentinel at `values[count]`, `out` must point to writable `Value` memory,
-/// and `e` must point to an initialized `Error` (`kind == -1`).
-pub unsafe fn call_function_typvals(
-    name: String,
-    values: *mut Value,
+/// Arguments of one Vimscript call, cleared last to first.
+struct CallArgs {
+    /// The slot after the last argument keeps its unknown kind, which ends the list.
+    values: [Value; MAX_CALL_ARGS + 1],
     count: usize,
-    selfdict: *mut VimDict,
-    out: *mut Value,
-    e: *mut Error,
-) {
+}
+
+const MAX_CALL_ARGS: usize = 20;
+
+impl CallArgs {
+    const fn new() -> Self {
+        Self {
+            values: [empty_value(); MAX_CALL_ARGS + 1],
+            count: 0,
+        }
+    }
+
+    /// Converts `args`, or returns false when they are too many for one call.
+    fn fill(&mut self, args: &[Object]) -> bool {
+        if args.len() > MAX_CALL_ARGS {
+            return false;
+        }
+        for (value, &item) in self.values.iter_mut().zip(args) {
+            let mut item = item;
+            converter::object_to_vim(&mut item, value, false);
+        }
+        self.count = args.len();
+        true
+    }
+}
+
+impl Drop for CallArgs {
+    fn drop(&mut self) {
+        self.values[..self.count]
+            .iter_mut()
+            .rev()
+            .for_each(Value::clear);
+    }
+}
+
+fn call(
+    name: &String,
+    args: &Array,
+    selfdict: Option<&mut Value>,
+    a: Option<&mut Arena>,
+    e: &mut Error,
+) -> Object {
+    let mut values = CallArgs::new();
+    if !values.fill(helpers::array_items(args)) {
+        helpers::set_error(e, 1, b"Function called with too many arguments");
+        return helpers::nil();
+    }
+    let mut out = OwnedValue::new(true);
     let _depth = enter_depth_and_reset(VimscriptDepthKind::Call);
     let mut execution = evaluator::FuncExec::evaluated();
     let line = cursor_line();
     execution.firstline = line;
     execution.lastline = line;
-    execution.selfdict = selfdict;
+    let selfdict = selfdict.filter(|value| value.as_dict().is_some());
     let mut s = helpers::TryState::default();
     begin(&mut s);
-    // SAFETY: Caller upholds the documented main-thread `Value`, `name`, `out`, and `e` contracts.
+    // SAFETY: `name` is an API string, and an unknown value follows the `count` arguments; the
+    // arguments, `out` and the value that holds the dictionary stay borrowed until the call returns.
     unsafe {
-        *out = empty_value();
+        if let Some(value) = selfdict {
+            execution.selfdict = value.data.dict;
+        }
         evaluator::userfunc::reovim_user_call_func(
             name.data,
             name.size as i32,
-            out,
-            count as i32,
-            values,
+            &mut out.value,
+            values.count as i32,
+            values.values.as_mut_ptr(),
             &mut execution,
         );
-        end(&s, &mut *e);
     }
-}
-
-fn call(
-    name: String,
-    args: Array,
-    selfdict: Option<&mut VimDict>,
-    a: Option<&mut Arena>,
-    e: &mut Error,
-) -> Object {
-    if args.size > 20usize {
-        helpers::set_error(e, 1, b"Function called with too many arguments");
-        return helpers::nil();
-    }
-    let selfdict: *mut VimDict = selfdict.map_or(ptr::null_mut(), core::ptr::from_mut);
-    let mut values = [empty_value(); 21];
-    let mut out = OwnedValue::new(true);
-    // SAFETY: `name`/`args` are valid API values (`args.size <= 20` is checked above),
-    // `values` has 21 slots leaving a `VAR_UNKNOWN` sentinel at `values[args.size]`, and `selfdict`/`e` are valid.
-    unsafe {
-        if args.size > 0 && !args.items.is_null() {
-            for (v, &item) in values
-                .iter_mut()
-                .zip(core::slice::from_raw_parts(args.items, args.size))
-            {
-                let mut item = item;
-                converter::object_to_vim(&mut item, v, false);
-            }
-        }
-        call_function_typvals(
-            name,
-            values.as_mut_ptr(),
-            args.size,
-            selfdict,
-            &mut out.value,
-            e,
-        );
-    }
-    let result = if e.kind == -1 {
+    end(&s, e);
+    if e.kind == -1 {
         converter::vim_to_object(&mut out.value, a, false)
     } else {
         helpers::nil()
-    };
-    values[..args.size].iter_mut().rev().for_each(clear_value);
-    result
+    }
 }
 
-fn call_function(name: String, args: Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
+fn call_function(name: &String, args: &Array, a: Option<&mut Arena>, e: &mut Error) -> Object {
     call(name, args, None, a, e)
 }
 
@@ -439,59 +423,55 @@ fn format_prefixed_error(prefix: &[u8], name: &[u8], e: &mut Error) {
 }
 
 fn call_dict(
-    input: Object,
+    mut input: Object,
     mut name: String,
-    args: Array,
+    args: &Array,
     a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Object {
-    let owned = match input.kind {
-        4 => match eval_expr_to_value(input, false, e) {
-            Some(v) => v,
+    let (mut owned, is_expression) = match ApiValue::decode(&input) {
+        Some(ApiValue::String(expr)) => match eval_expr_to_value(expr, false, e) {
+            Some(v) => (v, true),
             None => return helpers::nil(),
         },
-        6 => {
-            let mut input = input;
+        Some(ApiValue::Dict(_)) => {
             let mut v = OwnedValue::new(false);
             converter::object_to_vim(&mut input, &mut v.value, false);
-            v
+            (v, false)
         }
         _ => {
             helpers::expect_cstr_bytes(e, c"dict argument", b"String or Dict", None);
             return helpers::nil();
         }
     };
-    // SAFETY: `owned.value` is a live `Value` (`kind == 5` selects `data.dict`), `name` is a valid
-    // `ApiString`, and `selfdict` remains valid until `owned` drops after `call`.
-    let selfdict_ref = unsafe {
-        let selfdict = owned.value.data.dict;
-        if owned.value.kind != 5 || selfdict.is_null() {
-            helpers::set_error(e, 1, b"dict not found");
-            return helpers::nil();
-        }
-        if !name.data.is_null() && name.size > 0 && input.kind != 6 {
-            let item = value::reovim_tv_dict_find(selfdict, name.data, name.size as isize);
-            if item.is_null() {
-                format_prefixed_error(b"Not found: ", helpers::bytes(name.data), e);
-                return helpers::nil();
-            }
-            if (*item).value.kind == 9 {
-                helpers::set_error(e, 1, b"partial function not supported");
-                return helpers::nil();
-            }
-            if (*item).value.kind != 3 {
-                format_prefixed_error(b"Not a function: ", helpers::bytes(name.data), e);
-                return helpers::nil();
-            }
-            name = cstring((*item).value.data.string);
-        }
-        if name.data.is_null() || name.size < 1 {
-            helpers::set_error(e, 1, b"Invalid function name: (empty)");
-            return helpers::nil();
-        }
-        selfdict.as_mut()
+    let Some(dict) = owned.value.as_dict() else {
+        helpers::set_error(e, 1, b"dict not found");
+        return helpers::nil();
     };
-    call(name, args, selfdict_ref, a, e)
+    let key = helpers::string_bytes(&name);
+    if is_expression && !key.is_empty() {
+        let Some(function) = dict.find_value(key) else {
+            format_prefixed_error(b"Not found: ", helpers::text_bytes(&name), e);
+            return helpers::nil();
+        };
+        if function.kind == 9 {
+            helpers::set_error(e, 1, b"partial function not supported");
+            return helpers::nil();
+        }
+        if function.kind != 3 {
+            format_prefixed_error(b"Not a function: ", helpers::text_bytes(&name), e);
+            return helpers::nil();
+        }
+        // The dictionary keeps the name alive until `owned` is dropped after the call.
+        name = TypvalRef::from_ref(function)
+            .as_func_name()
+            .map_or_else(helpers::empty_string, borrowed);
+    }
+    if name.size == 0 {
+        helpers::set_error(e, 1, b"Invalid function name: (empty)");
+        return helpers::nil();
+    }
+    call(&name, args, Some(&mut owned.value), a, e)
 }
 
 /// Pure Safe Rust parser for `nvim_parse_expression` flag string (`"m"`, `"E"`, `"l"`).
@@ -517,16 +497,6 @@ fn parse_viml_flags(flags: &[u8]) -> Result<i32, Vec<u8>> {
         }
     }
     Ok(bits)
-}
-
-/// Pure Safe Rust exact key count for an AST node dictionary produced by `nvim_parse_expression`.
-const fn ast_node_dict_capacity(kind: i32, has_children: bool) -> usize {
-    3 + (has_children as usize)
-        + (matches!(kind, 11 | 36) as usize)
-        + (matches!(kind, 11 | 12 | 36 | 37) as usize)
-        + ((kind == 4) as usize)
-        + 3 * ((kind == 21) as usize)
-        + (matches!(kind, 24 | 25 | 26 | 27 | 38) as usize)
 }
 
 const AST_NODE_TYPES: [&CStr; 39] = [
@@ -611,263 +581,149 @@ fn asgn_type_name(kind: i32) -> &'static CStr {
         .unwrap_or_else(|| panic!("invalid VimL assignment kind: {kind}"))
 }
 
-struct AstFrame {
-    node: *mut ast::Node,
-    children_len: Option<usize>,
+/// The dictionary of one node, whose children are already converted. `pairs` is scratch space.
+fn ast_node_dict(
+    node: &ast::Node,
+    children: &[Object],
+    pairs: &mut Vec<Pair>,
+    mut a: Option<&mut Arena>,
+) -> Object {
+    pairs.clear();
+    if !children.is_empty() {
+        let children = helpers::arena_array_of(a.as_deref_mut(), children);
+        pairs.push(helpers::pair(c"children", array(children)));
+    }
+    let start = [
+        integer(node.start.line as i64),
+        integer(node.start.column as i64),
+    ];
+    pairs.extend([
+        helpers::pair(c"type", string(borrowed(ast_node_type_name(node.kind)))),
+        helpers::pair(
+            c"start",
+            array(helpers::arena_array_of(a.as_deref_mut(), &start)),
+        ),
+        helpers::pair(c"len", integer(node.length as i64)),
+    ]);
+    let mut text = |bytes| string(helpers::arena_bytes(a.as_deref_mut(), bytes));
+    match Content::of(node) {
+        Content::Text(value) => pairs.push(helpers::pair(c"svalue", text(value))),
+        Content::Option { scope, name } | Content::Identifier { scope, name } => pairs.extend([
+            helpers::pair(c"scope", integer(scope.into())),
+            helpers::pair(c"ident", text(name)),
+        ]),
+        Content::Key(name) | Content::Environment(name) => {
+            pairs.push(helpers::pair(c"ident", text(name)));
+        }
+        Content::Register(name) => pairs.push(helpers::pair(c"name", integer(name.into()))),
+        Content::Comparison {
+            kind,
+            case,
+            inverted,
+        } => pairs.extend([
+            helpers::pair(c"cmp_type", string(borrowed(cmp_type_name(kind)))),
+            helpers::pair(c"ccs_strategy", string(borrowed(ccs_strategy_name(case)))),
+            helpers::pair(c"invert", boolean(inverted)),
+        ]),
+        Content::Float(floating) => pairs.push(helpers::pair(
+            c"fvalue",
+            Object {
+                kind: 3,
+                data: ApiData { floating },
+            },
+        )),
+        Content::Integer(number) => pairs.push(helpers::pair(
+            c"ivalue",
+            integer(i64::try_from(number).unwrap_or(i64::MAX)),
+        )),
+        Content::Assignment(0) => {
+            pairs.push(helpers::pair(
+                c"augmentation",
+                string(helpers::empty_string()),
+            ));
+        }
+        Content::Assignment(kind) => pairs.push(helpers::pair(
+            c"augmentation",
+            string(borrowed(asgn_type_name(kind))),
+        )),
+        Content::None => {}
+    }
+    dictionary(helpers::arena_dict_of(a, pairs.len(), pairs))
+}
+
+/// The tree below `root` as nested dictionaries. It walks with a stack of its own, because the
+/// nesting of an expression has no limit.
+fn ast_dict(root: Option<&ast::Node>, mut a: Option<&mut Arena>) -> Object {
+    // A node is visited first to push its children, then with their count to be converted.
+    let mut stack: Vec<_> = root.map(|root| (root, None)).into_iter().collect();
+    let mut values: Vec<Object> = Vec::new();
+    let mut pairs = Vec::new();
+    while let Some((node, children)) = stack.pop() {
+        let Some(count) = children else {
+            let node_at = stack.len();
+            stack.push((node, None));
+            stack.extend(parsed_expression::children(node).map(|child| (child, None)));
+            let children = &mut stack[node_at + 1..];
+            children.reverse();
+            stack[node_at].1 = Some(stack.len() - node_at - 1);
+            continue;
+        };
+        let first = values.len() - count;
+        let value = ast_node_dict(node, &values[first..], &mut pairs, a.as_deref_mut());
+        values.truncate(first);
+        values.push(value);
+    }
+    values.pop().unwrap_or_else(helpers::nil)
 }
 
 fn parse(
-    expr: String,
-    flags: String,
+    expr: &String,
+    flags: &String,
     highlight: bool,
     mut a: Option<&mut Arena>,
     e: &mut Error,
 ) -> Dict {
-    // SAFETY: `expr`/`flags` are valid API strings, `a` is an optional live `Arena`,
-    // and `viml`/`ast` FFI calls run synchronously on the main editor thread.
-    unsafe {
-        let flag_bytes = helpers::string_bytes(&flags);
-        let bits = match parse_viml_flags(flag_bytes) {
-            Ok(b) => b,
-            Err(text) => {
-                helpers::set_error(e, 1, &text);
-                return helpers::empty_dict();
-            }
-        };
-        let lines = [
-            viml::Line {
-                data: expr.data,
-                size: expr.size,
-                allocated: false,
-            },
-            viml::Line {
-                data: ptr::null(),
-                size: 0,
-                allocated: false,
-            },
+    let bits = match parse_viml_flags(helpers::string_bytes(flags)) {
+        Ok(bits) => bits,
+        Err(text) => {
+            helpers::set_error(e, 1, &text);
+            return helpers::empty_dict();
+        }
+    };
+    let parsed = Parsed::new(helpers::string_bytes(expr), bits, highlight);
+    let mut pairs: Vec<Pair> = Vec::with_capacity(4);
+    pairs.push(helpers::pair(c"len", integer(parsed.length as i64)));
+    if let Some(error) = &parsed.error {
+        let mut text = |bytes| string(helpers::arena_bytes(a.as_deref_mut(), bytes));
+        let error = [
+            helpers::pair(c"message", text(error.message.to_bytes())),
+            helpers::pair(c"arg", text(error.argument)),
         ];
-        let mut line_cursor = lines.as_ptr();
-        let mut colors = MaybeUninit::<viml::Vector<viml::Highlight, 16>>::uninit();
-        viml::initialize(colors.as_mut_ptr());
-        let mut state = MaybeUninit::<viml::State>::uninit();
-        viml::reovim_viml_init(
-            state.as_mut_ptr(),
-            viml::reovim_viml_simple_line,
-            ptr::addr_of_mut!(line_cursor).cast(),
-            if highlight {
-                colors.as_mut_ptr()
-            } else {
-                ptr::null_mut()
-            },
-        );
-        let mut tree = ast::reovim_viml_parse(state.as_mut_ptr(), bits);
-        let mut ret_pairs: Vec<Pair> = Vec::with_capacity(4);
-        let pos = (*state.as_ptr()).position;
-        ret_pairs.push(helpers::pair(
-            c"len",
-            integer(if pos.line == 1 { expr.size } else { pos.column } as i64),
-        ));
-        if !tree.error.message.is_null() {
-            let msg = string(helpers::arena_bytes(
-                a.as_deref_mut(),
-                helpers::bytes(tree.error.message),
-            ));
-            let arg_bytes = if tree.error.argument.is_null() || tree.error.length <= 0 {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(tree.error.argument, tree.error.length as usize)
-            };
-            let arg = string(helpers::arena_bytes(a.as_deref_mut(), arg_bytes));
-            let err_dict = helpers::arena_dict_of(
-                a.as_deref_mut(),
-                2,
-                &[helpers::pair(c"message", msg), helpers::pair(c"arg", arg)],
-            );
-            ret_pairs.push(helpers::pair(c"error", dictionary(err_dict)));
-        }
-        if highlight {
-            let colors_ref = &*colors.as_ptr();
-            let hl_items = if colors_ref.items.is_null() || colors_ref.size == 0 {
-                &[][..]
-            } else {
-                core::slice::from_raw_parts(colors_ref.items, colors_ref.size)
-            };
-            let mut hl_rows = Vec::with_capacity(hl_items.len());
-            for &v in hl_items {
-                let row = [
-                    integer(v.start.line as i64),
-                    integer(v.start.column as i64),
-                    integer(v.end as i64),
-                    string(cstring(v.group)),
-                ];
-                hl_rows.push(array(helpers::arena_array_of(a.as_deref_mut(), &row)));
-            }
-            ret_pairs.push(helpers::pair(
-                c"highlight",
-                array(helpers::arena_array_of(a.as_deref_mut(), &hl_rows)),
-            ));
-        }
-        viml::destroy(colors.as_mut_ptr());
-
-        let mut stack: Vec<AstFrame> = Vec::with_capacity(16);
-        let mut values: Vec<Object> = Vec::with_capacity(16);
-        if !tree.root.is_null() {
-            stack.push(AstFrame {
-                node: tree.root,
-                children_len: None,
-            });
-            tree.root = ptr::null_mut();
-        }
-        while let Some(frame) = stack.pop() {
-            let node = frame.node;
-            if frame.children_len.is_none() && !(*node).children.is_null() {
-                let mut child_ptrs = Vec::with_capacity(2);
-                let mut child = (*node).children;
-                while !child.is_null() {
-                    child_ptrs.push(child);
-                    child = (*child).next;
-                }
-                stack.push(AstFrame {
-                    node,
-                    children_len: Some(child_ptrs.len()),
-                });
-                for &c in child_ptrs.iter().rev() {
-                    stack.push(AstFrame {
-                        node: c,
-                        children_len: None,
-                    });
-                }
-                continue;
-            }
-            let kind = (*node).kind;
-            let has_children = frame.children_len.is_some();
-            let capacity = ast_node_dict_capacity(kind, has_children);
-            let mut pairs: Vec<Pair> = Vec::with_capacity(capacity);
-            if let Some(count) = frame.children_len {
-                let start_idx = values.len() - count;
-                let children = helpers::arena_array_of(a.as_deref_mut(), &values[start_idx..]);
-                values.truncate(start_idx);
-                pairs.push(helpers::pair(c"children", array(children)));
-            }
-            pairs.push(helpers::pair(
-                c"type",
-                string(borrowed(ast_node_type_name(kind))),
-            ));
-            let start = [
-                integer((*node).start.line as i64),
-                integer((*node).start.column as i64),
-            ];
-            pairs.push(helpers::pair(
-                c"start",
-                array(helpers::arena_array_of(a.as_deref_mut(), &start)),
-            ));
-            pairs.push(helpers::pair(c"len", integer((*node).length as i64)));
-            match kind {
-                26 | 27 => {
-                    let s = (*node).data.string;
-                    let bytes = if s.value.is_null() || s.size == 0 {
-                        &[][..]
-                    } else {
-                        core::slice::from_raw_parts(s.value, s.size)
-                    };
-                    pairs.push(helpers::pair(
-                        c"svalue",
-                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
-                    ));
-                    allocation::reovim_xfree(s.value.cast());
-                }
-                36 => {
-                    let v = (*node).data.option;
-                    pairs.push(helpers::pair(c"scope", integer(v.scope as i64)));
-                    let bytes = if v.name.is_null() || v.length == 0 {
-                        &[][..]
-                    } else {
-                        core::slice::from_raw_parts(v.name, v.length)
-                    };
-                    pairs.push(helpers::pair(
-                        c"ident",
-                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
-                    ));
-                }
-                11 | 12 => {
-                    let v = (*node).data.variable;
-                    if kind == 11 {
-                        pairs.push(helpers::pair(c"scope", integer(v.scope as i64)));
-                    }
-                    let bytes = if v.identifier.is_null() || v.length == 0 {
-                        &[][..]
-                    } else {
-                        core::slice::from_raw_parts(v.identifier, v.length)
-                    };
-                    pairs.push(helpers::pair(
-                        c"ident",
-                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
-                    ));
-                }
-                37 => {
-                    let v = (*node).data.environment;
-                    let bytes = if v.identifier.is_null() || v.length == 0 {
-                        &[][..]
-                    } else {
-                        core::slice::from_raw_parts(v.identifier, v.length)
-                    };
-                    pairs.push(helpers::pair(
-                        c"ident",
-                        string(helpers::arena_bytes(a.as_deref_mut(), bytes)),
-                    ));
-                }
-                4 => pairs.push(helpers::pair(c"name", integer((*node).data.scalar as i64))),
-                21 => {
-                    let v = (*node).data.comparison;
-                    pairs.push(helpers::pair(
-                        c"cmp_type",
-                        string(borrowed(cmp_type_name(v.kind))),
-                    ));
-                    pairs.push(helpers::pair(
-                        c"ccs_strategy",
-                        string(borrowed(ccs_strategy_name(v.case))),
-                    ));
-                    pairs.push(helpers::pair(c"invert", boolean(v.inverted)));
-                }
-                25 => pairs.push(helpers::pair(
-                    c"fvalue",
-                    Object {
-                        kind: 3,
-                        data: ApiData {
-                            floating: f64::from_bits((*node).data.number),
-                        },
-                    },
-                )),
-                24 => pairs.push(helpers::pair(
-                    c"ivalue",
-                    integer((*node).data.number.min(i64::MAX as u64) as i64),
-                )),
-                38 => {
-                    let n = (*node).data.scalar;
-                    pairs.push(helpers::pair(
-                        c"augmentation",
-                        string(if n == 0 {
-                            helpers::empty_string()
-                        } else {
-                            borrowed(asgn_type_name(n))
-                        }),
-                    ));
-                }
-                _ => {}
-            }
-            assert_eq!(pairs.len(), capacity);
-            let node_dict = helpers::arena_dict_of(a.as_deref_mut(), capacity, &pairs);
-            allocation::reovim_xfree(node.cast());
-            values.push(dictionary(node_dict));
-        }
-        let output = values.pop().unwrap_or_else(helpers::nil);
-        assert!(values.is_empty());
-        ret_pairs.push(helpers::pair(c"ast", output));
-        let ret = helpers::arena_dict_of(a, ret_pairs.len(), &ret_pairs);
-        ast::reovim_viml_free_ast(tree);
-        viml::reovim_viml_destroy(state.as_mut_ptr());
-        ret
+        let error = helpers::arena_dict_of(a.as_deref_mut(), 2, &error);
+        pairs.push(helpers::pair(c"error", dictionary(error)));
     }
+    if highlight {
+        let rows: Vec<_> = parsed
+            .highlights
+            .iter()
+            .map(|span| {
+                let row = [
+                    integer(span.start.line as i64),
+                    integer(span.start.column as i64),
+                    integer(span.end as i64),
+                    string(borrowed(span.group)),
+                ];
+                array(helpers::arena_array_of(a.as_deref_mut(), &row))
+            })
+            .collect();
+        pairs.push(helpers::pair(
+            c"highlight",
+            array(helpers::arena_array_of(a.as_deref_mut(), &rows)),
+        ));
+    }
+    let tree = ast_dict(parsed.root(), a.as_deref_mut());
+    pairs.push(helpers::pair(c"ast", tree));
+    helpers::arena_dict_of(a, pairs.len(), &pairs)
 }
 
 // The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
@@ -897,9 +753,9 @@ api_entry!("nvim_exec2",nvim_exec2,(id:u64,src:String,o:*const ExecOptions,e:*mu
 api_entry!("exec_impl",entry_exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String,exec_impl(id,src,&*o,&mut *e));
 api_entry_export!("nvim_command",nvim_command,(cmd:String,e:*mut Error)->(),command(cmd,&mut *e));
 api_entry_export!("nvim_eval",nvim_eval,(expr:String,a:*mut Arena,e:*mut Error)->Object,eval(expr,a.as_mut(),&mut *e));
-api_entry!("nvim_call_function",nvim_call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_function(name,args,a.as_mut(),&mut *e));
-api_entry!("nvim_call_dict_function",nvim_call_dict_function,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_dict(input,name,args,a.as_mut(),&mut *e));
-api_entry_export!("nvim_parse_expression",nvim_parse_expression,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict,parse(expr,flags,highlight,a.as_mut(),&mut *e));
+api_entry!("nvim_call_function",nvim_call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_function(&name,&args,a.as_mut(),&mut *e));
+api_entry!("nvim_call_dict_function",nvim_call_dict_function,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object,call_dict(input,name,&args,a.as_mut(),&mut *e));
+api_entry_export!("nvim_parse_expression",nvim_parse_expression,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict,parse(&expr,&flags,highlight,a.as_mut(),&mut *e));
 
 fn trim_leading_newline_cstr(buf: &mut [u8]) -> usize {
     if buf.first() == Some(&b'\n') {
@@ -980,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_viml_flags_and_ast_node_dict_capacity() {
+    fn parse_viml_flags_reads_each_flag() {
         assert_eq!(super::parse_viml_flags(b""), Ok(0));
         assert_eq!(super::parse_viml_flags(b"mEl"), Ok(7));
         assert_eq!(super::parse_viml_flags(b"mm"), Ok(1));
@@ -992,12 +848,6 @@ mod tests {
             super::parse_viml_flags(b"\0"),
             Err(b"Invalid flag: '\\0' (0)".to_vec())
         );
-
-        assert_eq!(super::ast_node_dict_capacity(0, false), 3);
-        assert_eq!(super::ast_node_dict_capacity(0, true), 4);
-        assert_eq!(super::ast_node_dict_capacity(11, false), 5);
-        assert_eq!(super::ast_node_dict_capacity(21, true), 7);
-        assert_eq!(super::ast_node_dict_capacity(24, false), 4);
     }
 
     #[test]
@@ -1012,5 +862,53 @@ mod tests {
         assert_eq!(super::ccs_strategy_name(i32::from(b'?')), c"IgnoreCase");
         assert_eq!(super::asgn_type_name(1), c"Add");
         assert_eq!(super::asgn_type_name(3), c"Concat");
+    }
+
+    #[test]
+    fn a_parsed_tree_is_read_by_type() {
+        use super::{Content, Parsed, parsed_expression};
+        let parsed = Parsed::new(b"g:var ==# 12", 0, true);
+        assert!(parsed.error.is_none());
+        assert_eq!(parsed.length, 12);
+        assert_eq!(parsed.highlights.len(), 6);
+        let root = parsed.root().expect("a tree");
+        let Content::Comparison { case, .. } = Content::of(root) else {
+            panic!("not a comparison");
+        };
+        assert_eq!(case, i32::from(b'#'));
+        let children: Vec<_> = parsed_expression::children(root).map(Content::of).collect();
+        assert!(matches!(
+            children[..],
+            [
+                Content::Identifier {
+                    scope: 103,
+                    name: b"var"
+                },
+                Content::Integer(12)
+            ]
+        ));
+    }
+
+    #[test]
+    fn a_parse_error_names_the_rest_of_the_source() {
+        use super::Parsed;
+        let parsed = Parsed::new(b"1 +)", 0, false);
+        let error = parsed.error.as_ref().expect("an error");
+        assert_eq!(error.argument, b")");
+        assert!(error.message.to_bytes().starts_with(b"E15: "));
+        assert!(parsed.highlights.is_empty());
+    }
+
+    #[test]
+    fn an_empty_source_has_no_error_text() {
+        use super::Parsed;
+        let parsed = Parsed::new(b"", 0, false);
+        assert_eq!(parsed.length, 0);
+        assert!(
+            parsed
+                .error
+                .as_ref()
+                .is_none_or(|error| error.argument.is_empty())
+        );
     }
 }
