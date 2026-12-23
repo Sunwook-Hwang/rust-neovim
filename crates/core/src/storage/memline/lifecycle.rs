@@ -20,10 +20,6 @@ pub struct FileStat {
 pub(crate) const PATH_CAPACITY: usize = 4096;
 
 #[inline(always)]
-pub(crate) fn directory() -> *mut *mut u8 {
-    crate::startup::globals_retired::p_dir.get().cast()
-}
-#[inline(always)]
 pub(crate) fn version() -> *const *mut u8 {
     crate::value::abi_types::Versions.get().cast_const().cast()
 }
@@ -394,7 +390,8 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
             buf_mut.write(buf::MAY_SWAP, false);
             return;
         }
-        let mut directory = *directory();
+        let directory = reovim_base::option_values::DIRECTORY.read();
+        let mut directory = directory.as_ptr().cast_mut().cast::<u8>();
         let mut found = false;
         while *directory != 0 {
             let name = super::native::find_swap_name(buf_mut, &mut directory, None, &mut found);
@@ -415,7 +412,7 @@ fn open_file(buf_mut: &mut LiveBufferMut<'_>) {
                 memfile::reovim_mf_close_file(b, false);
             }
         }
-        if **self::directory() != 0 && (*m).name.is_null() {
+        if reovim_base::option_values::DIRECTORY.first_byte() != 0 && (*m).name.is_null() {
             reovim_base::editor_globals::set_need_wait_return(true);
             reovim_base::editor_globals::adjust_no_wait_return(1);
             super::native::storage_error(super::native::StorageError::UnableToOpen(
@@ -450,7 +447,8 @@ pub unsafe extern "C-unwind" fn reovim_storage_set_name(b: *mut c_void) {
             return;
         }
         let mut success = false;
-        let mut directory = *directory();
+        let directory = reovim_base::option_values::DIRECTORY.read();
+        let mut directory = directory.as_ptr().cast_mut().cast::<u8>();
         let mut found = false;
         while *directory != 0 {
             let old_cstr =

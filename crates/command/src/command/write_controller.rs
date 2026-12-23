@@ -168,11 +168,12 @@ pub(crate) unsafe fn check_overwrite(
                 }
             }
             if other && reovim_base::editor_globals::emsg_silent() == 0 {
-                let mut dir_buf = if **native::directory() == 0 {
+                let mut dir_buf = if reovim_base::option_values::DIRECTORY.first_byte() == 0 {
                     vec![b'.', 0]
                 } else {
                     let mut dir = vec![0u8; native::PATH_SIZE];
-                    let mut source = *native::directory();
+                    let directory = reovim_base::option_values::DIRECTORY.read();
+                    let mut source = directory.as_ptr().cast_mut().cast::<u8>();
                     crate::options::copy_option_part(
                         &mut source,
                         dir.as_mut_ptr(),

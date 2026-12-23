@@ -266,13 +266,17 @@ option_cb!(reovim_did_set_backspace, (args:*mut OptionSet) -> *const u8, {
     }
     reovim_did_set_str_generic(args)
 });
-option_cb!(reovim_did_set_backupext_or_patchmode, (_args:*mut OptionSet) -> *const u8, {
-    if parse::backup_and_patch_equal(bytes(*BACKUP_EXTENSION), bytes(*PATCH_EXTENSION)) {
+/// 'backupext' and 'patchmode' may not be equal.
+pub extern "C" fn reovim_did_set_backupext_or_patchmode(_args: *mut OptionSet) -> *const u8 {
+    if parse::backup_and_patch_equal(
+        reovim_base::option_values::BACKUPEXT.read().to_bytes(),
+        reovim_base::option_values::PATCHMODE.read().to_bytes(),
+    ) {
         BACKUP_EQUAL_ERROR
     } else {
         ptr::null()
     }
-});
+}
 option_cb!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, {
     reovim_base::editor_globals::set_breakat(if (*BREAKAT).is_null() { &[] } else { bytes(*BREAKAT) });
     ptr::null()
@@ -2335,10 +2339,10 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
     let val_bytes = bytes(value);
     if ruler && val_bytes.starts_with(b"%") {
         if let Some(width) = parse_rulerformat_width(val_bytes) {
-            result = reovim_check_stl_option(*RULER_FORMAT);
+            result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast());
             if result.is_null() { reovim_base::editor_globals::set_ru_wid(width); }
-            else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(*RULER_FORMAT); }
-        } else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(*RULER_FORMAT); }
+            else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
+        } else if !bytes(*variable).starts_with(b"%!") { result = reovim_check_stl_option(reovim_base::option_values::RULERFORMAT.read().as_ptr().cast()); }
     } else if ruler || !val_bytes.starts_with(b"%!") { result = reovim_check_stl_option(value); }
     if ruler && result.is_null() { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col(); }
     result
@@ -3124,7 +3128,7 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
     crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
     if variable == MOUSE_OPTION.cast() { crate::options::host::set_mouse(); }
     else if (variable == FORMATLIST_GLOBAL.cast() || variable == BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).field(buf::FORMATLIST).cast()) && WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::BRIOPT_LIST) != 0 { crate::options::host::all_redraw(40); }
-    else if variable == crate::options::host::winbar_global().cast() || variable == WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::WINBAR).cast() { crate::value::window::reovim_set_winbar(true); }
+    else if variable == reovim_base::option_values::WINBAR.as_ptr().cast() || variable == WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::WINBAR).cast() { crate::value::window::reovim_set_winbar(true); }
     let option_flags = load::<u32>(option,OPTION_FLAGS);
     if WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::CURSWANT) != MAX_COLUMN && option_flags & ((1<<20)|(1<<8)|(1<<9)) != 0 && option_flags & (1<<22) == 0 {
         *WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).field(win::SET_CURSWANT) = 1;

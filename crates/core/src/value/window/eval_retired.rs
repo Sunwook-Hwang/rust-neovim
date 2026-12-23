@@ -917,16 +917,10 @@ pub(crate) use crate::startup::globals_retired::lastbuf;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
-pub(crate) use crate::startup::globals_retired::p_bdir;
-pub(crate) use crate::startup::globals_retired::p_bex;
 pub(crate) use crate::startup::globals_retired::p_bsk;
 pub(crate) use crate::startup::globals_retired::p_ead;
-pub(crate) use crate::startup::globals_retired::p_iconstring;
 use crate::startup::globals_retired::p_langmap;
-pub(crate) use crate::startup::globals_retired::p_pm;
 pub(crate) use crate::startup::globals_retired::p_spk;
-pub(crate) use crate::startup::globals_retired::p_titlestring;
-use crate::startup::globals_retired::p_wbr;
 use crate::startup::globals_retired::prevwin;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
@@ -1077,10 +1071,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn rows() -> *const i32 {
         super::Rows.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn winbar() -> *const *mut u8 {
-        super::p_wbr.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn columns() -> *const i32 {

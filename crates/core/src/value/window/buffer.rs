@@ -3645,7 +3645,7 @@ pub fn maketitle() {
             } else {
                 0
             };
-            let format = *super::TITLE_FORMAT;
+            let titlestring = reovim_base::option_values::TITLESTRING.read();            let format = titlestring.as_ptr().cast_mut().cast::<u8>();
             if *format != 0 {
                 if reovim_base::editor_globals::stl_syntax() & super::STATUSLINE_IN_TITLE != 0 {
                     if let Some(cur_win) = super::host::curwin_live() {
@@ -3679,7 +3679,7 @@ pub fn maketitle() {
         let mut icon = ptr::null_mut();
         if reovim_base::option_values::ICON.get() {
             icon = buffer.as_mut_ptr();
-            let format = *super::ICON_FORMAT;
+            let iconstring = reovim_base::option_values::ICONSTRING.read();            let format = iconstring.as_ptr().cast_mut().cast::<u8>();
             if *format != 0 {
                 if reovim_base::editor_globals::stl_syntax() & super::STATUSLINE_IN_ICON != 0 {
                     if let Some(cur_win) = super::host::curwin_live() {

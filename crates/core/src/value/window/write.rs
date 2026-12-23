@@ -984,12 +984,14 @@ fn buf_write_make_backup(
                 *copy,
             );
         }
-        let extension = if **super::BACKUP_EXTENSION == 0 {
-            c".bak".as_ptr().cast_mut().cast()
+        let backupext = reovim_base::option_values::BACKUPEXT.read();
+        let extension: &core::ffi::CStr = if backupext.is_empty() {
+            c".bak"
         } else {
-            *super::BACKUP_EXTENSION
+            &backupext
         };
-        let mut directories = *super::BACKUP_DIRECTORIES;
+        let extension: *mut u8 = extension.as_ptr().cast_mut().cast();
+        let backupdir = reovim_base::option_values::BACKUPDIR.read();        let mut directories = backupdir.as_ptr().cast_mut().cast::<u8>();
         if *copy {
             let mut allocation_error = false;
             while *directories != 0 {
@@ -1346,7 +1348,7 @@ fn buf_write(
             }
             let mut do_backup = reovim_base::option_values::WRITEBACKUP.get()
                 || reovim_base::option_values::BACKUP.get()
-                || **super::WRITE_PATCH_MODE != 0;
+                || reovim_base::option_values::PATCHMODE.first_byte() != 0;
             if do_backup
                 && **super::WRITE_BACKUP_SKIP != 0
                 && super::host::write_skip_file(
@@ -1360,7 +1362,7 @@ fn buf_write(
             previous_interrupt = reovim_base::editor_globals::got_int();
             reovim_base::editor_globals::set_got_int(false);
             live_buf.write(buf::SAVING, true);
-            if !(append && **super::WRITE_PATCH_MODE == 0)
+            if !(append && reovim_base::option_values::PATCHMODE.first_byte() == 0)
                 && !filtering
                 && permissions >= 0
                 && do_backup
@@ -2022,8 +2024,8 @@ fn buf_write(
                         },
                 );
             }
-            if **super::WRITE_PATCH_MODE != 0 && do_backup {
-                let original = eval_retired::modname(filename, *super::WRITE_PATCH_MODE, false);
+            if reovim_base::option_values::PATCHMODE.first_byte() != 0 && do_backup {
+                let original = eval_retired::modname(filename, reovim_base::option_values::PATCHMODE.read().as_ptr().cast(), false);
                 if !backup.is_null() {
                     if original.is_null() {
                         super::host::write_patch_error(0);

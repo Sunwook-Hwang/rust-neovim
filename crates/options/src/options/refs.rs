@@ -21,10 +21,6 @@ pub(crate) const STRING_OPTION_INDICES: *const i32 =
     crate::options::retired::STRING_OPTION_INDICES.as_ptr();
 /// `&p_bs`
 pub(crate) const BACKSPACE: *mut *mut u8 = crate::options::retired::p_bs.get().cast();
-/// `&p_bex`
-pub(crate) const BACKUP_EXTENSION: *mut *mut u8 = crate::options::retired::p_bex.get().cast();
-/// `&p_pm`
-pub(crate) const PATCH_EXTENSION: *mut *mut u8 = crate::options::retired::p_pm.get().cast();
 /// `&p_breakat`
 pub(crate) const BREAKAT: *mut *mut u8 = crate::options::retired::p_breakat.get().cast();
 /// `&p_hlg`
@@ -146,12 +142,6 @@ pub(crate) const DIFF_ALGORITHM_VALUES: &[&CStr] =
     crate::options::retired::OPT_DIP_ALGORITHM_VALUES;
 /// `opt_dip_inline_values`
 pub(crate) const DIFF_INLINE_VALUES: &[&CStr] = crate::options::retired::OPT_DIP_INLINE_VALUES;
-/// `&p_ruf`
-pub(crate) const RULER_FORMAT: *mut *mut u8 = crate::options::retired::p_ruf
-    .get()
-    .cast_const()
-    .cast_mut()
-    .cast();
 /// `reovim_local_option_fields`
 pub(crate) const LOCAL_OPTION_FIELDS: *const LocalOptionField =
     crate::options::retired::LOCAL_OPTION_FIELDS.as_ptr();

@@ -270,11 +270,8 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
         if listing {
             native::recovery_start();
         }
-        let p_dir = *crate::startup::globals_retired::p_dir
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let dir_bytes = core::ffi::CStr::from_ptr(p_dir.cast()).to_bytes();
+        let directory = reovim_base::option_values::DIRECTORY.read();
+        let dir_bytes = directory.to_bytes();
         let mut directory_buf = vec![0u8; dir_bytes.len() + 1];
         let mut rest = dir_bytes;
         let mut total = 0;

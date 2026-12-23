@@ -439,12 +439,6 @@ pub(crate) mod write_controller_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_write_controller_ids[i]
     }
-    pub(crate) fn directory() -> *const *mut u8 {
-        crate::startup::globals_retired::p_dir
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
     pub(crate) const PATH_SIZE: usize = MAXPATHL;
 }
 

@@ -34,8 +34,6 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
-use crate::startup::globals_retired::p_bdir;
-pub(crate) use crate::startup::globals_retired::p_bex;
 pub(crate) use crate::startup::globals_retired::p_bg;
 pub(crate) use crate::startup::globals_retired::p_bkc;
 pub(crate) use crate::startup::globals_retired::p_breakat;
@@ -44,7 +42,6 @@ use crate::startup::globals_retired::p_cdpath;
 pub(crate) use crate::startup::globals_retired::p_cedit;
 pub(crate) use crate::startup::globals_retired::p_cia;
 pub(crate) use crate::startup::globals_retired::p_cot;
-use crate::startup::globals_retired::p_dir;
 pub(crate) use crate::startup::globals_retired::p_ep;
 pub(crate) use crate::startup::globals_retired::p_fcs;
 pub(crate) use crate::startup::globals_retired::p_fenc;
@@ -64,22 +61,18 @@ pub(crate) use crate::startup::globals_retired::p_mousescroll;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
 pub(crate) use crate::startup::globals_retired::p_path;
-pub(crate) use crate::startup::globals_retired::p_pm;
 use crate::startup::globals_retired::p_pp;
 use crate::startup::globals_retired::p_pumborder;
 use crate::startup::globals_retired::p_rtp;
-pub(crate) use crate::startup::globals_retired::p_ruf;
 pub(crate) use crate::startup::globals_retired::p_sbr;
 pub(crate) use crate::startup::globals_retired::p_shada;
 pub(crate) use crate::startup::globals_retired::p_shm;
 use crate::startup::globals_retired::p_syn;
 pub(crate) use crate::startup::globals_retired::p_tags;
-use crate::startup::globals_retired::p_tal;
 pub(crate) use crate::startup::globals_retired::p_tc;
 use crate::startup::globals_retired::p_vdir;
 pub(crate) use crate::startup::globals_retired::p_ve;
 pub(crate) use crate::startup::globals_retired::p_vts;
-use crate::startup::globals_retired::p_wbr;
 use crate::startup::globals_retired::p_wim;
 use crate::startup::globals_retired::p_winborder;
 use crate::startup::globals_retired::search_match_endcol;
@@ -526,8 +519,8 @@ static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
     p_syn.get().cast_const().cast(),
     p_ft.get().cast_const().cast(),
     p_keymap.get().cast_const().cast(),
-    p_bdir.get().cast_const().cast(),
-    p_dir.get().cast_const().cast(),
+    reovim_base::option_values::BACKUPDIR.as_ptr().cast(),
+    reovim_base::option_values::DIRECTORY.as_ptr().cast(),
     p_path.get().cast_const().cast(),
     p_pp.get().cast_const().cast(),
     p_rtp.get().cast_const().cast(),
@@ -1584,10 +1577,6 @@ pub(super) mod host_fns {
         c"E49: Invalid scroll size".as_ptr().cast()
     }
     #[inline(always)]
-    pub fn winbar_global() -> *mut *mut u8 {
-        p_wbr.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn secure_error() -> *const u8 {
         c"E523: Not allowed here".as_ptr().cast()
     }
@@ -1787,10 +1776,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_enter_constants() -> *const i32 {
         CMDLINE_ENTER_CONSTANTS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn cmdline_tabline() -> *const *mut u8 {
-        p_tal.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn cmdline_shell_backslashes() -> bool {

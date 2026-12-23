@@ -3399,8 +3399,7 @@ pub mod host {
 
     #[inline]
     pub fn winbar_nonempty() -> bool {
-        let ptr = read_global(winbar());
-        !ptr.is_null() && read_global(ptr) != 0
+        reovim_base::option_values::WINBAR.first_byte() != 0
     }
 
     #[inline]

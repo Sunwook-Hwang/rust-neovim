@@ -429,18 +429,30 @@ pub static WRAPMARGIN: NumberOption = NumberOption::new();
 /// Global `'writedelay'` (`p_wd`).
 pub static WRITEDELAY: NumberOption = NumberOption::new();
 
+/// Global `'backupdir'` (`p_bdir`).
+pub static BACKUPDIR: StringOption = StringOption::new();
+/// Global `'backupext'` (`p_bex`).
+pub static BACKUPEXT: StringOption = StringOption::new();
 /// Global `'charconvert'` (`p_ccv`).
 pub static CHARCONVERT: StringOption = StringOption::new();
 /// Global `'cpoptions'` (`p_cpo`).
 pub static CPOPTIONS: StringOption = StringOption::new();
+/// Global `'directory'` (`p_dir`).
+pub static DIRECTORY: StringOption = StringOption::new();
 /// Global `'encoding'` (`p_enc`).
 pub static ENCODING: StringOption = StringOption::new();
 /// Global `'fileencodings'` (`p_fencs`).
 pub static FILEENCODINGS: StringOption = StringOption::new();
 /// Global `'fileformats'` (`p_ffs`).
 pub static FILEFORMATS: StringOption = StringOption::new();
+/// Global `'iconstring'` (`p_iconstring`).
+pub static ICONSTRING: StringOption = StringOption::new();
 /// Global `'mkspellmem'` (`p_msm`).
 pub static MKSPELLMEM: StringOption = StringOption::new();
+/// Global `'patchmode'` (`p_pm`).
+pub static PATCHMODE: StringOption = StringOption::new();
+/// Global `'rulerformat'` (`p_ruf`).
+pub static RULERFORMAT: StringOption = StringOption::new();
 /// Global `'selection'` (`p_sel`).
 pub static SELECTION: StringOption = StringOption::new();
 /// Global `'shell'` (`p_sh`).
@@ -453,8 +465,18 @@ pub static SHELLXESCAPE: StringOption = StringOption::new();
 pub static SHELLXQUOTE: StringOption = StringOption::new();
 /// Global `'spellsuggest'` (`p_sps`).
 pub static SPELLSUGGEST: StringOption = StringOption::new();
+/// Global `'statusline'` (`p_stl`).
+pub static STATUSLINE: StringOption = StringOption::new();
+/// Global `'tabline'` (`p_tal`).
+pub static TABLINE: StringOption = StringOption::new();
+/// Global `'titleold'` (`p_titleold`).
+pub static TITLEOLD: StringOption = StringOption::new();
+/// Global `'titlestring'` (`p_titlestring`).
+pub static TITLESTRING: StringOption = StringOption::new();
 /// Global `'undodir'` (`p_udir`).
 pub static UNDODIR: StringOption = StringOption::new();
+/// Global `'winbar'` (`p_wbr`).
+pub static WINBAR: StringOption = StringOption::new();
 #[cfg(test)]
 mod tests {
     use super::*;

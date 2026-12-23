@@ -141,10 +141,7 @@ pub fn reovim_getout(mut status: i32) -> i32 {
             wait_return(0);
         }
         if reovim_base::option_values::TITLE.get()
-            && **crate::startup::globals_retired::p_titleold
-                .get()
-                .cast::<*const c_char>()
-                != 0
+            && reovim_base::option_values::TITLEOLD.first_byte() != 0
         {
             exit_restore_title();
         }

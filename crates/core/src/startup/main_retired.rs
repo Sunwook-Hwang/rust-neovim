@@ -831,14 +831,13 @@ pub(crate) fn exit_shada_enabled() -> bool {
 }
 
 pub(crate) fn exit_restore_title() {
-    // SAFETY: `p_titleold` is a main-thread global string option pointer (NUL-terminated or NULL).
+    let titleold = reovim_base::option_values::TITLEOLD.read();
+    let title = reovim_base::option_values::TITLEOLD
+        .is_initialized()
+        .then_some(&*titleold);
+    // SAFETY: `titleold` holds the text while the UI copies it.
     unsafe {
-        let p_titleold = *globals_retired::p_titleold
-            .get()
-            .cast_const()
-            .cast::<*const c_char>();
-        let title_cstr = (!p_titleold.is_null()).then(|| CStr::from_ptr(p_titleold));
-        crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(api_string_from_cstr(title_cstr));
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(api_string_from_cstr(title));
     }
 }
 

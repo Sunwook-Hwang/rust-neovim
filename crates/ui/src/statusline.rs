@@ -150,27 +150,6 @@ pub(crate) mod status_hf {
         retired::set_render_busy(v);
     }
     #[inline(always)]
-    pub(crate) fn tabline() -> *const *mut u8 {
-        crate::startup::globals_retired::p_tal
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn statusline() -> *const *mut u8 {
-        crate::startup::globals_retired::p_stl
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ruler_format() -> *const *mut u8 {
-        crate::startup::globals_retired::p_ruf
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn external_ruler() -> bool {
         retired::did_show_ext_ruler()
     }
@@ -615,8 +594,7 @@ export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), {
     if status_hf::winbar_busy() { return; }
     status_hf::set_winbar_busy(true);
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    let global_winbar = core::ffi::CStr::from_ptr((*crate::value::window::host::winbar()).cast()).to_bytes();
-    if should_redraw_winbar(win_live, reovim_base::option_values::LAZYREDRAW.get(), global_winbar) {
+    if should_redraw_winbar(win_live, reovim_base::option_values::LAZYREDRAW.get(), reovim_base::option_values::WINBAR.read().to_bytes()) {
         reovim_win_redr_custom(win, true, false, false);
     }
     status_hf::set_winbar_busy(false);
@@ -802,13 +780,16 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     let mut group;
     let mut fill;
     let attribute;
+    // Held until the format is copied: the expressions in it can set the option.
+    let global_format;
     let mut format;
     let option;
     if let Some(win_live) = win_opt {
         if draw_winbar {
             option = status_hf::option_indices()[1];
             let local = win_live.read(win::WINBAR);
-            format = if *local != 0 { local } else { *crate::value::window::host::winbar() };
+            global_format = reovim_base::option_values::WINBAR.read();
+            format = if *local != 0 { local } else { global_format.as_ptr().cast_mut().cast::<u8>() };
             scope = if *local != 0 { LOCAL_OPTION } else { 0 };
             row = -1;
             grid = crate::grid::controller::grid_adjust(win_live.field_ptr(win::GRIDVIEW).cast(), &mut row, &mut column).cast();
@@ -847,7 +828,8 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             );
             win_mut.write(win::STATUS_CLICK, new_defs.cast());
             if draw_ruler {
-                format = *status_hf::ruler_format();
+                global_format = reovim_base::option_values::RULERFORMAT.read();
+                format = global_format.as_ptr().cast_mut().cast::<u8>();
                 option = status_hf::option_indices()[2];
                 let format_bytes = core::ffi::CStr::from_ptr(format.cast()).to_bytes();
                 format = format.add(ruler_format_group_body_offset(format_bytes));
@@ -863,14 +845,16 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             } else {
                 option = status_hf::option_indices()[3];
                 let local = win_live.read(win::STATUSLINE);
-                format = if *local != 0 { local } else { *status_hf::statusline() };
+                global_format = reovim_base::option_values::STATUSLINE.read();
+                format = if *local != 0 { local } else { global_format.as_ptr().cast_mut().cast::<u8>() };
                 scope = if *local != 0 { LOCAL_OPTION } else { 0 };
             }
             attribute = crate::screen::retired::reovim_screen_window_highlight(win, group);
             if !win_live.is_floating() && in_status && !global { column += win_live.read(win::COL); }
         }
     } else {
-        format = *status_hf::tabline();
+        global_format = reovim_base::option_values::TABLINE.read();
+        format = global_format.as_ptr().cast_mut().cast::<u8>();
         row = 0;
         fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
         group = status_hf::groups()[0];
@@ -1094,7 +1078,7 @@ export!(reovim_draw_tabline, () -> (), {
     if crate::value::window::reovim_tabline_height() < 1 { return; }
     debug_assert!(reovim_base::editor_globals::tab_page_click_defs_size() >= *s.columns() as usize);
     reovim_stl_clear_click_defs((*s.tab_click_definitions()).cast(), reovim_base::editor_globals::tab_page_click_defs_size());
-    if **status_hf::tabline() != 0 {
+    if reovim_base::option_values::TABLINE.first_byte() != 0 {
         reovim_win_redr_custom(ptr::null_mut(), false, false, false);
     } else {
         let total_tabs = tabpages_live_iter().count() as i32;
@@ -1224,7 +1208,7 @@ export!(reovim_redraw_ruler, () -> (), {
     if cursor.line > buf_live.line_count() { return; }
     if win_live.status_height() == 0 && !global && reovim_base::editor_globals::has_edit_submode(reovim_base::editor_globals::EditSubmode::Mode) { return; }
     let part_of_status = win_live.status_height() != 0 || global;
-    if **status_hf::ruler_format() != 0 && (reovim_base::option_values::CMDHEIGHT.get() > 0 || (crate::ui::reovim_ui_has(4) && !part_of_status)) {
+    if reovim_base::option_values::RULERFORMAT.first_byte() != 0 && (reovim_base::option_values::CMDHEIGHT.get() > 0 || (crate::ui::reovim_ui_has(4) && !part_of_status)) {
         reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4));
         return;
     }

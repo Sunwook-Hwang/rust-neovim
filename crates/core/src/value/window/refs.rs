@@ -75,14 +75,6 @@ pub(crate) const PENDING_FREE_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::au_pending_free_buf
         .get()
         .cast();
-/// `&p_titlestring`
-pub(crate) const TITLE_FORMAT: *mut *mut u8 = crate::value::window::eval_retired::p_titlestring
-    .get()
-    .cast();
-/// `&p_iconstring`
-pub(crate) const ICON_FORMAT: *mut *mut u8 = crate::value::window::eval_retired::p_iconstring
-    .get()
-    .cast();
 /// `NameBuff`
 pub(crate) const LIST_NAME_BUFFER: *mut u8 =
     crate::value::window::eval_retired::NameBuff.get().cast();
@@ -91,12 +83,6 @@ pub(crate) const AUTOCOMMAND_NEW_BUFFER: *mut c_void =
     crate::value::window::eval_retired::au_new_curbuf
         .get()
         .cast();
-/// `&p_bex`
-pub(crate) const BACKUP_EXTENSION: *mut *mut u8 =
-    crate::value::window::eval_retired::p_bex.get().cast();
-/// `&p_bdir`
-pub(crate) const BACKUP_DIRECTORIES: *mut *mut u8 =
-    crate::value::window::eval_retired::p_bdir.get().cast();
 /// `HAVE_XATTR` (`true` when config.h defines it, else `false`)
 pub(crate) const HAS_FILE_XATTR: bool = crate::value::window::eval_retired::HAS_FILE_XATTR;
 /// `O_CREAT|O_WRONLY|O_EXCL|O_NOFOLLOW`
@@ -112,9 +98,6 @@ pub(crate) const WRITE_OPEN_TRUNCATE: i32 = crate::value::window::eval_retired::
 pub(crate) const WRITE_PATCH_OPEN_FLAGS: i32 = crate::value::window::eval_retired::PATCH_OPEN_FLAGS;
 /// `UV_ENOTSUP`
 pub(crate) const WRITE_SYNC_UNSUPPORTED: i32 = crate::value::window::eval_retired::UV_ENOTSUP;
-/// `&p_pm`
-pub(crate) const WRITE_PATCH_MODE: *mut *mut u8 =
-    crate::value::window::eval_retired::p_pm.get().cast();
 /// `&p_bsk`
 pub(crate) const WRITE_BACKUP_SKIP: *mut *mut u8 =
     crate::value::window::eval_retired::p_bsk.get().cast();
