@@ -12,12 +12,7 @@ use core::{
 };
 use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
 
-#[cfg(target_os = "macos")]
-pub(crate) const MAXPATHL: usize = 1024;
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) const MAXPATHL: usize = 4096;
-#[cfg(windows)]
-pub(crate) const MAXPATHL: usize = 1024;
+pub(crate) use reovim_base::paths::MAXPATHL;
 
 pub(super) const BASENAMELEN: usize = 250;
 pub(crate) const TEMP_FILE_PATH_MAXLEN: usize = 256;

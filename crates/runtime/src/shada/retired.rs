@@ -15,12 +15,7 @@ use core::{
 };
 use std::sync::OnceLock;
 
-#[cfg(target_os = "macos")]
-const MAXPATHL: usize = 1024;
-#[cfg(all(unix, not(target_os = "macos")))]
-const MAXPATHL: usize = 4096;
-#[cfg(windows)]
-const MAXPATHL: usize = 1024;
+use reovim_base::paths::MAXPATHL;
 
 #[cfg(unix)]
 const UV_ENOENT: i32 = -2;

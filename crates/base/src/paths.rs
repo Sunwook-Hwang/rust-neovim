@@ -6,6 +6,8 @@ use crate::text::length;
 use std::ptr;
 pub type Alpha = unsafe extern "C" fn(i32) -> i32;
 pub type Compare = unsafe extern "C" fn(*const u8, *const u8, usize) -> i32;
+/// nvim's `MAXPATHL`: 4096 on every platform, also where `PATH_MAX` is smaller (macOS: 1024).
+pub const MAXPATHL: usize = 4096;
 pub const UNIX: u32 = 1;
 pub const BACKSLASH: u32 = 2;
 pub const WINDOWS: u32 = 4;

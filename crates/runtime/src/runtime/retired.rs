@@ -17,12 +17,7 @@ use core::{
     sync::atomic::{AtomicI32, Ordering},
 };
 
-#[cfg(target_os = "macos")]
-pub(super) const MAXPATHL: usize = 1024;
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(super) const MAXPATHL: usize = 4096;
-#[cfg(windows)]
-pub(super) const MAXPATHL: usize = 1024;
+pub(super) use reovim_base::paths::MAXPATHL;
 
 pub(super) const IOBUFF_SIZE: usize = 1025;
 pub(super) const NAMEBUFF_SIZE: usize = 4096;
