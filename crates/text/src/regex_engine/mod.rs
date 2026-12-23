@@ -642,6 +642,9 @@ pub struct StateList {
     pub len: i32,
     pub id: i32,
     pub has_pim: i32,
+    /// Thread being replaced by `addstate_here`. nvim updates the captures of that thread in
+    /// place while it adds the new states, so it always holds the positions being added.
+    pub current: Option<usize>,
 }
 impl StateList {
     pub const fn zeroed() -> Self {
@@ -650,6 +653,7 @@ impl StateList {
             len: 0,
             id: 0,
             has_pim: 0,
+            current: None,
         }
     }
 }
@@ -3746,25 +3750,22 @@ safe_kernel!(has_state_with_pos,(l:&StateList,state:&State,subs:&Subs,pim:Option
     if l.threads.is_empty() {
         return false;
     }
+    let same_captures = |i: usize, t: &Thread| {
+        l.current == Some(i)
+            || nfa::sub_equal(&t.subs.normal, &subs.normal)
+                && ((*rex()).zgroups == 0 || nfa::sub_equal(&t.subs.syntax, &subs.syntax))
+    };
     // An active query rejects inactive or different Pim before copying through
     // capture slots. Keep the original order for the common inactive query.
     if pim.is_some_and(|p| p.result != 0) {
-        for t in &l.threads {
-            if (*t.state).id == state.id
-                && pim_equal(Some(&t.pim), pim)
-                && nfa::sub_equal(&t.subs.normal, &subs.normal)
-                && ((*rex()).zgroups == 0 || nfa::sub_equal(&t.subs.syntax, &subs.syntax))
-            {
+        for (i, t) in l.threads.iter().enumerate() {
+            if (*t.state).id == state.id && pim_equal(Some(&t.pim), pim) && same_captures(i, t) {
                 return true;
             }
         }
     } else {
-        for t in &l.threads {
-            if (*t.state).id == state.id
-                && nfa::sub_equal(&t.subs.normal, &subs.normal)
-                && ((*rex()).zgroups == 0 || nfa::sub_equal(&t.subs.syntax, &subs.syntax))
-                && pim_equal(Some(&t.pim), pim)
-            {
+        for (i, t) in l.threads.iter().enumerate() {
+            if (*t.state).id == state.id && same_captures(i, t) && pim_equal(Some(&t.pim), pim) {
                 return true;
             }
         }
@@ -7212,6 +7213,7 @@ mod posix_char_class_tests {
             len: 0,
             id: 7,
             has_pim: 0,
+            current: None,
         };
         let subs = super::Subs::default();
         assert!(super::state_in_list(&sl, &st, &subs));

@@ -205,12 +205,14 @@ pub(super) fn nfa_regmatch(
                 len,
                 id: (*rex()).listid + 1,
                 has_pim: 0,
+                current: None,
             },
             StateList {
                 threads: threads1,
                 len,
                 id: 0,
                 has_pim: 0,
+                current: None,
             },
         ];
         let top = (*start).c == NFA_MOPEN;

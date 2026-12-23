@@ -143,6 +143,8 @@ fn grow_state_threads(l: &mut StateList) -> bool {
         l.threads.reserve(additional);
     }
     l.len = len;
+    // nvim moves the captures being added out of the list when it reallocates.
+    l.current = None;
     true
 }
 
@@ -471,7 +473,10 @@ pub(super) fn addstate_here(
 ) -> bool {
     let initial = l.threads.len() as i32;
     let idx = *ip;
-    if !addstate(l, state, subs, pim, -idx - 10) {
+    l.current = Some(idx as usize);
+    let added = addstate(l, state, subs, pim, -idx - 10);
+    l.current = None;
+    if !added {
         return false;
     }
     if idx + 1 == initial {
