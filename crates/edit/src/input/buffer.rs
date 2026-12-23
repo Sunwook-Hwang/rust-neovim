@@ -13,6 +13,7 @@ use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use reovim_state::typed_refs::win;
+use std::borrow::Cow;
 pub const WINDOW_CURSOR: usize = 136;
 pub(crate) const INITIAL_LENGTH: i32 = 265;
 pub(crate) const MAX_MAPPING: i32 = 50;
@@ -386,98 +387,80 @@ const EMPTY_BUFFER: Buffer = Buffer {
     create_block: false,
 };
 
-/// Safe Rust backing store for stuff, redo, and recorded input buffers.
+/// Backing store of the stuff, redo and recorded buffers: a queue read from its start and written at
+/// one insertion point, which is either the end or (after `start_prepend`) the start of the unread text.
+///
+/// The text is split at the insertion point, so nothing behind it moves when bytes are read, stuffed
+/// or removed there. A byte moves at most once, from `before` to `after`: every operation is
+/// amortized O(1) per byte, however much text is still waiting.
 #[derive(Clone, Default)]
 struct SafeInputBuffer {
-    data: Vec<u8>,
-    insert_pos: usize,
+    /// Text before the insertion point; `before[..read_pos]` has been read.
+    before: Vec<u8>,
     read_pos: usize,
+    /// Text after the insertion point, last byte first.
+    after: Vec<u8>,
 }
 
 impl SafeInputBuffer {
     fn is_empty(&self) -> bool {
-        self.read_pos >= self.data.len()
+        self.unread_before().is_empty() && self.after.is_empty()
     }
 
-    fn unread_bytes(&self) -> &[u8] {
-        if self.read_pos >= self.data.len() {
-            &[]
-        } else {
-            &self.data[self.read_pos..]
+    fn unread_before(&self) -> &[u8] {
+        &self.before[self.read_pos..]
+    }
+
+    fn unread_bytes(&self) -> Cow<'_, [u8]> {
+        if self.after.is_empty() {
+            return Cow::Borrowed(self.unread_before());
         }
+        let mut bytes = self.unread_before().to_vec();
+        bytes.extend(self.after.iter().rev());
+        Cow::Owned(bytes)
     }
 
-    fn unread_cstr_bytes(&self) -> &[u8] {
-        let bytes = self.unread_bytes();
-        let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        &bytes[..len]
-    }
-
+    /// Moves the insertion point to the start of the unread text.
     fn start_prepend(&mut self) {
-        if self.read_pos > 0 {
-            if self.read_pos >= self.data.len() {
-                self.data.clear();
-            } else {
-                self.data.drain(..self.read_pos);
-            }
-            self.read_pos = 0;
-        }
-        self.insert_pos = 0;
+        self.after.extend(self.before[self.read_pos..].iter().rev());
+        self.before.clear();
+        self.read_pos = 0;
     }
 
     fn append(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        if self.read_pos >= self.data.len() {
-            self.data.clear();
-            self.read_pos = 0;
-            self.insert_pos = 0;
-        } else if self.read_pos > 0 {
-            self.data.drain(..self.read_pos);
-            self.insert_pos = self.insert_pos.saturating_sub(self.read_pos);
+        // Drop the read bytes once they are the larger part, so a buffer that is never read empty
+        // does not grow without bound.
+        if self.read_pos > self.before.len() / 2 {
+            self.before.drain(..self.read_pos);
             self.read_pos = 0;
         }
-        if self.insert_pos == self.data.len() {
-            self.data.extend_from_slice(bytes);
-        } else {
-            self.data
-                .splice(self.insert_pos..self.insert_pos, bytes.iter().copied());
-        }
-        self.insert_pos += bytes.len();
+        self.before.extend_from_slice(bytes);
     }
 
+    /// Removes `length` bytes before the insertion point, or nothing when there are fewer.
     fn delete_tail(&mut self, length: i32) {
-        if length <= 0 {
-            return;
-        }
-        let n = length as usize;
-        let avail = self.insert_pos.saturating_sub(self.read_pos);
-        if avail < n {
-            return;
-        }
-        let end = self.insert_pos.min(self.data.len());
-        let start = end.saturating_sub(n);
-        self.data.drain(start..end);
-        self.insert_pos = start;
-        if self.read_pos >= self.data.len() {
-            self.data.clear();
-            self.read_pos = 0;
-            self.insert_pos = 0;
+        let length = usize::try_from(length).unwrap_or(0);
+        if length <= self.unread_before().len() {
+            self.before.truncate(self.before.len() - length);
         }
     }
 
     fn read_byte(&mut self, advance: bool) -> Option<u8> {
-        let ch = *self.data.get(self.read_pos)?;
+        let Some(&byte) = self.before.get(self.read_pos) else {
+            let byte = *self.after.last()?;
+            if advance {
+                self.after.pop();
+            }
+            return Some(byte);
+        };
         if advance {
             self.read_pos += 1;
-            if self.read_pos >= self.data.len() {
-                self.data.clear();
+            if self.read_pos == self.before.len() {
+                self.before.clear();
                 self.read_pos = 0;
-                self.insert_pos = 0;
             }
         }
-        Some(ch)
+        Some(byte)
     }
 }
 
@@ -576,8 +559,11 @@ fn contents_vec(
     } else {
         BUFFER_POOL.with_borrow(|pool| {
             let slot = pool.get(buffer.index)?;
-            let bytes = slot.unread_cstr_bytes();
-            (!bytes.is_empty()).then(|| bytes.to_vec())
+            let mut bytes = slot.unread_bytes().into_owned();
+            if let Some(end) = bytes.iter().position(|&byte| byte == 0) {
+                bytes.truncate(end);
+            }
+            (!bytes.is_empty()).then_some(bytes)
         })
     };
     if out.is_none() {
@@ -1115,7 +1101,7 @@ fn read_redo(initialize: bool, old: bool) -> i32 {
             return 0;
         };
         let mut pos = REDO_CURSOR.with(Cell::get);
-        let ch = read_redo_step(buf.unread_bytes(), &mut pos);
+        let ch = read_redo_step(&buf.unread_bytes(), &mut pos);
         REDO_CURSOR.with(|c| c.set(pos));
         ch
     })
@@ -2731,6 +2717,54 @@ mod tests {
             special: 0,
             multibyte: 0,
         }
+    }
+
+    fn drain(buffer: &mut SafeInputBuffer) -> Vec<u8> {
+        core::iter::from_fn(|| buffer.read_byte(true)).collect()
+    }
+
+    #[test]
+    fn stuffed_text_is_read_before_the_text_that_was_waiting() {
+        let mut buffer = SafeInputBuffer::default();
+        buffer.append(b"outer");
+        assert_eq!(buffer.read_byte(true), Some(b'o'));
+        buffer.start_prepend();
+        buffer.append(b"in");
+        buffer.append(b"ner-");
+        assert_eq!(buffer.read_byte(false), Some(b'i'));
+        assert_eq!(buffer.read_byte(true), Some(b'i'));
+        buffer.start_prepend();
+        buffer.append(b"<");
+        assert_eq!(&*buffer.unread_bytes(), b"<nner-uter");
+        assert_eq!(drain(&mut buffer), b"<nner-uter");
+        assert!(buffer.is_empty());
+    }
+
+    #[test]
+    fn delete_tail_removes_only_unread_text_before_the_insertion_point() {
+        let mut buffer = SafeInputBuffer::default();
+        buffer.append(b"waiting");
+        buffer.start_prepend();
+        buffer.append(b"abc");
+        buffer.read_byte(true);
+        buffer.delete_tail(3);
+        assert_eq!(&*buffer.unread_bytes(), b"bcwaiting");
+        buffer.delete_tail(2);
+        assert_eq!(&*buffer.unread_bytes(), b"waiting");
+        buffer.append(b"x");
+        assert_eq!(drain(&mut buffer), b"xwaiting");
+    }
+
+    #[test]
+    fn a_buffer_that_is_never_read_empty_stays_small() {
+        let mut buffer = SafeInputBuffer::default();
+        buffer.append(b"ab");
+        for _ in 0..1000 {
+            buffer.append(b"c");
+            buffer.read_byte(true);
+        }
+        assert!(buffer.before.len() < 10);
+        assert_eq!(drain(&mut buffer), b"cc");
     }
 
     #[test]
