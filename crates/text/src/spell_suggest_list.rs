@@ -7,7 +7,7 @@ use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk::TryState;
 use crate::spell_window::SpellBlock;
-use reovim_base::{hlf::HLF_COUNT, utf8};
+use reovim_base::hlf::HLF_COUNT;
 use std::collections::HashSet;
 
 use core::{mem, ptr};
@@ -324,30 +324,25 @@ pub fn cleanup(list: &mut Vec<Suggest>, maxscore: i32, keep: i32) -> i32 {
     }
     maxscore
 }
-/// Trim any matching UTF-8 codepoint suffix shared by `good` and `bad`, returning the
-/// remaining `(good_len, bad_len)`.
-pub fn trim_common_utf8_suffix(good: &[u8], bad: &[u8]) -> (usize, usize) {
-    let prev_char_start = |slice: &[u8], end: usize| -> usize {
-        let mut i = end - 1;
-        while i > 0 && (slice[i] & 0xc0) == 0x80 {
-            i -= 1;
-        }
-        i
-    };
-    let mut g_end = good.len();
-    let mut b_end = bad.len();
-    while g_end > 0 && b_end > 0 {
-        let g_start = prev_char_start(good, g_end);
-        let b_start = prev_char_start(bad, b_end);
-        if utf8::decode_with_length_slice(&good[g_start..g_end]).1
-            != utf8::decode_with_length_slice(&bad[b_start..b_end]).1
+/// The lengths of `good` and the first `bad_end` bytes of `bad` without the characters that both end in. Characters go with
+/// their composing characters, and only their base characters are compared.
+fn trim_common_suffix(good: &[u8], bad: &[u8], mut bad_end: usize) -> (usize, usize) {
+    let mut good_end = good.len();
+    // A suggestion that takes the place of the end of the line too ends in no character of `bad`.
+    if bad_end > bad.len() {
+        return (good_end, bad_end);
+    }
+    while good_end > 0 && bad_end > 0 {
+        let good_start = characters::char_before(good, good_end);
+        let bad_start = characters::char_before(bad, bad_end);
+        if characters::decode_first_char(&good[good_start..]).1
+            != characters::decode_first_char(&bad[bad_start..]).1
         {
             break;
         }
-        g_end = g_start;
-        b_end = b_start;
+        (good_end, bad_end) = (good_start, bad_start);
     }
-    (g_end, b_end)
+    (good_end, bad_end)
 }
 
 /// Concatenate `prefix` and `tail` into `out` with a trailing NUL, truncating to fit.
@@ -379,8 +374,7 @@ pub fn add(
     // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
     // added next to changing the first "the" the "thee".
     let bad_line = characters::cstr_slice(&su.badline);
-    let bad_bytes = &bad_line[..(badlenarg.max(0) as usize).min(bad_line.len())];
-    let (good_u, bad_u) = trim_common_utf8_suffix(good_bytes, bad_bytes);
+    let (good_u, bad_u) = trim_common_suffix(good_bytes, bad_line, badlenarg.max(0) as usize);
     let (goodlen, badlen) = (good_u as i32, bad_u as i32);
     if badlen == 0 && goodlen == 0 {
         // goodword doesn't change anything; may happen for "the the" changing the first
@@ -674,19 +668,16 @@ mod spell_suggest_list_safe_tests {
         strip_ascii_spaces_in_place(&mut buf);
         assert_eq!(&buf[..8], b"theword\0");
 
-        assert_eq!(
-            super::trim_common_utf8_suffix(b"thee the", b"the the"),
-            (3, 2)
-        );
-        assert_eq!(
-            super::trim_common_utf8_suffix(b"thex the", b"the the"),
-            (4, 3)
-        );
-        assert_eq!(super::trim_common_utf8_suffix(b"same", b"same"), (0, 0));
-        assert_eq!(
-            super::trim_common_utf8_suffix("café".as_bytes(), "bafé".as_bytes()),
-            (1, 1)
-        );
+        let trim = |good: &str, bad: &str| {
+            super::trim_common_suffix(good.as_bytes(), bad.as_bytes(), bad.len())
+        };
+        assert_eq!(trim("thee the", "the the"), (4, 3));
+        assert_eq!(super::trim_common_suffix(b"cafe", b"cafe", 5), (4, 5));
+        assert_eq!(trim("thex the", "the the"), (4, 3));
+        assert_eq!(trim("same", "same"), (0, 0));
+        assert_eq!(trim("café", "bafé"), (1, 1));
+        assert_eq!(trim("cafe", "cafe\u{301}"), (0, 0));
+        assert_eq!(trim("e\u{301}\u{302}x", "ae\u{301}x"), (0, 1));
 
         let mut dst = [0u8; 8];
         super::concat_cstr_truncated(&mut dst, b"hello", b" world");

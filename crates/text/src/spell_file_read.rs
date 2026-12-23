@@ -167,7 +167,7 @@ fn read_cnt_vec(r: &mut Reader, n: usize) -> Result<Vec<u8>, i32> {
 use crate::spell_characters::arabic_shaping;
 
 /// Decode the first codepoint and grapheme cluster byte length from `bytes`.
-fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
+pub(crate) fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
     let Some(&first) = bytes.first() else {
         return (0, 0);
     };
@@ -186,7 +186,7 @@ fn decode_cluster_slice(bytes: &[u8], arabic: bool) -> (usize, i32) {
 }
 
 /// Count the number of grapheme clusters in `bytes`.
-fn count_clusters_slice(mut bytes: &[u8], arabic: bool) -> usize {
+pub(crate) fn count_clusters_slice(mut bytes: &[u8], arabic: bool) -> usize {
     let mut n = 0;
     while !bytes.is_empty() {
         let (step, _) = decode_cluster_slice(bytes, arabic);

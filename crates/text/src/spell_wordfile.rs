@@ -3,6 +3,7 @@
 use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_affix::{self as affix, AFT_NUM, AH_KEY_LEN, AffFile, MAXLINELEN, MAXWLEN};
 use crate::spell_characters as characters;
+use crate::spell_file_read::count_clusters_slice;
 use crate::spell_models::SpellInfo;
 use crate::spell_wordtree as wordtree;
 use crate::upcalls::{
@@ -182,43 +183,6 @@ pub(crate) fn split_dic_word_and_affix(line: &[u8]) -> (Vec<u8>, Option<&[u8]>) 
     }
     word.push(0);
     (word, afflist)
-}
-
-/// Count UTF-8 characters in `bytes` (each invalid byte counts as 1, matching `utf_ptr2len`).
-pub(crate) fn utf8_char_count(bytes: &[u8]) -> usize {
-    let mut count = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let step = if b < 0x80 {
-            1
-        } else if (0xC2..=0xDF).contains(&b) && i + 1 < bytes.len() && (bytes[i + 1] & 0xC0) == 0x80
-        {
-            2
-        } else if (0xE0..=0xEF).contains(&b)
-            && i + 2 < bytes.len()
-            && (bytes[i + 1] & 0xC0) == 0x80
-            && (bytes[i + 2] & 0xC0) == 0x80
-            && !(b == 0xE0 && bytes[i + 1] < 0xA0)
-            && !(b == 0xED && bytes[i + 1] >= 0xA0)
-        {
-            3
-        } else if (0xF0..=0xF4).contains(&b)
-            && i + 3 < bytes.len()
-            && (bytes[i + 1] & 0xC0) == 0x80
-            && (bytes[i + 2] & 0xC0) == 0x80
-            && (bytes[i + 3] & 0xC0) == 0x80
-            && !(b == 0xF0 && bytes[i + 1] < 0x90)
-            && !(b == 0xF4 && bytes[i + 1] >= 0x90)
-        {
-            4
-        } else {
-            1
-        };
-        i += step;
-        count += 1;
-    }
-    count
 }
 
 fn report_message(kind: MessageKind, fname: &CStr, lnum: i32, text: Option<&CStr>, count: i32) {
@@ -638,15 +602,18 @@ fn aff_word(
                     newword[0] = 0;
                 }
                 let off = e.chop.as_deref().map_or(0, |chop| {
-                    skip_prefix_clusters(word_bytes, utf8_char_count(chop), arabic)
+                    skip_prefix_clusters(word_bytes, count_clusters_slice(chop, arabic), arabic)
                 });
                 append_cstr_buf(&mut newword, &word_bytes[off..]);
             } else {
                 // suffix: chop/add at the end of the word
                 copy_cstr_buf(&mut newword, word_bytes);
                 if let Some(chop) = e.chop.as_deref() {
-                    let end =
-                        drop_suffix_clusters(cstr_bytes(&newword), utf8_char_count(chop), arabic);
+                    let end = drop_suffix_clusters(
+                        cstr_bytes(&newword),
+                        count_clusters_slice(chop, arabic),
+                        arabic,
+                    );
                     newword[end] = 0;
                 }
                 if let Some(add) = e.add.as_deref() {
@@ -1246,11 +1213,6 @@ mod spell_wordfile_safe_tests {
         let long = make_affix_key(&[b'x'; AH_KEY_LEN + 8]);
         assert_eq!(long[AH_KEY_LEN - 1], 0);
         assert!(long[..AH_KEY_LEN - 1].iter().all(|&b| b == b'x'));
-
-        assert_eq!(super::utf8_char_count(b""), 0);
-        assert_eq!(super::utf8_char_count(b"hello"), 5);
-        assert_eq!(super::utf8_char_count("café🎉".as_bytes()), 5);
-        assert_eq!(super::utf8_char_count(b"\xff\x80a"), 3);
 
         let mut buf = [0u8; 8];
         super::copy_cstr_buf(&mut buf, b"un");

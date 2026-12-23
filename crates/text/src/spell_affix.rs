@@ -2,6 +2,7 @@
 //! Records live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
 use crate::{
     spell_characters as characters,
+    spell_file_read::decode_cluster_slice,
     spell_models::{RepEntry, SpellInfo},
     spell_wordtree as wordtree,
     upcalls::{
@@ -564,7 +565,8 @@ pub(crate) fn parse_affix_flag_item(flagtype: i32, bytes: &[u8]) -> (u32, usize)
         }
         return (res as u32, consumed);
     }
-    let (step1, mut res) = reovim_base::utf8::decode_with_length_slice(bytes);
+    let arabic = characters::arabic_shaping();
+    let (step1, mut res) = decode_cluster_slice(bytes, arabic);
     let mut consumed = step1.max(1);
     if flagtype == AFT_LONG
         || (flagtype == AFT_CAPLONG && (i32::from(b'A')..=i32::from(b'Z')).contains(&res))
@@ -572,7 +574,7 @@ pub(crate) fn parse_affix_flag_item(flagtype: i32, bytes: &[u8]) -> (u32, usize)
         if consumed >= bytes.len() {
             return (0, consumed);
         }
-        let (step2, c2) = reovim_base::utf8::decode_with_length_slice(&bytes[consumed..]);
+        let (step2, c2) = decode_cluster_slice(&bytes[consumed..], arabic);
         consumed += step2.max(1);
         res = c2.wrapping_add(res.wrapping_shl(16));
     }
@@ -607,15 +609,16 @@ pub fn in_list_bytes(flagtype: i32, afflist: &[u8], flag: u32) -> bool {
 }
 /// Pure Safe Rust membership check for `AFT_LONG` / `AFT_CAPLONG` affix flag lists.
 fn flag_in_long_list(afflist: &[u8], flagtype: i32, flag: u32) -> bool {
+    let arabic = characters::arabic_shaping();
     let mut i = 0usize;
     while i < afflist.len() {
-        let (step, c) = reovim_base::utf8::decode_with_length_slice(&afflist[i..]);
+        let (step, c) = decode_cluster_slice(&afflist[i..], arabic);
         let mut n = c as u32;
         i += step.max(1);
         if (flagtype == AFT_LONG || (u32::from(b'A')..=u32::from(b'Z')).contains(&n))
             && i < afflist.len()
         {
-            let (step2, c2) = reovim_base::utf8::decode_with_length_slice(&afflist[i..]);
+            let (step2, c2) = decode_cluster_slice(&afflist[i..], arabic);
             n = (c2 as u32).wrapping_add(n.wrapping_shl(16));
             i += step2.max(1);
         }
@@ -833,9 +836,10 @@ fn replace_underscores_with_spaces(bytes: &mut [u8]) {
 /// Returns `true` if any codepoint in `line` already appears in `existing_map` or repeats
 /// later in `line`.
 fn map_line_has_duplicate_char(existing_map: &[u8], line: &[u8]) -> bool {
+    let arabic = characters::arabic_shaping();
     let mut i = 0usize;
     while i < line.len() {
-        let (step, c) = reovim_base::utf8::decode_with_length_slice(&line[i..]);
+        let (step, c) = decode_cluster_slice(&line[i..], arabic);
         i += step.max(1);
         if (!existing_map.is_empty()
             && crate::spell_characters::utf8_contains_codepoint(existing_map, c))
@@ -1248,17 +1252,16 @@ pub fn read(spin: &mut SpellInfo, fname_cstr: &CStr) -> Option<Box<AffFile>> {
                             && !chop.is_empty()
                             && !add.is_empty()
                         {
-                            let (chop_step, c) = utf8::decode_with_length_slice(chop);
-                            if chop_step == chop.len() {
+                            let c = utf8::decode_with_length_slice(chop).1;
+                            if characters::cluster_len_spell(chop, characters::arabic_shaping())
+                                == chop.len()
+                            {
                                 let c_up = characters::capital(c);
                                 let cond_matches_c = e.cond.as_deref().is_none_or(|cond| {
                                     !cond.is_empty() && utf8::decode_with_length_slice(cond).1 == c
                                 });
                                 if c_up != c && cond_matches_c {
-                                    let mut last_start = add.len() - 1;
-                                    while last_start > 0 && (add[last_start] & 0xc0) == 0x80 {
-                                        last_start -= 1;
-                                    }
+                                    let last_start = characters::char_before(add, add.len());
                                     if utf8::decode_with_length_slice(&add[last_start..]).1 == c_up
                                     {
                                         upper = true;

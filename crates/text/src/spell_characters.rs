@@ -121,6 +121,43 @@ pub(crate) fn char_end(text: &[u8], len: usize) -> usize {
     end.min(text.len())
 }
 
+/// Where the character that ends at `end` of `text` starts, its composing characters included.
+pub(crate) fn char_before(text: &[u8], end: usize) -> usize {
+    let codepoint_before = |end: usize| {
+        let mut start = end - 1;
+        while start > 0 && end - start < 6 && text[start] & 0xc0 == 0x80 {
+            start -= 1;
+        }
+        start
+    };
+    if end == 0 || text[end - 1] < 128 {
+        return end.saturating_sub(1);
+    }
+    // Go back to a place where a character starts whatever is before it.
+    let arabic = arabic_shaping();
+    let mut safe = codepoint_before(end);
+    while safe > 0 {
+        let previous = codepoint_before(safe);
+        let (one, two) = (
+            decode_first_char(&text[previous..]).1,
+            decode_first_char(&text[safe..]).1,
+        );
+        if utf8proc::grapheme_break_stateful(one, two, None)
+            && !grapheme::reovim_arabic_combine(one, two, arabic)
+        {
+            break;
+        }
+        safe = previous;
+    }
+    loop {
+        let next = safe + cluster_len_spell(&text[safe..], arabic).max(1);
+        if next >= end {
+            return safe;
+        }
+        safe = next;
+    }
+}
+
 /// The word character and case tables.
 fn table() -> &'static Table {
     // SAFETY: only `init_table` writes the tables, on the main thread, and calls nothing that keeps
