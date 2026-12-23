@@ -106,10 +106,12 @@ fn fill_above(
 
 /// What a query about a line of a window in diff mode answers.
 #[derive(Clone, Copy, Default)]
-struct LineState {
+pub(super) struct LineState {
     /// Filler lines above the line. The query that lines the block of the line up ('diffopt'
     /// "linematch") still counts them for the first part of the block only.
     fill: i32,
+    /// Filler lines above the line with its block lined up: `fill` of every later query.
+    pub(super) settled_fill: i32,
     /// -1 for a changed line, -2 for an added line, else 0.
     status: i32,
 }
@@ -145,7 +147,7 @@ fn window_diff<R>(
 
 /// Reads the state of `line` in `win`, and lines its block up when the window shows the line.
 /// `LineState::status` is only computed `with_status`: it compares the text of the line.
-fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> LineState {
+pub(super) fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> LineState {
     let probe = |diff: &TabDiff, slot| at_block(diff, slot, line).then_some(slot);
     let Some((tab, slot)) = window_diff(win, probe) else {
         return LineState::default();
@@ -169,6 +171,7 @@ fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> LineState {
         return LineState::default();
     };
     let mut above = found.above;
+    let mut settled_fill = above.fill;
     let slots = &found.buffers;
     if !found.matched
         && line >= win.topline()
@@ -183,14 +186,19 @@ fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> LineState {
         && let Some(planned) =
             linematch_blocks(found.span, slots, flags & 0x18 != 0, flags & 4 != 0)
     {
-        let first = tab.update_diff(|diff| {
+        let (first, settled) = tab.update_diff(|diff| {
             apply_linematch(&mut diff.blocks, found.idx, &planned);
-            fill_above(diff, found.idx, slot, line, filler)
+            (
+                fill_above(diff, found.idx, slot, line, filler),
+                find_block(diff, slot, line, filler),
+            )
         });
         above = first.unwrap_or(above);
+        settled_fill = settled.map_or(0, |found| found.above.fill);
     }
     LineState {
         fill: above.fill,
+        settled_fill,
         status: if with_status && line < above.span.end(slot) {
             status(&above.span, slots, slot)
         } else {
