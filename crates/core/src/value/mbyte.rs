@@ -280,8 +280,11 @@ fn enc_locale() -> *mut u8 {
 pub extern "C" fn reovim_enc_locale() -> *mut u8 {
     enc_locale()
 }
+/// 'casemap' bits. Without `CMP_INTERNAL`, case mapping depends on the C locale.
+pub const CMP_INTERNAL: u32 = 1;
+/// Current 'casemap' bits; a cache of case-mapped text must key on them.
 #[inline]
-fn cmp_flags() -> u32 {
+pub fn cmp_flags() -> u32 {
     // SAFETY: Reads main-thread `cmp_flags` option bitmask.
     unsafe {
         *crate::startup::globals_retired::cmp_flags

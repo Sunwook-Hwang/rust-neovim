@@ -8673,135 +8673,44 @@ fn get_next_default_completion(
     } else if compl_state(|s| s.next_source_first()) == Some(b'.') {
         host::set_global_i32(host::GlobalI32::WrapScan, 1);
     }
-    let g_eff = host::ComplGlobals::read();
-    // WS-M3 fast path: serve standard keyword / fuzzy buffer completion from per-buffer WordIndex.
-    if compl_state(|s| s.mode.get()) == 0 && (compl_state(|s| s.continuation.get()) & (1 | 16)) == 0
-    {
-        let leader_len = compl_state(|s| s.length.get()).max(0) as usize;
-        let leader_slice = if !leader_api.data.is_null() && leader_len > 0 {
-            &leader_bytes[..leader_len.min(leader_bytes.len())]
-        } else {
-            &[]
-        };
-        let eff_ic = g_eff.ignore_case
-            && !(g_eff.smart_case != 0 && leader_slice.iter().any(u8::is_ascii_uppercase));
-        let leader_eligible = if fuzzy_collect {
-            !leader_api.data.is_null() && leader_len > 0
-        } else if eff_ic {
-            leader_slice.iter().all(|&b| b < 0x80)
-        } else {
-            true
-        };
-        // #163: the WordIndex fuzzy path ranks and walks matches differently from nvim and
-        // crashed on a second CTRL-N/CTRL-P; fuzzy collection uses the search path below until
-        // the index reproduces nvim's fuzzy collect order.
-        if leader_eligible && !fuzzy_collect {
-            let min_word_len = if fuzzy_collect {
-                1
-            } else if leader_slice.len() <= 1 {
-                2
+    // WS-M3: another buffer's word index answers the scan steps below when it can. Like
+    // `compl_pattern`, a keyword query keeps the text completion started with: the leader changes
+    // while collection is still running ("longest", typed keys).
+    let index_pattern: &[u8] = if fuzzy_collect {
+        leader_bytes
+    } else {
+        api_bytes(host::original_api())
+    };
+    let index_query = (!current
+        && compl_state(|s| s.mode.get()) == 0
+        && compl_state(|s| s.continuation.get()) & (1 | 16) == 0)
+        .then(|| {
+            let g = host::ComplGlobals::read();
+            let ignore_case = g.ignore_case
+                && !(g.smart_case != 0 && index_pattern.iter().any(u8::is_ascii_uppercase));
+            let eligible = if fuzzy_collect {
+                true
             } else {
-                leader_slice.len()
+                !ignore_case || index_pattern.is_ascii()
             };
-            let min_word_chars = if !fuzzy_collect && leader_slice.is_empty() {
-                2
-            } else {
-                1
-            };
-            let wrap = g_eff.wrap_scan != 0;
-            let nearest = (compl_state(|s| s.autocomplete.get())
-                || completion_flags() & host::nearest() != 0)
-                && !fuzzy()
-                && current;
-            let start_pos = if current {
-                if compl_state(|s| s.autocomplete.get()) && nearest && start.col == 0 {
-                    (start.line, -1)
+            eligible.then_some(super::word_index::ScanQuery {
+                pattern: index_pattern,
+                min_word_len: if fuzzy_collect || index_pattern.len() <= 1 {
+                    if fuzzy_collect { 1 } else { 2 }
                 } else {
-                    (start.line, start.col)
-                }
-            } else {
-                (1, 0)
-            };
-            let cur_line = cursor_pos(curwin()).line;
-            let preinsert = reovim_ins_compl_has_preinsert();
-            let filename_opt: Option<&[u8]> = if current {
-                None
-            } else {
-                let lb = host::live_ref(buf_ref);
-                (!lb.read(buf::SFNAME).is_null()).then(|| lb.read_cstr_bytes(buf::SFNAME))
-            };
-            let handled = super::word_index::with_buffer_matches(
-                buf_ref.as_ptr(),
-                cur.as_ptr(),
-                leader_slice,
-                min_word_len,
-                min_word_chars,
-                eff_ic,
-                fuzzy_collect,
-                if fuzzy_collect {
-                    Some(|wptr: *const u8| host::fuzzy_string(wptr.cast_mut(), leader_api.data))
+                    index_pattern.len()
+                },
+                min_word_chars: if !fuzzy_collect && index_pattern.is_empty() {
+                    2
                 } else {
-                    None
+                    1
                 },
-                current,
-                start_pos,
-                compl_state(|s| s.direction.get()),
-                wrap,
-                None,
-                |idx, hits| {
-                    for (hit_i, hit) in hits.iter().enumerate() {
-                        if (hit_i & 63) == 63 {
-                            super::os::reovim_line_breakcheck();
-                            reovim_ins_compl_check_keys(0, false);
-                            if (compl_state(|s| s.autocomplete.get())
-                                || host::ComplGlobals::read().timeout_option > 0)
-                                && compl_state(|s| s.source_index.get()) >= 0
-                                && compl_state(CompleteRuntimeState::has_sources)
-                            {
-                                check_elapsed_time();
-                            }
-                            if host::ComplGlobals::read().interrupted
-                                || compl_state(|s| {
-                                    s.completion_interrupted.get() || s.time_expired.get()
-                                })
-                            {
-                                break;
-                            }
-                        }
-                        let entry = &idx.entries[hit.entry_idx as usize];
-                        let wbytes = idx.word_bytes(entry);
-                        if preinsert && !leader_api.data.is_null() && wbytes == leader_bytes {
-                            continue;
-                        }
-                        let s = if fuzzy_collect {
-                            hit.score
-                        } else if nearest {
-                            (hit.lnum - cur_line).abs()
-                        } else {
-                            i32::MIN
-                        };
-                        if ins_compl_add_infercase_bytes(
-                            wbytes,
-                            g_eff.ignore_case,
-                            filename_opt,
-                            0,
-                            false,
-                            s,
-                        ) != 2
-                            && fuzzy_collect
-                            && let Some(second) = first_match().and_then(LiveMatch::next)
-                            && s == second.get().score
-                        {
-                            compl_state(|s| s.add_best_count(1));
-                        }
-                    }
-                },
-            );
-            if handled {
-                return 0;
-            }
-        }
-    }
+                ignore_case,
+                fuzzy: fuzzy_collect,
+                backward: compl_state(|s| s.direction.get()) != 1,
+            })
+        })
+        .flatten();
     let mut length = 0;
     let mut score = i32::MIN;
     let mut looped = false;
@@ -8812,7 +8721,33 @@ fn get_next_default_completion(
     loop {
         let mut cur_pos = state.cur_pos();
         reovim_base::editor_globals::add_msg_silent(1);
-        result = if fuzzy_collect {
+        let indexed = index_query.as_ref().and_then(|query| {
+            super::word_index::next_match(
+                buf_ref,
+                cur,
+                query,
+                (cur_pos.line, cur_pos.col),
+                |word| host::fuzzy_string_slice(word, leader_bytes),
+                |word| {
+                    if fuzzy_collect {
+                        NEXT_WORD_SCRATCH.with_borrow_mut(|scratch| {
+                            scratch.clear();
+                            scratch.extend_from_slice(word);
+                        });
+                    }
+                },
+            )
+        });
+        result = if let Some(found) = indexed {
+            found.map_or(0, |m| {
+                cur_pos.line = m.lnum;
+                // The fuzzy scan resumes after the word, a keyword search at its start.
+                cur_pos.col = if fuzzy_collect { m.col + m.len } else { m.col };
+                length = m.len;
+                score = m.score;
+                1
+            })
+        } else if fuzzy_collect {
             i32::from(host::fuzzy_search_buf(
                 buf_ref,
                 &mut cur_pos,
