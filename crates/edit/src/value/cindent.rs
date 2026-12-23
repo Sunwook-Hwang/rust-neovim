@@ -761,6 +761,15 @@ fn cin_islabel() -> bool {
     cin_islabel_line(&cursor_line_bytes())
 }
 
+/// Offset of the first byte at or after `i` (`i < bytes.len()`) that is not in a comment or string.
+///
+/// When only a comment or string is left this is the last byte of the line, as in nvim: a `}`,
+/// `;` or `,` that ends a line comment also ends the statement.
+fn next_code_offset(bytes: &[u8], i: usize, hash_comment: bool) -> usize {
+    let i = i + cin_skipcomment_offset(&bytes[i..], hash_comment);
+    (i as isize + skip_string_offset(&bytes[i..])) as usize
+}
+
 /// Strings can be concatenated with comments between: "string0" |*comment*| "string1"
 fn cin_skip_comment_and_string_offset(bytes: &[u8], hash_comment: bool) -> usize {
     let mut i = 0usize;
@@ -1271,11 +1280,7 @@ fn cin_isterminated_bytes(
 
     while i < bytes.len() {
         // skip over comments, "" strings and 'c'haracters
-        i += cin_skipcomment_offset(&bytes[i..], hash_comment);
-        if i >= bytes.len() {
-            break;
-        }
-        i = (i as isize + skip_string_offset(&bytes[i..])) as usize;
+        i = next_code_offset(bytes, i, hash_comment);
         let b = bytes[i];
         if b == b'}' && n_open > 0 {
             n_open -= 1;
@@ -1937,11 +1942,7 @@ fn find_last_paren_offset(bytes: &[u8], start: u8, end: u8, hash_comment: bool) 
     let mut open_count = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
-        i += cin_skipcomment_offset(&bytes[i..], hash_comment); // ignore parens in comments
-        if i >= bytes.len() {
-            break;
-        }
-        i = (i as isize + skip_string_offset(&bytes[i..])) as usize; // ignore parens in quotes
+        i = next_code_offset(bytes, i, hash_comment); // ignore parens in comments and quotes
         let c = bytes[i];
         if c == start {
             open_count += 1;
