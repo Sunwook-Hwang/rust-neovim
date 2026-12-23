@@ -6,6 +6,7 @@ use super::{
     },
     operations::cursor,
     ranges::{Exarg, lines},
+    substitute_controller::UI_MESSAGES,
     substitution::{reovim_filter_command, reovim_filter_has_previous},
     write_commands::reovim_write_secure,
 };
@@ -329,7 +330,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     true,
                 ) == 0
             {
-                if !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4) {
+                if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                     crate::message::msg_putchar(10);
                 }
                 reovim_base::editor_globals::adjust_no_wait_return(-1);

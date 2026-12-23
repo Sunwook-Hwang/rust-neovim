@@ -283,6 +283,9 @@ pub(super) enum LineChange {
     Removed(i32, i32),
     /// The text is different.
     Text(i32),
+    /// Lines from the first up to the second are different, and there are so many more of them. The
+    /// marks have been moved.
+    Replaced(i32, i32, i32),
 }
 
 /// Moves the marks after `change` and, when it is to be seen `at_once`, has it drawn.
@@ -304,6 +307,23 @@ pub(super) fn after_change(change: LineChange, at_once: bool) {
                 }
             }
             LineChange::Text(line) => crate::storage::change::views::reovim_change_bytes(line, 0),
+            LineChange::Replaced(first, end, more) => {
+                let added = i64::from(end - first);
+                crate::storage::change::views::changed_lines(
+                    buffer,
+                    first,
+                    0,
+                    end - more,
+                    more,
+                    false,
+                );
+                crate::storage::updates::buf_updates_send_changes(
+                    buffer,
+                    first,
+                    added,
+                    added - i64::from(more),
+                );
+            }
         }
     }
 }

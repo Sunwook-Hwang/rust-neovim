@@ -3108,14 +3108,12 @@ fn compute_bufhl_line_span(
     }
 }
 
-/// # Safety
-/// Buffer and host reference native extmark storage; positions follow native line/column contracts.
-pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
-    buffer: *mut c_void,
+/// Highlights the text from `start` to `end`, whose columns are `offset` bytes further right.
+pub fn highlight_text(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
     namespace: i32,
     highlight: i32,
-    start: MarkPos,
-    end: MarkPos,
+    (start, end): (MarkPos, MarkPos),
     offset: i32,
 ) {
     for line in start.row..=end.row {
@@ -3131,10 +3129,10 @@ pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
                 },
             },
         };
-        // SAFETY: `buffer` is a live `buf_T` pointer and positions follow native extmark contracts.
+        // SAFETY: `buffer` is live; extmark_set takes any position.
         unsafe {
             crate::extmark::native::extmark_set(
-                buffer,
+                buffer.as_ptr(),
                 namespace as u32,
                 ptr::null_mut(),
                 line - 1,

@@ -34,7 +34,7 @@ pub(super) fn current_cursor() -> Position {
 }
 
 #[inline(always)]
-fn set_current_cursor(pos: Position) {
+pub(super) fn set_current_cursor(pos: Position) {
     curwin_live_mut().write(win::CURSOR, pos);
 }
 

@@ -102,7 +102,7 @@ struct LineEdit {
     splices: Vec<Splice>,
 }
 
-fn cluster_len(text: &[u8]) -> usize {
+pub(super) fn cluster_len(text: &[u8]) -> usize {
     grapheme::cluster_len_slice::<false>(text, arabic_shaping(), |a, b, state| {
         utf8proc::grapheme_break_stateful(a, b, Some(state))
     })

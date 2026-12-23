@@ -5,7 +5,7 @@
 
 use crate::command::{
     buffer_commands::BufferReference, dispatch::NativeModifiers, line_editing::reovim_do_ascii,
-    ranges::Exarg, substitution::Replacement,
+    ranges::Exarg,
 };
 use crate::fileio::retired::c_buf_check_timestamp as buf_check_timestamp;
 pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
@@ -141,26 +141,6 @@ pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
-#[inline]
-pub(super) fn set_option_direct(
-    option: i32,
-    value: super::sub_preview::OptVal,
-    flags: i32,
-    sid: i32,
-) {
-    let value = crate::options::OptionValue {
-        kind: value.kind,
-        data: crate::options::OptionData {
-            string: crate::options::OptionString {
-                data: value.data.data.cast(),
-                size: value.data.size,
-            },
-        },
-    };
-    // SAFETY: Main-thread option update with valid option ID and value payload.
-    unsafe { crate::options::option_retired::c_set_option_direct(option, value, flags, sid) }
-}
-
 pub(super) use crate::ffi::libc_ext::strtod;
 
 pub(super) use crate::arglist::retired::do_argfile;
@@ -183,7 +163,6 @@ pub(super) use crate::storage::buffer_retired::setaltfname;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_ex_cc as ex_cc;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_qf_ex_cnext as ex_cnext;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init as keymap_init;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 
 pub(super) use crate::completion::ex_getln_retired::c_getcmdline_prompt as getcmdline_prompt;
@@ -199,8 +178,6 @@ pub(super) struct ExCmdsRuntimeState {
     prevcmd: Cell<*mut u8>,
     global_need_msg_kind: Cell<bool>,
     append_indent: Cell<Option<i32>>,
-    /// The last `:substitute` replacement, an allocated text or null.
-    old_sub: Cell<Replacement>,
     global_need_beginline: Cell<bool>,
 }
 
@@ -212,11 +189,6 @@ impl ExCmdsRuntimeState {
             prevcmd: Cell::new(ptr::null_mut()),
             global_need_msg_kind: Cell::new(false),
             append_indent: Cell::new(Some(0)),
-            old_sub: Cell::new(Replacement {
-                sub: ptr::null_mut(),
-                timestamp: 0,
-                additional_data: ptr::null_mut(),
-            }),
             global_need_beginline: Cell::new(false),
         }
     }
@@ -329,13 +301,6 @@ pub(super) use crate::paths::retired::entry_vim_full_name as reovim_buffer_full_
 /// Former `SubstitutionHost` fields, read directly from the Native globals they named.
 pub(crate) mod substitution_native {
     use super::*;
-    pub(crate) fn replacement() -> Replacement {
-        EX_CMDS_STATE.with(|s| s.old_sub.get())
-    }
-    /// Remembers `new` and returns what it takes the place of.
-    pub(crate) fn replace_replacement(new: Replacement) -> Replacement {
-        EX_CMDS_STATE.with(|s| s.old_sub.replace(new))
-    }
     pub(crate) fn previous() -> *mut *mut u8 {
         EX_CMDS_STATE.with(|s| s.prevcmd.as_ptr())
     }

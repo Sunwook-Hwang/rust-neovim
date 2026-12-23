@@ -1,38 +1,30 @@
-//! Substitute execution, confirmation, multiline edits and preview collection.
+//! Substitute execution: what is asked for, the matches, and what is left to do after them.
 use super::{
-    ex_cmds_retired::substitution_native,
+    buffer_commands::modifier_flags,
+    ex_cmds_retired::{changed_window_setting, coladvance, hasAnyFolding, printing_native},
+    line_editing::{LineChange, after_change},
     line_pattern::{Deadline, LastPattern, LinePattern, Purpose},
-    operations::cursor,
-    printing::{SubJoinFlag, reovim_print_line, reovim_sub_join_lines, reovim_sub_message},
-    ranges::{Exarg, lines, live_window},
-    sub_preview::{OptVal, PreviewLines, Results, SubResult, reovim_show_sub},
+    printing::{
+        SubJoinFlag, current_cursor, reovim_print_line, reovim_sub_join_lines, reovim_sub_message,
+        set_current_cursor,
+    },
+    ranges::{cur_window, lines, live_buffer, live_window},
+    sub_preview::{self, Target},
     substitute_argument::{SubError, SubTail, SubText},
     substitute_literal::substitute_text,
-    substitute_matches::{Matches, Preview},
-    substitution::{Flags, Replacement, SubIgnoreCase, parse_sub_flags, reovim_sub_set},
+    substitute_matches::{Matches, Preview, cluster_len},
+    substitution::{Flags, SubIgnoreCase, last_replacement, parse_sub_flags, remember_replacement},
 };
 use crate::{
-    allocation::reovim_xstrdup,
-    command::ex_docmd_retired::{
-        dispatch_native,
-        filename_native::{set_textlock, textlock},
-    },
-    decoration::{ApiString, MarkPos},
+    command::ex_docmd_retired::filename_native::{set_textlock, textlock},
     ex_eval::reovim_aborting,
     regex::expand_tildes,
 };
-use core::{
-    cell::Cell,
-    ffi::{CStr, c_void},
-    ptr,
-};
-use reovim_base::{editor_globals, literal_replace::LiteralReplace};
+use core::cell::Cell;
+use reovim_base::{editor_globals, literal_replace::LiteralReplace, option_values};
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{buf, win};
-
-const OPT_VAL_STRING: i32 = 2;
-const OPT_INCCOMMAND: i32 = crate::options::ids::K_OPT_INCCOMMAND;
-const SID_NONE: i32 = -6;
+use std::ffi::CString;
 
 const CMOD_KEEPPATTERNS: i32 = 0x1000;
 const CMOD_LOCKMARKS: i32 = 0x0800;
@@ -40,47 +32,12 @@ const CMD_TILDE: i32 = 555;
 /// `BL_SOL | BL_FIX`: the first non-blank, but not past the last character.
 const LINE_START: i32 = 5;
 const MAXCOL: i32 = i32::MAX;
-
-struct SubstituteRuntimeState {
-    /// The flags of the last `:substitute`, which `&` keeps.
-    flags: Cell<Flags>,
-    preview_highlight: Cell<i32>,
-}
-
-impl SubstituteRuntimeState {
-    const fn new() -> Self {
-        Self {
-            flags: Cell::new(Flags::new(false)),
-            preview_highlight: Cell::new(0),
-        }
-    }
-}
+/// The messages are drawn by a user interface.
+pub(super) const UI_MESSAGES: i32 = 4;
 
 std::thread_local! {
-    static SUB_STATE: SubstituteRuntimeState = const { SubstituteRuntimeState::new() };
-}
-
-#[inline]
-fn preview_highlight_ptr() -> *mut i32 {
-    SUB_STATE.with(|s| s.preview_highlight.as_ptr())
-}
-
-use super::ex_cmds_retired::{
-    changed_window_setting, coladvance, get_search_pat, hasAnyFolding, set_option_direct,
-};
-fn disable_preview() {
-    set_option_direct(
-        OPT_INCCOMMAND,
-        OptVal {
-            kind: OPT_VAL_STRING,
-            data: ApiString {
-                data: c"".as_ptr().cast_mut().cast(),
-                size: 0,
-            },
-        },
-        0,
-        SID_NONE,
-    );
+    /// The flags of the last `:substitute`, which `&` keeps.
+    static LAST_FLAGS: Cell<Flags> = const { Cell::new(Flags::new(false)) };
 }
 
 /// What the command did to the buffer so far, for the messages, marks and updates at its end.
@@ -141,7 +98,7 @@ pub(super) fn evaluated_replacement<R>(only_counts: bool, make: impl FnOnce() ->
         }
         Some(before)
     };
-    let flags = SUB_STATE.with(|state| state.flags.get());
+    let flags = LAST_FLAGS.get();
     let sandbox = editor_globals::sandbox();
     let before = only_counts.then(|| modifiable(Some(0))).flatten();
     if only_counts {
@@ -150,7 +107,7 @@ pub(super) fn evaluated_replacement<R>(only_counts: bool, make: impl FnOnce() ->
     set_textlock(textlock() + 1);
     let made = make();
     set_textlock(textlock() - 1);
-    SUB_STATE.with(|state| state.flags.set(flags));
+    LAST_FLAGS.set(flags);
     if only_counts {
         modifiable(before);
         editor_globals::set_sandbox(sandbox);
@@ -158,50 +115,35 @@ pub(super) fn evaluated_replacement<R>(only_counts: bool, make: impl FnOnce() ->
     made
 }
 
-/// Runs `:substitute`, or previews it in buffer `preview_number` when `namespace` is positive.
-/// Callbacks may run this again and change the static flags, which are put back afterwards.
-pub(crate) fn reovim_do_sub(
-    e: &mut ExCommand<'_>,
-    mut time: u64,
-    namespace: i32,
-    preview_number: i32,
-) -> i32 {
-    // SAFETY: The current buffer, window and cursor are live and looked up again after the matches
-    // are replaced, which can run callbacks. The remembered replacement is NUL-terminated.
-    unsafe {
-        let mut quit = false;
-        let mut changes = Changes::default();
-        let old_count = lines();
-        let mut endcolumn = false;
-        let keep = (*dispatch_native::modifiers()).flags & CMOD_KEEPPATTERNS != 0;
-        let old_cursor = *cursor();
-        let mut preview = None;
-        if reovim_base::editor_globals::global_busy() == 0 {
-            reovim_base::editor_globals::set_sub_nsubs(0);
-            reovim_base::editor_globals::set_sub_nlines(0);
-        }
-        let start_substitutions = reovim_base::editor_globals::sub_nsubs();
+/// A `:substitute` that has been read and may run.
+struct Substitution {
+    /// `None` when the last pattern is used again.
+    pattern: Option<CString>,
+    /// Whether the pattern has its closing delimiter.
+    closed: bool,
+    regex: LinePattern,
+    new_text: CString,
+    flags: Flags,
+    /// Whether the cursor stays at the end of the line, when the last command is repeated there.
+    keeps_line_end: bool,
+}
+
+impl Substitution {
+    /// Reads the argument of `e` and narrows its range to the count. `None` when there is nothing to
+    /// do, or all of it was joining lines.
+    fn read(e: &mut ExCommand<'_>, previews: bool) -> Result<Option<Self>, SubError> {
+        let keep = modifier_flags() & CMOD_KEEPPATTERNS != 0;
+        let magic = crate::options::magic_isset();
         let given = if e.cmd().first() == Some(&b's') {
-            SubText::parse(e.arg(), crate::options::magic_isset(), |rest| {
-                crate::os_shell::utfc_ptr2len(rest.as_ptr()) as usize
-            })
+            SubText::parse(e.arg(), magic, cluster_len)?
         } else {
-            Ok(None)
+            None
         };
-        let given = match given {
-            Ok(given) => given,
-            Err(error) => {
-                error.report();
-                return 0;
-            }
-        };
+        let mut repeated = None;
+        let mut keeps_line_end = false;
         if let Some(given) = &given {
-            if e.skip == 0 && !keep && namespace <= 0 {
-                reovim_sub_set(Replacement {
-                    sub: reovim_xstrdup(given.replacement.as_ptr().cast()),
-                    timestamp: crate::os_time::reovim_os_time() as i64,
-                    additional_data: ptr::null_mut(),
-                });
+            if e.skip == 0 && !keep && !previews {
+                remember_replacement(&given.replacement);
             }
             let joins = SubJoinFlag::for_joining(
                 given.pattern.to_bytes(),
@@ -209,25 +151,19 @@ pub(crate) fn reovim_do_sub(
                 &e.arg()[given.flags_at..],
             );
             if let Some(flag) = joins {
-                reovim_sub_join_lines(e, flag, &given.pattern, namespace <= 0, keep);
-                return 0;
+                reovim_sub_join_lines(e, flag, &given.pattern, !previews, keep);
+                return Ok(None);
             }
         } else if e.skip == 0 {
-            if substitution_native::replacement().sub.is_null() {
-                SubError::NoPrevious.report();
-                return 0;
-            }
-            endcolumn = crate::command::ranges::live_window().read(win::CURSWANT) == MAXCOL;
+            repeated = Some(last_replacement().ok_or(SubError::NoPrevious)?);
+            keeps_line_end = live_window().read(win::CURSWANT) == MAXCOL;
         }
         let flags_at = given.as_ref().map_or(0, |given| given.flags_at);
-        let mut flags = SUB_STATE.with(|state| state.flags.get());
-        let (flags_len, last_used) = parse_sub_flags(
-            &e.arg()[flags_at..],
-            &mut flags,
-            reovim_base::option_values::GDEFAULT.get(),
-        );
-        let given_flags = flags;
-        SUB_STATE.with(|state| state.flags.set(given_flags));
+        let mut flags = LAST_FLAGS.get();
+        let given_flags = &e.arg()[flags_at..];
+        let (flags_len, last_used) =
+            parse_sub_flags(given_flags, &mut flags, option_values::GDEFAULT.get());
+        LAST_FLAGS.set(flags);
         let which = last_used.unwrap_or(match &given {
             Some(given) => given.last,
             None if e.cmdidx == CMD_TILDE => LastPattern::Either,
@@ -236,207 +172,222 @@ pub(crate) fn reovim_do_sub(
         let tail = SubTail::parse(e.arg(), flags_at + flags_len);
         if let Some((count, digits)) = tail.count {
             if count <= 0 && e.skip == 0 && flags.do_error {
-                SubError::CountNotPositive.report();
-                return 0;
+                return Err(SubError::CountNotPositive);
             } else if count == i32::MAX {
-                SubError::CountTooLarge(digits).report();
-                return 0;
+                return Err(SubError::CountTooLarge(digits));
             }
             e.set_line1(e.line2);
             e.set_line2((e.line2 + count - 1).min(lines()));
         }
-        match tail.next {
-            Ok(None) => {}
-            Ok(next) => e.set_next_in_arg(next),
-            Err(error) => {
-                error.report();
-                return 0;
-            }
+        if let Some(next) = tail.next? {
+            e.set_next_in_arg(Some(next));
         }
         if e.skip != 0 {
-            return 0;
+            return Ok(None);
         }
-        if !flags.do_count && super::ranges::live_buffer().modifiable() == 0 {
-            SubError::NotModifiable.report();
-            return 0;
+        if !flags.do_count && live_buffer().modifiable() == 0 {
+            return Err(SubError::NotModifiable);
         }
-        let has_delimiter = given.as_ref().is_some_and(|given| given.closed);
+        let closed = given.as_ref().is_some_and(|given| given.closed);
         let (pattern, mut new_text) = match given {
             Some(given) => (Some(given.pattern), given.replacement),
-            None => (
-                None,
-                CStr::from_ptr(substitution_native::replacement().sub.cast()).to_owned(),
-            ),
+            None => (None, repeated.unwrap_or_default()),
         };
-        let purpose = if namespace > 0 {
+        let purpose = if previews {
             Purpose::Preview
         } else {
             Purpose::Substitute
         };
         let text = pattern.as_deref().unwrap_or(c"");
         let Some(mut regex) = LinePattern::compile(text, which, purpose) else {
-            if flags.do_error {
-                SubError::InvalidPattern.report();
-            }
-            return 0;
+            return if flags.do_error {
+                Err(SubError::InvalidPattern)
+            } else {
+                Ok(None)
+            };
         };
         match flags.do_ic {
             SubIgnoreCase::HonorOptions => {}
             SubIgnoreCase::Ignore => regex.set_ignore_case(true),
             SubIgnoreCase::Match => regex.set_ignore_case(false),
         }
-        if !is_sub_expr(new_text.to_bytes()) {
-            let magic = crate::options::magic_isset();
-            if let Some(expanded) = expand_tildes(&new_text, magic, namespace > 0) {
-                new_text = expanded;
-            }
+        if !is_sub_expr(new_text.to_bytes())
+            && let Some(expanded) = expand_tildes(&new_text, magic, previews)
+        {
+            new_text = expanded;
         }
-        let mut line2 = e.line2;
-        let literal = pattern
-            .as_ref()
-            .filter(|_| {
-                namespace <= 0
-                    && !(flags.do_ask || flags.do_count)
-                    && !(flags.do_print || flags.do_list || flags.do_number)
-                    && !regex.ignores_case()
-                    && !regex.is_multiline()
-            })
-            .and_then(|old| LiteralReplace::new(old.to_bytes(), new_text.to_bytes()));
-        if let Some(literal) = literal {
-            substitute_text(&literal, flags.do_all, (e.line1, line2), &mut changes);
-        } else {
-            let mut matches = Matches {
-                pattern: &mut regex,
-                new_text: &new_text,
-                flags,
-                last: line2,
-                deadline: Deadline::new(time),
-                preview: (namespace > 0).then(|| Preview::new(has_delimiter)),
-                changes: &mut changes,
-                quit: false,
-            };
-            matches.substitute(e.line1);
-            quit = matches.quit;
-            time = matches.deadline.time();
-            line2 = matches.last;
-            flags = matches.flags;
-            preview = matches.preview;
+        Ok(Some(Self {
+            pattern,
+            closed,
+            regex,
+            new_text,
+            flags,
+            keeps_line_end,
+        }))
+    }
+
+    /// The replacement as plain bytes for plain bytes, when nothing else is asked for.
+    fn literal(&self) -> Option<LiteralReplace<'_>> {
+        let flags = &self.flags;
+        let shows = flags.do_print || flags.do_list || flags.do_number;
+        let plain = !(flags.do_ask || flags.do_count || shows)
+            && !self.regex.ignores_case()
+            && !self.regex.is_multiline();
+        let pattern = self.pattern.as_ref().filter(|_| plain)?;
+        LiteralReplace::new(pattern.to_bytes(), self.new_text.to_bytes())
+    }
+}
+
+/// Puts the cursor at the end of its line.
+fn to_line_end() {
+    // SAFETY: The current window is live.
+    unsafe { coladvance(cur_window(), MAXCOL) };
+}
+
+/// Has the current window drawn again if it has folds, which the prompts may have opened.
+fn redraw_folds() {
+    let window = cur_window();
+    // SAFETY: The current window is live.
+    unsafe {
+        if hasAnyFolding(window) != 0 {
+            changed_window_setting(window);
         }
-        reovim_state::typed_refs::BufferRef::from_raw_unchecked(super::ranges::cur_buffer())
-            .write(reovim_state::typed_refs::buf::DELETED_BYTES2, 0);
-        if let Some((first_changed, last_changed)) = changes.lines {
-            let delta = lines() - old_count;
-            crate::storage::change::views::changed_lines(
-                super::ranges::cur_buffer(),
-                first_changed,
-                0,
-                last_changed - delta,
-                delta,
-                false,
-            );
-            let added = (last_changed - first_changed) as i64;
-            crate::storage::updates::buf_updates_send_changes(
-                super::ranges::cur_buffer(),
-                first_changed,
-                added,
-                added - delta as i64,
-            );
-        }
-        if flags.do_count {
-            *cursor() = old_cursor;
-        }
-        if reovim_base::editor_globals::sub_nsubs() > start_substitutions {
-            if (*dispatch_native::modifiers()).flags & CMOD_LOCKMARKS == 0 {
-                let cur_buf = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
-                    super::ranges::cur_buffer(),
-                );
-                let start = cur_buf.field(reovim_state::typed_refs::buf::OP_START);
-                let end = cur_buf.field(reovim_state::typed_refs::buf::OP_END);
-                (*start).line = e.line1;
-                (*end).line = line2;
-                (*start).col = 0;
-                (*end).col = 0;
-            }
-            if reovim_base::editor_globals::global_busy() == 0 {
-                if !flags.do_ask {
-                    if endcolumn {
-                        coladvance(super::ranges::cur_window(), MAXCOL);
-                    } else {
-                        crate::command::ex_docmd_retired::beginline(LINE_START);
-                    }
-                }
-                if namespace <= 0
-                    && !reovim_sub_message(flags.do_count)
-                    && flags.do_ask
-                    && reovim_base::option_values::CMDHEIGHT.get() > 0
-                {
-                    crate::message::reovim_msg(c"".as_ptr().cast(), 0);
-                }
+    }
+}
+
+/// Sets the `'[` and `']` marks to the start of `first` and `last`.
+fn set_change_marks(first: i32, last: i32) {
+    let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() else {
+        return;
+    };
+    for (mark, line) in [(buf::OP_START, first), (buf::OP_END, last)] {
+        let mut position = buffer.read(mark);
+        position.line = line;
+        position.col = 0;
+        buffer.write(mark, position);
+    }
+}
+
+/// Puts the cursor where the command leaves it and tells about the replacements or prints a line.
+fn finish_replaced(flags: Flags, keeps_line_end: bool, previews: bool) {
+    if editor_globals::global_busy() == 0 {
+        if !flags.do_ask {
+            if keeps_line_end {
+                to_line_end();
             } else {
-                super::ex_cmds_retired::printing_native::set_need_begin(true);
-            }
-            if flags.do_print {
-                reovim_print_line((*cursor()).line, flags.do_number, flags.do_list, true);
-            }
-        } else if reovim_base::editor_globals::global_busy() == 0 {
-            if reovim_base::editor_globals::got_int() {
-                SubError::Interrupted.report();
-            } else if changes.found {
-                if reovim_base::option_values::CMDHEIGHT.get() > 0
-                    && !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4)
-                {
-                    crate::message::reovim_msg(c"".as_ptr().cast(), 0);
-                }
-            } else if flags.do_error {
-                SubError::NotFound(CStr::from_ptr(get_search_pat().cast()).to_bytes().to_vec())
-                    .report();
+                crate::command::ex_docmd_retired::beginline(LINE_START);
             }
         }
-        if flags.do_ask && hasAnyFolding(super::ranges::cur_window()) != 0 {
-            changed_window_setting(super::ranges::cur_window());
+        // Without a message the prompts are cleared.
+        if !previews
+            && !reovim_sub_message(flags.do_count)
+            && flags.do_ask
+            && option_values::CMDHEIGHT.get() > 0
+        {
+            crate::message::msg_cstr(c"", 0);
         }
-        let mut result = 0;
-        if namespace > 0 && !reovim_aborting() {
-            if quit
-                || crate::profile::reovim_profile_passed_limit(
-                    time,
-                    crate::os_time::reovim_os_hrtime,
-                )
-            {
-                disable_preview();
-            } else if *(*crate::startup::globals_retired::p_icm
-                .get()
-                .cast_const()
-                .cast::<*mut u8>())
-                != 0
-                && pattern.is_some()
-            {
-                if *preview_highlight_ptr() == 0 {
-                    *preview_highlight_ptr() =
-                        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                            c"Substitute".as_ptr().cast(),
-                            10,
-                        );
-                }
-                let mut found = preview.unwrap_or_else(|| Preview::new(has_delimiter));
-                let preview = PreviewLines {
-                    results: Results {
-                        size: found.results.len(),
-                        capacity: found.results.capacity(),
-                        items: found.results.as_mut_ptr(),
-                    },
-                    lines_needed: found.lines_needed,
-                };
-                result = reovim_show_sub(
-                    e.as_mut_ptr(),
-                    old_cursor,
-                    &preview,
-                    *preview_highlight_ptr(),
-                    namespace,
-                    preview_number,
-                );
-            }
+    } else {
+        printing_native::set_need_begin(true);
+    }
+    if flags.do_print {
+        let line = current_cursor().line;
+        reovim_print_line(line, flags.do_number, flags.do_list, true);
+    }
+}
+
+/// Tells why nothing was replaced. `:global` does that itself.
+fn finish_unreplaced(found: bool, reports: bool, regex: &LinePattern) {
+    if editor_globals::global_busy() != 0 {
+        return;
+    }
+    if editor_globals::got_int() {
+        SubError::Interrupted.report();
+    } else if found {
+        // Every match was refused: the prompts are cleared.
+        let drawn = crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES);
+        if option_values::CMDHEIGHT.get() > 0 && !drawn {
+            crate::message::msg_cstr(c"", 0);
         }
-        result
+    } else if reports {
+        SubError::NotFound(regex.text().to_bytes().to_vec()).report();
+    }
+}
+
+/// Runs `:substitute`, or previews it in `target` until `time`. Returns the kind of preview shown.
+/// Callbacks may run this again and change the static flags, which are put back afterwards.
+pub(super) fn reovim_do_sub(e: &mut ExCommand<'_>, time: u64, target: Option<Target>) -> i32 {
+    let previews = target.is_some();
+    let old_count = lines();
+    let old_cursor = current_cursor();
+    if editor_globals::global_busy() == 0 {
+        editor_globals::set_sub_nsubs(0);
+        editor_globals::set_sub_nlines(0);
+    }
+    let old_substitutions = editor_globals::sub_nsubs();
+    let mut command = match Substitution::read(e, previews) {
+        Ok(Some(command)) => command,
+        Ok(None) => return 0,
+        Err(error) => {
+            error.report();
+            return 0;
+        }
+    };
+    let mut changes = Changes::default();
+    let mut last = e.line2;
+    let mut flags = command.flags;
+    let mut stopped = false;
+    let mut found = None;
+    if let Some(literal) = command.literal().filter(|_| !previews) {
+        substitute_text(&literal, flags.do_all, (e.line1, last), &mut changes);
+    } else {
+        let mut matches = Matches {
+            pattern: &mut command.regex,
+            new_text: &command.new_text,
+            flags,
+            last,
+            deadline: Deadline::new(time),
+            preview: previews.then(|| Preview::new(command.closed)),
+            changes: &mut changes,
+            quit: false,
+        };
+        matches.substitute(e.line1);
+        last = matches.last;
+        flags = matches.flags;
+        stopped = matches.quit;
+        found = matches.preview;
+    }
+    if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+        buffer.write(buf::DELETED_BYTES2, 0);
+    }
+    if let Some((first, end)) = changes.lines {
+        after_change(LineChange::Replaced(first, end, lines() - old_count), true);
+    }
+    if flags.do_count {
+        set_current_cursor(old_cursor);
+    }
+    if editor_globals::sub_nsubs() > old_substitutions {
+        if modifier_flags() & CMOD_LOCKMARKS == 0 {
+            set_change_marks(e.line1, last);
+        }
+        finish_replaced(flags, command.keeps_line_end, previews);
+    } else {
+        finish_unreplaced(changes.found, flags.do_error, &command.regex);
+    }
+    if flags.do_ask {
+        redraw_folds();
+    }
+    let Some(target) = target.filter(|_| !reovim_aborting()) else {
+        return 0;
+    };
+    let clock = crate::os_time::reovim_os_hrtime;
+    if stopped || crate::profile::reovim_profile_passed_limit(time, clock) {
+        sub_preview::disable();
+        return 0;
+    }
+    match found {
+        Some(found) if command.pattern.is_some() && sub_preview::is_enabled() => {
+            sub_preview::show(&found.results, (e.line1, e.line2), old_cursor, target)
+        }
+        _ => 0,
     }
 }

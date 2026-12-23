@@ -5,9 +5,11 @@ use super::{
     line_editing::{Extent, append_line, delete_line, save_range, splice_marks},
     operations::cursor,
     printing::compare_text,
+    ranges::live_buffer,
 };
 use crate::{
     regex::Match,
+    storage::memline::native::with_buf_line,
     text::{
         reovim_text_skiptobin, reovim_text_skiptodigit, reovim_text_skiptohex,
         reovim_text_skipwhite, reovim_text_str2nr,
@@ -21,6 +23,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 use reovim_features::ex_command::ExCommand;
+use std::ffi::CString;
 
 fn compare_number_keys(left: NumberKey, right: NumberKey) -> i32 {
     if left.present != right.present {
@@ -194,12 +197,12 @@ fn sort_error(message: &CStr) {
 /// the closing delimiter, or `None` after reporting an error.
 fn read_key_pattern(text: &[u8]) -> Option<(KeyPattern, usize)> {
     let (&delimiter, rest) = text.split_first()?;
-    let mut source = [rest, b"\0"].concat();
-    let start = source.as_mut_ptr();
-    // SAFETY: `source` ends in a NUL; the result is null or points into it.
-    let end = unsafe { crate::regex::reovim_skip_regexp_err(start, i32::from(delimiter as i8), 1) };
-    let len = (end as usize).checked_sub(start as usize)?;
-    source[len] = 0;
+    let len = crate::regex::split_pattern(rest, delimiter, true).end;
+    if len == rest.len() {
+        let message = b"E654: Missing delimiter after search pattern: ";
+        crate::message::emsg_bytes(&[message, rest].concat());
+        return None;
+    }
     let pattern = if len == 0 {
         // SAFETY: The last search pattern is null or NUL-terminated, and compiling it does not
         // replace it.
@@ -213,7 +216,7 @@ fn read_key_pattern(text: &[u8]) -> Option<(KeyPattern, usize)> {
         };
         KeyPattern::compile(last)
     } else {
-        KeyPattern::compile(CStr::from_bytes_until_nul(&source).ok()?)
+        KeyPattern::compile(&CString::new(&rest[..len]).ok()?)
     };
     Some((pattern?, len + 1))
 }
@@ -255,9 +258,7 @@ fn read_key_pattern_and_flags(
 
 /// Copies line `lnum` and its NUL into `into`: the next access to the buffer may move the line.
 fn copy_line(lnum: i32, into: &mut Vec<u8>) -> &CStr {
-    // SAFETY: `lnum` is in the current buffer, whose lines are NUL-terminated.
-    let line = unsafe { CStr::from_ptr(crate::storage::memline::reovim_ml_get(lnum).cast()) };
-    set_text(into, line.to_bytes());
+    with_buf_line(live_buffer(), lnum, |line| set_text(into, line));
     CStr::from_bytes_until_nul(into).expect("set_text adds the NUL")
 }
 
@@ -368,12 +369,6 @@ fn finish_range(first: i32, last: i32, deleted: i32, changed: bool) {
         (*cursor()).line = first;
         crate::command::ex_docmd_retired::beginline(IDS[7]);
     }
-}
-
-/// Reports `count` added lines, or removed ones when negative, as 'report' asks.
-fn report_more_lines(count: i32) {
-    // SAFETY: Prints on the main thread.
-    unsafe { crate::message::reovim_msgmore(count) };
 }
 
 pub(crate) fn reovim_ex_sort(e: &mut ExCommand<'_>) {
@@ -499,7 +494,7 @@ fn sort_range(e: &mut ExCommand<'_>) -> Option<()> {
     let deleted = removed - (target - last);
     if deleted > 0 {
         mark_adjust(last - deleted, last, i32::MAX, -deleted, IDS[5]);
-        report_more_lines(-deleted);
+        crate::message::msgmore_safe(-deleted);
     } else if deleted < 0 {
         mark_adjust(last, i32::MAX, -deleted, 0, IDS[5]);
     }
@@ -619,7 +614,7 @@ fn uniq_range(e: &mut ExCommand<'_>) -> Option<()> {
         -deleted,
         IDS[if changed { 6 } else { 5 }],
     );
-    report_more_lines(-deleted);
+    crate::message::msgmore_safe(-deleted);
     finish_range(first, last, deleted, changed);
     Some(())
 }

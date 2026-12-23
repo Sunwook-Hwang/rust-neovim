@@ -226,7 +226,6 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)
  /// Retains the C entry point of the retired `decoration.c`; Native editor state is live.
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
 }}
-entry!("bufhl_add_hl_pos_offset",bufhl_add_hl_pos_offset,(buf:*mut c_void,src_id:i32,hl_id:i32,pos_start:MarkPos,pos_end:MarkPos,offset:i32),decoration::reovim_bufhl_add_hl_pos_offset(buf,src_id,hl_id,pos_start,pos_end,offset));
 entry!("decor_redraw",decor_redraw,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration),decoration::reovim_decor_redraw(buf,row1,row2,col1,decor));
 entry!("decor_redraw_sh",decor_redraw_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:SignHighlight),decoration::reovim_decor_redraw_sh(buf,row1,row2,sh));
 entry!("decor_put_sh",decor_put_sh,(item:SignHighlight)->u32,decoration::reovim_decor_put_sh(item));

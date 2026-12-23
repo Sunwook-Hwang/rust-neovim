@@ -168,6 +168,20 @@ pub(crate) fn reovim_ex_preserve(_e: &mut ExCommand<'_>) {
 
 pub use reovim_do_cmdline_cmd as do_cmdline_cmd;
 
+/// Shows `prompt`, or without one the prompt for a number, and returns the key or number typed.
+pub(super) fn prompt_for_input(prompt: Option<&CStr>, highlight: i32, one_key: bool) -> i32 {
+    let text = prompt.map_or(ptr::null_mut(), |prompt| prompt.as_ptr().cast_mut().cast());
+    // SAFETY: The text is null or NUL-terminated and only read; there is no slot for the mouse.
+    unsafe {
+        crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
+            text,
+            highlight,
+            one_key,
+            ptr::null_mut(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::format_single_string_into;

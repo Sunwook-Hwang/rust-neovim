@@ -623,6 +623,10 @@ fn set_option_direct(opt_idx: i32, value: OptionValue, opt_flags: i32, set_sid: 
         crate::options::option_retired::c_set_option_direct(opt_idx, value, opt_flags, set_sid)
     }
 }
+/// Sets the global value of a string option as the editor itself, not a script, would.
+pub(super) fn set_string_option(option: i32, value: &CStr) {
+    set_option_direct(option, string_optval(borrowed_cstr(value)), 0, SID_NONE);
+}
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 use crate::message::reovim_iemsg as iemsg;
 #[cfg(windows)]

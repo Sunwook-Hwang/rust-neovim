@@ -4,6 +4,7 @@ use super::{
     line_pattern::{Interrupted, LastPattern, LinePattern, Purpose, Wanted},
     printing::{current_cursor, reovim_sub_message, set_cursor_line_col},
     ranges::{live_buffer, live_window},
+    sub_preview::Target,
     substitute_controller::reovim_do_sub,
     substitution::reovim_sub_delimiter,
 };
@@ -282,15 +283,7 @@ pub(crate) fn reovim_ex_oldfiles(e: &mut ExCommand<'_>) {
         return;
     }
     reovim_base::editor_globals::set_quit_more(false);
-    // SAFETY: Without a prompt text and a mouse slot the service uses its own prompt.
-    let number = unsafe {
-        crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-            ptr::null_mut(),
-            0,
-            false,
-            ptr::null_mut(),
-        )
-    };
+    let number = super::services::prompt_for_input(None, 0, false);
     msg_starthere_safe();
     let Some(name) = number.checked_sub(1).and_then(old_file) else {
         return;
@@ -305,7 +298,7 @@ pub(crate) fn reovim_ex_oldfiles(e: &mut ExCommand<'_>) {
 }
 
 pub(crate) fn reovim_ex_substitute_entry(e: &mut ExCommand<'_>) {
-    reovim_do_sub(e, crate::profile::reovim_profile_zero(), 0, 0);
+    reovim_do_sub(e, crate::profile::reovim_profile_zero(), None);
 }
 
 /// Previews `:substitute` once its argument has a delimiter; the argument is left as it was.
@@ -320,7 +313,8 @@ pub(crate) fn reovim_ex_substitute_preview_entry(
     let limit = reovim_base::option_values::REDRAWTIME.get();
     // SAFETY: The clock takes no arguments and only returns the time.
     let timeout = crate::profile::reovim_profile_setlimit(limit, crate::os_time::reovim_os_hrtime);
-    e.restoring_arg(|e| reovim_do_sub(e, timeout, namespace, buffer))
+    let target = (namespace > 0).then_some(Target { namespace, buffer });
+    e.restoring_arg(|e| reovim_do_sub(e, timeout, target))
 }
 
 #[cfg(test)]

@@ -3,7 +3,12 @@ use super::ex_cmds_retired::substitution_native as native;
 use super::line_pattern::LastPattern;
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
 pub use crate::value::abi_types::Replacement;
-use core::{ffi::CStr, ptr, slice};
+use core::{
+    cell::RefCell,
+    ffi::{CStr, c_void},
+    ptr, slice,
+};
+use std::ffi::CString;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Flags {
     pub do_all: bool,
@@ -383,20 +388,68 @@ pub(crate) fn scan_vimgrep_ident_word(bytes: &[u8], terminate: bool) -> IdentWor
         has_trailing_space,
     }
 }
-/// The last replacement. Its text stays owned by the editor.
-pub fn reovim_sub_get() -> Replacement {
-    native::replacement()
-}
-/// Remembers `sub`, whose text is allocated, and frees the one before.
-pub(crate) fn reovim_sub_set(sub: Replacement) {
-    let old = native::replace_replacement(sub);
-    // SAFETY: Nothing refers to the old allocations any more; additional data may be carried over.
-    unsafe {
-        reovim_xfree(old.sub.cast());
-        if sub.additional_data != old.additional_data {
-            reovim_xfree(old.additional_data);
-        }
+/// What the shada file holds of a replacement beside its text: an allocation owned here, or null.
+struct AdditionalData(*mut c_void);
+
+impl Drop for AdditionalData {
+    fn drop(&mut self) {
+        // SAFETY: This owns the allocation; null is ignored.
+        unsafe { reovim_xfree(self.0) };
     }
+}
+
+/// The new text of the last `:substitute`, as it was typed.
+struct LastReplacement {
+    text: CString,
+    timestamp: i64,
+    additional_data: AdditionalData,
+}
+
+std::thread_local! {
+    static LAST_REPLACEMENT: RefCell<Option<LastReplacement>> = const { RefCell::new(None) };
+}
+
+/// The new text of the last `:substitute`, if there was one.
+pub(super) fn last_replacement() -> Option<CString> {
+    LAST_REPLACEMENT.with_borrow(|last| last.as_ref().map(|last| last.text.clone()))
+}
+
+/// Remembers the new text of a `:substitute`.
+pub(super) fn remember_replacement(text: &CStr) {
+    LAST_REPLACEMENT.replace(Some(LastReplacement {
+        text: text.to_owned(),
+        timestamp: crate::os_time::reovim_os_time() as i64,
+        additional_data: AdditionalData(ptr::null_mut()),
+    }));
+}
+
+/// The last replacement for the shada file, null when there is none. The editor owns its text.
+pub fn reovim_sub_get() -> Replacement {
+    LAST_REPLACEMENT.with_borrow(|last| Replacement {
+        sub: last
+            .as_ref()
+            .map_or(ptr::null_mut(), |last| last.text.as_ptr().cast_mut().cast()),
+        timestamp: last.as_ref().map_or(0, |last| last.timestamp),
+        additional_data: last
+            .as_ref()
+            .map_or(ptr::null_mut(), |last| last.additional_data.0),
+    })
+}
+
+/// Takes over the replacement of the shada file, or forgets the last one when its text is null.
+pub(crate) fn reovim_sub_set(sub: Replacement) {
+    // SAFETY: The text is null or an allocated C string that belongs to this call.
+    let text = unsafe {
+        let text = (!sub.sub.is_null()).then(|| CStr::from_ptr(sub.sub.cast()).to_owned());
+        reovim_xfree(sub.sub.cast());
+        text
+    };
+    let additional_data = AdditionalData(sub.additional_data);
+    LAST_REPLACEMENT.replace(text.map(|text| LastReplacement {
+        text,
+        timestamp: sub.timestamp,
+        additional_data,
+    }));
 }
 pub(crate) const E146: &CStr = c"E146: Regular expressions can't be delimited by letters";
 pub(crate) fn is_valid_sub_delimiter(c: i32) -> bool {

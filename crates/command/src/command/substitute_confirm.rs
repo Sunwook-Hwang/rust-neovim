@@ -1,13 +1,14 @@
 //! The question `:s///c` asks at each match, and its answer.
 use super::{
     ex_cmds_retired::{
-        do_check_cursorbind, getcmdline_prompt, getvcol, gotocmdline, prompt_for_input,
-        scrolldown_clamp, scrollup_clamp,
+        do_check_cursorbind, getcmdline_prompt, getvcol, gotocmdline, scrolldown_clamp,
+        scrollup_clamp,
     },
     ex_docmd_retired::{directory_native, empty_callback, normal_native, setmouse, update_topline},
     operations::cursor,
     printing::reovim_print_line_body,
     ranges::{cur_window, live_buffer, live_window},
+    substitute_controller::UI_MESSAGES,
     substitute_matches::move_cursor,
     substitution::Flags,
 };
@@ -17,7 +18,7 @@ use crate::{
     startup::globals_retired::{search_match_endcol, search_match_lines},
     storage::memline::{native::with_buf_line, replace_current_line},
 };
-use core::ptr;
+use core::{ffi::CStr, ptr};
 use reovim_base::{editor_globals, option_values::LAZYREDRAW};
 use reovim_state::typed_refs::win;
 
@@ -146,7 +147,7 @@ impl Question<'_> {
                 false,
                 ptr::null_mut(),
             );
-            if !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4) {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                 crate::message::msg_putchar(10);
             }
             let key = answer.as_ref().map_or(0, |&key| i32::from(key));
@@ -197,15 +198,12 @@ impl Question<'_> {
             screen::reovim_upcall_l6s_redraw_later(cur_window(), REDRAW_SOME_VALID);
         }
         write_fold(fold);
-        let mut prompt = build_replace_confirm_prompt(self.new_text);
-        // SAFETY: The prompt is NUL-terminated and only read.
-        let key = unsafe {
-            let key = prompt_for_input(prompt.as_mut_ptr(), HLF_R, true, ptr::null_mut());
-            editor_globals::set_highlight_match(0);
-            editor_globals::set_msg_didout(false);
-            gotocmdline(true);
-            key
-        };
+        let prompt = build_replace_confirm_prompt(self.new_text);
+        let prompt = CStr::from_bytes_until_nul(&prompt).ok();
+        let key = super::services::prompt_for_input(prompt, HLF_R, true);
+        editor_globals::set_highlight_match(0);
+        editor_globals::set_msg_didout(false);
+        gotocmdline(true);
         LAZYREDRAW.set(lazy);
         editor_globals::set_redrawing_disabled(disabled);
         if let Some(original) = original {
