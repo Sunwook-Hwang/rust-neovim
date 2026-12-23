@@ -1,6 +1,6 @@
 //! User-function objects and closure frames share typed native storage.
 //! Mutation remains on the main thread; no reference survives a host callback.
-use super::lvalue::{LValue, LvalueError, Target};
+use super::lvalue::{LValue, LvalueError, OwnedValue, Target};
 use super::*;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
@@ -2168,11 +2168,14 @@ function!(extern get_func_line,reovim_user_get_func_line,(c:i32,cookie:*mut core
     }
 });
 
-#[repr(C)]
+/// Where a function named by an lvalue is: `dict` is null when that is not in a Dictionary, `item`
+/// when the Dictionary does not have the key yet.
 pub struct FunctionDict {
     dict: *mut Dict,
     new_key: *mut u8,
     item: *mut DictItem,
+    /// Counted references that keep `dict` and the Partial there alive.
+    owners: [OwnedValue; 2],
 }
 impl Default for FunctionDict {
     fn default() -> Self {
@@ -2180,6 +2183,7 @@ impl Default for FunctionDict {
             dict: ptr::null_mut(),
             new_key: ptr::null_mut(),
             item: ptr::null_mut(),
+            owners: [OwnedValue::empty(), OwnedValue::empty()],
         }
     }
 }
@@ -2226,6 +2230,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
             Ok(LValue {
                 name,
                 target: Target::Whole,
+                ran_script: false,
             })
         } else {
             lvalue::get_lval(&mut source, lvalue::Purpose::Find, flags | 16, name_flags)
@@ -2257,15 +2262,21 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
             };
             if lv.is_place() {
                 // The value there, and the dictionary it is in.
-                let (value, in_dict) = match lv.target {
-                    Target::Item { dict, item } => (Some(&(*item).value), Some((dict, item))),
+                let (value, in_dict) = match &lv.target {
+                    Target::Item { dict, item } => (Some(&(**item).value), Some((dict, *item))),
                     Target::NewKey { dict, .. } => (None, Some((dict, ptr::null_mut()))),
-                    Target::ListItem { item, .. } => (Some(&(*item).value), None),
-                    Target::Lua(value) => (Some(&*value), None),
+                    Target::ListItem { item, .. } => (Some(&(**item).value), None),
+                    Target::Lua(value) => (Some(&**value), None),
                     _ => (None, None),
                 };
+                if let (Some(out), Some(value)) = (dict.as_mut(), value)
+                    && value.kind == PARTIAL
+                {
+                    out.owners[1] = OwnedValue::copy_of(value);
+                }
                 if let (Some(out), Some((owner, item))) = (dict.as_mut(), in_dict) {
-                    out.dict = owner;
+                    out.owners[0] = OwnedValue::copy_of(owner.as_ref());
+                    out.dict = owner.dict_ptr().unwrap_or(ptr::null_mut());
                     out.item = item;
                     if let Target::NewKey { key, .. } = &lv.target {
                         out.new_key = OwnedXString::from_bytes(key.to_bytes()).into_raw();
@@ -3982,7 +3993,8 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             4,
             &mut dictionary,
         ));
-        let _dict_new_key = OwnedXString::from_raw(dictionary.new_key);
+        let _new_key = OwnedXString::from_raw(dictionary.new_key);
+        let entry_key;
         let paren = find_byte_offset(CStr::from_ptr(cursor.cast()).to_bytes(), b'(').is_some();
         if key.is_null() && (dictionary.dict.is_null() || !paren) && cmd.skip == 0 {
             if !safe_tv::is_aborting() {
@@ -4122,6 +4134,10 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                 reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
             }
             let top = *retired::reovim_userfunc_source_line();
+            let entry = dictionary.item.as_ref().map_or(dictionary.new_key.cast_const(), |item| {
+                item.key.as_ptr().cast()
+            });
+            let entry = (!entry.is_null()).then(|| CStr::from_ptr(entry.cast()).to_owned());
             if !get_function_body(
                 cmd,
                 &mut *lines.as_mut_ptr(),
@@ -4131,6 +4147,19 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
             ) || cmd.skip != 0
             {
                 break 'define;
+            }
+            // While the body is typed scripts can run, which may have removed or added the item.
+            if let Some(entry) = entry
+                && let Some(dict) = dictionary.owners[0].as_ref().as_dict()
+            {
+                if let Some(item) = dict.find_item(entry.to_bytes()) {
+                    dictionary.item = ptr::from_ref(item).cast_mut();
+                    dictionary.new_key = ptr::null_mut();
+                } else {
+                    dictionary.item = ptr::null_mut();
+                    entry_key = OwnedXString::from_bytes(entry.to_bytes());
+                    dictionary.new_key = entry_key.as_ptr().cast_mut();
+                }
             }
             if dictionary.dict.is_null() {
                 let mut table = ptr::null_mut();

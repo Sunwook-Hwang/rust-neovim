@@ -1209,29 +1209,6 @@ fn classify_subscript_step(
     }
 }
 
-/// A counted reference to the Dictionary that the last subscript was taken from.
-struct SelfDict(*mut Dict);
-
-impl SelfDict {
-    const NONE: Self = Self(ptr::null_mut());
-
-    fn retain(value: &Value) -> Self {
-        let dict = TypvalRef::from_ref(value).as_dict_ptr();
-        if let Some(dict) = dict {
-            // SAFETY: `dict` is the live dictionary in `value`.
-            unsafe { (*dict).refs += 1 };
-        }
-        Self(dict.unwrap_or(ptr::null_mut()))
-    }
-}
-
-impl Drop for SelfDict {
-    fn drop(&mut self) {
-        // SAFETY: gives back the reference taken in `retain`; NULL is ignored.
-        unsafe { dict_unref(self.0) };
-    }
-}
-
 /// Everything that can follow a value: calls, indexes, `.key`, `->method()` and `->{lambda}()`.
 /// On failure `ret` is cleared where the failing step does not do so itself.
 pub(super) fn handle_subscript(
@@ -1242,7 +1219,8 @@ pub(super) fn handle_subscript(
     verbose: bool,
 ) -> bool {
     let evaluate = is_evaluating(context.as_deref());
-    let mut dict = SelfDict::NONE;
+    // A counted reference to the Dictionary that the last subscript was taken from.
+    let mut dict = lvalue::OwnedValue::empty();
     let mut lua_name = None;
     if is_lua_callable(ret) {
         if !evaluate {
@@ -1271,7 +1249,7 @@ pub(super) fn handle_subscript(
         match action {
             SubscriptAction::Call => {
                 let site = CallSite {
-                    selfdict: dict.0,
+                    selfdict: dict.dict_ptr().unwrap_or(ptr::null_mut()),
                     base: None,
                     lua_name,
                 };
@@ -1282,12 +1260,15 @@ pub(super) fn handle_subscript(
                     }
                     ok = false;
                 }
-                dict = SelfDict::NONE;
+                dict.reset();
             }
             SubscriptAction::Lambda => ok = eval_lambda(e, cursor, ret, context, verbose),
             SubscriptAction::Method => ok = eval_method(e, cursor, ret, context, verbose),
             SubscriptAction::Index => {
-                dict = SelfDict::retain(ret);
+                dict = match ret.kind {
+                    DICT => lvalue::OwnedValue::copy_of(ret),
+                    _ => lvalue::OwnedValue::empty(),
+                };
                 ok = eval_index(e, cursor, ret, context, verbose);
                 if !ok {
                     safe_tv::clear_val(ret);
@@ -1295,9 +1276,11 @@ pub(super) fn handle_subscript(
             }
         }
     }
-    if !dict.0.is_null() && matches!(ret.kind, FUNC | PARTIAL) {
+    if let Some(dict) = dict.dict_ptr()
+        && matches!(ret.kind, FUNC | PARTIAL)
+    {
         // SAFETY: both are live; the callable takes its own reference.
-        unsafe { set_selfdict(e, ret, dict.0) };
+        unsafe { set_selfdict(e, ret, dict) };
     }
     ok
 }
@@ -1968,7 +1951,7 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
     let len = lv.name.len();
     // SAFETY: the caller vouches for the containers of the target.
     unsafe {
-        match lv.target {
+        match &lv.target {
             Target::Environment => {
                 lv.with_terminated_name(|name| {
                     let name = name.as_ptr().cast::<u8>();
@@ -1994,18 +1977,27 @@ pub(super) unsafe fn unlet_lvalue(e: &EvaluatorFrame, lv: &LValue<'_>, force: bo
                 first,
                 last,
             } => {
+                let Some(list) = list.list_ptr() else {
+                    return false;
+                };
                 if value_check_lock(&e.expression, (*list).lock, name, len) {
                     return false;
                 }
-                tv_list_unlet_range(e, list, item, first, last.is_some(), last.unwrap_or(0));
+                tv_list_unlet_range(e, list, *item, *first, last.is_some(), last.unwrap_or(0));
             }
             Target::ListItem { list, item } => {
+                let Some(list) = list.list_ptr() else {
+                    return false;
+                };
                 if value_check_lock(&e.expression, (*list).lock, name, len) {
                     return false;
                 }
-                list_item_remove(list, item);
+                list_item_remove(list, *item);
             }
             Target::Item { dict, item } => {
+                let (Some(dict), item) = (dict.dict_ptr(), *item) else {
+                    return false;
+                };
                 if value_check_lock(&e.expression, (*dict).lock, name, len) {
                     return false;
                 }

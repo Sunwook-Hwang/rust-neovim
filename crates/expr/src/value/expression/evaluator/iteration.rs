@@ -1,16 +1,110 @@
 //! For-loop state owns its container and advances list watches before assignment.
+use super::lvalue::OwnedValue;
 use super::*;
 use crate::value::Watch;
 use core::ffi::CStr;
+use core::ops::DerefMut;
 use reovim_features::safe_facade::TypvalKind;
+
+/// Walks a List that scripts may change meanwhile. It keeps the List, which moves the walk on from
+/// an item that is removed. The watch is in the List until the walk is dropped: `W` is a `Box` or a
+/// borrow of a local variable, so that it stays where it is.
+pub(super) struct ListWalk<W: DerefMut<Target = Watch>> {
+    list: OwnedValue,
+    watch: W,
+}
+
+/// A watch that no List has yet.
+pub(super) const fn idle_watch() -> Watch {
+    Watch {
+        item: ptr::null_mut(),
+        next: ptr::null_mut(),
+    }
+}
+
+/// The item that a [`ListWalk`] is at, which a script may remove.
+#[derive(Clone, Copy)]
+pub struct ListItemRef<'w> {
+    list: &'w Value,
+    item: *const Value,
+}
+
+impl<'w> ListItemRef<'w> {
+    /// The value of the item, while the List has it.
+    pub(super) fn value(self) -> Option<&'w Value> {
+        lvalue::list_value(self.list, self.item)
+    }
+}
+
+impl<W: DerefMut<Target = Watch>> ListWalk<W> {
+    /// Starts at the first item; `None` when `list` is not a List or null.
+    pub(super) fn new(list: OwnedValue, mut watch: W) -> Option<Self> {
+        let first = list.as_ref().as_list()?.first;
+        // SAFETY: the reference in `list` keeps the List until `drop` takes the watch off it.
+        unsafe { crate::value::reovim_tv_list_watch_add(list.list_ptr()?, &raw mut *watch) };
+        watch.item = first;
+        Some(Self { list, watch })
+    }
+
+    #[inline]
+    fn node(&self) -> Option<&ListItem> {
+        // SAFETY: the List never leaves a watch at an item that it removed.
+        unsafe { self.watch.item.as_ref() }
+    }
+
+    /// A copy of the value of the current item, and the item itself.
+    #[inline]
+    pub(super) fn current(&self) -> Option<(OwnedValue, ListItemRef<'_>)> {
+        let item = &self.node()?.value;
+        let list = self.list.as_ref();
+        Some((OwnedValue::copy_of(item), ListItemRef { list, item }))
+    }
+
+    /// Goes to the next item. When the current one was removed since `before`, which is what
+    /// [`Self::position`] gave, the walk is there already.
+    pub(super) fn advance_from(&mut self, before: *const ListItem) {
+        if let Some(node) = self.node()
+            && ptr::eq(node, before)
+        {
+            self.watch.item = node.next;
+        }
+    }
+
+    /// What [`Self::current`] gives, going to the next item already.
+    #[inline]
+    fn step(&mut self) -> Option<(OwnedValue, ListItemRef<'_>)> {
+        let node = self.node()?;
+        let (value, item, next) = (
+            OwnedValue::copy_of(&node.value),
+            &raw const node.value,
+            node.next,
+        );
+        self.watch.item = next;
+        let list = self.list.as_ref();
+        Some((value, ListItemRef { list, item }))
+    }
+
+    pub(super) fn position(&self) -> *const ListItem {
+        self.watch.item
+    }
+}
+
+impl<W: DerefMut<Target = Watch>> Drop for ListWalk<W> {
+    fn drop(&mut self) {
+        if let Some(list) = self.list.list_ptr() {
+            // SAFETY: `new` added the watch to this List.
+            unsafe { crate::value::reovim_tv_list_watch_remove(list, &raw mut *self.watch) };
+        }
+    }
+}
 
 pub struct ForInfo {
     semicolon: i32,
     count: i32,
-    watch: Watch,
-    list: *mut List,
+    walk: Option<ListWalk<Box<Watch>>>,
     blob_index: i32,
-    blob: *mut Blob,
+    /// The copy of a Blob that the loop walks.
+    blob: OwnedValue,
     string: Option<Vec<u8>>,
     byte_index: usize,
 }
@@ -20,13 +114,9 @@ impl ForInfo {
         Self {
             semicolon: 0,
             count: 0,
-            watch: Watch {
-                item: ptr::null_mut(),
-                next: ptr::null_mut(),
-            },
-            list: ptr::null_mut(),
+            walk: None,
             blob_index: 0,
-            blob: ptr::null_mut(),
+            blob: OwnedValue::empty(),
             string: None,
             byte_index: 0,
         }
@@ -83,19 +173,12 @@ pub(crate) fn reovim_iteration_eval(
                 let tv_ref = TypvalRef::from_ref(&tv_val);
                 match tv_ref.kind() {
                     TypvalKind::List => {
-                        if let Some(list) = tv_ref.as_list_ptr() {
-                            fi.list = list;
-                            crate::value::reovim_tv_list_watch_add(list, &raw mut fi.watch);
-                            fi.watch.item = (*list).first;
-                        } else {
-                            safe_tv::clear_val(&mut tv_val);
-                        }
+                        let list = OwnedValue::take(&mut tv_val);
+                        fi.walk = ListWalk::new(list, Box::new(idle_watch()));
                     }
                     TypvalKind::Blob => {
                         if !tv_val.data.blob.is_null() {
-                            let mut copy = userfunc::empty_value();
-                            crate::value::reovim_tv_blob_copy(tv_val.data.blob, &mut copy);
-                            fi.blob = copy.data.blob;
+                            crate::value::reovim_tv_blob_copy(tv_val.data.blob, fi.blob.as_mut());
                         }
                         safe_tv::clear_val(&mut tv_val);
                     }
@@ -126,13 +209,14 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
     let arg_ptr = arg.as_ptr().cast_mut().cast();
     // SAFETY: `fi` is an active `ForInfo` owned by the enclosing `:for` loop and `arg_ptr` is a valid C string.
     unsafe {
-        if !fi.blob.is_null() {
-            let b = &*fi.blob;
-            if b.array.len <= 0 || fi.blob_index >= b.array.len {
+        let index = fi.blob_index as usize;
+        let byte = safe_tv::with_blob_mut(fi.blob.as_ref(), |blob| {
+            safe_tv::blob_bytes_mut(blob).get(index).copied()
+        });
+        if let Some(byte) = byte {
+            let Some(byte) = byte else {
                 return false;
-            }
-            let bytes = core::slice::from_raw_parts(b.array.data, b.array.len as usize);
-            let byte = bytes[fi.blob_index as usize];
+            };
             let mut tv = userfunc::empty_value();
             tv.lock = 2;
             ValueMut::from_value(&mut tv).set_number(i64::from(byte));
@@ -187,15 +271,14 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
                 ptr::null_mut(),
             ) == 1;
         }
-        let item = fi.watch.item;
-        if item.is_null() {
+        let Some((mut value, item)) = fi.walk.as_mut().and_then(ListWalk::step) else {
             return false;
-        }
-        fi.watch.item = (*item).next;
-        super::retired::hosts::ex_let_vars(
+        };
+        vars::reovim_vars_let_from(
             arg_ptr,
-            ptr::addr_of_mut!((*item).value),
-            1,
+            value.as_mut_ptr(),
+            Some(&item),
+            0,
             fi.semicolon,
             fi.count,
             0,
@@ -204,19 +287,9 @@ pub(crate) fn reovim_iteration_next(fi: &mut ForInfo, arg: &CStr) -> bool {
     }
 }
 
+/// Ends the loop, which gives back what it walks.
 pub(crate) fn reovim_iteration_free(fi: Option<Box<ForInfo>>) {
-    let Some(mut fi) = fi else {
-        return;
-    };
-    // SAFETY: Detaches list watch and releases owned list/blob reference before `Box<ForInfo>` drops.
-    unsafe {
-        if !fi.list.is_null() {
-            crate::value::reovim_tv_list_watch_remove(fi.list, &raw mut fi.watch);
-            crate::value::reovim_tv_list_unref(fi.list);
-        } else if !fi.blob.is_null() {
-            crate::value::reovim_tv_blob_unref(fi.blob);
-        }
-    }
+    drop(fi);
 }
 
 #[cfg(test)]

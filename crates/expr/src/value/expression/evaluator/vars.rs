@@ -1,4 +1,5 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
+use super::iteration::{ListItemRef, ListWalk, idle_watch};
 use super::lvalue::{LValue, LvalueError};
 use super::*;
 use core::mem::offset_of;
@@ -882,7 +883,8 @@ variable!(reovim_vars_cmdarg,(command:*mut userfunc::ExCommand,oldarg:*mut u8)->
     old
 });
 
-variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,copy:bool,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
+// `origin` is the List item that `input` is a copy of.
+variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:bool,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
     match *arg {
         b'$' => {
             return parser::reovim_ex_let_env(arg, input, constant, endchars, op);
@@ -912,13 +914,21 @@ variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,copy:bool,constant:b
         safe_tv::emit_error(c"E18: Unexpected characters in :let");
         return ptr::null_mut();
     }
+    // What the script in an index left in the item is what gets assigned.
+    if target.ran_script && let Some(value) = origin.and_then(|origin| origin.value()) {
+        safe_tv::clear_val(&mut *input);
+        safe_tv::copy_temporary(value, &mut *input);
+    }
     let op = (!op.is_null()).then(|| core::ffi::CStr::from_ptr(op.cast()));
     target.assign(&mut *input, copy, constant, op);
     arg.add(cursor.pos())
 });
 variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8)->i32,{
+    reovim_vars_let_from(start, input, None, copy, semicolon, count, constant, op)
+});
+variable!(reovim_vars_let_from,(start:*mut u8,input:*mut Value,origin:Option<&ListItemRef<'_>>,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8)->i32,{
     if *start != b'[' {
-        return i32::from(!reovim_vars_let_one(start, input, copy != 0, constant != 0, op, op).is_null());
+        return i32::from(!reovim_vars_let_one(start, input, origin, copy != 0, constant != 0, op, op).is_null());
     }
     if (*input).kind != LIST {
         safe_tv::emit_error(c"E714: List required");
@@ -934,16 +944,22 @@ variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolo
         safe_tv::emit_error(c"E688: More targets than List items");
         return 0;
     }
-    // The parser rejects an empty target list before this assignment boundary.
-    assert!(!list.is_null());
-    let mut item = (*list).first;
+    // The index of a target can run a script that removes items from the List.
+    let mut watch = idle_watch();
+    let mut walk = ListWalk::new(lvalue::OwnedValue::copy_of(&*input), &mut watch);
     let mut remaining = length as usize;
     let mut arg = start;
     while *arg != b']' {
+        let current = walk.as_ref().and_then(|walk| Some((walk.position(), walk.current()?)));
+        let Some((position, (mut value, item))) = current else {
+            safe_tv::emit_error(c"E688: More targets than List items");
+            return 0;
+        };
         arg = reovim_vars_let_one(
             whitespace(arg.add(1)),
-            ptr::addr_of_mut!((*item).value),
-            true,
+            value.as_mut_ptr(),
+            Some(&item),
+            false,
             constant != 0,
             c",;]".as_ptr().cast(),
             op,
@@ -951,16 +967,20 @@ variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolo
         if arg.is_null() {
             return 0;
         }
-        remaining -= 1;
-        item = (*item).next;
+        remaining = remaining.saturating_sub(1);
+        if let Some(walk) = &mut walk {
+            walk.advance_from(position);
+        }
         arg = whitespace(arg);
         if *arg == b';' {
             let Some(rest) = List::alloc_new(remaining as isize) else {
                 return 0;
             };
-            while !item.is_null() {
-                rest.append_clone(&(*item).value);
-                item = (*item).next;
+            if let Some(walk) = &mut walk {
+                while let Some((item, _)) = walk.current() {
+                    rest.append_clone(item.as_ref());
+                    walk.advance_from(walk.position());
+                }
             }
             rest.refs += 1;
             let mut tail = Value {
@@ -971,6 +991,7 @@ variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolo
             arg = reovim_vars_let_one(
                 whitespace(arg.add(1)),
                 &mut tail,
+                None,
                 false,
                 constant != 0,
                 c"]".as_ptr().cast(),
@@ -1017,6 +1038,7 @@ fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<u
             Some(LValue {
                 name,
                 target: lvalue::Target::Environment,
+                ran_script: false,
             })
         } else {
             let resolved = if failed {

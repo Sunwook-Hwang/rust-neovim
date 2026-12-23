@@ -4291,7 +4291,7 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
     let name = lv.name.as_cstr();
     // SAFETY: the caller vouches for the containers of the target.
     unsafe {
-        match lv.target {
+        match &lv.target {
             lvalue::Target::Environment => {
                 safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
                 return false;
@@ -4315,7 +4315,7 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                 }
             }
             _ if deep == 0 && lv.is_place() => {}
-            lvalue::Target::ListRange {
+            &lvalue::Target::ListRange {
                 mut item,
                 first,
                 last,
@@ -4333,14 +4333,20 @@ unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
                     left = left.map(|left| left - 1);
                 }
             }
-            lvalue::Target::ListItem { item, .. } => {
-                vars::retired::reovim_evaluator_item_lock(&raw mut (*item).value, deep, lock, false)
-            }
-            lvalue::Target::Item { item, .. } => {
-                vars::retired::reovim_evaluator_item_lock(&raw mut (*item).value, deep, lock, false)
-            }
+            lvalue::Target::ListItem { item, .. } => vars::retired::reovim_evaluator_item_lock(
+                &raw mut (**item).value,
+                deep,
+                lock,
+                false,
+            ),
+            lvalue::Target::Item { item, .. } => vars::retired::reovim_evaluator_item_lock(
+                &raw mut (**item).value,
+                deep,
+                lock,
+                false,
+            ),
             lvalue::Target::Lua(value) => {
-                vars::retired::reovim_evaluator_item_lock(value, deep, lock, false)
+                vars::retired::reovim_evaluator_item_lock(*value, deep, lock, false)
             }
             // `:lockvar` does not resolve to a missing key.
             lvalue::Target::BlobIndex { .. }
