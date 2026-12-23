@@ -1385,42 +1385,29 @@ fn decode_mpack(bytes: &[u8], pos: &mut usize) -> MpackVal {
 }
 
 #[test]
-fn pure_rust_api_metadata_matches_baseline_generated_header_when_present() {
+fn pure_rust_api_metadata_matches_pinned_neovim() {
     use build_codegen::api_dispatch::load_api_dispatch_from_spec;
     use build_codegen::api_metadata::generate_api_metadata_from_spec;
 
     let root = repo_root();
     let spec_root = root.join("spec");
-    let api_dir = spec_root.join("api");
-    let gen_path = root.join("build/baseline/src/nvim/auto/api/private/api_metadata.generated.h");
-    if !api_dir.exists() || !gen_path.exists() {
-        return;
-    }
-
-    let model = load_api_dispatch_from_spec(&api_dir);
+    let model = load_api_dispatch_from_spec(&spec_root.join("api"));
     let (rust_bytes, _) = generate_api_metadata_from_spec(&spec_root, &model.exported_functions);
 
-    let text = fs::read_to_string(&gen_path).unwrap();
-    let start = text.find("packed_api_metadata[] = {").unwrap();
-    let body = &text[start..];
-    let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
-    let baseline_bytes: Vec<u8> = body
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse::<u8>().unwrap())
-        .collect();
+    // `nvim --api-info` writes the packed_api_metadata[] of gen_api_metadata.lua unchanged.
+    // This is the output of the pinned release; tests/nvim_version_parity.py checks that.
+    let pinned_bytes = fs::read(root.join("tests/fixtures/nvim_api_info.mpack")).unwrap();
 
     let mut p1 = 0;
     let rust_decoded = decode_mpack(&rust_bytes, &mut p1);
     assert_eq!(p1, rust_bytes.len());
 
     let mut p2 = 0;
-    let baseline_decoded = decode_mpack(&baseline_bytes, &mut p2);
-    assert_eq!(p2, baseline_bytes.len());
+    let pinned_decoded = decode_mpack(&pinned_bytes, &mut p2);
+    assert_eq!(p2, pinned_bytes.len());
 
     assert_eq!(
-        rust_decoded, baseline_decoded,
+        rust_decoded, pinned_decoded,
         "pure-Rust api_metadata msgpack diverged from gen_api_metadata.lua"
     );
 }
