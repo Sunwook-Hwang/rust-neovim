@@ -878,12 +878,6 @@ fn get_many(
     } else {
         -1
     };
-    if limit == 0 {
-        return empty;
-    }
-    if limit < 0 {
-        limit = i64::MAX;
-    }
     let mut filter = 1;
     if opts.present & MANY_FILTER_BIT != 0 {
         let filter_bytes = helpers::truncate_at_nul(helpers::string_bytes(&opts.filter));
@@ -897,6 +891,12 @@ fn get_many(
             return empty;
         };
         filter = f;
+    }
+    if limit == 0 {
+        return empty;
+    }
+    if limit < 0 {
+        limit = i64::MAX;
     }
     let (mut lr, mut lc, mut ur, mut uc) = (0, 0, 0, 0);
     if !get_index(b, ns, start, &mut lr, &mut lc, err)

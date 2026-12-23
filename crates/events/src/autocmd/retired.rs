@@ -414,8 +414,9 @@ pub(crate) fn event_name_bytes(idx: usize) -> &'static [u8] {
 
 pub(super) fn reovim_autocmd_group_message(kind: i32, name: Option<&CStr>) {
     use crate::message::{FormatArg, semsg_fmt};
-    let name_ptr: *const u8 = name.map_or(c"".as_ptr().cast(), |s| s.as_ptr().cast());
-    // SAFETY: Format literals are static C strings and `name_ptr` is a valid NUL-terminated C string.
+    // The formatter prints a null `%s` as `[NULL]`, as nvim does for an unknown group id.
+    let name_ptr: *const u8 = name.map_or(ptr::null(), |s| s.as_ptr().cast());
+    // SAFETY: Format literals are static C strings and `name_ptr` is null or NUL-terminated.
     unsafe {
         match kind {
             0 => {
