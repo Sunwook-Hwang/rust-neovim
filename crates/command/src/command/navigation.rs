@@ -715,9 +715,10 @@ pub(crate) fn reovim_ex_tabonly(e: &mut ExCommand<'_>) {
         return;
     }
     frame::goto_tabpage(n);
-    let top_frame = reovim_base::frame_store::topframe();
     for _ in 0..1000 {
         let mut stop = false;
+        // Closing a tabpage runs autocommands that can enter another tabpage.
+        let top_frame = reovim_base::frame_store::topframe();
         if let Some(tab) = host::tabpages_live_iter().find(|t| t.frame() != top_frame) {
             let tab_ref = tab.raw();
             close_other_tab(tab_ref, e.forceit);
