@@ -420,12 +420,12 @@ fn reovim_search_common(
     let mut limit = 0;
     let mut use_skip = false;
     if let Some(arg2) = args.get(2) {
-        stop = safe_tv::get_number(arg2) as i32;
+        stop = safe_tv::number_or_minus_one(arg2) as i32;
         if stop < 0 {
             return 0;
         }
         if let Some(arg3) = args.get(3) {
-            limit = safe_tv::get_number(arg3);
+            limit = safe_tv::number_or_minus_one(arg3);
             if limit < 0 {
                 return 0;
             }
@@ -710,7 +710,7 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
     if let Some(arg4) = args.get(4) {
         skip = Some(arg4);
         if let Some(arg5) = args.get(5) {
-            stop = safe_tv::get_number(arg5) as i32;
+            stop = safe_tv::number_or_minus_one(arg5) as i32;
             if stop < 0 {
                 crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
                     safe_tv::get_string(arg5),
@@ -718,7 +718,7 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
                 return 0;
             }
             if let Some(arg6) = args.get(6) {
-                limit = safe_tv::get_number(arg6);
+                limit = safe_tv::number_or_minus_one(arg6);
                 if limit < 0 {
                     crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
                         safe_tv::get_string(arg6),

@@ -156,7 +156,7 @@ fn value_or_default(
 }
 
 fn tab_argument<'a>(arg: &Value) -> Option<LiveTabpage<'a>> {
-    crate::value::window::find_tabpage_live(safe_tv::get_number(arg) as i32)
+    crate::value::window::find_tabpage_live(safe_tv::number_or_minus_one(arg) as i32)
 }
 
 fn window_argument<'a>(arg: &Value, tab: Option<LiveTabpage<'a>>) -> Option<LiveWindow<'a>> {
@@ -283,10 +283,10 @@ pub(crate) fn reovim_f_setbufvar(args: &mut [Value], _ret: &mut Value) {
         return;
     }
     let mut buf = [0u8; 65];
-    let Some(name) = safe_tv::get_string_buf(name, &mut buf) else {
-        return;
-    };
-    let Some(buffer) = buffer_builtins::reovim_tv_get_buf(buffer, 0) else {
+    // Both are converted first: each one that is wrong reports its error.
+    let name = safe_tv::get_string_buf(name, &mut buf);
+    let buffer = buffer_builtins::reovim_tv_get_buf(buffer, 0);
+    let (Some(name), Some(buffer)) = (name, buffer) else {
         return;
     };
     if let Some(option) = strip_option_prefix(name) {

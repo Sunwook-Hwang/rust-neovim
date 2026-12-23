@@ -148,7 +148,13 @@ pub fn reovim_tv_str(args: &[Value], index: &mut i32, owned: &mut *mut u8) -> *c
     let Some(tv) = next_printf_arg(args, index) else {
         return ptr::null();
     };
-    if matches!(tv.kind, STRING | NUMBER) {
+    if tv.kind == STRING {
+        *owned = ptr::null_mut();
+        // Not measured here: the text of a `%.*s` may end at its precision, without a NUL.
+        TypvalRef::from_ref(tv)
+            .as_str_ptr()
+            .unwrap_or(c"".as_ptr().cast())
+    } else if tv.kind == NUMBER {
         *owned = ptr::null_mut();
         super::safe_tv::get_string_checked(tv).map_or(ptr::null(), |s| s.as_ptr().cast())
     } else {
@@ -173,7 +179,7 @@ pub fn reovim_tv_float(args: &[Value], index: &mut i32) -> f64 {
     if let Some(f) = super::safe_tv::as_float(tv) {
         f
     } else if tv.kind == NUMBER {
-        super::safe_tv::get_number(tv) as f64
+        super::safe_tv::number_or_minus_one(tv) as f64
     } else {
         super::safe_tv::emit_error(c"E807: Expected Float argument for printf()");
         0.0
@@ -286,10 +292,9 @@ fn byteidx_bytes(
 pub fn reovim_byteidx_common(args: &mut [Value], ret: &mut Value, count_combining: bool) {
     use super::safe_tv;
     safe_tv::set_number(ret, -1);
-    let Some(s) = args.first().and_then(safe_tv::get_string_checked) else {
-        return;
-    };
-    let Some(idx) = args.get(1).map(safe_tv::get_number) else {
+    let text = args.first().and_then(safe_tv::get_string_checked);
+    let index = args.get(1).map(safe_tv::number_or_minus_one);
+    let (Some(s), Some(idx)) = (text, index) else {
         return;
     };
     if idx < 0 {
@@ -376,7 +381,7 @@ pub fn reovim_f_charidx(args: &mut [Value], ret: &mut Value) {
     let Some(s) = safe_tv::get_string_checked(&args[0]) else {
         return;
     };
-    let idx = safe_tv::get_number(&args[1]);
+    let idx = safe_tv::number_or_minus_one(&args[1]);
     if idx < 0 {
         return;
     }
@@ -479,7 +484,7 @@ pub fn reovim_f_str2nr(args: &mut [Value], ret: &mut Value) {
     let mut base = 10i32;
     let mut quotes = false;
     if let Some(arg1) = args.get(1).filter(|v| v.kind != UNKNOWN) {
-        base = safe_tv::get_number(arg1) as i32;
+        base = safe_tv::number_or_zero(arg1) as i32;
         if !matches!(base, 2 | 8 | 10 | 16) {
             safe_tv::emit_error(c"E474: Invalid argument");
             return;
@@ -595,11 +600,11 @@ pub fn stridx_bytes(haystack: &[u8], needle: &[u8], start: Option<i64>) -> i64 {
 pub fn reovim_f_stridx(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     safe_tv::set_number(ret, -1);
-    let Some(needle) = args.get(1).and_then(safe_tv::get_string_checked) else {
-        return;
-    };
     let mut buf = [0u8; 65];
-    let Some(haystack) = safe_tv::get_string_buf(&args[0], &mut buf) else {
+    // Both are converted first: each one of a wrong type reports its error.
+    let needle = args.get(1).and_then(safe_tv::get_string_checked);
+    let haystack = safe_tv::get_string_buf(&args[0], &mut buf);
+    let (Some(needle), Some(haystack)) = (needle, haystack) else {
         return;
     };
     let start = if let Some(arg2) = args.get(2).filter(|v| v.kind != UNKNOWN) {
@@ -761,7 +766,7 @@ pub fn reovim_f_strdisplaywidth(args: &mut [Value], ret: &mut Value) {
     let col = args
         .get(1)
         .filter(|v| v.kind != UNKNOWN)
-        .map_or(0, |v| safe_tv::get_number(v) as i32);
+        .map_or(0, |v| safe_tv::number_or_zero(v) as i32);
     safe_tv::set_number(
         ret,
         i64::from(host::display_width(col, s).wrapping_sub(col)),
@@ -854,8 +859,8 @@ pub fn reovim_f_strcharpart(args: &mut [Value], ret: &mut Value) {
         && args.get(2).is_some_and(|v| v.kind == NUMBER)
         && args.get(3).is_none_or(|v| v.kind == UNKNOWN)
     {
-        let start = safe_tv::get_number(&args[1]);
-        let length = safe_tv::get_number(&args[2]);
+        let start = safe_tv::number_or_zero(&args[1]);
+        let length = safe_tv::number_or_zero(&args[2]);
         if (0..=64).contains(&start) && (0..=64).contains(&length) {
             let start = start as usize;
             let length = length as usize;
@@ -890,7 +895,7 @@ pub fn reovim_f_strcharpart(args: &mut [Value], ret: &mut Value) {
     let len_chars = args
         .get(2)
         .filter(|v| v.kind != UNKNOWN)
-        .map(safe_tv::get_number);
+        .map(safe_tv::number_or_zero);
     let slice = strcharpart_bytes(bytes, chars, error, len_chars, skip, step_slice);
     safe_tv::set_string_bytes(ret, slice);
 }
@@ -940,8 +945,8 @@ pub fn reovim_f_strpart(args: &mut [Value], ret: &mut Value) {
         && args.get(2).is_some_and(|v| v.kind == NUMBER)
         && args.get(3).is_none_or(|v| v.kind == UNKNOWN)
     {
-        let start = safe_tv::get_number(&args[1]);
-        let length = safe_tv::get_number(&args[2]);
+        let start = safe_tv::number_or_zero(&args[1]);
+        let length = safe_tv::number_or_zero(&args[2]);
         if start >= 0 && length >= 0 {
             let start = usize::try_from(start).unwrap_or(usize::MAX);
             let length = usize::try_from(length).unwrap_or(usize::MAX);
@@ -951,10 +956,11 @@ pub fn reovim_f_strpart(args: &mut [Value], ret: &mut Value) {
         }
     }
     let (n, error) = safe_tv::get_number_checked(&args[1]);
+    // The length is not looked at when the start has a wrong type.
     let len_arg = args
         .get(2)
-        .filter(|v| v.kind != UNKNOWN)
-        .map(safe_tv::get_number);
+        .filter(|v| !error && v.kind != UNKNOWN)
+        .map(safe_tv::number_or_zero);
     let count_clusters = args.get(2).is_some_and(|v| v.kind != UNKNOWN)
         && args.get(3).is_some_and(|v| v.kind != UNKNOWN);
     let slice = strpart_bytes(bytes, n, error, len_arg, count_clusters, |rest| {
@@ -991,17 +997,17 @@ pub fn strridx_bytes(haystack: &[u8], needle: &[u8], end: Option<i64>) -> i64 {
 pub fn reovim_f_strridx(args: &mut [Value], ret: &mut Value) {
     use super::safe_tv;
     safe_tv::set_number(ret, -1);
-    let Some(needle) = args.get(1).and_then(safe_tv::get_string_checked) else {
-        return;
-    };
     let mut buf = [0u8; 65];
-    let Some(haystack) = safe_tv::get_string_buf(&args[0], &mut buf) else {
+    // Both are converted first: each one of a wrong type reports its error.
+    let needle = args.get(1).and_then(safe_tv::get_string_checked);
+    let haystack = safe_tv::get_string_buf(&args[0], &mut buf);
+    let (Some(needle), Some(haystack)) = (needle, haystack) else {
         return;
     };
     let end = args
         .get(2)
         .filter(|v| v.kind != UNKNOWN)
-        .map(safe_tv::get_number);
+        .map(safe_tv::number_or_minus_one);
     safe_tv::set_number(
         ret,
         strridx_bytes(haystack.to_bytes(), needle.to_bytes(), end),
@@ -1094,7 +1100,7 @@ pub fn reovim_f_utf16idx(args: &mut [Value], ret: &mut Value) {
     let Some(s) = safe_tv::get_string_checked(&args[0]) else {
         return;
     };
-    let idx = safe_tv::get_number(&args[1]);
+    let idx = safe_tv::number_or_minus_one(&args[1]);
     if idx < 0 {
         return;
     }

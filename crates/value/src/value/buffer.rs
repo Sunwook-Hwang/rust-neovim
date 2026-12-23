@@ -318,7 +318,9 @@ fn f_getbufinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
                     .iter()
                     .enumerate()
                 {
-                    flags[i] = dict.find_value(key).is_some_and(|v| v.number_strict() != 0);
+                    flags[i] = dict
+                        .find_value(key)
+                        .is_some_and(|v| v.number_or_zero() != 0);
                 }
             }
         } else {

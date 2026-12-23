@@ -693,7 +693,10 @@ fn parse_one_digraph_char(bytes: &[u8]) -> Option<i32> {
 
 fn characters(argument: &Value) -> Option<(i32, i32)> {
     let mut buffer = [0u8; 65];
-    let text = value_string_bytes(argument, &mut buffer)?;
+    let Some(text) = value_string_bytes(argument, &mut buffer) else {
+        argument_error_bytes(c"E1214: Digraph must be just two characters: %s", b"[NULL]");
+        return None;
+    };
     if let Some((first, second)) = parse_two_digraph_chars(text) {
         return reovim_check_digraph_chars_valid(first, second).then_some((first, second));
     }

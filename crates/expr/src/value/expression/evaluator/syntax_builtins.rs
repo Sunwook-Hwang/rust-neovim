@@ -19,7 +19,7 @@ const CONCEAL: i32 = 0x20000;
 
 fn location(args: &[Value]) -> (i32, i32) {
     let line = crate::value::expression::tv_get_lnum(&args[0]);
-    let col = (TypvalRef::from_ref(&args[1]).get_number_or_minus_one() as i32).wrapping_sub(1);
+    let col = (TypvalRef::from_ref(&args[1]).get_number_or_zero() as i32).wrapping_sub(1);
     (line, col)
 }
 
@@ -161,7 +161,7 @@ fn query_highlight_attr(id: i32, what: &CStr, mode: i32) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
-    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;
     let mut whatbuf = [0u8; 65];
     let what = safe_tv::get_string_buf(&args[1], &mut whatbuf).unwrap_or(c"");
     let mut modebuf = [0u8; 65];
@@ -187,7 +187,7 @@ pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_synIDtrans(args: &mut [Value], ret: &mut Value) {
-    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;
     let final_id = if id > 0 {
         // SAFETY: `syn_get_final_id` queries highlight table for valid positive `id`.
         unsafe { funcs_retired::native::syn_get_final_id(id) }

@@ -57,7 +57,7 @@ pub(crate) fn reovim_f_strftime(args: &mut [Value], ret: &mut Value, tm: &mut Tm
     let mut buffer = [0u8; 65];
     let format_cstr = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
     let seconds = match args.get(1) {
-        Some(arg1) => safe_tv::get_number(arg1),
+        Some(arg1) => safe_tv::number_or_zero(arg1),
         None => datetime_funcs_retired::datetime_now(),
     };
     let local = datetime_funcs_retired::datetime_local(seconds, tm);

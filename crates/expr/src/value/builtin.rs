@@ -267,7 +267,7 @@ pub(crate) fn reovim_builtin_mode(args: &mut [Value], ret: &mut Value) {
 
 pub(crate) fn reovim_builtin_debugbreak(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 0);
-    let pid = TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32;
+    let pid = TypvalRef::from_ref(&args[0]).get_number_or_zero() as i32;
     if pid == 0 {
         safe_tv::emit_error(c"E474: Invalid argument");
         return;
@@ -527,7 +527,7 @@ pub(crate) fn reovim_builtin_getchangelist(args: &mut [Value], ret: &mut Value) 
         return;
     };
     let buf_ref = if let Some(arg0) = args.first_mut() {
-        let _ = ValueRef::from_value(arg0).number_strict();
+        let _ = ValueRef::from_value(arg0).number_or_zero();
         reovim_base::editor_globals::add_emsg_off(1);
         let found = bfr::reovim_builtin_find_buffer(arg0, false);
         reovim_base::editor_globals::add_emsg_off(-1);

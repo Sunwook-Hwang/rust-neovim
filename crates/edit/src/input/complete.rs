@@ -6444,7 +6444,7 @@ pub unsafe fn reovim_f_complete(
     };
     if let Some(list) = value_list_ptr(arg1) {
         if let Some(arg0) = args.get(0) {
-            let start = arg0.number_strict() as i32;
+            let start = arg0.number_or_minus_one() as i32;
             if start > 0 {
                 set_completion(start - 1, list);
             }

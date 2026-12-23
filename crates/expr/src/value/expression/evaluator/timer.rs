@@ -313,7 +313,7 @@ pub(crate) fn reovim_f_timer_info(args: &mut [Value], ret: &mut Value) {
     if !safe_tv::check_number_arg(args, 0) {
         return;
     }
-    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_zero();
     if let Some(timer) = find_timer(id)
         && timer.is_visible()
     {
@@ -326,8 +326,8 @@ pub(crate) fn reovim_f_timer_pause(args: &mut [Value], _ret: &mut Value) {
         safe_tv::emit_error(c"E39: Number expected");
         return;
     }
-    let paused = TypvalRef::from_ref(&args[1]).get_number_or_minus_one() != 0;
-    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    let paused = TypvalRef::from_ref(&args[1]).get_number_or_zero() != 0;
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_zero();
     let Some(timer) = find_timer(id) else {
         return;
     };
@@ -352,7 +352,7 @@ pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
             return;
         };
         if let Some(val) = dict.find_value(b"repeat") {
-            repeat = normalize_repeat(val.number_strict() as i32);
+            repeat = normalize_repeat(val.number_or_zero() as i32);
         }
     }
     let mut cb = empty_callback();
@@ -360,7 +360,7 @@ pub(crate) fn reovim_f_timer_start(args: &mut [Value], ret: &mut Value) {
     if !unsafe { reovim_callback_from_typval(&mut cb, &args[1]) } {
         return;
     }
-    let timeout = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    let timeout = TypvalRef::from_ref(&args[0]).get_number_or_zero();
     safe_tv::set_number(ret, reovim_timer_start(timeout, repeat, &cb) as i64);
 }
 
@@ -368,7 +368,7 @@ pub(crate) fn reovim_f_timer_stop(args: &mut [Value], _ret: &mut Value) {
     if !safe_tv::check_number_arg(args, 0) {
         return;
     }
-    let id = TypvalRef::from_ref(&args[0]).get_number_or_minus_one();
+    let id = TypvalRef::from_ref(&args[0]).get_number_or_zero();
     if let Some(timer) = find_timer(id) {
         reovim_timer_stop(&timer);
     }

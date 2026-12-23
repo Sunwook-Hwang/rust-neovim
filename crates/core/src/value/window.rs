@@ -849,17 +849,18 @@ pub fn find_win_by_nr_live_view<'a>(
     None
 }
 
-/// Pure Safe Rust lookup of a window by 1-based number or window handle (`>= 1000`).
-fn find_win_by_nr_or_id_live<'a>(
+/// The window with number or window-ID `arg`. The value is converted twice, as in
+/// `find_win_by_nr_or_id()`: one of a wrong type reports its error twice.
+pub fn find_win_by_nr_or_id_live<'a>(
     arg: Option<ValueRef<'_>>,
 ) -> Option<reovim_base::typed_refs::LiveWindow<'a>> {
     let Some(val) = arg else {
         return host::curwin_live();
     };
-    if val.number_strict() as i32 >= 1000 {
+    if val.number_or_minus_one() as i32 >= 1000 {
         win_id_to_live(val.number_or_zero() as i32).map(|(w, _)| w)
     } else {
-        find_win_by_nr_live_view(val.number_strict() as i32, None)
+        find_win_by_nr_live_view(val.number_or_minus_one() as i32, None)
     }
 }
 
@@ -873,7 +874,7 @@ pub unsafe extern "C" fn reovim_find_win_by_nr(arg: *mut Value, tp: *mut c_void)
             reovim_base::typed_refs::LiveTabpage::from_raw(tp),
         )
     };
-    let nr = val.map_or(0, ValueRef::number_strict) as i32;
+    let nr = val.map_or(0, ValueRef::number_or_minus_one) as i32;
     find_win_by_nr_live_view(nr, live_tp).map_or(ptr::null_mut(), |w| w.as_ptr())
 }
 /// # Safety
@@ -902,7 +903,7 @@ fn find_tabwin_live<'a>(
         }
         _ => host::curtab_live()?,
     };
-    find_win_by_nr_live_view(w.number_strict() as i32, Some(tp))
+    find_win_by_nr_live_view(w.number_or_minus_one() as i32, Some(tp))
 }
 /// # Safety
 /// Borrowed editor objects and value arguments satisfy the pinned C contract.
@@ -1186,7 +1187,7 @@ fn f_gettabinfo(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let target = match args.get(0) {
         None => None,
         Some(arg) => {
-            let Some(t) = find_tabpage_live(arg.number_strict() as i32) else {
+            let Some(t) = find_tabpage_live(arg.number_or_minus_one() as i32) else {
                 return;
             };
             Some(t)

@@ -6,7 +6,7 @@ use crate::{
 };
 use reovim_base::live_state;
 fn number(tv: &Value) -> i32 {
-    tv.get_number(None) as i32
+    ValueRef::from_value(tv).number_or_zero() as i32
 }
 
 /// The string form of `tv`; empty after a type error was reported.

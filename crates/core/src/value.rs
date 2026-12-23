@@ -453,7 +453,7 @@ impl<'a> ValueRef<'a> {
 
     /// Converts this value to `i64` using Neovim's `tv_get_number_chk(tv, NULL)` semantics.
     #[inline]
-    pub fn number_strict(self) -> i64 {
+    pub fn number_or_minus_one(self) -> i64 {
         self.number_with_error(None)
     }
 
@@ -568,10 +568,10 @@ impl<'a> EvalArgs<'a> {
         slot.as_dict().map(DictRef)
     }
 
-    /// Returns the `idx`-th argument converted via [`ValueRef::number_strict`], or `0` if absent.
+    /// Returns the `idx`-th argument converted via [`ValueRef::number_or_minus_one`], or `0` if absent.
     #[inline]
-    pub fn number_strict(self, idx: usize) -> i64 {
-        self.get(idx).map_or(0, ValueRef::number_strict)
+    pub fn number_or_minus_one(self, idx: usize) -> i64 {
+        self.get(idx).map_or(0, ValueRef::number_or_minus_one)
     }
 }
 

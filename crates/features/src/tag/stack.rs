@@ -289,8 +289,8 @@ pub(crate) fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) 
         let mut stack = TagStack::from_window(w);
         let di = value::dict_find_known(d, c"curidx".as_ptr().cast(), 6, CURIDX_HASH);
         if !di.is_null() {
-            let idx = (TypvalRef::from_ref(&(*di).value).get_number_or_minus_one() as i32)
-                .wrapping_sub(1);
+            let idx =
+                (TypvalRef::from_ref(&(*di).value).get_number_or_zero() as i32).wrapping_sub(1);
             *stack.index = idx.clamp(0, *stack.len);
         }
         if action == i32::from(b't') {

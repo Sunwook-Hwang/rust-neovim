@@ -529,7 +529,7 @@ expression!(tv_get_lnum_raw, reovim_tv_get_lnum, (_e, tv: *const Value) -> i32, 
 /// `tv_get_lnum()`: the line number `tv` names, resolving `"."`, `"$"` and marks like `line()`.
 pub fn tv_get_lnum(tv: &Value) -> i32 {
     let before = reovim_base::editor_globals::did_emsg();
-    let mut line = safe_tv::get_number(tv) as i32;
+    let mut line = safe_tv::number_or_minus_one(tv) as i32;
     if line <= 0 && before == reovim_base::editor_globals::did_emsg() && tv.kind != NUMBER {
         // SAFETY: `tv` is a live `Value` reference on the editor main thread.
         let resolved = unsafe {
@@ -549,7 +549,7 @@ expression!(tv_get_lnum_buf_raw, reovim_tv_get_lnum_buf, (_e, tv: *const Value, 
 pub fn tv_get_lnum_buf(tv: &Value, buf: Option<LiveBuffer<'_>>) -> i32 {
     match buf {
         Some(buf) if TypvalRef::from_ref(tv).is_dollar_string() => buf.line_count(),
-        _ => safe_tv::get_number(tv) as i32,
+        _ => safe_tv::number_or_minus_one(tv) as i32,
     }
 }
 /// Pure Safe Rust character classification for Vim dict keys (`[A-Za-z0-9_]`).
@@ -1008,52 +1008,36 @@ pub fn reovim_f_abs(args: &mut [Value], ret: &mut Value) {
     }
 }
 pub fn reovim_f_and(args: &mut [Value], ret: &mut Value) {
-    let a = safe_tv::get_number(&args[0]);
-    let b = safe_tv::get_number(&args[1]);
+    let a = safe_tv::number_or_minus_one(&args[0]);
+    let b = safe_tv::number_or_minus_one(&args[1]);
     safe_tv::set_number(ret, a & b);
 }
 pub fn reovim_f_or(args: &mut [Value], ret: &mut Value) {
-    let a = safe_tv::get_number(&args[0]);
-    let b = safe_tv::get_number(&args[1]);
+    let a = safe_tv::number_or_minus_one(&args[0]);
+    let b = safe_tv::number_or_minus_one(&args[1]);
     safe_tv::set_number(ret, a | b);
 }
 pub fn reovim_f_xor(args: &mut [Value], ret: &mut Value) {
-    let a = safe_tv::get_number(&args[0]);
-    let b = safe_tv::get_number(&args[1]);
+    let a = safe_tv::number_or_minus_one(&args[0]);
+    let b = safe_tv::number_or_minus_one(&args[1]);
     safe_tv::set_number(ret, a ^ b);
 }
 pub fn reovim_f_invert(args: &mut [Value], ret: &mut Value) {
-    safe_tv::set_number(ret, !safe_tv::get_number(&args[0]));
+    safe_tv::set_number(ret, !safe_tv::number_or_minus_one(&args[0]));
+}
+/// Both arguments as Floats; the second one is not looked at when the first has a wrong type.
+fn float_pair(args: &[Value]) -> Option<(f64, f64)> {
+    let first = safe_tv::get_float_checked(&args[0])?;
+    Some((first, safe_tv::get_float_checked(&args[1])?))
 }
 pub fn reovim_f_atan2(args: &mut [Value], ret: &mut Value) {
-    let val = match (
-        safe_tv::get_float_checked(&args[0]),
-        safe_tv::get_float_checked(&args[1]),
-    ) {
-        (Some(a), Some(b)) => a.atan2(b),
-        _ => 0.0,
-    };
-    safe_tv::set_float(ret, val);
+    safe_tv::set_float(ret, float_pair(args).map_or(0.0, |(a, b)| a.atan2(b)));
 }
 pub fn reovim_f_fmod(args: &mut [Value], ret: &mut Value) {
-    let val = match (
-        safe_tv::get_float_checked(&args[0]),
-        safe_tv::get_float_checked(&args[1]),
-    ) {
-        (Some(a), Some(b)) => a % b,
-        _ => 0.0,
-    };
-    safe_tv::set_float(ret, val);
+    safe_tv::set_float(ret, float_pair(args).map_or(0.0, |(a, b)| a % b));
 }
 pub fn reovim_f_pow(args: &mut [Value], ret: &mut Value) {
-    let val = match (
-        safe_tv::get_float_checked(&args[0]),
-        safe_tv::get_float_checked(&args[1]),
-    ) {
-        (Some(a), Some(b)) => a.powf(b),
-        _ => 0.0,
-    };
-    safe_tv::set_float(ret, val);
+    safe_tv::set_float(ret, float_pair(args).map_or(0.0, |(a, b)| a.powf(b)));
 }
 /// Pure Safe Rust saturating `float2nr` conversion matching Neovim's boundary rules.
 #[inline]
@@ -1151,7 +1135,7 @@ pub fn reovim_f_deepcopy(args: &mut [Value], ret: &mut Value) {
     let noref = args
         .get(1)
         .filter(|v| v.kind != UNKNOWN)
-        .map_or(0, safe_tv::get_number);
+        .map_or(0, safe_tv::number_or_minus_one);
     safe_tv::deep_copy_into(&mut args[0], ret, true, noref == 0);
 }
 /// Domain error for Vimscript `range(expr[, max[, stride]])` argument validation.

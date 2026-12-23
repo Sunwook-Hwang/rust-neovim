@@ -219,6 +219,13 @@ impl<'a> TypvalRef<'a> {
         if error { None } else { Some(n) }
     }
 
+    /// Coerces the value to a number like `tv_get_number(tv)`: a value of the wrong type reports
+    /// its error and counts as `0`.
+    #[inline]
+    pub fn get_number_or_zero(&self) -> i64 {
+        self.get_number_checked().unwrap_or(0)
+    }
+
     /// Coerces the value to a number using `tv_get_number_chk(tv, NULL)` semantics:
     /// emits any type conversion error and returns `-1` on failure.
     #[inline]

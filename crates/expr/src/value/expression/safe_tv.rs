@@ -128,12 +128,12 @@ pub(crate) fn get_float_checked(v: &Value) -> Option<f64> {
 
 /// Converts `v` to `i64` using `tv_get_number_chk(tv, NULL)`: `-1` on error.
 #[inline]
-pub(crate) fn get_number(v: &Value) -> i64 {
-    ValueRef::from_value(v).number_strict()
+pub(crate) fn number_or_minus_one(v: &Value) -> i64 {
+    ValueRef::from_value(v).number_or_minus_one()
 }
 
 /// Converts `v` to `i64` like `tv_get_number`: a value of the wrong type reports its error and
-/// counts as `0`, not as the `-1` of [`get_number`].
+/// counts as `0`, not as the `-1` of [`number_or_minus_one`].
 #[inline]
 pub(crate) fn number_or_zero(v: &Value) -> i64 {
     get_number_checked(v).0

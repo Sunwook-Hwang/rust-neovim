@@ -80,11 +80,7 @@ fn resolve_virtcol_bounds(
 }
 
 pub(crate) fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
-    let win_id = args.get(2).map(|arg2| safe_tv::get_number(arg2) as i32);
-    let return_list = args
-        .get(1)
-        .is_some_and(|arg1| safe_tv::get_number(arg1) != 0);
-
+    let win_id = args.get(2).map(|arg2| safe_tv::number_or_zero(arg2) as i32);
     let window = match win_id {
         Some(id) => find_window_by_id(id),
         None => crate::value::window::host::curwin_live(),
@@ -94,6 +90,9 @@ pub(crate) fn reovim_viewport_virtcol(args: &mut [Value], result: &mut Value) {
         .map_or((0, 0), |(win, buf_ref)| {
             resolve_virtcol_bounds(&args[0], win, buf_ref, win_id.is_some())
         });
+    let return_list = args
+        .get(1)
+        .is_some_and(|arg1| safe_tv::number_or_minus_one(arg1) != 0);
 
     if return_list {
         let mut list = safe_tv::ListOut::alloc_ret(result, 2);

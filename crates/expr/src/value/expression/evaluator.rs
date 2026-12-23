@@ -1949,7 +1949,7 @@ evaluation!(eval_to_number, reovim_eval_to_number, (e, expr: *mut u8, simple: bo
     if !evaluated {
         return -1;
     }
-    let number = safe_tv::get_number(&ret);
+    let number = safe_tv::number_or_minus_one(&ret);
     safe_tv::clear_val(&mut ret);
     number
 });
@@ -2110,8 +2110,8 @@ impl ContainerKind {
 
 #[inline]
 fn compare_number_values(a: &Value, b: &Value, op: Option<CompareOp>) -> bool {
-    let na = safe_tv::get_number(a);
-    let nb = safe_tv::get_number(b);
+    let na = safe_tv::number_or_zero(a);
+    let nb = safe_tv::number_or_zero(b);
     op.is_some_and(|o| o.apply_ord(na, nb))
 }
 
@@ -4146,7 +4146,7 @@ fn list2fpos_val(
     let mut iter = list.iter();
     let mut next_nr = || {
         iter.next()
-            .map_or(-1, |v| safe_tv::get_number(v.as_raw()) as i32)
+            .map_or(-1, |v| safe_tv::number_or_minus_one(v.as_raw()) as i32)
     };
     let mut buf_nr = curbuf_nr;
     if let Some(num_out) = number {
@@ -4285,7 +4285,7 @@ pub(crate) fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
                     let mut item = first(list);
                     for i in 0..4 {
                         slots[i] = ptr::addr_of_mut!((*item).value);
-                        seed[i] = safe_tv::get_number(&*slots[i]) as u32;
+                        seed[i] = safe_tv::number_or_minus_one(&*slots[i]) as u32;
                         item = (*item).next;
                     }
                     let val = super::xoshiro128starstar_step(&mut seed);
@@ -6217,7 +6217,10 @@ mod plain_name_tests {
         let mut b = num(25);
         assert_eq!(eval_addsub_number_val(&mut a, &mut b, i32::from(b'+')), 1);
         assert_eq!(a.kind, NUMBER);
-        assert_eq!(crate::value::expression::safe_tv::get_number(&a), 35);
+        assert_eq!(
+            crate::value::expression::safe_tv::number_or_minus_one(&a),
+            35
+        );
 
         let mut fa = flt(1.5);
         let mut nb = num(2);
@@ -6231,7 +6234,10 @@ mod plain_name_tests {
             eval_multdiv_number_val(&mut ma, &mut mb, i32::from(b'*')),
             1
         );
-        assert_eq!(crate::value::expression::safe_tv::get_number(&ma), 42);
+        assert_eq!(
+            crate::value::expression::safe_tv::number_or_minus_one(&ma),
+            42
+        );
 
         let mut fdiv = flt(3.0);
         let mut z = flt(0.0);
@@ -6615,7 +6621,10 @@ mod plain_name_tests {
 
         let num_bool = optval_bool_to_value(-1, true);
         assert_eq!(num_bool.kind, NUMBER);
-        assert_eq!(crate::value::expression::safe_tv::get_number(&num_bool), -1);
+        assert_eq!(
+            crate::value::expression::safe_tv::number_or_minus_one(&num_bool),
+            -1
+        );
 
         let unset_bool = optval_bool_to_value(-1, false);
         assert_eq!(unset_bool.kind, SPECIAL);

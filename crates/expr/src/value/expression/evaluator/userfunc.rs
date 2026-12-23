@@ -2498,7 +2498,7 @@ function!(callback_call_retnr,reovim_user_callback_call_retnr,(callback:*mut Cal
     if unsafe { !reovim_callback_call(callback, count, args, &mut result) } {
         return -2;
     }
-    let number = safe_tv::get_number(&result);
+    let number = safe_tv::number_or_minus_one(&result);
     TypvalMut::from_mut(&mut result).clear();
     number
 });

@@ -5288,7 +5288,7 @@ safe_internal!(reovim_f_getcmdprompt, (_arguments:*mut crate::value::Value,resul
 });
 safe_internal!(reovim_f_setcmdpos, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), {
 
-    let position = (TypvalRef::from_ref(&*arguments).get_number_or_minus_one() as i32).wrapping_sub(1);
+    let position = (TypvalRef::from_ref(&*arguments).get_number_or_zero() as i32).wrapping_sub(1);
     if position >= 0 {
         TypvalMut::from_mut(&mut *result).set_number(reovim_set_cmdline_pos(position) as i64);
     }

@@ -1,7 +1,9 @@
 //! Position builtin state handling uses Rust position conversion directly.
 use super::*;
 use crate::value::ValueMut;
+use crate::value::ValueRef;
 use crate::value::expression::safe_tv;
+use crate::value::window::find_win_by_nr_or_id_live;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
     BufferTag, FieldOffset, LiveBuffer, LiveTabpage, LiveWindow, buf, win,
@@ -43,22 +45,6 @@ fn find_tab_live<'a>(n: i32) -> Option<LiveTabpage<'a>> {
         return None;
     }
     crate::value::window::host::tabpages_live_iter().nth((n - 1) as usize)
-}
-
-fn find_win_live<'a>(arg: &Value) -> Option<LiveWindow<'a>> {
-    let val = crate::value::ValueRef::from_value(arg);
-    let nr = val.number_strict() as i32;
-    if nr >= 1000 {
-        return win_by_id_live(val.number_or_zero() as i32);
-    }
-    if nr < 0 {
-        return None;
-    }
-    if nr == 0 {
-        return crate::value::window::host::curwin_live();
-    }
-    crate::value::window::host::curtab_live()?;
-    crate::value::window::host::windows_live_iter().nth((nr - 1) as usize)
 }
 
 fn win_by_id_live<'a>(id: i32) -> Option<LiveWindow<'a>> {
@@ -277,7 +263,7 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
     let mut number = -1;
     let resolved_pos = if current_only {
         window = match args.first() {
-            Some(arg0) => find_win_live(arg0),
+            Some(arg0) => find_win_by_nr_or_id_live(Some(ValueRef::from_value(arg0))),
             None => curwin,
         };
         window.map(|w| {
@@ -448,12 +434,12 @@ fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
             line =
                 crate::value::window::host::curwin_live().map_or(0, |cw| cw.read(win::CURSOR).line);
         }
-        column = safe_tv::get_number(&args[1]) as i32;
+        column = safe_tv::number_or_minus_one(&args[1]) as i32;
         if charcol && let Some(cb) = crate::value::window::host::curbuf_live() {
             column = buf_convert_idx(cb, line, column, BufIndexConv::CharToByte) + 1;
         }
         if let Some(arg2) = args.get(2) {
-            added = safe_tv::get_number(arg2) as i32;
+            added = safe_tv::number_or_minus_one(arg2) as i32;
         }
     } else {
         safe_tv::emit_error(c"E474: Invalid argument");
@@ -495,7 +481,7 @@ fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
         return;
     }
     let window = if let Some(arg1) = args.get(1) {
-        let Some(win) = win_by_id_live(safe_tv::get_number(arg1) as i32) else {
+        let Some(win) = win_by_id_live(safe_tv::number_or_zero(arg1) as i32) else {
             return;
         };
         check_cursor_win(win);
@@ -542,7 +528,7 @@ pub unsafe extern "C" fn reovim_get_optional_window(args: *mut Value, index: i32
         return crate::value::window::host::curwin_live()
             .map_or(ptr::null_mut(), |w| w.as_ptr().cast());
     }
-    let Some(win) = find_win_live(arg) else {
+    let Some(win) = find_win_by_nr_or_id_live(Some(ValueRef::from_value(arg))) else {
         safe_tv::emit_error(c"E957: Invalid window number");
         return ptr::null_mut();
     };
@@ -551,7 +537,7 @@ pub unsafe extern "C" fn reovim_get_optional_window(args: *mut Value, index: i32
 
 pub(crate) fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
     let curwin = crate::value::window::host::curwin_live();
-    let win_id = args.get(1).map(|arg1| safe_tv::get_number(arg1) as i32);
+    let win_id = args.get(1).map(|arg1| safe_tv::number_or_zero(arg1) as i32);
     let mut number = 0;
     let line = if let Some(id) = win_id {
         if let Some(win) = win_by_id_live(id) {
@@ -593,7 +579,7 @@ pub(crate) fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_byte2line(args: &mut [Value], ret: &mut Value) {
-    let mut offset = (safe_tv::get_number(&args[0]) as i32).wrapping_sub(1);
+    let mut offset = (safe_tv::number_or_zero(&args[0]) as i32).wrapping_sub(1);
     let line = if offset < 0 {
         -1
     } else {
@@ -649,7 +635,7 @@ pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
         return;
     };
     let window = match args.first() {
-        Some(arg0) => find_win_live(arg0),
+        Some(arg0) => find_win_by_nr_or_id_live(Some(ValueRef::from_value(arg0))),
         None => crate::value::window::host::curwin_live(),
     };
     let Some(win) = window else {
@@ -661,7 +647,7 @@ pub(crate) fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
 
 pub(crate) fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, -1);
-    let Some(win) = find_win_live(&args[0]) else {
+    let Some(win) = find_win_by_nr_or_id_live(Some(ValueRef::from_value(&args[0]))) else {
         return;
     };
     if !safe_tv::check_dict_arg(args, 1) {
@@ -731,7 +717,9 @@ pub(crate) fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
 
 pub(crate) fn reovim_f_shiftwidth(args: &mut [Value], ret: &mut Value) {
     safe_tv::set_number(ret, 0);
-    let col = args.first().map(|arg0| safe_tv::get_number(arg0) as i32);
+    let col = args
+        .first()
+        .map(|arg0| safe_tv::number_or_minus_one(arg0) as i32);
     if let Some(c) = col
         && c < 0
     {
