@@ -11,6 +11,7 @@ use crate::{
     ui_client::{reovim_ui_client_attach, reovim_ui_client_detach},
 };
 use core::{ffi::c_void, ptr, time::Duration};
+use reovim_base::editor_globals as globals;
 use std::{ffi::CString, time::Instant};
 
 #[cfg(unix)]
@@ -167,14 +168,12 @@ impl Tui {
     fn terminal_stop(&mut self) {
         // SAFETY: `tinput_start` ran on this input.
         unsafe { tinput_stop(self.input_ptr()) };
-        let exit_status = reovim_base::editor_globals::ui_client_exit_status();
-        let error_exit = reovim_base::editor_globals::ui_client_error_exit();
-        let exit_status = if exit_status == 0 {
-            error_exit.max(0)
-        } else {
-            exit_status
-        };
-        if exit_status == error_exit.max(0) {
+        let error_exit = globals::ui_client_error_exit().max(0);
+        if globals::ui_client_exit_status() == 0 {
+            // The server announced its exit code; this process exits with it.
+            globals::set_ui_client_exit_status(error_exit);
+        }
+        if globals::ui_client_exit_status() == error_exit {
             self.cursor_goto(self.height - 1, 0);
             self.terminfo_out(Cap::ExitCaMode);
         }
