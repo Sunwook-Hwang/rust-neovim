@@ -487,10 +487,10 @@ pub(crate) fn find_cmd_after_delimited_rhs_offset(input: &[u8], delimiter: u8) -
 }
 
 fn set_context_in_scriptnames_cmd(xp: &mut Expand, argument: &CStr) {
-    xp.context = expand::NOTHING;
-    xp.pattern = ptr::null();
-    if let Some(offset) = parse_scriptnames_arg(argument.to_bytes()) {
-        xp.complete(expand::SCRIPTNAMES, argument, offset);
+    match parse_scriptnames_arg(argument.to_bytes()) {
+        Some(offset) => xp.complete(expand::SCRIPTNAMES, argument, offset),
+        // A script number completes to nothing.
+        None => xp.complete(expand::NOTHING, argument, argument.count_bytes()),
     }
 }
 /// Offset of the command that follows an `:isearch`-family pattern.
