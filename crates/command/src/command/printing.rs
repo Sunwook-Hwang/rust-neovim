@@ -625,6 +625,9 @@ pub(crate) fn reovim_ex_align(e: *mut Exarg) {
             };
             super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
         }
+        // As in nvim the cursor is below the range here: a change that includes the cursor line
+        // makes CursorMoved fire even when the cursor ends where it was.
+        set_cursor_line(ex.line2 + 1);
         crate::storage::change::views::changed_lines(buf_ptr, ex.line1, 0, ex.line2 + 1, 0, true);
         set_current_cursor(saved);
         crate::command::ex_docmd_retired::beginline(id(6));
