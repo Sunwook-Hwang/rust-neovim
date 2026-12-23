@@ -15,6 +15,7 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
+use reovim_base::typed_refs::LiveTabpage;
 #[repr(C)]
 pub struct WindowSlot {
     pub window: *mut c_void,
@@ -230,24 +231,13 @@ fn restore(save: &mut AutoCommandSave) {
             let temporary = (*(*WINDOWS).items.add(save.window_index as usize)).window;
             dispatch::reovim_autocmd_block();
             if *current != temporary {
-                let mut tab = *crate::autocmd::registration::FIRST_TAB;
-                'found: while !tab.is_null() {
-                    let mut win = if tab == *crate::autocmd::registration::TAB {
-                        *crate::autocmd::engine::FIRST_WINDOW
-                    } else {
-                        *field::<*mut c_void>(tab, crate::autocmd::engine::TAB_FIRST)
-                    };
-                    while !win.is_null() {
-                        if win == temporary {
-                            if tab != *crate::autocmd::registration::TAB {
-                                super::retired::goto_tabpage_tp(tab, true, true);
-                            }
-                            super::retired::win_goto(temporary);
-                            break 'found;
-                        }
-                        win = *field::<*mut c_void>(win, crate::autocmd::engine::WINDOW[2]);
+                let owner =
+                    LiveTabpage::all().find(|tab| tab.windows().any(|w| w.as_ptr() == temporary));
+                if let Some(tab) = owner {
+                    if tab.as_ptr() != *crate::autocmd::registration::TAB {
+                        super::retired::goto_tabpage_tp(tab.as_ptr(), true, true);
                     }
-                    tab = *field::<*mut c_void>(tab, crate::autocmd::registration::NEXT_TAB);
+                    super::retired::win_goto(temporary);
                 }
             }
             *field::<i32>(*buffer, engine::BUFFER[4]) -= 1;

@@ -127,7 +127,6 @@ pub static deferred_events: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 #[unsafe(no_mangle)]
 pub static display_tick: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static empty_string_option: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
-pub static first_tabpage: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static firstbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static firstwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static g_stats: SyncCell<Align8<24>> = SyncCell::new(Align8([0; 24]));

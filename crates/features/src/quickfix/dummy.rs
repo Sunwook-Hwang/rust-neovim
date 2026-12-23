@@ -243,30 +243,11 @@ pub(crate) fn wipe_stack(s: *mut Stack) {
 /// # Safety
 /// Editor shutdown runs on the main thread with live tabpage/window/quickfix globals.
 pub unsafe extern "C-unwind" fn reovim_qf_dummy_free_all() {
-    // SAFETY: Main-thread teardown iterates valid tabpage/window lists and clears `qfga`.
-    unsafe {
-        super::reovim_qf_free_all(ptr::null_mut());
-        let mut tab = *crate::value::window::host::first_tab();
-        while !tab.is_null() {
-            let mut p: *mut c_void = if tab == *crate::value::window::host::current_tab() {
-                *crate::value::window::host::first_win()
-            } else {
-                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .field(reovim_state::typed_refs::tab::FIRST)
-                    .cast()
-            };
-            while !p.is_null() {
-                super::reovim_qf_free_all(p);
-                p = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
-                    .field(reovim_state::typed_refs::win::NEXT)
-                    .cast();
-            }
-            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .field(reovim_state::typed_refs::tab::NEXT)
-                .cast();
-        }
-        super::render::scratch_release();
+    super::reovim_qf_free_all(ptr::null_mut());
+    for w in super::retired::all_tab_windows() {
+        super::reovim_qf_free_all(w.as_ptr());
     }
+    super::render::scratch_release();
 }
 /// # Safety
 /// Native Quickfix supplies the live stack and canonical host.

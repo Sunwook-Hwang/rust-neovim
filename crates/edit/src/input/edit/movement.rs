@@ -23,8 +23,6 @@ pub(crate) const TOP_LINE_OFFSET: usize = 364;
 pub(crate) const SET_WANT_OFFSET: usize = 152;
 /// `offsetof(win_T,w_curswant)`.
 pub(crate) const WANT_OFFSET: usize = 148;
-/// `offsetof(tabpage_T,tp_next)`.
-pub(crate) const NEXT_TAB_OFFSET: usize = 8;
 /// `kOptBoFlagCursor`.
 pub(crate) const BEEP_FLAGS: u32 = 4;
 /// `kOptFdoFlagHor`.
@@ -230,19 +228,11 @@ pub fn reovim_ins_down(start_column: bool) {
     vertical(start_column, false);
 }
 fn page(up: bool) {
-    // SAFETY: Single-threaded editor runtime; `first_tabpage`, cursor, and scroll services are live.
+    // SAFETY: Single-threaded editor runtime; cursor and scroll services are live.
     unsafe {
         super::ui::reovim_undisplay_dollar();
         if reovim_base::editor_globals::mod_mask() & 4 != 0 {
-            if !(*(*crate::startup::globals_retired::first_tabpage
-                .get()
-                .cast_const()
-                .cast::<*mut core::ffi::c_void>())
-            .cast::<u8>()
-            .add(NEXT_TAB_OFFSET)
-            .cast::<*mut c_void>())
-            .is_null()
-            {
+            if reovim_base::tabpage_store::count() > 1 {
                 arrow::reovim_start_arrow(cursor());
                 tab(if up { -1 } else { 0 });
             }

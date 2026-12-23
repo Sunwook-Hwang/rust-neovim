@@ -3,6 +3,7 @@ pub mod scroll;
 use super::{field, load, plines};
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::LiveTabpage;
 use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
 #[inline]
 fn current_buf_ptr() -> *mut *mut c_void {
@@ -638,9 +639,11 @@ pub fn reovim_update_curswant_force() {
 }
 viewport!(reovim_check_cursor_moved,(w:*mut c_void)->(),h,{check_moved(WindowRef::from_raw_unchecked(w))});
 viewport!(reovim_changed_window_setting,(w:*mut c_void)->(),h,{changed(WindowRef::from_raw_unchecked(w))});
-viewport!(safe reovim_changed_window_setting_all,()->(),h,{
-    let mut t=*crate::value::window::host::first_tab();while !t.is_null(){let mut w=if t==*crate::value::window::host::current_tab(){*crate::value::window::host::first_win()}else{TabpageRef::from_raw_unchecked(t).read(tab::FIRST)};while !w.is_null(){let win=WindowRef::from_raw_unchecked(w);changed(win);w=win.read(win::NEXT).cast();}t=TabpageRef::from_raw_unchecked(t).read(tab::NEXT).cast();}
-});
+pub fn reovim_changed_window_setting_all() {
+    for win in LiveTabpage::all().flat_map(LiveTabpage::windows) {
+        changed(win.raw());
+    }
+}
 viewport!(reovim_changed_cline_bef_curs,(w:*mut c_void)->(),h,{*flags(WindowRef::from_raw_unchecked(w))&=!(1|2|4|16|8|128);});
 pub fn reovim_changed_line_abv_curs() {
     super::win_flags_and_not(

@@ -137,11 +137,8 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 retired::comp_textwidth(false)
             });
             if update.appended {
-                for tab in TabpageIter::from_raw(reovim_base::live_state::first_tabpage_ptr()) {
-                    for win in tab.windows(
-                        reovim_base::live_state::current_tabpage_ptr(),
-                        reovim_base::live_state::first_window_ptr(),
-                    ) {
+                for tab in LiveTabpage::all() {
+                    for win in tab.windows().map(LiveWindow::raw) {
                         if win.read(win::BUFFER) == buffer {
                             let index = win.field(win::CHANGELIST_INDEX);
                             if update.shifted && *index > 0 {
@@ -164,11 +161,8 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
         {
             retired::check_visual_pos();
         }
-        for tab in TabpageIter::from_raw(reovim_base::live_state::first_tabpage_ptr()) {
-            for win in tab.windows(
-                reovim_base::live_state::current_tabpage_ptr(),
-                reovim_base::live_state::first_window_ptr(),
-            ) {
+        for tab in LiveTabpage::all() {
+            for win in tab.windows().map(LiveWindow::raw) {
                 let win_ptr = win.as_ptr();
                 if win.read(win::BUFFER) == buffer {
                     let redraw = win.field(win::REDRAW_TYPE);

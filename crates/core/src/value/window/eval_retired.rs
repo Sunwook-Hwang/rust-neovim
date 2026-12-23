@@ -923,7 +923,6 @@ use crate::startup::globals_retired::curwin;
 pub(crate) use crate::startup::globals_retired::default_grid;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
 pub(crate) use crate::startup::globals_retired::global_alist;
@@ -1082,10 +1081,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn current_tab() -> *mut *mut c_void {
         super::curtab.get().cast()
-    }
-    #[inline(always)]
-    pub fn first_tab() -> *mut *mut c_void {
-        super::first_tabpage.get().cast()
     }
     #[inline(always)]
     pub fn current_buf() -> *mut *mut c_void {

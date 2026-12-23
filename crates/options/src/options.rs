@@ -2,7 +2,9 @@
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf};
-use crate::typed_refs::{BufferIter, BufferRef, TabpageIter, WindowIter, WindowRef, buf, win};
+use crate::typed_refs::{
+    BufferIter, BufferRef, LiveTabpage, LiveWindow, WindowIter, WindowRef, buf, win,
+};
 use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -1064,8 +1066,8 @@ option_cb!(reovim_did_set_swapfile, (args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_textwidth, (_args:*mut OptionSet) -> *const u8, {
-    for tab in TabpageIter::from_raw(*crate::value::window::host::first_tab()) {
-        for window in tab.windows(*crate::value::window::host::current_tab(), *crate::value::window::host::first_win()) {
+    for tab in LiveTabpage::all() {
+        for window in tab.windows() {
             let _ = crate::value::window::reovim_check_colorcolumn(core::ptr::null(), window.as_ptr());
         }
     }
@@ -1244,8 +1246,8 @@ option_cb!(reovim_did_set_shada, (args:*mut OptionSet) -> *const u8, {
 option_safe!(reovim_check_chars_options, () -> *const u8, {
     if !reovim_set_chars_option(*crate::value::window::host::current_win(),*LISTCHARS,1,false,ptr::null_mut(),0).is_null() {return LISTCHARS_CONFLICT;}
     if !reovim_set_chars_option(*crate::value::window::host::current_win(),*FILLCHARS,0,false,ptr::null_mut(),0).is_null() {return FILLCHARS_CONFLICT;}
-    for tab in TabpageIter::from_raw(*crate::value::window::host::first_tab()) {
-        for window in tab.windows(*crate::value::window::host::current_tab(), *crate::value::window::host::first_win()) {
+    for tab in LiveTabpage::all() {
+        for window in tab.windows() {
             if !reovim_set_chars_option(window.as_ptr(),window.read(win::LISTCHARS).cast_const(),1,true,ptr::null_mut(),0).is_null(){return LISTCHARS_CONFLICT;}
             if !reovim_set_chars_option(window.as_ptr(),window.read(win::FILLCHARS).cast_const(),0,true,ptr::null_mut(),0).is_null(){return FILLCHARS_CONFLICT;}
         }
@@ -1441,8 +1443,8 @@ export!(reovim_did_set_global_chars_option, (window:*mut c_void, value:*mut u8, 
     let result = reovim_set_chars_option(window, value, what, **local == 0 || flags & 1 == 0, error, capacity);
     if !result.is_null() { return result; }
     if flags & 1 == 0 { reovim_clear_string_option(local); }
-    for tab in TabpageIter::from_raw(*crate::value::window::host::first_tab()) {
-        for window in tab.windows(*crate::value::window::host::current_tab(), *crate::value::window::host::first_win()) {
+    for tab in LiveTabpage::all() {
+        for window in tab.windows().map(LiveWindow::raw) {
             let value: *mut u8 = window.read_raw(offset);
             if *value == 0 { reovim_set_chars_option(window.as_ptr(), value, what, true, error, capacity); }
         }
@@ -3225,8 +3227,8 @@ export!(reovim_set_options_default, (flags:i32) -> (), {
             reovim_set_option_default(index,flags);
         }
     }
-    for tab in TabpageIter::from_raw(*crate::value::window::host::first_tab()) {
-        for window in tab.windows(*crate::value::window::host::current_tab(), *crate::value::window::host::first_win()) {
+    for tab in LiveTabpage::all() {
+        for window in tab.windows() {
             crate::value::window::reovim_win_comp_scroll(window.as_ptr());
         }
     }

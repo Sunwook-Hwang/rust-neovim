@@ -18,6 +18,7 @@ use core::{
 use reovim_base::globals_retired::{
     RegexCompileKey, regex_compile_options_key, regex_program_embeds_state,
 };
+use reovim_base::typed_refs::LiveTabpage;
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::sync::OnceLock;
@@ -370,12 +371,10 @@ fn register_bytes(
                     && !registry::has_commands(EVENTS[4])
                 {
                     let saved = *TAB;
-                    let mut tab = *FIRST_TAB;
-                    while !tab.is_null() {
+                    for tab in LiveTabpage::all() {
                         super::retired::unuse_tabpage(*TAB);
-                        super::retired::use_tabpage(tab);
+                        super::retired::use_tabpage(tab.as_ptr());
                         super::retired::snapshot_windows_scroll_size();
-                        tab = *field(tab, NEXT_TAB);
                     }
                     super::retired::unuse_tabpage(*TAB);
                     super::retired::use_tabpage(saved);
@@ -676,13 +675,6 @@ pub(crate) const TAB: *const *mut c_void = crate::startup::globals_retired::curt
     .get()
     .cast_const()
     .cast();
-/// `&first_tabpage`
-pub(crate) const FIRST_TAB: *const *mut c_void = crate::startup::globals_retired::first_tabpage
-    .get()
-    .cast_const()
-    .cast();
-/// `offsetof(tabpage_T, tp_next)`
-pub(crate) const NEXT_TAB: usize = reovim_base::typed_refs::tab::NEXT.offset();
 /// `&current_sctx`
 pub(crate) const SCRIPT: *const ScriptContext = crate::startup::globals_retired::current_sctx
     .get()

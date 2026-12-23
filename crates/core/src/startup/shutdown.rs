@@ -141,10 +141,7 @@ pub(crate) fn reovim_free_all_mem() {
         }
         block_autocmds();
         reovim_base::option_values::EQUALALWAYS.set(false);
-        let first = *crate::startup::globals_retired::first_tabpage
-            .get()
-            .cast::<*mut c_void>();
-        if LiveTabpage::from_raw(first).is_some_and(|tp| !tp.read(tab::NEXT).is_null()) {
+        if reovim_base::tabpage_store::count() > 1 {
             do_cmdline_cmd(c"tabonly!".as_ptr().cast());
         }
         spell_free_all();
@@ -246,19 +243,8 @@ pub(crate) fn reovim_free_all_mem() {
         ResetRedobuff();
         free_highlight();
         reset_last_sourcing();
-        if !(*crate::startup::globals_retired::first_tabpage
-            .get()
-            .cast::<*mut c_void>())
-        .is_null()
-        {
-            crate::value::window::reovim_free_tabpage(
-                *crate::startup::globals_retired::first_tabpage
-                    .get()
-                    .cast::<*mut c_void>(),
-            );
-            *crate::startup::globals_retired::first_tabpage
-                .get()
-                .cast::<*mut c_void>() = ptr::null_mut();
+        if let Some(first) = LiveTabpage::first() {
+            crate::value::window::reovim_free_tabpage(first.as_ptr());
         }
         msg_hist_clear(0);
         channel_free_all_mem();

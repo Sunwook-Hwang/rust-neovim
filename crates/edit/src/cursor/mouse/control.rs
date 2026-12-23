@@ -268,12 +268,7 @@ pub fn reovim_mouse_tab_close(number: i32) {
             crate::value::window::reovim_find_tabpage(number)
         };
         if tab == *crate::value::window::host::current_tab() {
-            if !reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
-                *crate::value::window::host::first_tab(),
-            )
-            .read(reovim_state::typed_refs::tab::NEXT)
-            .is_null()
-            {
+            if reovim_base::tabpage_store::count() > 1 {
                 crate::command::navigation::reovim_ex_close_tab(0);
             }
         } else if !tab.is_null() {

@@ -11,6 +11,7 @@ use core::marker::PhantomData;
 use core::ptr::NonNull;
 
 use crate::arena::FrameId;
+use crate::{live_state, tabpage_store};
 
 /// Marker tag for Neovim `buf_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -656,11 +657,7 @@ impl LinkedListTag for WindowTag {
     const NEXT: FieldOffset<Self, *mut c_void> = win::NEXT;
 }
 
-impl LinkedListTag for TabpageTag {
-    const NEXT: FieldOffset<Self, *mut c_void> = tab::NEXT;
-}
-
-/// Safe iterator over a native intrusive linked list (`buf_T`, `win_T`, or `tabpage_T`).
+/// Safe iterator over a native intrusive linked list (`buf_T` or `win_T`).
 ///
 /// The safety invariant is established once at construction (`from_raw` / `from_ref` / `iter`):
 /// every node reachable via `NEXT` must remain live and non-cyclic for the iterator's lifetime.
@@ -733,9 +730,6 @@ pub type BufferIter = ListIter<BufferTag>;
 
 /// Iterator over a `win_T` linked list (`w_next`).
 pub type WindowIter = ListIter<WindowTag>;
-
-/// Iterator over a `tabpage_T` linked list (`tp_next`).
-pub type TabpageIter = ListIter<TabpageTag>;
 
 impl<'a, Tag> LiveRef<'a, Tag> {
     /// Wraps a raw pointer as a live read-only handle, returning `None` if null.
@@ -1262,9 +1256,54 @@ impl<'a> LiveTabpage<'a> {
         self.read(tab::HANDLE)
     }
 
-    #[inline(always)]
-    pub fn next(self) -> Option<LiveTabpage<'a>> {
-        self.read_linked(tab::NEXT)
+    /// Leftmost tab page.
+    #[inline]
+    pub fn first() -> Option<Self> {
+        tabpage_store::first().map(Self::listed)
+    }
+
+    /// Tab page to the right of this one now; `None` when this one is no longer listed.
+    #[inline]
+    pub fn next(self) -> Option<Self> {
+        tabpage_store::after(self.raw).map(Self::listed)
+    }
+
+    /// Every tab page from left to right. The successor is looked up after the loop body ran.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let mut last: Option<Self> = None;
+        core::iter::from_fn(move || {
+            last = last.map_or_else(Self::first, Self::next);
+            last
+        })
+        .fuse()
+    }
+
+    /// Lists this tab page so that it gets `slot`, or the last slot when there are fewer.
+    pub fn insert_at(self, slot: usize) {
+        tabpage_store::insert_at(slot, self.raw);
+    }
+
+    /// Takes this tab page off the list; `false` when it was not listed.
+    pub fn unlist(self) -> bool {
+        tabpage_store::remove(self.raw)
+    }
+
+    fn listed(raw: TabpageRef) -> Self {
+        Self {
+            raw,
+            _life: PhantomData,
+        }
+    }
+
+    /// Windows of this tab page. The current one keeps its list in `firstwin`; its own
+    /// `tp_firstwin` is stale until it is left.
+    pub fn windows(self) -> impl Iterator<Item = LiveWindow<'a>> {
+        let first = if self.as_ptr() == live_state::current_tabpage_ptr() {
+            live_state::windows().next()
+        } else {
+            self.first_win()
+        };
+        core::iter::successors(first, |win| win.next())
     }
 
     #[inline(always)]
@@ -1344,9 +1383,23 @@ impl<'a> LiveTabpageMut<'a> {
         self.write(tab::FRAME, fr);
     }
 
-    #[inline(always)]
-    pub fn into_next(self) -> Option<LiveTabpageMut<'a>> {
-        self.into_linked_mut(tab::NEXT)
+    /// Leftmost tab page.
+    #[inline]
+    pub fn first() -> Option<Self> {
+        tabpage_store::first().map(Self::listed)
+    }
+
+    /// Tab page to the right of this one now; `None` when this one is no longer listed.
+    #[inline]
+    pub fn into_next(self) -> Option<Self> {
+        tabpage_store::after(self.raw).map(Self::listed)
+    }
+
+    fn listed(raw: TabpageRef) -> Self {
+        Self {
+            raw,
+            _life: PhantomData,
+        }
     }
 
     #[inline(always)]
@@ -1471,13 +1524,6 @@ impl WindowRef {
 }
 
 impl TabpageRef {
-    typed_getter!(opt_ref
-        /// Returns the next tabpage in the tabpage linked list (`tp_next`), if any.
-        ///
-        /// # Safety
-        /// `self` must point to a live `tabpage_T`.
-        next -> TabpageRef, tab::NEXT
-    );
     typed_getter!(
         /// Returns the tabpage handle (`handle`).
         ///
@@ -2315,7 +2361,6 @@ pub mod tab {
     use core::ffi::c_void;
 
     pub const HANDLE: FieldOffset<TabpageTag, i32> = FieldOffset::new(window::TAB_HANDLE);
-    pub const NEXT: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_NEXT);
     pub const FRAME: FieldOffset<TabpageTag, Option<FrameId>> = FieldOffset::new(window::TAB_FRAME);
     pub const CURRENT: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_CURRENT);
     pub const PREV: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_PREV);
@@ -2463,7 +2508,6 @@ mod tests {
             assert_eq!(w2.next(), None);
 
             t1.write(tab::HANDLE, 1);
-            t1.write(tab::NEXT, t2.as_ptr());
             t1.write(tab::CURRENT, w1.as_ptr());
             t1.write(tab::PREV, w2.as_ptr());
             t1.write(tab::FIRST, w1.as_ptr());
@@ -2472,8 +2516,6 @@ mod tests {
             t1.write(tab::CLOSED_PRE, true);
 
             assert_eq!(t1.handle(), 1);
-            assert_eq!(t1.next(), Some(t2));
-            assert_eq!(t2.next(), None);
             assert_eq!(t1.current_win(), Some(w1));
             assert_eq!(t1.prev_win(), Some(w2));
             assert_eq!(t1.first_win(), Some(w1));
@@ -2487,10 +2529,6 @@ mod tests {
 
             let wins: Vec<WindowRef> = w1.iter().collect();
             assert_eq!(wins, vec![w1, w2]);
-
-            let tabs: Vec<TabpageRef> = TabpageIter::from_ref(Some(t1)).collect();
-            assert_eq!(tabs, vec![t1, t2]);
-            assert_eq!(TabpageIter::from_ref(None).count(), 0);
 
             // Inactive tabpage reads `tp_firstwin`; active tabpage uses global `current_first_win`.
             let inactive_wins: Vec<WindowRef> = t1.windows(t2.as_ptr(), w2.as_ptr()).collect();
@@ -2608,7 +2646,6 @@ mod tests {
         assert_eq!(win::BLEND.offset(), crate::options_consts::WINDOW_BLEND);
 
         assert_aligned(tab::HANDLE);
-        assert_aligned(tab::NEXT);
         assert_aligned(tab::FRAME);
         assert_aligned(tab::CURRENT);
         assert_aligned(tab::PREV);
@@ -2625,7 +2662,6 @@ mod tests {
         assert_aligned(tab::PREVDIR);
 
         assert_eq!(tab::HANDLE.offset(), crate::window_consts::TAB_HANDLE);
-        assert_eq!(tab::NEXT.offset(), crate::window_consts::TAB_NEXT);
         assert_eq!(tab::FRAME.offset(), crate::window_consts::TAB_FRAME);
         assert_eq!(tab::CURRENT.offset(), crate::window_consts::TAB_CURRENT);
         assert_eq!(tab::PREV.offset(), crate::window_consts::TAB_PREV);

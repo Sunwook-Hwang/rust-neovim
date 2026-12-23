@@ -17,6 +17,7 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::typed_refs::LiveTabpage;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
 
@@ -29,29 +30,15 @@ use super::ex_cmds_retired::{
 };
 
 fn move_folds(first: i32, last: i32, dest: i32) {
-    // SAFETY: Main-thread tab/window lists and fold state are initialized.
-    unsafe {
-        let mut tab = *super::ranges::first_tab();
-        while !tab.is_null() {
-            let mut win = if tab == *super::ranges::tab() {
-                *super::ranges::first_window()
-            } else {
-                TabpageRef::from_raw_unchecked(tab).read(tab::FIRST)
-            };
-            while !win.is_null() {
-                let win_ref = WindowRef::from_raw_unchecked(win);
-                if win_ref.read(win::BUFFER) == super::ranges::cur_buffer() {
-                    foldMoveRange(
-                        win,
-                        win_ref.field(win::FOLDS).cast::<crate::garray::GArray>(),
-                        first,
-                        last,
-                        dest,
-                    );
-                }
-                win = win_ref.read(win::NEXT);
-            }
-            tab = TabpageRef::from_raw_unchecked(tab).read(tab::NEXT);
+    for win in LiveTabpage::all().flat_map(LiveTabpage::windows) {
+        if win.read(win::BUFFER) == super::ranges::cur_buffer() {
+            foldMoveRange(
+                win.as_ptr(),
+                win.field_ptr(win::FOLDS).cast::<crate::garray::GArray>(),
+                first,
+                last,
+                dest,
+            );
         }
     }
 }

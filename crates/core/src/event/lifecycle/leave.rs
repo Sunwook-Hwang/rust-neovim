@@ -63,12 +63,11 @@ pub unsafe fn getout(exitval: i32) -> ! {
 
 fn leave_buffers() {
     // SAFETY: Walks live tabpage/window/buffer lists on the main thread during editor exit,
-    // re-sampling `first_tabpage` whenever a `BufWinLeave` autocmd may have mutated layout.
+    // starting over at the first tab page whenever a `BufWinLeave` autocmd may have mutated layout.
     unsafe {
-        let mut tab_ptr =
-            crate::value::window::host::firsttab_live().map_or(ptr::null_mut(), |t| t.as_ptr());
-        while let Some(tp) = LiveTabpage::from_raw(tab_ptr) {
-            let mut next = tp.read(tab::NEXT);
+        let mut cur = LiveTabpage::first();
+        while let Some(tp) = cur {
+            let mut next = tp.next();
             let mut win_ptr = tab_first_window(tp);
             while let Some(win_ref) = LiveWindow::from_raw(win_ptr) {
                 if let Some(buf_ref) = LiveBuffer::from_raw(win_ref.read(win::BUFFER))
@@ -79,13 +78,12 @@ fn leave_buffers() {
                         buf_set_changedtick(buf_ref.as_ptr(), -1);
                     }
                     // Any window or tab can disappear inside BufWinLeave.
-                    next = crate::value::window::host::firsttab_live()
-                        .map_or(ptr::null_mut(), |t| t.as_ptr());
+                    next = LiveTabpage::first();
                     break;
                 }
                 win_ptr = win_ref.read(win::NEXT);
             }
-            tab_ptr = next;
+            cur = next;
         }
         let mut buf_ptr =
             crate::value::window::host::firstbuf_live().map_or(ptr::null_mut(), |b| b.as_ptr());

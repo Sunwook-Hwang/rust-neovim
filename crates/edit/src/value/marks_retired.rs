@@ -246,10 +246,6 @@ pub mod host_retired {
         globals::firstwin.get().cast()
     }
     #[inline(always)]
-    pub fn first_tab() -> *const *mut c_void {
-        globals::first_tabpage.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn columns() -> *const i32 {
         globals::Columns.get().cast_const().cast()
     }

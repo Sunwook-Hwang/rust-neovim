@@ -1282,7 +1282,7 @@ fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: boo
     // SAFETY: Walks live tabpage and window chains on the main editor thread.
     unsafe {
         let cur_tab = *crate::value::window::host::current_tab();
-        let mut tab_opt = LiveTabpage::from_raw(*crate::value::window::host::first_tab());
+        let mut tab_opt = LiveTabpage::first();
         while let Some(tab) = tab_opt {
             let mut win_opt = if tab.as_ptr() == cur_tab {
                 LiveWindow::from_raw(*crate::value::window::host::first_win())

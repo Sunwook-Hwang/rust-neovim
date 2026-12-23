@@ -14,6 +14,7 @@ use crate::{
     value::mbyte::Position,
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::typed_refs::LiveTabpage;
 use reovim_state::typed_refs::{BufferRef, TabpageRef, WindowRef, buf, tab, win};
 /// Parse a signed ASCII decimal integer after skipping C whitespace (` `, `\t`, `\n`, `\r`, `\x0b`, `\x0c`).
 pub(crate) fn parse_atol_bytes(bytes: &[u8]) -> i64 {
@@ -453,21 +454,10 @@ pub unsafe fn reovim_do_ecmd(
             crate::command::ex_docmd_retired::check_arg_idx(super::ranges::cur_window());
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
-                let mut tab = *super::ranges::first_tab();
-                while !tab.is_null() {
-                    let mut window = if tab == *super::ranges::tab() {
-                        *super::ranges::first_window()
-                    } else {
-                        TabpageRef::from_raw_unchecked(tab).read(tab::FIRST)
-                    };
-                    while !window.is_null() {
-                        let win_ref = WindowRef::from_raw_unchecked(window);
-                        if win_ref.read(win::BUFFER) == super::ranges::cur_buffer() {
-                            super::ex_cmds_retired::foldUpdateAll(window);
-                        }
-                        window = win_ref.read(win::NEXT);
+                for window in LiveTabpage::all().flat_map(LiveTabpage::windows) {
+                    if window.read(win::BUFFER) == super::ranges::cur_buffer() {
+                        super::ex_cmds_retired::foldUpdateAll(window.as_ptr());
                     }
-                    tab = TabpageRef::from_raw_unchecked(tab).read(tab::NEXT);
                 }
                 crate::value::window::frame::direct::do_autochdir();
                 let position = *cursor();

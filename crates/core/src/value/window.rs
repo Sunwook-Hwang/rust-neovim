@@ -3216,11 +3216,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn set_first_tab(ptr: *mut c_void) {
-        write_global(first_tab(), ptr);
-    }
-
-    #[inline]
     pub(crate) fn set_current_tab(ptr: *mut c_void) {
         write_global(current_tab(), ptr);
     }
@@ -3379,12 +3374,12 @@ pub mod host {
 
     #[inline]
     pub fn firsttab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
-        live_global(first_tab())
+        LiveTabpage::first()
     }
 
     #[inline]
     pub fn firsttab_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveTabpageMut<'a>> {
-        live_global_mut(first_tab())
+        reovim_base::typed_refs::LiveTabpageMut::first()
     }
 
     #[inline]
@@ -3554,7 +3549,7 @@ pub mod host {
     #[inline]
     pub fn tabpages_live_iter<'a>() -> impl Iterator<Item = reovim_base::typed_refs::LiveTabpage<'a>>
     {
-        core::iter::successors(firsttab_live(), |t| t.next())
+        LiveTabpage::all()
     }
 
     #[inline]

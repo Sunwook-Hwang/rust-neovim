@@ -13,6 +13,7 @@ use crate::{
     },
 };
 use core::{ffi::c_void, ptr};
+use reovim_base::{tabpage_store, typed_refs::LiveTabpage};
 use reovim_features::ex_command::ExCommand;
 
 #[repr(C)]
@@ -151,16 +152,19 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
         let original_win = *crate::value::window::host::current_win();
         let original_tab = *crate::value::window::host::current_tab();
         if s.tab > 0 {
-            reovim_goto_tabpage_tp(*crate::value::window::host::first_tab(), true, true);
+            reovim_goto_tabpage_tp(
+                LiveTabpage::first().map_or(ptr::null_mut(), LiveTabpage::as_ptr),
+                true,
+                true,
+            );
         }
         reovim_base::editor_globals::set_tabpage_move_disallowed(
             reovim_base::editor_globals::tabpage_move_disallowed() + 1,
         );
         loop {
-            let mut next_tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
-                *crate::value::window::host::current_tab(),
-            )
-            .read(reovim_state::typed_refs::tab::NEXT);
+            let mut next_tab = crate::value::window::host::curtab_live()
+                .and_then(LiveTabpage::next)
+                .map_or(ptr::null_mut(), LiveTabpage::as_ptr);
             let mut win = starting_window();
             while !win.is_null() {
                 let mut next = next_window(win);
@@ -207,12 +211,7 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                     }
                     if *crate::value::window::host::first_win()
                         == *crate::value::window::host::last_win()
-                        && (reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
-                            *crate::value::window::host::first_tab(),
-                        )
-                        .read(reovim_state::typed_refs::tab::NEXT)
-                        .is_null()
-                            || s.tab == 0)
+                        && (tabpage_store::count() == 1 || s.tab == 0)
                     {
                         s.use_firstwin = true;
                     } else {
@@ -232,7 +231,7 @@ fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
                 break;
             }
             if !reovim_valid_tabpage(next_tab) {
-                next_tab = *crate::value::window::host::first_tab();
+                next_tab = LiveTabpage::first().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
             }
             reovim_goto_tabpage_tp(next_tab, true, true);
         }

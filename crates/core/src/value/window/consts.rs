@@ -872,8 +872,6 @@ pub const WIN_SET_CURSWANT: usize = 152;
 pub const WIN_WCOL: usize = 604;
 /// `offsetof(win_T, w_wrow)`
 pub const WIN_WROW: usize = 600;
-/// `offsetof(tabpage_T, tp_next)`
-pub const TAB_NEXT: usize = 8;
 /// `offsetof(tabpage_T, tp_curwin)`
 pub const TAB_CURRENT: usize = 24;
 /// `offsetof(tabpage_T, tp_firstwin)`

@@ -88,8 +88,7 @@ const fn empty_exarg() -> Exarg {
 }
 pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, options: bool) {
     use reovim_base::typed_refs::{
-        LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, buf as bf, tab as tb,
-        win as wf,
+        LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow, LiveWindowMut, buf as bf, win as wf,
     };
     // SAFETY: Caller passes a live `buf_T*` on the editor main thread.
     unsafe {
@@ -227,22 +226,13 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         }
         let cur_win_buf =
             LiveWindow::from_raw(*win).map_or(ptr::null_mut(), |w| w.read(wf::BUFFER));
-        let mut tab = *crate::value::window::host::first_tab();
-        while let Some(live_tab) = LiveTabpage::from_raw(tab) {
-            let mut window = if tab == *crate::value::window::host::current_tab() {
-                *crate::value::window::host::first_win()
-            } else {
-                live_tab.read(tb::FIRST)
-            };
-            while let Some(live_w) = LiveWindow::from_raw(window) {
-                if live_w.read(wf::BUFFER) == cur_win_buf
-                    && !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window)
-                {
-                    crate::upcalls_features::reovim_upcall_feat_fold_update_all(window);
-                }
-                window = live_w.read(wf::NEXT);
+        for live_w in LiveTabpage::all().flat_map(LiveTabpage::windows) {
+            let window = live_w.as_ptr();
+            if live_w.read(wf::BUFFER) == cur_win_buf
+                && !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window)
+            {
+                crate::upcalls_features::reovim_upcall_feat_fold_update_all(window);
             }
-            tab = live_tab.read(tb::NEXT);
         }
         if let Some(mut cur_b) = LiveBufferMut::from_raw(*current)
             && mode == cur_b.read(bf::ORIG_MODE)

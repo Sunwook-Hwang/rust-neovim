@@ -10,6 +10,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::typed_refs::LiveTabpage;
 use reovim_features::ex_command::ExCommand;
 
 fn write_tab_title(out: &mut [u8], count: i32) -> usize {
@@ -216,7 +217,6 @@ pub(crate) fn reovim_ex_cquit(e: &mut ExCommand<'_>) {
 pub extern "C-unwind" fn reovim_ex_tabs() {
     // SAFETY: Tab/window linked lists and `filename_native::io()` (`IO_SIZE` bytes) are valid live globals.
     unsafe {
-        let mut count = 1;
         native::kind(c"list_cmd".as_ptr().cast());
         super::ex_docmd_retired::msg_start();
         reovim_base::editor_globals::set_msg_scroll(1);
@@ -226,8 +226,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
         } else {
             ptr::null_mut()
         };
-        let mut tab = *super::ranges::first_tab();
-        while !tab.is_null() {
+        for (count, tab) in (1..).zip(LiveTabpage::all()) {
             if reovim_base::editor_globals::got_int() {
                 break;
             }
@@ -239,28 +238,20 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                 crate::command::ex_docmd_retired::filename_native::IO_SIZE,
             );
             write_tab_title(io_buf, count);
-            count += 1;
             super::ex_docmd_retired::msg_outtrans(
                 crate::command::ex_docmd_retired::filename_native::io(),
                 id(2),
                 false,
             );
             os_breakcheck();
-            let mut w = if tab == *super::ranges::tab() {
-                *super::ranges::first_window()
-            } else {
-                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .read(reovim_state::typed_refs::tab::FIRST)
-            };
-            while !w.is_null() {
+            for win_ref in tab.windows() {
                 if reovim_base::editor_globals::got_int() {
                     break;
                 }
-                let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
+                let w = win_ref.as_ptr();
                 if !win_ref.read(reovim_state::typed_refs::win::FOCUSABLE)
                     || win_ref.read(reovim_state::typed_refs::win::HIDE)
                 {
-                    w = win_ref.read(reovim_state::typed_refs::win::NEXT);
                     continue;
                 }
                 msg_putchar(10);
@@ -299,11 +290,7 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
                     false,
                 );
                 os_breakcheck();
-                w = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                    .read(reovim_state::typed_refs::win::NEXT);
             }
-            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                .read(reovim_state::typed_refs::tab::NEXT);
         }
     }
 }

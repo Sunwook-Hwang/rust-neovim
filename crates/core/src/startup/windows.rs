@@ -112,7 +112,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
             return;
         }
         use crate::value::window::host as win_host;
-        use reovim_base::typed_refs::{LiveBuffer, buf as bf, tab as tb, win as wf};
+        use reovim_base::typed_refs::{LiveBuffer, buf as bf, win as wf};
         reovim_base::editor_globals::add_autocmd_no_enter(1);
         reovim_base::editor_globals::add_autocmd_no_leave(1);
         let tabs = p.window_layout == 3;
@@ -121,7 +121,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
             if from_start {
                 rewind(tabs);
             } else if tabs {
-                if win_host::curtab_live().is_none_or(|t| t.read(tb::NEXT).is_null()) {
+                if win_host::curtab_live().is_none_or(|t| t.next().is_none()) {
                     break;
                 }
                 goto_tabpage(0);
@@ -178,7 +178,7 @@ pub(super) fn create_windows(p: &mut StartupParams) {
 
 pub(super) fn edit_buffers(p: &StartupParams) {
     use crate::value::window::host as win_host;
-    use reovim_base::typed_refs::{LiveWindow, buf as bf, tab as tb, win as wf};
+    use reovim_base::typed_refs::{LiveWindow, buf as bf, win as wf};
     // SAFETY: Called on the editor main thread during startup with valid `StartupParams`.
     unsafe {
         let tabs = p.window_layout == 3;
@@ -204,7 +204,7 @@ pub(super) fn edit_buffers(p: &StartupParams) {
             }
             if advance {
                 if tabs {
-                    if win_host::curtab_live().is_none_or(|t| t.read(tb::NEXT).is_null()) {
+                    if win_host::curtab_live().is_none_or(|t| t.next().is_none()) {
                         break;
                     }
                     goto_tabpage(0);

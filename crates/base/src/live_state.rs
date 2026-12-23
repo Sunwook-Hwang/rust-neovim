@@ -91,12 +91,6 @@ pub fn current_tabpage_ptr() -> *mut c_void {
     object_slot(&globals::curtab)
 }
 
-/// Head of the tab page list as a C handle.
-#[inline]
-pub fn first_tabpage_ptr() -> *mut c_void {
-    object_slot(&globals::first_tabpage)
-}
-
 /// The window the last `CursorMoved` was triggered for; only valid for identity comparison.
 #[inline]
 pub fn last_cursormoved_window_ptr() -> *mut c_void {
@@ -112,20 +106,7 @@ pub fn windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
 
 /// Windows of every tab page, in tab page order.
 pub fn all_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
-    let current = current_tabpage_ptr();
-    core::iter::successors(
-        live_slot(&globals::first_tabpage),
-        |tab: &LiveTabpage<'a>| tab.next(),
-    )
-    .flat_map(move |tab| {
-        // The current tab page keeps its list in `firstwin`; `tp_firstwin` is stale until it is left.
-        let first = if tab.as_ptr() == current {
-            live_slot(&globals::firstwin)
-        } else {
-            tab.first_win()
-        };
-        core::iter::successors(first, |win: &LiveWindow<'a>| win.next())
-    })
+    LiveTabpage::all().flat_map(LiveTabpage::windows)
 }
 
 /// All buffers, first to last.

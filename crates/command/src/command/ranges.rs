@@ -67,12 +67,6 @@ pub(crate) fn tab() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) fn first_tab() -> *mut *mut c_void {
-    crate::startup::globals_retired::first_tabpage
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
 pub(crate) fn ids() -> &'static [i32] {
     &super::ex_docmd_retired::reovim_ex_range_ids
 }

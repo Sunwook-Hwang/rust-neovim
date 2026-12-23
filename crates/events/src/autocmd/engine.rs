@@ -81,19 +81,11 @@ pub(super) fn apply(
                         ptr::null(),
                     );
                 } else if !buf.is_null() && *field::<i32>(buf, BUFFER[4]) > 0 {
-                    use reovim_base::typed_refs::{LiveTabpage, LiveWindow, WindowIter};
+                    use reovim_base::typed_refs::LiveTabpage;
                     win_ignore = true;
-                    let mut tab_cur =
-                        LiveTabpage::from_raw(*crate::autocmd::registration::FIRST_TAB);
-                    while let Some(tab) = tab_cur {
-                        let first_win = if tab.as_ptr() == *crate::autocmd::registration::TAB {
-                            *FIRST_WINDOW
-                        } else {
-                            tab.first_win().map_or(ptr::null_mut(), |w| w.as_ptr())
-                        };
-                        for win_ref in WindowIter::from_raw(first_win) {
-                            if let Some(win) = LiveWindow::from_raw(win_ref.as_ptr())
-                                && win.buffer().is_some_and(|b| b.as_ptr() == buf)
+                    for tab in LiveTabpage::all() {
+                        for win in tab.windows() {
+                            if win.buffer().is_some_and(|b| b.as_ptr() == buf)
                                 && !super::reovim_autocmd_event_ignored(
                                     event,
                                     *field::<*mut u8>(win.as_ptr(), WINDOW[1]),
@@ -105,7 +97,6 @@ pub(super) fn apply(
                             }
                         }
                         // Native break exits only the inner window loop; visit later tabs too.
-                        tab_cur = tab.next();
                     }
                 }
             }
@@ -413,8 +404,6 @@ pub(crate) const WINDOW: [usize; 3] = [
     840,
     reovim_base::typed_refs::win::NEXT.offset(),
 ];
-/// `offsetof(tabpage_T, tp_firstwin)`
-pub(crate) const TAB_FIRST: usize = reovim_base::typed_refs::tab::FIRST.offset();
 /// `&firstwin`
 pub(crate) const FIRST_WINDOW: *const *mut c_void = crate::startup::globals_retired::firstwin
     .get()

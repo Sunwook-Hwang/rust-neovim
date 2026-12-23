@@ -23,7 +23,6 @@ use reovim_expr::value::expression::evaluator::{
 use std::collections::HashSet;
 #[repr(C)]
 pub(super) struct Layout {
-    pub(super) tab_next: usize,
     pub(super) tab_first: usize,
     pub(super) win_next: usize,
     pub(super) win_pos: usize,

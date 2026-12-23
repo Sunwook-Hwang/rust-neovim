@@ -120,30 +120,12 @@ pub(crate) fn reovim_qf_buffer_fill(l: *mut List, b: *mut c_void, old: *mut Entr
                     return;
                 }
             }
-            let mut tab = *crate::value::window::host::first_tab();
-            while !tab.is_null() {
-                let mut w = if tab == *crate::value::window::host::current_tab() {
-                    *crate::value::window::host::first_win()
-                } else {
-                    *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                        .field(reovim_state::typed_refs::tab::FIRST)
-                        .cast()
-                };
-                while !w.is_null() {
-                    if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .field(reovim_state::typed_refs::win::BUFFER)
-                        == *crate::value::window::host::current_buf()
-                    {
-                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                            .field(reovim_state::typed_refs::win::SKIPCOL) = 0;
-                    }
-                    w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
-                        .field(reovim_state::typed_refs::win::NEXT)
-                        .cast();
+            for w in retired::all_tab_windows() {
+                if w.buffer().map(|b| b.as_ptr())
+                    == Some(*crate::value::window::host::current_buf())
+                {
+                    *w.raw().field(reovim_state::typed_refs::win::SKIPCOL) = 0;
                 }
-                tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
-                    .field(reovim_state::typed_refs::tab::NEXT)
-                    .cast();
             }
             retired::u_clearallandblockfree(*crate::value::window::host::current_buf());
         }
