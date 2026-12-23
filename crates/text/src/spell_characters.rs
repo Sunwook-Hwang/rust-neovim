@@ -794,8 +794,13 @@ pub unsafe extern "C-unwind" fn reovim_spell_encoding() -> *mut u8 {
 }
 
 /// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
+/// Main editor thread only.
 pub unsafe extern "C-unwind" fn reovim_spell_table_init() {
+    init_table();
+}
+
+/// Resets the word character and case tables to those of the current `'encoding'`.
+pub(crate) fn init_table() {
     // SAFETY: Global `spelltab` and `did_set_spelltab` are initialized on the main thread.
     unsafe {
         *did_set_spelltab.get() = false;

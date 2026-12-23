@@ -318,9 +318,7 @@ impl Language {
     /// The loaded spell file of this entry.
     pub fn slang(&self) -> &Slang {
         // SAFETY: `lp_slang` is set from a loaded `Slang` when the entry is made. `free_all`
-        // clears the lists of all buffers before it frees the spell files, and `reload` then
-        // rebuilds the first window's; like nvim it leaves the list of another window's
-        // `:ownsyntax` block alone, which must be rebuilt by `parse` before it is read again.
+        // clears the lists of all buffers and windows before it frees the spell files.
         unsafe { &*self.lp_slang }
     }
 }

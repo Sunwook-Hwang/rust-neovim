@@ -1,7 +1,10 @@
 //! Typed view of the spell state in a `synblock_T`: the block of a buffer, or the block a window
 //! owns after `:ownsyntax`.
 use crate::spell_models::Language;
-use reovim_base::typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, synblock, win};
+use reovim_base::{
+    garray,
+    typed_refs::{LiveBuffer, LiveSynBlock, LiveWindow, buf, synblock, win},
+};
 
 /// Spell state of one live syntax block.
 pub struct SpellBlock<'a>(LiveSynBlock<'a>);
@@ -43,9 +46,22 @@ impl<'a> SpellBlock<'a> {
             }
         }
     }
+
+    /// Forgets the loaded languages, before the spell files they point at are freed.
+    pub fn clear_languages(&mut self) {
+        // SAFETY: `b_langp` of a live block is a `GArray` that owns its entries.
+        unsafe { garray::reovim_ga_clear(self.0.field_ptr(synblock::LANGUAGES)) }
+    }
 }
 
 /// Whether `'spell'` is on in `window` and `'spelllang'` names a language.
 pub fn checks_spelling(window: LiveWindow<'_>) -> bool {
     window.read(win::SPELL) != 0 && !SpellBlock::of_window(window).spelllang().is_empty()
+}
+
+/// Whether `window` has a block of its own instead of the one of its buffer.
+pub fn owns_block(window: LiveWindow<'_>) -> bool {
+    window.buffer().is_none_or(|buffer| {
+        window.read(win::SYNTAX) != buffer.sub_ref::<(), _>(buf::SYNBLOCK).as_ptr()
+    })
 }

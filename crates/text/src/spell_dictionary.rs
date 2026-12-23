@@ -1,6 +1,7 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
 use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
 use crate::spell_language::reovim_spell_language_parse_direct;
+use crate::spell_window::{SpellBlock, checks_spelling, owns_block};
 use crate::{
     spell_characters::{self as characters, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB},
     spell_models::*,
@@ -15,9 +16,9 @@ use crate::{
 };
 use core::sync::atomic::{AtomicPtr, Ordering};
 use core::{ffi::c_void, ptr};
-use reovim_base::allocation;
-use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, SynBlockTag, buf, synblock, win};
-use reovim_base::{garray, grapheme, render, utf8proc};
+use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf, win};
+use reovim_base::{allocation, live_state};
+use reovim_base::{grapheme, render, utf8proc};
 use std::sync::Mutex;
 
 const BUF_SIZE: usize = 12752;
@@ -102,7 +103,6 @@ pub(crate) fn clone_repl_pair() -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 const OFF_B_SPELL: usize = 11171;
-pub const OFF_BUF_LANGP: usize = 12056;
 
 use characters::arabic_shaping;
 
@@ -574,34 +574,49 @@ pub(crate) fn delete_wordlist() {
     let _ = take_int_wordlist();
 }
 pub(crate) fn free_all() {
-    // SAFETY: Traverses live buffer list and loaded `first_lang` chain during dictionary teardown.
-    unsafe {
-        for b in reovim_base::live_state::buffers() {
-            garray::ga_clear(field(b.as_ptr(), OFF_BUF_LANGP));
-        }
-        while !first_lang_get().is_null() {
-            let p = first_lang_get();
-            first_lang_set((*p).sl_next);
-            free(p);
-        }
+    for buffer in live_state::buffers() {
+        SpellBlock::of_buffer(buffer).clear_languages();
+    }
+    for window in live_state::all_windows() {
+        SpellBlock::of_window(window).clear_languages();
+    }
+    while !first_lang_get().is_null() {
+        let p = first_lang_get();
+        // SAFETY: `p` is the head of the list of loaded spell files; no block refers to it any more.
+        first_lang_set(unsafe { (*p).sl_next });
+        free(p);
     }
     delete_wordlist();
     clear_repl_pair();
 }
 pub(crate) fn reload() {
-    // SAFETY: Reinitializes spell tables and walks the live window list on the main editor thread.
-    unsafe {
-        characters::reovim_spell_table_init();
-        free_all();
-        for w in reovim_base::live_state::windows() {
-            let has_spl = w
-                .read_linked::<SynBlockTag>(win::SYNTAX)
-                .is_some_and(|syn| !syn.read_cstr_bytes(synblock::SPELL_LANGUAGE).is_empty());
-            if has_spl && w.read(win::SPELL) != 0 {
-                reovim_spell_language_parse_direct(w.as_ptr());
-                break;
-            }
+    characters::init_table();
+    // nvim leaves pointers to the freed spell files in the blocks of `:ownsyntax` windows. Handles:
+    // loading a language can run SpellFileMissing autocommands, which may close windows.
+    let own_blocks: Vec<i32> = live_state::all_windows()
+        .filter(|&w| owns_block(w) && checks_spelling(w))
+        .filter(|&w| !SpellBlock::of_window(w).languages().is_empty())
+        .map(LiveWindow::handle)
+        .collect();
+    free_all();
+    if let Some(w) = live_state::windows().find(|&w| checks_spelling(w)) {
+        parse_window(w);
+    }
+    for handle in own_blocks {
+        let window = live_state::all_windows().find(|w| w.handle() == handle);
+        if let Some(w) = window
+            && checks_spelling(w)
+            && SpellBlock::of_window(w).languages().is_empty()
+        {
+            parse_window(w);
         }
+    }
+}
+
+fn parse_window(window: LiveWindow<'_>) {
+    // SAFETY: `window` is live.
+    unsafe {
+        reovim_spell_language_parse_direct(window.as_ptr());
     }
 }
 

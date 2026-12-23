@@ -9,7 +9,7 @@ use crate::SyncCell;
 use crate::globals_retired as globals;
 use crate::globals_retired::Align8;
 use crate::typed_refs::{
-    LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveWindow, LiveWindowMut,
+    LiveBuffer, LiveBufferMut, LiveRef, LiveRefMut, LiveTabpage, LiveWindow, LiveWindowMut,
 };
 
 type PointerCell = SyncCell<Align8<8>>;
@@ -111,6 +111,24 @@ pub fn last_cursormoved_window_ptr() -> *mut c_void {
 pub fn windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
     core::iter::successors(live_slot(&globals::firstwin), |win: &LiveWindow<'a>| {
         win.next()
+    })
+}
+
+/// Windows of every tab page, in tab page order.
+pub fn all_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
+    let current = current_tabpage_ptr();
+    core::iter::successors(
+        live_slot(&globals::first_tabpage),
+        |tab: &LiveTabpage<'a>| tab.next(),
+    )
+    .flat_map(move |tab| {
+        // The current tab page keeps its list in `firstwin`; `tp_firstwin` is stale until it is left.
+        let first = if tab.as_ptr() == current {
+            live_slot(&globals::firstwin)
+        } else {
+            tab.first_win()
+        };
+        core::iter::successors(first, |win: &LiveWindow<'a>| win.next())
     })
 }
 
