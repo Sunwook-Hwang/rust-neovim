@@ -181,25 +181,6 @@ const fn compute_save_range(line: i32, count: i32, kind: i32, total_lines: i32) 
     }
 }
 
-/// Computes the trimmed `new_size` when an in-place `:s` aborts at `last_modified_line`.
-#[inline]
-const fn compute_trim_sub_tail(
-    top: i32,
-    bottom: i32,
-    size: i32,
-    last_modified_line: i32,
-) -> Option<i32> {
-    if size <= 0 {
-        return None;
-    }
-    let saved_end = top + size;
-    if bottom == saved_end + 1 && last_modified_line >= top && last_modified_line < saved_end {
-        Some(last_modified_line - top)
-    } else {
-        None
-    }
-}
-
 /// Computes the 1-based cursor line when `line_count` differs from `entry_size` after
 /// all overlapping prefix lines match, or `None` if counts match.
 #[inline]
@@ -584,56 +565,6 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_range(line: i32, count: i32, ki
     undo_save_common(&mut buf, top, bottom, new_bottom, false)
 }
 
-/// Saves `count` lines starting at `line` for an in-place substitution that preserves line count
-/// (`new_bottom = line + count`).
-///
-/// # Safety
-/// Current buffer and range obey the Native undo save contract.
-pub unsafe fn reovim_undo_save_sub_range(line: i32, count: i32) -> i32 {
-    let Some(mut buf) = memline::current_live_mut() else {
-        return 0;
-    };
-    undo_save_common(&mut buf, line - 1, line + count, line + count, false)
-}
-
-/// Trims unused trailing lines from the newest in-place substitution undo entry when `:s`
-/// aborts early (e.g. `<C-c>` or timeout) after pre-saving a chunk via `reovim_undo_save_sub_range`.
-///
-/// # Safety
-/// Current buffer and undo host must be live on the main editor thread.
-pub unsafe fn reovim_undo_trim_sub_tail(last_modified_line: i32) {
-    let Some(buf) = memline::current_live_mut() else {
-        return;
-    };
-    let newest = buf.as_ref().read(buf::U_NEWHEAD).cast::<Header>();
-    if newest.is_null() {
-        return;
-    }
-    // SAFETY: `newest` points to a live undo `Header` whose `entry` and line pointers are owned.
-    unsafe {
-        let e = (*newest).entry;
-        if e.is_null() {
-            return;
-        }
-        if let Some(new_size) =
-            compute_trim_sub_tail((*e).top, (*e).bottom, (*e).size, last_modified_line)
-        {
-            if !(*e).lines.is_null() {
-                let tail = (*e).lines_slice().get(new_size as usize..).unwrap_or(&[]);
-                for &line in tail {
-                    allocation::reovim_xfree(line.cast());
-                }
-                if new_size == 0 {
-                    allocation::reovim_xfree((*e).lines.cast());
-                    (*e).lines = ptr::null_mut();
-                }
-            }
-            (*e).size = new_size;
-            (*e).bottom = (*e).top + new_size + 1;
-        }
-    }
-}
-
 pub(crate) fn undo_head_entry(buf: LiveBuffer<'_>) -> *mut Entry {
     let newest = buf.read(buf::U_NEWHEAD).cast::<Header>();
     // SAFETY: `buf` is a live `buf_T*` whose `U_NEWHEAD` is null or points to an owned `Header`.
@@ -968,12 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn trim_sub_tail_and_bottom() {
-        assert_eq!(compute_trim_sub_tail(10, 21, 10, 15), Some(5));
-        assert_eq!(compute_trim_sub_tail(10, 21, 10, 10), Some(0));
-        assert_eq!(compute_trim_sub_tail(10, 21, 10, 20), None);
-        assert_eq!(compute_trim_sub_tail(10, 22, 10, 15), None);
-
+    fn entry_bottom_follows_the_line_count() {
         assert_eq!(compute_undo_bottom(2, 3, 10, 12), Ok(8));
         assert_eq!(compute_undo_bottom(2, 3, 10, 5), Ok(1));
         assert_eq!(compute_undo_bottom(2, 3, 10, 4), Err(3));

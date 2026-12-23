@@ -485,8 +485,6 @@ pub(crate) fn reovim_do_sub(
             let sub_len_isize = sub_bytes.len() as isize;
             let same_len = pat_bytes.len() == sub_bytes.len();
             let do_all = (*flags_ptr()).do_all;
-            let mut undo_saved_until: i32 = 0;
-            let mut consecutive_matches: u32 = 0;
             let find_next = |raw: *const u8, line_bytes: &[u8], mut from: usize| -> Option<usize> {
                 while let Some(rel) = finder.find(&line_bytes[from..]) {
                     let mpos = from + rel;
@@ -514,7 +512,6 @@ pub(crate) fn reovim_do_sub(
             let mut pending_idx: usize = 0;
             let mut pending_end: i32 = 0;
             let mut window_was_sparse = false;
-            let mut prev_match_line: i32 = 0;
             while line <= line2 && !reovim_aborting() {
                 if pending_idx < pending_hits.len() {
                     line = pending_hits[pending_idx].lnum;
@@ -564,7 +561,6 @@ pub(crate) fn reovim_do_sub(
                         crate::storage::parallel_search::ScanOutcome::Done(hits) => {
                             let win_len = (win_end - line + 1) as usize;
                             if hits.is_empty() {
-                                consecutive_matches = 0;
                                 if win_end >= line2 {
                                     break;
                                 }
@@ -592,9 +588,6 @@ pub(crate) fn reovim_do_sub(
                 let line_bytes = core::slice::from_raw_parts(raw, raw_len);
                 if let Some(first_pos) = find_next(raw, line_bytes, 0) {
                     miss_streak = 0;
-                    if line != prev_match_line.saturating_add(1) {
-                        consecutive_matches = 0;
-                    }
                     if !got_match {
                         super::ex_cmds_retired::setpcmark();
                         got_match = true;
@@ -628,50 +621,10 @@ pub(crate) fn reovim_do_sub(
                     out_buf.extend_from_slice(&line_bytes[pos..]);
                     let new_len = out_buf.len();
                     out_buf.push(0);
-                    if line > undo_saved_until {
-                        let ok = if time == 0
-                            && consecutive_matches >= 4
-                            && !crate::storage::memline::reovim_ml_has_update_listeners(
-                                super::ranges::cur_buffer(),
-                            ) {
-                            let max_end = line2.min(lines());
-                            let max_chunk = (max_end - line + 1).clamp(1, 4096);
-                            // Only pre-save the contiguous run of lines that actually match so
-                            // unmodified trailing lines never pollute the undo entry ('] mark,
-                            // change count, on_lines).
-                            let mut chunk = 1i32;
-                            while chunk < max_chunk {
-                                let (p_raw, p_len_i32) =
-                                    crate::storage::memline::ml_get_with_length(
-                                        super::ranges::cur_buffer(),
-                                        line + chunk,
-                                    );
-                                let p_len = p_len_i32.max(0) as usize;
-                                let p_bytes = core::slice::from_raw_parts(p_raw, p_len);
-                                if find_next(p_raw, p_bytes, 0).is_none() {
-                                    break;
-                                }
-                                chunk += 1;
-                            }
-                            if chunk > 1 {
-                                let res =
-                                    crate::storage::undo::reovim_undo_save_sub_range(line, chunk);
-                                if res == 1 {
-                                    undo_saved_until = line + chunk - 1;
-                                }
-                                res
-                            } else {
-                                crate::storage::undo::reovim_undo_save_range(line, 1, 0)
-                            }
-                        } else {
-                            crate::storage::undo::reovim_undo_save_range(line, 1, 0)
-                        };
-                        if ok != 1 {
-                            break;
-                        }
+                    // One entry per line, as in nvim: undo counts b:changedtick per entry.
+                    if crate::storage::undo::reovim_undo_save_range(line, 1, 0) != 1 {
+                        break;
                     }
-                    prev_match_line = line;
-                    consecutive_matches = consecutive_matches.saturating_add(1);
                     let replaced_in_place = same_len
                         && crate::storage::memline::reovim_ml_replace_same_len_in_place(
                             line,
@@ -706,7 +659,6 @@ pub(crate) fn reovim_do_sub(
                     }
                     last_changed = line + 1;
                 } else {
-                    consecutive_matches = 0;
                     miss_streak = miss_streak.saturating_add(1);
                 }
                 crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
@@ -719,14 +671,6 @@ pub(crate) fn reovim_do_sub(
                     break;
                 }
                 line += 1;
-            }
-            if undo_saved_until > 0 && last_changed <= undo_saved_until {
-                let last_mod = if last_changed > 0 {
-                    last_changed - 1
-                } else {
-                    0
-                };
-                crate::storage::undo::reovim_undo_trim_sub_tail(last_mod);
             }
         } else {
             while line <= line2

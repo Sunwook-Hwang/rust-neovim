@@ -10,8 +10,7 @@ use reovim_base::{
     garray::string_len,
     text_unicode::utflen_slice,
     typed_refs::{
-        BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveMemfileMut, MemfileTag,
-        buf,
+        BufferRef, BufferTag, FieldOffset, LiveBufferMut, LiveMemfileMut, MemfileTag, buf,
     },
 };
 
@@ -2113,19 +2112,6 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
         )
     }
 }
-/// Returns whether buffer `b` has any active `nvim_buf_attach` channels or callbacks.
-///
-/// # Safety
-/// `b` points to a live buffer.
-#[inline]
-pub unsafe fn reovim_ml_has_update_listeners(b: *mut c_void) -> bool {
-    // SAFETY: `b` is a live buffer; `size` is the first `usize` field of both `kvec_t` vectors.
-    let Some(live) = (unsafe { LiveBuffer::from_raw(b) }) else {
-        return false;
-    };
-    live.read(buf::UPDATE_CHANNELS_SIZE) != 0 || live.read(buf::UPDATE_CALLBACKS_SIZE) != 0
-}
-
 fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noalloc: bool) -> i32 {
     if !noalloc
         && !is_large_file(buf)
