@@ -472,8 +472,7 @@ pub(super) const fn empty_autocmd_save() -> AutoCommandSave {
             number: 0,
             free_count: 0,
         },
-        tab_dir: ptr::null_mut(),
-        global_dir: 0,
+        directories: 0,
         visual: false,
         prompt: 0,
     }

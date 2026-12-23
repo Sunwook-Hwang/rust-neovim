@@ -638,7 +638,7 @@ use reovim_base::arena::FrameId;
 use reovim_base::frame_store::{Frame, set_topframe, topframe};
 use reovim_base::typed_refs::{
     FrameLayout, LiveTabpage, LiveTabpageMut, LiveWindow, LiveWindowMut, TabpageRef, WindowRef,
-    buf, tab, win,
+    buf, win,
 };
 
 fn is_window_numbered(is_current: bool, hidden: bool, focusable: bool) -> bool {
@@ -1759,8 +1759,7 @@ fn win_execute_before_live(
         && (!cur_win.read(win::LOCALDIR).is_null()
             || !target_win.read(win::LOCALDIR).is_null()
             || (cur_tab != target_tab
-                && (!cur_tab.read(tab::LOCALDIR).is_null()
-                    || !target_tab.read(tab::LOCALDIR).is_null()))
+                && (cur_tab.id().has_local_dir() || target_tab.id().has_local_dir()))
             || host::acd_val())
     {
         ctx.status = host::dirname_buf(&mut ctx.cwd);

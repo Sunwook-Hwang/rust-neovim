@@ -2287,8 +2287,6 @@ pub mod tab {
     pub const DIFF_UPDATE: FieldOffset<TabpageTag, i32> = FieldOffset::new(164);
     pub const WINVAR: FieldOffset<TabpageTag, c_void> = FieldOffset::new(window::TAB_WINVAR);
     pub const VARS: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_VARS);
-    pub const LOCALDIR: FieldOffset<TabpageTag, *mut u8> = FieldOffset::new(window::TAB_LOCALDIR);
-    pub const PREVDIR: FieldOffset<TabpageTag, *mut u8> = FieldOffset::new(window::TAB_PREVDIR);
 }
 
 // Compile-time zero-overhead layout and niche invariants.
@@ -2528,16 +2526,12 @@ mod tests {
 
         assert_aligned(tab::DIFF_INVALID);
         assert_aligned(tab::VARS);
-        assert_aligned(tab::LOCALDIR);
-        assert_aligned(tab::PREVDIR);
 
         assert_eq!(
             tab::DIFF_INVALID.offset(),
             crate::window_consts::TAB_DIFF_INVALID
         );
         assert_eq!(tab::VARS.offset(), crate::window_consts::TAB_VARS);
-        assert_eq!(tab::LOCALDIR.offset(), crate::window_consts::TAB_LOCALDIR);
-        assert_eq!(tab::PREVDIR.offset(), crate::window_consts::TAB_PREVDIR);
 
         // Wave 2 edit/ui/display buffer & window descriptors: alignment + single-source parity.
         assert_aligned(buf::INFOS_SIZE);

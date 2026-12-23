@@ -162,7 +162,6 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title as reset_title;
 
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
-    pub(crate) use crate::filesystem::operations::reovim_os_dirname as dirname;
     #[inline]
     pub(crate) fn chdir(path: &CStr) -> i32 {
         // SAFETY: `path` is a valid NUL-terminated directory path on the editor main thread.

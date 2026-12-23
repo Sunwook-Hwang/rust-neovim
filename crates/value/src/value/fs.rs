@@ -130,7 +130,7 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
         scope = parsed;
     } else if !h.window_directory().is_null() {
         scope = 0;
-    } else if !h.tab_directory().is_null() {
+    } else if crate::value::window::host::curtab_live().is_some_and(|t| t.id().has_local_dir()) {
         scope = 1;
     }
     if !retired::changedir_func((*args).data.string, scope) {
@@ -446,7 +446,9 @@ pub(super) fn f_getcwd(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         from = h.window_local(window).map(<[u8]>::to_vec);
     }
     if from.is_none() && (scope == 0 || scope == 1) {
-        from = h.tab_local(tab).map(<[u8]>::to_vec);
+        from = tab
+            .and_then(|t| t.id().local_dir())
+            .map(std::ffi::CString::into_bytes);
     }
     if from.is_none() && scope >= 0 {
         from = reovim_base::editor_globals::GLOBALDIR
@@ -471,7 +473,7 @@ pub(super) fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     ret.set_number(i64::from(select_haslocaldir_scope(
         scope,
         h.window_local(window).is_some(),
-        h.tab_local(tab).is_some(),
+        tab.is_some_and(|t| t.id().has_local_dir()),
     )));
 }
 filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
@@ -1866,12 +1868,6 @@ impl Fs {
         })
     }
     #[inline]
-    fn tab_directory(&self) -> *const u8 {
-        crate::value::window::host::curtab_live().map_or(ptr::null(), |t| {
-            t.read(reovim_base::typed_refs::tab::LOCALDIR).cast_const()
-        })
-    }
-    #[inline]
     fn stat(&self, path: &core::ffi::CStr) -> Option<FileData> {
         crate::runtime_rs::uv::fs::stat(path)
             .ok()
@@ -1893,14 +1889,6 @@ impl Fs {
         window
             .filter(|w| !w.read(reovim_base::typed_refs::win::LOCALDIR).is_null())
             .map(|w| w.read_cstr_bytes(reovim_base::typed_refs::win::LOCALDIR))
-    }
-    #[inline]
-    fn tab_local<'a>(
-        &self,
-        tab: Option<reovim_base::typed_refs::LiveTabpage<'a>>,
-    ) -> Option<&'a [u8]> {
-        tab.filter(|t| !t.read(reovim_base::typed_refs::tab::LOCALDIR).is_null())
-            .map(|t| t.read_cstr_bytes(reovim_base::typed_refs::tab::LOCALDIR))
     }
     #[inline]
     fn suffixes(&self) -> *const u8 {

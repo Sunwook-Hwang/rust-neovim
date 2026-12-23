@@ -13,6 +13,7 @@
 use core::ffi::c_void;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::BTreeMap;
+use std::ffi::CString;
 
 use crate::arena::{FrameId, SlotArena, TabpageId, TabpageTag, report_stale};
 use crate::typed_refs::WindowRef;
@@ -93,10 +94,20 @@ const SNAPSHOTS: usize = 3;
 /// One tab page.
 #[repr(C)]
 struct Tabpage {
-    /// The fields that are still read by offset: `t:` variables, directories and diff state.
+    /// The fields that are still read by offset: `t:` variables and diff state.
     /// A C handle to the tab page is the address of this block, so it must stay first.
     c_fields: UnsafeCell<[u64; C_SIZE / 8]>,
     fields: Fields,
+    directories: Directories,
+}
+
+/// What `:tcd` left in a tab page.
+#[derive(Default)]
+struct Directories {
+    /// Working directory of the tab page (`tp_localdir`).
+    local: Option<CString>,
+    /// Where `:tcd -` goes (`tp_prevdir`).
+    previous: Option<CString>,
 }
 
 /// The typed fields of a tab page.
@@ -195,6 +206,7 @@ impl TabpageId {
             let id = store.arena.insert(Tabpage {
                 c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 fields,
+                directories: Directories::default(),
             });
             store.handles.insert(fields.handle, id);
             id
@@ -288,6 +300,46 @@ impl TabpageId {
         if !live {
             report_stale("tab page changed", self);
         }
+    }
+
+    #[track_caller]
+    fn with_directories<R: Default>(self, body: impl FnOnce(&mut Directories) -> R) -> R {
+        let found = STORE.with_borrow_mut(|store| {
+            let tab = store.arena.get_mut(self)?;
+            Some(body(&mut tab.directories))
+        });
+        found.unwrap_or_else(|| {
+            report_stale("tab page directory", self);
+            R::default()
+        })
+    }
+
+    /// Working directory set with `:tcd`.
+    #[track_caller]
+    pub fn local_dir(self) -> Option<CString> {
+        self.with_directories(|dirs| dirs.local.clone())
+    }
+
+    #[track_caller]
+    pub fn has_local_dir(self) -> bool {
+        self.with_directories(|dirs| dirs.local.is_some())
+    }
+
+    /// Returns the directory that was set before.
+    #[track_caller]
+    pub fn replace_local_dir(self, dir: Option<CString>) -> Option<CString> {
+        self.with_directories(|dirs| core::mem::replace(&mut dirs.local, dir))
+    }
+
+    /// The directory `:tcd -` goes to.
+    #[track_caller]
+    pub fn previous_dir(self) -> Option<CString> {
+        self.with_directories(|dirs| dirs.previous.clone())
+    }
+
+    #[track_caller]
+    pub fn set_previous_dir(self, dir: Option<CString>) {
+        self.with_directories(|dirs| dirs.previous = dir);
     }
 
     #[track_caller]

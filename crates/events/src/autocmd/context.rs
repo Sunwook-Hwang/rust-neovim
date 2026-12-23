@@ -1,5 +1,6 @@
 //! Temporary window and deferred-event controllers preserve handle and borrowed-buffer lifetimes.
 use super::{dispatch, engine, execution, field};
+use crate::value::window::host;
 use crate::{
     event::multiqueue::{self, Event},
     hashtab,
@@ -15,7 +16,8 @@ use core::{
     mem::{MaybeUninit, size_of},
     ptr,
 };
-use reovim_base::typed_refs::LiveTabpage;
+use reovim_base::{editor_globals, typed_refs::LiveTabpage};
+use std::{cell::RefCell, ffi::CString};
 #[repr(C)]
 pub struct WindowSlot {
     pub window: *mut c_void,
@@ -85,32 +87,43 @@ pub(crate) fn autocmd_window_needed(buf: *mut c_void) -> bool {
         .find(|slot| !slot.used)
         .is_none_or(|slot| slot.window.is_null())
 }
-/// `globaldir` values taken while an autocommand window runs, keyed by the
-/// id kept in [`AutoCommandSave::global_dir`].
-static STASHED_GLOBAL_DIRS: std::sync::Mutex<Vec<(u64, Option<std::ffi::CString>)>> =
-    std::sync::Mutex::new(Vec::new());
-static NEXT_GLOBAL_DIR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// Take `globaldir` for the autocommand window; returns the id restoring it.
-fn stash_global_dir() -> u64 {
-    let id = NEXT_GLOBAL_DIR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = reovim_base::editor_globals::GLOBALDIR.take();
-    STASHED_GLOBAL_DIRS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push((id, dir));
-    id
+/// Directories taken while an autocommand window runs, so that its commands see neither the
+/// `:cd` nor the `:tcd` directory.
+struct StashedDirs {
+    /// Kept in [`AutoCommandSave::directories`].
+    id: u64,
+    global: Option<CString>,
+    tab: Option<CString>,
 }
 
-/// Put back the `globaldir` stashed under `id`, replacing the current one.
-fn unstash_global_dir(id: u64) {
-    let mut stash = STASHED_GLOBAL_DIRS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(at) = stash.iter().rposition(|&(key, _)| key == id) {
-        let (_, dir) = stash.swap_remove(at);
-        drop(stash);
-        reovim_base::editor_globals::GLOBALDIR.replace(dir);
+std::thread_local! {
+    /// Autocommand windows nest, so the last entry is the innermost one.
+    static STASHED_DIRS: RefCell<Vec<StashedDirs>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes the global directory and the one of the current tab page; returns the id restoring them.
+fn stash_directories() -> u64 {
+    let global = editor_globals::GLOBALDIR.take();
+    let tab = host::curtab_live().and_then(|tab| tab.id().replace_local_dir(None));
+    STASHED_DIRS.with_borrow_mut(|stash| {
+        let id = stash.last().map_or(1, |last| last.id + 1);
+        stash.push(StashedDirs { id, global, tab });
+        id
+    })
+}
+
+/// Puts back the directories stashed under `id`. The tab page's directory goes to the tab page
+/// that is current now, as in nvim.
+fn unstash_directories(id: u64) {
+    let stashed = STASHED_DIRS.with_borrow_mut(|stash| {
+        let at = stash.iter().rposition(|dirs| dirs.id == id)?;
+        Some(stash.remove(at))
+    });
+    if let Some(StashedDirs { global, tab, .. }) = stashed {
+        if let Some(current) = host::curtab_live() {
+            current.id().replace_local_dir(tab);
+        }
+        editor_globals::GLOBALDIR.replace(global);
     }
 }
 
@@ -180,9 +193,7 @@ fn prepare(save: &mut AutoCommandSave, buf: *mut c_void) {
             let directory = field::<*mut u8>(temporary, WINDOW[2]);
             reovim_base::array_host::free((*directory).cast());
             *directory = ptr::null_mut();
-            save.tab_dir = *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
-            *field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR) = ptr::null_mut();
-            save.global_dir = stash_global_dir();
+            save.directories = stash_directories();
             dispatch::reovim_autocmd_block();
             if append {
                 super::retired::win_append(*LAST_WINDOW, temporary, ptr::null_mut());
@@ -286,10 +297,7 @@ fn restore(save: &mut AutoCommandSave) {
             if !(*field::<*mut u8>(temporary, WINDOW[2])).is_null() {
                 super::retired::win_fix_current_dir();
             }
-            let dir = field::<*mut u8>(*crate::autocmd::registration::TAB, TAB_DIR);
-            reovim_base::array_host::free((*dir).cast());
-            *dir = save.tab_dir;
-            unstash_global_dir(save.global_dir);
+            unstash_directories(save.directories);
             reovim_base::editor_globals::set_visual_active(save.visual);
             super::retired::check_cursor(*current);
             let lines = *field::<i32>(*buffer, BUFFER[3]);
@@ -529,8 +537,7 @@ crate::foundations::layout!(
         new_window,
         previous_window,
         buffer,
-        tab_dir,
-        global_dir,
+        directories,
         visual,
         prompt
     }
@@ -611,7 +618,6 @@ pub(crate) const WINDOW: [usize; 9] = [
     reovim_base::typed_refs::win::TOPFILL.offset(),
 ];
 /// `offsetof(tabpage_T, tp_localdir)`
-pub(crate) const TAB_DIR: usize = reovim_base::typed_refs::tab::LOCALDIR.offset();
 /// `offsetof(exarg_T, arg)`
 pub(crate) const ARGUMENT: usize = reovim_base::typed_refs::exarg::ARGUMENT.offset();
 /// `OPT_NOWIN`

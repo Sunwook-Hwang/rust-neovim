@@ -74,7 +74,7 @@ pub(super) fn put_view(
             arguments.map_or(core::ptr::null(), |a| a.as_ptr().cast()),
             options.is_view()
                 || options.bits() & 4096 == 0
-                || !tab.read(tab::LOCALDIR).is_null()
+                || tab.id().has_local_dir()
                 || !window.read(win::LOCALDIR).is_null(),
         ) {
             return false;

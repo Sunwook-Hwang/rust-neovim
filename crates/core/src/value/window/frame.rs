@@ -9,6 +9,7 @@ use reovim_base::typed_refs::{
     FieldOffset, FrameLayout, GridViewTag, LiveTabpageMut, LiveWindow, LiveWindowMut,
     ScreenGridTag, TabpageRef, WinConfigTag, WindowRef, WindowTag,
 };
+use std::ffi::CString;
 
 /// Typed field offset for reading the embedded `Config` struct inside a live `win_T`.
 const WIN_CONFIG_TYPED: FieldOffset<WindowTag, crate::value::abi_types::Config> =
@@ -2735,8 +2736,6 @@ fn free_tabpage(live_tab: Option<LiveTabpage<'_>>) {
             super::host::vars_clear(ptr::addr_of_mut!((*variables).table));
             crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
             super::host::unref_var_dict(variables);
-            crate::allocation::xfree(live_tab.read(tab_fields::LOCALDIR).cast());
-            crate::allocation::xfree(live_tab.read(tab_fields::PREVDIR).cast());
             live_tab.id().free();
         }
     }
@@ -4165,78 +4164,56 @@ fn close_last_window_tabpage(
 }
 export!(live_win_tab reovim_close_last_window_tabpage, close_last_window_tabpage, (free_buffer: bool) -> bool);
 
-fn win_fix_current_dir() {
-    use reovim_base::typed_refs::{LiveTabpage, tab as tb, win};
-    // SAFETY: Synchronizes process working directory with live window/tabpage globals on the main thread.
-    unsafe {
-        let local = LiveWindow::from_raw(*super::host::current_win())
-            .map_or(ptr::null_mut(), |w| w.read(win::LOCALDIR));
-        let new_dir = if local.is_null() {
-            LiveTabpage::from_raw(*super::host::current_tab())
-                .map_or(ptr::null_mut(), |tp| tp.read(tb::LOCALDIR))
-        } else {
-            local
-        };
-        // Without a local target or saved global directory, cwd is never consumed.
-        let global_dir = &reovim_base::editor_globals::GLOBALDIR;
-        if new_dir.is_null() && !global_dir.is_set() {
-            return;
-        }
-        let mut stack = [0u8; 4096];
-        let mut dynamic = Vec::<u8>::new();
-        let cwd = if crate::value::window::PATH_SIZE <= 4096 {
-            stack.as_mut_ptr()
-        } else {
-            dynamic.resize(crate::value::window::PATH_SIZE, 0);
-            dynamic.as_mut_ptr()
-        };
-        if super::host::dirname(cwd, crate::value::window::PATH_SIZE) != 1 {
-            *cwd = 0;
-        }
-        if !new_dir.is_null() {
-            if !global_dir.is_set() && *cwd != 0 {
-                global_dir.replace(Some(CStr::from_ptr(cwd.cast()).to_owned()));
-            }
-            let new_dir_cstr = CStr::from_ptr(new_dir.cast());
-            let cwd_cstr = CStr::from_ptr(cwd.cast());
-            let differs = eval_retired::reovim_window_path_compare(new_dir_cstr, cwd_cstr) != 0;
-            if !reovim_base::option_values::AUTOCHDIR.get() && differs {
-                let scope = i32::from(
-                    LiveWindow::from_raw(*super::host::current_win())
-                        .is_none_or(|w| w.read(win::LOCALDIR).is_null()),
-                );
-                eval_retired::reovim_window_dirchanged(new_dir_cstr, scope, true);
-            }
-            if super::host::chdir(new_dir_cstr) == 0
-                && !reovim_base::option_values::AUTOCHDIR.get()
-                && differs
-            {
-                let scope = i32::from(
-                    LiveWindow::from_raw(*super::host::current_win())
-                        .is_none_or(|w| w.read(win::LOCALDIR).is_null()),
-                );
-                eval_retired::reovim_window_dirchanged(new_dir_cstr, scope, false);
-            }
-            reovim_base::editor_globals::set_chdir_by_autochdir(false);
-            eval_retired::reovim_window_shorten_names();
-        } else if let Some(global) = global_dir.get() {
-            let global_cstr = global.as_c_str();
-            let cwd_cstr = CStr::from_ptr(cwd.cast());
-            let differs = eval_retired::reovim_window_path_compare(global_cstr, cwd_cstr) != 0;
-            if !reovim_base::option_values::AUTOCHDIR.get() && differs {
-                eval_retired::reovim_window_dirchanged(global_cstr, 2, true);
-            }
-            if super::host::chdir(global_cstr) == 0
-                && !reovim_base::option_values::AUTOCHDIR.get()
-                && differs
-            {
-                eval_retired::reovim_window_dirchanged(global_cstr, 2, false);
-            }
-            global_dir.take();
-            reovim_base::editor_globals::set_chdir_by_autochdir(false);
-            eval_retired::reovim_window_shorten_names();
-        }
+/// Local directory of the current window, else of the current tab page.
+fn current_local_dir() -> Option<CString> {
+    let window = super::host::curwin_live()?;
+    let window_dir = window.read_cstr_bytes(win::LOCALDIR);
+    if !window.read(win::LOCALDIR).is_null() {
+        return CString::new(window_dir).ok();
     }
+    super::host::curtab_live()?.id().local_dir()
+}
+
+/// `DirChanged` scope of the local directory. A `DirChangedPre` autocommand can change it.
+fn local_dir_scope() -> i32 {
+    i32::from(super::host::curwin_live().is_none_or(|w| w.read(win::LOCALDIR).is_null()))
+}
+
+/// Changes to `dir`. The events are left out when it already is the working directory.
+fn enter_dir(dir: &CStr, scope: fn() -> i32, cwd: &CStr) {
+    let events = eval_retired::reovim_window_path_compare(dir, cwd) != 0;
+    if events && !reovim_base::option_values::AUTOCHDIR.get() {
+        eval_retired::reovim_window_dirchanged(dir, scope(), true);
+    }
+    let changed = super::host::chdir(dir) == 0;
+    if changed && events && !reovim_base::option_values::AUTOCHDIR.get() {
+        eval_retired::reovim_window_dirchanged(dir, scope(), false);
+    }
+}
+
+fn win_fix_current_dir() {
+    let global_dir = &reovim_base::editor_globals::GLOBALDIR;
+    let local = current_local_dir();
+    // Without a local target or saved global directory, cwd is never consumed.
+    if local.is_none() && !global_dir.is_set() {
+        return;
+    }
+    let cwd = crate::runtime_rs::uv::os::cwd()
+        .ok()
+        .filter(|cwd| cwd.len() < crate::value::window::PATH_SIZE)
+        .and_then(|cwd| CString::new(cwd).ok())
+        .unwrap_or_default();
+    if let Some(dir) = local {
+        if !global_dir.is_set() && !cwd.is_empty() {
+            global_dir.replace(Some(cwd.clone()));
+        }
+        enter_dir(&dir, local_dir_scope, &cwd);
+    } else if let Some(global) = global_dir.get() {
+        enter_dir(&global, || 2, &cwd);
+        global_dir.take();
+    }
+    reovim_base::editor_globals::set_chdir_by_autochdir(false);
+    eval_retired::reovim_window_shorten_names();
 }
 export!(safe reovim_win_fix_current_dir,win_fix_current_dir,()->());
 fn with_aucmd_slot<R>(index: usize, f: impl FnOnce(&mut *mut c_void) -> R) -> Option<R> {
@@ -4771,7 +4748,7 @@ fn win_new_tabpage(
     enter: bool,
     first: Option<&mut *mut c_void>,
 ) -> *mut c_void {
-    use reovim_base::typed_refs::{LiveTabpage, LiveTabpageMut, buf, tab as tb, win};
+    use reovim_base::typed_refs::{LiveTabpage, LiveTabpageMut, buf, win};
     if enter && reovim_base::editor_globals::cmdwin_type() != 0 {
         super::host::cmdwin_error();
         return ptr::null_mut();
@@ -4800,11 +4777,11 @@ fn win_new_tabpage(
             super::host::set_first_win(ptr::null_mut());
             super::host::set_last_win(ptr::null_mut());
         }
-        if let (Some(mut new_tab), Some(old_tab)) = (
+        if let (Some(new_tab), Some(old_tab)) = (
             LiveTabpageMut::from_raw(tab),
             old_ref.and_then(find_tabpage_by_ref),
         ) {
-            copy_live_string(&mut new_tab, old_tab, tb::LOCALDIR);
+            new_tab.id().replace_local_dir(old_tab.id().local_dir());
         }
         super::host::set_current_tab(tab);
         let old_curwin = old_ref

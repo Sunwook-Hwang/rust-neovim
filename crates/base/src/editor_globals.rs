@@ -512,6 +512,9 @@ pub static FENC_DEFAULT: CStringCell = CStringCell::new();
 /// local directory so leaving it can go back (`globaldir`).
 pub static GLOBALDIR: CStringCell = CStringCell::new();
 
+/// Where `:cd -` goes (`prev_dir`).
+pub static PREVIOUS_GLOBALDIR: CStringCell = CStringCell::new();
+
 /// Last executed `:` command line, the `":` register (`last_cmdline`).
 pub static LAST_CMDLINE: CStringCell = CStringCell::new();
 

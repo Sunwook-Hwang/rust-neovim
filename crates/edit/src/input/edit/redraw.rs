@@ -15,8 +15,7 @@ const fn empty_autocmd_save() -> AutoCommandSave {
             number: 0,
             free_count: 0,
         },
-        tab_dir: ptr::null_mut(),
-        global_dir: 0,
+        directories: 0,
         visual: false,
         prompt: 0,
     }
@@ -180,8 +179,7 @@ mod tests {
         assert!(s.buffer.buffer.is_null());
         assert_eq!(s.buffer.number, 0);
         assert_eq!(s.buffer.free_count, 0);
-        assert!(s.tab_dir.is_null());
-        assert_eq!(s.global_dir, 0);
+        assert_eq!(s.directories, 0);
         assert!(!s.visual);
         assert_eq!(s.prompt, 0);
     }

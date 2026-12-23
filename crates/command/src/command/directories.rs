@@ -1,12 +1,19 @@
 //! Current/previous directory ownership and scoped change notifications.
-use super::{ex_docmd_retired::directory_native as native, ranges::Exarg};
+use super::ex_docmd_retired::directory_native as native;
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
-    environment::expand::expand_env,
-    message::{FormatArg, emsg, smsg_bytes, smsg_fmt},
+    allocation::reovim_xfree,
+    environment::expand::expand_env_owned,
+    message::{emsg_cstr, smsg_bytes},
+    runtime_rs::uv,
+    value::{duplicate_bytes, window::host},
 };
 use core::{ffi::CStr, ptr};
+use reovim_base::{
+    editor_globals::{GLOBALDIR, PREVIOUS_GLOBALDIR},
+    typed_refs::{FieldOffset, LiveWindow, WindowTag, win},
+};
 use reovim_features::ex_command::ExCommand;
+use std::ffi::CString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DirScope {
@@ -42,6 +49,53 @@ impl DirScope {
             Self::Global => 2,
         }
     }
+
+    /// Where `:cd -`, `:tcd -` or `:lcd -` goes.
+    fn previous(self) -> Option<CString> {
+        match self {
+            Self::Window => {
+                let window = host::curwin_live()?;
+                CString::new(window_dir(window, win::PREVDIR)?).ok()
+            }
+            Self::Tabpage => host::curtab_live()?.id().previous_dir(),
+            Self::Global => PREVIOUS_GLOBALDIR.get(),
+        }
+    }
+
+    fn set_previous(self, dir: Option<CString>) {
+        match self {
+            Self::Window => replace_window_dir(win::PREVDIR, dir.as_deref()),
+            Self::Tabpage => {
+                if let Some(tab) = host::curtab_live() {
+                    tab.id().set_previous_dir(dir);
+                }
+            }
+            Self::Global => {
+                PREVIOUS_GLOBALDIR.replace(dir);
+            }
+        }
+    }
+}
+
+type WindowDir = FieldOffset<WindowTag, *mut u8>;
+
+fn window_dir(window: LiveWindow<'_>, field: WindowDir) -> Option<&[u8]> {
+    if window.read(field).is_null() {
+        return None;
+    }
+    Some(window.read_cstr_bytes(field))
+}
+
+/// Replaces a directory of the current window.
+fn replace_window_dir(field: WindowDir, dir: Option<&CStr>) {
+    let Some(mut window) = host::curwin_live_mut() else {
+        return;
+    };
+    let old = window.read(field);
+    let new = dir.map_or(ptr::null_mut(), |dir| duplicate_bytes(dir.to_bytes()));
+    window.write(field, new);
+    // SAFETY: the window owned `old`, an `xmalloc` string, and no longer refers to it.
+    unsafe { reovim_xfree(old.cast()) };
 }
 
 fn pwd_scope_label(has_win_dir: bool, has_tab_dir: bool) -> &'static CStr {
@@ -65,209 +119,143 @@ fn is_previous_dir_arg(arg: &[u8]) -> bool {
 fn should_expand_home(arg: &[u8], home_nonempty: bool) -> bool {
     arg.is_empty() && home_nonempty
 }
-#[derive(Clone, Copy)]
-enum DirSlot {
-    WinPrev,
-    TabPrev,
-    WinLocal,
-    TabLocal,
+
+pub fn reovim_cmd_free_directories() {
+    PREVIOUS_GLOBALDIR.take();
+    GLOBALDIR.take();
 }
 
-fn dir_slot(kind: DirSlot) -> *mut *mut u8 {
-    use reovim_state::typed_refs::{TabpageRef, WindowRef, tab, win};
-    // SAFETY: Main-thread `curtab`/`curwin` globals are initialized.
-    unsafe {
-        match kind {
-            DirSlot::WinPrev => {
-                WindowRef::from_raw_unchecked(super::ranges::cur_window()).field(win::PREVDIR)
-            }
-            DirSlot::TabPrev => {
-                TabpageRef::from_raw_unchecked(*super::ranges::tab()).field(tab::PREVDIR)
-            }
-            DirSlot::WinLocal => {
-                WindowRef::from_raw_unchecked(super::ranges::cur_window()).field(win::LOCALDIR)
-            }
-            DirSlot::TabLocal => {
-                TabpageRef::from_raw_unchecked(*super::ranges::tab()).field(tab::LOCALDIR)
-            }
-        }
-    }
+fn working_directory() -> Option<CString> {
+    let cwd = uv::os::cwd().ok()?;
+    CString::new(cwd)
+        .ok()
+        .filter(|cwd| cwd.count_bytes() < native::CAPACITY)
 }
-use native::id;
-/// # Safety
-/// Returned directory is borrowed from current scope storage until the next callback.
-pub fn reovim_cmd_previous_directory(scope: i32) -> *mut u8 {
-    // SAFETY: Main-thread directory slots are initialized.
-    unsafe {
-        match scope {
-            1 => *dir_slot(DirSlot::TabPrev),
-            0 => *dir_slot(DirSlot::WinPrev),
-            _ => *native::previous(),
-        }
-    }
-}
-/// # Safety
-/// Global directory allocations belong to the Native allocator.
-pub extern "C" fn reovim_cmd_free_directories() {
-    unsafe {
-        reovim_xfree((*native::previous()).cast());
-        *native::previous() = ptr::null_mut();
-    }
-    reovim_base::editor_globals::GLOBALDIR.take();
-}
+
 pub(crate) fn reovim_ex_pwd(_e: &mut ExCommand<'_>) {
     print_working_directory();
 }
+
 fn print_working_directory() {
-    // SAFETY: `native::name()` has `native::CAPACITY` bytes and scope slots remain valid during formatting.
-    unsafe {
-        if super::ex_docmd_retired::os_dirname(native::name(), native::CAPACITY) == 1 {
-            if cfg!(windows) {
-                crate::paths::native::adjust_slashes(native::name());
-            }
-            if reovim_base::option_values::VERBOSE.get() > 0 {
-                let context = reovim_base::editor_globals::last_chdir_reason()
-                    .unwrap_or_else(|| {
-                        pwd_scope_label(
-                            !(*dir_slot(DirSlot::WinLocal)).is_null(),
-                            !(*dir_slot(DirSlot::TabLocal)).is_null(),
-                        )
-                    })
-                    .as_ptr()
-                    .cast_mut()
-                    .cast();
-                smsg_fmt(
-                    0,
-                    c"[%s] %s".as_ptr().cast(),
-                    &[FormatArg::Str(context), FormatArg::Str(native::name())],
-                );
-            } else {
-                smsg_bytes(0, CStr::from_ptr(native::name().cast()).to_bytes());
-            }
-        } else {
-            emsg(c"E187: Unknown".as_ptr().cast());
-        }
+    let Some(cwd) = working_directory() else {
+        emsg_cstr(c"E187: Unknown");
+        return;
+    };
+    let mut cwd = cwd.into_bytes_with_nul();
+    if cfg!(windows) {
+        // SAFETY: `cwd` is NUL-terminated and changed in place.
+        unsafe { crate::paths::native::adjust_slashes(cwd.as_mut_ptr()) };
+    }
+    cwd.pop();
+    if reovim_base::option_values::VERBOSE.get() > 0 {
+        let reason = reovim_base::editor_globals::last_chdir_reason().unwrap_or_else(|| {
+            pwd_scope_label(
+                host::curwin_live().is_some_and(|w| window_dir(w, win::LOCALDIR).is_some()),
+                host::curtab_live().is_some_and(|tab| tab.id().has_local_dir()),
+            )
+        });
+        smsg_bytes(0, &[b"[", reason.to_bytes(), b"] ", &cwd].concat());
+    } else {
+        smsg_bytes(0, &cwd);
     }
 }
-/// # Safety
-/// Scope directory allocations and callback mutation follow Native post-chdir contracts.
-pub fn reovim_cmd_post_chdir(scope: i32, trigger: bool) {
-    // SAFETY: Directory scope slots, `cpoptions`, and OS dirname buffers are valid for the duration of post-chdir.
-    unsafe {
-        reovim_xfree((*dir_slot(DirSlot::WinLocal)).cast());
-        *dir_slot(DirSlot::WinLocal) = ptr::null_mut();
-        if scope >= 1 {
-            reovim_xfree((*dir_slot(DirSlot::TabLocal)).cast());
-            *dir_slot(DirSlot::TabLocal) = ptr::null_mut();
-        }
-        if scope < 2 {
-            let previous = reovim_cmd_previous_directory(scope);
-            if !reovim_base::editor_globals::GLOBALDIR.is_set() && !previous.is_null() {
-                reovim_base::editor_globals::GLOBALDIR
-                    .replace(Some(CStr::from_ptr(previous.cast()).to_owned()));
-            }
-        }
-        let mut cwd = [0u8; 4096];
-        assert!(native::CAPACITY <= cwd.len());
-        if super::ex_docmd_retired::os_dirname(cwd.as_mut_ptr(), native::CAPACITY) != 1 {
-            return;
-        }
-        match DirScope::from_raw(scope) {
-            Some(DirScope::Global) => {
-                reovim_base::editor_globals::GLOBALDIR.take();
-            }
-            Some(DirScope::Tabpage) => {
-                let value = reovim_xstrdup(cwd.as_ptr());
-                *dir_slot(DirSlot::TabLocal) = value;
-            }
-            Some(DirScope::Window) => {
-                let value = reovim_xstrdup(cwd.as_ptr());
-                *dir_slot(DirSlot::WinLocal) = value;
-            }
-            None => {
-                std::process::abort();
-            }
-        }
-        reovim_base::editor_globals::set_chdir_by_autochdir(false);
-        let cpo = CStr::from_ptr((*native::cpoptions()).cast()).to_bytes();
-        let symlink = cpoptions_allows_symlinks(cpo, native::NO_SYMLINKS);
-        native::shorten(i32::from(symlink));
-        if trigger {
-            super::ex_docmd_retired::do_autocmd_dirchanged(cwd.as_mut_ptr(), scope, id(4), false);
+
+/// Records the working directory as the local one of `scope` (nvim's `post_chdir`).
+fn post_chdir(scope: DirScope, trigger: bool) {
+    replace_window_dir(win::LOCALDIR, None);
+    if scope != DirScope::Window
+        && let Some(tab) = host::curtab_live()
+    {
+        tab.id().replace_local_dir(None);
+    }
+    if scope != DirScope::Global && !GLOBALDIR.is_set() {
+        // Leaving the local directory goes back to where the scope came from.
+        if let Some(previous) = scope.previous() {
+            GLOBALDIR.replace(Some(previous));
         }
     }
+    let Some(cwd) = working_directory() else {
+        return;
+    };
+    match scope {
+        DirScope::Global => {
+            GLOBALDIR.take();
+        }
+        DirScope::Tabpage => {
+            if let Some(tab) = host::curtab_live() {
+                tab.id().replace_local_dir(Some(cwd.clone()));
+            }
+        }
+        DirScope::Window => replace_window_dir(win::LOCALDIR, Some(&cwd)),
+    }
+    reovim_base::editor_globals::set_chdir_by_autochdir(false);
+    let symlink = cpoptions_allows_symlinks(&native::cpoptions(), native::NO_SYMLINKS);
+    native::shorten(i32::from(symlink));
+    if trigger {
+        native::dirchanged(&cwd, scope.as_raw(), false);
+    }
 }
-/// # Safety
-/// new_dir is terminated; previous/current directories are owned by Native allocation services.
-pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
-    mut new_dir: *mut u8,
-    scope: i32,
-) -> bool {
-    // SAFETY: `new_dir` (when non-null) is NUL-terminated; directory globals remain valid across OS calls.
-    unsafe {
-        if new_dir.is_null() || super::ex_docmd_retired::allbuf_locked() {
+
+/// Changes the working directory of `scope`; `-` goes to its previous one (nvim's
+/// `changedir_func`). Returns `false` after an error message or when it is not allowed now.
+fn change_directory(new_dir: &[u8], scope: DirScope) -> bool {
+    // SAFETY: argument-free upcall into the completion crate, which exports it as a safe fn.
+    if unsafe { super::ex_docmd_retired::allbuf_locked() } {
+        return false;
+    }
+    let mut new_dir = if is_previous_dir_arg(new_dir) {
+        let Some(previous) = scope.previous() else {
+            emsg_cstr(c"E186: No previous directory");
+            return false;
+        };
+        previous
+    } else {
+        CString::new(new_dir).unwrap_or_default()
+    };
+    let previous = working_directory();
+    if should_expand_home(new_dir.to_bytes(), reovim_base::option_values::CDHOME.get()) {
+        new_dir = CString::new(expand_env_owned(c"$HOME")).unwrap_or_default();
+    }
+    let differs = previous
+        .as_deref()
+        .is_none_or(|previous| native::paths_differ(previous, &new_dir));
+    if differs {
+        native::dirchanged(&new_dir, scope.as_raw(), true);
+        if native::chdir(&new_dir) != 0 {
+            emsg_cstr(c"E472: Command failed");
             return false;
         }
-        if is_previous_dir_arg(CStr::from_ptr(new_dir.cast()).to_bytes()) {
-            new_dir = reovim_cmd_previous_directory(scope);
-            if new_dir.is_null() {
-                emsg(c"E186: No previous directory".as_ptr().cast());
-                return false;
-            }
-        }
-        let previous = if super::ex_docmd_retired::os_dirname(native::name(), native::CAPACITY) == 1
-        {
-            reovim_xstrdup(native::name())
-        } else {
-            ptr::null_mut()
-        };
-        if should_expand_home(
-            CStr::from_ptr(new_dir.cast()).to_bytes(),
-            reovim_base::option_values::CDHOME.get(),
-        ) {
-            expand_env(
-                c"$HOME".as_ptr().cast(),
-                native::name(),
-                native::CAPACITY as i32,
-            );
-            new_dir = native::name();
-        }
-        let differs =
-            previous.is_null() || super::ex_docmd_retired::pathcmp(previous, new_dir, -1) != 0;
-        if differs {
-            super::ex_docmd_retired::do_autocmd_dirchanged(new_dir, scope, id(4), true);
-            if native::chdir(new_dir) != 0 {
-                emsg(c"E472: Command failed".as_ptr().cast());
-                reovim_xfree(previous.cast());
-                return false;
-            }
-        }
-        let target = match scope {
-            1 => dir_slot(DirSlot::TabPrev),
-            0 => dir_slot(DirSlot::WinPrev),
-            _ => native::previous(),
-        };
-        reovim_xfree((*target).cast());
-        *target = previous;
-        reovim_cmd_post_chdir(scope, differs);
-        true
     }
+    scope.set_previous(previous);
+    post_chdir(scope, differs);
+    true
 }
+
+/// `changedir_func` for callers that hold a C string; a null `new_dir` fails.
+///
+/// # Safety
+/// A non-null `new_dir` is NUL-terminated.
+pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(new_dir: *mut u8, scope: i32) -> bool {
+    let Some(scope) = DirScope::from_raw(scope).filter(|_| !new_dir.is_null()) else {
+        return false;
+    };
+    // SAFETY: not null, so the caller guarantees the terminator.
+    let new_dir = unsafe { CStr::from_ptr(new_dir.cast()) };
+    change_directory(new_dir.to_bytes(), scope)
+}
+
 pub(crate) fn reovim_ex_cd(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; directory globals remain live.
-    unsafe {
-        let new_dir = e.arg;
-        if *new_dir == 0 && !reovim_base::option_values::CDHOME.get() {
-            print_working_directory();
-            return;
-        }
-        let scope = DirScope::from_cmdidx(e.cmdidx, [id(0), id(1), id(2), id(3)]).as_raw();
-        if reovim_cmd_change_directory(new_dir, scope)
-            && (reovim_base::editor_globals::key_typed()
-                || reovim_base::option_values::VERBOSE.get() >= 5)
-        {
-            print_working_directory();
-        }
+    let new_dir = e.arg();
+    if new_dir.is_empty() && !reovim_base::option_values::CDHOME.get() {
+        print_working_directory();
+        return;
+    }
+    let ids = core::array::from_fn(native::id);
+    if change_directory(new_dir, DirScope::from_cmdidx(e.cmdidx, ids))
+        && (reovim_base::editor_globals::key_typed()
+            || reovim_base::option_values::VERBOSE.get() >= 5)
+    {
+        print_working_directory();
     }
 }
 

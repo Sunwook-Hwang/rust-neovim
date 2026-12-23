@@ -196,7 +196,6 @@ struct ExDocmdRuntimeState {
     filetype_detect: Cell<i32>,
     filetype_plugin: Cell<i32>,
     filetype_indent: Cell<i32>,
-    prev_dir: Cell<*mut u8>,
     commandline_recursive: Cell<i32>,
 }
 
@@ -213,7 +212,6 @@ impl ExDocmdRuntimeState {
             filetype_detect: Cell::new(-1), // kNone
             filetype_plugin: Cell::new(-1), // kNone
             filetype_indent: Cell::new(-1), // kNone
-            prev_dir: Cell::new(ptr::null_mut()),
             commandline_recursive: Cell::new(0),
         }
     }
@@ -274,11 +272,6 @@ fn filetype_plugin_ptr() -> *mut i32 {
 #[inline]
 fn filetype_indent_ptr() -> *mut i32 {
     EX_DOCMD_STATE.with(|s| s.filetype_indent.as_ptr())
-}
-
-#[inline]
-fn prev_dir_ptr() -> *mut *mut u8 {
-    EX_DOCMD_STATE.with(|s| s.prev_dir.as_ptr())
 }
 
 #[inline]
@@ -390,8 +383,7 @@ pub(super) const fn empty_autocmd_save() -> crate::value::abi_types::AutoCommand
             number: 0,
             free_count: 0,
         },
-        tab_dir: ptr::null_mut(),
-        global_dir: 0,
+        directories: 0,
         visual: false,
         prompt: 0,
     }
@@ -1561,19 +1553,29 @@ pub(crate) mod directory_native {
         crate::startup::globals_retired::NameBuff.get().cast::<u8>()
     }
     pub(crate) const CAPACITY: usize = MAXPATHL;
-    pub(crate) fn previous() -> *mut *mut u8 {
-        prev_dir_ptr()
-    }
-    pub(crate) fn cpoptions() -> *const *mut u8 {
-        crate::startup::globals_retired::p_cpo
+    /// Value of 'cpoptions'.
+    pub(crate) fn cpoptions() -> Vec<u8> {
+        let value = crate::startup::globals_retired::p_cpo
             .get()
-            .cast_const()
-            .cast::<*mut u8>()
+            .cast::<*mut u8>();
+        // SAFETY: a string option is always a NUL-terminated string on the main thread.
+        unsafe { CStr::from_ptr((*value).cast()) }
+            .to_bytes()
+            .to_vec()
     }
     pub(crate) const NO_SYMLINKS: u8 = 126; // CPO_NOSYMLINKS
-    pub(crate) fn chdir(dir: *mut u8) -> i32 {
-        // SAFETY: `vim_chdir` accepts a NUL-terminated path string on the editor main thread.
-        unsafe { vim_chdir(dir) }
+    pub(crate) fn chdir(dir: &CStr) -> i32 {
+        // SAFETY: `vim_chdir` only reads the NUL-terminated path.
+        unsafe { vim_chdir(dir.as_ptr().cast_mut().cast()) }
+    }
+    /// Triggers `DirChangedPre` or `DirChanged`.
+    pub(crate) fn dirchanged(dir: &CStr, scope: i32, pre: bool) {
+        // SAFETY: the event only reads the NUL-terminated path.
+        unsafe { do_autocmd_dirchanged(dir.as_ptr().cast_mut().cast(), scope, id(4), pre) }
+    }
+    pub(crate) fn paths_differ(a: &CStr, b: &CStr) -> bool {
+        // SAFETY: both paths are NUL-terminated.
+        unsafe { pathcmp(a.as_ptr().cast(), b.as_ptr().cast(), -1) != 0 }
     }
     pub(crate) fn shorten(force: i32) {
         // SAFETY: Main-thread filename shortening via `shorten_fnames`.

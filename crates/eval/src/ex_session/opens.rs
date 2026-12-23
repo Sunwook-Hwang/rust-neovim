@@ -266,9 +266,13 @@ pub(super) fn makeopens(out: &mut SessionFile<'_>, directory: *const u8) -> bool
             if number > 1 && !ses_winsizes(out, restore_size, first, ssop_flags) {
                 return false;
             }
-            let tab_localdir = tab.read(tab::LOCALDIR);
-            if ssop_flags & 4096 != 0 && !tab_localdir.is_null() {
-                if !out.put_bytes(b"tcd ") || !ses_put_fname(out, tab_localdir) || !out.put_eol() {
+            if ssop_flags & 4096 != 0
+                && let Some(dir) = tab.id().local_dir()
+            {
+                if !out.put_bytes(b"tcd ")
+                    || !ses_put_fname(out, dir.as_ptr().cast())
+                    || !out.put_eol()
+                {
                     return false;
                 }
                 super::retired::set_did_lcd(true);

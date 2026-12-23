@@ -110,8 +110,6 @@ pub const WIN_SYNTAX: usize = 16;
 pub const BUF_SYNTAX: usize = 11264;
 /// `offsetof(alist_T,al_refcount)`
 pub const ALIST_REFS: usize = 24;
-/// `offsetof(tabpage_T,tp_prevdir)`
-pub const TAB_PREVDIR: usize = 232;
 /// `offsetof(WinInfo,wi_optset)`
 pub const INFO_OPTSET: usize = 48;
 /// `offsetof(WinInfo,wi_opt)`
@@ -866,8 +864,6 @@ pub const BUF_NUMBER: usize = 0;
 pub const BUF_LINES: usize = 8;
 /// `offsetof(win_T,w_localdir)`
 pub const WIN_LOCALDIR: usize = 792;
-/// `offsetof(tabpage_T,tp_localdir)`
-pub const TAB_LOCALDIR: usize = 224;
 /// `offsetof(buf_T,b_sfname)`
 pub const BUF_SFNAME: usize = 168;
 /// `offsetof(buf_T,b_fname)`
