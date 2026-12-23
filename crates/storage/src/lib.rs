@@ -24,6 +24,7 @@ pub(crate) mod garray {
 pub(crate) use reovim_base::{grapheme, maps, unicode, utf8};
 
 pub mod change;
+pub mod chunk_index;
 pub mod diff_engine;
 pub mod fileio_encoding;
 pub mod fileio_patterns;

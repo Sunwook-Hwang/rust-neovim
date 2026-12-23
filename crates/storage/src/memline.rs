@@ -1,4 +1,5 @@
 //! Cached lines and block-tree traversal compose the Rust memfile controller directly.
+use crate::chunk_index::{CHUNK_HALF, CHUNK_MAX, ChunkIndex, Extent, Located};
 use crate::memfile::{self, Block, MemFile};
 use crate::upcalls::{
     reovim_upcall_l2_ml_error, reovim_upcall_l2_ml_open_buffer, reovim_upcall_l3_utf_head_off,
@@ -18,16 +19,12 @@ use core::{
     ffi::{CStr, c_void},
     mem,
     ptr::{self, NonNull},
-    sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 static LOWEST_MARKED: AtomicI32 = AtomicI32::new(0);
 static RECURSIVE: AtomicI32 = AtomicI32::new(0);
 static QUESTIONS: [u8; 4] = *b"???\0";
 static FLUSHING: AtomicBool = AtomicBool::new(false);
-static LAST_BUFFER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static LAST_LINE: AtomicI32 = AtomicI32::new(0);
-static LAST_CHUNK_LINE: AtomicI32 = AtomicI32::new(0);
-static LAST_CHUNK: AtomicI32 = AtomicI32::new(0);
 const MARK: u32 = 1 << 31;
 pub const MASK: u32 = !MARK;
 pub const DATA: u16 = 0x6461;
@@ -58,12 +55,6 @@ pub struct Stack {
     pub index: i32,
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Chunk {
-    pub lines: i32,
-    pub bytes: i32,
-}
-#[repr(C)]
 pub struct Lines {
     pub count: i32,
     pub file: *mut MemFile,
@@ -80,8 +71,11 @@ pub struct Lines {
     pub low: i32,
     pub high: i32,
     pub added: i32,
-    pub chunks: *mut Chunk,
+    /// Byte offsets of the lines; made by the first change and `None` again once `chunk_count`
+    /// is -1.
+    pub chunks: Option<Box<ChunkIndex>>,
     pub chunk_capacity: i32,
+    /// -1 when byte offsets are not kept any more, otherwise 0.
     pub chunk_count: i32,
 }
 #[repr(C)]
@@ -372,27 +366,17 @@ impl<'a> LockedDataBlock<'a> {
         &self,
         count: usize,
         start_index: usize,
-        target_offset: i32,
-        mut size: i32,
-        dos: i32,
-    ) -> (usize, i32, i32) {
-        let text_end = self.line_end(start_index) as i32;
-        let mut i = start_index;
-        let mut extra = 0;
-        loop {
-            if target_offset < size + text_end - (self.index(i) & MASK) as i32 + dos {
-                break;
+        offset: i64,
+        dos: i64,
+    ) -> (usize, i64, bool) {
+        let mut breaks = 0;
+        for i in start_index..count {
+            if offset < breaks + i64::from(self.range_bytes(start_index, i)) + dos {
+                return (i, breaks, false);
             }
-            if dos != 0 {
-                size += 1;
-            }
-            if i == count - 1 {
-                extra = 1;
-                break;
-            }
-            i += 1;
+            breaks += dos;
         }
-        (i, size, extra)
+        (count - 1, breaks, true)
     }
 
     /// Replaces line `index` in place if `self.header.free >= extra`.
@@ -604,43 +588,10 @@ impl Lines {
         top as usize
     }
 
-    fn chunks_cap_mut(&mut self) -> &mut [Chunk] {
-        let cap = self.chunk_capacity.max(0) as usize;
-        if cap == 0 || self.chunks.is_null() {
-            &mut []
-        } else {
-            // SAFETY: `self.chunks` is allocated and initialized for `self.chunk_capacity` items.
-            unsafe { core::slice::from_raw_parts_mut(self.chunks, cap) }
-        }
-    }
-
-    fn ensure_chunks_cap(&mut self, min_free: i32) {
-        let was_null = self.chunks.is_null();
-        let (old_cap, new_cap) = if was_null {
-            (0usize, 100usize)
-        } else if self.chunk_count + min_free >= self.chunk_capacity {
-            (
-                self.chunk_capacity.max(0) as usize,
-                (self.chunk_capacity * 3 / 2).max(self.chunk_count + min_free + 1) as usize,
-            )
-        } else {
-            return;
-        };
-        self.chunk_capacity = new_cap as i32;
-        // SAFETY: `self.chunks` is null or `reovim_xrealloc`-managed for `new_cap` `Chunk` items.
-        self.chunks = unsafe {
-            reovim_xrealloc(self.chunks.cast(), mem::size_of::<Chunk>() * new_cap).cast()
-        };
-        if let Some(tail) = self.chunks_cap_mut().get_mut(old_cap..new_cap) {
-            tail.fill(Chunk { lines: 0, bytes: 0 });
-        }
-        if was_null {
-            self.chunk_count = 1;
-            self.chunks_cap_mut()[0] = Chunk { lines: 1, bytes: 1 };
-            // The cached append position indexes the previous chunk array, possibly of a
-            // freed buffer whose address this one reuses: never valid for a new array.
-            clear_last_buffer();
-        }
+    /// Stops keeping the byte offsets of the lines.
+    fn drop_chunks(&mut self) {
+        self.chunks = None;
+        self.chunk_count = -1;
     }
 }
 
@@ -740,42 +691,6 @@ pub fn lowest() -> i32 {
 #[inline(always)]
 pub fn set_lowest(v: i32) {
     LOWEST_MARKED.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub fn last_buffer() -> *mut c_void {
-    LAST_BUFFER.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub fn set_last_buffer(b: *mut c_void) {
-    LAST_BUFFER.store(b, Ordering::Relaxed);
-}
-#[inline(always)]
-pub fn clear_last_buffer() {
-    LAST_BUFFER.store(ptr::null_mut(), Ordering::Relaxed);
-}
-#[inline(always)]
-pub fn last_line() -> i32 {
-    LAST_LINE.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub fn set_last_line(v: i32) {
-    LAST_LINE.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub fn last_chunk_line() -> i32 {
-    LAST_CHUNK_LINE.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub fn set_last_chunk_line(v: i32) {
-    LAST_CHUNK_LINE.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub fn last_chunk() -> i32 {
-    LAST_CHUNK.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub fn set_last_chunk(v: i32) {
-    LAST_CHUNK.store(v, Ordering::Relaxed);
 }
 #[inline(always)]
 pub const fn allocate_lines() -> bool {
@@ -924,72 +839,6 @@ pub(crate) fn find_pointer_entry(
         }
     }
     None
-}
-
-/// Finds the chunk index and starting 1-based line number containing `line`.
-#[inline]
-pub(crate) fn find_chunk_for_line(chunks: &[Chunk], line: i32) -> (usize, i32) {
-    let mut current_line = 1;
-    let mut current_index = 0;
-    while current_index + 1 < chunks.len() && line >= current_line + chunks[current_index].lines {
-        current_line += chunks[current_index].lines;
-        current_index += 1;
-    }
-    (current_index, current_line)
-}
-
-/// Advances through `chunks` for `reovim_ml_find_offset`, returning `(chunk_index, line, size)`.
-#[inline]
-pub(crate) fn find_chunk_for_offset(
-    chunks: &[Chunk],
-    n: i32,
-    offset: i32,
-    dos: i32,
-) -> (usize, i32, i32) {
-    let mut line = 1;
-    let mut index = 0;
-    let mut size = 0;
-    while index + 1 < chunks.len() {
-        let chunk = &chunks[index];
-        if !((n != 0 && n >= line + chunk.lines)
-            || (offset != 0 && offset > size + chunk.bytes + dos * chunk.lines))
-        {
-            break;
-        }
-        line += chunk.lines;
-        size += chunk.bytes;
-        if offset != 0 && dos != 0 {
-            size += chunk.lines;
-        }
-        index += 1;
-    }
-    (index, line, size)
-}
-
-/// Coalesces or removes a chunk at `index` after a line deletion, returning the new `chunk_count`.
-pub(crate) fn coalesce_chunk_after_delete(
-    chunks: &mut [Chunk],
-    mut count: usize,
-    mut index: usize,
-) -> usize {
-    if index + 1 < count && chunks[index].lines + chunks[index + 1].lines <= 400 {
-        index += 1;
-    } else if index == 0 && chunks[index].lines <= 0 {
-        count -= 1;
-        chunks.copy_within(1..=count, 0);
-        return count;
-    } else if index == 0
-        || (chunks[index].lines > 10 && chunks[index].lines + chunks[index - 1].lines > 400)
-    {
-        return count;
-    }
-    chunks[index - 1].lines += chunks[index].lines;
-    chunks[index - 1].bytes += chunks[index].bytes;
-    count -= 1;
-    if index < count {
-        chunks.copy_within(index + 1..=count, index);
-    }
-    count
 }
 
 pub unsafe fn lines(b: *mut c_void) -> *mut Lines {
@@ -1169,8 +1018,7 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
             if !flushing()
                 && l.number == n - 1
                 && l.byte_offset > 0
-                && !l.chunks.is_null()
-                && l.chunk_count != -1
+                && l.chunks.is_some()
                 && l.text_length > 0
             {
                 l.byte_offset
@@ -1205,12 +1053,11 @@ fn ml_get_impl_slow(buf: &mut LiveBufferMut<'_>, mut n: i32, change: bool) -> *m
         l.text = text_ptr;
         l.text_length = (end - start) as i32;
         l.number = n;
-        l.byte_offset =
-            if next_byte_offset > 0 && !flushing() && !l.chunks.is_null() && l.chunk_count != -1 {
-                next_byte_offset
-            } else {
-                0
-            };
+        l.byte_offset = if next_byte_offset > 0 && !flushing() && l.chunks.is_some() {
+            next_byte_offset
+        } else {
+            0
+        };
         l.flags &= !(2 | 16);
     }
     if change {
@@ -1562,7 +1409,7 @@ fn flush_large_file_cached_bytes(buf: &mut LiveBufferMut<'_>) {
     let _ = crate::large_file::replace_line(buf.as_ref(), number, &bytes);
     let l = lines_mut(buf);
     l.flags |= 4 | 8;
-    l.chunk_count = -1;
+    l.drop_chunks();
 }
 
 /// Flushes a dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore` and releases
@@ -1683,7 +1530,7 @@ fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
                 datablock_replace_in_place(buf, &mut handle, n, &cached_copy, false, false);
             if let Some((_, extra)) = replaced {
                 if extra != 0 {
-                    ml_update_chunk_live(buf, n, extra, 3);
+                    update_chunk(buf, n, extra, 3);
                 }
             } else {
                 let index = (n - lines_mut(buf).low) as usize;
@@ -1834,7 +1681,7 @@ fn ml_replace_in_place_commit(
     l.byte_offset = 0;
     l.flags &= !(1 | 2 | 16);
     if extra != 0 {
-        ml_update_chunk_live(buf, n, extra, 3);
+        update_chunk(buf, n, extra, 3);
     }
     true
 }
@@ -2218,7 +2065,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
         l.flags = (l.flags & !1) | 4 | 8;
         l.count += 1;
         l.number = 0;
-        l.chunk_count = -1;
+        l.drop_chunks();
         return 1;
     }
     let mut needed = i64::from(len) + 4;
@@ -2536,7 +2383,7 @@ fn ml_append_live(buf: &mut LiveBufferMut<'_>, n: i32, text: &[u8], flags: i32) 
             lines_mut(buf).top = 0;
         }
     }
-    ml_update_chunk_live(buf, n + 1, len, 1);
+    update_chunk(buf, n + 1, len, 1);
     bump_edit_generation();
     1
 }
@@ -2604,7 +2451,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         }
         l.number = 0;
         l.flags |= 4 | 8;
-        l.chunk_count = -1;
+        l.drop_chunks();
         return 1;
     }
     let Some(mut handle) = ml_find_live(buf, n, 0x11) else {
@@ -2645,7 +2492,7 @@ fn ml_delete_live(buf: &mut LiveBufferMut<'_>, n: i32, flags: i32) -> i32 {
         }
         lines_mut(buf).flags |= 4 | 8;
     }
-    ml_update_chunk_live(buf, n, size, 2);
+    update_chunk(buf, n, size, 2);
     bump_edit_generation();
     1
 }
@@ -2719,14 +2566,8 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(b: *mut c_void, n: i32, fl
     ml_delete_live(&mut buf, n, flags)
 }
 
-fn ml_update_chunk_live(buf: &mut LiveBufferMut<'_>, line: i32, len: i32, kind: i32) {
-    if !add_line_cached(buf, line, len, kind) {
-        update_chunk(buf, line, len, kind);
-    }
-}
-
 /// # Safety
-/// Chunk arrays and four Native cache slots belong to the buffer subsystem; traversal preserves cache invalidation.
+/// `b` is null or a live buffer.
 pub unsafe extern "C-unwind" fn reovim_ml_update_chunk(
     b: *mut c_void,
     line: i32,
@@ -2737,196 +2578,84 @@ pub unsafe extern "C-unwind" fn reovim_ml_update_chunk(
     let Some(mut buf) = (unsafe { LiveBufferMut::from_raw(b) }) else {
         return;
     };
-    ml_update_chunk_live(&mut buf, line, len, kind);
+    update_chunk(&mut buf, line, len, kind);
 }
-/// The common append case: a line added right after the previous one, in a chunk that
-/// neither grows the chunk array nor splits. Returns false, without changing anything,
-/// whenever the general update below has more to do.
-#[inline]
-fn add_line_cached(buf: &mut LiveBufferMut<'_>, line: i32, len: i32, kind: i32) -> bool {
-    let b = buf.as_ptr();
+/// Keeps the byte offsets of the lines up to date: line `line` was added (`kind` 1), is taken out
+/// (2), both with `len` bytes, or got `len` more bytes (3).
+fn update_chunk(buf: &mut LiveBufferMut<'_>, line: i32, len: i32, kind: i32) {
     let l = lines_mut(buf);
-    if kind != 1
-        || len == 0
-        || l.chunk_count == -1
-        || l.chunks.is_null()
-        || b != last_buffer()
-        || line != last_line() + 1
-        || l.chunk_count + 1 >= l.chunk_capacity
-    {
-        return false;
-    }
-    let mut current_line = last_chunk_line();
-    let mut current_index = last_chunk();
-    let chunk_count = l.chunk_count;
-    let total_lines = l.count;
-    let chunks = l.chunks_cap_mut();
-    if current_index < chunk_count - 1
-        && line >= current_line + chunks[current_index as usize].lines
-    {
-        current_line += chunks[current_index as usize].lines;
-        current_index += 1;
-    }
-    let added = chunks[current_index as usize].lines + 1;
-    if added >= 800 || (added >= 400 && current_index == chunk_count - 1 && total_lines - line <= 1)
-    {
-        return false;
-    }
-    chunks[current_index as usize].bytes += len;
-    chunks[current_index as usize].lines = added;
-    set_last_line(line);
-    set_last_chunk_line(current_line);
-    set_last_chunk(current_index);
-    true
-}
-#[inline(never)]
-fn update_chunk(buf: &mut LiveBufferMut<'_>, line: i32, mut len: i32, kind: i32) {
-    let b = buf.as_ptr();
-    let mut current_line = last_chunk_line();
-    let mut current_index = last_chunk();
-    {
-        let l = lines_mut(buf);
-        if l.chunk_count == -1 || len == 0 {
-            return;
-        }
-        if l.chunks.is_null() {
-            l.ensure_chunks_cap(0);
-        }
-        if kind == 3 && l.count == 1 {
-            l.chunk_count = 1;
-            let text_length = l.text_length;
-            l.chunks_cap_mut()[0] = Chunk {
-                lines: 1,
-                bytes: text_length,
-            };
-            return;
-        }
-        let chunk_count = l.chunk_count;
-        if b != last_buffer() || line != last_line() + 1 || kind != 1 {
-            let chunk_slice = &l.chunks_cap_mut()[..chunk_count as usize];
-            let (idx, first_line) = find_chunk_for_line(chunk_slice, line);
-            current_index = idx as i32;
-            current_line = first_line;
-        } else {
-            let chunks = l.chunks_cap_mut();
-            if current_index < chunk_count - 1
-                && line >= current_line + chunks[current_index as usize].lines
-            {
-                current_line += chunks[current_index as usize].lines;
-                current_index += 1;
-            }
-        }
-        if kind == 2 {
-            len = -len;
-        }
-        l.chunks_cap_mut()[current_index as usize].bytes += len;
-    }
-    if kind == 1 {
-        let split_needed = {
-            let l = lines_mut(buf);
-            l.chunks_cap_mut()[current_index as usize].lines += 1;
-            l.ensure_chunks_cap(1);
-            let lines_in_chunk = l.chunks_cap_mut()[current_index as usize].lines;
-            let chunk_count = l.chunk_count;
-            let total = l.count;
-            if lines_in_chunk >= 800 {
-                let chunks = l.chunks_cap_mut();
-                chunks.copy_within(
-                    current_index as usize..chunk_count as usize,
-                    current_index as usize + 1,
-                );
-                Some(true)
-            } else if lines_in_chunk >= 400 && current_index == chunk_count - 1 && total - line <= 1
-            {
-                Some(false)
-            } else {
-                None
-            }
-        };
-        if let Some(true) = split_needed {
-            let mut size = 0;
-            let mut line_count = 0;
-            while current_line < lines_mut(buf).count && line_count < 400 {
-                let Some(mut handle) = ml_find_live(buf, current_line, 0x13) else {
-                    lines_mut(buf).chunk_count = -1;
-                    return;
-                };
-                let (low, high) = {
-                    let l = lines_mut(buf);
-                    (l.low, l.high)
-                };
-                let count = high - low + 1;
-                let index = current_line - low;
-                current_line = high + 1;
-                let rest = count - index;
-                let end_index;
-                if line_count + rest > 400 {
-                    end_index = index + 400 - line_count - 1;
-                    line_count = 400;
-                } else {
-                    end_index = count - 1;
-                    line_count += rest;
-                }
-                if let Some(db) = handle.lock_data() {
-                    size += db.range_bytes(index as usize, end_index as usize);
-                }
-            }
-            let l = lines_mut(buf);
-            let idx = current_index as usize;
-            let chunks = l.chunks_cap_mut();
-            chunks[idx].lines = line_count;
-            chunks[idx + 1].lines -= line_count;
-            chunks[idx].bytes = size;
-            chunks[idx + 1].bytes -= size;
-            l.chunk_count += 1;
-            clear_last_buffer();
-            return;
-        } else if let Some(false) = split_needed {
-            lines_mut(buf).chunk_count += 1;
-            let total = lines_mut(buf).count;
-            if line == total {
-                lines_mut(buf).chunks_cap_mut()[current_index as usize + 1] =
-                    Chunk { lines: 0, bytes: 0 };
-            } else {
-                let Some(mut handle) = ml_find_live(buf, total, 0x13) else {
-                    lines_mut(buf).chunk_count = -1;
-                    return;
-                };
-                let rest = match handle.lock_data() {
-                    Some(db) => {
-                        if db.count() == 1 {
-                            (db.end() - db.start()) as i32
-                        } else {
-                            (db.index(db.count() - 2) & MASK) as i32 - db.start() as i32
-                        }
-                    }
-                    None => 0,
-                };
-                let idx = current_index as usize + 1;
-                let chunks = lines_mut(buf).chunks_cap_mut();
-                chunks[idx].bytes = rest;
-                chunks[idx].lines = 1;
-                chunks[idx - 1].bytes -= rest;
-                chunks[idx - 1].lines -= 1;
-            }
-        }
-    } else if kind == 2 {
-        clear_last_buffer();
-        let l = lines_mut(buf);
-        let chunk_count = l.chunk_count as usize;
-        let chunks = l.chunks_cap_mut();
-        chunks[current_index as usize].lines -= 1;
-        l.chunk_count = coalesce_chunk_after_delete(
-            &mut chunks[..chunk_count],
-            chunk_count,
-            current_index as usize,
-        ) as i32;
+    if l.chunk_count == -1 || len == 0 {
         return;
     }
-    set_last_buffer(b);
-    set_last_line(line);
-    set_last_chunk_line(current_line);
-    set_last_chunk(current_index);
+    if kind == 3 && l.count == 1 {
+        // The text of an empty buffer is set.
+        let text = Extent::new(1, i64::from(l.text_length));
+        l.chunks = Some(Box::new(ChunkIndex::new(text)));
+        return;
+    }
+    let count = l.count;
+    let chunks = l
+        .chunks
+        .get_or_insert_with(|| Box::new(ChunkIndex::new(Extent::new(1, 1))));
+    match kind {
+        1 => {
+            let at = chunks.add_line(line, len);
+            if at.chunk.lines >= CHUNK_MAX {
+                split_chunk(buf, at);
+            } else if at.chunk.lines >= CHUNK_HALF && chunks.is_last(at.index) && count - line <= 1
+            {
+                split_last_line(buf, at, line);
+            }
+        }
+        2 => chunks.remove(line, Extent::new(1, i64::from(len))),
+        _ => chunks.resize_line(line, len),
+    }
+}
+
+/// Splits the full chunk `at` behind its first `CHUNK_HALF` lines.
+fn split_chunk(buf: &mut LiveBufferMut<'_>, at: Located) {
+    let mut line = at.before.lines + 1;
+    let mut first = Extent::default();
+    while line < lines_mut(buf).count && first.lines < CHUNK_HALF {
+        let Some(mut handle) = ml_find_live(buf, line, 0x13) else {
+            lines_mut(buf).drop_chunks();
+            return;
+        };
+        let (low, high) = {
+            let l = lines_mut(buf);
+            (l.low, l.high)
+        };
+        let taken = (high - line + 1).min(CHUNK_HALF - first.lines);
+        let index = (line - low) as usize;
+        let bytes = handle.lock_data().map_or(0, |db| {
+            i64::from(db.range_bytes(index, index + taken as usize - 1))
+        });
+        first += Extent::new(taken, bytes);
+        line = high + 1;
+    }
+    if let Some(chunks) = &mut lines_mut(buf).chunks {
+        chunks.split(at.index, first);
+    }
+}
+
+/// Starts a new last chunk after line `line` was added at the end of the text, or in front of
+/// its last line. A line that is still behind it goes to the new chunk.
+fn split_last_line(buf: &mut LiveBufferMut<'_>, at: Located, line: i32) {
+    let count = lines_mut(buf).count;
+    let mut first = at.chunk;
+    if line != count {
+        let Some(mut handle) = ml_find_live(buf, count, 0x13) else {
+            lines_mut(buf).drop_chunks();
+            return;
+        };
+        let bytes = handle
+            .lock_data()
+            .map_or(0, |db| db.line_span(db.count() - 1).1);
+        first -= Extent::new(1, bytes as i64);
+    }
+    if let Some(chunks) = &mut lines_mut(buf).chunks {
+        chunks.split(at.index, first);
+    }
 }
 
 fn ml_find_offset_live(
@@ -2936,7 +2665,6 @@ fn ml_find_offset_live(
     no_ff: bool,
     dos: i32,
 ) -> i32 {
-    let mut extra = 0;
     let cache = {
         let l = lines_mut(buf);
         n != 0 && dos == 0 && l.number == n
@@ -2965,91 +2693,102 @@ fn ml_find_offset_live(
     }
     {
         let l = lines_mut(buf);
-        if l.chunk_count == -1 || l.chunks.is_null() || n < 0 {
+        if l.chunks.is_none() || n < 0 {
             if no_ff && !l.file.is_null() && matches!(n, 1 | 2) {
                 return n - 1;
             }
             return -1;
         }
     }
-    let offset = off.as_deref().copied().unwrap_or(0);
-    if n == 0 && offset <= 0 {
-        return 1;
+    if n == 0 {
+        let offset = off.as_deref().copied().unwrap_or(0);
+        if offset <= 0 {
+            return 1;
+        }
+        let Some((line, column)) = find_line_at_byte(buf, i64::from(offset), i64::from(dos)) else {
+            return -1;
+        };
+        if let Some(out) = off {
+            *out = column;
+        }
+        return line;
     }
-    let (mut line, mut size) = {
-        let l = lines_mut(buf);
-        let chunk_count = l.chunk_count as usize;
-        let chunk_slice = &l.chunks_cap_mut()[..chunk_count];
-        let (_, line, size) = find_chunk_for_offset(chunk_slice, n, offset, dos);
-        (line, size)
+    let Some(mut size) = bytes_before_line(buf, n) else {
+        return -1;
     };
-    while (n != 0 && line < n) || (offset != 0 && size < offset) {
-        if line > lines_mut(buf).count {
-            return -1;
-        }
-        let Some(mut handle) = ml_find_live(buf, line, 0x13) else {
-            return -1;
-        };
-        let (low, high, total_count) = {
-            let l = lines_mut(buf);
-            (l.low, l.high, l.count)
-        };
-        let count = high - low + 1;
-        let start_index = line - low;
-        let Some(db) = handle.lock_data() else {
-            return -1;
-        };
-        let text_end = db.line_end(start_index as usize) as i32;
-        let i = if n != 0 {
-            if line + count - start_index >= n {
-                start_index + n - line - 1
-            } else {
-                count - 1
-            }
-        } else {
-            let (end_idx, new_size, new_extra) =
-                db.find_offset_in_block(count as usize, start_index as usize, offset, size, dos);
-            size = new_size;
-            extra = new_extra;
-            end_idx as i32
-        };
-        let len = text_end - (db.index(i as usize) & MASK) as i32;
-        size += len;
-        if offset != 0 && size >= offset {
-            if let Some(out) = off {
-                if size + dos == offset {
-                    *out = 0;
-                } else if i == start_index {
-                    *out = offset - size + len;
-                } else {
-                    *out = offset - size + len
-                        - (text_end - (db.index((i - 1) as usize) & MASK) as i32);
-                }
-            }
-            line += i - start_index + extra;
-            if line > total_count {
-                return -1;
-            }
-            return line;
-        }
-        line = high + 1;
+    if dos != 0 {
+        size += i64::from(n - 1);
     }
-    if n != 0 {
-        if dos != 0 {
-            size += n - 1;
-        }
-        let count = lines_mut(buf).count;
-        if (buf.read(buf::FIXEOL) == 0 || buf.read(buf::BINARY) != 0)
-            && buf.read(buf::EOL) == 0
-            && n > count
-        {
-            size -= dos + 1;
-        }
+    let count = lines_mut(buf).count;
+    if (buf.read(buf::FIXEOL) == 0 || buf.read(buf::BINARY) != 0)
+        && buf.read(buf::EOL) == 0
+        && n > count
+    {
+        size -= i64::from(dos + 1);
     }
+    let size = size as i32;
     if cache && size > 0 {
         lines_mut(buf).byte_offset = size as usize;
     }
     size
+}
+
+/// The number of bytes in front of line `n`, counting one for each line break. `None` for a line
+/// that is not there; the one behind the last line is.
+fn bytes_before_line(buf: &mut LiveBufferMut<'_>, n: i32) -> Option<i64> {
+    let mut text = lines_mut(buf).chunks.as_mut()?.text_before_line(n);
+    while text.lines + 1 < n {
+        let line = text.lines + 1;
+        if line > lines_mut(buf).count {
+            return None;
+        }
+        let mut handle = ml_find_live(buf, line, 0x13)?;
+        let l = lines_mut(buf);
+        let last = l.high.min(n - 1);
+        let bytes = handle
+            .lock_data()?
+            .range_bytes((line - l.low) as usize, (last - l.low) as usize);
+        l.chunks.as_mut()?.set_mark(text);
+        text += Extent::new(last - line + 1, i64::from(bytes));
+    }
+    Some(text.bytes)
+}
+
+/// The line that has byte `offset` (counted from 1), and the column of that byte in it. A line
+/// break counts for `dos` more bytes than the one it always has.
+fn find_line_at_byte(buf: &mut LiveBufferMut<'_>, offset: i64, dos: i64) -> Option<(i32, i32)> {
+    let text = lines_mut(buf)
+        .chunks
+        .as_ref()?
+        .text_before_byte(offset, dos);
+    let mut line = text.lines + 1;
+    let mut size = text.bytes + i64::from(text.lines) * dos;
+    loop {
+        if line > lines_mut(buf).count {
+            return None;
+        }
+        let mut handle = ml_find_live(buf, line, 0x13)?;
+        let l = lines_mut(buf);
+        let start = (line - l.low) as usize;
+        let count = (l.high - l.low + 1) as usize;
+        let block = handle.lock_data()?;
+        let (index, passed_breaks, behind) =
+            block.find_offset_in_block(count, start, offset - size, dos);
+        let bytes = i64::from(block.range_bytes(start, index));
+        size += passed_breaks + bytes;
+        if size >= offset {
+            let column = if size + dos == offset {
+                0
+            } else if index == start {
+                offset - size + bytes
+            } else {
+                offset - size + bytes - i64::from(block.range_bytes(start, index - 1))
+            };
+            let line = line + (index - start) as i32 + i32::from(behind);
+            return (line <= l.count).then_some((line, column as i32));
+        }
+        line = l.high + 1;
+    }
 }
 
 /// # Safety
@@ -3135,22 +2874,14 @@ fn update_chunk_delete_block(
     if l.chunk_count == -1 || total_bytes == 0 {
         return;
     }
-    if l.chunks.is_null() || l.chunk_count <= 0 {
-        // `update_chunk` allocates the chunk array on first use; preserve parity.
+    let Some(chunks) = &mut l.chunks else {
+        // `update_chunk` makes the chunks on first use; preserve parity.
         delete_block_lines_one_by_one(buf, first, sizes);
         return;
-    }
-    clear_last_buffer();
-    let chunk_count = l.chunk_count as usize;
-    let chunks = l.chunks_cap_mut();
-    let (current_index, current_line) = find_chunk_for_line(&chunks[..chunk_count], first);
-    if first + k <= current_line + chunks[current_index].lines {
+    };
+    if first + k <= chunks.locate(first).next_line() {
         // Fast path: all `k` deleted lines lie within one chunk.
-        chunks[current_index].lines -= k;
-        chunks[current_index].bytes -= total_bytes;
-        l.chunk_count =
-            coalesce_chunk_after_delete(&mut chunks[..chunk_count], chunk_count, current_index)
-                as i32;
+        chunks.remove(first, Extent::new(k, i64::from(total_bytes)));
         return;
     }
     // Straddle fallback: update each line across the chunk boundary.
@@ -3198,7 +2929,7 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
                 }
                 l.number = 0;
                 l.flags |= 4 | 8;
-                l.chunk_count = -1;
+                l.drop_chunks();
                 deleted += k;
             }
         }
@@ -3249,15 +2980,10 @@ fn ml_delete_range_live(buf: &mut LiveBufferMut<'_>, first: i32, count: i32, fla
         let inhibit = reovim_base::editor_globals::inhibit_delete_count() != 0;
         let need_straddle_sizes = {
             let l = lines_mut(buf);
-            if l.chunk_count == -1 {
-                false
-            } else if l.chunks.is_null() || l.chunk_count <= 0 {
-                true
-            } else {
-                let chunk_count = l.chunk_count as usize;
-                let (idx, cline) = find_chunk_for_line(&l.chunks_cap_mut()[..chunk_count], first);
-                first + k > cline + l.chunks_cap_mut()[idx].lines
-            }
+            l.chunk_count != -1
+                && l.chunks
+                    .as_mut()
+                    .is_none_or(|chunks| first + k > chunks.locate(first).next_line())
         };
         let (total_bytes, line_bytes_copies, straddle_sizes) = {
             let Some(db) = handle.lock_data() else {
@@ -3578,7 +3304,6 @@ pub fn ml_append_bulk_current(
     mut hash: Option<&mut reovim_base::sha256::Context>,
 ) -> Option<(i32, usize)> {
     let mut buf = current_live_mut()?;
-    let b = buf.as_ptr();
     {
         let l = lines_mut(&mut buf);
         if l.file.is_null() || l.count != 1 || l.flags & 1 == 0 || l.chunk_count == -1 {
@@ -3617,15 +3342,10 @@ pub fn ml_append_bulk_current(
         l.count = 0;
         l.high = l.low - 1;
         l.added = -1;
-        if l.chunks.is_null() {
-            l.ensure_chunks_cap(0);
-        }
-        l.chunk_count = 1;
-        l.chunks_cap_mut()[0] = Chunk { lines: 0, bytes: 0 };
+        l.chunk_count = 0;
+        l.chunks = Some(Box::new(ChunkIndex::new(Extent::default())));
         (l.high, l.added)
     };
-    let mut chunk_idx: i32 = 0;
-    let mut chunk_start_line: i32 = 1;
     let mut l_count = 0i32;
     let mut pos = 0usize;
     let mut stack_buf = [0u8; 4096];
@@ -3636,6 +3356,7 @@ pub fn ml_append_bulk_current(
             let mut d_start = db.start();
             let mut d_free = db.free();
             let mut d_count = db.count();
+            let mut added = Extent::default();
             let mut pending_overflow = None;
             while pos < body.len() {
                 let Some(rel_nl) = body[pos..].iter().position(|&byte| byte == b'\n') else {
@@ -3664,21 +3385,7 @@ pub fn ml_append_bulk_current(
                     l_count += 1;
                     l_high += 1;
                     l_added += 1;
-
-                    let l = lines_mut(&mut buf);
-                    let lines_in_chunk = {
-                        let chunk = &mut l.chunks_cap_mut()[chunk_idx as usize];
-                        chunk.lines += 1;
-                        chunk.bytes += len as i32;
-                        chunk.lines
-                    };
-                    if lines_in_chunk >= 400 {
-                        l.ensure_chunks_cap(1);
-                        chunk_start_line += l.chunks_cap_mut()[chunk_idx as usize].lines;
-                        chunk_idx += 1;
-                        l.chunk_count = chunk_idx + 1;
-                        l.chunks_cap_mut()[chunk_idx as usize] = Chunk { lines: 0, bytes: 0 };
-                    }
+                    added += Extent::new(1, len as i64);
                     pos = nl_pos + 1;
                 } else {
                     pending_overflow = Some((nl_pos, line_end));
@@ -3688,6 +3395,9 @@ pub fn ml_append_bulk_current(
             db.header.start = d_start;
             db.header.free = d_free;
             db.header.count = d_count as i64;
+            if let Some(chunks) = &mut lines_mut(&mut buf).chunks {
+                chunks.append(added);
+            }
             pending_overflow
         };
 
@@ -3703,10 +3413,6 @@ pub fn ml_append_bulk_current(
             l.added = l_added;
             l.flags |= 4;
         }
-        set_last_buffer(b);
-        set_last_line(l_count);
-        set_last_chunk(chunk_idx);
-        set_last_chunk_line(chunk_start_line);
 
         let mut heap_buf = Vec::new();
         let line_slice: &[u8] = if len <= stack_buf.len() {
@@ -3726,15 +3432,6 @@ pub fn ml_append_bulk_current(
             sha256_update(h, line_slice);
         }
         l_count += 1;
-        {
-            let l = lines_mut(&mut buf);
-            chunk_idx = l.chunk_count - 1;
-            if last_buffer() == b && last_chunk() == chunk_idx {
-                chunk_start_line = last_chunk_line();
-            } else {
-                chunk_start_line = l_count - l.chunks_cap_mut()[chunk_idx as usize].lines + 1;
-            }
-        }
         handle = ml_find_live(&mut buf, l_count, 0x13)?;
         l_high = lines_mut(&mut buf).high;
         l_added = lines_mut(&mut buf).added;
@@ -3748,7 +3445,6 @@ pub fn ml_append_bulk_current(
         l.added = l_added;
         l.flags |= 4;
     }
-    clear_last_buffer();
 
     if ml_append_live(&mut buf, l_count, b"\0", 1) == 0 {
         return None;
@@ -3782,8 +3478,7 @@ pub fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Opti
     l.count = line_count + 1;
     l.flags = (l.flags & !1) | 4;
     l.number = 0;
-    l.chunk_count = -1;
-    clear_last_buffer();
+    l.drop_chunks();
     Some(line_count)
 }
 
@@ -3806,7 +3501,7 @@ mod tests {
             low: 0,
             high: 0,
             added: 0,
-            chunks: core::ptr::null_mut(),
+            chunks: None,
             chunk_capacity: 0,
             chunk_count: 0,
         }
@@ -3909,33 +3604,5 @@ mod tests {
         assert_eq!(super::find_stack_level(&stack, 15), Some(1));
         assert_eq!(super::find_stack_level(&stack, 50), Some(0));
         assert_eq!(super::find_stack_level(&stack, 101), None);
-    }
-
-    #[test]
-    fn chunk_table_helpers() {
-        let mut chunks = [
-            super::Chunk {
-                lines: 100,
-                bytes: 1000,
-            },
-            super::Chunk {
-                lines: 200,
-                bytes: 2500,
-            },
-            super::Chunk {
-                lines: 50,
-                bytes: 500,
-            },
-        ];
-        assert_eq!(super::find_chunk_for_line(&chunks, 1), (0, 1));
-        assert_eq!(super::find_chunk_for_line(&chunks, 101), (1, 101));
-        assert_eq!(
-            super::find_chunk_for_offset(&chunks, 101, 0, 0),
-            (1, 101, 1000)
-        );
-        let new_count = super::coalesce_chunk_after_delete(&mut chunks, 3, 1);
-        assert_eq!(new_count, 2);
-        assert_eq!(chunks[1].lines, 250);
-        assert_eq!(chunks[1].bytes, 3000);
     }
 }

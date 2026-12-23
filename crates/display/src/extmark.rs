@@ -926,7 +926,7 @@ pub unsafe extern "C" fn extmark_splice(
     unsafe {
         let buf = LiveBuffer::from_raw(b).expect("non-null buffer");
         let mut offset = memline::reovim_ml_find_offset(b, row + 1, ptr::null_mut(), true);
-        if offset < 0 && (*lines(buf)).chunks.is_null() {
+        if offset < 0 && (*lines(buf)).chunks.is_none() {
             offset = 0;
         }
         extmark_splice_impl(

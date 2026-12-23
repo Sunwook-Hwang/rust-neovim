@@ -286,7 +286,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_open(b: *mut c_void) -> i32 {
         l.locked = ptr::null_mut();
         l.number = 0;
         l.byte_offset = 0;
-        l.chunks = ptr::null_mut();
+        l.chunks = None;
         l.chunk_count = 0;
         if crate::value::window::host::command_flags_val() & 0x2000 != 0 {
             buf_mut.write(buf::SWAPFILE, 0);
@@ -509,8 +509,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(b: *mut c_void, delete: i32
             reovim_xfree(l.text.cast());
         }
         reovim_xfree(l.stack.cast());
-        reovim_xfree(l.chunks.cast());
-        l.chunks = ptr::null_mut();
+        l.chunks = None;
         l.file = ptr::null_mut();
         let flags = buf_mut.read(buf::FLAGS);
         buf_mut.write(buf::FLAGS, flags & !1);
