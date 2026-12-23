@@ -10,6 +10,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use std::borrow::Cow;
 
 /// Pure Safe Rust helper shifting numbered delete registers `"1..="8` down to `"2..="9`.
 fn shift_delete_register_slots(regs: &mut [YankRegister]) {
@@ -26,18 +27,13 @@ fn build_appended_reg_line(existing: &[u8], suffix: &[u8]) -> XmallocLineBuf {
     out
 }
 
-/// Pure Safe Rust builder for `reovim_str_to_reg` lines: concatenates `prefix` + `segment`
-/// and translates embedded NUL bytes to `\n` (0x0A) per Neovim register encoding.
-fn build_str_to_reg_line(prefix: &[u8], segment: &[u8]) -> XmallocLineBuf {
-    let mut bytes = Vec::with_capacity(prefix.len() + segment.len());
-    bytes.extend_from_slice(prefix);
-    bytes.extend_from_slice(segment);
-    for byte in &mut bytes {
-        if *byte == 0 {
-            *byte = b'\n';
-        }
+/// The bytes of `segment` as a register keeps them: a NUL is a `\n`.
+fn build_str_to_reg_line(segment: &[u8]) -> Cow<'_, [u8]> {
+    if !segment.contains(&0) {
+        return Cow::Borrowed(segment);
     }
-    XmallocLineBuf::from_vec(bytes)
+    let translate = |&byte: &u8| if byte == 0 { b'\n' } else { byte };
+    Cow::Owned(segment.iter().map(translate).collect())
 }
 
 /// Pure Safe Rust builder joining register lines with `\n` separators (and trailing `\n` when
@@ -829,23 +825,25 @@ export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,
                 end+=if *text.add(end)==0 {1} else {crate::utf8::reovim_utf_ptr2len_len(text.add(end),(length-end) as i32) as usize};
             }
             let line_length=end-start;max_width=max_width.max(width as usize);
-            let prefix_slice = if append {
-                line_number -= 1;
-                let prev = *lines.add(line_number);
-                core::slice::from_raw_parts(prev.data, prev.size)
-            } else {
-                &[][..]
-            };
             let seg_slice = if line_length > 0 {
                 core::slice::from_raw_parts(text.add(start), line_length)
             } else {
                 &[][..]
             };
-            let built = build_str_to_reg_line(prefix_slice, seg_slice);
-            let size = built.len();
-            let copy = built.into_xmalloc_cstr();
-            if append {crate::input::free((*lines.add(line_number)).data.cast());append=false;}
-            *lines.add(line_number)=ApiString {data:copy,size};
+            let built = build_str_to_reg_line(seg_slice);
+            if append {
+                // The line grows in place: a register that collects many pieces copies each once.
+                append = false;
+                line_number -= 1;
+                let line = &mut *lines.add(line_number);
+                let size = line.size + built.len();
+                line.data = host::reallocate(line.data.cast(), size + 1).cast();
+                ptr::copy_nonoverlapping(built.as_ptr(), line.data.add(line.size), built.len());
+                *line.data.add(size) = 0;
+                line.size = size;
+            } else {
+                *lines.add(line_number) = ApiString { data: duplicate(&built), size: built.len() };
+            }
             start+=line_length+1;line_number+=1;
         }
     }
@@ -1365,8 +1363,7 @@ mod tests {
         let appended = build_appended_reg_line(b"foo", b"bar");
         assert_eq!(appended.as_slice(), b"foobar");
 
-        let converted = build_str_to_reg_line(b"pre\0", b"a\0b");
-        assert_eq!(converted.as_slice(), b"pre\na\nb");
+        assert_eq!(&*build_str_to_reg_line(b"a\0b\0"), b"a\nb\n");
 
         let charwise = join_register_lines(&[b"one", b"two", b"three"], false);
         assert_eq!(charwise.as_slice(), b"one\ntwo\nthree");
