@@ -5,13 +5,14 @@
 //! longer be trusted (it changed on disk, or `:w` is about to overwrite it), `embed` puts every
 //! line into data blocks, as `ml_preserve()` does.
 //!
-//! The swap tree mirrors the span tree: root block 1, then a node per group, then a node per chunk.
-//! A changed chunk is written to free blocks, never over the blocks the root on disk refers to, and
+//! The swap tree mirrors the span tree: root block 1, then a node per node of the span tree.
+//! What changed is written to free blocks, never over the blocks the root on disk refers to, and
 //! the root is written last. A process killed at any point therefore leaves the previous image or
 //! the new one. One edit costs one data run and the nodes above it.
 
-use super::{BLOCK_LINES, LargeFileStore, LineSpan, SpanChunk, SpanGroup, Tracked};
+use super::{BLOCK_LINES, LargeFileStore, LineSpan};
 use crate::memline::{DATA, DATA_HEADER_BYTES, Entry, POINTER, POINTER_HEADER_BYTES};
+use crate::sum_tree::{Kids, Node};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
@@ -127,18 +128,11 @@ struct DataRun {
     lines: i32,
 }
 
-/// What the swap file holds for one `SpanChunk`.
+/// What the swap file holds for one node of the span tree.
 #[derive(Default)]
-pub(super) struct ChunkImage {
+pub(super) struct SpanImage {
+    /// The data blocks of the spans; empty for a node above other nodes.
     runs: HashMap<Vec<Piece>, DataRun>,
-    /// Held so that the blocks are retired when the image is replaced.
-    _nodes: Vec<BlockRun>,
-    entry: Option<Entry>,
-}
-
-/// What the swap file holds for one `SpanGroup`.
-#[derive(Default)]
-pub(super) struct GroupImage {
     /// Held so that the blocks are retired when the image is replaced.
     _nodes: Vec<BlockRun>,
     entry: Option<Entry>,
@@ -238,7 +232,7 @@ fn node_capacity(page: usize) -> usize {
     ((page - POINTER_HEADER_BYTES) / ENTRY_BYTES).min(usize::from(u16::MAX))
 }
 
-/// One pass over changed chunks, writing to the swap file.
+/// One pass over changed nodes, writing to the swap file.
 struct Writer<'a> {
     swap: &'a File,
     page: usize,
@@ -289,7 +283,7 @@ impl Writer<'_> {
         Some(entries)
     }
 
-    fn plan(&self, chunk: &SpanChunk) -> Vec<Planned> {
+    fn plan(&self, spans: &[LineSpan]) -> Vec<Planned> {
         let mut plan = Vec::new();
         let mut open: Vec<(Piece, usize)> = Vec::new();
         let mut bytes = 0u64;
@@ -299,7 +293,7 @@ impl Writer<'_> {
             }
             *bytes = 0;
         };
-        for (si, span) in chunk.spans.iter().enumerate() {
+        for (si, span) in spans.iter().enumerate() {
             match span {
                 LineSpan::Owned(page) if page.len() > 0 => {
                     open.push((Piece::Page(page.version), si));
@@ -345,10 +339,10 @@ impl Writer<'_> {
         plan
     }
 
-    fn write_data(&mut self, chunk: &SpanChunk, pieces: &[(Piece, usize)]) -> Option<DataRun> {
+    fn write_data(&mut self, spans: &[LineSpan], pieces: &[(Piece, usize)]) -> Option<DataRun> {
         let mut lines = Lines::default();
         for (piece, si) in pieces {
-            match (piece, &chunk.spans[*si]) {
+            match (piece, &spans[*si]) {
                 (Piece::Original { start, count }, _) => {
                     self.store
                         .for_each_original_line(*start, *count, |line| lines.push(line))?;
@@ -369,11 +363,11 @@ impl Writer<'_> {
         })
     }
 
-    /// Returns whether the chunk is complete; if not, the step budget ran out. Runs written so far
-    /// stay in the chunk's image and the next step continues after them.
-    fn sync_chunk(&mut self, chunk: &mut SpanChunk) -> Option<bool> {
-        let mut image = std::mem::take(&mut chunk.image);
-        let plan = self.plan(chunk);
+    /// Returns whether the image is complete; if not, the step budget ran out. Runs written so far
+    /// stay in the image and the next step continues after them.
+    fn sync_spans(&mut self, spans: &[LineSpan], node_image: &mut SpanImage) -> Option<bool> {
+        let mut image = std::mem::take(node_image);
+        let plan = self.plan(spans);
         let mut runs = HashMap::with_capacity(plan.len());
         let mut entries = Vec::with_capacity(plan.len());
         for planned in &plan {
@@ -394,10 +388,10 @@ impl Writer<'_> {
                 Some(run) => run,
                 None if self.written >= STEP_BYTES => {
                     image.runs.extend(runs);
-                    chunk.image = image;
+                    *node_image = image;
                     return Some(false);
                 }
-                None => self.write_data(chunk, pieces)?,
+                None => self.write_data(spans, pieces)?,
             };
             entries.push(Entry {
                 number: run.blocks.first,
@@ -409,51 +403,81 @@ impl Writer<'_> {
         }
         let mut nodes = Vec::new();
         let entry = self.pack(entries, 1, &mut nodes)?.pop();
-        chunk.image = ChunkImage {
+        *node_image = SpanImage {
             runs,
             _nodes: nodes,
             entry,
         };
-        chunk.spans.changed = false;
         Some(true)
     }
 
-    fn sync_group(&mut self, group: &mut SpanGroup) -> Option<bool> {
-        for chunk in group.chunks.untracked_mut() {
-            if chunk.spans.changed && (self.written >= STEP_BYTES || !self.sync_chunk(chunk)?) {
-                return Some(false);
+    /// Brings the image of a node up to date. Returns whether it is complete.
+    fn sync_node(&mut self, node: &mut Node<LineSpan>) -> Option<bool> {
+        if !node.changed {
+            return Some(true);
+        }
+        if self.written >= STEP_BYTES {
+            return Some(false);
+        }
+        match &mut node.kids {
+            Kids::Items(spans) => {
+                if !self.sync_spans(spans, &mut node.note)? {
+                    return Some(false);
+                }
+            }
+            Kids::Nodes(below) => {
+                let Some(entries) = self.sync_nodes(below)? else {
+                    return Some(false);
+                };
+                let mut nodes = Vec::new();
+                let entry = self.pack(entries, 1, &mut nodes)?.pop();
+                node.note = SpanImage {
+                    runs: HashMap::new(),
+                    _nodes: nodes,
+                    entry,
+                };
             }
         }
-        let entries = group.chunks.iter().filter_map(|c| c.image.entry).collect();
-        let mut nodes = Vec::new();
-        let entry = self.pack(entries, 1, &mut nodes)?.pop();
-        group.image = GroupImage {
-            _nodes: nodes,
-            entry,
-        };
-        group.chunks.changed = false;
+        node.changed = false;
         Some(true)
     }
 
-    fn sync_groups(
+    /// The entries of `nodes`, or `Some(None)` if the step budget ran out.
+    fn sync_nodes(&mut self, nodes: &mut [Node<LineSpan>]) -> Option<Option<Vec<Entry>>> {
+        let mut entries = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            if !self.sync_node(node)? {
+                return Some(None);
+            }
+            entries.extend(node.note.entry);
+        }
+        Some(Some(entries))
+    }
+
+    fn sync_root(
         &mut self,
-        groups: &mut Tracked<SpanGroup>,
+        root: &mut Node<LineSpan>,
         root_nodes: &mut Vec<BlockRun>,
     ) -> Option<bool> {
-        for group in groups.untracked_mut() {
-            if group.chunks.changed && !self.sync_group(group)? {
-                return Some(false);
-            }
-        }
-        let entries = groups.iter().filter_map(|g| g.image.entry).collect();
+        let entries = match &mut root.kids {
+            Kids::Nodes(below) => self.sync_nodes(below)?,
+            Kids::Items(spans) => self
+                .sync_spans(spans, &mut root.note)?
+                .then(|| root.note.entry.into_iter().collect()),
+        };
+        let Some(entries) = entries else {
+            return Some(false);
+        };
         let mut nodes = Vec::new();
         let entries = self.pack(entries, node_capacity(self.page), &mut nodes)?;
-        let root = encode_node(&entries, self.page);
         self.swap
-            .write_all_at(&root, ROOT_BLOCK as u64 * self.page as u64)
+            .write_all_at(
+                &encode_node(&entries, self.page),
+                ROOT_BLOCK as u64 * self.page as u64,
+            )
             .ok()?;
         *root_nodes = nodes;
-        groups.changed = false;
+        root.changed = false;
         Some(true)
     }
 }
@@ -467,29 +491,22 @@ impl LargeFileStore {
     /// Forgets the image: the buffer has a new, empty swap file.
     pub(super) fn reset_swap(&mut self) {
         self.swap = SwapImage::new();
-        for group in self.spans.groups.iter_mut() {
-            group.image = GroupImage::default();
-            for chunk in group.chunks.iter_mut() {
-                chunk.image = ChunkImage::default();
-                chunk.spans.changed = true;
-            }
-        }
+        self.spans.for_each_node(|node| {
+            node.note = SpanImage::default();
+            node.changed = true;
+        });
     }
 
     /// Writes up to about `STEP_BYTES` of what changed since the last complete image.
     ///
-    /// Costs O(groups + changed text). Once `embed` was given it stays in force: the original
+    /// Costs O(log spans + changed text). Once `embed` was given it stays in force: the original
     /// stays unusable.
     pub(super) fn sync_swap_step(&mut self, swap: &Path, page: usize, embed: bool) -> SwapStep {
         if embed && !self.swap.embed {
             self.swap.embed = true;
-            for group in self.spans.groups.iter_mut() {
-                for chunk in group.chunks.iter_mut() {
-                    chunk.spans.changed = true;
-                }
-            }
+            self.spans.for_each_node(|node| node.changed = true);
         }
-        if !self.spans.groups.changed {
+        if !self.spans.root().changed {
             return SwapStep::Done(self.swap.pool.end);
         }
         let file = match self.swap.file.take() {
@@ -499,7 +516,7 @@ impl LargeFileStore {
                 Err(_) => return SwapStep::Failed,
             },
         };
-        let mut groups = std::mem::take(&mut self.spans.groups);
+        let mut spans = std::mem::take(&mut self.spans);
         let mut image = std::mem::replace(&mut self.swap, SwapImage::new());
         let done = Writer {
             swap: &file,
@@ -509,13 +526,13 @@ impl LargeFileStore {
             store: self,
             written: 0,
         }
-        .sync_groups(&mut groups, &mut image.root_nodes);
+        .sync_root(spans.root_mut(), &mut image.root_nodes);
         if done == Some(true) {
             image.pool.reuse_retired();
         }
         image.file = done.is_some().then_some(file);
         let end = image.pool.end;
-        self.spans.groups = groups;
+        self.spans = spans;
         self.swap = image;
         match done {
             Some(true) => SwapStep::Done(end),
@@ -593,7 +610,7 @@ mod tests {
             let indexed = index_fd_streaming(file.as_raw_fd(), 0, text.len() as u64, false, false)
                 .expect("indexed file");
             let mut store = LargeFileStore::from_indexed(1, indexed);
-            store.delete_range(store.total_lines, store.total_lines);
+            store.delete_range(store.total_lines(), store.total_lines());
             store
         }
     }

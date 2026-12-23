@@ -43,5 +43,6 @@ pub mod memfile;
 pub mod memline;
 pub mod parallel_search;
 pub mod paths;
+mod sum_tree;
 pub mod undo;
 pub mod upcalls;
