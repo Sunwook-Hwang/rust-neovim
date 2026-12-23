@@ -2731,6 +2731,7 @@ pub struct SynCluster {
     upper: Vec<u8>,
     list: Option<IdList>,
 }
+#[derive(Clone)]
 struct KeywordEntry {
     name: std::ffi::CString,
     syn: SpSyn,
@@ -4459,104 +4460,128 @@ impl KeywordListState {
     }
 }
 
-fn syn_list_keywords(key: usize, id: i32, ic: bool, mut did_header: bool, hl_id: i32) -> bool {
-    with_store(key, |store| {
-        let table = if ic {
-            &store.keywords_ic
+fn syn_list_keywords(entries: &[KeywordEntry], id: i32, mut did_header: bool, hl_id: i32) -> bool {
+    let mut prev = KeywordListState::default();
+    for entry in entries {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        let force_newline = prev.needs_newline(
+            entry.flags,
+            entry.syn.cont_in_list.as_ref(),
+            entry.next_list.as_ref(),
+        );
+        let outlen = if force_newline {
+            0
         } else {
-            &store.keywords
+            entry.name.as_bytes().len() as i32
         };
-        if table.is_empty() {
-            return did_header;
+        if list_header(did_header, outlen, id, force_newline) {
+            prev.reset();
         }
-        let mut prev = KeywordListState::default();
-        for entries in table.chains() {
-            if reovim_base::editor_globals::got_int() {
-                break;
+        did_header = true;
+        if prev.contained != entry.flags & 1 {
+            syn_hf::puts_hl(c"contained", hl_id, false);
+            syn_hf::putchar(32);
+            prev.contained = entry.flags & 1;
+        }
+        if !id_list_opt_ptr_eq(entry.syn.cont_in_list.as_ref(), prev.containedin.as_ref()) {
+            put_id_list(
+                c"containedin",
+                entry.syn.cont_in_list.as_deref().unwrap_or(&[]),
+                hl_id,
+            );
+            syn_hf::putchar(32);
+            prev.containedin = entry.syn.cont_in_list.clone();
+        }
+        if !id_list_opt_ptr_eq(entry.next_list.as_ref(), prev.next.as_ref()) {
+            put_id_list(
+                c"nextgroup",
+                entry.next_list.as_deref().unwrap_or(&[]),
+                hl_id,
+            );
+            syn_hf::putchar(32);
+            prev.next = entry.next_list.clone();
+            if entry.flags & 0x80 != 0 {
+                syn_hf::puts_hl(c"skipnl", hl_id, false);
+                syn_hf::putchar(32);
+                prev.skipnl = entry.flags & 0x80;
             }
-            for entry in entries.iter().rev() {
-                if reovim_base::editor_globals::got_int() {
-                    break;
-                }
-                if i32::from(entry.syn.id) != id {
-                    continue;
-                }
-                let force_newline = prev.needs_newline(
-                    entry.flags,
-                    entry.syn.cont_in_list.as_ref(),
-                    entry.next_list.as_ref(),
-                );
-                let outlen = if force_newline {
-                    0
-                } else {
-                    entry.name.as_bytes().len() as i32
-                };
-                if list_header(did_header, outlen, id, force_newline) {
-                    prev.reset();
-                }
-                did_header = true;
-                if prev.contained != entry.flags & 1 {
-                    syn_hf::puts_hl(c"contained", hl_id, false);
-                    syn_hf::putchar(32);
-                    prev.contained = entry.flags & 1;
-                }
-                if !id_list_opt_ptr_eq(entry.syn.cont_in_list.as_ref(), prev.containedin.as_ref()) {
-                    put_id_list(
-                        c"containedin",
-                        entry.syn.cont_in_list.as_deref().unwrap_or(&[]),
-                        hl_id,
-                    );
-                    syn_hf::putchar(32);
-                    prev.containedin = entry.syn.cont_in_list.clone();
-                }
-                if !id_list_opt_ptr_eq(entry.next_list.as_ref(), prev.next.as_ref()) {
-                    put_id_list(
-                        c"nextgroup",
-                        entry.next_list.as_deref().unwrap_or(&[]),
-                        hl_id,
-                    );
-                    syn_hf::putchar(32);
-                    prev.next = entry.next_list.clone();
-                    if entry.flags & 0x80 != 0 {
-                        syn_hf::puts_hl(c"skipnl", hl_id, false);
-                        syn_hf::putchar(32);
-                        prev.skipnl = entry.flags & 0x80;
-                    }
-                    if entry.flags & 0x100 != 0 {
-                        syn_hf::puts_hl(c"skipwhite", hl_id, false);
-                        syn_hf::putchar(32);
-                        prev.skipwhite = entry.flags & 0x100;
-                    }
-                    if entry.flags & 0x200 != 0 {
-                        syn_hf::puts_hl(c"skipempty", hl_id, false);
-                        syn_hf::putchar(32);
-                        prev.skipempty = entry.flags & 0x200;
-                    }
-                }
-                syn_hf::msg_outtrans(&entry.name, 0, false);
+            if entry.flags & 0x100 != 0 {
+                syn_hf::puts_hl(c"skipwhite", hl_id, false);
+                syn_hf::putchar(32);
+                prev.skipwhite = entry.flags & 0x100;
+            }
+            if entry.flags & 0x200 != 0 {
+                syn_hf::puts_hl(c"skipempty", hl_id, false);
+                syn_hf::putchar(32);
+                prev.skipempty = entry.flags & 0x200;
             }
         }
-        did_header
-    })
-    .unwrap_or(did_header)
+        syn_hf::msg_outtrans(&entry.name, 0, false);
+    }
+    did_header
 }
-fn syn_list_one(id: i32, syncing: bool, link_only: bool) {
+/// Where the items of each group are, so that listing all groups reads every item once.
+struct GroupItems {
+    /// Positions in the pattern list, in order.
+    patterns: HashMap<i32, Vec<i32>>,
+    /// Keywords in the order of their tables, without and with ignoring case.
+    keywords: [HashMap<i32, Vec<KeywordEntry>>; 2],
+}
+
+impl GroupItems {
+    fn of(key: usize, syncing: bool) -> Self {
+        let mut patterns = HashMap::<_, Vec<_>>::new();
+        with_patterns(key, |pats| {
+            for (index, pat) in (0..).zip(pats).filter(|(_, pat)| pat.syncing == syncing) {
+                patterns
+                    .entry(i32::from(pat.syn.id))
+                    .or_default()
+                    .push(index);
+            }
+        });
+        let keywords = with_store(key, |store| {
+            [&store.keywords, &store.keywords_ic].map(|table| {
+                let mut groups = HashMap::<_, Vec<_>>::new();
+                for entry in table.chains().flat_map(|chain| chain.iter().rev()) {
+                    let group = groups.entry(i32::from(entry.syn.id)).or_default();
+                    group.push(entry.clone());
+                }
+                groups
+            })
+        });
+        Self {
+            patterns,
+            keywords: keywords.unwrap_or_default(),
+        }
+    }
+}
+
+fn syn_list_one(id: i32, items: &GroupItems, syncing: bool, link_only: bool) {
     let block = window_block();
     let key = block_key(block);
     let mut did_header = false;
     let hl_id = syn_hf::directory_highlight();
     if !syncing {
-        did_header = syn_list_keywords(key, id, false, false, hl_id);
-        did_header = syn_list_keywords(key, id, true, did_header, hl_id);
+        for groups in &items.keywords {
+            if let Some(entries) = groups.get(&id) {
+                did_header = syn_list_keywords(entries, id, did_header, hl_id);
+            }
+        }
     }
     let pat_len = with_patterns(key, |pats| pats.len() as i32);
     let mut index = 0;
-    while index < pat_len && !reovim_base::editor_globals::got_int() {
-        let pat = with_patterns(key, |pats| pats[index as usize].clone());
-        if i32::from(pat.syn.id) != id || pat.syncing != syncing {
-            index += 1;
+    for &position in items.patterns.get(&id).map_or(&[][..], Vec::as_slice) {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        // The rest of a region was listed with its first start pattern.
+        if position < index {
             continue;
         }
+        index = position;
+        let pat = with_patterns(key, |pats| pats[index as usize].clone());
         list_header(did_header, 0, id, true);
         did_header = true;
         syn_hf::set_last_matchgroup(0);
@@ -4678,11 +4703,12 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                     syn_hf::puts(c"\nsyncing on items");
                     syn_print_sync_info(sync, true);
                 }
+                let items = GroupItems::of(block_key(window_block()), true);
                 let mut id = 1;
                 while id <= crate::highlight_group::group_count()
                     && !reovim_base::editor_globals::got_int()
                 {
-                    syn_list_one(id, true, false);
+                    syn_list_one(id, &items, true, false);
                     id += 1;
                 }
             } else if sync.minlines == 0 {
@@ -4702,12 +4728,13 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
         syn_hf::title(c"\n--- Syntax items ---");
         let text = line.text();
         let mut pos = 0usize;
+        let items = GroupItems::of(block_key(window_block()), false);
         if ends_command(line.byte(0)) {
             let mut id = 1;
             while id <= crate::highlight_group::group_count()
                 && !reovim_base::editor_globals::got_int()
             {
-                syn_list_one(id, false, false);
+                syn_list_one(id, &items, false, false);
                 id += 1;
             }
             let cluster_len = with_clusters(block_key(window_block()), |c| c.len() as i32);
@@ -4734,7 +4761,7 @@ fn syn_cmd_list(args: &mut crate::value::abi_types::Exarg, syncing: i32) {
                         if id == 0 {
                             syn_hf::error(syn_hf::SynError::NoSuchGroup, line.tail(pos));
                         } else {
-                            syn_list_one(id, false, true);
+                            syn_list_one(id, &items, false, true);
                         }
                     }
                 }
