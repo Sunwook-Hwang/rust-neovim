@@ -75,6 +75,11 @@ fn format_error_cstr<'a>(buf: &'a mut [u8; 1025], fmt: &[u8], arg: ErrorArg<'_>)
     CStr::from_bytes_until_nul(&buf[..=pos]).unwrap_or(c"")
 }
 
+/// Formats the one `%d`, `%i`, `%ld` or `%lld` of `fmt` as `number`.
+pub(crate) fn format_number<'a>(buf: &'a mut [u8; 1025], fmt: &[u8], number: i64) -> &'a CStr {
+    format_error_cstr(buf, fmt, ErrorArg::Signed(number))
+}
+
 /// Emits a Vimscript error message on the editor main thread.
 #[inline]
 pub(crate) fn emit_error(msg: &CStr) {

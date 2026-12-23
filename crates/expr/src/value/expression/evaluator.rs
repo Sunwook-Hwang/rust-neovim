@@ -5045,15 +5045,15 @@ pub(crate) fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
         let msg = crate::value::typval_retired::reovim_value_translate(
             c"msgpackdump() argument, index %i".as_ptr().cast(),
         );
-        let mut buf = [0u8; b"msgpackdump() argument, index \0".len() * 4 + 65];
+        let mut buf = [0u8; 1025];
         let tmpl = CStr::from_ptr(msg.cast()).to_bytes();
         for (index, item) in safe_tv::ListIter::from_val(&args[0]).enumerate() {
-            let _ = eval_host::format_single_i32_template_into(&mut buf, tmpl, index as i32);
+            let label = safe_tv::format_number(&mut buf, tmpl, index as i64);
             if parser::encoding::encode(
                 &frame,
                 ptr::addr_of_mut!(packer).cast(),
                 ptr::from_ref(item).cast_mut(),
-                buf.as_ptr(),
+                label.as_ptr().cast(),
                 3,
             ) == 0
             {
@@ -6244,6 +6244,7 @@ pub mod eval_host {
         crate::value::window::host::curwin_live()
             .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
     }
+    pub(crate) use crate::allocation::reovim_free_block as free_block;
     pub(crate) use crate::autocmd::context::{
         reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
     };
@@ -6252,46 +6253,22 @@ pub mod eval_host {
     pub(crate) use crate::regex::{
         reovim_reg_submatch as submatch_string, reovim_reg_submatch_list as submatch_list,
     };
+    pub(crate) use crate::storage::memline::reovim_ml_get_buf as get_buffer_line;
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
     pub(crate) use crate::value::control::reovim_value_bool_checked as bool_check;
-    pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
-    pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
-    pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
-    pub(crate) use vars::reovim_vars_complete as variable_completion;
-    pub(crate) use vars::reovim_vars_set as set_var;
-    /// Pure Safe Rust formatter for a single `%d` integer template into a NUL-terminated buffer.
-    pub(super) fn format_single_i32_template_into(out: &mut [u8], tmpl: &[u8], val: i32) -> usize {
-        if out.is_empty() {
-            return 0;
-        }
-        let limit = out.len() - 1;
-        let mut pos = 0usize;
-        let mut push = |chunk: &[u8]| {
-            let take = chunk.len().min(limit.saturating_sub(pos));
-            out[pos..pos + take].copy_from_slice(&chunk[..take]);
-            pos += take;
-        };
-        if let Some(idx) = tmpl.windows(2).position(|w| w == b"%d") {
-            push(&tmpl[..idx]);
-            let num = val.to_string();
-            push(num.as_bytes());
-            push(&tmpl[idx + 2..]);
-        } else {
-            push(tmpl);
-        }
-        out[pos] = 0;
-        pos
-    }
-    pub(crate) use crate::allocation::reovim_free_block as free_block;
-    pub(crate) use crate::storage::memline::reovim_ml_get_buf as get_buffer_line;
     pub(crate) use crate::value::control::{
         reovim_value_check_buffer as check_buffer_arg, reovim_value_check_lnum as check_lnum_arg,
     };
+    pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
+    pub(crate) use parser::reovim_check_luafunc_name as lua_name_check;
     pub(crate) use parser::reovim_encode_tv2string as encode_string;
     pub(crate) use parser::{
         reovim_encode_init_lrstate as list_reader_init, reovim_encode_read_from_list as list_read,
     };
+    pub(crate) use userfunc::reovim_user_emsg_funcname as function_error;
     pub(crate) use userfunc::reovim_user_translated_function_exists as translated_exists;
+    pub(crate) use vars::reovim_vars_complete as variable_completion;
+    pub(crate) use vars::reovim_vars_set as set_var;
 }
 
 pub mod direct {
@@ -6335,19 +6312,6 @@ mod plain_name_tests {
             key: ptr::null_mut(),
         };
         assert!(is_empty_slot(&null_item));
-    }
-
-    #[test]
-    fn format_single_i32_template_into_formats_and_truncates_safely() {
-        let mut buf = [0xAAu8; 32];
-        let n = eval_host::format_single_i32_template_into(&mut buf, b"item %d!", -42);
-        assert_eq!(&buf[..n], b"item -42!");
-        assert_eq!(buf[n], 0);
-
-        let mut tiny = [0xAAu8; 6];
-        let n2 = eval_host::format_single_i32_template_into(&mut tiny, b"idx=%d", 12345);
-        assert_eq!(n2, 5);
-        assert_eq!(&tiny[..6], b"idx=1\0");
     }
 
     #[test]
