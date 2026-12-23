@@ -2,8 +2,8 @@
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
 use super::{
-    buffers, commands, config, early, globals_retired, main_retired as host,
-    params::StartupParams as Params, remote, scan, windows,
+    buffers, commands, config, early, main_retired as host, params::StartupParams as Params,
+    remote, scan, windows,
 };
 use crate::{
     environment::stdpaths::appname_is_valid,
@@ -358,11 +358,7 @@ unsafe fn configure(params: &mut Params, fname: *mut c_char) {
         if reovim_base::editor_globals::silent_mode() {
             reovim_base::option_values::UPDATETIME.set(1);
         }
-        let p_shada = *globals_retired::p_shada
-            .get()
-            .cast_const()
-            .cast::<*const c_char>();
-        if *p_shada != 0 {
+        if reovim_base::option_values::SHADA.first_byte() != 0 {
             shada_read_everything(ptr::null(), false, true);
             host::startup_time_msg(c"reading ShaDa");
         }

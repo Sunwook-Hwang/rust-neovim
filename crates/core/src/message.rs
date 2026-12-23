@@ -1670,8 +1670,9 @@ fn verbose_open() -> i32 {
         && !host::verbose_opened().load(core::sync::atomic::Ordering::Relaxed)
     {
         host::verbose_opened().store(true, core::sync::atomic::Ordering::Relaxed);
-        let path = host::read_global(host::verbose_file());
-        // SAFETY: `path` is the live NUL-terminated `p_vfile` option string.
+        let verbose_file = reovim_base::option_values::VERBOSEFILE.read();
+        let path = verbose_file.as_ptr().cast();
+        // SAFETY: `path` is NUL-terminated and valid while `verbose_file` is held.
         let stream = unsafe {
             let stream = retired::os_fopen(path, c"a".as_ptr().cast());
             if stream.is_null() {
@@ -5738,8 +5739,7 @@ pub mod host {
 
     #[inline]
     pub(super) fn has_verbose_file() -> bool {
-        let ptr = read_global(verbose_file());
-        !ptr.is_null() && read_global(ptr) != 0
+        reovim_base::option_values::VERBOSEFILE.first_byte() != 0
     }
 
     #[inline]

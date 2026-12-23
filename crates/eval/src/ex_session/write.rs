@@ -49,10 +49,6 @@ impl WriteCommand {
 pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
     // SAFETY: Caller guarantees `argument`, editor globals, and filesystem services are valid.
     unsafe {
-        let view_dir = crate::startup::globals_retired::p_vdir
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
         let exarg = argument.cast::<Exarg>();
         let no_highlight_search = reovim_base::editor_globals::no_hlsearch();
         let command = WriteCommand::from_cmdidx((*exarg).cmdidx);
@@ -77,8 +73,9 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
         } else {
             command.default_filename().as_ptr().cast()
         };
-        if using_directory && !super::retired::os_isdir(*view_dir) {
-            super::retired::vim_mkdir_emsg(*view_dir, 0o755);
+        let view_dir = reovim_base::option_values::VIEWDIR.read();
+        if using_directory && !super::retired::os_isdir(view_dir.as_ptr().cast()) {
+            super::retired::vim_mkdir_emsg(view_dir.as_ptr().cast(), 0o755);
         }
         let raw_file = super::retired::open_exfile(
             filename.cast_mut(),

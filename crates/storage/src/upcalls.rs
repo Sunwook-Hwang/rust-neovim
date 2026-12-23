@@ -167,7 +167,7 @@ unsafe extern "C-unwind" {
         file: *mut *mut *mut u8,
         flags: i32,
     ) -> i32;
-    pub fn reovim_upcall_l2_path_option_var(opt_idx: i32) -> *const c_void;
+
     pub safe fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool;
     pub safe fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
     pub fn reovim_upcall_l2_path_mb_strcmp_ic(ic: bool, a: *const u8, b: *const u8) -> i32;

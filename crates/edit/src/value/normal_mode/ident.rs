@@ -483,16 +483,14 @@ pub fn reovim_nv_ident(cap: &mut Command) {
         )
         .read(reovim_state::typed_refs::buf::KEYWORD_PROGRAM)
         .cast_const();
-        let kp = CStr::from_ptr(
-            if *local == 0 {
-                *crate::value::normal_mode::host::keywordprg()
-            } else {
-                local
-            }
-            .cast(),
-        )
-        .to_bytes()
-        .to_vec();
+        let kp = if *local == 0 {
+            reovim_base::option_values::KEYWORDPRG
+                .read()
+                .to_bytes()
+                .to_vec()
+        } else {
+            CStr::from_ptr(local.cast()).to_bytes().to_vec()
+        };
         let bang = kp == b":help!";
         let help = matches!(kp.as_slice(), b"" | b":he" | b":help" | b":help!");
         let ex = kp.starts_with(b":");

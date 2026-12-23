@@ -1601,18 +1601,6 @@ pub mod filename_native {
             reovim_base::editor_globals::ESCAPE_CHARS
         }
     }
-    pub(crate) fn grep_program() -> *const *mut u8 {
-        crate::startup::globals_retired::p_gp
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
-    pub(crate) fn make_program() -> *const *mut u8 {
-        crate::startup::globals_retired::p_mp
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
     pub(crate) fn context() -> *mut ScriptContext {
         crate::startup::globals_retired::current_sctx
             .get()
@@ -1778,12 +1766,6 @@ pub(crate) mod ui_native {
             crate::command::dispatch::NativeModifiers,
             split
         ))
-    }
-    pub(crate) fn runtimepath() -> *const *mut u8 {
-        crate::startup::globals_retired::p_rtp
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
     }
     pub(crate) fn detach(channel: u64, force: bool, error: *mut ApiError) {
         // SAFETY: `nvim__chan_set_detach` runs on the editor main thread with valid `error`.

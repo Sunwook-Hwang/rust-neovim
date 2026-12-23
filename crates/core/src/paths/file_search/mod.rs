@@ -232,14 +232,8 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
         .cast::<[u8; MAXPATHL]>())
     .cast(),
     alpha: isalpha,
-    path: crate::startup::globals_retired::p_path
-        .get()
-        .cast_const()
-        .cast::<*mut u8>(),
-    cdpath: crate::startup::globals_retired::p_cdpath
-        .get()
-        .cast_const()
-        .cast::<*mut u8>(),
+    path: &reovim_base::option_values::PATH,
+    cdpath: &reovim_base::option_values::CDPATH,
     local: fs_local_path,
     suffixes: fs_suffixes,
     expand: fs_expand_env_esc,

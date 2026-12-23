@@ -503,9 +503,12 @@ pub(crate) fn reovim_filter_command(
         let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
         let input_bytes = (!input.is_null()).then(|| CStr::from_ptr(input.cast()).to_bytes());
         let output_bytes = (!output.is_null()).then(|| CStr::from_ptr(output.cast()).to_bytes());
-        let shell_redir = CStr::from_ptr((*native::shell_redir()).cast()).to_bytes();
+        let shell_redir = reovim_base::option_values::SHELLREDIR.read();
+        let shell_redir = shell_redir.to_bytes();
         let shell = FilterShell::detect(shell_tail, cfg!(unix));
-        let pipe_offset = if matches!(shell, FilterShell::NonUnix) && **native::shell_quote() == 0 {
+        let pipe_offset = if matches!(shell, FilterShell::NonUnix)
+            && reovim_base::option_values::SHELLQUOTE.first_byte() == 0
+        {
             find_filter_pipe_offset(cmd_bytes, |rest| {
                 super::ex_cmds_retired::rem_backslash(rest.as_ptr())
             })

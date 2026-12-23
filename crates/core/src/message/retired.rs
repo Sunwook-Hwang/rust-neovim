@@ -271,12 +271,6 @@ pub mod host_fns {
         &super::REDIR_COL
     }
     #[inline(always)]
-    pub(crate) fn verbose_file() -> *const *const u8 {
-        crate::upcalls_options::reovim_upcall_opt_p_vfile_ptr()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn previous_verbose_kind() -> &'static AtomicPtr<u8> {
         &super::PRE_VERBOSE_KIND
     }

@@ -13,8 +13,7 @@ use reovim_base::utf8proc::{casefold_into, grapheme_break_stateful};
 
 #[inline]
 pub fn ignore_case() -> bool {
-    // SAFETY: `reovim_upcall_l2_path_option_var(0)` returns the valid `p_fic` option slot.
-    unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(0).cast::<i32>()) != 0 }
+    reovim_base::option_values::FILEIGNORECASE.get()
 }
 
 /// Returns `true` if `c` is a path separator (`/` or, when `BACKSLASH` is set, `\`).

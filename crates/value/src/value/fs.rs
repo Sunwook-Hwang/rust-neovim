@@ -478,7 +478,7 @@ pub(super) fn f_haslocaldir(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
 }
 filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_what:i32)->(),{
     let mut found: *mut u8 = ptr::null_mut();
-    let mut path = retired::fs_search_path();
+    let global_path = reovim_base::option_values::PATH.read(); let mut path = retired::fs_local_path(); if path.is_null() || *path == 0 { path = global_path.as_ptr().cast(); }
     let mut count = 1i32;
     let mut first = true;
     let mut error = false;

@@ -1757,12 +1757,14 @@ fn file_expression(
             reovim_set_vim_var_string(idx, text, -1);
         }
         adopt_option_context(if patch { 2 } else { 1 });
+        let expression = if patch {
+            &reovim_base::option_values::PATCHEXPR
+        } else {
+            &reovim_base::option_values::DIFFEXPR
+        }
+        .read();
         let result = parser::reovim_eval_expr_ext(
-            if patch {
-                *retired::var_runtime_host::patch_expr()
-            } else {
-                *retired::var_runtime_host::diff_expr()
-            },
+            expression.as_ptr().cast_mut().cast(),
             ptr::null_mut(),
             true,
         );

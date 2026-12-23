@@ -78,12 +78,7 @@ fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
         let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(patch, true, true);
         #[cfg(unix)]
         let directory = enter_tempdir();
-        if **crate::startup::globals_retired::p_pex
-            .get()
-            .cast_const()
-            .cast::<*const u8>()
-            != 0
-        {
+        if reovim_base::option_values::PATCHEXPR.first_byte() != 0 {
             // The argument may have changed during directory handling.
             #[cfg(unix)]
             let patch = if full.is_null() { (*e).arg } else { full };

@@ -1,7 +1,7 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{
-    reovim_upcall_l2_path_option_var, reovim_upcall_l2_path_regexec_ic,
-    reovim_upcall_l3_regex_free_program, reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
+    reovim_upcall_l2_path_regexec_ic, reovim_upcall_l3_regex_free_program,
+    reovim_upcall_l3_vim_regcomp, reovim_upcall_l4e_t_chartab,
 };
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
@@ -234,7 +234,7 @@ pub unsafe fn matches(
         } else {
             *prog
         };
-        let ic = !p.is_null() && *reovim_upcall_l2_path_option_var(0).cast::<i32>() != 0;
+        let ic = !p.is_null() && reovim_base::option_values::FILEIGNORECASE.get();
         let ok = !p.is_null()
             && if dirs != 0 {
                 reovim_upcall_l2_path_regexec_ic(&mut p, ic, full)

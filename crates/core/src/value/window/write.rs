@@ -1350,9 +1350,9 @@ fn buf_write(
                 || reovim_base::option_values::BACKUP.get()
                 || reovim_base::option_values::PATCHMODE.first_byte() != 0;
             if do_backup
-                && **super::WRITE_BACKUP_SKIP != 0
+                && reovim_base::option_values::BACKUPSKIP.first_byte() != 0
                 && super::host::write_skip_file(
-                    CStr::from_ptr((*super::WRITE_BACKUP_SKIP).cast()),
+                    &reovim_base::option_values::BACKUPSKIP.read(),
                     (!short_name.is_null()).then(|| CStr::from_ptr(short_name.cast())),
                     (!full_name.is_null()).then(|| CStr::from_ptr(full_name.cast())),
                 )

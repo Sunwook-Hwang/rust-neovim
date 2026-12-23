@@ -67,7 +67,6 @@ pub(super) extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
     // SAFETY: `l` is a valid `list_T*` (or null) on the editor main thread.
     unsafe { crate::value::typval_retired::entry_tv_list_unref(l.cast()) }
 }
-use crate::options::option_retired::p_vfile;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped;
 
 /// `IOSIZE`
@@ -431,10 +430,6 @@ pub mod life {
         crate::startup::globals_retired::caught_stack
             .get()
             .cast::<*mut Exception>()
-    }
-    #[inline(always)]
-    pub(crate) fn verbose_file() -> *const *const u8 {
-        (&raw const p_vfile).cast()
     }
     #[inline(always)]
     pub(crate) fn io() -> *mut u8 {

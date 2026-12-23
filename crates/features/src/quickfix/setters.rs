@@ -327,7 +327,8 @@ fn set_lines(s: &mut Stack, index: i32, what: DictRef<'_>, di: &mut DictItem, ac
     }
     // SAFETY: `s` and `di` are valid main-thread refs; `p_efm_ptr` is initialized.
     unsafe {
-        let mut format = *retired::p_efm_ptr();
+        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
+        let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
         if let Some(efm) = what.find("efm") {
             let Some(ptr) = efm.as_str_ptr() else {
                 return 0;

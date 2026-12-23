@@ -23,12 +23,8 @@ pub(crate) const STRING_OPTION_INDICES: *const i32 =
 pub(crate) const BACKSPACE: *mut *mut u8 = crate::options::retired::p_bs.get().cast();
 /// `&p_breakat`
 pub(crate) const BREAKAT: *mut *mut u8 = crate::options::retired::p_breakat.get().cast();
-/// `&p_hlg`
-pub(crate) const HELP_LANGUAGE: *mut *mut u8 = (crate::options::retired::p_hlg.get()).cast();
 /// `&p_km`
 pub(crate) const KEYMODEL: *mut *mut u8 = crate::options::retired::p_km.get().cast();
-/// `&p_vfile`
-pub(crate) const VERBOSE_FILE: *mut *mut u8 = crate::options::retired::p_vfile.get();
 /// `&p_cot`
 pub(crate) const COMPLETE_OPTIONS: *mut *mut u8 = crate::options::retired::p_cot.get().cast();
 /// `e_backupext_and_patchmode_are_equal`
@@ -71,8 +67,6 @@ pub(crate) const SPELL_VALUES: &[&CStr] = crate::options::retired::OPT_SPO_VALUE
 pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().cast_const().cast();
 /// `&p_mousescroll`
 pub(crate) const MOUSE_SCROLL: *mut *mut u8 = crate::options::retired::p_mousescroll.get().cast();
-/// `&p_shada`
-pub(crate) const SHADA: *mut *mut u8 = crate::options::retired::p_shada.get().cast();
 /// `&p_lcs`
 pub(crate) const LISTCHARS: *mut *mut u8 = crate::options::retired::p_lcs.get().cast();
 /// `&p_fcs`
@@ -117,12 +111,6 @@ pub(crate) const BUFFER_STRINGS_BEFORE_CINO: *const usize =
 /// `reovim_buffer_strings_after_cino`
 pub(crate) const BUFFER_STRINGS_AFTER_CINO: *const usize =
     crate::options::retired::BUFFER_STRINGS_AFTER_CINO.as_ptr();
-/// `&p_tags`
-pub(crate) const TAGS_GLOBAL: *mut *mut u8 = (crate::options::retired::p_tags.get()).cast();
-/// `&p_path`
-pub(crate) const PATH_GLOBAL: *mut *mut u8 = (crate::options::retired::p_path.get()).cast();
-/// `&p_kp`
-pub(crate) const KEYWORD_PROGRAM: *mut *mut u8 = crate::options::retired::p_kp.get().cast();
 /// `&p_bg`
 pub(crate) const BACKGROUND: *mut *mut u8 = crate::options::retired::p_bg.get().cast();
 /// `&p_fenc`
@@ -181,12 +169,6 @@ pub(crate) const SHORT_MESSAGE: *const *mut u8 =
     (crate::options::retired::p_shm.get().cast_const()).cast();
 /// `reovim_paste_globals`
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
-/// `&p_cedit`
-pub(crate) const CMDLINE_EDIT_OPTION: *const *mut u8 =
-    crate::options::retired::p_cedit.get().cast_const().cast();
-/// `&p_ep`
-pub(crate) const EQUAL_PROGRAM_GLOBAL: *const *mut u8 =
-    crate::options::retired::p_ep.get().cast_const().cast();
 /// `&p_ffu`
 pub(crate) const FIND_FUNCTION_GLOBAL: *const *mut u8 =
     (crate::options::retired::p_ffu.get().cast_const()).cast();

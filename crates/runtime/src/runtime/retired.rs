@@ -132,7 +132,7 @@ pub(super) fn set_current_sctx(ctx: ScriptContext) {
 
 #[inline]
 pub(super) fn wildignore_is_empty() -> bool {
-    with_cstr_global(&crate::startup::globals_retired::p_wig, CStr::is_empty)
+    reovim_base::option_values::WILDIGNORE.first_byte() == 0
 }
 
 #[inline]
@@ -142,27 +142,17 @@ pub(super) fn cpo_has_c() -> bool {
 
 #[inline]
 pub(super) fn with_rtp<R>(f: impl FnOnce(&CStr) -> R) -> R {
-    with_cstr_global(&crate::startup::globals_retired::p_rtp, f)
+    f(&reovim_base::option_values::RUNTIMEPATH.read())
 }
 
 #[inline]
 pub(super) fn with_pp<R>(f: impl FnOnce(&CStr) -> R) -> R {
-    with_cstr_global(&crate::startup::globals_retired::p_pp, f)
+    f(&reovim_base::option_values::PACKPATH.read())
 }
 
 #[inline]
 pub(super) fn rtp_cstring() -> std::ffi::CString {
     with_rtp(CStr::to_owned)
-}
-
-#[inline]
-pub(super) fn rtp_ptr() -> *const u8 {
-    read_global(&crate::startup::globals_retired::p_rtp)
-}
-
-#[inline]
-pub(super) fn pp_ptr() -> *const u8 {
-    read_global(&crate::startup::globals_retired::p_pp)
 }
 
 #[cfg(windows)]

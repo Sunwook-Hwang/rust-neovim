@@ -354,32 +354,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_expand_env_save_opt(
     unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
 }
 
-/// Runs shell command and captures output for `reovim-storage::paths::wildcard`.
-/// Returns pointer to the `var` field of an option
-/// (`0=fic, 1=wig, 2=su, 3=path, 4=cdpath, 5=regexpengine, 6=maxmempattern`).
-#[unsafe(export_name = "reovim_upcall_l2_path_option_var")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_option_var(which: i32) -> *const c_void {
-    use crate::options::ids::{
-        K_OPT_CDPATH, K_OPT_FILEIGNORECASE, K_OPT_PATH, K_OPT_SUFFIXES, K_OPT_WILDIGNORE,
-    };
-    // SAFETY: `opt_idx` is a verified option constant or valid option name.
-    unsafe {
-        let opt_idx = match which {
-            0 => K_OPT_FILEIGNORECASE,
-            1 => K_OPT_WILDIGNORE,
-            2 => K_OPT_SUFFIXES,
-            3 => K_OPT_PATH,
-            4 => K_OPT_CDPATH,
-            5 => crate::options::lookup::reovim_find_option(c"regexpengine".as_ptr().cast()),
-            _ => crate::options::lookup::reovim_find_option(c"maxmempattern".as_ptr().cast()),
-        };
-        let opt = crate::options::retired::get_option(opt_idx);
-        *opt.cast::<u8>()
-            .add(crate::options::OPTION_VAR)
-            .cast::<*const c_void>()
-    }
-}
-
 /// Checks multibyte `mb_isalpha` for `reovim-storage::paths::tree`.
 #[unsafe(export_name = "reovim_upcall_l2_path_mb_isalpha")]
 pub extern "C-unwind" fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool {

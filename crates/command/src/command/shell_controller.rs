@@ -203,8 +203,9 @@ pub(crate) fn reovim_do_bang(
             reovim_base::editor_globals::set_bangredo(false);
         }
         let mut local_cmd = Vec::new();
-        let command = if **sub::shell_quote() != 0 {
-            let quote = CStr::from_ptr((*sub::shell_quote()).cast()).to_bytes();
+        let command = if reovim_base::option_values::SHELLQUOTE.first_byte() != 0 {
+            let quote = reovim_base::option_values::SHELLQUOTE.read();
+            let quote = quote.to_bytes();
             let prev = if (*sub::previous()).is_null() {
                 b"".as_slice()
             } else {

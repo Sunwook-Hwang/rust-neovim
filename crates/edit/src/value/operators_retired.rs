@@ -105,7 +105,6 @@ use crate::message::retired::msg::msg;
 use crate::message::retired::msg::msg_keep;
 use crate::message::retired::msg::msg_start;
 pub(crate) use crate::message::retired::msg::msgmore;
-pub(crate) use crate::options::option_retired::c_get_equalprg as get_equalprg;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 pub(crate) use crate::storage::change::retired::appended_lines_mark;
@@ -1223,8 +1222,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ops_vvcol(
 
 pub(crate) use stuffnumReadbuff as reovim_ops_stuffnum;
 
-pub(crate) use get_equalprg as reovim_ops_equalprg;
-
 pub(crate) fn reovim_ops_is_command_key(c: i32) -> bool {
     c == K_COMMAND
 }
@@ -1508,15 +1505,7 @@ pub(crate) mod ops_hf {
     pub(crate) fn buf_fp() -> usize {
         BUF_P_FP
     }
-    #[inline(always)]
-    pub(crate) fn formatprg() -> *const *const u8 {
-        crate::startup::globals_retired::p_fp
-            .get()
-            .cast_const()
-            .cast::<*const u8>()
-    }
     pub(crate) use super::get_last_leader_offset as last_leader_offset;
-    pub(crate) use super::reovim_ops_equalprg as equalprg;
     pub(crate) use super::reovim_ops_stuffnum as stuffnum;
     pub(crate) use super::stuffReadbuff as stuff;
     pub(crate) use super::stuffcharReadbuff as stuffchar;

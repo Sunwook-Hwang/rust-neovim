@@ -198,7 +198,7 @@ unsafe extern "C" fn reovim_add_pack_start_dir(
 fn in_packages(name: Option<&CStr>, flags: i32, callback: Callback, cookie: *mut c_void) -> i32 {
     let name_ptr = name.map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     reovim_do_in_path(
-        super::retired::pp_ptr(),
+        reovim_base::option_values::PACKPATH.read().as_ptr().cast(),
         c"".as_ptr().cast(),
         name_ptr,
         flags,

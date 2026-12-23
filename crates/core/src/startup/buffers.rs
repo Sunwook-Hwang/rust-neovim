@@ -1,7 +1,7 @@
 //! Open command-line buffers, tags, stdin and error lists.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{globals_retired, main_retired as host};
+use super::main_retired as host;
 use crate::{
     upcalls_features::reovim_upcall_feat_qf_init as qf_init,
     upcalls_l2::reovim_upcall_l2_readfile as readfile,
@@ -12,7 +12,7 @@ use crate::{
         buflist_new, handle_swap_exists, open_buffer, set_buflisted, set_curbuf,
     },
 };
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{CStr, c_int};
 use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, buf};
 
@@ -36,23 +36,13 @@ pub(super) fn handle_quickfix(edit_type: c_int, file: Option<&CStr>) {
     }
     // SAFETY: Main-thread startup quickfix initialization with valid option pointers.
     unsafe {
-        let p_ef = *globals_retired::p_ef
-            .get()
-            .cast_const()
-            .cast::<*mut c_char>();
-        let p_efm = *globals_retired::p_efm
-            .get()
-            .cast_const()
-            .cast::<*mut c_char>();
-        let p_menc = *globals_retired::p_menc
-            .get()
-            .cast_const()
-            .cast::<*mut c_char>();
-        let ef = if p_ef.is_null() {
-            b"[NULL]" as &[u8]
-        } else {
-            core::ffi::CStr::from_ptr(p_ef).to_bytes()
-        };
+        let errorfile = reovim_base::option_values::ERRORFILE.read();
+
+        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
+
+        let makeencoding = reovim_base::option_values::MAKEENCODING.read();
+
+        let ef = errorfile.to_bytes();
         let mut msg = Vec::with_capacity(6 + ef.len());
         msg.extend_from_slice(b"cfile ");
         msg.extend_from_slice(ef);
@@ -60,11 +50,11 @@ pub(super) fn handle_quickfix(edit_type: c_int, file: Option<&CStr>) {
         crate::message::copy_fixed_message(&mut title, &msg);
         if qf_init(
             ptr::null_mut(),
-            p_ef.cast(),
-            p_efm.cast(),
+            errorfile.as_ptr().cast_mut().cast(),
+            errorformat.as_ptr().cast_mut().cast(),
             1,
             title.as_ptr().cast(),
-            p_menc.cast(),
+            makeencoding.as_ptr().cast_mut().cast(),
         ) < 0
         {
             crate::message::msg_putchar(i32::from(b'\n'));

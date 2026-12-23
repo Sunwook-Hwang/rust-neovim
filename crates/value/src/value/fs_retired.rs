@@ -66,21 +66,11 @@ pub(super) fn fs_io_error(format: &core::ffi::CStr, error: i32, name: Option<&co
     }
 }
 
-pub(super) fn fs_search_path() -> *const u8 {
-    let bp = crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
+/// The buffer's own `'path'`, null or empty when the global value applies.
+pub(super) fn fs_local_path() -> *const u8 {
+    crate::value::window::host::curbuf_live().map_or(ptr::null(), |b| {
         b.read(reovim_base::typed_refs::buf::PATH).cast_const()
-    });
-    // SAFETY: `bp` is null or a valid NUL-terminated `b_p_path`; `p_path` is the main-thread global `'path'` string pointer.
-    unsafe {
-        if !bp.is_null() && *bp != 0 {
-            bp
-        } else {
-            *crate::startup::globals_retired::p_path
-                .get()
-                .cast_const()
-                .cast::<*const u8>()
-        }
-    }
+    })
 }
 
 pub(super) fn fs_buffer_name() -> *const u8 {

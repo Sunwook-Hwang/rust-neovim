@@ -61,16 +61,8 @@ macro_rules! global_ptr {
 }
 global_ptr!(cell iobuff_ptr, IObuff, u8);
 global_ptr!(cell textlock_ptr, textlock, i32);
-global_ptr!(cell p_efm_ptr, p_efm, *mut u8);
 global_ptr!(cell p_qftf_ptr, p_qftf, *mut u8);
 global_ptr!(cell p_swb_ptr, p_swb, *mut u8);
-global_ptr!(cell p_ef_ptr, p_ef, *mut u8);
-global_ptr!(cell p_menc_ptr, p_menc, *mut u8);
-global_ptr!(cell p_shq_ptr, p_shq, *mut u8);
-global_ptr!(cell p_sp_ptr, p_sp, *mut u8);
-global_ptr!(cell p_mef_ptr, p_mef, *mut u8);
-global_ptr!(cell p_gp_ptr, p_gp, *mut u8);
-global_ptr!(cell p_gefm_ptr, p_gefm, *mut u8);
 
 #[inline]
 pub(super) fn dict_number_buffer_ptr() -> *mut u8 {

@@ -433,32 +433,84 @@ pub static WRITEDELAY: NumberOption = NumberOption::new();
 pub static BACKUPDIR: StringOption = StringOption::new();
 /// Global `'backupext'` (`p_bex`).
 pub static BACKUPEXT: StringOption = StringOption::new();
+/// Global `'backupskip'` (`p_bsk`).
+pub static BACKUPSKIP: StringOption = StringOption::new();
+/// Global `'cdpath'` (`p_cdpath`).
+pub static CDPATH: StringOption = StringOption::new();
+/// Global `'cedit'` (`p_cedit`).
+pub static CEDIT: StringOption = StringOption::new();
 /// Global `'charconvert'` (`p_ccv`).
 pub static CHARCONVERT: StringOption = StringOption::new();
 /// Global `'cpoptions'` (`p_cpo`).
 pub static CPOPTIONS: StringOption = StringOption::new();
+/// Global `'diffexpr'` (`p_dex`).
+pub static DIFFEXPR: StringOption = StringOption::new();
 /// Global `'directory'` (`p_dir`).
 pub static DIRECTORY: StringOption = StringOption::new();
 /// Global `'encoding'` (`p_enc`).
 pub static ENCODING: StringOption = StringOption::new();
+/// Global `'equalprg'` (`p_ep`).
+pub static EQUALPRG: StringOption = StringOption::new();
+/// Global `'errorfile'` (`p_ef`).
+pub static ERRORFILE: StringOption = StringOption::new();
+/// Global `'errorformat'` (`p_efm`).
+pub static ERRORFORMAT: StringOption = StringOption::new();
 /// Global `'fileencodings'` (`p_fencs`).
 pub static FILEENCODINGS: StringOption = StringOption::new();
 /// Global `'fileformats'` (`p_ffs`).
 pub static FILEFORMATS: StringOption = StringOption::new();
+/// Global `'formatprg'` (`p_fp`).
+pub static FORMATPRG: StringOption = StringOption::new();
+/// Global `'grepformat'` (`p_gefm`).
+pub static GREPFORMAT: StringOption = StringOption::new();
+/// Global `'grepprg'` (`p_gp`).
+pub static GREPPRG: StringOption = StringOption::new();
+/// Global `'helpfile'` (`p_hf`).
+pub static HELPFILE: StringOption = StringOption::new();
+/// Global `'helplang'` (`p_hlg`).
+pub static HELPLANG: StringOption = StringOption::new();
 /// Global `'iconstring'` (`p_iconstring`).
 pub static ICONSTRING: StringOption = StringOption::new();
+/// Global `'keywordprg'` (`p_kp`).
+pub static KEYWORDPRG: StringOption = StringOption::new();
+/// Global `'makeef'` (`p_mef`).
+pub static MAKEEF: StringOption = StringOption::new();
+/// Global `'makeencoding'` (`p_menc`).
+pub static MAKEENCODING: StringOption = StringOption::new();
+/// Global `'makeprg'` (`p_mp`).
+pub static MAKEPRG: StringOption = StringOption::new();
 /// Global `'mkspellmem'` (`p_msm`).
 pub static MKSPELLMEM: StringOption = StringOption::new();
+/// Global `'packpath'` (`p_pp`).
+pub static PACKPATH: StringOption = StringOption::new();
+/// Global `'patchexpr'` (`p_pex`).
+pub static PATCHEXPR: StringOption = StringOption::new();
 /// Global `'patchmode'` (`p_pm`).
 pub static PATCHMODE: StringOption = StringOption::new();
+/// Global `'path'` (`p_path`).
+pub static PATH: StringOption = StringOption::new();
+/// Global `'quoteescape'` (`p_qe`).
+pub static QUOTEESCAPE: StringOption = StringOption::new();
 /// Global `'rulerformat'` (`p_ruf`).
 pub static RULERFORMAT: StringOption = StringOption::new();
+/// Global `'runtimepath'` (`p_rtp`).
+pub static RUNTIMEPATH: StringOption = StringOption::new();
 /// Global `'selection'` (`p_sel`).
 pub static SELECTION: StringOption = StringOption::new();
+/// Global `'shada'` (`p_shada`).
+pub static SHADA: StringOption = StringOption::new();
+/// Global `'shadafile'` (`p_shadafile`).
+pub static SHADAFILE: StringOption = StringOption::new();
 /// Global `'shell'` (`p_sh`).
 pub static SHELL: StringOption = StringOption::new();
 /// Global `'shellcmdflag'` (`p_shcf`).
 pub static SHELLCMDFLAG: StringOption = StringOption::new();
+/// Global `'shellpipe'` (`p_sp`).
+pub static SHELLPIPE: StringOption = StringOption::new();
+/// Global `'shellquote'` (`p_shq`).
+pub static SHELLQUOTE: StringOption = StringOption::new();
+/// Global `'shellredir'` (`p_srr`).
+pub static SHELLREDIR: StringOption = StringOption::new();
 /// Global `'shellxescape'` (`p_sxe`).
 pub static SHELLXESCAPE: StringOption = StringOption::new();
 /// Global `'shellxquote'` (`p_sxq`).
@@ -467,14 +519,24 @@ pub static SHELLXQUOTE: StringOption = StringOption::new();
 pub static SPELLSUGGEST: StringOption = StringOption::new();
 /// Global `'statusline'` (`p_stl`).
 pub static STATUSLINE: StringOption = StringOption::new();
+/// Global `'suffixes'` (`p_su`).
+pub static SUFFIXES: StringOption = StringOption::new();
 /// Global `'tabline'` (`p_tal`).
 pub static TABLINE: StringOption = StringOption::new();
+/// Global `'tags'` (`p_tags`).
+pub static TAGS: StringOption = StringOption::new();
 /// Global `'titleold'` (`p_titleold`).
 pub static TITLEOLD: StringOption = StringOption::new();
 /// Global `'titlestring'` (`p_titlestring`).
 pub static TITLESTRING: StringOption = StringOption::new();
 /// Global `'undodir'` (`p_udir`).
 pub static UNDODIR: StringOption = StringOption::new();
+/// Global `'verbosefile'` (`p_vfile`).
+pub static VERBOSEFILE: StringOption = StringOption::new();
+/// Global `'viewdir'` (`p_vdir`).
+pub static VIEWDIR: StringOption = StringOption::new();
+/// Global `'wildignore'` (`p_wig`).
+pub static WILDIGNORE: StringOption = StringOption::new();
 /// Global `'winbar'` (`p_wbr`).
 pub static WINBAR: StringOption = StringOption::new();
 #[cfg(test)]

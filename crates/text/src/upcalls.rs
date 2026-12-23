@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 
 unsafe extern "C-unwind" {
-    pub fn reovim_upcall_l2_path_option_var(which: i32) -> *const c_void;
+
     pub safe fn reovim_upcall_l5i_os_veryfast_breakcheck();
     pub safe fn reovim_upcall_l5i_os_fast_breakcheck();
     pub fn reovim_upcall_l3_utfc_ptr2len(p: *const u8) -> i32;

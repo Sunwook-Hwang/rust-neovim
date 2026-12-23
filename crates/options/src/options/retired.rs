@@ -22,7 +22,6 @@ pub(crate) use super::option_retired::table::{
     OPT_BKC_VALUES, OPT_BT_VALUES, OPT_COT_VALUES, OPT_DIP_ALGORITHM_VALUES, OPT_DIP_INLINE_VALUES,
     OPT_SCL_VALUES, OPT_SPO_VALUES, OPT_SSOP_VALUES, OPT_TC_VALUES, OPT_VE_VALUES,
 };
-pub(crate) use crate::options::option_retired::p_vfile;
 use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::Rows;
@@ -38,39 +37,28 @@ pub(crate) use crate::startup::globals_retired::p_bg;
 pub(crate) use crate::startup::globals_retired::p_bkc;
 pub(crate) use crate::startup::globals_retired::p_breakat;
 pub(crate) use crate::startup::globals_retired::p_bs;
-use crate::startup::globals_retired::p_cdpath;
-pub(crate) use crate::startup::globals_retired::p_cedit;
 pub(crate) use crate::startup::globals_retired::p_cia;
 pub(crate) use crate::startup::globals_retired::p_cot;
-pub(crate) use crate::startup::globals_retired::p_ep;
 pub(crate) use crate::startup::globals_retired::p_fcs;
 pub(crate) use crate::startup::globals_retired::p_fenc;
 pub(crate) use crate::startup::globals_retired::p_ff;
 pub(crate) use crate::startup::globals_retired::p_ffu;
 pub(crate) use crate::startup::globals_retired::p_flp;
 use crate::startup::globals_retired::p_ft;
-pub(crate) use crate::startup::globals_retired::p_hlg;
 use crate::startup::globals_retired::p_icm;
 pub(crate) use crate::startup::globals_retired::p_isk;
 use crate::startup::globals_retired::p_keymap;
 pub(crate) use crate::startup::globals_retired::p_km;
-pub(crate) use crate::startup::globals_retired::p_kp;
 pub(crate) use crate::startup::globals_retired::p_lcs;
 pub(crate) use crate::startup::globals_retired::p_mouse;
 pub(crate) use crate::startup::globals_retired::p_mousescroll;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_hor;
 pub(crate) use crate::startup::globals_retired::p_mousescroll_vert;
-pub(crate) use crate::startup::globals_retired::p_path;
-use crate::startup::globals_retired::p_pp;
 use crate::startup::globals_retired::p_pumborder;
-use crate::startup::globals_retired::p_rtp;
 pub(crate) use crate::startup::globals_retired::p_sbr;
-pub(crate) use crate::startup::globals_retired::p_shada;
 pub(crate) use crate::startup::globals_retired::p_shm;
 use crate::startup::globals_retired::p_syn;
-pub(crate) use crate::startup::globals_retired::p_tags;
 pub(crate) use crate::startup::globals_retired::p_tc;
-use crate::startup::globals_retired::p_vdir;
 pub(crate) use crate::startup::globals_retired::p_ve;
 pub(crate) use crate::startup::globals_retired::p_vts;
 use crate::startup::globals_retired::p_wim;
@@ -521,12 +509,12 @@ static COMPLETION_VARIABLES: SyncWrap<[*const c_void; 12]> = SyncWrap([
     p_keymap.get().cast_const().cast(),
     reovim_base::option_values::BACKUPDIR.as_ptr().cast(),
     reovim_base::option_values::DIRECTORY.as_ptr().cast(),
-    p_path.get().cast_const().cast(),
-    p_pp.get().cast_const().cast(),
-    p_rtp.get().cast_const().cast(),
-    p_cdpath.get().cast_const().cast(),
-    p_vdir.get().cast_const().cast(),
-    p_tags.get().cast_const().cast(),
+    reovim_base::option_values::PATH.as_ptr().cast(),
+    reovim_base::option_values::PACKPATH.as_ptr().cast(),
+    reovim_base::option_values::RUNTIMEPATH.as_ptr().cast(),
+    reovim_base::option_values::CDPATH.as_ptr().cast(),
+    reovim_base::option_values::VIEWDIR.as_ptr().cast(),
+    reovim_base::option_values::TAGS.as_ptr().cast(),
     reovim_base::option_values::SPELLSUGGEST
         .as_ptr()
         .cast_const()

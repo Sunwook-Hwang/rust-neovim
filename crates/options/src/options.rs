@@ -377,9 +377,13 @@ option_cb!(reovim_did_set_foldmethod, (args:*mut OptionSet) -> *const u8, {
     if crate::upcalls_l2::reovim_upcall_l2_fold_method_diff(window) { crate::upcalls_l2::reovim_upcall_l2_fold_new_level(); }
     ptr::null()
 });
-option_cb!(reovim_did_set_helplang, (_args:*mut OptionSet) -> *const u8, {
-    if !parse::is_valid_helplang(bytes(*HELP_LANGUAGE)) { crate::options::host::invalid_argument() } else { ptr::null() }
-});
+pub extern "C" fn reovim_did_set_helplang(_args: *mut OptionSet) -> *const u8 {
+    if !parse::is_valid_helplang(reovim_base::option_values::HELPLANG.read().to_bytes()) {
+        crate::options::host::invalid_argument()
+    } else {
+        ptr::null()
+    }
+}
 option_cb!(reovim_did_set_highlight, (args:*mut OptionSet) -> *const u8, {
     if bytes(option_text(args)) != bytes(crate::options::host::highlight_initial()) { crate::options::host::unsupported_option() } else { ptr::null() }
 });
@@ -538,7 +542,13 @@ option_cb!(reovim_did_set_spellsuggest, (_args:*mut OptionSet) -> *const u8, {
 });
 option_cb!(reovim_did_set_verbosefile, (_args:*mut OptionSet) -> *const u8, {
     crate::message::reovim_verbose_stop();
-    if **VERBOSE_FILE != 0 && crate::message::reovim_verbose_open() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
+    if reovim_base::option_values::VERBOSEFILE.first_byte() != 0
+        && crate::message::reovim_verbose_open() == 0
+    {
+        crate::options::host::invalid_argument()
+    } else {
+        ptr::null()
+    }
 });
 pub extern "C" fn reovim_did_set_wildmode(_args: *mut OptionSet) -> *const u8 {
     if crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim() == 0 {
@@ -1224,7 +1234,7 @@ fn validate_shada(value: &[u8]) -> Result<(), ShadaError> {
 }
 
 option_cb!(reovim_did_set_shada, (args:*mut OptionSet) -> *const u8, {
-    match validate_shada(bytes(*SHADA)) {
+    match validate_shada(reovim_base::option_values::SHADA.read().to_bytes()) {
         Ok(()) => {}
         Err(ShadaError::IllegalChar(ch)) => {
             return reovim_illegal_char((*args).error, (*args).error_capacity, i32::from(ch));
@@ -1249,7 +1259,7 @@ option_cb!(reovim_did_set_shada, (args:*mut OptionSet) -> *const u8, {
             };
         }
     }
-    if **SHADA!=0 && crate::options::retired::get_shada_parameter(b'\'' as i32)<0 { return c"E528: Must specify a ' value".as_ptr().cast(); }
+    if reovim_base::option_values::SHADA.first_byte()!=0 && crate::options::retired::get_shada_parameter(b'\'' as i32)<0 { return c"E528: Must specify a ' value".as_ptr().cast(); }
     ptr::null()
 });
 option_safe!(reovim_check_chars_options, () -> *const u8, {
@@ -1555,7 +1565,7 @@ export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, {
     if value.is_null() || strnlen(value.cast(), PATH_CAPACITY.saturating_add(1)) > PATH_CAPACITY {
         return ptr::null_mut();
     }
-    let escape = variable == TAGS_GLOBAL.cast() || variable == PATH_GLOBAL.cast();
+    let escape = variable == reovim_base::option_values::TAGS.as_ptr().cast() || variable == reovim_base::option_values::PATH.as_ptr().cast();
     let start = if variable == reovim_base::option_values::SPELLSUGGEST.as_ptr().cast() { c"file:".as_ptr().cast() } else { ptr::null() };
     crate::options::retired::expand_environment(value, crate::options::host::name_buffer(), PATH_CAPACITY, escape, false, start);
     if bytes(crate::options::host::name_buffer()) == bytes(value) { ptr::null_mut() } else { crate::options::host::name_buffer() }
@@ -1904,7 +1914,7 @@ export!(reovim_stropt_remove_dupflags, (value:*mut u8, flags:u32) -> (), {
 export!(reovim_stropt_get_newval, (_next:i32, index:i32, argument:*mut *mut u8, variable:*mut c_void, original:*const u8, operation:*mut i32, flags:u32) -> *mut u8, {
     let mut argument_value = (*argument).add(1);
     let mut op = *operation;
-    let save = if variable == KEYWORD_PROGRAM.cast() && matches!(*argument_value, 0 | b' ') {
+    let save = if variable == reovim_base::option_values::KEYWORDPRG.as_ptr().cast() && matches!(*argument_value, 0 | b' ') {
         let save = argument_value;
         argument_value = c":help".as_ptr().cast_mut().cast();
         save
@@ -4268,7 +4278,7 @@ option_cb!(#[unsafe(no_mangle)] ex_set, (command:*mut c_void) -> (), {
 });
 
 export!(reovim_did_set_cedit, (_arguments:*mut OptionSet) -> *const u8, {
-    let value = *CMDLINE_EDIT_OPTION;
+    let cedit = reovim_base::option_values::CEDIT.read();    let value = cedit.as_ptr().cast_mut().cast::<u8>();
     if *value == 0 { *crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_edit_key() = -1; }
     else {
         let key = reovim_string_to_key(value);
@@ -4291,10 +4301,6 @@ pub extern "C" fn reovim_option_is_global_only(index: i32) -> bool {
 pub extern "C" fn reovim_option_is_window_local(index: i32) -> bool {
     option_single_scope(index, 1)
 }
-option_safe!(reovim_get_equalprg, () -> *mut u8, {
-    let value = load::<*mut u8>(*crate::value::window::host::current_buf(),BUFFER_EQUAL_PROGRAM);
-    if *value == 0 { *EQUAL_PROGRAM_GLOBAL } else { value }
-});
 export!(reovim_get_findfunc, () -> *mut u8, {
     let value = load::<*mut u8>(*crate::value::window::host::current_buf(),BUFFER_FIND_FUNCTION);
     if *value == 0 { *FIND_FUNCTION_GLOBAL } else { value }

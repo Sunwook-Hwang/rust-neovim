@@ -23,27 +23,6 @@ fn name() -> *mut u8 {
 }
 const PATH_SIZE: usize = 4096;
 #[inline(always)]
-fn language() -> *const *mut u8 {
-    crate::startup::globals_retired::p_hlg
-        .get()
-        .cast_const()
-        .cast::<*mut u8>()
-}
-#[inline(always)]
-fn runtime() -> *const *mut u8 {
-    crate::startup::globals_retired::p_rtp
-        .get()
-        .cast_const()
-        .cast::<*mut u8>()
-}
-#[inline(always)]
-fn helpfile() -> *const *mut u8 {
-    crate::startup::globals_retired::p_hf
-        .get()
-        .cast_const()
-        .cast::<*mut u8>()
-}
-#[inline(always)]
 fn modifier_tab() -> i32 {
     crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
         crate::command::dispatch::NativeModifiers,
@@ -429,7 +408,8 @@ pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
     }
     // SAFETY: `files` holds `count` mutable NUL-terminated strings and `helplang` is initialized.
     unsafe {
-        let lang = CStr::from_ptr((*language()).cast()).to_bytes();
+        let lang = reovim_base::option_values::HELPLANG.read();
+        let lang = lang.to_bytes();
         let default_lang = parse_non_en_help_lang(lang);
         let raw_files = core::slice::from_raw_parts(files, count as usize);
         let entries: Vec<&[u8]> = raw_files
@@ -694,15 +674,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             {
                 crate::command::ex_docmd_retired::win_enter(target_win.as_ptr(), true);
             } else {
-                let hf_ptr = *helpfile();
-                let helpfile_exists = !hf_ptr.is_null()
-                    && helpfile_exists_bytes(CStr::from_ptr(hf_ptr.cast()).to_bytes());
-                if !helpfile_exists {
-                    let path = if hf_ptr.is_null() {
-                        b"[NULL]".as_slice()
-                    } else {
-                        CStr::from_ptr(hf_ptr.cast()).to_bytes()
-                    };
+                let helpfile = reovim_base::option_values::HELPFILE.read();
+                let path = helpfile.to_bytes();
+                if !helpfile_exists_bytes(path) {
                     emit_help_error(HelpError::HelpfileNotFound { path });
                     proceed = false;
                 } else {
@@ -1109,7 +1083,11 @@ pub(crate) extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
         let arg_bytes = &initial_bytes[offset..];
         if is_helptags_all(arg_bytes) {
             retired::do_in_path(
-                *runtime(),
+                reovim_base::option_values::RUNTIMEPATH
+                    .read()
+                    .as_ptr()
+                    .cast_mut()
+                    .cast(),
                 c"".as_ptr().cast(),
                 c"doc".as_ptr().cast(),
                 id(16),

@@ -184,7 +184,7 @@ fn opfunc_is_empty() -> bool {
 
 #[inline]
 fn formatprg_is_empty() -> bool {
-    with_option_bytes(&crate::startup::globals_retired::p_fp, <[u8]>::is_empty)
+    reovim_base::option_values::FORMATPRG.first_byte() == 0
 }
 
 #[inline]
@@ -193,7 +193,7 @@ fn with_equalprg_bytes<R>(f: impl FnOnce(&[u8]) -> R) -> R {
     if !local.is_empty() {
         f(local)
     } else {
-        with_option_bytes(&crate::startup::globals_retired::p_ep, f)
+        f(reovim_base::option_values::EQUALPRG.read().to_bytes())
     }
 }
 
@@ -2041,7 +2041,7 @@ fn op_colon(oap: &mut OperatorArguments) {
         if !local_fp.is_empty() {
             stuff(local_fp);
         } else if !formatprg_is_empty() {
-            with_option_bytes(&crate::startup::globals_retired::p_fp, stuff);
+            stuff(reovim_base::option_values::FORMATPRG.read().to_bytes());
         } else {
             stuff(b"fmt");
         }

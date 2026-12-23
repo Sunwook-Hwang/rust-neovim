@@ -464,10 +464,7 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_path_os_expand_wildcards;
     let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32 =
         reovim_display::upcall_exports::reovim_upcall_l2_path_os_expand_wildcards;
-    let _: unsafe extern "C-unwind" fn(i32) -> *const c_void =
-        reovim_storage::upcalls::reovim_upcall_l2_path_option_var;
-    let _: unsafe extern "C-unwind" fn(i32) -> *const c_void =
-        crate::upcall_exports_l2::reovim_upcall_l2_path_option_var;
+
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         reovim_storage::upcalls::reovim_upcall_l2_path_mb_isalpha;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
@@ -492,8 +489,6 @@ const _: () = {
 };
 
 const _: () = {
-    let _: unsafe extern "C-unwind" fn(i32) -> *const c_void =
-        reovim_text::upcalls::reovim_upcall_l2_path_option_var;
     let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
         reovim_text::upcalls::reovim_upcall_l3_utfc_ptr2len;
     let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =

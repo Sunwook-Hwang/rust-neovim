@@ -465,7 +465,8 @@ pub(crate) fn reovim_tag_help_init(s: &mut State) -> bool {
         } else {
             None
         };
-        let helplang = CStr::from_ptr((*super::retired::p_hlg_ptr()).cast()).to_bytes();
+        let helplang = reovim_base::option_values::HELPLANG.read();
+        let helplang = helplang.to_bytes();
         s.priority = compute_help_lang_priority(&lang, helplang, buf_name);
         true
     }

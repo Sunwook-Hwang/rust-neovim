@@ -38,19 +38,22 @@ fn format_quoted_command(dst: &mut [u8], shq: &[u8], command: &[u8]) -> usize {
 fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
     // SAFETY: Caller passes valid NUL-terminated command and errorfile C strings on the main thread.
     unsafe {
-        let shq = core::ffi::CStr::from_ptr((*retired::p_shq_ptr()).cast()).to_bytes();
+        let shq = reovim_base::option_values::SHELLQUOTE.read();
+        let shq = shq.to_bytes();
         let cmd = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
         let mut len = shq.len() * 2 + cmd.len() + 1;
-        if **retired::p_sp_ptr() != 0 {
-            len += string_len(*retired::p_sp_ptr()) + string_len(file) + 3;
+        if reovim_base::option_values::SHELLPIPE.first_byte() != 0 {
+            len += string_len(reovim_base::option_values::SHELLPIPE.read().as_ptr().cast())
+                + string_len(file)
+                + 3;
         }
         let mut out = vec![0u8; len];
         format_quoted_command(&mut out, shq, cmd);
-        if **retired::p_sp_ptr() != 0 {
+        if reovim_base::option_values::SHELLPIPE.first_byte() != 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_filter_append_redir(
                 out.as_mut_ptr(),
                 len,
-                *retired::p_sp_ptr(),
+                reovim_base::option_values::SHELLPIPE.read().as_ptr().cast(),
                 file,
             );
         }
@@ -66,7 +69,7 @@ fn full_command(command: *const u8, file: *const u8) -> Vec<u8> {
 fn errorfile() -> Option<Vec<u8>> {
     // SAFETY: Option pointers and tempname allocation run on the editor main thread.
     unsafe {
-        if **retired::p_mef_ptr() == 0 {
+        if reovim_base::option_values::MAKEEF.first_byte() == 0 {
             let p = crate::fileio::retired::c_vim_tempname();
             if p.is_null() {
                 crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
@@ -77,7 +80,8 @@ fn errorfile() -> Option<Vec<u8>> {
             crate::allocation::xfree(p.cast());
             return Some(out);
         }
-        let template = CStr::from_ptr((*retired::p_mef_ptr()).cast()).to_bytes();
+        let template = reovim_base::option_values::MAKEEF.read();
+        let template = template.to_bytes();
         let Some(index) = template.windows(2).position(|w| w == b"##") else {
             let mut out = Vec::with_capacity(template.len() + 1);
             out.extend_from_slice(template);
@@ -112,12 +116,11 @@ pub extern "C-unwind" fn reovim_qf_make_internal(cmd: i32) -> i32 {
             return 0;
         }
         let local = *field::<*mut u8>(*crate::value::window::host::current_buf(), LOCAL_GREP);
-        let p = if *local == 0 {
-            *retired::p_gp_ptr()
+        i32::from(if *local == 0 {
+            reovim_base::option_values::GREPPRG.read().to_bytes() == b"internal"
         } else {
-            local
-        };
-        i32::from(CStr::from_ptr(p.cast()).to_bytes() == b"internal")
+            CStr::from_ptr(local.cast()).to_bytes() == b"internal"
+        })
     }
 }
 /// # Safety
@@ -129,10 +132,11 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
             *crate::value::window::host::current_buf(),
         )
         .field(reovim_state::typed_refs::buf::MAKEENCODING);
+        let makeencoding = reovim_base::option_values::MAKEENCODING.read();
         let encoding = if *local != 0 {
             local
         } else {
-            *retired::p_menc_ptr()
+            makeencoding.as_ptr().cast_mut().cast()
         };
         if reovim_qf_make_internal((*e).cmdidx) != 0 {
             super::vimgrep::reovim_qf_vimgrep_native(e);
@@ -168,15 +172,17 @@ pub(crate) fn reovim_qf_make(e: *mut Exarg) {
         let mut cmd = full_command((*e).arg, file.as_ptr());
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd.as_mut_ptr(), 0);
         super::reovim_qf_increment_busy();
+        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
+        let grepformat = reovim_base::option_values::GREPFORMAT.read();
         let format = if IDS[..2].contains(&(*e).cmdidx) {
-            *retired::p_efm_ptr()
+            errorformat.as_ptr().cast_mut().cast()
         } else {
             let local =
                 *field::<*mut u8>(*crate::value::window::host::current_buf(), LOCAL_GREPFORMAT);
             if *local != 0 {
                 local
             } else {
-                *retired::p_gefm_ptr()
+                grepformat.as_ptr().cast_mut().cast()
             }
         };
         let result = command::reovim_qf_command_initialize(

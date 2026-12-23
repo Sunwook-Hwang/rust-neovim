@@ -210,12 +210,13 @@ pub(super) fn reovim_do_in_path_and_pp(
         (OPT, c"pack/*/opt/*/", c"opt/*/", flags),
     ] {
         if flags & bit != 0 {
+            let packpath = reovim_base::option_values::PACKPATH.read();
             for part in [prefix, short] {
                 if done != 0 && flags & ALL == 0 {
                     break;
                 }
                 done |= super::search::reovim_do_in_path(
-                    super::retired::pp_ptr(),
+                    packpath.as_ptr().cast(),
                     part.as_ptr().cast(),
                     raw_name(name),
                     search_flags,

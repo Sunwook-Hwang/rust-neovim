@@ -771,14 +771,6 @@ pub mod var_runtime_host {
         (&raw const reovim_vars_expr_options).cast()
     }
     #[inline(always)]
-    pub(crate) fn diff_expr() -> *mut *mut u8 {
-        globals_retired::p_dex.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn patch_expr() -> *mut *mut u8 {
-        globals_retired::p_pex.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
         c"E474: Invalid argument".as_ptr().cast()
     }

@@ -3,8 +3,7 @@ pub mod boundaries;
 use crate::regex_cache as cache;
 use crate::regex_equivalence as equivalence;
 use crate::upcalls::{
-    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2_path_option_var,
-    reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
+    arabic_shaping as regex_arabic_shaping, reovim_upcall_l2s_ml_get_buf_len as regex_line_len,
     reovim_upcall_l3_regex_input_unicode_property as regex_input_unicode_property,
     reovim_upcall_l3_regex_is_file as regex_is_file,
     reovim_upcall_l3_regex_mark_position as regex_mark_position,
@@ -1723,10 +1722,6 @@ pub(crate) fn clear_previous_sub() {
 pub(crate) fn nfa_engine() -> *const c_void {
     (&raw const NFA_REGENGINE).cast()
 }
-#[inline(always)]
-pub(crate) fn maxmem() -> *const i64 {
-    ptr::null()
-}
 
 #[inline(always)]
 pub(crate) fn time_limit_get() -> *mut u64 {
@@ -1815,10 +1810,7 @@ pub(crate) fn matched_get() -> i32 {
 pub(crate) fn matched_set(v: i32) {
     REOVIM_NFA_MATCH.store(v, Ordering::Relaxed);
 }
-#[inline(always)]
-pub fn option_engine() -> *mut i64 {
-    ptr::null_mut()
-}
+
 #[inline(always)]
 pub(crate) fn compiler_engine_get() -> i32 {
     REGEXP_ENGINE.load(Ordering::Relaxed)
@@ -5487,15 +5479,14 @@ fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool) -> boo
         let mut result = reovim_regex_exec_string(m, line, col, nl);
         (*(*m).prog).in_use = false;
         if (*(*m).prog).engine_number == 0 && result == -1 {
-            let opt_engine = option_engine_ptr();
-            let option = *opt_engine as i32;
+            let option = reovim_base::option_values::REGEXPENGINE.get();
             let flags = (*(*m).prog).re_flags as i32;
             let pattern = (*(*m).prog.cast::<NfaProg>()).pattern;
             let pattern = duplicate(core::slice::from_raw_parts(
                 pattern,
                 garray::string_len(pattern),
             ));
-            *opt_engine = 1;
+            reovim_base::option_values::REGEXPENGINE.set(1);
             entry_vim_regfree((*m).prog);
             report_re_switch(Some(core::ffi::CStr::from_ptr(pattern.cast())));
             (*m).prog = vim_regcomp(pattern, flags);
@@ -5505,7 +5496,7 @@ fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool) -> boo
                 (*(*m).prog).in_use = false;
             }
             free(pattern.cast());
-            *opt_engine = i64::from(option);
+            reovim_base::option_values::REGEXPENGINE.set(option);
         }
         result > 0
     }
@@ -5556,8 +5547,7 @@ fn vim_regexec_multi(
         let mut result = execute_multi(m, win, buf, line, col, time, timeout);
         (*(*m).prog).in_use = false;
         if (*(*m).prog).engine_number == 0 && result == -1 {
-            let opt_engine = option_engine_ptr();
-            let option = *opt_engine as i32;
+            let option = reovim_base::option_values::REGEXPENGINE.get();
             let flags = (*(*m).prog).re_flags as i32;
             let previous = (*m).prog;
             let pattern = (*previous.cast::<NfaProg>()).pattern;
@@ -5565,7 +5555,7 @@ fn vim_regexec_multi(
                 pattern,
                 garray::string_len(pattern),
             ));
-            *opt_engine = 1;
+            reovim_base::option_values::REGEXPENGINE.set(1);
             report_re_switch(Some(core::ffi::CStr::from_ptr(pattern.cast())));
             extmatch_flags_set(3);
             (*m).prog = vim_regcomp(pattern, flags);
@@ -5579,7 +5569,7 @@ fn vim_regexec_multi(
                 (*(*m).prog).in_use = false;
             }
             free(pattern.cast());
-            *opt_engine = i64::from(option);
+            reovim_base::option_values::REGEXPENGINE.set(option);
         }
         result.max(0)
     }
@@ -5946,23 +5936,8 @@ mod breakcheck_tests {
 }
 
 #[inline]
-pub(crate) fn option_engine_ptr() -> *mut i64 {
-    if !option_engine().is_null() {
-        return option_engine();
-    }
-    // SAFETY: L2 path option var 5 returns the `'regexpengine'` option slot on the editor thread.
-    unsafe { reovim_upcall_l2_path_option_var(5).cast_mut().cast() }
-}
-
-#[inline]
 pub(crate) fn maxmem_value() -> i64 {
-    // SAFETY: reads `'maxmempattern'` via L2 upcall when `maxmem()` is null.
-    unsafe {
-        if !maxmem().is_null() {
-            return *maxmem();
-        }
-        *reovim_upcall_l2_path_option_var(6).cast::<i64>()
-    }
+    reovim_base::option_values::MAXMEMPATTERN.get()
 }
 
 #[repr(C)]

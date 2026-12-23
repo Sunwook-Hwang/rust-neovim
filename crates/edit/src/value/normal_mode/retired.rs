@@ -1752,10 +1752,6 @@ pub(crate) mod host_retired {
         globals::p_sbo.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn keywordprg() -> *const *const u8 {
-        globals::p_kp.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn change_events() -> *const crate::value::normal_events::NormalEvents {
         (&raw const NORMAL_EVENTS).cast()
     }

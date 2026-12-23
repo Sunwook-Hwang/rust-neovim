@@ -79,10 +79,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_or_c_free_all_options() {
         crate::options::option_retired::c_free_all_options()
     }
 }
-#[unsafe(export_name = "reovim_upcall_opt_or_c_get_equalprg")]
-pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_equalprg() -> *mut u8 {
-    crate::options::reovim_get_equalprg()
-}
 upcall_opt_host!(reovim_upcall_opt_or_c_get_flp_value, (buffer: *mut c_void) -> *mut u8, crate::options::reovim_get_flp_value);
 #[unsafe(export_name = "reovim_upcall_opt_or_c_get_option")]
 pub extern "C-unwind" fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void {
@@ -222,7 +218,3 @@ pub unsafe extern "C-unwind" fn reovim_upcall_opt_ret_get_fileformat_name(
 }
 upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (value: *mut u8), crate::options::strings::reovim_free_string_option);
 upcall_opt_host!(reovim_upcall_opt_vimrc_found, (filename: *mut u8, environment: *mut u8), crate::options::reovim_vimrc_found);
-#[unsafe(export_name = "reovim_upcall_opt_p_vfile_ptr")]
-pub extern "C-unwind" fn reovim_upcall_opt_p_vfile_ptr() -> *mut *mut u8 {
-    crate::options::option_retired::p_vfile.get()
-}

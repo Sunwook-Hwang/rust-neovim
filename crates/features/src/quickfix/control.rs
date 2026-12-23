@@ -54,7 +54,14 @@ pub(crate) fn reovim_qf_initialize(
                     old = (*list).last;
                 }
             }
-            let format = if format == *retired::p_efm_ptr() && value.is_null() && !buffer.is_null()
+            let format = if ptr::eq(
+                format,
+                reovim_base::option_values::ERRORFORMAT
+                    .read()
+                    .as_ptr()
+                    .cast(),
+            ) && value.is_null()
+                && !buffer.is_null()
             {
                 let local = *buffer.add(BUFFER_FORMAT).cast::<*mut u8>();
                 if *local != 0 { local } else { format }

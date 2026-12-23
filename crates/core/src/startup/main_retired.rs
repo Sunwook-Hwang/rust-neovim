@@ -820,14 +820,7 @@ pub(crate) fn exit_vimleave(pre: bool) {
 }
 
 pub(crate) fn exit_shada_enabled() -> bool {
-    // SAFETY: `p_shada` is a main-thread global string option pointer.
-    unsafe {
-        let p_shada = *globals_retired::p_shada
-            .get()
-            .cast_const()
-            .cast::<*const c_char>();
-        !p_shada.is_null() && *p_shada != 0
-    }
+    reovim_base::option_values::SHADA.first_byte() != 0
 }
 
 pub(crate) fn exit_restore_title() {

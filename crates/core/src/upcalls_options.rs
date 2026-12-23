@@ -27,7 +27,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_or_c_didset_window_options(window: *mut c_void, valid_cursor: bool);
     pub safe fn reovim_upcall_opt_or_c_fish_like_shell() -> bool;
     pub fn reovim_upcall_opt_or_c_free_all_options();
-    pub safe fn reovim_upcall_opt_or_c_get_equalprg() -> *mut u8;
     pub fn reovim_upcall_opt_or_c_get_flp_value(buffer: *mut c_void) -> *mut u8;
     pub safe fn reovim_upcall_opt_or_c_get_option(index: i32) -> *mut c_void;
     pub safe fn reovim_upcall_opt_or_c_get_option_sctx(index: i32) -> *mut OptionContext;
@@ -201,8 +200,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_ret_get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8;
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
-    /// `&p_vfile` ('verbosefile'), which reovim-options defines.
-    pub safe fn reovim_upcall_opt_p_vfile_ptr() -> *mut *mut u8;
 }
 
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
@@ -232,7 +229,6 @@ mod link_test_stubs_split {
         safe:
         reovim_upcall_opt_dump_set_option_copy_stats();
         reovim_upcall_opt_or_c_get_option(i32) -> *mut c_void;
-        reovim_upcall_opt_p_vfile_ptr() -> *mut *mut u8;
         reovim_upcall_opt_reovim_default_fileformat(*const c_void) -> i32;
         reovim_upcall_opt_reovim_set_fileformat(i32, i32, *const c_void);
         reovim_upcall_opt_reovim_set_options_bin(i32, i32, i32, *const c_void);

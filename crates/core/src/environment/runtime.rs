@@ -117,16 +117,14 @@ fn is_complete_runtime_dir(dir: &[u8]) -> bool {
 }
 
 fn installed_path(runtime: bool) -> *mut u8 {
-    // SAFETY: Called on the main thread; `p_hf` and path helpers use valid NUL-terminated buffers.
+    // SAFETY: Called on the main thread; path helpers use valid NUL-terminated buffers.
     unsafe {
-        let p_hf = *crate::startup::globals_retired::p_hf
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
-        let use_help = !p_hf.is_null() && !CStr::from_ptr(p_hf.cast()).to_bytes().contains(&b'$');
+        let helpfile = reovim_base::option_values::HELPFILE.read();
+        let use_help = reovim_base::option_values::HELPFILE.is_initialized()
+            && !helpfile.to_bytes().contains(&b'$');
         let mut exe;
         let path_bytes: &[u8] = if use_help {
-            CStr::from_ptr(p_hf.cast()).to_bytes()
+            helpfile.to_bytes()
         } else {
             exe = vec![0u8; MAXPATHL];
             reovim_vim_get_prefix_from_exepath(exe.as_mut_ptr());

@@ -201,7 +201,8 @@ fn lines(what: DictRef<'_>, di: *mut DictItem, out: &mut DictMut<'_>) -> i32 {
         if di_ref.as_list_ptr().is_none() {
             return 0;
         }
-        let mut format = *retired::p_efm_ptr();
+        let errorformat = reovim_base::option_values::ERRORFORMAT.read();
+        let mut format = errorformat.as_ptr().cast_mut().cast::<u8>();
         if let Some(efm) = what.find("efm") {
             let Some(ptr) = efm.as_str_ptr() else {
                 return 0;

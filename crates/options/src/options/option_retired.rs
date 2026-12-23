@@ -108,7 +108,6 @@ use crate::startup::globals_retired::p_lop;
 use crate::startup::globals_retired::p_mps;
 use crate::startup::globals_retired::p_nf;
 use crate::startup::globals_retired::p_ofu;
-use crate::startup::globals_retired::p_qe;
 use crate::startup::globals_retired::p_spc;
 use crate::startup::globals_retired::p_spf;
 use crate::startup::globals_retired::p_spl;
@@ -154,10 +153,6 @@ static EXPAND_OPTION_START_COL: SyncCell<i32> = SyncCell::new(0);
 static EXPAND_OPTION_NAME: SyncCell<[u8; 5]> = SyncCell::new(*b"t_\0\0\0");
 static EXPAND_OPTION_FLAGS: SyncCell<i32> = SyncCell::new(0);
 static EXPAND_OPTION_APPEND: SyncCell<bool> = SyncCell::new(false);
-
-/// `char *p_vfile = empty_string_option;` ('verbosefile' before options are initialized).
-#[allow(non_upper_case_globals)]
-pub static p_vfile: SyncCell<*mut u8> = SyncCell::new(empty_string_option.get().cast());
 
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,
 /// kOptTtyfast, kOptTermbidi, kOptWindow, kOptShellpipe, kOptShellredir.
@@ -633,7 +628,17 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(3, 0, 10888, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_dia)
     op(3, 0, 10896, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_tsr)
     op(3, 0, 10904, 8, ptr::null(), 0),   // offsetof(buf_T,b_p_tsrfu)
-    op(1, 0, 10608, 8, p_qe.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_qe)
+    op(
+        1,
+        0,
+        10608,
+        8,
+        reovim_base::option_values::QUOTEESCAPE
+            .as_ptr()
+            .cast_const()
+            .cast(),
+        0,
+    ), // offsetof(buf_T,b_p_qe)
     op(2, 229, 9480, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptQuoteescape]) kOptQuoteescape
     op(
         0,

@@ -19,11 +19,6 @@ use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
 use reovim_base::garray::{GArray, reovim_ga_clear_strings};
 use reovim_base::text::halve_with;
 
-const K_OPT_PATH: i32 = 3;
-const K_OPT_CDPATH: i32 = 4;
-
-use super::expand::option_str;
-
 /// Returns `true` if `pat` starts with `./` or `../` (using platform path separators).
 fn is_dot_relative(pat: &[u8], platform: u32) -> bool {
     pat.first() == Some(&b'.')
@@ -56,8 +51,9 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
     // SAFETY: Caller passes `patterns[..count]` of NUL-terminated strings and valid out pointers `num`, `files`.
     unsafe {
         let local = path_local_option();
+        let path = reovim_base::option_values::PATH.read();
         let option = if *local == 0 {
-            option_str(K_OPT_PATH)
+            path.as_ptr().cast_mut().cast()
         } else {
             local
         };
@@ -165,8 +161,16 @@ pub unsafe extern "C-unwind" fn reovim_path_generate(
                             flags,
                             platform,
                             path_local_option(),
-                            option_str(K_OPT_PATH),
-                            option_str(K_OPT_CDPATH),
+                            reovim_base::option_values::PATH
+                                .read()
+                                .as_ptr()
+                                .cast_mut()
+                                .cast(),
+                            reovim_base::option_values::CDPATH
+                                .read()
+                                .as_ptr()
+                                .cast_mut()
+                                .cast(),
                             path_buffer_file(),
                         );
                         expanded_in_path = true;

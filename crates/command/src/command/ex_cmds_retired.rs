@@ -349,18 +349,6 @@ pub(crate) mod substitution_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_substitution_ids[i]
     }
-    pub(crate) fn shell_quote() -> *const *mut u8 {
-        crate::startup::globals_retired::p_shq
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
-    pub(crate) fn shell_redir() -> *const *mut u8 {
-        crate::startup::globals_retired::p_srr
-            .get()
-            .cast_const()
-            .cast::<*mut u8>()
-    }
 }
 
 pub(super) extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {

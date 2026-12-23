@@ -92,13 +92,14 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
             }
             let count = super::retired::tag_fnames_len() as i32;
             if (*n).help_index >= count {
-                if (*n).help_index > count || **super::retired::p_hf_ptr() == 0 {
+                if (*n).help_index > count || reovim_base::option_values::HELPFILE.first_byte() == 0
+                {
                     return 0;
                 }
                 (*n).help_index += 1;
                 crate::text::reovim_text_strlcpy(
                     buf,
-                    *super::retired::p_hf_ptr(),
+                    reovim_base::option_values::HELPFILE.read().as_ptr().cast(),
                     super::files::MAX_PATH - 4,
                 );
                 let tail = crate::paths::path_tail(buf);
@@ -124,10 +125,11 @@ pub(crate) fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut 
                 .cast::<u8>()
                 .add(BUFFER_TAGS)
                 .cast::<*mut u8>();
+            let tags = reovim_base::option_values::TAGS.read();
             let src = if *local != 0 {
-                local
+                local.cast_const()
             } else {
-                *super::retired::p_tags_ptr()
+                tags.as_ptr().cast()
             };
             let len = crate::text::length(src) + 1;
             (*n).tags = crate::regex::alloc(len).cast();

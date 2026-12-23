@@ -213,8 +213,8 @@ fn build_view_file(
 pub(super) fn get_view_file(character: u8) -> Option<CString> {
     let full = crate::value::window::host::curbuf_live()
         .map_or(ptr::null(), |buf| buf.read(buf::FULL_NAME).cast_const());
-    // SAFETY: `full` is null or NUL-terminated; `p_vdir` and `emsg` are live main-thread state.
-    let (view_dir, home_bytes) = unsafe {
+    // SAFETY: `full` is null or NUL-terminated; `emsg` runs on the main thread.
+    let home_bytes = unsafe {
         if full.is_null() {
             let _ = super::retired::emsg(c"E32: No file name".as_ptr().cast());
             return None;
@@ -222,14 +222,10 @@ pub(super) fn get_view_file(character: u8) -> Option<CString> {
         let home = super::retired::home_replace_save_c(ptr::null(), full);
         let home_bytes = bytes(home).to_vec();
         reovim_base::allocation::ops::free(home.cast());
-        let view_dir = *crate::startup::globals_retired::p_vdir
-            .get()
-            .cast_const()
-            .cast::<*const u8>();
-        (bytes(view_dir), home_bytes)
+        home_bytes
     };
     build_view_file(
-        view_dir,
+        reovim_base::option_values::VIEWDIR.read().to_bytes(),
         &home_bytes,
         character,
         PATH_FLAGS,

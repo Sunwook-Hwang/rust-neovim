@@ -387,9 +387,8 @@ fn decode_msgpack_be_uint(bytes: &[u8]) -> u64 {
 fn p_shada_cstr() -> &'static CStr {
     // SAFETY: Main-thread read of global NUL-terminated `p_shada`.
     unsafe {
-        let p = *crate::startup::globals_retired::p_shada
-            .get()
-            .cast::<*mut u8>();
+        let shada = reovim_base::option_values::SHADA.read();
+        let p = shada.as_ptr().cast_mut().cast::<u8>();
         if p.is_null() {
             c""
         } else {
@@ -401,9 +400,8 @@ fn p_shada_cstr() -> &'static CStr {
 fn p_shadafile_cstr() -> Option<&'static CStr> {
     // SAFETY: Main-thread read of global NUL-terminated `p_shadafile`.
     unsafe {
-        let p = *crate::startup::globals_retired::p_shadafile
-            .get()
-            .cast::<*mut u8>();
+        let shadafile = reovim_base::option_values::SHADAFILE.read();
+        let p = shadafile.as_ptr().cast_mut().cast::<u8>();
         (!p.is_null() && *p != 0).then(|| CStr::from_ptr(p.cast()))
     }
 }

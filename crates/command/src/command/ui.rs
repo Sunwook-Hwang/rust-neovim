@@ -158,7 +158,7 @@ pub(crate) fn reovim_ex_connect(e: &mut ExCommand<'_>) {
     }
 }
 pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
-    // SAFETY: `e` is a valid Exarg; `native::runtimepath()` and `runtime` (when non-null) are NUL-terminated.
+    // SAFETY: `e` is a valid Exarg; `reovim_base::option_values::RUNTIMEPATH.as_ptr()` and `runtime` (when non-null) are NUL-terminated.
     unsafe {
         let mut error = empty_error();
         let mut mods = [0u8; 1024];
@@ -180,7 +180,8 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
         if runtime.is_null() {
             super::ex_docmd_retired::reovim_ui_command_error(2, ptr::null());
         } else {
-            let rtp_bytes = CStr::from_ptr((*native::runtimepath()).cast()).to_bytes();
+            let rtp_bytes = reovim_base::option_values::RUNTIMEPATH.read();
+            let rtp_bytes = rtp_bytes.to_bytes();
             let runtime_bytes = CStr::from_ptr(runtime.cast()).to_bytes();
             super::ex_docmd_retired::reovim_ui_command_error(
                 if bytes_contains(rtp_bytes, runtime_bytes) {

@@ -17,14 +17,6 @@ use reovim_base::text::{reovim_text_strlcat, reovim_text_strlcpy};
 use reovim_base::text_unicode::equals;
 
 const EW_KEEPALL: i32 = 0x10;
-const K_OPT_WILDIGNORE: i32 = 1;
-const K_OPT_SUFFIXES: i32 = 2;
-
-#[inline]
-pub(super) fn option_str(opt_idx: i32) -> *mut u8 {
-    // SAFETY: `reovim_upcall_l2_path_option_var` returns a valid pointer to the string option slot.
-    unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(opt_idx).cast::<*mut u8>()) }
-}
 
 /// Maps `EW_*` expand flags to `WILD_*` globpath flags.
 #[inline]
@@ -113,8 +105,8 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
         if ok == 0 || expand & EW_KEEPALL != 0 {
             return ok;
         }
-        let wig = option_str(K_OPT_WILDIGNORE);
-        if *wig != 0 {
+        let wildignore = reovim_base::option_values::WILDIGNORE.read();
+        if !wildignore.is_empty() {
             let mut scratch = vec![0u8; MAXPATHL];
             let mut i = 0;
             while i < *num_files {
@@ -122,7 +114,7 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
                 let mut full =
                     save_full_name_bytes(CStr::from_ptr((*slot).cast()), false, platform);
                 if crate::fileio_patterns::matches_list(
-                    wig,
+                    wildignore.as_ptr().cast_mut().cast(),
                     *slot,
                     full.as_mut_ptr(),
                     scratch.as_mut_ptr(),
@@ -138,10 +130,11 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
         }
         if *num_files > 1 && !reovim_base::editor_globals::got_int() {
             let mut primary = 0;
-            let su = option_str(K_OPT_SUFFIXES);
+            let suffixes = reovim_base::option_values::SUFFIXES.read();
             let list = slice::from_raw_parts_mut(*files, *num_files as usize);
             for i in 0..list.len() {
-                if !reovim_path_match_suffix(list[i], su, platform) {
+                if !reovim_path_match_suffix(list[i], suffixes.as_ptr().cast_mut().cast(), platform)
+                {
                     list[primary..=i].rotate_right(1);
                     primary += 1;
                 }

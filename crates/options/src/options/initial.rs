@@ -45,9 +45,7 @@ option_cb!(reovim_did_set_shellslash,()->*const u8,{
 option_cb!(reovim_set_helplang_default,(language:*const u8)->(),{
     if language.is_null() || lifecycle::reovim_option_was_set(HELP_INDEX) { return; }
     let Some(code) = parse::normalize_helplang(bytes(language)) else { return; };
-    let help_language = crate::startup::globals_retired::p_hlg.get().cast::<*mut u8>();
-    free_option(*help_language);
-    *help_language = duplicate_option_text(&code);
+    reovim_base::option_values::HELPLANG.set(&code);
 });
 option_cb!(reovim_set_init_default_shell,()->(),{
     let shell=crate::environment::access::reovim_os_getenv(c"SHELL".as_ptr().cast());

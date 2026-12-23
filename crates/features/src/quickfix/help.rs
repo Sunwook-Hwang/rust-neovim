@@ -157,10 +157,8 @@ fn directory(list: *mut List, dir: *mut u8, m: &mut Match, lang: Option<&[u8]>) 
 fn runtime(list: *mut List, m: &mut Match, lang: Option<&[u8]>) {
     // SAFETY: `p_rtp` and `NameBuff` are live on the editor main thread; `list` is valid.
     unsafe {
-        let mut p = *crate::startup::globals_retired::p_rtp
-            .get()
-            .cast_const()
-            .cast::<*mut u8>();
+        let runtimepath = reovim_base::option_values::RUNTIMEPATH.read();
+        let mut p = runtimepath.as_ptr().cast_mut().cast::<u8>();
         while *p != 0 && !reovim_base::editor_globals::got_int() {
             options::reovim_copy_option_part(
                 &mut p,

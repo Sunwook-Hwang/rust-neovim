@@ -41,7 +41,6 @@ check_upcall_opt!(
 );
 check_upcall_opt!(reovim_upcall_opt_or_c_fish_like_shell, () -> bool);
 check_upcall_opt!(reovim_upcall_opt_or_c_free_all_options, ());
-check_upcall_opt!(reovim_upcall_opt_or_c_get_equalprg, () -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_flp_value, (*mut c_void) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option, (i32) -> *mut c_void);
 check_upcall_opt!(reovim_upcall_opt_or_c_get_option_sctx, (i32) -> *mut OptionContext);
@@ -142,4 +141,3 @@ check_upcall_opt!(reovim_upcall_opt_reovim_was_set_insecurely, (*mut c_void, i32
 check_upcall_opt!(reovim_upcall_opt_ret_get_fileformat_name, (*mut c_void, i32) -> *mut u8);
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
-check_upcall_opt!(reovim_upcall_opt_p_vfile_ptr, () -> *mut *mut u8);

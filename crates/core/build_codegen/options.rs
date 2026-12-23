@@ -667,9 +667,7 @@ pub fn generate_options_from_lua_with_resolver(
             if is_window_local {
                 entry.insert("var".into(), "ptr::null_mut()".into());
             } else if let Some(varname) = o.get_str("varname") {
-                let expr = if resolver.has_any_statics()
-                    && !resolver.is_sync_cell_static(&varname)
-                    && varname != "p_vfile"
+                let expr = if resolver.has_any_statics() && !resolver.is_sync_cell_static(&varname)
                 {
                     // Typed storage: `p_ai` is `option_values::AUTOINDENT`.
                     format!(
@@ -847,7 +845,7 @@ pub fn render_options_rs(
 }
 
 fn static_mut_ptr_expr(name: &str, resolver: &super::symbol_resolver::DirectSymbolIndex) -> String {
-    if resolver.is_sync_cell_static(name) || (name == "p_vfile" && resolver.has_any_statics()) {
+    if resolver.is_sync_cell_static(name) {
         format!("{name}.get().cast()")
     } else {
         format!("(&raw mut {name}).cast()")
@@ -865,10 +863,6 @@ pub fn render_options_rs_with_resolver(
     for name in variables {
         if let Some(u) = resolver.resolve_static(name) {
             direct_uses.insert(u);
-        } else if name == "p_vfile" && resolver.has_any_statics() {
-            // `p_vfile` lives in `option_retired.rs`, the parent module of
-            // `mod table` where `options_table.rs` is included (`use super::*;`).
-            direct_uses.insert("use super::p_vfile;".to_owned());
         } else {
             extern_vars.push(name.as_str());
         }

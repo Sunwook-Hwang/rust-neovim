@@ -424,13 +424,14 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
             } else {
                 crate::value::window::CLEANUP_B_P_MP
             }));
+            let global = if grep {
+                &reovim_base::option_values::GREPPRG
+            } else {
+                &reovim_base::option_values::MAKEPRG
+            }
+            .read();
             let program = if local.is_empty() {
-                let global_ptr = if grep {
-                    *native::grep_program()
-                } else {
-                    *native::make_program()
-                };
-                CStr::from_ptr(global_ptr.cast()).to_bytes()
+                global.to_bytes()
             } else {
                 local
             };

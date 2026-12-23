@@ -10,6 +10,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
 use reovim_base::allocation::{reovim_xfree, reovim_xmemdupz};
+use reovim_base::option_text::StringOption;
 use reovim_base::text::{
     copy_option_part_bytes, length, skip_to_option_part_offset, strlcpy_bytes,
 };
@@ -33,8 +34,8 @@ pub struct FindCfg {
     pub options: *const core::ffi::c_void,
     pub namebuf: *mut u8,
     pub alpha: Alpha,
-    pub path: *const *mut u8,
-    pub cdpath: *const *mut u8,
+    pub path: &'static StringOption,
+    pub cdpath: &'static StringOption,
     pub local: unsafe extern "C" fn() -> *mut u8,
     pub suffixes: unsafe extern "C" fn() -> *mut u8,
     pub expand: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, bool, bool, *mut u8) -> usize,
@@ -276,7 +277,12 @@ pub unsafe fn reovim_file_search_find_file(
     // SAFETY: Caller passes valid pointers (`p[..size]`, `related`, `file`, `ctx`) and live `FindCfg`.
     unsafe {
         let local = (h.local)();
-        let option = if *local == 0 { *h.path } else { local };
+        let path = h.path.read();
+        let option = if *local == 0 {
+            path.as_ptr().cast_mut().cast()
+        } else {
+            local
+        };
         reovim_file_search_option(
             p,
             size,
@@ -311,7 +317,7 @@ pub unsafe fn reovim_file_search_find_dir(
             size,
             flags,
             1,
-            *h.cdpath,
+            h.cdpath.read().as_ptr().cast_mut().cast(),
             1,
             related,
             c"".as_ptr().cast_mut().cast(),

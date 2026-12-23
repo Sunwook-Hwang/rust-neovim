@@ -98,6 +98,3 @@ pub(crate) const WRITE_OPEN_TRUNCATE: i32 = crate::value::window::eval_retired::
 pub(crate) const WRITE_PATCH_OPEN_FLAGS: i32 = crate::value::window::eval_retired::PATCH_OPEN_FLAGS;
 /// `UV_ENOTSUP`
 pub(crate) const WRITE_SYNC_UNSUPPORTED: i32 = crate::value::window::eval_retired::UV_ENOTSUP;
-/// `&p_bsk`
-pub(crate) const WRITE_BACKUP_SKIP: *mut *mut u8 =
-    crate::value::window::eval_retired::p_bsk.get().cast();

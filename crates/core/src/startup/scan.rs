@@ -2,7 +2,7 @@
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
 use super::{
-    diagnostics, edit_stdin_params, globals_retired,
+    diagnostics, edit_stdin_params,
     main_retired::{self as host, ScanError},
     params::StartupParams,
     parse_number_arg,
@@ -85,15 +85,8 @@ fn fail(kind: ScanError, opt: Option<&CStr>) -> ! {
 }
 
 fn default_shada() {
-    // SAFETY: Main-thread startup access to `p_shadafile` option pointer.
-    unsafe {
-        let p_shadafile = *globals_retired::p_shadafile
-            .get()
-            .cast_const()
-            .cast::<*mut c_char>();
-        if p_shadafile.is_null() || *p_shadafile == 0 {
-            host::scan_set_string(host::K_OPT_SHADAFILE, Some(c"NONE"));
-        }
+    if reovim_base::option_values::SHADAFILE.first_byte() == 0 {
+        host::scan_set_string(host::K_OPT_SHADAFILE, Some(c"NONE"));
     }
 }
 

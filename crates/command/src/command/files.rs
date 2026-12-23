@@ -7,17 +7,12 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::option_text::OptionText;
 use reovim_features::ex_command::ExCommand;
 use reovim_state::typed_refs::buf;
 #[inline(always)]
 fn ids() -> *const i32 {
     super::ex_docmd_retired::reovim_ex_file_ids.as_ptr()
-}
-#[inline(always)]
-fn shada() -> *mut *mut u8 {
-    crate::startup::globals_retired::p_shada
-        .get()
-        .cast::<*mut u8>()
 }
 const ALTERNATE_READ: u8 = 97;
 use super::ranges::cur_buffer as buffer;
@@ -29,13 +24,10 @@ fn id(i: usize) -> i32 {
 }
 pub(crate) fn reovim_ex_shada(e: &mut ExCommand<'_>) {
     let read = e.cmdidx == id(0) || e.cmdidx == id(1);
-    // SAFETY: 'shada' holds NUL-terminated text, and gets its own text back before the return; the
-    // argument is null or NUL-terminated.
+    let _default_shada = (reovim_base::option_values::SHADA.first_byte() == 0)
+        .then(|| reovim_base::option_values::SHADA.override_with(OptionText::copy_of(b"'100")));
+    // SAFETY: The argument is null or NUL-terminated.
     unsafe {
-        let saved = *shada();
-        if *saved == 0 {
-            *shada() = c"'100".as_ptr().cast_mut().cast();
-        }
         if read {
             crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_everything(
                 e.arg,
@@ -45,7 +37,6 @@ pub(crate) fn reovim_ex_shada(e: &mut ExCommand<'_>) {
         } else {
             super::ex_docmd_retired::shada_write_file(e.arg.cast(), e.forceit != 0);
         }
-        *shada() = saved;
     }
 }
 pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {

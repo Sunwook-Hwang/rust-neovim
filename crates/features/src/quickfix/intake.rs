@@ -173,10 +173,11 @@ pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
             *crate::value::window::host::current_buf(),
         )
         .field(reovim_state::typed_refs::buf::MAKEENCODING);
+        let makeencoding = reovim_base::option_values::MAKEENCODING.read();
         let encoding = if *local != 0 {
             local
         } else {
-            *retired::p_menc_ptr()
+            makeencoding.as_ptr().cast_mut().cast()
         };
         let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             *crate::value::window::host::current_win()
@@ -186,8 +187,12 @@ pub(crate) fn reovim_qf_intake_file(e: *mut Exarg) {
         super::reovim_qf_increment_busy();
         let result = command::reovim_qf_command_initialize(
             win,
-            *retired::p_ef_ptr(),
-            *retired::p_efm_ptr(),
+            reovim_base::option_values::ERRORFILE.read().as_ptr().cast(),
+            reovim_base::option_values::ERRORFORMAT
+                .read()
+                .as_ptr()
+                .cast_mut()
+                .cast(),
             i32::from(new_list((*e).cmdidx, 0)),
             command::reovim_qf_command_title(*(*e).cmdlinep),
             encoding,
@@ -275,7 +280,11 @@ pub(crate) fn reovim_qf_intake_buffer(e: *mut Exarg) {
             ptr::null(),
             b,
             ptr::null_mut(),
-            *retired::p_efm_ptr(),
+            reovim_base::option_values::ERRORFORMAT
+                .read()
+                .as_ptr()
+                .cast_mut()
+                .cast(),
             new_list((*e).cmdidx, 1),
             (*e).line1,
             (*e).line2,
@@ -321,7 +330,11 @@ fn expr_core(e: &Exarg, tv: *mut Value) -> i32 {
             ptr::null(),
             ptr::null_mut(),
             tv,
-            *retired::p_efm_ptr(),
+            reovim_base::option_values::ERRORFORMAT
+                .read()
+                .as_ptr()
+                .cast_mut()
+                .cast(),
             new_list(e.cmdidx, 2),
             0,
             0,

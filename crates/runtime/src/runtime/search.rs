@@ -194,7 +194,13 @@ pub(crate) fn reovim_do_in_path(
                 query.found = true;
             }
         }
-        let base = if path == retired::rtp_ptr() {
+        let base = if ptr::eq(
+            path,
+            reovim_base::option_values::RUNTIMEPATH
+                .read()
+                .as_ptr()
+                .cast(),
+        ) {
             c"runtimepath"
         } else {
             c"packpath"

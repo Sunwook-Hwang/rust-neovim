@@ -249,8 +249,8 @@ fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) 
         return fast;
     }
     let mut output = new_matches();
-    let rtp_non_null = !super::retired::rtp_ptr().is_null();
-    let pp_non_null = !super::retired::pp_ptr().is_null();
+    let rtp_non_null = reovim_base::option_values::RUNTIMEPATH.is_initialized();
+    let pp_non_null = reovim_base::option_values::PACKPATH.is_initialized();
     for &name in names {
         let dir = name.to_bytes();
         let mut base = dir.to_vec();
@@ -354,7 +354,7 @@ pub(super) fn reovim_expand_runtime_cmd(
 fn expand_packadd_dir(pat: &CStr, count: &mut i32, files: &mut *mut *mut u8) -> i32 {
     let mut output = new_matches();
     let prefix = pat.to_bytes();
-    let pp_non_null = !super::retired::pp_ptr().is_null();
+    let pp_non_null = reovim_base::option_values::PACKPATH.is_initialized();
     for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
         super::retired::with_pp(|pp| {
             collect(
