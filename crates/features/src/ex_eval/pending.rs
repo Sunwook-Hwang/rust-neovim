@@ -153,7 +153,7 @@ fn report_pending(action: i32, pending: i32, value: *mut c_void) {
 fn report_action(action: i32, pending: i32, value: *mut c_void) {
     // SAFETY: `value` and main-thread diagnostics/verbose globals are valid.
     unsafe {
-        if *life::verbose() >= 14 || reovim_base::editor_globals::debug_break_level() > 0 {
+        if life::verbose() >= 14 || reovim_base::editor_globals::debug_break_level() > 0 {
             if reovim_base::editor_globals::debug_break_level() <= 0 {
                 (life::verbose_enter())();
             }

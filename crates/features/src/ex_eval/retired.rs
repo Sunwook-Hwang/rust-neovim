@@ -433,11 +433,8 @@ pub mod life {
             .cast::<*mut Exception>()
     }
     #[inline(always)]
-    pub fn verbose() -> *const i64 {
-        crate::startup::globals_retired::p_verbose
-            .get()
-            .cast_const()
-            .cast::<i64>()
+    pub fn verbose() -> i64 {
+        crate::startup::globals_retired::p_verbose.long(0)
     }
     #[inline(always)]
     pub(crate) fn verbose_file() -> *const *const u8 {

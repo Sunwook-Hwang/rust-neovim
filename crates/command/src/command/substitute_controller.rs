@@ -835,7 +835,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             }
                             if (*flags_ptr()).do_ask && namespace <= 0 {
                                 let mut typed = 0;
-                                let saved_state = *normal_native::state();
+                                let saved_state = normal_native::state();
                                 (*cursor()).col = (*m).start[0].col;
                                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                     *super::ranges::window(),
@@ -1044,7 +1044,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         _ => {}
                                     }
                                 }
-                                *normal_native::state() = saved_state;
+                                normal_native::set_state(saved_state);
                                 crate::command::ex_docmd_retired::setmouse();
                                 if core::ffi::CStr::from_ptr(
                                     *crate::command::ex_docmd_retired::filename_native::cpoptions()
@@ -1109,7 +1109,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     reovim_base::editor_globals::adjust_sandbox(1);
                                 }
                                 let saved_flags = ptr::read(flags_ptr().cast_const());
-                                *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
+                                crate::command::ex_docmd_retired::filename_native::set_textlock(
+                                    crate::command::ex_docmd_retired::filename_native::textlock()
+                                        + 1,
+                                );
                                 let mut sublen = reovim_vim_regsub_multi(
                                     m,
                                     first_line - (*m).start[0].line,
@@ -1118,7 +1121,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     0,
                                     4 | if crate::options::magic_isset() { 2 } else { 0 },
                                 );
-                                *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
+                                crate::command::ex_docmd_retired::filename_native::set_textlock(
+                                    crate::command::ex_docmd_retired::filename_native::textlock()
+                                        - 1,
+                                );
                                 ptr::write(flags_ptr(), saved_flags);
                                 if sublen == 0 || reovim_aborting() || (*flags_ptr()).do_count {
                                     reovim_state::typed_refs::BufferRef::from_raw_unchecked(
@@ -1157,7 +1163,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 }
                                 let start_col = new_end.offset_from(new_text) as i32;
                                 current.start.col = start_col;
-                                *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
+                                crate::command::ex_docmd_retired::filename_native::set_textlock(
+                                    crate::command::ex_docmd_retired::filename_native::textlock()
+                                        + 1,
+                                );
                                 reovim_vim_regsub_multi(
                                     m,
                                     first_line - (*m).start[0].line,
@@ -1166,7 +1175,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     sublen,
                                     1 | 4 | if crate::options::magic_isset() { 2 } else { 0 },
                                 );
-                                *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
+                                crate::command::ex_docmd_retired::filename_native::set_textlock(
+                                    crate::command::ex_docmd_retired::filename_native::textlock()
+                                        - 1,
+                                );
                                 reovim_base::editor_globals::add_sub_nsubs(1);
                                 did_sub = true;
                                 (*cursor()).col = 0;

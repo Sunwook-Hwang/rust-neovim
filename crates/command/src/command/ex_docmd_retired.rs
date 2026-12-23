@@ -1503,11 +1503,8 @@ pub(crate) mod setting_native {
         reovim_ex_setting_files.0.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn search_highlight() -> *const i32 {
-        crate::startup::globals_retired::p_hls
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn search_highlight() -> i32 {
+        crate::startup::globals_retired::p_hls.int(0)
     }
     #[inline(always)]
     pub(crate) fn ids() -> *const i32 {
@@ -1536,8 +1533,11 @@ pub(crate) mod feature_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_ex_feature_ids[i]
     }
-    pub(crate) fn split_tab() -> *const i32 {
-        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
+    pub(crate) fn split_tab() -> i32 {
+        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+            crate::command::dispatch::NativeModifiers,
+            tab
+        ))
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn find(
@@ -1588,17 +1588,11 @@ pub(crate) mod directory_native {
     pub(crate) fn previous() -> *mut *mut u8 {
         prev_dir_ptr()
     }
-    pub(crate) fn home() -> *const i32 {
-        crate::startup::globals_retired::p_cdh
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn home() -> i32 {
+        crate::startup::globals_retired::p_cdh.int(0)
     }
-    pub(crate) fn verbose() -> *const i64 {
-        crate::startup::globals_retired::p_verbose
-            .get()
-            .cast_const()
-            .cast::<i64>()
+    pub(crate) fn verbose() -> i64 {
+        crate::startup::globals_retired::p_verbose.long(0)
     }
     pub(crate) fn cpoptions() -> *const *mut u8 {
         crate::startup::globals_retired::p_cpo
@@ -1652,11 +1646,8 @@ pub mod filename_native {
             .cast_const()
             .cast::<*mut u8>()
     }
-    pub(crate) fn wildcard_ignore_case() -> *const i32 {
-        crate::startup::globals_retired::p_wic
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn wildcard_ignore_case() -> i32 {
+        crate::startup::globals_retired::p_wic.int(0)
     }
     pub(crate) fn grep_program() -> *const *mut u8 {
         crate::startup::globals_retired::p_gp
@@ -1675,10 +1666,12 @@ pub mod filename_native {
             .get()
             .cast::<ScriptContext>()
     }
-    pub(crate) fn textlock() -> *mut i32 {
-        crate::startup::globals_retired::textlock
-            .get()
-            .cast::<i32>()
+    pub(crate) fn textlock() -> i32 {
+        crate::startup::globals_retired::textlock.int(0)
+    }
+    #[inline(always)]
+    pub(crate) fn set_textlock(value: i32) {
+        crate::startup::globals_retired::textlock.set_int(0, value);
     }
     pub(crate) fn find_option() -> *const *mut u8 {
         crate::startup::globals_retired::p_ffu
@@ -1755,8 +1748,12 @@ pub mod normal_native {
         reovim_normal_command_ids[i]
     }
     #[inline]
-    pub(crate) fn state() -> *mut i32 {
-        crate::startup::globals_retired::State.get().cast::<i32>()
+    pub(crate) fn state() -> i32 {
+        crate::startup::globals_retired::State.int(0)
+    }
+    #[inline(always)]
+    pub(crate) fn set_state(value: i32) {
+        crate::startup::globals_retired::State.set_int(0, value);
     }
     #[inline]
     pub(crate) fn type_buffer() -> *const crate::value::abi_types::TypeBuffer {
@@ -1767,19 +1764,22 @@ pub mod normal_native {
         .cast()
     }
     #[inline]
-    pub(crate) fn maximum_depth() -> *const i64 {
-        crate::startup::globals_retired::p_mmd
-            .get()
-            .cast_const()
-            .cast::<i64>()
+    pub(crate) fn maximum_depth() -> i64 {
+        crate::startup::globals_retired::p_mmd.long(0)
     }
     #[inline]
-    pub(crate) fn modifier_split() -> *const i32 {
-        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, split))
+    pub(crate) fn modifier_split() -> i32 {
+        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+            crate::command::dispatch::NativeModifiers,
+            split
+        ))
     }
     #[inline]
-    pub(crate) fn modifier_tab() -> *const i32 {
-        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
+    pub(crate) fn modifier_tab() -> i32 {
+        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+            crate::command::dispatch::NativeModifiers,
+            tab
+        ))
     }
     #[inline]
     pub(crate) fn save_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
@@ -1820,11 +1820,17 @@ pub(crate) mod ui_native {
             .cast::<NativeModifiers>())
         .cast()
     }
-    pub(crate) fn modifier_tab() -> *const i32 {
-        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, tab))
+    pub(crate) fn modifier_tab() -> i32 {
+        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+            crate::command::dispatch::NativeModifiers,
+            tab
+        ))
     }
-    pub(crate) fn modifier_split() -> *const i32 {
-        cmdmod_field_ptr(core::mem::offset_of!(NativeModifiers, split))
+    pub(crate) fn modifier_split() -> i32 {
+        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+            crate::command::dispatch::NativeModifiers,
+            split
+        ))
     }
     pub(crate) fn runtimepath() -> *const *mut u8 {
         crate::startup::globals_retired::p_rtp
@@ -1870,10 +1876,12 @@ pub mod dispatch_native {
         reovim_dispatch_ids[i]
     }
     #[inline]
-    pub(crate) fn verbose() -> *mut i64 {
-        crate::startup::globals_retired::p_verbose
-            .get()
-            .cast::<i64>()
+    pub(crate) fn verbose() -> i64 {
+        crate::startup::globals_retired::p_verbose.long(0)
+    }
+    #[inline(always)]
+    pub(crate) fn set_verbose(value: i64) {
+        crate::startup::globals_retired::p_verbose.set_long(0, value);
     }
     #[inline]
     pub(crate) fn eventignore() -> *const *mut u8 {

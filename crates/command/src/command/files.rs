@@ -16,11 +16,8 @@ fn shada() -> *mut *mut u8 {
         .cast::<*mut u8>()
 }
 #[inline(always)]
-fn autowrite() -> *const i32 {
-    crate::startup::globals_retired::p_awa
-        .get()
-        .cast_const()
-        .cast::<i32>()
+fn autowrite() -> i32 {
+    crate::startup::globals_retired::p_awa.int(0)
 }
 #[inline(always)]
 fn cpoptions() -> *const *mut u8 {
@@ -65,7 +62,7 @@ pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
     unsafe {
         reovim_base::editor_globals::set_recoverymode(true);
         let flags =
-            if *autowrite() != 0 { 1 } else { 0 } | 2 | if e.forceit != 0 { 4 } else { 0 } | 16;
+            if autowrite() != 0 { 1 } else { 0 } | 2 | if e.forceit != 0 { 4 } else { 0 } | 16;
         if !super::ex_docmd_retired::check_changed(buffer(), flags)
             && (e.arg().is_empty()
                 || crate::value::window::frame::direct::setfname(

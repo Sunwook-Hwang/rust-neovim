@@ -62,11 +62,7 @@ pub unsafe fn reovim_do_ecmd(
         let mut redraw_inc = false;
         let local_so =
             WindowRef::from_raw_unchecked(*super::ranges::window()).field(win::SCROLLOFF);
-        let so = if *local_so >= 0 {
-            local_so
-        } else {
-            native::scrolloff()
-        };
+        let global_so = *local_so < 0;
         let command = if e.is_null() {
             ptr::null_mut()
         } else {
@@ -133,7 +129,7 @@ pub unsafe fn reovim_do_ecmd(
                     && flags & 0x31 == 0))
                 && reovim_cmd_check_changed(
                     *super::ranges::buffer(),
-                    if *super::buffer_commands::autowrite_all() != 0 {
+                    if super::buffer_commands::autowrite_all() != 0 {
                         1
                     } else {
                         0
@@ -157,7 +153,7 @@ pub unsafe fn reovim_do_ecmd(
                 let previous_alt =
                     WindowRef::from_raw_unchecked(*super::ranges::window()).read(win::ALT_FNUM);
                 if flags & 0x30 == 0 {
-                    if *super::buffer_commands::modifier_flags() & id(0) == 0 {
+                    if super::buffer_commands::modifier_flags() & id(0) == 0 {
                         WindowRef::from_raw_unchecked(*super::ranges::window()).write(
                             win::ALT_FNUM,
                             BufferRef::from_raw_unchecked(*super::ranges::buffer())
@@ -419,7 +415,7 @@ pub unsafe fn reovim_do_ecmd(
                 };
                 super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
                 if BufferRef::from_raw_unchecked(*super::ranges::buffer()).read(buf::FLAGS) & 4 == 0
-                    && (*native::undo_reload() < 0 || lines() as i64 <= *native::undo_reload())
+                    && (native::undo_reload() < 0 || lines() as i64 <= native::undo_reload())
                 {
                     crate::storage::undo::reovim_undo_sync(false);
                     if crate::storage::undo::save::reovim_undo_save_common(
@@ -554,7 +550,7 @@ pub unsafe fn reovim_do_ecmd(
                 } else if new_line > 0 {
                     (*cursor()).line = new_line;
                     super::ex_cmds_retired::check_cursor_lnum(*super::ranges::window());
-                    if saved_column >= 0 && *native::startofline() == 0 {
+                    if saved_column >= 0 && native::startofline() == 0 {
                         (*cursor()).col = saved_column;
                         super::ex_cmds_retired::check_cursor_col(*super::ranges::window());
                         (*cursor()).extra = 0;
@@ -576,7 +572,7 @@ pub unsafe fn reovim_do_ecmd(
                 if super::ex_cmds_retired::shortmess(id(17))
                     && reovim_base::editor_globals::msg_listdo_overwrite() == 0
                     && !reovim_base::editor_globals::exiting()
-                    && *crate::ex_eval::retired::life::verbose() == 0
+                    && crate::ex_eval::retired::life::verbose() == 0
                 {
                     reovim_base::editor_globals::set_msg_scroll(0);
                 }
@@ -604,9 +600,17 @@ pub unsafe fn reovim_do_ecmd(
             reovim_base::editor_globals::adjust_redrawing_disabled(-1);
             redraw_inc = false;
             if !reovim_base::editor_globals::skip_redraw() {
-                let saved = *so;
+                let saved = if global_so {
+                    native::scrolloff()
+                } else {
+                    *local_so
+                };
                 if topline == 0 && command.is_null() {
-                    *so = 999;
+                    if global_so {
+                        native::set_scrolloff(999);
+                    } else {
+                        *local_so = 999;
+                    }
                 }
                 super::ex_docmd_retired::update_topline(*super::ranges::window());
                 let cur_win = WindowRef::from_raw_unchecked(*super::ranges::window());
@@ -619,7 +623,11 @@ pub unsafe fn reovim_do_ecmd(
                         cur_topline,
                     ),
                 );
-                *so = saved;
+                if global_so {
+                    native::set_scrolloff(saved);
+                } else {
+                    *local_so = saved;
+                }
                 super::ex_docmd_retired::redraw_curbuf_later(id(19));
             }
             crate::value::window::frame::direct::do_autochdir();

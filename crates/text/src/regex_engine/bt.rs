@@ -881,7 +881,7 @@ fn regrepeat(program: *mut u8, maxcount: i64) -> i32 {
                 }
             }
             _ => {
-                super::internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
+                super::internal_message(c"E44: Corrupted regexp program");
             }
         }
         (*r).input = scan;

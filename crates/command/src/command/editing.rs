@@ -112,7 +112,7 @@ pub(crate) fn reovim_ex_quit(e: &mut ExCommand<'_>) {
         }
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
             .read(reovim_state::typed_refs::win::BUFFER);
-        let flags = if *super::buffer_commands::autowrite_all() != 0 {
+        let flags = if super::buffer_commands::autowrite_all() != 0 {
             id(2)
         } else {
             0
@@ -182,9 +182,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
                 .read(reovim_state::typed_refs::buf::WINDOWS)
                 <= 1;
         if hide && !super::ex_cmds_retired::buf_hide(buffer) && force == 0 {
-            if (*super::buffer_commands::confirm() != 0
-                || *super::buffer_commands::modifier_flags() & id(6) != 0)
-                && *super::buffer_commands::write() != 0
+            if (super::buffer_commands::confirm() != 0
+                || super::buffer_commands::modifier_flags() & id(6) != 0)
+                && super::buffer_commands::write() != 0
             {
                 let mut reference = BufferReference::default();
                 super::ex_cmds_retired::set_bufref((&raw mut reference).cast(), buffer);
@@ -214,7 +214,7 @@ pub fn reovim_do_exmode() {
     // SAFETY: Main-thread Ex mode state globals are initialized.
     unsafe {
         reovim_base::editor_globals::set_exmode_active(true);
-        *normal_native::state() = id(7);
+        normal_native::set_state(id(7));
         super::ex_docmd_retired::may_trigger_modechanged();
         // Global execution resumes at its caller after switching to Ex mode.
         if reovim_base::editor_globals::global_busy() != 0 {
@@ -246,7 +246,7 @@ pub fn reovim_do_exmode() {
                 ptr::null_mut(),
                 0,
             );
-            reovim_base::editor_globals::set_lines_left(*super::navigation::rows() - 1);
+            reovim_base::editor_globals::set_lines_left(super::navigation::rows() - 1);
             if (line != (*cursor()).line
                 || tick
                     != super::ex_docmd_retired::reovim_editing_changedtick(*super::ranges::buffer()))
@@ -262,7 +262,7 @@ pub fn reovim_do_exmode() {
                     if *editing_native::pressed_return() {
                         super::ex_docmd_retired::msg_scroll_flush();
                         reovim_base::editor_globals::set_msg_row(row);
-                        if row == *super::navigation::rows() - 1 {
+                        if row == super::navigation::rows() - 1 {
                             reovim_base::editor_globals::set_msg_row(
                                 reovim_base::editor_globals::msg_row() - 1,
                             );
@@ -506,7 +506,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
             && reovim_state::typed_refs::WindowRef::from_raw_unchecked(old)
                 .read(reovim_state::typed_refs::win::BUFFER)
                 != *super::ranges::buffer()
-            && *super::buffer_commands::modifier_flags() & id(29) == 0
+            && super::buffer_commands::modifier_flags() & id(29) == 0
         {
             reovim_state::typed_refs::WindowRef::from_raw_unchecked(old).write(
                 reovim_state::typed_refs::win::ALT_FNUM,
@@ -528,7 +528,7 @@ pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
         let mut name = ptr::null_mut();
         let tab = matches_command(e.cmdidx, &[15, 30, 14]);
         if crate::storage::buffer::bt_quickfix(*super::ranges::buffer())
-            && *super::buffer_commands::modifier_tab() == 0
+            && super::buffer_commands::modifier_tab() == 0
         {
             if e.cmdidx == id(20) {
                 e.set_cmdidx(id(13));
@@ -569,8 +569,8 @@ pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
                 e.replace_arg(name);
             }
             if tab {
-                let after = if *super::buffer_commands::modifier_tab() != 0 {
-                    *super::buffer_commands::modifier_tab()
+                let after = if super::buffer_commands::modifier_tab() != 0 {
+                    super::buffer_commands::modifier_tab()
                 } else if e.addr_count == 0 {
                     0
                 } else {
@@ -592,7 +592,7 @@ pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
                         && reovim_state::typed_refs::WindowRef::from_raw_unchecked(old)
                             .read(reovim_state::typed_refs::win::BUFFER)
                             != *super::ranges::buffer()
-                        && *super::buffer_commands::modifier_flags() & id(29) == 0
+                        && super::buffer_commands::modifier_flags() & id(29) == 0
                     {
                         reovim_state::typed_refs::WindowRef::from_raw_unchecked(old).write(
                             reovim_state::typed_refs::win::ALT_FNUM,

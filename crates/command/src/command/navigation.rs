@@ -317,37 +317,23 @@ pub(crate) fn topframe() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) fn split() -> *const i32 {
-    (crate::startup::globals_retired::cmdmod
-        .get()
-        .cast_const()
-        .cast::<u8>())
-    .wrapping_add(core::mem::offset_of!(
-        super::dispatch::NativeModifiers,
+pub(crate) fn split() -> i32 {
+    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+        crate::command::dispatch::NativeModifiers,
         split
     ))
-    .cast()
 }
 #[inline(always)]
-pub(crate) fn columns() -> *const i32 {
-    crate::startup::globals_retired::Columns
-        .get()
-        .cast_const()
-        .cast::<i32>()
+pub(crate) fn columns() -> i32 {
+    crate::startup::globals_retired::Columns.int(0)
 }
 #[inline(always)]
-pub(crate) fn rows() -> *const i32 {
-    crate::startup::globals_retired::Rows
-        .get()
-        .cast_const()
-        .cast::<i32>()
+pub(crate) fn rows() -> i32 {
+    crate::startup::globals_retired::Rows.int(0)
 }
 #[inline(always)]
-pub(crate) fn preview_height() -> *const i64 {
-    crate::startup::globals_retired::p_pvh
-        .get()
-        .cast_const()
-        .cast::<i64>()
+pub(crate) fn preview_height() -> i64 {
+    crate::startup::globals_retired::p_pvh.long(0)
 }
 fn nav_errmsg(kind: NavErrMsg, arg: *const u8) -> *mut u8 {
     let fmt = match kind {
@@ -457,8 +443,7 @@ pub(crate) extern "C-unwind" fn reovim_ex_back_window(saved: *mut c_void) {
 /// # Safety
 /// Preview state and Native service callback remain live.
 pub fn reovim_ex_prepare_preview() {
-    // SAFETY: Main-thread preview height global is initialized.
-    let pvh = unsafe { *self::preview_height() as i32 };
+    let pvh = self::preview_height() as i32;
     reovim_base::editor_globals::set_g_do_tagpreview(pvh);
     super::ex_docmd_retired::prepare_tagpreview(true);
 }
@@ -519,7 +504,7 @@ pub(crate) fn reovim_ex_resize(e: &mut ExCommand<'_>) {
             return;
         };
         let arg_bytes = if e.arg.is_null() { &[][..] } else { e.arg() };
-        if *self::split() & id(15) != 0 {
+        if self::split() & id(15) != 0 {
             let n = compute_resize_target(arg_bytes, win_ref.width(), host::columns_val());
             super::ex_docmd_retired::win_setwidth_win(n, win_ref.as_ptr());
         } else {

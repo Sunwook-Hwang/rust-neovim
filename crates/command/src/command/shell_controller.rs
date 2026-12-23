@@ -63,7 +63,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         }
         crate::message::msg_putchar(13);
         crate::message::msg_putchar(10);
-        if *native::warning() != 0
+        if native::warning() != 0
             && reovim_base::editor_globals::autocmd_busy() == 0
             && reovim_base::editor_globals::msg_silent() == 0
         {
@@ -90,7 +90,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         reovim_base::editor_globals::set_did_check_timestamps(false);
         reovim_base::editor_globals::set_need_check_timestamps(true);
         reovim_base::editor_globals::set_msg_row(
-            *super::ex_cmds_retired::printing_native::rows() - 1,
+            super::ex_cmds_retired::printing_native::rows() - 1,
         );
         reovim_base::editor_globals::set_msg_col(0);
         crate::autocmd::apply_autocmds(
@@ -260,7 +260,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             reovim_state::typed_refs::BufferRef::from_raw_unchecked(*super::ranges::buffer());
         let original_start = cur_buf.read(reovim_state::typed_refs::buf::OP_START);
         let original_end = cur_buf.read(reovim_state::typed_refs::buf::OP_END);
-        let temp = *native::temp_files();
+        let temp = native::temp_files();
         if *cmd == 0 {
             return;
         }
@@ -344,7 +344,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             }
             let command = reovim_filter_command(cmd, itmp, otmp, input);
             super::ex_cmds_retired::ui_cursor_goto(
-                *super::ex_cmds_retired::printing_native::rows() - 1,
+                super::ex_cmds_retired::printing_native::rows() - 1,
                 0,
             );
             if output {
@@ -444,7 +444,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 }
                 crate::command::ex_docmd_retired::beginline(id(12));
                 reovim_base::editor_globals::adjust_no_wait_return(-1);
-                if i64::from(count) > *super::ex_cmds_retired::printing_native::report() {
+                if i64::from(count) > super::ex_cmds_retired::printing_native::report() {
                     if input {
                         let formatted = format!("{} lines filtered", i64::from(count));
                         let dst = core::slice::from_raw_parts_mut(

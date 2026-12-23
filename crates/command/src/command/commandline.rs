@@ -338,9 +338,9 @@ pub unsafe fn reovim_do_cmdline(
                 reovim_base::editor_globals::adjust_redrawing_disabled(1);
                 did_inc = true;
             }
-            if (*ex_life::verbose() >= 15
+            if (ex_life::verbose() >= 15
                 && !super::ex_docmd_retired::reovim_commandline_source_name().is_null())
-                || *ex_life::verbose() >= 16
+                || ex_life::verbose() >= 16
             {
                 reovim_verbose_command(
                     *super::ex_docmd_retired::reovim_commandline_source_line(),

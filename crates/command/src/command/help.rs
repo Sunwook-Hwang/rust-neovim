@@ -44,38 +44,29 @@ fn helpfile() -> *const *mut u8 {
         .cast::<*mut u8>()
 }
 #[inline(always)]
-fn modifier_tab() -> *const i32 {
-    (crate::startup::globals_retired::cmdmod
-        .get()
-        .cast_const()
-        .cast::<u8>())
-    .wrapping_byte_add(mem::offset_of!(super::dispatch::NativeModifiers, tab))
-    .cast()
+fn modifier_tab() -> i32 {
+    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+        crate::command::dispatch::NativeModifiers,
+        tab
+    ))
 }
 #[inline(always)]
-fn modifier_split() -> *const i32 {
-    (crate::startup::globals_retired::cmdmod
-        .get()
-        .cast_const()
-        .cast::<u8>())
-    .wrapping_byte_add(mem::offset_of!(super::dispatch::NativeModifiers, split))
-    .cast()
+fn modifier_split() -> i32 {
+    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+        crate::command::dispatch::NativeModifiers,
+        split
+    ))
 }
 #[inline(always)]
-fn modifier_flags() -> *const i32 {
-    (crate::startup::globals_retired::cmdmod
-        .get()
-        .cast_const()
-        .cast::<u8>())
-    .wrapping_byte_add(mem::offset_of!(super::dispatch::NativeModifiers, flags))
-    .cast()
+fn modifier_flags() -> i32 {
+    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+        crate::command::dispatch::NativeModifiers,
+        flags
+    ))
 }
 #[inline(always)]
-fn height() -> *const i64 {
-    crate::startup::globals_retired::p_hh
-        .get()
-        .cast_const()
-        .cast::<i64>()
+fn height() -> i64 {
+    crate::startup::globals_retired::p_hh.long(0)
 }
 enum HelpError<'a> {
     NoIdentifier,
@@ -689,7 +680,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
         let in_help_win = host::curwin_live()
             .and_then(LiveWindow::buffer)
             .is_some_and(LiveBuffer::is_help);
-        let tab_mod = *modifier_tab();
+        let tab_mod = modifier_tab();
         if !in_help_win || tab_mod != 0 {
             let target = (tab_mod == 0)
                 .then(|| {
@@ -721,7 +712,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                 } else {
                     n = help_split_flags(
                         id(7),
-                        *modifier_split(),
+                        modifier_split(),
                         host::curwin_live().map_or(0, LiveWindow::width),
                         host::columns_val(),
                         host::split_below_val(),
@@ -732,8 +723,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                         proceed = false;
                     } else {
                         let cur_h = host::curwin_live().map_or(0, LiveWindow::height);
-                        if i64::from(cur_h) < *height() {
-                            crate::value::window::control::reovim_win_setheight(*height() as i32);
+                        if i64::from(cur_h) < height() {
+                            crate::value::window::control::reovim_win_setheight(height() as i32);
                         }
                         alt = host::curbuf_live().map_or(0, LiveBuffer::number);
                         crate::command::file_edit::reovim_do_ecmd(
@@ -745,7 +736,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                             id(11),
                             ptr::null_mut(),
                         );
-                        if *modifier_flags() & id(12) == 0
+                        if modifier_flags() & id(12) == 0
                             && let Some(mut cur_win) = host::curwin_live_mut()
                         {
                             cur_win.write(win::ALT_FNUM, alt);
@@ -767,7 +758,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             }
             if alt != 0
                 && host::curwin_live().is_some_and(|w| w.read(win::ALT_FNUM) == empty)
-                && *modifier_flags() & id(12) == 0
+                && modifier_flags() & id(12) == 0
                 && let Some(mut cur_win) = host::curwin_live_mut()
             {
                 cur_win.write(win::ALT_FNUM, alt);

@@ -157,7 +157,7 @@ pub(crate) fn reovim_ex_checkhealth(e: &mut ExCommand<'_>) {
         let mut error = empty_error();
         let mut mods = [0u8; 1024];
         let mut len = 0;
-        if *native::modifier_tab() > 0 || *native::modifier_split() != 0 {
+        if native::modifier_tab() > 0 || native::modifier_split() != 0 {
             let mut multi = false;
             len = super::ex_docmd_retired::add_win_cmd_modifiers(
                 mods.as_mut_ptr(),

@@ -481,7 +481,7 @@ pub(crate) fn reovim_sub_flags(cmd: *mut u8, f: *mut Flags, pattern: *mut i32) -
     unsafe {
         let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
         let (consumed, pat) =
-            parse_sub_flags(cmd_bytes, &mut *f, *native::global_default() != 0, id(0));
+            parse_sub_flags(cmd_bytes, &mut *f, native::global_default() != 0, id(0));
         if let Some(p) = pat {
             *pattern = p;
         }

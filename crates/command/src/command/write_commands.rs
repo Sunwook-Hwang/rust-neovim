@@ -153,8 +153,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(name: *const u8) ->
 /// # Safety
 /// Host refers to live writing options and error services.
 pub(crate) fn reovim_write_disabled() -> bool {
-    // SAFETY: Main-thread write-option global is initialized.
-    let enabled = unsafe { *super::buffer_commands::write() != 0 };
+    let enabled = super::buffer_commands::write() != 0;
     if enabled {
         return false;
     }
@@ -302,7 +301,7 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8) -> i32 {
                 0,
             );
             if let Some(old_buf) = LiveBuffer::from_raw(old)
-                && *super::buffer_commands::modifier_flags() & id(5) == 0
+                && super::buffer_commands::modifier_flags() & id(5) == 0
             {
                 let alt_num = old_buf.number();
                 curwin_live_mut().write(win::ALT_FNUM, alt_num);
@@ -395,7 +394,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             && crate::value::window::host::is_buffer_changed(curbuf_live())
             && reovim_cmd_autowrite(curbuf_live().as_ptr(), force) == 0
         {
-            if *super::buffer_commands::confirm() != 0 && *super::buffer_commands::write() != 0 {
+            if super::buffer_commands::confirm() != 0 && super::buffer_commands::write() != 0 {
                 reovim_cmd_dialog_changed(curbuf_live().as_ptr(), false);
             }
             if crate::value::window::host::is_buffer_changed(curbuf_live()) {

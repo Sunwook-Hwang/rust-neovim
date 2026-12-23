@@ -100,8 +100,7 @@ fn fold_pos(line: i32) -> Position {
 }
 
 fn preview_height() -> i32 {
-    // SAFETY: `'previewheight'` global (`p_pvh`) is initialized on the editor main thread.
-    unsafe { *super::navigation::preview_height() as i32 }
+    super::navigation::preview_height() as i32
 }
 
 fn name(e: &Exarg) -> &'static [u8] {
@@ -204,8 +203,7 @@ pub(crate) fn reovim_ex_tag(e: &mut ExCommand<'_>) {
 pub(crate) fn reovim_ex_stag(e: &mut ExCommand<'_>) {
     reovim_base::editor_globals::set_postponed_split(-1);
 
-    // SAFETY: The main-thread command modifiers are initialized.
-    let (flags, tab) = unsafe { (*super::navigation::split(), *native::split_tab()) };
+    let (flags, tab) = (super::navigation::split(), native::split_tab());
     reovim_base::editor_globals::set_postponed_split_flags(flags);
     reovim_base::editor_globals::set_postponed_split_tab(tab);
     tag_command(e, name(e).get(1..).unwrap_or_default());

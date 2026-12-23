@@ -4996,7 +4996,7 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
         ((*m).prog.cast::<NfaProg>(), input)
     };
     if p.is_null() || input.is_null() {
-        internal_message(c"E38: Null argument".as_ptr().cast());
+        internal_message(c"E38: Null argument");
         return 0;
     }
     if (*p).flags & 1 != 0 {

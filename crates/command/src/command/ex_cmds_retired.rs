@@ -417,11 +417,8 @@ pub(crate) mod substitution_native {
     pub(crate) fn previous() -> *mut *mut u8 {
         prevcmd_ptr()
     }
-    pub(crate) fn global_default() -> *const i32 {
-        crate::startup::globals_retired::p_gd
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn global_default() -> i32 {
+        crate::startup::globals_retired::p_gd.int(0)
     }
     pub(crate) fn ids() -> *const i32 {
         (&raw const reovim_substitution_ids).cast()
@@ -470,44 +467,35 @@ pub(crate) mod printing_native {
         global_need_beginline_ptr()
     }
     #[inline(always)]
-    pub(crate) fn report() -> *const i64 {
-        crate::startup::globals_retired::p_report
-            .get()
-            .cast_const()
-            .cast::<i64>()
+    pub(crate) fn report() -> i64 {
+        crate::startup::globals_retired::p_report.long(0)
     }
     #[inline(always)]
     pub(crate) fn message_buffer() -> *mut u8 {
         crate::startup::globals_retired::msg_buf.get().cast::<u8>()
     }
     #[inline(always)]
-    pub(crate) fn rows() -> *const i32 {
-        crate::startup::globals_retired::Rows
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn rows() -> i32 {
+        crate::startup::globals_retired::Rows.int(0)
     }
     #[inline(always)]
-    pub(crate) fn columns() -> *const i32 {
-        crate::startup::globals_retired::Columns
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn columns() -> i32 {
+        crate::startup::globals_retired::Columns.int(0)
     }
     #[inline(always)]
-    pub(crate) fn window_height() -> *mut i64 {
-        crate::startup::globals_retired::p_window
-            .get()
-            .cast::<i64>()
+    pub(crate) fn window_height() -> i64 {
+        crate::startup::globals_retired::p_window.long(0)
     }
     #[inline(always)]
-    pub(crate) fn modifier_flags() -> *const i32 {
-        (crate::startup::globals_retired::cmdmod
-            .get()
-            .cast_const()
-            .cast::<NativeModifiers>())
-        .wrapping_byte_add(CMOD_FLAGS)
-        .cast()
+    pub(crate) fn set_window_height(value: i64) {
+        crate::startup::globals_retired::p_window.set_long(0, value);
+    }
+    #[inline(always)]
+    pub(crate) fn modifier_flags() -> i32 {
+        crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+            crate::command::dispatch::NativeModifiers,
+            flags
+        ))
     }
     #[inline(always)]
     pub(crate) fn locale_sort() -> *const bool {
@@ -548,11 +536,8 @@ pub(crate) mod write_controller_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_write_controller_ids[i]
     }
-    pub(crate) fn write_any() -> *const i32 {
-        crate::startup::globals_retired::p_wa
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn write_any() -> i32 {
+        crate::startup::globals_retired::p_wa.int(0)
     }
     pub(crate) fn cpoptions() -> *const *mut u8 {
         crate::startup::globals_retired::p_cpo
@@ -583,17 +568,11 @@ pub(crate) mod shell_native {
     pub(crate) fn id(i: usize) -> i32 {
         reovim_shell_controller_ids[i]
     }
-    pub(crate) fn warning() -> *const i32 {
-        crate::startup::globals_retired::p_warn
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn warning() -> i32 {
+        crate::startup::globals_retired::p_warn.int(0)
     }
-    pub(crate) fn temp_files() -> *const i32 {
-        crate::startup::globals_retired::p_stmp
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn temp_files() -> i32 {
+        crate::startup::globals_retired::p_stmp.int(0)
     }
 }
 
@@ -606,22 +585,20 @@ pub(crate) mod file_edit_native {
         reovim_file_edit_ids[index]
     }
     #[inline]
-    pub(crate) fn scrolloff() -> *mut i64 {
-        crate::startup::globals_retired::p_so.get().cast::<i64>()
+    pub(crate) fn scrolloff() -> i64 {
+        crate::startup::globals_retired::p_so.long(0)
+    }
+    #[inline(always)]
+    pub(crate) fn set_scrolloff(value: i64) {
+        crate::startup::globals_retired::p_so.set_long(0, value);
     }
     #[inline]
-    pub(crate) fn startofline() -> *const i32 {
-        crate::startup::globals_retired::p_sol
-            .get()
-            .cast_const()
-            .cast::<i32>()
+    pub(crate) fn startofline() -> i32 {
+        crate::startup::globals_retired::p_sol.int(0)
     }
     #[inline]
-    pub(crate) fn undo_reload() -> *const i64 {
-        crate::startup::globals_retired::p_ur
-            .get()
-            .cast_const()
-            .cast::<i64>()
+    pub(crate) fn undo_reload() -> i64 {
+        crate::startup::globals_retired::p_ur.long(0)
     }
     #[inline]
     pub(crate) fn command_window_buffer() -> *const *mut c_void {

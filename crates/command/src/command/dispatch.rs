@@ -57,9 +57,9 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
         }
         if (*mods).verbose > 0 {
             if (*mods).saved_verbose == 0 {
-                (*mods).saved_verbose = *native::verbose() + 1;
+                (*mods).saved_verbose = native::verbose() + 1;
             }
-            *native::verbose() = i64::from((*mods).verbose) - 1;
+            native::set_verbose(i64::from((*mods).verbose) - 1);
         }
         if (*mods).flags & (id(1) | id(2)) != 0 && (*mods).saved_silent == 0 {
             (*mods).saved_silent = reovim_base::editor_globals::msg_silent() + 1;
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn reovim_apply_cmdmod(mods: *mut NativeModifiers) {
 pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers) {
     unsafe {
         if (*mods).saved_verbose > 0 {
-            *native::verbose() = (*mods).saved_verbose - 1;
+            native::set_verbose((*mods).saved_verbose - 1);
             (*mods).saved_verbose = 0;
         }
         if (*mods).sandbox != 0 {

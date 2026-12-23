@@ -125,7 +125,7 @@ fn print_working_directory() {
             if cfg!(windows) {
                 crate::paths::native::adjust_slashes(native::name());
             }
-            if *native::verbose() > 0 {
+            if native::verbose() > 0 {
                 let context = reovim_base::editor_globals::last_chdir_reason()
                     .unwrap_or_else(|| {
                         pwd_scope_label(
@@ -223,7 +223,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
         };
         if should_expand_home(
             CStr::from_ptr(new_dir.cast()).to_bytes(),
-            *native::home() != 0,
+            native::home() != 0,
         ) {
             expand_env(
                 c"$HOME".as_ptr().cast(),
@@ -257,13 +257,13 @@ pub(crate) fn reovim_ex_cd(e: &mut ExCommand<'_>) {
     // SAFETY: `e` and `e.arg` are valid NUL-terminated Exarg pointers; directory globals remain live.
     unsafe {
         let new_dir = e.arg;
-        if *new_dir == 0 && *native::home() == 0 {
+        if *new_dir == 0 && native::home() == 0 {
             print_working_directory();
             return;
         }
         let scope = DirScope::from_cmdidx(e.cmdidx, [id(0), id(1), id(2), id(3)]).as_raw();
         if reovim_cmd_change_directory(new_dir, scope)
-            && (reovim_base::editor_globals::key_typed() || *native::verbose() >= 5)
+            && (reovim_base::editor_globals::key_typed() || native::verbose() >= 5)
         {
             print_working_directory();
         }

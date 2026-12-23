@@ -28,46 +28,41 @@ pub(crate) fn ids() -> *const i32 {
     (&raw const super::ex_cmds_retired::reovim_buffer_command_ids).cast()
 }
 #[inline(always)]
-pub(crate) fn autowrite() -> *const i32 {
-    crate::startup::globals_retired::p_aw
-        .get()
-        .cast_const()
-        .cast::<i32>()
+pub(crate) fn autowrite() -> i32 {
+    crate::startup::globals_retired::p_aw.int(0)
 }
 #[inline(always)]
-pub(crate) fn autowrite_all() -> *const i32 {
-    crate::startup::globals_retired::p_awa
-        .get()
-        .cast_const()
-        .cast::<i32>()
+pub(crate) fn autowrite_all() -> i32 {
+    crate::startup::globals_retired::p_awa.int(0)
 }
 #[inline(always)]
-pub(crate) fn write() -> *const i32 {
-    crate::startup::globals_retired::p_write
-        .get()
-        .cast_const()
-        .cast::<i32>()
+pub(crate) fn write() -> i32 {
+    crate::startup::globals_retired::p_write.int(0)
 }
 #[inline(always)]
-pub(crate) fn confirm() -> *const i32 {
-    crate::startup::globals_retired::p_confirm
-        .get()
-        .cast_const()
-        .cast::<i32>()
+pub(crate) fn confirm() -> i32 {
+    crate::startup::globals_retired::p_confirm.int(0)
 }
 #[inline(always)]
-pub(crate) fn modifier_flags() -> *const i32 {
-    (crate::startup::globals_retired::cmdmod
-        .get()
-        .cast_const()
-        .cast::<u8>())
-    .cast()
+pub(crate) fn modifier_flags() -> i32 {
+    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+        crate::command::dispatch::NativeModifiers,
+        flags
+    ))
 }
 #[inline(always)]
-pub(crate) fn modifier_tab() -> *mut i32 {
-    (crate::startup::globals_retired::cmdmod.get().cast::<u8>())
-        .wrapping_byte_add(8)
-        .cast()
+pub(crate) fn modifier_tab() -> i32 {
+    crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
+        crate::command::dispatch::NativeModifiers,
+        tab
+    ))
+}
+#[inline(always)]
+pub(crate) fn set_modifier_tab(value: i32) {
+    crate::startup::globals_retired::cmdmod.set_int(
+        core::mem::offset_of!(crate::command::dispatch::NativeModifiers, tab),
+        value,
+    );
 }
 #[inline(always)]
 pub(crate) fn previous_window() -> *const *mut c_void {
@@ -180,8 +175,7 @@ fn reference(b: LiveBuffer<'_>) -> BufferReference {
     }
 }
 fn confirmed() -> bool {
-    // SAFETY: Main-thread confirm/cmdmod globals are initialized.
-    unsafe { *confirm() != 0 || *modifier_flags() & id(0) != 0 }
+    confirm() != 0 || modifier_flags() & id(0) != 0
 }
 /// # Safety
 /// Native buffer remains live until a write callback; buffer references track deletion.
@@ -192,8 +186,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(b: *mut c_void, forc
         let Some(live_b) = LiveBuffer::from_raw(b) else {
             return 0;
         };
-        if (*autowrite() == 0 && *autowrite_all() == 0)
-            || *write() == 0
+        if (autowrite() == 0 && autowrite_all() == 0)
+            || write() == 0
             || super::ex_cmds_retired::bt_dontwrite(b)
             || (!force && live_b.read(buf::READONLY) != 0)
             || live_b.read(buf::FULL_NAME).is_null()
@@ -217,7 +211,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_autowrite_all() {
     use crate::value::window::host;
     // SAFETY: Main-thread buffer list and write globals are initialized.
     unsafe {
-        if (*autowrite() == 0 && *autowrite_all() == 0) || *write() == 0 {
+        if (autowrite() == 0 && autowrite_all() == 0) || write() == 0 {
             return;
         }
         let mut cur = host::firstbuf_live();
@@ -261,7 +255,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
             && (flags & 2 != 0 || live_b.read(buf::WINDOWS) <= 1)
             && (flags & 1 == 0 || reovim_cmd_autowrite(b, force) == 0)
         {
-            if confirmed() && *write() != 0 {
+            if confirmed() && write() != 0 {
                 let count = if flags & 8 != 0 {
                     count_named_changed_buffers()
                 } else {
@@ -535,7 +529,7 @@ pub(crate) fn reovim_cmd_changed_any(hidden: bool, unload: bool) -> bool {
             };
             if (!hidden || live_b.read(buf::WINDOWS) == 0) && host::is_buffer_changed(live_b) {
                 let mut r = reference(live_b);
-                if reovim_cmd_check_changed(b, (if *autowrite_all() != 0 { 1 } else { 0 }) | 2 | 8)
+                if reovim_cmd_check_changed(b, (if autowrite_all() != 0 { 1 } else { 0 }) | 2 | 8)
                     && super::ex_cmds_retired::bufref_valid((&raw mut r).cast())
                 {
                     found = Some(live_b);
@@ -768,9 +762,9 @@ pub(crate) fn reovim_ex_drop(e: *mut Exarg) {
         if argument_count() == 0 {
             return;
         }
-        if *modifier_tab() != 0 {
+        if modifier_tab() != 0 {
             super::ex_cmds_retired::ex_all(&mut *e);
-            *modifier_tab() = 0;
+            set_modifier_tab(0);
             super::ex_cmds_retired::ex_rewind(&mut *e);
             return;
         }

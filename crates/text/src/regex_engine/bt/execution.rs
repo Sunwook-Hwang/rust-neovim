@@ -448,7 +448,7 @@ pub(super) fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
                         limit(core::slice::from_raw_parts(scan.add(7), 4)),
                     );
                 } else {
-                    super::super::internal_message(c"BRACE_LIMITS".as_ptr().cast());
+                    super::super::internal_message(c"BRACE_LIMITS");
                     status = FAIL;
                 }
             }
@@ -564,7 +564,7 @@ pub(super) fn step(scan: *mut u8, next: *mut *mut u8) -> i32 {
             }
             END => status = MATCHED,
             _ => {
-                super::super::internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
+                super::super::internal_message(c"E44: Corrupted regexp program");
                 status = FAIL;
             }
         }
@@ -728,9 +728,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
                     }
                     11 => {
                         let super::super::RegExtra::Behind(ref mut behind) = frame.extra else {
-                            super::super::internal_message(
-                                c"E44: Corrupted regexp program".as_ptr().cast(),
-                            );
+                            super::super::internal_message(c"E44: Corrupted regexp program");
                             return false;
                         };
                         let cur_behind = super::super::behind_pos_get();
@@ -814,9 +812,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
                     }
                     12 | 13 => {
                         let super::super::RegExtra::Star(ref mut star) = frame.extra else {
-                            super::super::internal_message(
-                                c"E44: Corrupted regexp program".as_ptr().cast(),
-                            );
+                            super::super::internal_message(c"E44: Corrupted regexp program");
                             return false;
                         };
                         if status == MATCHED {
@@ -881,9 +877,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
                         }
                     }
                     _ => {
-                        super::super::internal_message(
-                            c"E44: Corrupted regexp program".as_ptr().cast(),
-                        );
+                        super::super::internal_message(c"E44: Corrupted regexp program");
                         return false;
                     }
                 }
@@ -900,9 +894,7 @@ pub(super) fn regmatch(mut scan: *mut u8, time: *const u64, timed_out: *mut i32)
             }
             if super::super::regstack_is_empty() || status == FAIL {
                 if scan.is_null() {
-                    super::super::internal_message(
-                        c"E44: Corrupted regexp program".as_ptr().cast(),
-                    );
+                    super::super::internal_message(c"E44: Corrupted regexp program");
                 }
                 return status == MATCHED;
             }

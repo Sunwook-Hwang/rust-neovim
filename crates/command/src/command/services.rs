@@ -8,11 +8,8 @@ pub(crate) fn depth() -> *mut i32 {
     super::ex_docmd_retired::cmdline_call_depth_ptr()
 }
 #[inline(always)]
-pub(crate) fn maximum_depth() -> *const i64 {
-    crate::startup::globals_retired::p_mfd
-        .get()
-        .cast_const()
-        .cast::<i64>()
+pub(crate) fn maximum_depth() -> i64 {
+    crate::startup::globals_retired::p_mfd.long(0)
 }
 pub(crate) use super::ex_docmd_retired::do_cmdline as command;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end;
@@ -95,7 +92,7 @@ pub fn reovim_do_cmdline_start() -> i32 {
     // SAFETY: Main-thread command depth globals are initialized.
     unsafe {
         assert!(*self::depth() >= 0);
-        if *self::depth() >= 200 && i64::from(*self::depth()) >= *self::maximum_depth() {
+        if *self::depth() >= 200 && i64::from(*self::depth()) >= self::maximum_depth() {
             return 0;
         }
         *self::depth() += 1;

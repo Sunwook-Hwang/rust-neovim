@@ -76,13 +76,9 @@ pub unsafe fn emsg_cstr(msg: *const u8) {
     unsafe { reovim_upcall_l0_semsg_bytes(bytes.as_ptr(), bytes.len()) };
 }
 
-/// Emits a NUL-terminated internal error message via `reovim_upcall_l0_siemsg_bytes`.
-///
-/// # Safety
-/// `msg` must point to a valid NUL-terminated byte string.
-pub unsafe fn iemsg_cstr(msg: *const u8) {
-    // SAFETY: Caller guarantees `msg` is a valid NUL-terminated C string.
-    let bytes = unsafe { core::ffi::CStr::from_ptr(msg.cast()).to_bytes() };
+/// Emits an internal error message via `reovim_upcall_l0_siemsg_bytes`.
+pub fn iemsg_cstr(msg: &core::ffi::CStr) {
+    let bytes = msg.to_bytes();
     // SAFETY: `bytes` is a valid readable slice for the duration of the upcall.
     unsafe { reovim_upcall_l0_siemsg_bytes(bytes.as_ptr(), bytes.len()) };
 }

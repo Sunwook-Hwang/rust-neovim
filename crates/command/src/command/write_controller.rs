@@ -82,11 +82,7 @@ fn confirm_dialog(text: *mut u8) -> i32 {
 }
 use native::id;
 fn confirmed() -> bool {
-    // SAFETY: Main-thread confirm/cmdmod globals are initialized.
-    unsafe {
-        *super::buffer_commands::confirm() != 0
-            || *super::buffer_commands::modifier_flags() & id(0) != 0
-    }
+    super::buffer_commands::confirm() != 0 || super::buffer_commands::modifier_flags() & id(0) != 0
 }
 fn prompt(kind: i32, name: *mut u8) -> bool {
     // SAFETY: `storage` holds 1000 writable bytes for `dialog_msg` and `confirm_dialog`.
@@ -148,7 +144,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
                             .to_bytes()
                             .contains(&(id(4) as u8)))
                     || flags & id(5) != 0)))
-            && *native::write_any() == 0
+            && native::write_any() == 0
             && crate::filesystem::os_path_exists(full)
         {
             if (*e).forceit == 0 && (*e).append == 0 {
@@ -275,7 +271,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_write(e: *mut Exarg) -> i32 {
                 if ((*e).line1 != 1 || (*e).line2 != lines())
                     && (*e).forceit == 0
                     && (*e).append == 0
-                    && *native::write_any() == 0
+                    && native::write_any() == 0
                 {
                     if confirmed() {
                         if confirm_dialog(prompt_text(4)) != id(1) {
