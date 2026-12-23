@@ -538,7 +538,7 @@ pub static Versions: SyncCell<[*mut u8; 5]> = SyncCell::new([
 
 #[allow(non_upper_case_globals)]
 pub static longVersion: SyncCell<*mut u8> =
-    SyncCell::new(crate::NVIM_LONG_VERSION.as_ptr().cast_mut().cast());
+    SyncCell::new(c"NVIM v0.12.5".as_ptr().cast_mut().cast());
 
 #[repr(C)]
 #[derive(Clone, Copy)]

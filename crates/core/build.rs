@@ -129,7 +129,6 @@ fn main() {
         None
     };
 
-    nvim_version(&out_dir);
     api_metadata(&out_dir, api_model.as_ref());
     lua_modules(&out_dir);
     options_table(&out_dir, &resolver);
@@ -180,20 +179,6 @@ fn parse_bytes(body: &str) -> Vec<u8> {
         .filter(|item| !item.is_empty())
         .map(|item| item.parse::<u8>().expect("blob byte"))
         .collect()
-}
-
-/// Writes `nvim_version.rs`, the emulated Neovim version as Rust constants.
-fn nvim_version(out_dir: &Path) {
-    let (version, path) = build_codegen::api_metadata::read_nvim_version(&spec_dir());
-    println!("cargo:rerun-if-changed={}", path.display());
-    let code = format!(
-        "pub const NVIM_VERSION_MAJOR: i32 = {};\n\
-         pub const NVIM_VERSION_MINOR: i32 = {};\n\
-         pub const NVIM_VERSION_PATCH: i32 = {};\n\
-         pub const NVIM_LONG_VERSION: &core::ffi::CStr = c\"NVIM {}\";\n",
-        version.major, version.minor, version.patch, version.build
-    );
-    fs::write(out_dir.join("nvim_version.rs"), code).expect("write nvim_version.rs");
 }
 
 fn api_metadata(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {

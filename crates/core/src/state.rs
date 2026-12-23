@@ -138,6 +138,4 @@ pub mod upcalls_l8_l9;
 pub mod upcalls_options;
 pub mod upcalls_runtime;
 
-include!(concat!(env!("OUT_DIR"), "/nvim_version.rs"));
-
 pub const RVI_VERSION_CSTR: &[u8] = concat!("rvim ", env!("RVI_VERSION"), "\0").as_bytes();

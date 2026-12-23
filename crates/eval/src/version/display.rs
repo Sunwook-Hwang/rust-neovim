@@ -253,21 +253,21 @@ pub(super) struct IntroInfo<'a> {
     pub(super) lines: &'a [&'a CStr],
     pub(super) laststatus: i64,
     pub(super) frame_height: i32,
-    pub(super) major: i32,
-    pub(super) minor: i32,
+    pub(super) major: &'a [u8],
+    pub(super) minor: &'a [u8],
     pub(super) line: fn(i32, &CStr, bool, bool),
 }
 
-fn format_intro_version(template: &[u8], major: i32, minor: i32) -> Option<CString> {
-    if !template.windows(2).any(|w| w == b"%s") {
+fn format_intro_news(template: &[u8], major: &[u8], minor: &[u8]) -> Option<CString> {
+    if !template.windows(4).any(|w| w == b"news") {
         return None;
     }
-    let mut out = Vec::with_capacity(template.len() + 8);
+    let mut out = Vec::with_capacity(template.len() + major.len() + minor.len());
     let mut rest = template;
     for arg in [major, minor] {
         if let Some(pos) = rest.windows(2).position(|w| w == b"%s") {
             out.extend_from_slice(&rest[..pos]);
-            out.extend_from_slice(arg.to_string().as_bytes());
+            out.extend_from_slice(arg);
             rest = &rest[pos + 2..];
         }
     }
@@ -291,7 +291,7 @@ pub(super) fn reovim_intro_message(colon: bool, info: &IntroInfo<'_>) {
         if bytes.is_empty() {
             continue;
         }
-        let formatted = format_intro_version(bytes, info.major, info.minor);
+        let formatted = format_intro_news(bytes, info.major, info.minor);
         let msg = formatted.as_deref().unwrap_or(line);
         if !msg.to_bytes().is_empty() && row < crate::value::window::host::rows_val() - 1 {
             (info.line)(row, msg, colon, i < 3);
@@ -448,7 +448,7 @@ pub(super) fn reovim_do_intro_line(
 #[cfg(test)]
 mod intro_tests {
     use super::{
-        IntroSpan, IntroSpanColor, compute_column_grid, format_intro_version, plan_intro_spans,
+        IntroSpan, IntroSpanColor, compute_column_grid, format_intro_news, plan_intro_spans,
         should_show_intro, should_wrap_message,
     };
 
@@ -497,11 +497,15 @@ mod intro_tests {
     }
 
     #[test]
-    fn format_intro_version_fills_only_lines_with_placeholders() {
-        assert_eq!(format_intro_version(b"Config: init.lua", 0, 12), None);
+    fn format_intro_news_replaces_placeholders_only_for_news_lines() {
+        assert_eq!(format_intro_news(b"Config: init.lua", b"0", b"12"), None);
         assert_eq!(
-            format_intro_version(b"type  :help news<Enter>     for v%s.%s notes ", 0, 12)
-                .as_deref(),
+            format_intro_news(
+                b"type  :help news<Enter>     for v%s.%s notes ",
+                b"0",
+                b"12"
+            )
+            .as_deref(),
             Some(c"type  :help news<Enter>     for v0.12 notes ")
         );
     }

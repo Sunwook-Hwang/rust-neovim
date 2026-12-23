@@ -6,7 +6,6 @@
 //! `intro_message`, `ex_intro`).
 
 use super::display::{self, IntroInfo, VersionInfo};
-use crate::{NVIM_VERSION_MAJOR, NVIM_VERSION_MINOR, NVIM_VERSION_PATCH};
 use core::{
     ffi::{CStr, c_char, c_int, c_void},
     ptr,
@@ -14,6 +13,10 @@ use core::{
 use reovim_base::SyncCell;
 use reovim_base::typed_refs::{LiveBuffer, LiveExarg, LiveFrame, LiveWindow, buf, exarg, win};
 use std::ffi::CString;
+
+const NVIM_VERSION_MAJOR: c_int = 0;
+const NVIM_VERSION_MINOR: c_int = 12;
+const NVIM_VERSION_PATCH: c_int = 5;
 
 const K_UI_MESSAGES: i32 = 4;
 const K_UI_MULTIGRID: i32 = 6;
@@ -45,7 +48,7 @@ static INTRO_LINES: [&CStr; 18] = [
     c"",
     RVI_INTRO_VERSION,
     c"────────────────────────────────────────────",
-    c"Neovim %s.%s compatible, with a Rust core",
+    c"Neovim 0.12 compatible, with a Rust core",
     c"Config: init.lua, as in Neovim",
     c"────────────────────────────────────────────",
     c"type  :help rvim<Enter>     for rvim notes  ",
@@ -259,8 +262,8 @@ pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
         lines: &INTRO_LINES,
         laststatus,
         frame_height,
-        major: NVIM_VERSION_MAJOR,
-        minor: NVIM_VERSION_MINOR,
+        major: b"0",
+        minor: b"12",
         line: do_intro_line,
     };
     display::reovim_intro_message(colon, &info);
