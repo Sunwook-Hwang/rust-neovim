@@ -1671,8 +1671,8 @@ struct IndexKey {
     splice_epoch: u64,
     ic: i32,
     magic: bool,
-    /// `'regexpengine'` and the `l` bit of `'cpoptions'` used by the regex compiler.
-    compile_options: (i32, bool),
+    /// The options every compile reads; `is_indexable_pattern` excludes other editor state.
+    compile_options: reovim_base::globals_retired::RegexCompileKey,
     /// A warm index must not hide a reduced regex execution limit.
     maxmem: i64,
     /// `'cpoptions'` contains `c` (forward search resumes at the end of a match).

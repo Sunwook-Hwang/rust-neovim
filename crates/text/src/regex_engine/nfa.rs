@@ -1827,7 +1827,7 @@ fn nfa_regatom() -> i32 {
             return atom_diagnostic(14, no_Magic(c), false);
         }
         -130 => {
-            uses_prev_sub_set(true);
+            set_regex_program_embeds_state(true);
             let ok = with_previous_sub(|prev| {
                 let Some(bytes) = prev else {
                     return false;
@@ -1975,7 +1975,18 @@ fn percent_atom(saved_start: i32) -> i32 {
                     return atom_diagnostic(16, no_Magic(c), false);
                 }
                 let mut limit = i32::MAX;
-                let (cursor, end_vcol) = current_window_cursor_and_end_vcol(current && c == 118);
+                let (cursor, end_vcol) = if current {
+                    cursor_and_end_vcol_for_program(c == 118)
+                } else {
+                    (
+                        Position {
+                            line: 0,
+                            col: 0,
+                            extra: 0,
+                        },
+                        0,
+                    )
+                };
                 let (eq, lt, gt) = match c {
                     108 => {
                         if current {

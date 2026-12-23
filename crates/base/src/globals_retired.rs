@@ -474,15 +474,47 @@ pub static psepcN: SyncCell<core::ffi::c_char> = SyncCell::new(b'/' as core::ffi
 /// # Safety
 /// Must be called on the main editor thread after option initialization.
 #[inline]
-pub unsafe fn regex_compile_options_key() -> (i32, bool) {
-    // SAFETY: Caller guarantees main-thread access to initialized `p_cpo` and `p_re`.
+pub unsafe fn regex_compile_options_key() -> RegexCompileKey {
+    // SAFETY: Caller guarantees main-thread access to initialized option globals.
     unsafe {
         let cpo_ptr = *p_cpo.get().cast_const().cast::<*const u8>();
-        let cpo_l = !cpo_ptr.is_null()
-            && core::ffi::CStr::from_ptr(cpo_ptr.cast())
-                .to_bytes()
-                .contains(&b'l');
-        let re_engine = *p_re.get().cast::<i64>() as i32;
-        (re_engine, cpo_l)
+        RegexCompileKey {
+            engine: *p_re.get().cast::<i64>() as i32,
+            cpo_literal: !cpo_ptr.is_null()
+                && core::ffi::CStr::from_ptr(cpo_ptr.cast())
+                    .to_bytes()
+                    .contains(&b'l'),
+            arabic: *p_arshape.get().cast::<i32>() != 0 && *p_tbidi.get().cast::<i32>() == 0,
+        }
     }
+}
+
+/// Options the regex compiler reads for every pattern. Two compiles of one pattern with equal
+/// keys give equal programs, unless [`regex_program_embeds_state`] says otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RegexCompileKey {
+    /// `'regexpengine'`.
+    pub engine: i32,
+    /// `'cpoptions'` contains `l`.
+    pub cpo_literal: bool,
+    /// `'arabicshape'` without `'termbidi'`: lam and alef parse as one character.
+    pub arabic: bool,
+}
+
+static REGEX_PROGRAM_EMBEDS_STATE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Whether the program the last `vim_regcomp` returned contains editor state outside
+/// [`RegexCompileKey`]: the cursor (`\%.l`), the last substitute string (`~`), or members of an
+/// option-defined class (`[[:keyword:]]` in the backtracking engine). Such a program is right
+/// only for the call that compiled it, so nothing may keep it for reuse.
+#[inline]
+pub fn regex_program_embeds_state() -> bool {
+    REGEX_PROGRAM_EMBEDS_STATE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Called by the regex compiler only.
+#[inline]
+pub fn set_regex_program_embeds_state(embeds: bool) {
+    REGEX_PROGRAM_EMBEDS_STATE.store(embeds, core::sync::atomic::Ordering::Relaxed);
 }

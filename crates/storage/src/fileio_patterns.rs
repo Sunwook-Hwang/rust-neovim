@@ -271,6 +271,7 @@ pub unsafe fn matches_list(
         let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
         FILEPAT_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
+            cache.retain(|e| !e.embeds_state);
             let pos = match cache
                 .iter()
                 .position(|e| e.key == key && e.compile_opts == compile_opts)
@@ -286,6 +287,7 @@ pub unsafe fn matches_list(
                         progs: Vec::new(),
                         pending: 0,
                         failed: false,
+                        embeds_state: false,
                     });
                     cache.len() - 1
                 }
@@ -334,6 +336,8 @@ pub unsafe fn matches_list(
                     matches(pat.as_mut_ptr(), ptr::null_mut(), full, short, tail, dirs)
                 } else {
                     let prog = reovim_upcall_l3_vim_regcomp(pat.as_mut_ptr(), 1);
+                    entry.embeds_state |=
+                        reovim_base::globals_retired::regex_program_embeds_state();
                     if prog.is_null() {
                         entry.failed = true;
                         entry.pending = offset;
@@ -374,7 +378,9 @@ impl Drop for CompiledProg {
 /// `progs`, and `failed` marks that part as malformed, so it and later parts are never cached.
 struct FilePatList {
     key: Vec<u8>,
-    compile_opts: (i32, bool),
+    compile_opts: reovim_base::globals_retired::RegexCompileKey,
+    /// A program holds editor state besides `compile_opts`: dropped before the next call.
+    embeds_state: bool,
     progs: Vec<CompiledProg>,
     pending: usize,
     failed: bool,

@@ -34,7 +34,9 @@ impl Drop for CompiledRegex {
 
 struct InternedRegexEntry {
     pat: Box<[u8]>,
-    compile_opts: (i32, bool),
+    compile_opts: reovim_base::globals_retired::RegexCompileKey,
+    /// The program holds editor state besides `compile_opts`: never shared with a later autocmd.
+    embeds_state: bool,
     prog: CompiledRegex,
     allow_dirs: i8,
     refs: u32,
@@ -69,6 +71,7 @@ pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, 
                     .then_with(|| e.compile_opts.cmp(&compile_opts))
             })
             .ok()
+            .filter(|&i| !cache[i].embeds_state)
             .map(|i| {
                 cache[i].refs = cache[i].refs.saturating_add(1);
                 cache[i].last_used = next_intern_tick();
@@ -93,6 +96,7 @@ pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, 
     } else {
         ptr::null_mut()
     };
+    let embeds_state = reovim_base::globals_retired::regex_program_embeds_state();
     // SAFETY: `ARRAYS` is initialised before any autocmd registration; `regex` is null or owned here and freed once.
     unsafe { reovim_base::array_host::free(regex.cast()) };
     if regex.is_null() || prog.is_null() {
@@ -111,17 +115,20 @@ pub(super) fn intern_or_compile_regex(pat_slice: &[u8]) -> Option<(*mut c_void, 
         {
             evicted_entry = Some(cache.remove(evict_idx));
         }
-        if let Err(idx) = cache.binary_search_by(|e| {
+        let slot = cache.binary_search_by(|e| {
             e.pat
                 .as_ref()
                 .cmp(pat_slice)
                 .then_with(|| e.compile_opts.cmp(&compile_opts))
-        }) {
+        });
+        if embeds_state || slot.is_err() {
+            let idx = slot.unwrap_or_else(|idx| idx);
             cache.insert(
                 idx,
                 InternedRegexEntry {
                     pat: pat_slice.into(),
                     compile_opts,
+                    embeds_state,
                     prog: CompiledRegex(prog),
                     allow_dirs,
                     refs: 1,

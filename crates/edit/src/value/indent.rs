@@ -534,8 +534,9 @@ pub fn dump_breakindent_stats() {
 
 struct BreakindentPattern {
     bytes: Vec<u8>,
-    options: (i32, bool),
-    substitution_revision: Option<u64>,
+    options: reovim_base::globals_retired::RegexCompileKey,
+    /// The program holds editor state besides `options` and serves one call only.
+    embeds_state: bool,
     prog: *mut crate::regex::Prog,
 }
 
@@ -543,8 +544,12 @@ thread_local! {
     static BRI_FLP_PROG: std::cell::RefCell<BreakindentPattern> = const {
         std::cell::RefCell::new(BreakindentPattern {
             bytes: Vec::new(),
-            options: (0, false),
-            substitution_revision: None,
+            options: reovim_base::globals_retired::RegexCompileKey {
+                engine: 0,
+                cpo_literal: false,
+                arabic: false,
+            },
+            embeds_state: false,
             prog: core::ptr::null_mut(),
         })
     };
@@ -558,20 +563,12 @@ fn breakindent_flp_prog(flp: &core::ffi::CStr) -> *mut crate::regex::Prog {
         let options = crate::regex::compile_options_key();
         BRI_FLP_PROG.with(|c| {
             let mut c = c.borrow_mut();
-            if c.prog.is_null()
-                || c.bytes != key
-                || c.options != options
-                || c.substitution_revision.is_some_and(|revision| {
-                    revision != crate::regex::previous_substitution_revision()
-                })
-            {
+            if c.prog.is_null() || c.bytes != key || c.options != options || c.embeds_state {
                 if !c.prog.is_null() {
                     retired::vim_regfree(c.prog);
                 }
-                c.substitution_revision = key
-                    .contains(&b'~')
-                    .then(crate::regex::previous_substitution_revision);
                 c.prog = retired::vim_regcomp(flp.as_ptr().cast_mut().cast(), 15);
+                c.embeds_state = reovim_base::globals_retired::regex_program_embeds_state();
                 BRI_FLP_COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 c.bytes.clear();
                 c.bytes.extend_from_slice(key);
@@ -705,7 +702,12 @@ fn get_breakindent_win(
                     let prog = breakindent_flp_prog(flp_cstr);
                     if !prog.is_null() {
                         let mut reg = crate::input::empty_regex_match(prog);
-                        if retired::vim_regexec(&mut reg, line, 0) {
+                        let matched = retired::vim_regexec(&mut reg, line, 0);
+                        if reg.prog != prog {
+                            // The engine fallback freed `prog` and compiled another program.
+                            BRI_FLP_PROG.with_borrow_mut(|c| c.prog = reg.prog);
+                        }
+                        if matched {
                             if listopt > 0 {
                                 slot.borrow_mut().list = listopt;
                             } else {

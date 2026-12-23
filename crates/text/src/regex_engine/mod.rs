@@ -14,6 +14,9 @@ use crate::upcalls::{
     reovim_upcall_l3_verbose_enter as verbose_enter,
     reovim_upcall_l3_verbose_leave as verbose_leave,
 };
+use reovim_base::globals_retired::{
+    RegexCompileKey, regex_program_embeds_state, set_regex_program_embeds_state,
+};
 mod bt;
 mod compiled;
 pub use compiled::CompiledRegex;
@@ -977,15 +980,6 @@ pub(crate) fn re_has_z_get() -> i32 {
 pub(crate) fn re_has_z_set(v: i32) {
     RE_HAS_Z.store(v, Ordering::Relaxed);
 }
-/// Set when the pattern being compiled embeds the previous substitute string (`~`).
-#[inline(always)]
-pub(crate) fn uses_prev_sub_get() -> bool {
-    USES_PREV_SUB.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn uses_prev_sub_set(v: bool) {
-    USES_PREV_SUB.store(v, Ordering::Relaxed);
-}
 #[inline(always)]
 pub fn had_eol_get() -> i32 {
     HAD_EOL.with(core::cell::Cell::get)
@@ -1251,7 +1245,9 @@ pub(crate) fn bt_code_byte(pos: usize) -> u8 {
 pub(crate) fn bt_code_set_byte(pos: usize, val: u8) {
     BT_CODE_BUF.with(|cell| cell.borrow_mut()[pos] = val);
 }
-pub(crate) fn current_window_cursor_and_end_vcol(need_vcol: bool) -> (Position, i32) {
+/// The cursor for `\%.l`, `\%.c` and `\%.v`; the program then holds this position.
+pub(crate) fn cursor_and_end_vcol_for_program(need_vcol: bool) -> (Position, i32) {
+    set_regex_program_embeds_state(true);
     // SAFETY: Global current-window pointer (`curwin`) and `w_cursor` are valid on the editor thread.
     unsafe {
         let win = *reovim_upcall_l2_undo_global_ptr(19).cast::<*mut c_void>();
@@ -1716,7 +1712,6 @@ pub(crate) fn set_previous_sub(bytes: &[u8]) {
     } else {
         Some(bytes.to_vec())
     };
-    PREVIOUS_SUBSTITUTION_REVISION.fetch_add(1, Ordering::Relaxed);
 }
 
 pub(crate) fn clear_previous_sub() {
@@ -3154,7 +3149,7 @@ pub(crate) fn regcomp_start_bytes(s: &[u8], flags: i32) {
     had_endbrace_clear();
     regnzpar_set(1);
     re_has_z_set(0);
-    uses_prev_sub_set(false);
+    set_regex_program_embeds_state(false);
     bt_code_clear();
     reg_toolong_set(0);
     regflags_set(0);
@@ -5351,24 +5346,9 @@ fn cpo_literal() -> bool {
 ///
 /// # Safety
 /// Must run on the editor thread after option initialization.
-pub unsafe fn compile_options_key() -> (i32, bool) {
-    // SAFETY: the editor thread owns the initialized regex host and options.
-    unsafe { (compile_engine_option(), cpo_literal()) }
-}
-
-/// Value of `'regexpengine'` used when compiling a pattern.
-///
-/// # Safety
-/// Must run on the editor thread after option initialization.
-#[inline]
-pub unsafe fn compile_engine_option() -> i32 {
-    // SAFETY: the editor thread owns the initialized regex host and option.
-    unsafe { *option_engine_ptr() as i32 }
-}
-
-/// Revision of the last substitution text embedded by the `~` regex atom.
-pub fn previous_substitution_revision() -> u64 {
-    PREVIOUS_SUBSTITUTION_REVISION.load(Ordering::Relaxed)
+pub unsafe fn compile_options_key() -> RegexCompileKey {
+    // SAFETY: the editor thread owns the initialized options.
+    unsafe { reovim_base::globals_retired::regex_compile_options_key() }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -5399,42 +5379,39 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         // Synchronize all compiler-visible global/TLS state so a warm `ProgCache` hit
         // produces the exact same observable side effects as a cold `vim_regcomp()` miss
         // (including `(*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21).cast::<*mut core::ffi::c_void>()` during reentrant `:s/\=.../g` + `nvim_buf_call`).
-        let sync_warm_hit = |prog: *mut Prog, flags: i32, cpo_lit: bool, had_eol_val: i32| {
-            (*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
-                .cast::<*mut core::ffi::c_void>();
-            compiler_engine_set((*prog).engine_number as i32);
-            had_eol_set(had_eol_val);
-            reg_magic_set(if flags & 1 != 0 { 3 } else { 2 });
-            reg_string_set(flags & 2);
-            reg_strict_set(flags & 4);
-            reg_cpo_lit_set(i32::from(cpo_lit));
-            re_has_z_set(0);
-            uses_prev_sub_set(false);
-            regflags_set((*prog).flags);
-            if (*prog).engine.cast_const() == nfa_engine() {
-                let nfa = prog.cast::<NfaProg>();
-                (*rex()).zend = (*nfa).zend;
-                (*rex()).backref = (*nfa).backref;
-            }
-        };
+        let sync_warm_hit =
+            |prog: *mut Prog, flags: i32, options: RegexCompileKey, had_eol_val: i32| {
+                (*rex()).buf = *crate::upcalls::reovim_upcall_l2_undo_global_ptr(21)
+                    .cast::<*mut core::ffi::c_void>();
+                compiler_engine_set((*prog).engine_number as i32);
+                had_eol_set(had_eol_val);
+                reg_magic_set(if flags & 1 != 0 { 3 } else { 2 });
+                reg_string_set(flags & 2);
+                reg_strict_set(flags & 4);
+                reg_cpo_lit_set(i32::from(options.cpo_literal));
+                re_has_z_set(0);
+                set_regex_program_embeds_state(false);
+                regflags_set((*prog).flags);
+                if (*prog).engine.cast_const() == nfa_engine() {
+                    let nfa = prog.cast::<NfaProg>();
+                    (*rex()).zend = (*nfa).zend;
+                    (*rex()).backref = (*nfa).backref;
+                }
+            };
         let mut expr = expr_arg;
-        let opt_engine = *option_engine_ptr() as i32;
+        let options = compile_options_key();
         let extmatch = extmatch_flags_get();
         let can_cache = !expr_arg.is_null() && extmatch == 0 && verbose_level() == 0;
         let mut pat_bytes: &[u8] = &[];
-        let mut cpo_lit = false;
         if can_cache {
             let pat_len = garray::string_len(expr_arg);
             pat_bytes = core::slice::from_raw_parts(expr_arg, pat_len);
-            cpo_lit = cpo_literal();
-            if let Some((cached_prog, had_eol)) =
-                cache::lookup(pat_bytes, flags, opt_engine, cpo_lit)
-            {
-                sync_warm_hit(cached_prog, flags, cpo_lit, had_eol);
+            if let Some((cached_prog, had_eol)) = cache::lookup(pat_bytes, flags, options) {
+                sync_warm_hit(cached_prog, flags, options, had_eol);
                 return cached_prog;
             }
         }
-        compiler_engine_set(opt_engine);
+        compiler_engine_set(options.engine);
         let expr_bytes = if can_cache {
             pat_bytes
         } else if expr.is_null() {
@@ -5476,8 +5453,8 @@ fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         if !prog.is_null() {
             (*prog).engine_number = compiler_engine_get() as u32;
             (*prog).re_flags = flags as u32;
-            if can_cache && re_has_z_get() == 0 && !uses_prev_sub_get() {
-                cache::insert(pat_bytes, flags, opt_engine, cpo_lit, prog, had_eol_get());
+            if can_cache && re_has_z_get() == 0 && !regex_program_embeds_state() {
+                cache::insert(pat_bytes, flags, options, prog, had_eol_get());
             }
         }
         prog
@@ -6084,7 +6061,6 @@ static NFA_REGENGINE: RegEngine = RegEngine {
 static REGNPAR: AtomicI32 = AtomicI32::new(0);
 static REGNZPAR: AtomicI32 = AtomicI32::new(0);
 static RE_HAS_Z: AtomicI32 = AtomicI32::new(0);
-static USES_PREV_SUB: AtomicBool = AtomicBool::new(false);
 static REG_MAGIC: AtomicI32 = AtomicI32::new(0);
 static REG_STRING: AtomicI32 = AtomicI32::new(0);
 static REG_STRICT: AtomicI32 = AtomicI32::new(0);
@@ -6109,7 +6085,6 @@ static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
 static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
 static REX_IN_USE: AtomicBool = AtomicBool::new(false);
 static CAN_F_SUBMATCH: AtomicBool = AtomicBool::new(false);
-static PREVIOUS_SUBSTITUTION_REVISION: AtomicU64 = AtomicU64::new(0);
 static NFA_RE_FLAGS: AtomicI32 = AtomicI32::new(0);
 static REOVIM_SUB_NESTING: AtomicI32 = AtomicI32::new(0);
 static ONE_EXACTLY: AtomicI32 = AtomicI32::new(0);
@@ -6906,9 +6881,7 @@ mod posix_char_class_tests {
 
     #[test]
     fn previous_sub_and_line_copy_buffer_safe_lifecycle() {
-        let rev0 = super::previous_substitution_revision();
         super::set_previous_sub(b"hello_utf8_\xc3\xa9");
-        assert!(super::previous_substitution_revision() > rev0);
         super::with_previous_sub(|prev| {
             assert_eq!(prev, Some(&b"hello_utf8_\xc3\xa9"[..]));
         });

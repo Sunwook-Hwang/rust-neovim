@@ -6,6 +6,7 @@
 
 use crate::regex_types::Prog;
 use core::hash::{BuildHasher, Hasher};
+use reovim_base::globals_retired::RegexCompileKey;
 use std::{cell::RefCell, collections::HashMap};
 
 const MAX_ENTRIES: usize = 128;
@@ -174,10 +175,10 @@ thread_local! {
 }
 
 #[inline]
-fn write_header(buf: &mut [u8], flags: i32, engine: i32, cpo_lit: bool) {
-    buf[0..4].copy_from_slice(&flags.to_le_bytes());
-    buf[4] = engine as u8;
-    buf[5] = u8::from(cpo_lit);
+fn header(flags: i32, options: RegexCompileKey) -> [u8; HEADER_LEN] {
+    let [a, b, c, d] = flags.to_le_bytes();
+    let bits = u8::from(options.cpo_literal) | u8::from(options.arabic) << 1;
+    [a, b, c, d, options.engine as u8, bits]
 }
 
 /// Returns whether `(pattern, flags)` is eligible for caching.
@@ -197,21 +198,19 @@ pub fn is_cacheable(pattern: &[u8]) -> bool {
 }
 
 /// Looks up a cached compiled program without allocating for patterns <= 256 bytes.
-pub fn lookup(pattern: &[u8], flags: i32, engine: i32, cpo_lit: bool) -> Option<(*mut Prog, i32)> {
+pub fn lookup(pattern: &[u8], flags: i32, options: RegexCompileKey) -> Option<(*mut Prog, i32)> {
     if !is_cacheable(pattern) {
         return None;
     }
     if pattern.len() <= 256 {
         let mut stack = [0u8; STACK_KEY_CAP];
-        write_header(&mut stack, flags, engine, cpo_lit);
+        stack[..HEADER_LEN].copy_from_slice(&header(flags, options));
         stack[HEADER_LEN..HEADER_LEN + pattern.len()].copy_from_slice(pattern);
         let key = &stack[..HEADER_LEN + pattern.len()];
         PROG_CACHE.with_borrow_mut(|c| c.lookup(key))
     } else {
         let mut key = Vec::with_capacity(HEADER_LEN + pattern.len());
-        key.extend_from_slice(&flags.to_le_bytes());
-        key.push(engine as u8);
-        key.push(u8::from(cpo_lit));
+        key.extend_from_slice(&header(flags, options));
         key.extend_from_slice(pattern);
         PROG_CACHE.with_borrow_mut(|c| c.lookup(&key))
     }
@@ -222,8 +221,7 @@ pub fn lookup(pattern: &[u8], flags: i32, engine: i32, cpo_lit: bool) -> Option<
 pub(crate) fn insert(
     pattern: &[u8],
     flags: i32,
-    engine: i32,
-    cpo_lit: bool,
+    options: RegexCompileKey,
     prog: *mut Prog,
     had_eol: i32,
 ) {
@@ -231,9 +229,7 @@ pub(crate) fn insert(
         return;
     }
     let mut key = Vec::with_capacity(HEADER_LEN + pattern.len());
-    key.extend_from_slice(&flags.to_le_bytes());
-    key.push(engine as u8);
-    key.push(u8::from(cpo_lit));
+    key.extend_from_slice(&header(flags, options));
     key.extend_from_slice(pattern);
     let evicted = PROG_CACHE.with_borrow_mut(|c| c.insert(key.into_boxed_slice(), prog, had_eol));
     if let Some(old) = evicted {

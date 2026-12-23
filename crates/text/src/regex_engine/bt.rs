@@ -1078,6 +1078,11 @@ fn collection_atom(flags: &mut i32, c: i32, extra: i32) -> Option<usize> {
                         } else {
                             255
                         };
+                        // These members come from 'casemap', 'isprint', 'isident', 'iskeyword'
+                        // and 'isfname' as they are now.
+                        if matches!(class, 6 | 7 | 10 | 16 | 17 | 18) {
+                            super::set_regex_program_embeds_state(true);
+                        }
                         for cu in 1..=last {
                             let byte = cu as u8;
                             // SAFETY: Locale/buffer-dependent character class queries run on the editor thread.
@@ -1225,7 +1230,7 @@ fn regatom(flagp: &mut i32) -> Option<usize> {
             )
         }
         -130 => {
-            super::uses_prev_sub_set(true);
+            super::set_regex_program_embeds_state(true);
             let mut len = 0usize;
             let Some(ret) = super::with_previous_sub(|prev| {
                 let bytes = prev?;
@@ -1427,8 +1432,18 @@ fn percent_atom(flagp: &mut i32, saved_start: i32) -> Option<usize> {
                     if current && number != 0 {
                         return error(11, false, no_Magic(c));
                     }
-                    let (cursor, end_vcol) =
-                        super::current_window_cursor_and_end_vcol(current && c == 118);
+                    let (cursor, end_vcol) = if current {
+                        super::cursor_and_end_vcol_for_program(c == 118)
+                    } else {
+                        (
+                            Position {
+                                line: 0,
+                                col: 0,
+                                extra: 0,
+                            },
+                            0,
+                        )
+                    };
                     let opcode = match c {
                         108 => {
                             if current {

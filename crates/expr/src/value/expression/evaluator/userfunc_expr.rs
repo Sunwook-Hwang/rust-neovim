@@ -10,6 +10,7 @@ use super::*;
 use crate::value::expression::safe_tv;
 use core::cell::Cell;
 use core::ffi::{CStr, c_void};
+use reovim_base::globals_retired::regex_program_embeds_state;
 use reovim_features::safe_facade::TypvalMut;
 
 pub(super) const MAX_LOCALS: usize = 16;
@@ -105,16 +106,17 @@ const PURE_BUILTINS: &[&[u8]] = &[
 /// A regex program compiled on first use and owned by its `Expr::Regex` node.
 pub(super) struct CachedRegex {
     program: Cell<*mut c_void>,
-    key: Cell<(i32, u64)>,
-    may_use_previous_sub: bool,
+    options: Cell<reovim_base::globals_retired::RegexCompileKey>,
+    /// The program holds other editor state and serves one call only.
+    embeds_state: Cell<bool>,
 }
 
 impl CachedRegex {
-    fn new(pattern: &[u8]) -> Self {
+    fn new() -> Self {
         Self {
             program: Cell::new(ptr::null_mut()),
-            key: Cell::new((0, 0)),
-            may_use_previous_sub: pattern.contains(&b'~'),
+            options: Cell::default(),
+            embeds_state: Cell::new(false),
         }
     }
 }
@@ -302,7 +304,7 @@ impl<'a> Parser<'a, '_> {
                 ic,
                 def: None,
                 subject,
-                prog: CachedRegex::new(&pat),
+                prog: CachedRegex::new(),
                 pat,
             },
             rhs => Expr::Cmp(kind, ic, subject, Box::new(rhs)),
@@ -488,7 +490,7 @@ impl<'a> Parser<'a, '_> {
                 return None;
             };
             let subject = Box::new(args.pop()?);
-            let prog = CachedRegex::new(&pat);
+            let prog = CachedRegex::new();
             return Some(Expr::Regex {
                 kind: 0,
                 ic: 0,
@@ -881,19 +883,15 @@ fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
     unsafe {
         let saved = *super::eval_host::cpoptions();
         *super::eval_host::cpoptions() = super::eval_host::empty_option();
-        let revision = if prog.may_use_previous_sub {
-            crate::regex::previous_substitution_revision()
-        } else {
-            0
-        };
-        let key = (crate::regex::compile_engine_option(), revision);
+        let options = crate::regex::compile_options_key();
         let mut program = prog.program.get();
-        if program.is_null() || prog.key.get() != key {
+        if program.is_null() || prog.embeds_state.get() || prog.options.get() != options {
             if !program.is_null() {
                 crate::regex::boundaries::reovim_regex_free_program(program.cast());
             }
             program = crate::regex::reovim_vim_regcomp(pat.as_ptr(), 3).cast();
-            prog.key.set(key);
+            prog.options.set(options);
+            prog.embeds_state.set(regex_program_embeds_state());
         }
         let mut found = None;
         if !program.is_null() {
@@ -905,7 +903,11 @@ fn regex_find(pat: &[u8], prog: &CachedRegex, text: &CStr, ic: bool) -> Option<i
             ) {
                 found = Some(reg.start[0].offset_from(text_ptr) as i64);
             }
-            program = reg.program;
+            if reg.program != program {
+                // Execution fell back to the other engine and compiled the pattern again.
+                program = reg.program;
+                prog.embeds_state.set(regex_program_embeds_state());
+            }
         }
         prog.program.set(program);
         *super::eval_host::cpoptions() = saved;
