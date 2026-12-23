@@ -73,7 +73,7 @@ pub fn min_rows_live(tab: reovim_base::typed_refs::LiveTabpage<'_>) -> i32 {
     let ch = if super::host::curtab_live().is_some_and(|cur| cur.raw() == tab.raw()) {
         super::host::command_height_val()
     } else {
-        tab.read(reovim_base::typed_refs::tab::CH_USED)
+        tab.id().ch_used()
     };
     if ch > 0 {
         total += 1;

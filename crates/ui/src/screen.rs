@@ -1413,20 +1413,20 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
                 crate::value::window::control::min_rows(cur_tab_ptr),
             ) {
                 reovim_base::option_values::CMDHEIGHT.set(clamped);
-                if let Some(mut cur_tab) = host::curtab_live_mut() {
-                    cur_tab.write(tab::CH_USED, clamped);
+                if let Some(cur_tab) = host::curtab_live_mut() {
+                    cur_tab.id().set_ch_used(clamped);
                 }
             }
             let mut tab = host::firsttab_live_mut();
-            while let Some(mut t) = tab {
+            while let Some(t) = tab {
                 if t.as_ptr() != cur_tab_ptr
                     && let Some(clamped) = clamp_tab_cmdheight(
-                        t.read(tab::CH_USED),
+                        t.id().ch_used(),
                         cur_rows,
                         crate::value::window::control::min_rows(t.as_ptr()),
                     )
                 {
-                    t.write(tab::CH_USED, clamped);
+                    t.id().set_ch_used(clamped);
                 }
                 tab = t.into_next();
             }

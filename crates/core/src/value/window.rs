@@ -1245,7 +1245,8 @@ fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
                 None => 0,
                 Some(b"$") => tabpage_index(ptr::null_mut()) - 1,
                 Some(b"#") => {
-                    let last = host::lastused_tabpage_ptr();
+                    let last =
+                        host::lastused_tab_live().map_or(ptr::null_mut(), LiveTabpage::as_ptr);
                     if frame::valid_tabpage(last) {
                         tabpage_index(last)
                     } else {
@@ -1708,10 +1709,10 @@ pub(super) fn restore_win_noblock_live(s: &mut SwitchWin, no_display: bool) {
         && let Some(tab) = host::tabpages_live_iter().find(|t| t.raw() == target_tab)
     {
         if no_display {
-            let saved = host::curtab_live().expect("live curtab").read(tab::CURRENT);
+            let saved = host::curtab_live().expect("live curtab").id().current_win();
             if let Some(mut cur_tab) = host::curtab_live_mut() {
                 unuse_tabpage_live(&mut cur_tab);
-                cur_tab.write(tab::CURRENT, saved);
+                cur_tab.id().set_current_win(saved);
             }
             use_tabpage_live(Some(tab));
         } else {
@@ -2132,19 +2133,11 @@ pub(super) fn frame_fix_height_live(wp: &mut reovim_base::typed_refs::LiveWindow
     }
 }
 pub(super) fn unuse_tabpage_live(tab_mut: &mut LiveTabpageMut<'_>) {
-    tab_mut.set_frame(topframe());
-    tab_mut.write(
-        tab::FIRST,
-        host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
-    );
-    tab_mut.write(
-        tab::LAST,
-        host::lastwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
-    );
-    tab_mut.write(
-        tab::CURRENT,
-        host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr),
-    );
+    tab_mut.id().set_frame(topframe());
+    let tab = tab_mut.id();
+    tab.set_first_win(host::firstwin_live().map(LiveWindow::raw));
+    tab.set_last_win(host::lastwin_live().map(LiveWindow::raw));
+    tab.set_current_win(host::curwin_live().map(LiveWindow::raw));
 }
 
 fn unuse_tabpage_opt(tab_mut: Option<LiveTabpageMut<'_>>) {
@@ -2157,10 +2150,10 @@ export!(live_tab_mut reovim_unuse_tabpage, unuse_tabpage_opt, () -> ());
 pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
     host::set_current_tab(live_tp.map_or(ptr::null_mut(), LiveTabpage::as_ptr));
     if let Some(tp) = live_tp {
-        set_topframe(tp.read(tab::FRAME));
-        host::set_first_win(tp.read(tab::FIRST));
-        host::set_last_win(tp.read(tab::LAST));
-        host::set_current_win(tp.read(tab::CURRENT));
+        set_topframe(tp.frame());
+        host::set_first_win(tp.first_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
+        host::set_last_win(tp.last_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
+        host::set_current_win(tp.current_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
     }
 }
 
@@ -2378,33 +2371,9 @@ fn get_snapshot_curwin_rec_live(fr: FrameId) -> Option<WindowRef> {
         .or_else(|| fr.win_ref())
 }
 
-type SnapshotSlot =
-    reovim_base::typed_refs::FieldOffset<reovim_base::typed_refs::TabpageTag, Option<FrameId>>;
-
-const TAB_SNAPSHOT_SLOTS: [SnapshotSlot; SNAPSHOT_COUNT as usize] = {
-    let first = tab::SNAPSHOT.offset();
-    let step = core::mem::size_of::<Option<FrameId>>();
-    [
-        SnapshotSlot::new(first),
-        SnapshotSlot::new(first + step),
-        SnapshotSlot::new(first + 2 * step),
-    ]
-};
-
-const _: () = assert!(SNAPSHOT_COUNT == 3);
-
-/// Pure Safe Rust typed field offset for `tp_snapshot[index]` when `index` is in `0..SNAPSHOT_COUNT`.
-#[inline]
-fn tab_snapshot_slot_offset(index: i32) -> Option<SnapshotSlot> {
-    let idx = usize::try_from(index).ok()?;
-    TAB_SNAPSHOT_SLOTS.get(idx).copied()
-}
-
 /// Returns the live snapshot root frame for `index` in `tab`'s `tp_snapshot[SNAPSHOT_COUNT]` array.
 fn tab_snapshot_frame(tab: LiveTabpage<'_>, index: i32) -> Option<FrameId> {
-    tab_snapshot_slot_offset(index)
-        .and_then(|slot| tab.read(slot))
-        .filter(|frame| frame.is_live())
+    tab.id().snapshot(index)
 }
 
 /// Pure Safe Rust lookup of the saved current window in snapshot `index` of the current tabpage.
@@ -2689,10 +2658,9 @@ pub(super) fn frame_set_vsep_live(fr: FrameId, add: bool) {
 
 /// Safe kernel clearing a tabpage snapshot slot at `index` (if in range).
 pub(super) fn clear_snapshot_live(tab_mut: &mut LiveTabpageMut<'_>, index: i32) {
-    if let Some(offset) = tab_snapshot_slot_offset(index) {
-        clear_snapshot_rec_live(tab_mut.read(offset));
-        tab_mut.write(offset, None);
-    }
+    let tab = tab_mut.id();
+    clear_snapshot_rec_live(tab.snapshot(index));
+    tab.set_snapshot(index, None);
 }
 
 fn clear_snapshot_opt(tab: Option<LiveTabpageMut<'_>>, index: i32) {
@@ -2707,9 +2675,11 @@ pub(super) fn make_snapshot_live(index: i32) {
     if let Some(mut cur_tab) = host::curtab_live_mut() {
         clear_snapshot_live(&mut cur_tab, index);
         if let Some(top) = topframe()
-            && let Some(offset) = tab_snapshot_slot_offset(index)
+            && (0..SNAPSHOT_COUNT).contains(&index)
         {
-            cur_tab.write(offset, Some(make_snapshot_rec_live(top)));
+            cur_tab
+                .id()
+                .set_snapshot(index, Some(make_snapshot_rec_live(top)));
         }
     }
 }
@@ -2976,7 +2946,7 @@ pub(crate) fn min_rows_for_all_tabpages() -> i32 {
         let ch = if Some(live_tp) == cur_tab {
             host::command_height_val()
         } else {
-            live_tp.read(reovim_base::typed_refs::tab::CH_USED)
+            live_tp.id().ch_used()
         };
         if ch > 0 {
             n += 1;
@@ -3371,19 +3341,6 @@ pub mod host {
     }
 
     #[inline]
-    pub fn lastused_tabpage_ptr() -> *mut c_void {
-        read_global(super::LAST_TAB)
-    }
-
-    #[inline]
-    pub fn set_lastused_tabpage(tab: Option<TabpageRef>) {
-        write_global(
-            super::LAST_TAB,
-            tab.map_or(ptr::null_mut(), TabpageRef::as_ptr),
-        );
-    }
-
-    #[inline]
     pub fn curtab_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveTabpageMut<'a>> {
         live_global_mut(current_tab())
     }
@@ -3400,7 +3357,8 @@ pub mod host {
 
     #[inline]
     pub fn lastused_tab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
-        live_global(lastused_tab())
+        reovim_base::tabpage_store::last_used()
+            .and_then(reovim_base::typed_refs::LiveTabpage::from_id)
     }
 
     #[inline]
@@ -3933,16 +3891,5 @@ mod window_layout_tests {
         assert!(sw.tab.is_null());
         assert!(!sw.same);
         assert!(!sw.visual);
-    }
-
-    #[test]
-    fn tab_snapshot_slot_offset_validates_bounds_and_stride() {
-        assert!(tab_snapshot_slot_offset(-1).is_none());
-        assert!(tab_snapshot_slot_offset(SNAPSHOT_COUNT).is_none());
-        let ptr_size = core::mem::size_of::<*mut c_void>();
-        for idx in 0..SNAPSHOT_COUNT {
-            let offset = tab_snapshot_slot_offset(idx).expect("in-range snapshot slot");
-            assert_eq!(offset.offset(), TAB_SNAPSHOT + (idx as usize) * ptr_size);
-        }
     }
 }

@@ -2,9 +2,11 @@
 //! buffer, window or tab page other than the current one.
 use super::*;
 use crate::value::window::{SwitchWin, find_win_by_nr_live_view, host};
+use reovim_base::arena::TabpageId;
+use reovim_base::tabpage_store;
 use reovim_features::safe_facade::TypvalRef;
 use reovim_state::typed_refs::{
-    BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, TabpageRef, buf, tab, win,
+    BufferRef, FieldOffset, LiveBuffer, LiveRef, LiveTabpage, LiveWindow, buf, tab, win,
 };
 
 /// The object whose variable or option is read.
@@ -308,17 +310,16 @@ pub(crate) fn reovim_f_settabvar(args: &mut [Value], _ret: &mut Value) {
     let (Some(name), Some(target)) = (safe_tv::get_string_buf(name, &mut buf), target) else {
         return;
     };
-    let original = host::curtab_live().map(LiveTabpage::raw);
-    let last_used = TabpageRef::from_raw(host::lastused_tabpage_ptr());
+    let original = host::curtab_live().map(LiveTabpage::id);
+    let last_used = tabpage_store::last_used();
     host::goto_tabpage_live(target, false, false);
     set_scoped_variable(b't', name, value);
     // Setting the variable can run a dictionary watcher that closes either tab page.
-    let still_open =
-        |tab: Option<TabpageRef>| host::tabpages_live_iter().find(|t| Some(t.raw()) == tab);
-    if let Some(original) = still_open(original) {
+    let still_open = |tab: Option<TabpageId>| tab.filter(|tab| tab.slot().is_some());
+    if let Some(original) = still_open(original).and_then(LiveTabpage::from_id) {
         host::goto_tabpage_live(original, false, false);
         if still_open(last_used).is_some() {
-            host::set_lastused_tabpage(last_used);
+            tabpage_store::set_last_used(last_used);
         }
     }
 }

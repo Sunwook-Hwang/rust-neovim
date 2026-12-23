@@ -188,7 +188,6 @@ pub(super) fn snapshots() -> &'static SnapshotsLayout {
 
 pub(super) fn write_layout() -> &'static WriteLayout {
     WRITE_LAYOUT.get_or_init(|| WriteLayout {
-        tab_first: crate::value::window::TAB_FIRST,
         win_next: crate::value::window::WIN_NEXT,
         win_pos: crate::value::window::host::win_cursor(),
         changes: crate::value::window::BUFFER_CHANGE_MARKS,

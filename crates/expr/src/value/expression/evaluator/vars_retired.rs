@@ -679,10 +679,6 @@ pub mod eval_host_fns {
         globals_retired::curtab.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn last_tab() -> *mut *mut c_void {
-        globals_retired::lastused_tabpage.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn first_window() -> *mut *mut c_void {
         globals_retired::firstwin.get().cast()
     }

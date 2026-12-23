@@ -220,12 +220,10 @@ pub extern "C-unwind" fn reovim_ex_tabs() {
         native::kind(c"list_cmd".as_ptr().cast());
         super::ex_docmd_retired::msg_start();
         reovim_base::editor_globals::set_msg_scroll(1);
-        let last = if crate::command::ex_docmd_retired::valid_tabpage(*native::last_tab()) {
-            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(*native::last_tab())
-                .read(reovim_state::typed_refs::tab::CURRENT)
-        } else {
-            ptr::null_mut()
-        };
+        let last = reovim_base::tabpage_store::last_used()
+            .filter(|tab| tab.slot().is_some())
+            .and_then(|tab| tab.current_win())
+            .map_or(ptr::null_mut(), |win| win.as_ptr());
         for (count, tab) in (1..).zip(LiveTabpage::all()) {
             if reovim_base::editor_globals::got_int() {
                 break;

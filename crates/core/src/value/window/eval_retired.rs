@@ -927,7 +927,6 @@ use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
 pub(crate) use crate::startup::globals_retired::global_alist;
 pub(crate) use crate::startup::globals_retired::lastbuf;
-pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
 use crate::startup::globals_retired::msg_grid_adj;
 pub(crate) use crate::startup::globals_retired::no_mapping;
@@ -1101,10 +1100,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn columns() -> *const i32 {
         super::Columns.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn lastused_tab() -> *mut *mut c_void {
-        super::lastused_tabpage.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_win() -> *mut *mut c_void {

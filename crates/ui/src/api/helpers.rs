@@ -124,12 +124,6 @@ pub mod helpers_hf {
             .cast::<Map>()
     }
     #[inline(always)]
-    pub(crate) fn tabpage_handles() -> *mut Map {
-        crate::startup::globals_retired::tabpage_handles
-            .get()
-            .cast::<Map>()
-    }
-    #[inline(always)]
     pub(crate) fn exception() -> *mut *mut c_void {
         crate::startup::globals_retired::current_exception
             .get()
@@ -1638,12 +1632,17 @@ fn handle(id: i32, kind: HandleKind, err: &mut Error) -> *mut c_void {
         };
     }
     let handles = match kind {
-        HandleKind::Buffer => helpers_hf::buffer_handles(),
-        HandleKind::Window => helpers_hf::window_handles(),
-        HandleKind::Tabpage => helpers_hf::tabpage_handles(),
+        HandleKind::Buffer => Some(helpers_hf::buffer_handles()),
+        HandleKind::Window => Some(helpers_hf::window_handles()),
+        HandleKind::Tabpage => None,
     };
-    // SAFETY: Global handle map is live on the main thread.
-    let p = unsafe { maps::pmap_get_int(handles, id) };
+    let p = match handles {
+        // SAFETY: Global handle map is live on the main thread.
+        Some(handles) => unsafe { maps::pmap_get_int(handles, id) },
+        None => {
+            reovim_base::tabpage_store::by_handle(id).map_or(ptr::null_mut(), |tab| tab.as_ptr())
+        }
+    };
     if p.is_null() {
         set_invalid_num(err, kind.error_label(), id as i64);
     }

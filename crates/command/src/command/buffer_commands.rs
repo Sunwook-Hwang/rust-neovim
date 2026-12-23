@@ -466,7 +466,7 @@ fn tab_first_live<'a>(t: LiveTabpage<'a>) -> Option<LiveWindow<'a>> {
     if Some(t) == host::curtab_live() {
         host::firstwin_live()
     } else {
-        t.read_linked(tab::FIRST)
+        t.first_win()
     }
 }
 fn tab_windows_live<'a>(t: LiveTabpage<'a>) -> impl Iterator<Item = LiveWindow<'a>> {

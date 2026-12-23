@@ -1,15 +1,21 @@
-//! The list of tab pages, in tabline order (nvim's `first_tabpage` / `tp_next` chain).
+//! The tab pages and their order (nvim's `tabpage_T`, `first_tabpage` / `tp_next` chain).
+//!
+//! The arena owns every [`Tabpage`]; a [`TabpageId`] names one. An ID stays stale after its tab
+//! page is freed: using it raises E685 and reads the values of an empty tab page.
 //!
 //! The list owns the order and nothing else stores it. A tab page enters it through
-//! [`LiveTabpage::insert_at`] and must leave it through [`LiveTabpage::unlist`] before its memory
-//! is freed, so every listed tab page is alive.
+//! `insert_at` and leaves it through `unlist` or when it is freed, so every listed tab page is
+//! alive.
 //!
 //! A walk asks for the successor when it needs it, so a loop whose body fires autocommands sees
 //! the tab pages they opened, closed or moved, as nvim's loops do.
 
-use std::cell::{Cell, RefCell};
+use core::ffi::c_void;
+use std::cell::{Cell, RefCell, UnsafeCell};
+use std::collections::BTreeMap;
 
-use crate::typed_refs::TabpageRef;
+use crate::arena::{FrameId, SlotArena, TabpageId, TabpageTag, report_stale};
+use crate::typed_refs::WindowRef;
 
 /// Tab pages from left to right. Slot 0 is the leftmost one.
 struct TabOrder<T> {
@@ -78,45 +84,333 @@ impl<T: Copy + Eq> TabOrder<T> {
     }
 }
 
+/// Bytes of `tabpage_T` in nvim's layout.
+const C_SIZE: usize = 240;
+
+/// Number of layout snapshots a tab page keeps (`SNAPSHOT_COUNT`).
+const SNAPSHOTS: usize = 3;
+
+/// One tab page.
+#[repr(C)]
+struct Tabpage {
+    /// The fields that are still read by offset: `t:` variables, directories and diff state.
+    /// A C handle to the tab page is the address of this block, so it must stay first.
+    c_fields: UnsafeCell<[u64; C_SIZE / 8]>,
+    fields: Fields,
+}
+
+/// The typed fields of a tab page.
+#[derive(Clone, Copy)]
+struct Fields {
+    handle: i32,
+    /// Root of the layout tree, saved when the tab page is left.
+    frame: Option<FrameId>,
+    /// `tp_curwin`, `tp_prevwin`, `tp_firstwin` and `tp_lastwin`, saved when the tab page is left.
+    /// For the current tab page they are stale.
+    current_win: Option<WindowRef>,
+    prev_win: Option<WindowRef>,
+    first_win: Option<WindowRef>,
+    last_win: Option<WindowRef>,
+    old_rows: i32,
+    old_columns: i32,
+    /// Value of 'cmdheight' in this tab page.
+    ch_used: i64,
+    /// `TabClosedPre` was triggered for this tab page.
+    closed_pre: bool,
+    snapshots: [Option<FrameId>; SNAPSHOTS],
+}
+
+impl Fields {
+    const EMPTY: Self = Self {
+        handle: 0,
+        frame: None,
+        current_win: None,
+        prev_win: None,
+        first_win: None,
+        last_win: None,
+        old_rows: 0,
+        old_columns: 0,
+        ch_used: 0,
+        closed_pre: false,
+        snapshots: [None; SNAPSHOTS],
+    };
+}
+
+struct TabStore {
+    arena: SlotArena<TabpageTag, Tabpage>,
+    order: TabOrder<TabpageId>,
+    /// The tab page `g<Tab>` goes to (nvim's `lastused_tabpage`).
+    last_used: Option<TabpageId>,
+    last_handle: i32,
+    /// Every live tab page, listed or not, by its API handle.
+    handles: BTreeMap<i32, TabpageId>,
+}
+
 std::thread_local! {
-    static ORDER: RefCell<TabOrder<TabpageRef>> = const { RefCell::new(TabOrder::new()) };
+    static STORE: RefCell<TabStore> = const {
+        RefCell::new(TabStore {
+            arena: SlotArena::new(),
+            order: TabOrder::new(),
+            last_used: None,
+            last_handle: 0,
+            handles: BTreeMap::new(),
+        })
+    };
 }
 
 /// Number of tab pages.
 pub fn count() -> usize {
-    ORDER.with_borrow(|order| order.tabs.len())
+    STORE.with_borrow(|store| store.order.tabs.len())
 }
 
-pub(crate) fn first() -> Option<TabpageRef> {
-    ORDER.with_borrow(|order| order.tabs.first().copied())
+/// Leftmost tab page.
+pub fn first() -> Option<TabpageId> {
+    STORE.with_borrow(|store| store.order.tabs.first().copied())
 }
 
-pub(crate) fn after(tab: TabpageRef) -> Option<TabpageRef> {
-    ORDER.with_borrow(|order| order.after(tab))
+/// The last used tab page, `None` when it is closed.
+pub fn last_used() -> Option<TabpageId> {
+    STORE.with_borrow(|store| store.last_used.filter(|&tab| store.arena.contains(tab)))
 }
 
-/// Slot of `tab`, counted from 0, or `None` when it is not a listed tab page.
-pub fn slot_of(tab: TabpageRef) -> Option<usize> {
-    ORDER.with_borrow(|order| order.slot_of(tab))
+pub fn set_last_used(tab: Option<TabpageId>) {
+    STORE.with_borrow_mut(|store| store.last_used = tab);
 }
 
-pub(crate) fn insert_at(slot: usize, tab: TabpageRef) {
-    ORDER.with_borrow_mut(|order| order.insert_at(slot, tab));
+/// The tab page with this handle, listed or not.
+pub fn by_handle(handle: i32) -> Option<TabpageId> {
+    STORE.with_borrow(|store| store.handles.get(&handle).copied())
 }
 
-pub(crate) fn remove(tab: TabpageRef) -> bool {
-    ORDER.with_borrow_mut(|order| order.remove(tab))
-}
+impl TabpageId {
+    /// Makes a tab page that is not listed yet, with the next free handle.
+    pub fn alloc(ch_used: i64) -> Self {
+        STORE.with_borrow_mut(|store| {
+            store.last_handle = store.last_handle.wrapping_add(1);
+            let fields = Fields {
+                handle: store.last_handle,
+                ch_used,
+                ..Fields::EMPTY
+            };
+            let id = store.arena.insert(Tabpage {
+                c_fields: UnsafeCell::new([0; C_SIZE / 8]),
+                fields,
+            });
+            store.handles.insert(fields.handle, id);
+            id
+        })
+    }
 
-/// `:tabmove`: puts `tab` behind the first `count` tab pages, counted before the move.
-/// Returns `false` when that is where it already is.
-pub fn move_behind(tab: TabpageRef, count: usize) -> bool {
-    ORDER.with_borrow_mut(|order| order.move_behind(tab, count))
+    /// Unlists and frees the tab page; every remaining copy of this ID is stale from here on.
+    #[track_caller]
+    pub fn free(self) {
+        let freed = STORE.with_borrow_mut(|store| {
+            store.order.remove(self);
+            let removed = store.arena.remove(self);
+            removed.is_some_and(|tab| store.handles.remove(&tab.fields.handle).is_some())
+        });
+        if !freed {
+            report_stale("tab page freed", self);
+        }
+    }
+
+    /// Returns `true` until the tab page is freed.
+    pub fn is_live(self) -> bool {
+        STORE.with_borrow(|store| store.arena.contains(self))
+    }
+
+    /// The live tab page behind a C handle; `None` for null and for a freed tab page.
+    pub fn from_ptr(tab: *const c_void) -> Option<Self> {
+        STORE.with_borrow(|store| store.arena.id_at_addr(tab.addr()))
+    }
+
+    /// The C handle of the tab page, null when the ID is stale.
+    #[track_caller]
+    pub fn as_ptr(self) -> *mut c_void {
+        let found = STORE.with_borrow(|store| Some(store.arena.get(self)?.c_fields.get()));
+        found.map_or_else(
+            || {
+                report_stale("tab page read", self);
+                core::ptr::null_mut()
+            },
+            <*mut _>::cast,
+        )
+    }
+
+    /// Tab page to the right of this one now; `None` when this one is not listed.
+    pub fn next(self) -> Option<Self> {
+        STORE.with_borrow(|store| store.order.after(self))
+    }
+
+    /// Slot in the list, counted from 0, or `None` when it is not listed.
+    pub fn slot(self) -> Option<usize> {
+        STORE.with_borrow(|store| store.order.slot_of(self))
+    }
+
+    /// Lists the tab page so that it gets `slot`, or the last slot when there are fewer.
+    #[track_caller]
+    pub fn insert_at(self, slot: usize) {
+        if self.is_live() {
+            STORE.with_borrow_mut(|store| store.order.insert_at(slot, self));
+        } else {
+            report_stale("tab page listed", self);
+        }
+    }
+
+    /// Takes the tab page off the list; `false` when it was not listed.
+    pub fn unlist(self) -> bool {
+        STORE.with_borrow_mut(|store| store.order.remove(self))
+    }
+
+    /// `:tabmove`: puts the tab page behind the first `count` tab pages, counted before the
+    /// move. Returns `false` when that is where it already is.
+    pub fn move_behind(self, count: usize) -> bool {
+        STORE.with_borrow_mut(|store| store.order.move_behind(self, count))
+    }
+
+    #[track_caller]
+    fn fields(self) -> Fields {
+        match STORE.with_borrow(|store| store.arena.get(self).map(|tab| tab.fields)) {
+            Some(fields) => fields,
+            None => {
+                report_stale("tab page read", self);
+                Fields::EMPTY
+            }
+        }
+    }
+
+    #[track_caller]
+    fn update(self, change: impl FnOnce(&mut Fields)) {
+        let live = STORE.with_borrow_mut(|store| {
+            let tab = store.arena.get_mut(self);
+            tab.map(|tab| change(&mut tab.fields)).is_some()
+        });
+        if !live {
+            report_stale("tab page changed", self);
+        }
+    }
+
+    #[track_caller]
+    pub fn handle(self) -> i32 {
+        self.fields().handle
+    }
+
+    #[track_caller]
+    pub fn frame(self) -> Option<FrameId> {
+        self.fields().frame.filter(|frame| frame.is_live())
+    }
+
+    #[track_caller]
+    pub fn set_frame(self, frame: Option<FrameId>) {
+        self.update(|fields| fields.frame = frame);
+    }
+
+    #[track_caller]
+    pub fn current_win(self) -> Option<WindowRef> {
+        self.fields().current_win
+    }
+
+    #[track_caller]
+    pub fn set_current_win(self, current_win: Option<WindowRef>) {
+        self.update(|fields| fields.current_win = current_win);
+    }
+
+    #[track_caller]
+    pub fn prev_win(self) -> Option<WindowRef> {
+        self.fields().prev_win
+    }
+
+    #[track_caller]
+    pub fn set_prev_win(self, prev_win: Option<WindowRef>) {
+        self.update(|fields| fields.prev_win = prev_win);
+    }
+
+    #[track_caller]
+    pub fn first_win(self) -> Option<WindowRef> {
+        self.fields().first_win
+    }
+
+    #[track_caller]
+    pub fn set_first_win(self, first_win: Option<WindowRef>) {
+        self.update(|fields| fields.first_win = first_win);
+    }
+
+    #[track_caller]
+    pub fn last_win(self) -> Option<WindowRef> {
+        self.fields().last_win
+    }
+
+    #[track_caller]
+    pub fn set_last_win(self, last_win: Option<WindowRef>) {
+        self.update(|fields| fields.last_win = last_win);
+    }
+
+    #[track_caller]
+    pub fn old_rows(self) -> i32 {
+        self.fields().old_rows
+    }
+
+    #[track_caller]
+    pub fn set_old_rows(self, old_rows: i32) {
+        self.update(|fields| fields.old_rows = old_rows);
+    }
+
+    #[track_caller]
+    pub fn old_columns(self) -> i32 {
+        self.fields().old_columns
+    }
+
+    #[track_caller]
+    pub fn set_old_columns(self, old_columns: i32) {
+        self.update(|fields| fields.old_columns = old_columns);
+    }
+
+    #[track_caller]
+    pub fn ch_used(self) -> i64 {
+        self.fields().ch_used
+    }
+
+    #[track_caller]
+    pub fn set_ch_used(self, ch_used: i64) {
+        self.update(|fields| fields.ch_used = ch_used);
+    }
+
+    #[track_caller]
+    pub fn closed_pre(self) -> bool {
+        self.fields().closed_pre
+    }
+
+    #[track_caller]
+    pub fn set_closed_pre(self, closed_pre: bool) {
+        self.update(|fields| fields.closed_pre = closed_pre);
+    }
+
+    /// Layout snapshot `index`; `None` when there is none or its frame is freed.
+    #[track_caller]
+    pub fn snapshot(self, index: i32) -> Option<FrameId> {
+        let slot = usize::try_from(index).ok()?;
+        let frame = self.fields().snapshots.get(slot).copied()?;
+        frame.filter(|frame| frame.is_live())
+    }
+
+    /// Replaces layout snapshot `index`; an index that does not exist is ignored.
+    #[track_caller]
+    pub fn set_snapshot(self, index: i32, frame: Option<FrameId>) {
+        self.update(|fields| {
+            if let Ok(slot) = usize::try_from(index)
+                && let Some(saved) = fields.snapshots.get_mut(slot)
+            {
+                *saved = frame;
+            }
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::TabOrder;
+    use crate::arena::TabpageId;
+    use crate::typed_refs::WindowRef;
 
     fn order(tabs: &str) -> TabOrder<char> {
         let mut order = TabOrder::new();
@@ -202,5 +496,59 @@ mod tests {
             }
         }
         assert!(!order("abcd").move_behind('?', 1));
+    }
+
+    #[test]
+    fn a_freed_tab_page_leaves_the_list_and_is_not_found_again() {
+        let left = TabpageId::alloc(1);
+        let right = TabpageId::alloc(2);
+        left.insert_at(0);
+        right.insert_at(1);
+        super::set_last_used(Some(left));
+        let (handle, address) = (left.handle(), left.as_ptr());
+        assert_eq!(super::by_handle(handle), Some(left));
+        assert_eq!(TabpageId::from_ptr(address), Some(left));
+
+        left.free();
+        assert_eq!(super::first(), Some(right));
+        assert_eq!(super::last_used(), None);
+        assert_eq!(super::by_handle(handle), None);
+        assert_eq!(TabpageId::from_ptr(address), None);
+
+        assert_eq!(left.next(), None);
+        assert_eq!(TabpageId::unknown().next(), None);
+
+        let reused = TabpageId::alloc(3);
+        assert_eq!(reused.as_ptr(), address);
+        assert!(reused.handle() > right.handle());
+        assert!(!left.is_live());
+        assert_eq!(right.ch_used(), 2);
+    }
+
+    #[test]
+    fn a_tab_page_keeps_its_own_windows_and_sizes() {
+        let mut windows = [0_u64; 2];
+        let [first, last] = windows
+            .each_mut()
+            .map(|win| WindowRef::from_raw(core::ptr::from_mut(win).cast()));
+        let tab = TabpageId::alloc(1);
+        let other = TabpageId::alloc(1);
+        tab.set_first_win(first);
+        tab.set_last_win(last);
+        tab.set_ch_used(4);
+        tab.set_closed_pre(true);
+        assert_eq!((tab.first_win(), tab.last_win()), (first, last));
+        assert_eq!((tab.ch_used(), tab.closed_pre()), (4, true));
+        assert_eq!((other.first_win(), other.last_win()), (None, None));
+        assert_eq!((other.ch_used(), other.closed_pre()), (1, false));
+    }
+
+    #[test]
+    fn snapshots_have_three_slots() {
+        let tab = TabpageId::alloc(1);
+        for index in [-1, 3] {
+            tab.set_snapshot(index, None);
+            assert_eq!(tab.snapshot(index), None);
+        }
     }
 }

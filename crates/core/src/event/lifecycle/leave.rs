@@ -24,7 +24,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
-use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, tab, win};
+use reovim_base::typed_refs::{LiveBuffer, LiveTabpage, LiveWindow, buf, win};
 
 type Handle = *mut c_void;
 
@@ -43,7 +43,7 @@ fn tab_first_window(tp: LiveTabpage<'_>) -> Handle {
     if crate::value::window::host::curtab_live() == Some(tp) {
         crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), |w| w.as_ptr())
     } else {
-        tp.read(tab::FIRST)
+        tp.first_win().map_or(ptr::null_mut(), |w| w.as_ptr())
     }
 }
 

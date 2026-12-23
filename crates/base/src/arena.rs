@@ -62,6 +62,12 @@ impl<Tag> SlotId<Tag> {
         Self(nz, PhantomData)
     }
 
+    /// An ID that never names a value, for a C handle whose value is freed. Using it is reported
+    /// like any other stale ID.
+    pub(crate) fn unknown() -> Self {
+        Self::from_parts(u32::MAX, u32::MAX)
+    }
+
     /// Returns the 0-based slot index.
     #[inline]
     pub const fn index(self) -> u32 {

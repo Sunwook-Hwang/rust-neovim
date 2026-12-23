@@ -306,12 +306,6 @@ pub(crate) fn last_window() -> *mut *mut c_void {
         .cast::<*mut c_void>()
 }
 #[inline(always)]
-pub(crate) fn last_tab_ptr() -> *mut *mut c_void {
-    crate::startup::globals_retired::lastused_tabpage
-        .get()
-        .cast::<*mut c_void>()
-}
-#[inline(always)]
 pub(crate) fn split() -> i32 {
     crate::startup::globals_retired::cmdmod.int(core::mem::offset_of!(
         crate::command::dispatch::NativeModifiers,
@@ -597,8 +591,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, forc
 fn set_closed_pre(page: TabpageRef, value: bool) {
     if find_live_tab(page).is_some() {
         // SAFETY: `page` is in the list of live tab pages.
-        if let Some(mut page) = unsafe { LiveTabpageMut::from_raw(page.as_ptr()) } {
-            page.write(tab::CLOSED_PRE, value);
+        if let Some(page) = unsafe { LiveTabpageMut::from_raw(page.as_ptr()) } {
+            page.id().set_closed_pre(value);
         }
     }
 }
@@ -644,10 +638,10 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
     // SAFETY: `cur_tab` and main-thread window/tab globals remain live or are reacquired after autocommands.
     unsafe {
         super::ex_docmd_retired::trigger_tabclosedpre(cur_tab.as_ptr());
-        let Some(mut cur_tab_mut) = host::curtab_live_mut() else {
+        let Some(cur_tab_mut) = host::curtab_live_mut() else {
             return;
         };
-        cur_tab_mut.write(tab::CLOSED_PRE, true);
+        cur_tab_mut.id().set_closed_pre(true);
         let saved = cur_tab_mut.raw();
         while let Some(w) = host::curwin_live().filter(|w| w.is_floating()) {
             super::ex_docmd_retired::ex_win_close(force, w.as_ptr(), ptr::null_mut());
@@ -661,9 +655,9 @@ pub extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
             super::ex_docmd_retired::ex_win_close(force, w.as_ptr(), ptr::null_mut());
         }
         if host::curtab_live().map(LiveTabpage::raw) == Some(saved)
-            && let Some(mut tp_mut) = host::curtab_live_mut()
+            && let Some(tp_mut) = host::curtab_live_mut()
         {
-            tp_mut.write(tab::CLOSED_PRE, false);
+            tp_mut.id().set_closed_pre(false);
         }
     }
 }

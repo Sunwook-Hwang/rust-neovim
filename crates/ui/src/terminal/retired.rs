@@ -379,7 +379,6 @@ pub(super) fn refresh_host() -> &'static Refresh {
             buf_win_count: crate::value::window::BUFFER_INFOS_SIZE,
             buf_win_items: crate::value::window::BUFFER_INFOS_ITEMS,
             info_line: WI_MARK_LNUM_OFF,
-            tp_first: crate::value::window::TAB_FIRST,
             win_next: crate::value::window::WIN_NEXT,
             win_buf: crate::value::window::WIN_BUFFER,
             view_height: crate::value::window::WIN_VIEW_HEIGHT,

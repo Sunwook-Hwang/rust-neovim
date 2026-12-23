@@ -684,11 +684,8 @@ pub fn refresh() {
                     },
                     0,
                 );
-                for tab in crate::value::window::host::tabpages_iter() {
-                    tab.write(
-                        reovim_state::typed_refs::tab::CH_USED,
-                        i64::from(had_messages),
-                    );
+                for tab in reovim_state::typed_refs::LiveTabpage::all() {
+                    tab.id().set_ch_used(i64::from(had_messages));
                 }
             }
             crate::message::reovim_msg_scroll_flush();

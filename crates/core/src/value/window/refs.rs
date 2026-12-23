@@ -4,10 +4,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-/// `(void **)&lastused_tabpage`
-pub(crate) const LAST_TAB: *mut *mut c_void = crate::value::window::eval_retired::lastused_tabpage
-    .get()
-    .cast();
 /// `&p_spk`
 pub(crate) const SPLIT_KEEP: *const *mut u8 = crate::value::window::eval_retired::p_spk
     .get()

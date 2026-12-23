@@ -1801,12 +1801,6 @@ pub(crate) mod ui_native {
             .cast_const()
             .cast::<*mut u8>()
     }
-    pub(crate) fn last_tab() -> *const *mut c_void {
-        crate::startup::globals_retired::lastused_tabpage
-            .get()
-            .cast_const()
-            .cast::<*mut c_void>()
-    }
     pub(crate) fn detach(channel: u64, force: bool, error: *mut ApiError) {
         // SAFETY: `nvim__chan_set_detach` runs on the editor main thread with valid `error`.
         unsafe { reovim_api_direct_nvim__chan_set_detach(channel, force, error) }

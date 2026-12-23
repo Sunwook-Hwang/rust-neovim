@@ -919,11 +919,11 @@ fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
             unsafe { window::reovim_win_goto(w.as_ptr()) };
         });
     } else if t.current_win().is_none_or(|cw| cw.raw() != w.raw())
-        && let Some(mut tp_mut) = find_tab_mut_by_ptr(t.raw())
+        && let Some(tp_mut) = find_tab_mut_by_ptr(t.raw())
     {
         let prev = tp_mut.as_ref().current_win().map(LiveWindow::raw);
-        tp_mut.set_prev_win(prev);
-        tp_mut.set_current_win(Some(w.raw()));
+        tp_mut.id().set_prev_win(prev);
+        tp_mut.id().set_current_win(Some(w.raw()));
     }
 }
 fn tab_number(id: i32, e: &mut Error) -> i64 {

@@ -258,9 +258,6 @@ pub(crate) fn reovim_free_all_mem() {
             crate::startup::globals_retired::window_handles
                 .get()
                 .cast::<Map>(),
-            crate::startup::globals_retired::tabpage_handles
-                .get()
-                .cast::<Map>(),
         ] {
             (allocation.free)((*map).set.keys.cast());
             (allocation.free)((*map).set.hash.hash.cast());

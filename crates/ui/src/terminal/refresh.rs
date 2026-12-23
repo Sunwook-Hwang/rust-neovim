@@ -35,7 +35,6 @@ pub(super) struct Refresh {
     pub(super) buf_win_count: usize,
     pub(super) buf_win_items: usize,
     pub(super) info_line: usize,
-    pub(super) tp_first: usize,
     pub(super) win_next: usize,
     pub(super) win_buf: usize,
     pub(super) view_height: usize,

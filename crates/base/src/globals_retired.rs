@@ -138,7 +138,6 @@ pub static highlight_attr_last: SyncCell<Align8<304>> = SyncCell::new(Align8([0;
 pub static hl_attr_active: SyncCell<MutPtr> = SyncCell::new(MutPtr(highlight_attr.get().cast()));
 pub static last_cursormoved_win: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lastbuf: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static lastused_tabpage: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static lastwin: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static main_loop: SyncCell<Align8<1928>> = SyncCell::new(Align8([0; 1928]));
 pub static msg_buf: SyncCell<Align8<480>> = SyncCell::new(Align8([0; 480]));
@@ -335,7 +334,6 @@ pub static search_match_endcol: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4
 pub static search_match_lines: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static sys_menu: Align8<8> = Align8([0; 8]);
 pub static tab_page_click_defs: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
-pub static tabpage_handles: SyncCell<Align8<48>> = SyncCell::new(Align8([0; 48]));
 #[unsafe(no_mangle)]
 pub static textlock: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static time_fd: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));

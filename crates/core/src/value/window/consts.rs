@@ -2,8 +2,6 @@
 //! Each was filled with the literal below by the `reovim_window_host` initializer; the doc comment
 //! names the C expression it equals (`tests/options_window_offset_const_verify.py`).
 
-/// `offsetof(tabpage_T, tp_lastwin)`
-pub const TAB_LAST: usize = 48;
 /// `offsetof(win_execute_T,wp)`
 pub const EXEC_WIN: usize = 0;
 /// `offsetof(win_execute_T,curpos)`
@@ -24,16 +22,12 @@ pub const EXEC_SIZE: usize = 4160;
 pub const WIN_FIXWIDTH: usize = 992;
 /// `offsetof(win_T,w_fraction)`
 pub const WIN_FRACTION: usize = 10904;
-/// `offsetof(tabpage_T,tp_snapshot)`
-pub const TAB_SNAPSHOT: usize = 168;
 /// `FRACTION_MULT`
 pub const FRACTION_MULT: i32 = 16384;
 /// `offsetof(win_T,w_pos_changed)`
 pub const WIN_POS_CHANGED: usize = 10416;
 /// `offsetof(win_T,w_config.relative)`
 pub const WIN_RELATIVE: usize = 10468;
-/// `offsetof(tabpage_T,tp_ch_used)`
-pub const TAB_CH_USED: usize = 72;
 /// `kFloatRelativeWindow`
 pub const RELATIVE_WINDOW: i32 = 1;
 /// `offsetof(win_T,w_prev_height)`
@@ -94,10 +88,6 @@ pub const NORMAL_MODES: i32 = 137;
 pub const WIN_EXTERNAL: usize = 10472;
 /// `MODE_INSERT`
 pub const INSERT_MODE: i32 = 16;
-/// `offsetof(tabpage_T,tp_old_Rows_avail)`
-pub const TAB_OLD_ROWS: usize = 56;
-/// `offsetof(tabpage_T,tp_old_Columns)`
-pub const TAB_OLD_COLUMNS: usize = 64;
 /// `WEE_CURWIN_INVALID`
 pub const ENTER_INVALID: i32 = 2;
 /// `EVENT_BUFLEAVE`
@@ -218,8 +208,6 @@ pub const WIN_SIDESCROLLOFF: usize = 1152;
 pub const WIN_ALL_SIDESCROLLOFF: usize = 2792;
 /// `offsetof(win_T,w_next_match_id)`
 pub const WIN_NEXT_MATCH_ID: usize = 9008;
-/// `sizeof(tabpage_T)`
-pub const TAB_SIZE: usize = 240;
 /// `sizeof(win_T)`
 pub const WIN_SIZE: usize = 10992;
 /// `offsetof(win_T,w_allbuf_opt)`
@@ -254,8 +242,6 @@ pub const WIN_VIEWPORT_SKIPCOL: usize = 580;
 pub const EVENT_WINRESIZED: i32 = 143;
 /// `EVENT_WINSCROLLED`
 pub const EVENT_WINSCROLLED: i32 = 144;
-/// `offsetof(tabpage_T,tp_did_tabclosedpre)`
-pub const TAB_CLOSED_PRE: usize = 80;
 /// `CMD_close`
 pub const COMMAND_CLOSE: i32 = 79;
 /// `DOBUF_UNLOAD`
@@ -872,16 +858,8 @@ pub const WIN_SET_CURSWANT: usize = 152;
 pub const WIN_WCOL: usize = 604;
 /// `offsetof(win_T, w_wrow)`
 pub const WIN_WROW: usize = 600;
-/// `offsetof(tabpage_T, tp_curwin)`
-pub const TAB_CURRENT: usize = 24;
-/// `offsetof(tabpage_T, tp_firstwin)`
-pub const TAB_FIRST: usize = 40;
-/// `offsetof(tabpage_T, tp_prevwin)`
-pub const TAB_PREV: usize = 32;
 /// `offsetof(tabpage_T, tp_vars)`
 pub const TAB_VARS: usize = 216;
-/// `offsetof(tabpage_T, tp_topframe)`
-pub const TAB_FRAME: usize = 16;
 /// `offsetof(buf_T, b_fnum)`
 pub const BUF_NUMBER: usize = 0;
 /// `offsetof(buf_T, b_ml.ml_line_count)`
@@ -976,8 +954,6 @@ pub const CONFIG_CMDLINE_OFFSET: usize = 472;
 pub const WIN_WINVAR: usize = 4128;
 /// `offsetof(tabpage_T,tp_winvar)`
 pub const TAB_WINVAR: usize = 192;
-/// `offsetof(tabpage_T,handle)`
-pub const TAB_HANDLE: usize = 0;
 /// `offsetof(tabpage_T,tp_diff_invalid)`
 pub const TAB_DIFF_INVALID: usize = 160;
 /// `offsetof(win_T,w_scbind_pos)`

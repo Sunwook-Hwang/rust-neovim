@@ -434,7 +434,9 @@ fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
             reovim_goto_tabpage_tp(s.new_tab, true, true);
         }
         if reovim_valid_tabpage(original_tab) {
-            *crate::value::window::host::lastused_tab() = original_tab;
+            reovim_base::tabpage_store::set_last_used(reovim_base::arena::TabpageId::from_ptr(
+                original_tab,
+            ));
         }
         if reovim_win_valid(s.new_win) {
             reovim_win_enter(s.new_win, false);

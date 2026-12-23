@@ -14,7 +14,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicI32, AtomicI64},
 };
-use reovim_base::typed_refs::{TabpageRef, WindowRef, tab, win};
+use reovim_base::typed_refs::{WindowRef, win};
 
 /// Opaque by-value ABI shell matching C `WinConfig` (verified via cc probe: size 480, align 8).
 #[repr(C)]
@@ -29,7 +29,6 @@ const LOWEST_WIN_ID: i32 = 1000;
 const FR_LEAF: i32 = 0;
 const FR_ROW: i32 = 1;
 /// `LOGLVL_DBG` (`log.h`).
-use crate::startup::globals_retired::tabpage_handles;
 use crate::startup::globals_retired::window_handles;
 
 #[inline]
@@ -107,36 +106,6 @@ pub unsafe extern "C" fn reovim_window_unregister_window(p: *mut c_void) {
         let handle = win_ref.read(win::HANDLE);
         crate::foundations::map_retired::int_key::v_ptr::map_del(
             window_handles.get().cast(),
-            handle,
-            ptr::null_mut(),
-        );
-    }
-}
-pub unsafe extern "C" fn reovim_window_register_tab(p: *mut c_void) {
-    let Some(tp_ref) = TabpageRef::from_raw(p) else {
-        return;
-    };
-    // SAFETY: Caller passes a live `tabpage_T*` whose `handle` is stored in `tabpage_handles`.
-    unsafe {
-        let handle = tp_ref.read(tab::HANDLE);
-        let slot = crate::foundations::map_retired::int_key::v_ptr::map_put_ref(
-            tabpage_handles.get().cast(),
-            handle,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        *slot = tp_ref.as_ptr();
-    }
-}
-pub unsafe extern "C" fn reovim_window_delete_tab_handle(p: *mut c_void) {
-    let Some(tp_ref) = TabpageRef::from_raw(p) else {
-        return;
-    };
-    // SAFETY: Caller passes a live `tabpage_T*` registered in `tabpage_handles`.
-    unsafe {
-        let handle = tp_ref.read(tab::HANDLE);
-        crate::foundations::map_retired::int_key::v_ptr::map_del(
-            tabpage_handles.get().cast(),
             handle,
             ptr::null_mut(),
         );

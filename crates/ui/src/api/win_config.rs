@@ -1730,13 +1730,13 @@ fn config_float(wref: LiveWindow<'_>, o: &Options, c: &Config, e: &mut Error) ->
             let last = window::reovim_lastwin_nofloating(append_tp);
             window::reovim_win_append(last, win, append_tp);
             if tp != current_tab
-                && let Some(mut tp_mut) = LiveTabpageMut::from_raw(tp)
+                && let Some(tp_mut) = LiveTabpageMut::from_raw(tp)
                 && tp_mut
                     .as_ref()
                     .current_win()
                     .is_some_and(|w| w.as_ptr() == win)
             {
-                tp_mut.set_current_win(WindowRef::from_raw(alt));
+                tp_mut.id().set_current_win(WindowRef::from_raw(alt));
             }
             compositor::reovim_ui_comp_remove_grid(wref.field_ptr(win::GRID).cast());
             crate::screen::reovim_redraw_later(win, 40i32);
@@ -1935,13 +1935,13 @@ fn config_split(wref: LiveWindow<'_>, o: &Options, c: &mut Config, e: &mut Error
             return false;
         }
         if tp != parent_tp
-            && let Some(mut tp_mut) = LiveTabpageMut::from_raw(tp)
+            && let Some(tp_mut) = LiveTabpageMut::from_raw(tp)
             && tp_mut
                 .as_ref()
                 .current_win()
                 .is_some_and(|w| w.as_ptr() == win)
         {
-            tp_mut.set_current_win(WindowRef::from_raw(alt));
+            tp_mut.id().set_current_win(WindowRef::from_raw(alt));
         }
     }
     resize_split(wref, o, c, was_split)
