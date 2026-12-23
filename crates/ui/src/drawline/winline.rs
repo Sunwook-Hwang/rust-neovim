@@ -302,7 +302,7 @@ pub(super) fn reovim_winline_visual(
                     }
                 }
             }
-            if !reovim_base::editor_globals::highlight_match() != 0
+            if reovim_base::editor_globals::highlight_match() == 0
                 && in_current
                 && cursor_block(sel_exclusive)
             {
@@ -1486,7 +1486,7 @@ pub(super) fn kernel_priority(
     }
     out.primary = if area != 0 {
         let attr = combine(line.line_attribute, area);
-        if !reovim_base::editor_globals::highlight_match() != 0 {
+        if reovim_base::editor_globals::highlight_match() == 0 {
             combine(search, attr)
         } else {
             attr
