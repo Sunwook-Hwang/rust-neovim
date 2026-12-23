@@ -55,7 +55,6 @@ c!(reovim_upcall_l4e_cmd_find_nextcmd, (U) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_check_nextcmd, (*mut u8) -> *mut u8);
 c!(reovim_upcall_l4e_set_no_hlsearch, (B));
 c!(reovim_upcall_l4e_cmd_sleep, (i64, B));
-c!(reovim_upcall_l4e_ex_range, (U, *mut N, N) -> *mut u8);
 c!(reovim_upcall_l4e_cmd_expr_locked, () -> B);
 c!(reovim_upcall_l4e_parse_modifiers, (V, *mut U, V, B) -> N);
 c!(reovim_upcall_l4e_parse_address, (V, *mut U, B) -> N);

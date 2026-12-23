@@ -31,6 +31,7 @@ pub mod editor_globals;
 pub mod environment_identity;
 pub mod environment_users;
 pub mod errors;
+pub mod ex_scan;
 pub mod expand;
 pub mod filesystem_attributes;
 pub mod format;

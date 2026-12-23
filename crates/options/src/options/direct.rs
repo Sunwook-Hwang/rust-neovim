@@ -148,7 +148,6 @@ pub(super) mod host_fns {
     host_forward!(completion_word_end(ptr: *mut u8) -> *mut u8 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end);
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id as prompt_generation;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum as completion_use_popup;
-    host_forward!(completion_initialize(xp: *mut c_void) => crate::upcalls_features::reovim_upcall_feat_cmp_expand_init);
     host_forward!(cmdline_init_search(state: *mut c_void) => crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch);
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as no_search_highlight;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide as cmdline_ui_hide;
@@ -212,7 +211,6 @@ pub(super) mod host_fns {
     });
     host_forward!(completion_is_directory(name: *const u8) -> bool => crate::filesystem::reovim_os_isdir);
     host_forward!(completion_next_command(p: *const u8) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd);
-    host_forward!(call search_skip_range(cmd: *const u8, ctx: *mut i32) -> *mut u8 => crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(cmd, ctx, 0));
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
     host_forward!(call option_as_tv(value: OptionValue, numbool: bool) -> Value => {

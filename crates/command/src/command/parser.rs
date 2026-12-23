@@ -125,7 +125,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                 }
                 _ => {}
             }
-            let mut p = super::reovim_ex_range((*e).cmd, ptr::null_mut(), 0);
+            let mut p = super::reovim_ex_range((*e).cmd);
             // Ordered rules preserve abbreviation precedence without allocating or crossing C for byte parsing.
             let mut matched = false;
             for (name, min, split, index) in MODIFIERS {

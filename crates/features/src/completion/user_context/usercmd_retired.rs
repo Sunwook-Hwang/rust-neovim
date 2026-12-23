@@ -114,16 +114,19 @@ const ADDR_NONE: i32 = 11;
 /// `EX_*` (ex_cmds_defs.h).
 const EX_RANGE: u32 = 1;
 const EX_BANG: u32 = 2;
-const EX_EXTRA: u32 = 4;
+pub(in crate::completion) const EX_EXTRA: u32 = 4;
 pub(in crate::completion) const EX_XFILE: u32 = 8;
 const EX_NOSPC: u32 = 16;
 const EX_DFLALL: u32 = 32;
 const EX_NEEDARG: u32 = 128;
-const EX_TRLBAR: u32 = 256;
+pub(in crate::completion) const EX_TRLBAR: u32 = 256;
 const EX_REGSTR: u32 = 512;
 const EX_COUNT: u32 = 1024;
 const EX_ZEROR: u32 = 4096;
 const EX_BUFNAME: u32 = 32768;
+pub(in crate::completion) const EX_ARGOPT: u32 = 131072;
+pub(in crate::completion) const EX_CMDARG: u32 = 16384;
+pub(in crate::completion) const EX_NOTRLCOM: u32 = 2048;
 const EX_KEEPSCRIPT: u32 = 67108864;
 /// `CMOD_*` (ex_cmds_defs.h).
 const CMOD_SANDBOX: i32 = 1;
@@ -153,6 +156,12 @@ pub const LUA_NOREF: i32 = -2;
 pub const CMD_USER: i32 = -1;
 pub const CMD_USER_BUF: i32 = -2;
 pub const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
+pub(in crate::completion) const CMD_write: i32 = 522;
+pub(in crate::completion) const CMD_update: i32 = 503;
+pub(in crate::completion) const CMD_read: i32 = 360;
+pub(in crate::completion) const CMD_lshift: i32 = 551;
+pub(in crate::completion) const CMD_rshift: i32 = 553;
+pub(in crate::completion) const CMD_redir: i32 = 363;
 pub(in crate::completion) const CMD_map: i32 = 275;
 /// `K_SPECIAL`, `KS_SPECIAL`, `KE_FILLER`, `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(in crate::completion) const K_SPECIAL: u8 = 128;

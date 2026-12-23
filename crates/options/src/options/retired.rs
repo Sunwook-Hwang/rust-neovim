@@ -689,12 +689,6 @@ static CMDLINE_HISTORY_LAYOUT: [usize; 3] = [40, 8, 16];
 static CMDLINE_HISTORY_KEYS: [i32; 5] = [-30059, -25707, -1533, -20075, -13643];
 /// `reovim_cmdline_delete_keys`: K_DEL, K_KDEL, K_BS
 static CMDLINE_DELETE_KEYS: [i32; 3] = [-17515, -20733, -25195];
-/// `reovim_completion_argument_flags`: EX_ARGOPT, EX_CMDARG, EX_TRLBAR, EX_NOTRLCOM, EX_EXTRA,
-/// EX_XFILE
-static COMPLETION_ARGUMENT_FLAGS: [u32; 6] = [131072, 16384, 256, 2048, 4, 8];
-/// `reovim_completion_argument_commands`: CMD_write, CMD_update, CMD_read, CMD_lshift,
-/// CMD_rshift, CMD_redir
-static COMPLETION_ARGUMENT_COMMANDS: [i32; 6] = [522, 503, 360, 551, 553, 363];
 /// `reovim_completion_context_user_commands`: CMD_USER, CMD_USER_BUF
 pub static COMPLETION_CONTEXT_USER_COMMANDS: [i32; 2] = [-1, -2];
 /// `reovim_cmdline_execute_keys`: K_IGNORE, K_NOP, K_EVENT, K_COMMAND, K_LUA, K_RIGHT, K_LEFT,
@@ -1691,14 +1685,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_color_utf8_lengths() -> *const u8 {
         (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast()
-    }
-    #[inline(always)]
-    pub fn completion_argument_flags() -> *const u32 {
-        COMPLETION_ARGUMENT_FLAGS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn completion_argument_commands() -> *const i32 {
-        COMPLETION_ARGUMENT_COMMANDS.as_ptr()
     }
     #[inline(always)]
     pub fn completion_message_grid_view() -> *mut c_void {

@@ -120,7 +120,7 @@ const _: () = {
 };
 
 impl Expand {
-    /// The all-zero state `ExpandInit` starts from, before it sets the counters to "none".
+    /// The all-zero state.
     pub const fn empty() -> Self {
         Self {
             pattern: ptr::null(),
@@ -150,6 +150,14 @@ impl Expand {
                 col: 0,
                 extra: 0,
             },
+        }
+    }
+
+    /// The state before a command line is looked at: nothing to complete and no match list yet.
+    pub const fn initial() -> Self {
+        Self {
+            file_count: -1,
+            ..Self::empty()
         }
     }
 

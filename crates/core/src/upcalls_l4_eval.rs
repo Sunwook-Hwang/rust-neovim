@@ -107,7 +107,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_cmd_check_nextcmd(a: *mut u8) -> *mut u8;
     pub safe fn reovim_upcall_l4e_set_no_hlsearch(a: B);
     pub safe fn reovim_upcall_l4e_cmd_sleep(a: i64, b: B);
-    pub fn reovim_upcall_l4e_ex_range(a: U, b: *mut N, c: N) -> *mut u8;
     pub safe fn reovim_upcall_l4e_cmd_expr_locked() -> B;
     pub fn reovim_upcall_l4e_parse_modifiers(a: V, b: *mut U, c: V, d: B) -> N;
     pub fn reovim_upcall_l4e_parse_address(a: V, b: *mut U, c: B) -> N;
@@ -590,7 +589,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_do_cmdline_cmd(U) -> N;
         reovim_upcall_l4e_do_ecmd(N, *mut u8, *mut u8, *mut Exarg, N, N, V) -> N;
         reovim_upcall_l4e_eval_filename(*mut u8, U, *mut usize, *mut N, *mut U, *mut N, B) -> *mut u8;
-        reovim_upcall_l4e_ex_range(U, *mut N, N) -> *mut u8;
         reovim_upcall_l4e_excmd_get_cmdidx(U, usize) -> N;
         reovim_upcall_l4e_execute_cmd(V, V, B) -> N;
         reovim_upcall_l4e_expand_argopt(*mut u8, V, V, *mut *mut *mut u8, *mut N) -> N;

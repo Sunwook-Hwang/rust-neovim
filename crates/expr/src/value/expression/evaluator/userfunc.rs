@@ -3241,7 +3241,9 @@ unsafe fn get_function_body(
                         }
                     }
                 }
-                p = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(p, ptr::null_mut(), 0);
+                p = p.add(
+                    reovim_base::ex_scan::skip_ex_range(CStr::from_ptr(p.cast()).to_bytes()).0,
+                );
                 if let Some(off) = match_body_text_cmd_bytes(CStr::from_ptr(p.cast()).to_bytes()) {
                     p = p.add(off);
                     marker = Some(b".".to_vec());

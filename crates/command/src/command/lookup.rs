@@ -295,7 +295,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_after_range(e: *mut c_void) -> *mut u
     unsafe {
         let eap = e.cast::<super::ranges::Exarg>();
         let saved = (*eap).cmd;
-        (*eap).cmd = super::reovim_ex_range(saved, ptr::null_mut(), self::expand_nothing());
+        (*eap).cmd = super::reovim_ex_range(saved);
         let p = reovim_cmd_find_ex_command(e, ptr::null_mut());
         (*eap).cmd = saved;
         p
@@ -317,7 +317,7 @@ pub(crate) extern "C-unwind" fn reovim_cmd_fullcommand(
         while *name == b':' {
             name = name.add(1);
         }
-        name = super::reovim_ex_range(name, ptr::null_mut(), self::expand_nothing());
+        name = super::reovim_ex_range(name);
         (*eap).cmd = if matches!(*name, b'2' | b'3') {
             name.add(1)
         } else {

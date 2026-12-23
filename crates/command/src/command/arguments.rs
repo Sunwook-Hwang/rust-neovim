@@ -202,18 +202,6 @@ pub extern "C" fn reovim_cmd_has_expr_args(id: i32) -> bool {
 }
 /// # Safety
 /// Input is writable through NUL; compose implements the existing Native Unicode policy.
-fn skip_arg_scan_with(bytes: &[u8], char_len: impl Fn(&[u8]) -> usize) -> usize {
-    let mut pos = 0usize;
-    while pos < bytes.len() && bytes[pos] != 0 && !space(bytes[pos]) {
-        if bytes[pos] == b'\\' && bytes.get(pos + 1).is_some_and(|&b| b != 0) {
-            pos += 1;
-        }
-        let step = char_len(&bytes[pos..]).max(1);
-        pos = (pos + step).min(bytes.len());
-    }
-    pos
-}
-
 /// Unescapes a leading backslash-escaped Ex argument in-place within `buf`
 /// (which includes its terminating NUL byte) and returns the byte offset of
 /// the argument's end.
@@ -264,7 +252,7 @@ pub unsafe fn reovim_cmd_skip_arg(p: *mut u8, remove: bool) -> *mut u8 {
         let end = if remove {
             skip_arg_unescape_with(buf, char_len)
         } else {
-            skip_arg_scan_with(buf, char_len)
+            reovim_base::ex_scan::skip_argument(buf)
         };
         p.add(end)
     }
@@ -361,7 +349,6 @@ fn parse_argopt_with(
     eap: &mut Exarg,
     buf: &mut [u8],
     arg_to_cmd_offset: impl FnOnce() -> i32,
-    char_len: impl Fn(&[u8]) -> usize,
 ) -> (bool, Option<usize>) {
     let nul_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let bytes = &buf[..nul_len];
@@ -395,7 +382,7 @@ fn parse_argopt_with(
         ValueArgOpt::Encoding => eap.force_enc = index,
         ValueArgOpt::Bad => {}
     }
-    let val_end = val_start + skip_arg_scan_with(&buf[val_start..], char_len);
+    let val_end = val_start + reovim_base::ex_scan::skip_argument(&buf[val_start..]);
     let next_arg = val_end + skipwhite_offset(&buf[val_end..]);
     if val_end < buf.len() {
         buf[val_end] = 0;
@@ -530,9 +517,8 @@ pub unsafe fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
         let p = eap.arg.add(2);
         let total = CStr::from_ptr(p.cast()).to_bytes_with_nul().len();
         let buf = core::slice::from_raw_parts_mut(p, total);
-        let char_len = |s: &[u8]| utfc_ptr2len(s.as_ptr()) as usize;
         let cmd = eap.cmd;
-        let (ok, next_arg) = parse_argopt_with(eap, buf, || p.offset_from(cmd) as i32, char_len);
+        let (ok, next_arg) = parse_argopt_with(eap, buf, || p.offset_from(cmd) as i32);
         if let Some(offset) = next_arg {
             eap.arg = p.add(offset);
         }
@@ -686,10 +672,7 @@ mod tests {
 
     #[test]
     fn skip_arg_scan_and_unescape_handle_escapes_and_suffix() {
-        use super::{skip_arg_scan_with, skip_arg_unescape_with};
-        assert_eq!(skip_arg_scan_with(b"foo\\ bar baz\0", utf8_char_len), 8);
-        assert_eq!(skip_arg_scan_with(b"plain rest\0", utf8_char_len), 5);
-        assert_eq!(skip_arg_scan_with(b"end\\\0", utf8_char_len), 4);
+        use super::skip_arg_unescape_with;
 
         let mut buf = b"foo\\ bar\\ baz next\0".to_vec();
         let end = skip_arg_unescape_with(&mut buf, utf8_char_len);
@@ -776,7 +759,7 @@ mod tests {
         let mut bin_e = dummy_exarg();
         let mut bin_buf = b"nobin  file\0".to_vec();
         assert_eq!(
-            parse_argopt_with(&mut bin_e, &mut bin_buf, || 0, utf8_char_len),
+            parse_argopt_with(&mut bin_e, &mut bin_buf, || 0),
             (true, Some(7))
         );
         assert_eq!(bin_e.force_bin, 2);
@@ -784,7 +767,7 @@ mod tests {
         let mut edit_e = dummy_exarg();
         let mut edit_buf = b"edit\t file\0".to_vec();
         assert_eq!(
-            parse_argopt_with(&mut edit_e, &mut edit_buf, || 0, utf8_char_len),
+            parse_argopt_with(&mut edit_e, &mut edit_buf, || 0),
             (true, Some(6))
         );
         assert_eq!(edit_e.read_edit, 1);
@@ -792,7 +775,7 @@ mod tests {
         let mut ff_e = dummy_exarg();
         let mut ff_buf = b"ff=unix file\0".to_vec();
         assert_eq!(
-            parse_argopt_with(&mut ff_e, &mut ff_buf, || 10, utf8_char_len),
+            parse_argopt_with(&mut ff_e, &mut ff_buf, || 10),
             (true, Some(8))
         );
         assert_eq!(ff_e.force_ff, i32::from(b'u'));
@@ -801,7 +784,7 @@ mod tests {
         let mut bad_ff_e = dummy_exarg();
         let mut bad_ff_buf = b"ff=crlf file\0".to_vec();
         assert_eq!(
-            parse_argopt_with(&mut bad_ff_e, &mut bad_ff_buf, || 10, utf8_char_len),
+            parse_argopt_with(&mut bad_ff_e, &mut bad_ff_buf, || 10),
             (false, Some(8))
         );
         assert_eq!(bad_ff_e.force_ff, 13);
@@ -809,7 +792,7 @@ mod tests {
         let mut enc_e = dummy_exarg();
         let mut enc_buf = b"enc=UTF-8\0".to_vec();
         assert_eq!(
-            parse_argopt_with(&mut enc_e, &mut enc_buf, || 5, utf8_char_len),
+            parse_argopt_with(&mut enc_e, &mut enc_buf, || 5),
             (true, Some(9))
         );
         assert_eq!(enc_e.force_enc, 9);
@@ -818,7 +801,7 @@ mod tests {
         let mut bad_e = dummy_exarg();
         let mut bad_buf = b"bad=keep file\0".to_vec();
         assert_eq!(
-            parse_argopt_with(&mut bad_e, &mut bad_buf, || 0, utf8_char_len),
+            parse_argopt_with(&mut bad_e, &mut bad_buf, || 0),
             (true, Some(9))
         );
         assert_eq!(bad_e.bad_char, -1);
