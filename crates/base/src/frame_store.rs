@@ -4,12 +4,12 @@
 //! equalize, snapshots) live in `value/window/frame.rs` and `value/window.rs`.
 //!
 //! A [`FrameId`] is safe to keep across autocommands. When the frame has been freed, a link that
-//! still names it reads as `None`. Reading a field through a stale ID is a caller bug: debug
-//! builds stop there, release builds see an empty leaf without size, links or window.
+//! still names it reads as `None`. Using a stale ID itself is a caller bug. It is reported as an
+//! internal error (`E685`); a read then gives an empty leaf and a write does nothing.
 
 use std::cell::RefCell;
 
-use crate::arena::{FrameId, FrameTag, SlotArena};
+use crate::arena::{FrameId, FrameTag, SlotArena, report_stale};
 use crate::typed_refs::{FrameLayout, WindowRef};
 
 /// Node of the window layout tree (nvim's `frame_T`).
@@ -78,9 +78,12 @@ impl FrameId {
     }
 
     /// Frees the frame; every remaining copy of this ID is stale from here on.
+    #[track_caller]
     pub fn free(self) {
         let freed = STORE.with_borrow_mut(|store| store.arena.remove(self));
-        debug_assert!(freed.is_some(), "frame freed twice: {self:?}");
+        if freed.is_none() {
+            report_stale("frame freed", self);
+        }
     }
 
     /// Returns `true` until the frame is freed.
@@ -89,44 +92,60 @@ impl FrameId {
     }
 
     /// Returns a copy of the frame, or [`Frame::EMPTY`] when the ID is stale.
+    #[track_caller]
     pub fn get(self) -> Frame {
-        let frame = STORE.with_borrow(|store| store.arena.get(self).copied());
-        debug_assert!(frame.is_some(), "read through stale {self:?}");
-        frame.unwrap_or(Frame::EMPTY)
+        match STORE.with_borrow(|store| store.arena.get(self).copied()) {
+            Some(frame) => frame,
+            None => {
+                report_stale("frame read", self);
+                Frame::EMPTY
+            }
+        }
     }
 
+    #[track_caller]
     fn update(self, change: impl FnOnce(&mut Frame)) {
         let live = STORE.with_borrow_mut(|store| store.arena.get_mut(self).map(change).is_some());
-        debug_assert!(live, "write through stale {self:?}");
+        if !live {
+            report_stale("frame changed", self);
+        }
     }
 
+    #[track_caller]
     fn link(self, pick: impl FnOnce(&Frame) -> Option<Self>) -> Option<Self> {
-        STORE.with_borrow(|store| store.live(store.arena.get(self).and_then(pick)))
+        let link = pick(&self.get());
+        STORE.with_borrow(|store| store.live(link))
     }
 
+    #[track_caller]
     pub fn layout(self) -> FrameLayout {
         self.get().layout
     }
 
+    #[track_caller]
     pub fn is_leaf(self) -> bool {
         self.layout().is_leaf()
     }
 
+    #[track_caller]
     pub fn width(self) -> i32 {
         self.get().width
     }
 
+    #[track_caller]
     pub fn height(self) -> i32 {
         self.get().height
     }
 
     /// Height when `vertical`, width otherwise.
+    #[track_caller]
     pub fn size(self, vertical: bool) -> i32 {
         let frame = self.get();
         if vertical { frame.height } else { frame.width }
     }
 
     /// Size reserved by the first pass of `win_equal`: height when `vertical`, width otherwise.
+    #[track_caller]
     pub fn new_size(self, vertical: bool) -> i32 {
         let frame = self.get();
         if vertical {
@@ -136,47 +155,57 @@ impl FrameId {
         }
     }
 
+    #[track_caller]
     pub fn parent(self) -> Option<Self> {
         self.link(|frame| frame.parent)
     }
 
+    #[track_caller]
     pub fn next(self) -> Option<Self> {
         self.link(|frame| frame.next)
     }
 
+    #[track_caller]
     pub fn prev(self) -> Option<Self> {
         self.link(|frame| frame.prev)
     }
 
     /// First child of a row or column.
+    #[track_caller]
     pub fn child(self) -> Option<Self> {
         self.link(|frame| frame.child)
     }
 
     /// Children of a row or column in layout order. The sibling link is read when the iterator
     /// advances, so the loop body may resize frames.
+    #[track_caller]
     pub fn children(self) -> impl Iterator<Item = Self> {
         std::iter::successors(self.child(), |frame| frame.next())
     }
 
     /// Handle of the leaf's window. A snapshot frame outlives the window it recorded, so compare
     /// this with the window list before using it.
+    #[track_caller]
     pub fn win_ref(self) -> Option<WindowRef> {
         self.get().win
     }
 
+    #[track_caller]
     pub fn set_layout(self, layout: FrameLayout) {
         self.update(|frame| frame.layout = layout);
     }
 
+    #[track_caller]
     pub fn set_width(self, width: i32) {
         self.update(|frame| frame.width = width);
     }
 
+    #[track_caller]
     pub fn set_height(self, height: i32) {
         self.update(|frame| frame.height = height);
     }
 
+    #[track_caller]
     pub fn set_new_size(self, vertical: bool, size: i32) {
         self.update(|frame| {
             if vertical {
@@ -187,27 +216,33 @@ impl FrameId {
         });
     }
 
+    #[track_caller]
     pub fn set_parent(self, parent: Option<Self>) {
         self.update(|frame| frame.parent = parent);
     }
 
+    #[track_caller]
     pub fn set_next(self, next: Option<Self>) {
         self.update(|frame| frame.next = next);
     }
 
+    #[track_caller]
     pub fn set_prev(self, prev: Option<Self>) {
         self.update(|frame| frame.prev = prev);
     }
 
+    #[track_caller]
     pub fn set_child(self, child: Option<Self>) {
         self.update(|frame| frame.child = child);
     }
 
+    #[track_caller]
     pub fn set_win(self, win: Option<WindowRef>) {
         self.update(|frame| frame.win = win);
     }
 
     /// Links this frame into `after`'s sibling chain, directly behind it (nvim's `frame_append`).
+    #[track_caller]
     pub fn link_after(self, after: Self) {
         let next = after.next();
         after.set_next(Some(self));
@@ -220,6 +255,7 @@ impl FrameId {
 
     /// Links this frame into `before`'s sibling chain, directly ahead of it (nvim's
     /// `frame_insert`). The caller has already set the parent.
+    #[track_caller]
     pub fn link_before(self, before: Self) {
         let prev = before.prev();
         before.set_prev(Some(self));
@@ -234,6 +270,7 @@ impl FrameId {
 
     /// Takes this frame out of its sibling chain (nvim's `frame_remove`). Its own links stay, so
     /// the caller can still find where it was.
+    #[track_caller]
     pub fn unlink(self) {
         let next = self.next();
         if let Some(prev) = self.prev() {
@@ -250,6 +287,7 @@ impl FrameId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arena::tests::reported;
 
     fn row(children: usize) -> (FrameId, Vec<FrameId>) {
         let parent = FrameId::alloc(Frame {
@@ -327,21 +365,32 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "read through stale")]
-    fn reading_a_freed_frame_is_caught_in_debug_builds() {
-        let id = FrameId::alloc(Frame::EMPTY);
+    fn using_a_freed_frame_is_an_internal_error_once_per_place() {
+        let id = FrameId::alloc(Frame {
+            width: 80,
+            ..Frame::EMPTY
+        });
         id.free();
-        id.width();
-    }
+        let reused = FrameId::alloc(Frame::EMPTY);
+        assert_eq!(reused.index(), id.index());
+        assert_eq!(reported(), [""; 0]);
 
-    #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "frame freed twice")]
-    fn freeing_a_frame_twice_is_caught_in_debug_builds() {
-        let id = FrameId::alloc(Frame::EMPTY);
+        for _ in 0..3 {
+            assert_eq!(id.width(), 0);
+        }
+        id.set_width(7);
+        assert_eq!(id.next(), None);
         id.free();
-        id.free();
+        assert_eq!(reused.get(), Frame::EMPTY);
+
+        let errors = reported();
+        let expected = ["frame read", "frame changed", "frame read", "frame freed"];
+        assert_eq!(errors.len(), expected.len(), "{errors:?}");
+        for (error, action) in errors.iter().zip(expected) {
+            let start = format!("E685: Internal error: {action} after it was freed, ");
+            assert!(error.starts_with(&start), "{error}");
+            assert!(error.contains("frame_store.rs:"), "{error}");
+        }
     }
 
     #[test]

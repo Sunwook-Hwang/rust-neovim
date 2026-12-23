@@ -17,7 +17,14 @@ use core::{
     marker::PhantomData,
     mem::size_of,
     num::NonZeroU64,
+    panic::Location,
 };
+use std::cell::RefCell;
+
+#[cfg(not(test))]
+use crate::upcalls::siemsg;
+#[cfg(test)]
+pub(crate) use tests::siemsg;
 
 /// Phantom tag for [`BufferId`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -127,6 +134,31 @@ pub type TabpageId = SlotId<TabpageTag>;
 
 /// Generational handle for an owned `Frame`.
 pub type FrameId = SlotId<FrameTag>;
+
+/// Reports that code used the ID of an entity that is gone: `E685`, once per calling place.
+///
+/// The arena never hands out the memory of a freed entity, so nothing is corrupted, but the caller
+/// works with a value that does not exist and the user has to hear about it.
+#[cold]
+#[track_caller]
+pub(crate) fn report_stale<Tag>(action: &str, id: SlotId<Tag>) {
+    std::thread_local! {
+        static REPORTED: RefCell<Vec<&'static Location<'static>>> = const { RefCell::new(Vec::new()) };
+    }
+    let place = Location::caller();
+    let first = REPORTED.with_borrow_mut(|reported| {
+        let first = !reported.contains(&place);
+        if first {
+            reported.push(place);
+        }
+        first
+    });
+    if first {
+        let message =
+            format!("E685: Internal error: {action} after it was freed, {id:?} at {place}");
+        siemsg(message.as_bytes());
+    }
+}
 
 #[inline]
 const fn next_generation(generation: u32) -> u32 {
@@ -388,9 +420,22 @@ impl<Tag, T> SlotArena<Tag, T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::cell::RefCell;
+
+    std::thread_local! {
+        static ERRORS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Stands in for the editor's message code, which this crate's tests do not link.
+    pub(crate) fn siemsg(text: &[u8]) {
+        ERRORS.with_borrow_mut(|errors| errors.push(String::from_utf8_lossy(text).into_owned()));
+    }
+
+    /// Takes the internal errors this test has provoked so far.
+    pub(crate) fn reported() -> Vec<String> {
+        ERRORS.take()
+    }
 
     #[test]
     fn slot_index_maps_to_every_chunk_position_once() {

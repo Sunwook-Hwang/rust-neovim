@@ -76,11 +76,15 @@ pub unsafe fn emsg_cstr(msg: *const u8) {
     unsafe { reovim_upcall_l0_semsg_bytes(bytes.as_ptr(), bytes.len()) };
 }
 
-/// Emits an internal error message via `reovim_upcall_l0_siemsg_bytes`.
+/// Emits an internal error message (nvim's `siemsg`).
+pub fn siemsg(text: &[u8]) {
+    // SAFETY: `text` is a readable slice for the duration of the upcall.
+    unsafe { reovim_upcall_l0_siemsg_bytes(text.as_ptr(), text.len()) };
+}
+
+/// Emits an internal error message (nvim's `iemsg`).
 pub fn iemsg_cstr(msg: &core::ffi::CStr) {
-    let bytes = msg.to_bytes();
-    // SAFETY: `bytes` is a valid readable slice for the duration of the upcall.
-    unsafe { reovim_upcall_l0_siemsg_bytes(bytes.as_ptr(), bytes.len()) };
+    siemsg(msg.to_bytes());
 }
 
 /// Returns current wall-clock Unix timestamp in seconds.

@@ -399,11 +399,7 @@ mod host {
 
 /// `hash_add()` duplicate-key internal error (`_()` is the identity in this build).
 fn duplicate(key: Option<&[u8]>) {
-    let msg = format_duplicate_key_msg(key);
-    // SAFETY: `msg` is a valid byte slice for `reovim_upcall_l0_siemsg_bytes`.
-    unsafe {
-        crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len());
-    }
+    crate::upcalls::siemsg(&format_duplicate_key_msg(key));
 }
 
 /// # Safety
