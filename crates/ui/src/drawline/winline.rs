@@ -646,7 +646,10 @@ pub(super) fn reovim_winline_finish_row(
 
 #[repr(C)]
 pub struct Viewport {
+    /// The text this screen line draws: empty for a row that shows only virtual lines (below the
+    /// last buffer line, or of a concealed line), so its length never comes from the line number.
     pub text: *mut u8,
+    pub text_len: usize,
     pub position: *mut u8,
     pub in_multispace: bool,
     pub multispace_position: i32,
@@ -695,18 +698,11 @@ pub(super) unsafe fn reovim_winline_viewport(
             let mut column = line.virtual_column;
             let mut ci = crate::render::char_info(out.position);
             let list_on = live_win.read(win_fields::LIST) != 0;
-            let line_len = if kind {
-                crate::storage::memline::reovim_ml_get_length(
-                    live_win.read(win_fields::BUFFER),
-                    line.line,
-                ) as usize
-            } else {
-                0
-            };
             while column < start {
                 if kind && start - column >= 8 {
                     let cur_off = ci.ptr.offset_from(text) as usize;
-                    let max_scan = line_len
+                    let max_scan = out
+                        .text_len
                         .saturating_sub(cur_off)
                         .min((start - column) as usize);
                     let skipped = if list_on {

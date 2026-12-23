@@ -224,6 +224,11 @@ pub(crate) fn reovim_win_line(
         preparation.extra = whitespace.extra;
         let mut viewport = Viewport {
             text,
+            text_len: if draw_text {
+                usize::try_from(crate::cursor::buf_line_len(buf_ref, n)).unwrap_or(0)
+            } else {
+                0
+            },
             position,
             in_multispace: false,
             multispace_position: 0,
@@ -238,7 +243,7 @@ pub(crate) fn reovim_win_line(
             foldtext,
             folded,
             preparation.syntax,
-            spell.has_spell,
+            spell.has_spell && draw_text,
             whitespace.leading,
             viewport_size,
             &mut viewport,

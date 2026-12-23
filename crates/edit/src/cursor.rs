@@ -502,7 +502,7 @@ fn win_buffer(w: WindowRef) -> BufferRef {
     live_win(w).buffer().expect("live w_buffer").raw()
 }
 #[inline]
-pub(crate) fn buf_line_len(b: BufferRef, line: i32) -> i32 {
+pub fn buf_line_len(b: BufferRef, line: i32) -> i32 {
     with_buf_line(b, line, |bytes| bytes.len() as i32)
 }
 #[inline]
