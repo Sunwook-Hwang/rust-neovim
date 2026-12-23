@@ -124,10 +124,14 @@ pub(super) fn invalidate(fp: &Function) {
 }
 
 fn trim_ascii(s: &[u8]) -> &[u8] {
-    let blank = |b: &u8| matches!(b, b' ' | b'\t');
-    let start = s.iter().position(|b| !blank(b)).unwrap_or(s.len());
-    let end = s.iter().rposition(|b| !blank(b)).map_or(start, |i| i + 1);
-    &s[start..end]
+    let s = trim_ascii_start(s);
+    let end = s.iter().rposition(|b| !matches!(b, b' ' | b'\t'));
+    &s[..end.map_or(0, |i| i + 1)]
+}
+
+fn trim_ascii_start(s: &[u8]) -> &[u8] {
+    let blanks = s.iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
+    &s[blanks..]
 }
 
 #[inline]
@@ -166,12 +170,13 @@ fn is_empty_or_comment(s: &[u8]) -> bool {
 }
 
 /// Source text with no `env`; with one, the `expr` subset or `None`.
+/// The source text keeps its trailing blanks: E15 quotes the expression up to the end of the line.
 fn compile_expr<'a>(
     rest: &'a [u8],
     env: &mut Option<&mut expr::CompileEnv<'a>>,
 ) -> Option<expr::Expr> {
     match env {
-        Some(env) => expr::parse_expr(rest, env),
+        Some(env) => expr::parse_expr(trim_ascii(rest), env),
         None => Some(expr::Expr::Raw(nul_box(rest))),
     }
 }
@@ -199,7 +204,7 @@ fn compile_lines<'a>(
                 break;
             }
         }
-        s = trim_ascii(s);
+        s = trim_ascii_start(s);
         if s.is_empty() || s[0] == b'"' {
             continue;
         }
@@ -214,7 +219,7 @@ fn compile_lines<'a>(
         if !after_kw.is_empty() && !matches!(after_kw[0], b' ' | b'\t' | b'"') {
             return None;
         }
-        let rest = trim_ascii(after_kw);
+        let rest = trim_ascii_start(after_kw);
 
         let block = match kw {
             b"if" | b"elseif" | b"elsei" | b"else" | b"el" | b"endif" | b"endi" | b"en" => b'i',
@@ -241,7 +246,7 @@ fn compile_lines<'a>(
                     if kw == b"const" {
                         return None;
                     }
-                    let let_ = expr::parse_let(rest, env)?;
+                    let let_ = expr::parse_let(trim_ascii(rest), env)?;
                     stmts.push(Stmt::LetLocal { line_no, let_ });
                     continue;
                 }
@@ -270,6 +275,10 @@ fn compile_lines<'a>(
             b"return" | b"retu" => {
                 // In Vimscript, `return` takes an expression: a leading `"` starts a
                 // double-quoted string literal (e.g. `return "hello"`), not a comment.
+                if rest.first() == Some(&b'|') {
+                    // The bar ends `:return` here, `||` included: do_cmdline runs what follows.
+                    return None;
+                }
                 let expr = if rest.is_empty() {
                     None
                 } else {
@@ -814,7 +823,9 @@ pub(super) fn try_run(fc: &mut Call, fp: &Function, args: &[Value]) -> bool {
 
 #[cfg(test)]
 mod userfunc_vm_safe_tests {
-    use super::{empty_ex_command, has_unquoted_bar_or_heredoc, nul_box, trim_ascii};
+    use super::{
+        empty_ex_command, has_unquoted_bar_or_heredoc, nul_box, trim_ascii, trim_ascii_start,
+    };
 
     #[test]
     fn empty_ex_command_zero_initializes_fields() {
@@ -831,6 +842,7 @@ mod userfunc_vm_safe_tests {
     fn vm_line_helpers_handle_quotes_bars_and_heredocs() {
         assert_eq!(trim_ascii(b" \t foo \t "), b"foo");
         assert_eq!(trim_ascii(b" \t "), b"");
+        assert_eq!(trim_ascii_start(b" \t foo \t "), b"foo \t ");
         assert_eq!(&*nul_box(b"abc"), b"abc\0");
         assert!(!has_unquoted_bar_or_heredoc(b"let x = a || b"));
         assert!(has_unquoted_bar_or_heredoc(b"let x = 1 | return x"));
