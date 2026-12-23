@@ -17,13 +17,6 @@ fn selection_ptr() -> *const *mut u8 {
         .cast_const()
         .cast()
 }
-#[inline]
-fn breakat_ptr() -> *const bool {
-    crate::startup::globals_retired::breakat_flags
-        .get()
-        .cast_const()
-        .cast()
-}
 use crate::value::mbyte::retired::reovim_width_options as width_options;
 const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
 
@@ -458,7 +451,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 head = adjusted.head;
             }
         }
-        let isbreak = |ch: u8| *breakat_ptr().add(ch as usize);
+        let isbreak = reovim_base::editor_globals::is_breakat;
         let view_width = super::win_read(win, win::VIEW_WIDTH);
         let mut need = false;
         if super::win_read(win, win::LINEBREAK) != 0

@@ -94,7 +94,7 @@ motion!(reovim_cursor_up_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->()
  if n>=line{line=1;}else if concealed(win){
   fold(win,line,&mut line,ptr::null_mut());
   loop{let old=n;n-=1;if old==0{break;}line-=1;if line<=1{break;}n+=i32::from(skip_conceal&&conceal_line(win,line-1,true));
-   if n>0||!(*crate::input::state::state_hf::mode()&16!=0||*crate::startup::globals_retired::fdo_flags.get().cast_const().cast::<u32>()&ALL_FOLDS!=0){fold(win,line,&mut line,ptr::null_mut());}
+   if n>0||!(*crate::input::state::state_hf::mode()&16!=0||reovim_base::editor_globals::FDO_FLAGS.get()&ALL_FOLDS!=0){fold(win,line,&mut line,ptr::null_mut());}
   }line=line.max(1);
  }else{line-=n;}(*win_ref.field(reovim_state::typed_refs::win::CURSOR)).line=line;
 });

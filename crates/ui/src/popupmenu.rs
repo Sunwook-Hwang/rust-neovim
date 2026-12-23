@@ -1136,9 +1136,7 @@ fn grid_puts_with_attrs(mut col: i32, cells: i32, text_bytes: &[u8], limit: i32,
     });
 }
 fn align_order() -> [i32; 3] {
-    // SAFETY: `cia_flags` is a live main-thread `u32` global.
-    let flags = unsafe { *globals_retired::cia_flags.get().cast_const().cast::<u32>() };
-    decode_align_order(flags)
+    decode_align_order(reovim_base::editor_globals::CIA_FLAGS.get())
 }
 fn with_pum_item_views<R>(
     f: impl FnOnce(&mut dyn ExactSizeIterator<Item = PumItemView<'_>>) -> R,

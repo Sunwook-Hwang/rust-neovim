@@ -535,13 +535,6 @@ pub struct GridCtl;
 
 impl GridCtl {
     #[inline(always)]
-    pub(crate) fn debug(&self) -> *const u32 {
-        crate::startup::globals_retired::rdb_flags
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn default(&self) -> *mut Grid {
         crate::startup::globals_retired::default_grid.get().cast()
     }
@@ -1092,8 +1085,8 @@ fn screengrid_line_start_grid(g: &mut Grid, row: i32, col: i32, debug_invalid: b
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
 pub unsafe extern "C" fn screengrid_line_start(g: *mut Grid, row: i32, col: i32) {
-    // SAFETY: Caller guarantees `g` is a live `Grid` and `rdb_flags` is initialized on the main thread.
-    let (grid, debug) = unsafe { (&mut *g, *GridCtl.debug()) };
+    // SAFETY: Caller guarantees `g` is a live `Grid`.
+    let (grid, debug) = unsafe { (&mut *g, reovim_base::editor_globals::RDB_FLAGS.get()) };
     let debug_invalid = reovim_base::editor_globals::full_screen() && (debug & RDB_INVALID) != 0;
     screengrid_line_start_grid(grid, row, col, debug_invalid);
 }
@@ -1448,7 +1441,7 @@ pub unsafe extern "C" fn grid_put_linebuf(
             ))
         };
         let is_default = ptr::eq(g, GridCtl.default());
-        let debug_flags = *GridCtl.debug();
+        let debug_flags = reovim_base::editor_globals::RDB_FLAGS.get();
         (
             rows,
             cols,
@@ -1573,8 +1566,7 @@ pub fn grid_line_flush() {
 pub fn grid_line_flush_if_valid_row() {
     let (row, rows) = with_grid_line(|s| (s.row, s.grid_rows));
     if row < 0 || row >= rows {
-        // SAFETY: `rdb_flags` global is initialized on the main editor thread.
-        let debug = unsafe { *GridCtl.debug() };
+        let debug = reovim_base::editor_globals::RDB_FLAGS.get();
         if debug & RDB_INVALID != 0 {
             std::process::abort();
         } else {
@@ -1629,7 +1621,13 @@ pub unsafe extern "C" fn grid_clear(
     }
     // SAFETY: Caller guarantees `v` is a valid `GridView` with a live `target` `Grid`,
     // and `rdb_flags` is initialized on the main editor thread.
-    let (view, target, debug) = unsafe { (&*v, &mut *(*v).target, *GridCtl.debug()) };
+    let (view, target, debug) = unsafe {
+        (
+            &*v,
+            &mut *(*v).target,
+            reovim_base::editor_globals::RDB_FLAGS.get(),
+        )
+    };
     let debug_invalid = reovim_base::editor_globals::full_screen() && (debug & RDB_INVALID) != 0;
     grid_clear_grid(
         view,
@@ -2101,8 +2099,8 @@ pub unsafe extern "C" fn grid_draw_border(
                 0
             },
         ];
-        let debug_invalid =
-            reovim_base::editor_globals::full_screen() && (*GridCtl.debug() & RDB_INVALID) != 0;
+        let debug_invalid = reovim_base::editor_globals::full_screen()
+            && reovim_base::editor_globals::RDB_FLAGS.intersects(RDB_INVALID);
         let title_chunks = if cfg.title {
             collect_virt_chunks(&cfg.title_chunks)
         } else {

@@ -1149,14 +1149,7 @@ pub unsafe extern "C" fn reovim_ui_line(
             .get()
             .cast_const()
             .cast::<i64>();
-        if wd != 0
-            && (*crate::startup::globals_retired::rdb_flags
-                .get()
-                .cast_const()
-                .cast::<u32>()
-                & OPT_RDB_FLAG_LINE)
-                != 0
-        {
+        if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_LINE) {
             retired::reovim_ui_cursor_event(grid_ref.handle, row, clear.min(grid_ref.cols - 1));
             retired::ui_call_flush();
             sleep_ms_u64(wd.unsigned_abs());
@@ -1251,14 +1244,7 @@ pub fn reovim_ui_flush() {
             .get()
             .cast_const()
             .cast::<i64>();
-        if wd != 0
-            && (*crate::startup::globals_retired::rdb_flags
-                .get()
-                .cast_const()
-                .cast::<u32>()
-                & OPT_RDB_FLAG_FLUSH)
-                != 0
-        {
+        if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_FLUSH) {
             sleep_ms_u64(wd.unsigned_abs());
         }
     }
@@ -1376,13 +1362,7 @@ pub fn reovim_vim_beep(value: u32) {
         {
             return;
         }
-        if (*crate::startup::globals_retired::bo_flags
-            .get()
-            .cast_const()
-            .cast::<u32>()
-            & (value | OPT_BO_FLAG_ALL))
-            == 0
-        {
+        if !reovim_base::editor_globals::BO_FLAGS.intersects(value | OPT_BO_FLAG_ALL) {
             let now = os::hrtime_ns();
             if with_ui_state(|s| s.beep.record_beep(now)) {
                 if *crate::startup::globals_retired::p_vb

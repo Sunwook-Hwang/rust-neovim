@@ -49,8 +49,6 @@ pub(crate) const SHOWBREAK_ERROR: *const u8 =
 pub(crate) const COMMA_ERROR: *const u8 = crate::options::retired::E_COMMA_REQUIRED.as_ptr().cast();
 /// `opt_cot_values`
 pub(crate) const COMPLETE_VALUES: &[&CStr] = crate::options::retired::OPT_COT_VALUES;
-/// `&cot_flags`
-pub(crate) const COMPLETE_FLAGS: *mut u32 = (crate::options::retired::cot_flags.get()).cast();
 /// `&p_isk`
 pub(crate) const KEYWORD_GLOBAL: *mut *mut u8 = crate::options::retired::p_isk.get().cast();
 /// `&p_sbr`
@@ -63,22 +61,6 @@ pub(crate) const TAGCASE: *mut *mut u8 = crate::options::retired::p_tc.get().cas
 pub(crate) const VIRTUALEDIT: *mut *mut u8 = crate::options::retired::p_ve.get().cast();
 /// `&p_cia`
 pub(crate) const ITEMALIGN: *mut *mut u8 = crate::options::retired::p_cia.get().cast();
-/// `&bkc_flags`
-pub(crate) const BACKUP_FLAGS: *mut u32 = crate::options::retired::bkc_flags.get().cast();
-/// `&tc_flags`
-pub(crate) const TAG_FLAGS: *mut u32 = (crate::options::retired::tc_flags.get()).cast();
-/// `&ve_flags`
-pub(crate) const VIRTUAL_FLAGS: *mut u32 = crate::options::retired::ve_flags.get().cast();
-/// `&cia_flags`
-pub(crate) const ITEMALIGN_FLAGS: *mut u32 = crate::options::retired::cia_flags
-    .get()
-    .cast_const()
-    .cast_mut()
-    .cast();
-/// `&ssop_flags`
-pub(crate) const SESSION_FLAGS: *mut u32 = (crate::options::retired::ssop_flags.get()).cast();
-/// `&spo_flags`
-pub(crate) const SPELL_FLAGS: *mut u32 = crate::options::retired::spo_flags.get().cast();
 /// `opt_bkc_values`
 pub(crate) const BACKUP_VALUES: &[&CStr] = crate::options::retired::OPT_BKC_VALUES;
 /// `opt_tc_values`

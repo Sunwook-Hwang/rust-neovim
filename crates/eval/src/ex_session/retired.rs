@@ -54,14 +54,6 @@ pub(super) fn set_did_lcd(value: bool) {
 /// `CMD_mkview`, `CMD_mksession`, `CMD_mkvimrc`.
 pub(super) static reovim_write_commands: [i32; 3] = [286, 283, 285];
 
-#[inline]
-pub(crate) const fn ssop_flags_ptr() -> *const u32 {
-    crate::startup::globals_retired::ssop_flags
-        .get()
-        .cast_const()
-        .cast::<u32>()
-}
-
 // C entry points of the retired `ex_session.c`.
 
 /// `void ex_loadview(exarg_T *eap)`

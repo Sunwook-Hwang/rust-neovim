@@ -389,7 +389,7 @@ fn fold_any_current_win() -> bool {
 }
 
 fn foldopen_flags_bits() -> u32 {
-    read_global::<u32, _>(&globals::fdo_flags)
+    reovim_base::editor_globals::FDO_FLAGS.get()
 }
 
 fn normal_check_folds() {

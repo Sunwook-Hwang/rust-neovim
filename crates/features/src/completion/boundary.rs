@@ -140,7 +140,7 @@ safe_boundary!(reovim_clear_cmdline_orig,()->(), {let slot=crate::completion::re
 safe_boundary!(reovim_cmdline_compl_pattern,()->*mut u8, {let xp=command_load::<*mut c_void>(ccline(),10);if xp.is_null() {ptr::null_mut()} else {load(xp,crate::options::EXPAND_ORIGINAL)}});
 safe_boundary!(reovim_cmdline_compl_is_fuzzy,()->bool, {let xp=command_load::<*mut c_void>(ccline(),10);!xp.is_null()&&reovim_cmdline_fuzzy_completion_supported(xp)});
 safe_boundary!(reovim_cmdline_pum_cleanup,(line:*mut c_void)->(), {reovim_cmdline_pum_remove(false);reovim_wildmenu_cleanup(line)});
-safe_boundary!(reovim_cmdline_compl_use_pum,(need_menu:bool)->bool, {(need_menu&&*crate::options::host::wildoption_flags()&ex_getln_retired::K_OPT_WOP_FLAG_PUM!=0&&!(crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)&&(*globals_retired::cmdline_win.get().cast_const().cast::<*mut c_void>()).is_null()))||crate::upcalls_l6_ui::reovim_upcall_l6u_has(3)||(crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)&&ex_getln_retired::reovim_command_popup_ui())});
+safe_boundary!(reovim_cmdline_compl_use_pum,(need_menu:bool)->bool, {(need_menu&&reovim_base::editor_globals::WOP_FLAGS.intersects(ex_getln_retired::K_OPT_WOP_FLAG_PUM)&&!(crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)&&(*globals_retired::cmdline_win.get().cast_const().cast::<*mut c_void>()).is_null()))||crate::upcalls_l6_ui::reovim_upcall_l6u_has(3)||(crate::upcalls_l6_ui::reovim_upcall_l6u_has(0)&&ex_getln_retired::reovim_command_popup_ui())});
 pub extern "C" fn reovim_get_mapclear_arg(_context: *mut c_void, index: i32) -> *mut u8 {
     if index == 0 {
         c"<buffer>".as_ptr().cast_mut().cast()

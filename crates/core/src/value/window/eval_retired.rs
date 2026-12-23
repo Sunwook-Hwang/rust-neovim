@@ -927,7 +927,6 @@ use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
 use crate::startup::globals_retired::firstwin;
 pub(crate) use crate::startup::globals_retired::global_alist;
-pub(crate) use crate::startup::globals_retired::jop_flags;
 pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
@@ -977,8 +976,6 @@ use crate::startup::globals_retired::p_wmh;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
 use crate::startup::globals_retired::prevwin;
-use crate::startup::globals_retired::swb_flags;
-pub(crate) use crate::startup::globals_retired::tcl_flags;
 use crate::startup::globals_retired::topframe;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
@@ -1205,10 +1202,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn cmdwin_old_win() -> *mut *mut c_void {
         super::cmdwin_old_curwin.get().cast()
-    }
-    #[inline(always)]
-    pub fn switchbuf_flags() -> *const u32 {
-        super::swb_flags.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn tab_modifier() -> *mut i32 {

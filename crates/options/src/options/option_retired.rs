@@ -138,10 +138,10 @@ use crate::startup::globals_retired::p_tw;
 use crate::startup::globals_retired::p_udf;
 use crate::startup::globals_retired::p_vsts;
 use crate::startup::globals_retired::p_wm;
-use crate::startup::globals_retired::spo_flags;
 #[cfg(feature = "exitfree")]
 #[cfg(feature = "exitfree")]
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option as free_tagfunc_option;
+use reovim_base::editor_globals::SPO_FLAGS;
 #[cfg(not(feature = "exitfree"))]
 pub(super) unsafe fn free_tagfunc_option() {}
 #[cfg(feature = "exitfree")]
@@ -413,8 +413,8 @@ static OPERATIONS: [BufferOptionOperation; 147] = [
     op(2, 286, 9672, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpelllang]) kOptSpelllang
     op(1, 0, 12376, 8, p_spo.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spo)
     op(2, 287, 9696, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptSpelloptions]) kOptSpelloptions
-    op(0, 0, 12384, 4, spo_flags.get().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spo_flags)
-    op(1, 0, 10488, 8, p_inde.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_inde)
+    op(0, 0, 12384, 4, SPO_FLAGS.as_ptr().cast_const().cast(), 0), // offsetof(buf_T,b_s.b_p_spo_flags)
+    op(1, 0, 10488, 8, p_inde.get().cast_const().cast(), 0),       // offsetof(buf_T,b_p_inde)
     op(2, 148, 9024, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIndentexpr]) kOptIndentexpr
     op(1, 0, 10504, 8, p_indk.get().cast_const().cast(), 0), // offsetof(buf_T,b_p_indk)
     op(2, 149, 9048, 24, ptr::null(), 0), // offsetof(buf_T,b_p_script_ctx[kBufOptIndentkeys]) kOptIndentkeys

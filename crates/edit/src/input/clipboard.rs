@@ -68,13 +68,7 @@ pub static reovim_clipboard_host: u8 = 0;
 
 #[inline]
 fn cb_flags() -> u32 {
-    // SAFETY: Single-threaded editor runtime; `cb_flags` is a live `u32` global.
-    unsafe {
-        *crate::startup::globals_retired::cb_flags
-            .get()
-            .cast_const()
-            .cast::<u32>()
-    }
+    reovim_base::editor_globals::CB_FLAGS.get()
 }
 
 pub(crate) fn unnamed_clipboard_active() -> bool {

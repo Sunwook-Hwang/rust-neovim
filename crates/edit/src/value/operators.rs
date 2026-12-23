@@ -274,7 +274,7 @@ fn curwin_ve_flags() -> u32 {
     let flags = if local != 0 {
         local
     } else {
-        read_global::<u32, _>(&crate::startup::globals_retired::ve_flags)
+        reovim_base::editor_globals::VE_FLAGS.get()
     };
     flags & !VE_VIRTUAL_MASK
 }

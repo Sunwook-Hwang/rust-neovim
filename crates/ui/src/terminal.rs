@@ -97,13 +97,7 @@ const fn is_filter_char(c: i32, flags: u32) -> bool {
 }
 
 fn tpf_flags() -> u32 {
-    // SAFETY: `tpf_flags` is a main-thread-owned `SyncCell<u32>` global; reading through
-    // `.get()` produces a valid aligned pointer to its `u32` value.
-    unsafe {
-        *crate::startup::globals_retired::tpf_flags
-            .get()
-            .cast::<u32>()
-    }
+    reovim_base::editor_globals::TPF_FLAGS.get()
 }
 
 fn filter_paste_line(bytes: &[u8], flags: u32, out: &mut Vec<u8>) {

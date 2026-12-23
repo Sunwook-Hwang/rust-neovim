@@ -79,10 +79,10 @@ fn context(index: usize) -> i32 {
 safe_export!(reovim_cmdline_fuzzy_completion_supported, (xp:*const c_void) -> bool, {
     let current = load::<i32>(xp.cast_mut(),crate::options::EXPAND_CONTEXT);
     let blocked = core::slice::from_raw_parts(crate::options::host::fuzzy_blocked_contexts(),crate::options::FUZZY_BLOCKED_COUNT);
-    !blocked.contains(&current) && *crate::options::host::wildoption_flags() & crate::options::WILDOPTION_FUZZY != 0
+    !blocked.contains(&current) && reovim_base::editor_globals::WOP_FLAGS.intersects(crate::options::WILDOPTION_FUZZY)
 });
 safe_export!(reovim_cmdline_fuzzy_complete, (text:*const u8) -> bool, {
-    *crate::options::host::wildoption_flags() & crate::options::WILDOPTION_FUZZY != 0 && *text != 0
+    reovim_base::editor_globals::WOP_FLAGS.intersects(crate::options::WILDOPTION_FUZZY) && *text != 0
 });
 safe_export!(reovim_sort_func_compare, (left:*const c_void,right:*const c_void) -> i32, {
     let left_byte = **left.cast::<*const u8>();
@@ -2492,7 +2492,7 @@ safe_export!(reovim_globpath, (path:*mut u8,file:*mut u8,array:*mut crate::garra
 safe_export!(reovim_copy_substring_from_pos, (start:*mut crate::value::mbyte::Position,end:*mut crate::value::mbyte::Position,result:*mut *mut u8,match_end:*mut crate::value::mbyte::Position) -> i32, {
 
     if (*start).line > (*end).line || ((*start).line == (*end).line && (*start).col >= (*end).col) { return 0; }
-    let exact = *crate::options::host::wildoption_flags() & crate::options::COMPLETION_EXACT_TEXT != 0;
+    let exact = reovim_base::editor_globals::WOP_FLAGS.intersects(crate::options::COMPLETION_EXACT_TEXT);
     let single = (*start).line == (*end).line;
     let mut text = Vec::<u8>::new();
     let first = crate::options::host::completion_current_line((*start).line);
@@ -2687,7 +2687,7 @@ fn build_shellcmd_dir_pattern(
 }
 
 safe_export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
-    let exact = *crate::options::host::wildoption_flags() & crate::options::COMPLETION_EXACT_TEXT != 0;
+    let exact = reovim_base::editor_globals::WOP_FLAGS.intersects(crate::options::COMPLETION_EXACT_TEXT);
     let has_range = reovim_base::editor_globals::search_first_line() != 0;
     *matches = ptr::null_mut(); *count = 0;
     if pattern.is_null() || *pattern == 0 { return 0; }
@@ -5401,7 +5401,7 @@ safe_export!(reovim_set_context_by_cmdname, (command:*const u8,index:i32,xp:*mut
         11 => return reovim_find_cmd_after_isearch_cmd(xp,argument), // ISEARCH
         12 => return crate::autocmd::retired::set_context_in_autocmd(xp,argument.cast_mut(),rule.context!=0), // AUTOCMD
         13 => { reovim_set_context_in_set_cmd(xp,argument.cast_mut(),rule.context); } // SET
-        14 => { *field::<i32>(xp,crate::options::EXPAND_CONTEXT)=if *crate::options::host::wildoption_flags() & crate::options::COMPLETION_TAGFILE_FLAG!=0 { context(35) } else { context(21) };*field::<*const u8>(xp,crate::options::EXPAND_PATTERN)=argument; } // TAG
+        14 => { *field::<i32>(xp,crate::options::EXPAND_CONTEXT)=if reovim_base::editor_globals::WOP_FLAGS.intersects(crate::options::COMPLETION_TAGFILE_FLAG) { context(35) } else { context(21) };*field::<*const u8>(xp,crate::options::EXPAND_PATTERN)=argument; } // TAG
         15 => { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_set_context_syntax(xp, argument); } // SYNTAX
         16 => { crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(xp,argument.cast_mut().cast(),index); } // EXPRESSION
         17 => return reovim_set_context_in_unlet_cmd(xp,argument), // UNLET

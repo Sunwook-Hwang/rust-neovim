@@ -176,13 +176,6 @@ impl Compositor {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn debug_flags(&self) -> *const u32 {
-        crate::startup::globals_retired::rdb_flags
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn write_delay(&self) -> *const i64 {
         crate::startup::globals_retired::p_wd
             .get()
@@ -577,7 +570,9 @@ fn compose_debug(
 ) {
     // SAFETY: Main-thread compositor debug flags, default grid, and highlight storage are live.
     unsafe {
-        if (*h.debug_flags() & retired::RDB_COMPOSITOR) == 0 || start >= end {
+        if !reovim_base::editor_globals::RDB_FLAGS.intersects(retired::RDB_COMPOSITOR)
+            || start >= end
+        {
             return;
         }
         let end_row = end_row.min((*h.default_grid()).rows as i64);
@@ -707,7 +702,7 @@ fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags: i32) 
         let attr_len = (end - skip_end - start - skip_start).max(0) as usize;
         if sanitize_line_attrs(
             &mut buf.attrs[attr_start..attr_start + attr_len],
-            (*h.debug_flags() & retired::RDB_INVALID) != 0,
+            reovim_base::editor_globals::RDB_FLAGS.intersects(retired::RDB_INVALID),
         ) {
             std::process::abort();
         }
@@ -1083,7 +1078,7 @@ internal!(safe_unsafe reovim_ui_comp_grid_scroll, (handle: i64, top: i64, bottom
         }
     } else {
         retired::ui_composed_call_grid_scroll(1, top, bottom, left, right, rows, cols);
-        if (*h.debug_flags() & retired::RDB_COMPOSITOR) != 0 { debug_delay(h, 2); }
+        if reovim_base::editor_globals::RDB_FLAGS.intersects(retired::RDB_COMPOSITOR) { debug_delay(h, 2); }
     }
 });
 internal!(safe reovim_ui_comp_grid_resize, (handle: i64, width: i64, height: i64) -> (), _h, {

@@ -532,7 +532,7 @@ fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
 
 fn curwin_ve_flags() -> u32 {
     let win_flags = with_curwin(|w| w.read(reovim_state::typed_refs::win::VIRTUAL_FLAGS));
-    resolve_ve_flags(win_flags, read_global::<u32, _>(&globals::ve_flags))
+    resolve_ve_flags(win_flags, reovim_base::editor_globals::VE_FLAGS.get())
 }
 
 fn curbuf_is_prompt() -> bool {
@@ -628,7 +628,7 @@ pub(in crate::value::normal_mode) fn mark_move(
     crate::value::marks::mark_move_to_opt(Some(*fm), flags)
 }
 pub(in crate::value::normal_mode) fn fdo_has(flag: i32) -> bool {
-    (read_global::<u32, _>(&globals::fdo_flags) & flag as u32) != 0
+    (reovim_base::editor_globals::FDO_FLAGS.get() & flag as u32) != 0
 }
 pub(in crate::value::normal_mode) fn key_typed() -> bool {
     reovim_base::editor_globals::key_typed()
@@ -733,7 +733,7 @@ pub(in crate::value::normal_mode) fn literal() -> i32 {
     crate::input::edit::reovim_get_literal(false)
 }
 pub(in crate::value::normal_mode) fn jop_view() -> bool {
-    (read_global::<u32, _>(&globals::jop_flags) & OPT_JOP_FLAG_VIEW) != 0
+    (reovim_base::editor_globals::JOP_FLAGS.get() & OPT_JOP_FLAG_VIEW) != 0
 }
 pub(in crate::value::normal_mode) fn get_mark(name: i32) -> *mut c_void {
     match classify_mark_scope(name) {

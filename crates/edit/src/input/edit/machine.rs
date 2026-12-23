@@ -250,13 +250,7 @@ unsafe extern "C" fn check(state: *mut VimState) -> i32 {
             }
         }
         reovim_base::editor_globals::set_msg_scroll(0);
-        if *crate::startup::globals_retired::fdo_flags
-            .get()
-            .cast_const()
-            .cast::<u32>()
-            & FOLD_INSERT
-            != 0
-        {
+        if reovim_base::editor_globals::FDO_FLAGS.get() & FOLD_INSERT != 0 {
             crate::input::edit::arrow::open_fold();
         }
         if !buffer::reovim_char_avail() {

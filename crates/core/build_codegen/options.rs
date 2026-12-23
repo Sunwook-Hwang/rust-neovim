@@ -639,8 +639,17 @@ pub fn generate_options_from_lua_with_resolver(
 
         // flags_var
         if let Some(fv) = o.get_str("flags_varname") {
-            variables.insert(fv.clone());
-            entry.insert("flags_var".into(), static_mut_ptr_expr(&fv, resolver));
+            let expr = if resolver.has_any_statics() && !resolver.is_sync_cell_static(&fv) {
+                // A typed `OptionFlags` word: `bkc_flags` is `editor_globals::BKC_FLAGS`.
+                format!(
+                    "reovim_base::editor_globals::{}.as_ptr()",
+                    fv.to_ascii_uppercase()
+                )
+            } else {
+                variables.insert(fv.clone());
+                static_mut_ptr_expr(&fv, resolver)
+            };
+            entry.insert("flags_var".into(), expr);
         } else {
             entry.insert("flags_var".into(), "ptr::null_mut()".into());
         }

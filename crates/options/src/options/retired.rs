@@ -27,12 +27,8 @@ use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::NameBuff;
 pub(crate) use crate::startup::globals_retired::Rows;
 use crate::startup::globals_retired::State;
-pub(crate) use crate::startup::globals_retired::bkc_flags;
-use crate::startup::globals_retired::breakat_flags;
-pub(crate) use crate::startup::globals_retired::cia_flags;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdpreview;
-pub(crate) use crate::startup::globals_retired::cot_flags;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
@@ -134,14 +130,9 @@ use crate::startup::globals_retired::p_wmnu;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
-pub(crate) use crate::startup::globals_retired::spo_flags;
-pub(crate) use crate::startup::globals_retired::ssop_flags;
-pub(crate) use crate::startup::globals_retired::tc_flags;
 use crate::startup::globals_retired::textlock;
 use crate::startup::globals_retired::typebuf;
-pub(crate) use crate::startup::globals_retired::ve_flags;
 use crate::startup::globals_retired::wim_flags;
-use crate::startup::globals_retired::wop_flags;
 use crate::value::abi_types::exestack;
 use crate::value::abi_types::script_items;
 macro_rules! retired_shim {
@@ -1561,10 +1552,6 @@ pub(super) mod host_fns {
             .cast()
     }
     #[inline(always)]
-    pub fn breakat_flags() -> *mut u8 {
-        super::breakat_flags.get().cast()
-    }
-    #[inline(always)]
     pub fn preview_active() -> *const bool {
         cmdpreview.get().cast_const().cast()
     }
@@ -1690,10 +1677,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn short_message_abbreviations() -> *const u8 {
         c"rmlw".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub fn wildoption_flags() -> *const u32 {
-        wop_flags.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn fuzzy_blocked_contexts() -> *const i32 {

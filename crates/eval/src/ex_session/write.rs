@@ -53,11 +53,6 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
             .get()
             .cast_const()
             .cast::<*const u8>();
-        let view_flags = crate::startup::globals_retired::vop_flags
-            .get()
-            .cast_const()
-            .cast::<u32>();
-        let ssop_ptr = super::retired::ssop_flags_ptr();
         let exarg = argument.cast::<Exarg>();
         let highlight_search = crate::startup::globals_retired::p_hls
             .get()
@@ -97,9 +92,9 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
         if let Some(mut out) = SessionFile::from_raw(raw_file) {
             let mut failed = false;
             let flags = if command == WriteCommand::View {
-                *view_flags
+                reovim_base::editor_globals::VOP_FLAGS.get()
             } else {
-                *ssop_ptr
+                reovim_base::editor_globals::SSOP_FLAGS.get()
             };
             if command == WriteCommand::Vimrc {
                 let _ = out.put_line("version 6.0");
@@ -128,7 +123,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                     {
                         dir_buf[0] = 0;
                     }
-                    if dir_buf[0] != 0 && *ssop_ptr & 2048 != 0 {
+                    if dir_buf[0] != 0 && reovim_base::editor_globals::SSOP_FLAGS.intersects(2048) {
                         if super::retired::vim_chdirfile(
                             filename.cast(),
                             super::retired::CD_CAUSE_OTHER,
@@ -137,7 +132,7 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                             super::retired::shorten_fnames(1);
                         }
                     } else if dir_buf[0] != 0
-                        && *ssop_ptr & 4096 != 0
+                        && reovim_base::editor_globals::SSOP_FLAGS.intersects(4096)
                         && reovim_base::editor_globals::GLOBALDIR
                             .get()
                             .is_some_and(|dir| super::retired::os_chdir(dir.as_ptr().cast()) == 0)
@@ -146,8 +141,8 @@ pub(super) unsafe fn ex_mkrc(argument: *mut c_void) {
                     }
                     failed |= !makeopens(&mut out, dir_buf.as_ptr());
                     if dir_buf[0] != 0
-                        && (*ssop_ptr & 2048 != 0
-                            || *ssop_ptr & 4096 != 0
+                        && (reovim_base::editor_globals::SSOP_FLAGS.intersects(2048)
+                            || reovim_base::editor_globals::SSOP_FLAGS.intersects(4096)
                                 && reovim_base::editor_globals::GLOBALDIR.is_set())
                     {
                         if super::retired::os_chdir(dir_buf.as_ptr()) != 0 {

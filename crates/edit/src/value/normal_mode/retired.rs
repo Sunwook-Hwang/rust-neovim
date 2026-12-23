@@ -1742,10 +1742,6 @@ pub(crate) mod host_retired {
         (&raw const NV_CMDS).cast()
     }
     #[inline(always)]
-    pub(crate) fn foldopen_flags() -> *const u32 {
-        globals::fdo_flags.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn showbreak() -> *mut *mut u8 {
         globals::p_sbr.get().cast()
     }

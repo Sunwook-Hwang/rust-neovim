@@ -3631,7 +3631,7 @@ pub mod host {
 
     #[inline]
     pub fn tabclose_flags() -> u32 {
-        read_global(super::TABCLOSE_FLAGS)
+        reovim_base::editor_globals::TCL_FLAGS.get()
     }
 
     #[inline]
@@ -3677,7 +3677,7 @@ pub mod host {
 
     #[inline]
     pub fn switchbuf_flags_val() -> u32 {
-        read_global(switchbuf_flags())
+        reovim_base::editor_globals::SWB_FLAGS.get()
     }
 
     #[inline]
@@ -3798,7 +3798,7 @@ pub mod host {
 
     #[inline]
     pub fn jump_options_val() -> u32 {
-        read_global(super::JUMP_OPTIONS)
+        reovim_base::editor_globals::JOP_FLAGS.get()
     }
 
     #[inline]

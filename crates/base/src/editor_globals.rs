@@ -56,6 +56,87 @@ impl PositionCell {
     }
 }
 
+/// Parsed word of a flag-list option (`flags_varname` in `spec/options.lua`): one bit per
+/// item of the option's `values` list, kept in step with the string value by its
+/// `did_set` callback.
+///
+/// `repr(transparent)` over the atomic, so `Option<&'static OptionFlags>` in the
+/// `options[]` table has the layout of C's nullable `unsigned *flags_var`.
+#[repr(transparent)]
+pub struct OptionFlags(AtomicU32);
+
+impl OptionFlags {
+    /// A word with no item set.
+    pub const fn new() -> Self {
+        Self(AtomicU32::new(0))
+    }
+
+    /// Current value.
+    #[inline]
+    pub fn get(&self) -> u32 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Replace the value.
+    #[inline]
+    pub fn set(&self, flags: u32) {
+        self.0.store(flags, Ordering::Relaxed);
+    }
+
+    /// Whether any bit of `mask` is set.
+    #[inline]
+    pub fn intersects(&self, mask: u32) -> bool {
+        self.get() & mask != 0
+    }
+
+    /// Address of the word, for the undo slot table and the buffer-option copy table.
+    #[inline]
+    pub const fn as_ptr(&self) -> *mut u32 {
+        self.0.as_ptr()
+    }
+}
+
+impl Default for OptionFlags {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Global `'backupcopy'` items (`bkc_flags`).
+pub static BKC_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'belloff'` items (`bo_flags`).
+pub static BO_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'clipboard'` items (`cb_flags`).
+pub static CB_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'completeitemalign'` items (`cia_flags`).
+pub static CIA_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'completeopt'` items (`cot_flags`).
+pub static COT_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'foldopen'` items (`fdo_flags`).
+pub static FDO_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'jumpoptions'` items (`jop_flags`).
+pub static JOP_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'redrawdebug'` items (`rdb_flags`).
+pub static RDB_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'spelloptions'` items (`spo_flags`).
+pub static SPO_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'sessionoptions'` items (`ssop_flags`).
+pub static SSOP_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'switchbuf'` items (`swb_flags`).
+pub static SWB_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'tagcase'` items (`tc_flags`).
+pub static TC_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'tabclose'` items (`tcl_flags`).
+pub static TCL_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'termpastefilter'` items (`tpf_flags`).
+pub static TPF_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'virtualedit'` items (`ve_flags`).
+pub static VE_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'viewoptions'` items (`vop_flags`).
+pub static VOP_FLAGS: OptionFlags = OptionFlags::new();
+/// Global `'wildoptions'` items (`wop_flags`).
+pub static WOP_FLAGS: OptionFlags = OptionFlags::new();
+
 /// A completion-popup selection requested by an external UI through
 /// `nvim_select_popupmenu_item()` (`pum_want`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -157,6 +238,30 @@ pub fn update_showcmd_buf<R>(f: impl FnOnce(&mut [u8; SHOWCMD_BUF_LEN]) -> R) ->
         cell.store(byte, Ordering::Relaxed);
     }
     result
+}
+
+static BREAKAT: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+
+/// Whether 'linebreak' may wrap after the byte `c` (`breakat_flags[c]`).
+#[inline]
+pub fn is_breakat(c: u8) -> bool {
+    BREAKAT[usize::from(c)].load(Ordering::Relaxed) != 0
+}
+
+/// Make exactly the bytes of the `'breakat'` value break characters.
+pub fn set_breakat(chars: &[u8]) {
+    for cell in &BREAKAT {
+        cell.store(0, Ordering::Relaxed);
+    }
+    for &c in chars {
+        BREAKAT[usize::from(c)].store(1, Ordering::Relaxed);
+    }
+}
+
+/// The 256 one-byte entries behind [`is_breakat`], for callers that still index by pointer.
+#[inline]
+pub fn breakat_table() -> *const u8 {
+    BREAKAT.as_ptr().cast()
 }
 
 static LANGMAP_MAPCHAR: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
@@ -4149,6 +4254,37 @@ mod tests {
         assert_eq!(prev.as_c_str(), c"a.txt");
         assert_eq!(cell.get().unwrap().as_c_str(), c"/full/a.txt");
         assert_eq!(old.as_c_str(), c"a.txt");
+    }
+
+    #[test]
+    fn option_flags_set_and_intersect() {
+        let flags = OptionFlags::new();
+        assert_eq!(flags.get(), 0);
+        assert!(!flags.intersects(u32::MAX));
+        flags.set(0b101);
+        assert_eq!(flags.get(), 0b101);
+        assert!(flags.intersects(0b110));
+        assert!(!flags.intersects(0b010));
+    }
+
+    #[test]
+    fn option_flags_reference_is_a_nullable_pointer() {
+        assert_eq!(
+            size_of::<Option<&'static OptionFlags>>(),
+            size_of::<*mut u32>()
+        );
+    }
+
+    #[test]
+    fn breakat_is_replaced_not_merged() {
+        set_breakat(b" !@");
+        assert!(is_breakat(b' ') && is_breakat(b'!') && is_breakat(b'@'));
+        assert!(!is_breakat(b'a'));
+        set_breakat(b"a\xff");
+        assert!(is_breakat(b'a') && is_breakat(0xff));
+        assert!(!is_breakat(b' '));
+        set_breakat(b"");
+        assert!(!is_breakat(b'a'));
     }
 
     #[test]

@@ -142,8 +142,8 @@ pub mod host {
         crate::startup::globals_retired::p_winborder.get().cast()
     }
     #[inline(always)]
-    pub fn breakat_flags() -> *mut u8 {
-        crate::startup::globals_retired::breakat_flags.get().cast()
+    pub fn breakat_flags() -> *const u8 {
+        reovim_base::editor_globals::breakat_table()
     }
     #[inline(always)]
     pub fn popup_border() -> *mut *mut u8 {

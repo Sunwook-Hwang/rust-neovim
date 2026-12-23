@@ -54,20 +54,12 @@ fn wraps(byte: u8) -> bool {
     }
 }
 fn prepare() {
-    // SAFETY: Single-threaded editor runtime; `fdo_flags` and current window are live.
-    unsafe {
-        if *crate::startup::globals_retired::fdo_flags
-            .get()
-            .cast_const()
-            .cast::<u32>()
-            & HORIZONTAL_FOLD
-            != 0
-            && reovim_base::editor_globals::key_typed()
-        {
-            crate::input::edit::arrow::open_fold();
-        }
-        super::ui::reovim_undisplay_dollar();
+    if reovim_base::editor_globals::FDO_FLAGS.intersects(HORIZONTAL_FOLD)
+        && reovim_base::editor_globals::key_typed()
+    {
+        crate::input::edit::arrow::open_fold();
     }
+    super::ui::reovim_undisplay_dollar();
 }
 macro_rules! movement {
     ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{

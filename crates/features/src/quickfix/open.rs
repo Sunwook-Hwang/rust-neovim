@@ -250,13 +250,13 @@ pub fn reovim_qf_open_quick_file(number: i32) {
 /// Opens a split window for jumping to a quickfix/location-list entry.
 pub(crate) fn reovim_qf_open_file(reference: *mut Stack) -> i32 {
     let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
-    // SAFETY: `p_swb` and `swb_flags` are live main-thread globals; `win_split` runs on the main thread.
+    // SAFETY: `p_swb` is a live main-thread global; `win_split` runs on the main thread.
     unsafe {
         if window::reovim_win_split(0, flags) == 0 {
             return 0;
         }
         *retired::p_swb_ptr() = host::empty_option();
-        *retired::swb_flags_ptr() = 0;
+        reovim_base::editor_globals::SWB_FLAGS.set(0);
     }
     reset();
     if !reference.is_null()

@@ -538,7 +538,7 @@ fn to_buffer(
             crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
         }
         goto_line(entry.line, entry.column, entry.visual, entry.pattern);
-        if *retired::fdo_flags_ptr() & FOLD_QUICKFIX != 0 && opts.open_fold {
+        if reovim_base::editor_globals::FDO_FLAGS.intersects(FOLD_QUICKFIX) && opts.open_fold {
             fold::reovim_fold_open_cursor();
         }
         if opts.print {
@@ -667,7 +667,7 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
             }
         });
     }
-    // SAFETY: `p_swb` and `swb_flags` are initialized main-thread globals.
+    // SAFETY: `p_swb` is an initialized main-thread global.
     unsafe {
         if should_restore_switchbuf(
             *retired::p_swb_ptr(),
@@ -675,7 +675,7 @@ fn jump_new_with_stack(stack: StackHandle, direction: i32, number: i32, force: i
             window::host::empty_option(),
         ) {
             *retired::p_swb_ptr() = old_switch;
-            *retired::swb_flags_ptr() = old_flags;
+            reovim_base::editor_globals::SWB_FLAGS.set(old_flags);
         }
     }
     super::reovim_qf_decrement_busy();

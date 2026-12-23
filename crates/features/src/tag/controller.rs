@@ -402,20 +402,13 @@ pub(crate) fn reovim_tag_control(
                             *crate::value::window::host::current_win(),
                         )
                         .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
-                        if *crate::startup::globals_retired::jop_flags
-                            .get()
-                            .cast_const()
-                            .cast::<u32>()
-                            & VIEW_FLAG
-                            != 0
-                        {
+                        if reovim_base::editor_globals::JOP_FLAGS.get() & VIEW_FLAG != 0 {
                             crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(saved);
                         }
                         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
                             *crate::value::window::host::current_win(),
                         );
-                        if *crate::search::patterns::retired::fold_flags() & super::jump::FOLD_TAG
-                            != 0
+                        if reovim_base::editor_globals::FDO_FLAGS.get() & super::jump::FOLD_TAG != 0
                             && typed
                         {
                             crate::fold::reovim_fold_open_cursor();

@@ -99,7 +99,7 @@ pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
 pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
     // SAFETY: Current buffer, undo tree, window list, and editor globals are live on the main thread.
     unsafe {
-        if reovim_base::live_state::foldopen_flags() & retired::FDO_FLAG_UNDO != 0
+        if reovim_base::editor_globals::FDO_FLAGS.intersects(retired::FDO_FLAG_UNDO)
             && reovim_base::editor_globals::key_typed()
         {
             retired::foldOpenCursor();

@@ -6,6 +6,9 @@ use crate::typed_refs::{BufferIter, BufferRef, TabpageIter, WindowIter, WindowRe
 use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_base::editor_globals::{
+    BKC_FLAGS, CIA_FLAGS, COT_FLAGS, SPO_FLAGS, SSOP_FLAGS, TC_FLAGS, VE_FLAGS,
+};
 
 // Module declarations stay at file depth 0 so the build-time symbol resolver
 // (`build_codegen/symbol_resolver.rs`) reaches these submodules.
@@ -273,18 +276,8 @@ option_cb!(reovim_did_set_backupext_or_patchmode, (_args:*mut OptionSet) -> *con
         ptr::null()
     }
 });
-fn update_breakat_flags(breakat: &[u8], flags: &mut [u8]) {
-    flags.fill(0);
-    for &ch in breakat {
-        if let Some(slot) = flags.get_mut(usize::from(ch)) {
-            *slot = 1;
-        }
-    }
-}
 option_cb!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, {
-    let flags = core::slice::from_raw_parts_mut(crate::options::host::breakat_flags(), 256);
-    let breakat = if (*BREAKAT).is_null() { &[][..] } else { bytes(*BREAKAT) };
-    update_breakat_flags(breakat, flags);
+    reovim_base::editor_globals::set_breakat(if (*BREAKAT).is_null() { &[] } else { bytes(*BREAKAT) });
     ptr::null()
 });
 option_cb!(reovim_did_set_breakindentopt, (args:*mut OptionSet) -> *const u8, {
@@ -313,15 +306,12 @@ option_cb!(reovim_did_set_commentstring, (args:*mut OptionSet) -> *const u8, {
     } else { ptr::null() }
 });
 option_cb!(reovim_did_set_completeopt, (args:*mut OptionSet) -> *const u8, {
-    let buffer = (*args).buffer;
-    let mut value = *COMPLETE_OPTIONS;
-    let mut flags = COMPLETE_FLAGS;
-    if (*args).flags & 2 != 0 {
-        value = BufferRef::from_raw_unchecked(buffer).read(buf::COMPLETE);
-        flags = BufferRef::from_raw_unchecked(buffer).field(buf::COMPLETE_FLAGS);
-    } else if (*args).flags & 1 == 0 { *BufferRef::from_raw_unchecked(buffer).field(buf::COMPLETE_FLAGS) = 0; }
+    let buffer = BufferRef::from_raw_unchecked((*args).buffer);
+    let local = (*args).flags & 2 != 0;
+    let value = if local { buffer.read(buf::COMPLETE) } else { *COMPLETE_OPTIONS };
+    if !local && (*args).flags & 1 == 0 { buffer.write(buf::COMPLETE_FLAGS, 0); }
     let Some(parsed) = string_flags(bytes(value), COMPLETE_VALUES, true) else { return crate::options::host::invalid_argument(); };
-    *flags = parsed;
+    if local { buffer.write(buf::COMPLETE_FLAGS, parsed); } else { COT_FLAGS.set(parsed); }
     ptr::null()
 });
 option_cb!(reovim_did_set_cursorlineopt, (args:*mut OptionSet) -> *const u8, {
@@ -634,39 +624,43 @@ option_cb!(reovim_did_set_completeitemalign, (_args:*mut OptionSet) -> *const u8
     let Some(flags) = parse::parse_completeitemalign(bytes(*ITEMALIGN)) else {
         return crate::options::host::invalid_argument();
     };
-    *ITEMALIGN_FLAGS = flags;
+    CIA_FLAGS.set(flags);
     ptr::null()
 });
 option_cb!(reovim_did_set_backupcopy, (args:*mut OptionSet) -> *const u8, {
-    let buffer = (*args).buffer;
+    let buffer = BufferRef::from_raw_unchecked((*args).buffer);
     let local = (*args).flags & 2 != 0;
-    let (value, output) = if local { (BufferRef::from_raw_unchecked(buffer).read(buf::BACKUPCOPY),BufferRef::from_raw_unchecked(buffer).field(buf::BACKUP_FLAGS)) }
-        else { (*BACKUPCOPY,BACKUP_FLAGS) };
-    if !local && (*args).flags & 1 == 0 { *BufferRef::from_raw_unchecked(buffer).field(buf::BACKUP_FLAGS) = 0; }
-    if local && *value == 0 { *output = 0; }
+    let value = if local { buffer.read(buf::BACKUPCOPY) } else { *BACKUPCOPY };
+    let store = |flags: u32| if local { buffer.write(buf::BACKUP_FLAGS, flags) } else { BKC_FLAGS.set(flags) };
+    if !local && (*args).flags & 1 == 0 { buffer.write(buf::BACKUP_FLAGS, 0); }
+    if local && *value == 0 { store(0); }
     else {
         let Some(parsed) = string_flags(bytes(value),BACKUP_VALUES,true) else { return crate::options::host::invalid_argument(); };
-        *output = parsed;
-        if (*output & 7).count_ones() != 1 {
-            if let Some(old) = string_flags(bytes((*args).old.string.data),BACKUP_VALUES,true) { *output = old; }
+        store(parsed);
+        if (parsed & 7).count_ones() != 1 {
+            if let Some(old) = string_flags(bytes((*args).old.string.data),BACKUP_VALUES,true) { store(old); }
             return crate::options::host::invalid_argument();
         }
     }
     ptr::null()
 });
 option_cb!(reovim_did_set_tagcase, (args:*mut OptionSet) -> *const u8, {
+    let buffer = BufferRef::from_raw_unchecked((*args).buffer);
     let local = (*args).flags & 2 != 0;
-    let (value,output) = if local { (load::<*mut u8>((*args).buffer,BUFFER_TAGCASE),field::<u32>((*args).buffer,BUFFER_TAG_FLAGS)) }
-        else { (*TAGCASE,TAG_FLAGS) };
-    if local && *value == 0 { *output = 0; }
-    else { let Some(parsed) = string_flags(bytes(value),TAG_VALUES,false) else { return crate::options::host::invalid_argument(); }; *output = parsed; }
+    let value = if local { buffer.read(buf::TAGCASE) } else { *TAGCASE };
+    let flags = if local && *value == 0 { 0 }
+    else {
+        let Some(parsed) = string_flags(bytes(value),TAG_VALUES,false) else { return crate::options::host::invalid_argument(); };
+        parsed
+    };
+    if local { buffer.write(buf::TAG_FLAGS, flags); } else { TC_FLAGS.set(flags); }
     ptr::null()
 });
 option_cb!(reovim_did_set_sessionoptions, (args:*mut OptionSet) -> *const u8, {
     let error = reovim_did_set_str_generic(args);
     if !error.is_null() { return error; }
-    if *SESSION_FLAGS & 0x1800 == 0x1800 {
-        if let Some(old) = string_flags(bytes((*args).old.string.data),SESSION_VALUES,true) { *SESSION_FLAGS = old; }
+    if SSOP_FLAGS.get() & 0x1800 == 0x1800 {
+        if let Some(old) = string_flags(bytes((*args).old.string.data),SESSION_VALUES,true) { SSOP_FLAGS.set(old); }
         return crate::options::host::invalid_argument();
     }
     ptr::null()
@@ -676,7 +670,7 @@ option_cb!(reovim_did_set_spelloptions, (args:*mut OptionSet) -> *const u8, {
     let flags = (*args).flags;
     if flags & 2 == 0 {
         let Some(parsed) = string_flags(bytes(value),SPELL_VALUES,true) else { return crate::options::host::invalid_argument(); };
-        *SPELL_FLAGS = parsed;
+        SPO_FLAGS.set(parsed);
     }
     if flags & 1 == 0 {
         let block = load::<*mut c_void>((*args).window,crate::value::window::WIN_SYNTAX);
@@ -1300,12 +1294,12 @@ option_cb!(reovim_did_set_spelllang, (args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_virtualedit, (args:*mut OptionSet) -> *const u8, {
     let window=(*args).window;
     let local=(*args).flags&2!=0;
-    let (value,flags)=if local {(WindowRef::from_raw_unchecked(window).read(win::VIRTUALEDIT),WindowRef::from_raw_unchecked(window).field(win::VIRTUAL_FLAGS))}
-        else{(*VIRTUALEDIT,VIRTUAL_FLAGS)};
-    if local && *value==0{*flags=0;}
+    let value=if local {WindowRef::from_raw_unchecked(window).read(win::VIRTUALEDIT)} else {*VIRTUALEDIT};
+    let store=|flags:u32| if local {WindowRef::from_raw_unchecked(window).write(win::VIRTUAL_FLAGS,flags)} else {VE_FLAGS.set(flags)};
+    if local && *value==0{store(0);}
     else {
         let Some(parsed)=string_flags(bytes(value),VIRTUAL_VALUES,true) else {return crate::options::host::invalid_argument();};
-        *flags=parsed;
+        store(parsed);
         if bytes(value)!=bytes((*args).old.string.data){
             crate::value::window::host::validate_virtual_column(window);
             crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(window,WindowRef::from_raw_unchecked(window).read(win::VIRTUAL_COLUMN));
@@ -4544,8 +4538,7 @@ mod optval_tests {
         parse_termcode_key, prepend_item_bytes, remove_comma_item_bytes, remove_dup_ascii_flags,
         remove_dup_flags_vec, remove_key_item_bytes, resolve_boolean_option_value, string_flags,
         stropt_concat_with_comma_bytes, stropt_handle_keymatch_bytes, stropt_remove_val_bytes,
-        update_breakat_flags, validate_matchpairs_with, validate_number_rule, validate_shada,
-        values_option_index,
+        validate_matchpairs_with, validate_number_rule, validate_shada, values_option_index,
     };
 
     fn expected_bytes_equal(a: &[u8], b: &[u8]) -> bool {
@@ -4712,13 +4705,6 @@ mod optval_tests {
 
     #[test]
     fn safe_option_parsing_and_formatting_helpers() {
-        let mut breakat = [0u8; 256];
-        update_breakat_flags(b" !@", &mut breakat);
-        assert_eq!(breakat[usize::from(b' ')], 1);
-        assert_eq!(breakat[usize::from(b'!')], 1);
-        assert_eq!(breakat[usize::from(b'@')], 1);
-        assert_eq!(breakat[usize::from(b'a')], 0);
-
         let utf8_len = |s: &[u8]| {
             core::str::from_utf8(s)
                 .ok()

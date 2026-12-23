@@ -155,12 +155,6 @@ pub fn set_command_modifiers(flags: i32) {
     replace_int(&globals::cmdmod, flags);
 }
 
-/// Parsed `'foldopen'` flags.
-#[inline]
-pub fn foldopen_flags() -> u32 {
-    read_scalar(&globals::fdo_flags)
-}
-
 /// `'fsync'`.
 #[inline]
 pub fn fsync() -> i32 {

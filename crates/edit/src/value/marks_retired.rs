@@ -242,10 +242,6 @@ pub mod host_retired {
         globals::cmdmod.get().cast_const().cast()
     }
     #[inline(always)]
-    pub fn jump_flags() -> *const u32 {
-        globals::jop_flags.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn first_win() -> *mut *mut c_void {
         globals::firstwin.get().cast()
     }

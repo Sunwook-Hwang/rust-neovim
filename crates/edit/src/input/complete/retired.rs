@@ -470,10 +470,7 @@ pub mod host_retired {
     }
     #[inline(always)]
     pub fn global_flags() -> *const u32 {
-        crate::startup::globals_retired::cot_flags
-            .get()
-            .cast_const()
-            .cast::<u32>()
+        reovim_base::editor_globals::COT_FLAGS.as_ptr().cast_const()
     }
     #[inline(always)]
     pub fn deleted_completion_error() -> *const u8 {

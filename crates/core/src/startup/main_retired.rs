@@ -729,10 +729,7 @@ pub(super) fn entry_stuff_nop() {
 }
 
 pub(super) fn entry_unnamed_clipboard() -> bool {
-    // SAFETY: Reading `cb_flags` global on the main thread.
-    unsafe {
-        has_unnamed_clipboard_flag(*globals_retired::cb_flags.get().cast_const().cast::<u32>())
-    }
+    has_unnamed_clipboard_flag(reovim_base::editor_globals::CB_FLAGS.get())
 }
 
 // ============================================================================

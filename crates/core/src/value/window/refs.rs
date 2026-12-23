@@ -28,11 +28,6 @@ pub(crate) const SHOW_TABLINE: *const i64 = crate::value::window::eval_retired::
     .get()
     .cast_const()
     .cast();
-/// `&tcl_flags`
-pub(crate) const TABCLOSE_FLAGS: *const u32 = crate::value::window::eval_retired::tcl_flags
-    .get()
-    .cast_const()
-    .cast();
 /// `&p_spk`
 pub(crate) const SPLIT_KEEP: *const *mut u8 = crate::value::window::eval_retired::p_spk
     .get()
@@ -109,11 +104,6 @@ pub(crate) const LAST_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::lastbuf.get().cast();
 /// `&p_hid`
 pub(crate) const HIDDEN_OPTION: *const i32 = crate::value::window::eval_retired::p_hid
-    .get()
-    .cast_const()
-    .cast();
-/// `&jop_flags`
-pub(crate) const JUMP_OPTIONS: *const u32 = crate::value::window::eval_retired::jop_flags
     .get()
     .cast_const()
     .cast();

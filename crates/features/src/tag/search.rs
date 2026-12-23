@@ -48,7 +48,7 @@ pub(crate) fn reovim_tag_find(
         let case = if local_case != 0 {
             local_case
         } else {
-            *super::retired::tc_flags_ptr()
+            reovim_base::editor_globals::TC_FLAGS.get()
         };
         if case == 1 {
         } else if case == 2 {

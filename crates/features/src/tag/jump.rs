@@ -125,7 +125,7 @@ pub(crate) fn reovim_tag_jump(
                 }
             }
             if reovim_base::editor_globals::postponed_split() != 0
-                && *crate::value::window::host::switchbuf_flags()
+                && reovim_base::editor_globals::SWB_FLAGS.get()
                     & (crate::value::window::SWITCHBUF_USEOPEN
                         | crate::value::window::SWITCHBUF_USETAB)
                     != 0
@@ -141,14 +141,14 @@ pub(crate) fn reovim_tag_jump(
                 && (reovim_base::editor_globals::postponed_split() != 0
                     || *crate::value::window::host::tab_modifier() != 0)
             {
-                if *crate::value::window::host::switchbuf_flags()
+                if reovim_base::editor_globals::SWB_FLAGS.get()
                     & crate::value::window::SWITCHBUF_VSPLIT
                     != 0
                 {
                     *crate::value::window::host::split_modifiers().cast_mut() |=
                         crate::value::window::SPLIT_VERTICAL;
                 }
-                if *crate::value::window::host::switchbuf_flags()
+                if reovim_base::editor_globals::SWB_FLAGS.get()
                     & crate::value::window::SWITCHBUF_NEWTAB
                     != 0
                     && *crate::value::window::host::tab_modifier() == 0
@@ -351,8 +351,7 @@ pub(crate) fn reovim_tag_jump(
                             line,
                         );
                     }
-                    if *crate::search::patterns::retired::fold_flags() & FOLD_TAG != 0 && old_typed
-                    {
+                    if reovim_base::editor_globals::FDO_FLAGS.intersects(FOLD_TAG) && old_typed {
                         crate::fold::reovim_fold_open_cursor();
                     }
                 }
