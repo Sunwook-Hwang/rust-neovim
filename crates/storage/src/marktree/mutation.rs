@@ -256,15 +256,17 @@ fn marktree_intersect_pair_paths(
                 level += 1;
                 false
             };
+            // `index` is -1 ("before the first key") right after descending into an internal node,
+            // so step it before using it as a slot.
+            start.index += 1;
             if skip && (*node).level != 0 {
-                let child = (*inner(node)).children[start.index as usize + 1];
+                let child = (*inner(node)).children[start.index as usize];
                 if delete {
                     (*child).intersect.remove_sorted(id, true);
                 } else {
                     (*child).intersect.insert_sorted(id);
                 }
             }
-            start.index += 1;
             if (*node).level == 0 || skip {
                 if (*node).level == 0 && skip {
                     start.index = (*node).count;
