@@ -6,10 +6,7 @@ use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_sound::{self as suggest_sound, LangP};
 use crate::upcalls::{
-    reovim_upcall_l3_utf_head_off as utf_head_off,
-    reovim_upcall_l4e_profile_passed_limit as profile_passed_limit,
-    reovim_upcall_l4e_profile_setlimit as profile_setlimit,
-    reovim_upcall_l5i_os_breakcheck as os_breakcheck,
+    reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
 use core::{ffi::CStr, mem, ptr};
 use reovim_base::SyncCell;
@@ -22,6 +19,13 @@ use std::time::{Duration, Instant};
 
 #[allow(non_upper_case_globals)]
 pub static spell_suggest_timeout: SyncCell<i32> = SyncCell::new(5000);
+
+/// When a walk started at `start` has to give up; `None` when the `timeout:` item of
+/// `'spellsuggest'` is zero or negative, which means no limit.
+fn walk_deadline(start: Instant, timeout_ms: i32) -> Option<Instant> {
+    let millis = u64::try_from(timeout_ms).ok().filter(|&ms| ms > 0)?;
+    Some(start + Duration::from_millis(millis))
+}
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -346,10 +350,7 @@ fn trie_walk(
         }
 
         // The loop may take an indefinite amount of time. Break out after some time.
-        let mut time_limit = 0u64;
-        if *spell_suggest_timeout.get() > 0 {
-            time_limit = profile_setlimit(i64::from(*spell_suggest_timeout.get()));
-        }
+        let deadline = walk_deadline(Instant::now(), *spell_suggest_timeout.get());
 
         // TRY_DEEPER(): whether going one level deeper with "add" more score is possible.
         macro_rules! try_deeper {
@@ -1581,8 +1582,7 @@ fn trie_walk(
                         if breakcheckcount == 0 {
                             os_breakcheck();
                             breakcheckcount = 1000;
-                            if *spell_suggest_timeout.get() > 0 && profile_passed_limit(time_limit)
-                            {
+                            if deadline.is_some_and(|deadline| Instant::now() > deadline) {
                                 reovim_base::editor_globals::set_got_int(true);
                             }
                         }
@@ -1673,5 +1673,21 @@ mod spell_suggest_walk_safe_tests {
         assert_eq!(&buf[..6], b"phone\0");
         assert_eq!(replace_cstr_prefix_in_place(&mut buf, 2, b"gh"), 0);
         assert_eq!(&buf[..6], b"ghone\0");
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_positive_timeout_limits_the_walk() {
+        let start = Instant::now();
+        assert_eq!(walk_deadline(start, 0), None);
+        assert_eq!(walk_deadline(start, -1), None);
+        assert_eq!(
+            walk_deadline(start, 5000),
+            Some(start + Duration::from_secs(5))
+        );
     }
 }

@@ -48,7 +48,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l2s_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub fn reovim_upcall_l5i_os_breakcheck();
-    pub fn reovim_upcall_l4e_profile_setlimit(msec: i64) -> u64;
     pub fn reovim_upcall_l5i_buf_plain_vgetc() -> i32;
     pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
         badword: *mut u8,
