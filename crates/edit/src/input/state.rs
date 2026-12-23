@@ -357,7 +357,11 @@ fn format_mode_bytes(out: &mut [u8; 4], input: ModeFormatInput) -> usize {
         push(b'n');
         if input.finish_operation {
             push(b'o');
-            push(input.motion_force as u8);
+            // C stores `motion_force` even when it is NUL, which ends the string there.
+            // The length returned here must agree with that end.
+            if input.motion_force != 0 {
+                push(input.motion_force as u8);
+            }
         } else if input.is_terminal_buf {
             push(b't');
             if input.restart_edit == 73 {
@@ -611,6 +615,14 @@ mod tests {
         cmd.cmd_overstrike = true;
         let n = format_mode_bytes(&mut out, cmd);
         assert_eq!(&out[..n], b"cr");
+
+        let mut pending = base_input();
+        pending.finish_operation = true;
+        let n = format_mode_bytes(&mut out, pending);
+        assert_eq!(&out[..n], b"no");
+        pending.motion_force = i32::from(b'V');
+        let n = format_mode_bytes(&mut out, pending);
+        assert_eq!(&out[..n], b"noV");
 
         let mut more = base_input();
         more.mode = 0x3000;
