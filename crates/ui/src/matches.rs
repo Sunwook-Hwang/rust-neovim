@@ -306,9 +306,14 @@ impl<'a> SearchTarget<'a> {
     }
 }
 
-unsafe fn line(win: LiveWindow<'_>, n: i32) -> *mut u8 {
-    // SAFETY: `win` has a valid `w_buffer` and `n` is a valid line number.
-    unsafe { memline::reovim_ml_get_buf(win.read(win::BUFFER), n) }
+/// Line `n` of the buffer of `win`. Its length is known, so a call for each column of a row costs
+/// the same in a line of any length.
+unsafe fn line<'a>(win: LiveWindow<'_>, n: i32) -> &'a [u8] {
+    // SAFETY: `win` has a valid `w_buffer`, `n` is a valid line number, and the line has `len` bytes.
+    unsafe {
+        let (text, len) = memline::ml_get_with_length(win.read(win::BUFFER), n);
+        core::slice::from_raw_parts(text, len.max(0) as usize)
+    }
 }
 
 fn cluster_len(bytes: &[u8]) -> i32 {
@@ -748,14 +753,12 @@ pub(crate) fn prepare_search_hl_line(
                 item_ref.position = 0;
             }
             next_search_hl(win, target.reborrow(), n, min);
-            *text = line(win, n);
+            let line_bytes = line(win, n);
+            *text = line_bytes.as_ptr().cast_mut();
             let s = target.search_mut();
             if s.line != 0 && s.line <= n {
                 apply_prepared_line_bounds(win, s, n, is_global);
-                if s.start == s.end {
-                    let line_bytes = CStr::from_ptr((*text).cast()).to_bytes();
-                    advance_empty_match(s, line_bytes);
-                }
+                advance_empty_match(s, line_bytes);
                 if s.start < min {
                     s.current = s.attr;
                     *attr = s.attr;
@@ -792,7 +795,6 @@ pub(crate) fn update_search_hl(
         // Invalidate both caches at that boundary, even for a positional search.
         let mut char_length = None;
         let mut conceal_group = None;
-        let mut line_bytes = CStr::from_ptr((*text).cast()).to_bytes();
 
         {
             let mut update_target = |mut target: SearchTarget<'_>| {
@@ -809,7 +811,7 @@ pub(crate) fn update_search_hl(
                     if start != MAXCOL && col >= start && col < end {
                         let next = col.wrapping_add(
                             *char_length
-                                .get_or_insert_with(|| cluster_len(line_tail(line_bytes, col))),
+                                .get_or_insert_with(|| cluster_len(line_tail(line(win, n), col))),
                         );
                         let is_global = target.is_global();
                         {
@@ -840,8 +842,8 @@ pub(crate) fn update_search_hl(
                         target.search_mut().current = 0;
                         next_search_hl(win, target.reborrow(), n, col);
                         progressing = target.item().is_some_and(|item_ref| item_ref.position != 0);
-                        *text = line(win, n);
-                        line_bytes = CStr::from_ptr((*text).cast()).to_bytes();
+                        let line_bytes = line(win, n);
+                        *text = line_bytes.as_ptr().cast_mut();
                         char_length = None;
                         conceal_group = None;
                         let is_global = target.is_global();
@@ -896,7 +898,7 @@ pub(crate) fn update_search_hl(
             }
         }
 
-        if line_tail(line_bytes, col).is_empty() && win.read(win::LIST) != 0 && !eol {
+        if win.read(win::LIST) != 0 && !eol && line_tail(line(win, n), col).is_empty() {
             attr = 0;
         }
         attr

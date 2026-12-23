@@ -1,5 +1,6 @@
 //! Normal-mode command display, including Visual selection sizes.
 use super::*;
+use crate::value::normal_mode::retired::callbacks::grapheme_cluster_len;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VisualShowcmd {
@@ -230,28 +231,18 @@ pub fn reovim_display_showcmd() {
 }
 use reovim_display_showcmd as display_showcmd;
 
-fn count_visual_chars(
-    line_cstr: &core::ffi::CStr,
-    end_offset: usize,
-    inclusive_end: bool,
-) -> (i32, i32) {
-    let bytes = line_cstr.to_bytes_with_nul();
-    let mut offset = 0usize;
-    let mut chars = 0i32;
-    let mut byte_count = 0i32;
+/// The characters and bytes of `text` up to `end_offset`; the end of the line counts as one of each.
+fn count_visual_chars(text: &[u8], end_offset: usize, inclusive_end: bool) -> (i32, i32) {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let (mut offset, mut chars, mut byte_count) = (0, 0, 0);
     while offset < end_offset || (offset == end_offset && inclusive_end) {
+        let len = grapheme_cluster_len(text.get(offset..).unwrap_or_default(), arabic);
         chars += 1;
-        let tail = core::ffi::CStr::from_bytes_with_nul(&bytes[offset..]).unwrap_or(c"");
-        let len = crate::value::normal_mode::retired::callbacks::char_len(tail);
+        byte_count += len.max(1);
         if len == 0 {
-            byte_count += 1;
             break;
         }
-        byte_count += len;
-        offset = offset.saturating_add(len as usize);
-        if offset >= bytes.len() {
-            break;
-        }
+        offset += len as usize;
     }
     (chars, byte_count)
 }
@@ -271,7 +262,7 @@ fn measure_visual_chars(first: &Pos, last: &Pos, inclusive_end: bool) -> (i32, i
         let cstr = core::ffi::CStr::from_ptr(p.cast());
         (cstr, (end as usize) - (p as usize))
     };
-    count_visual_chars(line_cstr, end_offset, inclusive_end)
+    count_visual_chars(line_cstr.to_bytes(), end_offset, inclusive_end)
 }
 
 fn selection_size() {
@@ -527,11 +518,11 @@ mod showcmd_safe_tests {
 
     #[test]
     fn count_visual_chars_handles_ascii_utf8_and_inclusive_eol() {
-        assert_eq!(super::count_visual_chars(c"abcdef", 3, false), (3, 3));
-        assert_eq!(super::count_visual_chars(c"abcdef", 3, true), (4, 4));
-        assert_eq!(super::count_visual_chars(c"aé", 1, true), (2, 3));
-        assert_eq!(super::count_visual_chars(c"", 0, true), (1, 1));
-        assert_eq!(super::count_visual_chars(c"", 0, false), (0, 0));
+        assert_eq!(super::count_visual_chars(b"abcdef", 3, false), (3, 3));
+        assert_eq!(super::count_visual_chars(b"abcdef", 3, true), (4, 4));
+        assert_eq!(super::count_visual_chars("aé".as_bytes(), 1, true), (2, 3));
+        assert_eq!(super::count_visual_chars(b"", 0, true), (1, 1));
+        assert_eq!(super::count_visual_chars(b"", 0, false), (0, 0));
     }
 
     #[test]
