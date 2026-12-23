@@ -1,6 +1,6 @@
 //! TUI startup, suspension, shutdown and native event-loop integration.
 use super::{
-    Tui, device, from_callback, log,
+    Tui, device, log,
     state::{activate, deactivate, with_active},
 };
 use crate::{
@@ -42,24 +42,26 @@ fn main_loop() -> *mut c_void {
 /// Create the TUI, take over the terminal and wait for its first event.
 pub(crate) fn start() -> Started {
     let loop_ = main_loop();
-    let data = activate(Tui::new(loop_));
-    // SAFETY: `main_loop` is initialized before the UI client runs. The handles live in the box
-    // `activate` leaked, at a stable address, until `free_all_mem`.
+    let mut tui = Tui::new(loop_);
+    let signal = (&raw mut tui.winch_handle).cast();
+    // SAFETY: `main_loop` is initialized before the UI client runs. The handle lives in the box,
+    // at a stable address, until `free_all_mem`.
     unsafe {
-        let tui = from_callback(data.cast());
-        let signal = (&raw mut tui.winch_handle).cast();
-        watchers::reovim_event_signal_signal_watcher_init(loop_, signal, data.cast());
+        watchers::reovim_event_signal_signal_watcher_init(loop_, signal, ptr::null_mut());
         watchers::reovim_event_signal_signal_watcher_start(signal, winch_cb, SIGWINCH);
-        tui.input.tk_ti_hook_fn = Some(device::tk_ti_getstr);
-        tui.input.tui_data = data.cast();
-        tui.terminal_start();
-        let timer = (&raw mut tui.startup_delay_timer).cast();
-        legacy::init_timer(legacy::raw_loop(loop_), timer);
-        legacy::set_handle_data(timer, data.cast());
-        legacy::start_timer(timer, legacy::tui_startup_timeout, 100, 0);
-        lp::reovim_event_loop_loop_poll_events(loop_, 1);
-        from_callback(data.cast()).started()
     }
+    tui.input.tk_ti_hook_fn = Some(device::tk_ti_getstr);
+    tui.terminal_start();
+    let timer = (&raw mut tui.startup_delay_timer).cast();
+    // SAFETY: as for the signal handle.
+    unsafe {
+        legacy::init_timer(legacy::raw_loop(loop_), timer);
+        legacy::start_timer(timer, legacy::tui_startup_timeout, 100, 0);
+    }
+    activate(tui);
+    // SAFETY: `main_loop` is live, and nothing borrows the TUI while its callbacks run.
+    unsafe { lp::reovim_event_loop_loop_poll_events(loop_, 1) };
+    with_active(|tui| tui.started()).expect("the TUI runs until exit")
 }
 
 /// Shut the TUI down once the terminal has answered every outstanding query.
@@ -247,19 +249,15 @@ impl Tui {
     }
 }
 
-unsafe extern "C" fn winch_cb(_: *mut c_void, _: i32, data: *mut c_void) {
-    // SAFETY: the watcher's data is the TUI that owns it, and signals arrive from the event loop.
-    unsafe { from_callback(data) }.sigwinch();
+unsafe extern "C" fn winch_cb(_: *mut c_void, _: i32, _: *mut c_void) {
+    with_active(Tui::sigwinch);
 }
-pub(crate) unsafe fn handle_tui_startup_timeout(timer: *mut c_void) {
-    // SAFETY: `start` set the timer's data to the TUI that owns it.
-    unsafe { from_callback(legacy::handle_data(timer)) }.terminal_after_startup();
+pub(crate) fn handle_tui_startup_timeout() {
+    with_active(Tui::terminal_after_startup);
 }
-unsafe extern "C" fn stop_cb(data: *mut c_void) {
-    // SAFETY: the input stream passes its `tui_data`, from the event loop.
-    unsafe { from_callback(data) }.stopped = true;
+unsafe extern "C" fn stop_cb(_: *mut c_void) {
+    with_active(|tui| tui.stopped = true);
 }
-unsafe extern "C" fn suspend_cb(data: *mut c_void) {
-    // SAFETY: the input stream passes its `tui_data`, from the event loop.
-    unsafe { from_callback(data) }.stop_and_resume();
+unsafe extern "C" fn suspend_cb(_: *mut c_void) {
+    with_active(Tui::stop_and_resume);
 }

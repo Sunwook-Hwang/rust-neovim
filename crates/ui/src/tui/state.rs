@@ -3,11 +3,7 @@ use super::{
     output::OUTBUF_SIZE, render::events, retired::TermInput, style::CursorShape, tty::Tty,
 };
 use crate::{grid::tui::Grid, highlight::HlAttrs, terminfo::entries::TermCaps};
-use core::{
-    ffi::c_void,
-    ptr,
-    sync::atomic::{AtomicPtr, Ordering},
-};
+use core::{cell::Cell, ffi::c_void, mem::ManuallyDrop};
 use std::{ffi::CString, fs::File};
 
 pub(crate) struct Tui {
@@ -160,39 +156,29 @@ impl Tui {
     }
 }
 
-static ACTIVE: AtomicPtr<Tui> = AtomicPtr::new(ptr::null_mut());
-
-/// Make `tui` the running TUI. The returned address is its libuv and input callback data.
-pub(super) fn activate(tui: Box<Tui>) -> *mut Tui {
-    let tui = Box::into_raw(tui);
-    ACTIVE.store(tui, Ordering::Release);
-    tui
+std::thread_local! {
+    /// The running TUI, except while a call borrows it. Thread exit does not drop it: libuv may
+    /// still link to the handles inside.
+    static ACTIVE: ManuallyDrop<Cell<Option<Box<Tui>>>> =
+        const { ManuallyDrop::new(Cell::new(None)) };
 }
 
-/// Take the running TUI back out, ending its callbacks' right to use it.
+/// Make `tui` the running TUI.
+pub(super) fn activate(tui: Box<Tui>) {
+    ACTIVE.with(|active| active.set(Some(tui)));
+}
+
+/// Take the running TUI back out.
 pub(super) fn deactivate() -> Option<Box<Tui>> {
-    let tui = ACTIVE.swap(ptr::null_mut(), Ordering::AcqRel);
-    // SAFETY: a non-null `ACTIVE` came from `Box::into_raw` in `activate`, and the swap makes this
-    // the only owner.
-    (!tui.is_null()).then(|| unsafe { Box::from_raw(tui) })
+    ACTIVE.with(|active| active.take())
 }
 
 /// Run `f` on the running TUI. `None` when there is none, or when `f`'s caller already holds it.
-pub(crate) fn with_active<R>(f: impl FnOnce(&mut Tui) -> R) -> Option<R> {
-    let tui = ACTIVE.swap(ptr::null_mut(), Ordering::AcqRel);
-    // SAFETY: a non-null `ACTIVE` is the live box from `activate`; it is out of `ACTIVE` until `f`
-    // returns, so no second borrow can start here.
-    let result = unsafe { tui.as_mut() }.map(f);
-    ACTIVE.store(tui, Ordering::Release);
-    result
-}
-
-/// The TUI behind a callback's data pointer.
 ///
-/// # Safety
-/// `data` is the address `activate` returned, the TUI is not deactivated yet, and no other borrow
-/// of it is live: libuv and the input stream call back from the event loop, never from drawing.
-pub(crate) unsafe fn from_callback<'a>(data: *mut c_void) -> &'a mut Tui {
-    // SAFETY: guaranteed by the caller.
-    unsafe { &mut *data.cast::<Tui>() }
+/// Every libuv and input callback enters here, so no two calls ever hold the TUI at once.
+pub(crate) fn with_active<R>(f: impl FnOnce(&mut Tui) -> R) -> Option<R> {
+    let mut tui = deactivate()?;
+    let result = f(&mut tui);
+    activate(tui);
+    Some(result)
 }

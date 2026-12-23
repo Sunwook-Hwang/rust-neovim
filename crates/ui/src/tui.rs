@@ -13,7 +13,7 @@ mod tty;
 
 pub(crate) use attrs::add_url;
 pub(crate) use life::{Started, free_all_mem, handle_tui_startup_timeout, start, stop};
-pub(crate) use state::{Tui, from_callback, with_active};
+pub(crate) use state::{Tui, with_active};
 pub(crate) use style::chdir;
 
 use crate::{runtime_rs::uv::error::UvError, terminfo::entries::Cap};
@@ -160,7 +160,6 @@ impl Tui {
     }
 }
 
-unsafe extern "C" fn set_key_encoding_cb(tui: *mut c_void) {
-    // SAFETY: the input stream passes its `tui_data`, from the event loop.
-    unsafe { from_callback(tui) }.set_key_encoding();
+unsafe extern "C" fn set_key_encoding_cb(_: *mut c_void) {
+    with_active(Tui::set_key_encoding);
 }
