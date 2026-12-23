@@ -244,8 +244,6 @@ pub mod user_context {
             reovim_upcall_feat_cmp_do_ucmd as do_ucmd,
             reovim_upcall_feat_cmp_find_ucmd as find_ucmd,
             reovim_upcall_feat_cmp_parse_compl_arg as parse_compl_arg,
-            reovim_upcall_feat_cmp_set_context_in_user_cmd as set_context_in_user_cmd,
-            reovim_upcall_feat_cmp_set_context_in_user_cmdarg as set_context_in_user_cmdarg,
             reovim_upcall_feat_cmp_uc_mods as uc_mods,
             reovim_upcall_feat_cmp_ucmds_ptr as ucmds_ptr,
         };

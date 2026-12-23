@@ -318,16 +318,6 @@ check_upcall_same!(
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_cmd_context
 );
 check_upcall_same!(
-    reovim_upcall_feat_cmp_set_context_in_user_cmd,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_set_context_in_user_cmd,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_context_in_user_cmd
-);
-check_upcall_same!(
-    reovim_upcall_feat_cmp_set_context_in_user_cmdarg,
-    reovim_state::upcalls_features::reovim_upcall_feat_cmp_set_context_in_user_cmdarg,
-    reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_context_in_user_cmdarg
-);
-check_upcall_same!(
     reovim_upcall_feat_cmp_text_locked,
     reovim_state::upcalls_features::reovim_upcall_feat_cmp_text_locked,
     reovim_features::upcall_exports::reovim_upcall_feat_cmp_text_locked

@@ -247,6 +247,11 @@ pub fn completion_selector(selector: i32) -> i32 {
     })
 }
 
+/// Whether the pattern of a command such as `:s` or `:global` completes to text in the buffer.
+pub fn may_expand_pattern() -> bool {
+    COMPLETION_STATE.with(|s| s.may_expand_pattern.get())
+}
+
 pub fn set_completion_selector(selector: i32, value: i32) {
     COMPLETION_STATE.with(|s| {
         if selector == 0 {
@@ -316,13 +321,9 @@ mod context_tests {
     use crate::completion::{
         reovim_set_context_in_breakadd_cmd, reovim_set_context_in_filetype_cmd,
     };
+    use core::ffi::CStr;
+    use reovim_base::expand::Expand;
 
-    /// `expand_T` prefix: `xp_pattern` at 0, `xp_context` at 8.
-    #[repr(C)]
-    struct Expand {
-        pattern: *const u8,
-        context: i32,
-    }
     // EXPAND_FILETYPECMD, EXPAND_BREAKPOINT, EXPAND_NOTHING, EXPAND_FILES, EXPAND_USER_FUNC,
     // EXPAND_EXPRESSION, and EXPAND_ARGLIST.
     const FILETYPE: i32 = 59;
@@ -419,23 +420,18 @@ mod context_tests {
                     input.resize(seed.len() + tail, b'x');
                     input.push(0);
                     let (context, offset, selector) = expected(&input, mode);
-                    let mut state = Expand {
-                        pattern: core::ptr::null(),
-                        context: -1,
-                    };
-                    let xp = (&raw mut state).cast();
-                    let argument = input.as_ptr();
-                    let ret = if mode == 0 {
-                        reovim_set_context_in_filetype_cmd(xp, argument)
+                    let mut state = Expand::empty();
+                    let argument = CStr::from_bytes_with_nul(&input).unwrap();
+                    if mode == 0 {
+                        reovim_set_context_in_filetype_cmd(&mut state, argument);
                     } else {
-                        reovim_set_context_in_breakadd_cmd(xp, argument, CMD_BREAKADD)
-                    };
-                    assert!(ret.is_null());
+                        reovim_set_context_in_breakadd_cmd(&mut state, argument, CMD_BREAKADD);
+                    }
                     assert_eq!(
                         state.context, context,
                         "mode {mode} seed {seed_index} tail {tail}"
                     );
-                    assert_eq!(state.pattern, argument.wrapping_add(offset));
+                    assert_eq!(state.pattern, input.as_ptr().wrapping_add(offset));
                     let actual = super::completion_selector(mode as i32);
                     assert_eq!(actual, selector);
                     checks += 1;

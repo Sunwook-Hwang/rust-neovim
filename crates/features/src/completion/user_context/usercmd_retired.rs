@@ -31,8 +31,7 @@ pub use crate::completion::user::{
     reovim_uc_split_args_iter as uc_split_args_iter,
 };
 pub(crate) use crate::completion::user_context::{
-    reovim_find_ucmd as find_ucmd, reovim_set_context_in_user_cmd as set_context_in_user_cmd,
-    reovim_set_context_in_user_cmdarg as set_context_in_user_cmdarg,
+    reovim_find_ucmd as find_ucmd, set_context_in_user_cmd,
 };
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;
@@ -40,9 +39,7 @@ pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes 
 pub(in crate::completion) use crate::message::{emsg, msg_putchar};
 use crate::startup::globals_retired;
 use crate::upcalls_l4_eval::Getter;
-pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context as set_context_in_map_cmd;
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
-pub(in crate::completion) use crate::upcalls_l6_ui::reovim_upcall_l6u_menu_set_context as set_context_in_menu_cmd;
 use crate::value::abi_types::ScriptContext;
 pub(in crate::completion) use crate::value::mbyte::retired::utfc_ptr2len;
 use core::cell::UnsafeCell;
@@ -158,7 +155,7 @@ pub const LUA_NOREF: i32 = -2;
 pub const CMD_USER: i32 = -1;
 pub const CMD_USER_BUF: i32 = -2;
 pub const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
-const CMD_map: i32 = 275;
+pub(in crate::completion) const CMD_map: i32 = 275;
 /// `K_SPECIAL`, `KS_SPECIAL`, `KE_FILLER`, `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(in crate::completion) const K_SPECIAL: u8 = 128;
 pub(in crate::completion) const KS_SPECIAL: u8 = 254;
@@ -424,27 +421,6 @@ pub(in crate::completion) fn reovim_usercmd_native_registry_error(kind: i32, nam
         c"E184: No such user-defined command: %s"
     };
     emit_semsg_str(format, name);
-}
-
-/// `set_context_in_map_cmd(xp,"map",(char *)arg,force,false,false,CMD_map)`
-pub(super) fn reovim_usercmd_native_context_mapping(
-    xp: *mut c_void,
-    arg: *const u8,
-    force: bool,
-) -> *const u8 {
-    // SAFETY: Caller passes valid expand-context and argument pointers.
-    unsafe {
-        set_context_in_map_cmd(
-            xp,
-            s(c"map").cast_mut(),
-            arg.cast_mut(),
-            force,
-            false,
-            false,
-            CMD_map,
-        )
-        .cast_const()
-    }
 }
 
 /// `static void reovim_definition_error(int kind)`

@@ -118,14 +118,7 @@ pub struct OperatorArguments {
 
 // --- L4 (`value::expression::evaluator::parser`, `command::ranges`) ---
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ScriptContext {
-    pub id: i32,
-    pub sequence: i32,
-    pub line: i32,
-    pub channel: u64,
-}
+pub use reovim_base::expand::ScriptContext;
 
 #[repr(C)]
 pub struct Exarg {

@@ -629,21 +629,8 @@ pub(crate) static WINDOW_OPTION_STRING_FIELDS: [usize; WINDOW_STRING_COUNT] = [
 static FUZZY_BLOCKED_CONTEXTS: [i32; FUZZY_BLOCKED_COUNT] = [
     5, 28, 29, 3, 56, 2, 37, 36, 59, 58, 8, 55, 63, 7, 52, 53, 38, 44, 51, 33, 57, 6, 17, 31, 32,
 ];
-/// `reovim_completion_contexts`: EXPAND_HELP, EXPAND_PATTERN_IN_BUF, EXPAND_MENUS,
-/// EXPAND_MENUNAMES, EXPAND_FILES, EXPAND_SHELLCMD, EXPAND_DIRECTORIES, EXPAND_FILETYPECMD,
-/// EXPAND_BREAKPOINT, EXPAND_NOTHING, EXPAND_USER_FUNC, EXPAND_EXPRESSION, EXPAND_LANGUAGE,
-/// EXPAND_LOCALES, EXPAND_ARGOPT, EXPAND_USER_VARS, EXPAND_ENV_VARS, EXPAND_SCRIPTNAMES,
-/// EXPAND_BUFFERS, EXPAND_FILES_IN_PATH, EXPAND_DIRS_IN_CDPATH, EXPAND_TAGS, EXPAND_SETTINGS,
-/// EXPAND_BOOL_SETTINGS, EXPAND_OWNSYNTAX, EXPAND_FILETYPE, EXPAND_KEYMAP,
-/// EXPAND_SETTING_SUBTRACT, EXPAND_STRING_SETTING, EXPAND_OLD_SETTING, EXPAND_FUNCTIONS,
-/// EXPAND_SHELLCMDLINE, EXPAND_USER_DEFINED, EXPAND_USER_LIST, EXPAND_USER,
-/// EXPAND_TAGS_LISTFILES
-pub(crate) static COMPLETION_CONTEXTS: [i32; 36] = [
-    8, 60, 11, 21, 2, 33, 3, 59, 49, 0, 19, 20, 27, 39, 54, 15, 26, 50, 9, 37, 56, 6, 4, 5, 38, 36,
-    55, 53, 52, 7, 18, 57, 30, 31, 41, 17,
-];
 /// `reovim_completion_commands`: CMD_breakadd, CMD_breakdel
-pub(crate) static COMPLETION_COMMANDS: [i32; 2] = [35, 36];
+pub static COMPLETION_COMMANDS: [i32; 2] = [35, 36];
 /// `reovim_cmdline_offsets`: offsetof(CmdlineInfo,cmdbuff), offsetof(CmdlineInfo,cmdbufflen),
 /// offsetof(CmdlineInfo,cmdlen), offsetof(CmdlineInfo,cmdpos), offsetof(CmdlineInfo,cmdspos),
 /// offsetof(CmdlineInfo,cmdfirstc), offsetof(CmdlineInfo,cmdindent),
@@ -1585,14 +1572,6 @@ pub(super) mod host_fns {
         FUZZY_BLOCKED_CONTEXTS.as_ptr()
     }
     #[inline(always)]
-    pub fn completion_contexts() -> *const i32 {
-        COMPLETION_CONTEXTS.as_ptr()
-    }
-    #[inline(always)]
-    pub fn completion_commands() -> *const i32 {
-        COMPLETION_COMMANDS.as_ptr()
-    }
-    #[inline(always)]
     pub fn cmdline_offsets() -> *const usize {
         CMDLINE_OFFSETS.as_ptr()
     }
@@ -1736,14 +1715,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn completion_scripts() -> *const crate::garray::GArray {
         script_items.get().cast_const()
-    }
-    #[inline(always)]
-    pub fn completion_context_rules() -> *const CommandContextRule {
-        COMPLETION_CONTEXT_RULES.as_ptr()
-    }
-    #[inline(always)]
-    pub fn completion_context_user_commands() -> *const i32 {
-        COMPLETION_CONTEXT_USER_COMMANDS.as_ptr()
     }
     #[inline(always)]
     pub fn cmdline_execute_keys() -> *const i32 {

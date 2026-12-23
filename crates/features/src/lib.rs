@@ -405,8 +405,6 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_do_ucmd, (eap: *mut c_void, preview: bool) -> i32, couc::do_ucmd(eap, preview));
     cmp_e_safe!(reovim_upcall_feat_cmp_find_ucmd, (eap: *mut c_void, p: *mut u8, full: *mut i32, xp: *mut c_void, complp: *mut i32) -> *mut u8, couc::find_ucmd(eap, p, full, xp, complp));
     cmp_e_safe!(reovim_upcall_feat_cmp_parse_compl_arg, (value: *const u8, vallen: i32, complp: *mut i32, argt: *mut u32, compl_arg: *mut *mut u8) -> i32, couc::parse_compl_arg(value, vallen, complp, argt, compl_arg));
-    cmp_e_safe!(reovim_upcall_feat_cmp_set_context_in_user_cmd, (xp: *mut c_void, arg: *const u8) -> *const u8, couc::set_context_in_user_cmd(xp, arg));
-    cmp_e_safe!(reovim_upcall_feat_cmp_set_context_in_user_cmdarg, (cmd: *const u8, arg: *const u8, argt: u32, context: i32, xp: *mut c_void, forceit: bool) -> *const u8, couc::set_context_in_user_cmdarg(cmd, arg, argt, context, xp, forceit));
     cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: *mut u8, cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
 
     // Table entry shims for eval_funcs.rs & options_table.rs:

@@ -221,31 +221,24 @@ pub(crate) extern "C" fn reovim_find_ucmd(
         }
     }
 }
-pub(crate) extern "C" fn reovim_set_context_in_user_cmd(
-    xp: *mut c_void,
-    argument: *const u8,
-) -> *const u8 {
-    // SAFETY: Caller guarantees `xp` is writable and `argument` is NUL-terminated.
-    unsafe {
-        match parse_user_cmd_context(bytes(argument)) {
-            UserCmdContextOutcome::SetContext {
-                context,
-                pattern_offset,
-            } => {
-                *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = context;
-                *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = argument.add(pattern_offset);
-                ptr::null()
-            }
-            UserCmdContextOutcome::Ignore => ptr::null(),
-            UserCmdContextOutcome::ContinueAt(offset) => argument.add(offset),
+/// Offset in `argument` where the command that `:command` defines starts, once its attributes and
+/// name are complete.
+pub(crate) fn set_context_in_user_cmd(xp: &mut Expand, argument: &CStr) -> Option<usize> {
+    match parse_user_cmd_context(argument.to_bytes()) {
+        UserCmdContextOutcome::SetContext {
+            context,
+            pattern_offset,
+        } => {
+            xp.complete(context, argument, pattern_offset);
+            None
         }
+        UserCmdContextOutcome::Ignore => None,
+        UserCmdContextOutcome::ContinueAt(offset) => Some(offset),
     }
 }
-/// # Safety
-/// Arguments, Native expansion state and dispatch services obey the original contract.
 /// Finds the byte offset of the last unescaped space-delimited argument in
 /// `argument` (the completion pattern start for user-defined commands).
-fn last_user_cmdarg_offset(argument: &[u8], char_len: impl Fn(&[u8]) -> usize) -> usize {
+pub(crate) fn last_user_cmdarg_offset(argument: &[u8], char_len: impl Fn(&[u8]) -> usize) -> usize {
     let mut arg = 0usize;
     let mut pos = 0usize;
     while pos < argument.len() {
@@ -263,39 +256,6 @@ fn last_user_cmdarg_offset(argument: &[u8], char_len: impl Fn(&[u8]) -> usize) -
         pos = (pos + step).min(argument.len());
     }
     arg
-}
-
-pub(crate) extern "C" fn reovim_set_context_in_user_cmdarg(
-    cmd: *const u8,
-    argument: *const u8,
-    flags: u32,
-    context: i32,
-    xp: *mut c_void,
-    force: bool,
-) -> *const u8 {
-    // SAFETY: Caller passes valid `cmd`, `argument`, and `xp` pointers on the editor thread.
-    unsafe {
-        if context == usercmd_retired::EXPAND_NOTHING || flags & usercmd_retired::EX_XFILE != 0 {
-            return ptr::null();
-        }
-        if context == usercmd_retired::EXPAND_MENUS {
-            return usercmd_retired::set_context_in_menu_cmd(xp, cmd, argument.cast_mut(), force)
-                .cast_const();
-        }
-        if context == usercmd_retired::EXPAND_COMMANDS {
-            return argument;
-        }
-        if context == usercmd_retired::EXPAND_MAPPINGS {
-            return usercmd_retired::reovim_usercmd_native_context_mapping(xp, argument, force);
-        }
-        let bytes = core::ffi::CStr::from_ptr(argument.cast()).to_bytes();
-        let offset = last_user_cmdarg_offset(bytes, |s| {
-            usercmd_retired::utfc_ptr2len(s.as_ptr()) as usize
-        });
-        *field::<*const u8>(xp, usercmd_retired::XP_PATTERN) = argument.add(offset);
-        *field::<i32>(xp, usercmd_retired::XP_CONTEXT) = context;
-        ptr::null()
-    }
 }
 
 #[cfg(test)]

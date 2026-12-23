@@ -336,20 +336,6 @@ unsafe extern "C-unwind" {
         compl_arg: *mut *mut u8,
     ) -> i32;
     #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_set_context_in_user_cmd(
-        xp: *mut c_void,
-        arg: *const u8,
-    ) -> *const u8;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_set_context_in_user_cmdarg(
-        cmd: *const u8,
-        arg: *const u8,
-        argt: u32,
-        context: i32,
-        xp: *mut c_void,
-        forceit: bool,
-    ) -> *const u8;
-    #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_uc_mods(buf: *mut u8, cmod: *const c_void, quote: bool) -> usize;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_f_getcmdcomplpat(
@@ -866,8 +852,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_do_ucmd(*mut c_void, bool) -> i32;
         reovim_upcall_feat_cmp_find_ucmd(*mut c_void, *mut u8, *mut i32, *mut c_void, *mut i32) -> *mut u8;
         reovim_upcall_feat_cmp_parse_compl_arg(*const u8, i32, *mut i32, *mut u32, *mut *mut u8) -> i32;
-        reovim_upcall_feat_cmp_set_context_in_user_cmd(*mut c_void, *const u8) -> *const u8;
-        reovim_upcall_feat_cmp_set_context_in_user_cmdarg(*const u8, *const u8, u32, i32, *mut c_void, bool) -> *const u8;
         reovim_upcall_feat_cmp_uc_mods(*mut u8, *const c_void, bool) -> usize;
         reovim_upcall_feat_cmp_f_getcmdcomplpat(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_feat_cmp_f_getcmdcompltype(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
