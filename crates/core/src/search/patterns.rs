@@ -4283,7 +4283,7 @@ fn path_numbers(count: i32, lnum: i32) {
     let n = format_i32_padded(&mut buf, count, 3, b": ");
     crate::message::msg_puts_hl_bytes(&buf[..n], 0, false);
     let n = format_i32_padded(&mut buf, lnum, 4, b"");
-    crate::message::msg_puts_hl_bytes(&buf[..n], 12, false);
+    crate::message::msg_puts_hl_bytes(&buf[..n], reovim_base::hlf::HLF_N, false);
     crate::message::msg_puts_hl_bytes(b" ", 0, false);
 }
 #[inline]

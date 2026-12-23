@@ -247,7 +247,11 @@ pub(crate) fn reovim_tag_print_matches(
         );
         crate::message::reovim_msg_clr_eos();
         super::results::reovim_tag_length_advance(taglen);
-        crate::message::reovim_msg_puts_hl(translate(c"file\n".as_ptr().cast()), 23, false);
+        crate::message::reovim_msg_puts_hl(
+            translate(c"file\n".as_ptr().cast()),
+            reovim_base::hlf::HLF_T,
+            false,
+        );
         let mut i = 0;
         while i < count && !reovim_base::editor_globals::got_int() {
             let record = *matches.add(i as usize);
@@ -280,7 +284,7 @@ pub(crate) fn reovim_tag_print_matches(
             super::results::reovim_tag_length_advance(taglen);
             let full = super::files::reovim_tag_full_filename(t, frame);
             if !full.is_null() {
-                crate::message::reovim_msg_outtrans(full, 5, false);
+                crate::message::reovim_msg_outtrans(full, reovim_base::hlf::HLF_D, false);
                 crate::regex::free(full.cast());
             }
             if reovim_base::editor_globals::msg_col() > 0 {

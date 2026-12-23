@@ -23,11 +23,10 @@ use reovim_base::allocation;
 use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::{
     garray::{self, GArray},
+    hlf::HLF_COUNT,
     libc_ext::fclose,
     text, utf8,
 };
-
-const HLF_COUNT: i32 = 82;
 
 #[allow(non_upper_case_globals)]
 pub static sps_limit: SyncCell<i32> = SyncCell::new(9999);

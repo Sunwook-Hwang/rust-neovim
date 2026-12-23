@@ -68,7 +68,6 @@ const EVENT_MARKSET: i32 = 82;
 const CMDMOD_KEEPJUMPS: i32 = 0x400;
 const CMDMOD_LOCKMARKS: i32 = 0x800;
 const JOP_STACK: u32 = 1;
-const MARK_LINE_HL_ATTR: i32 = 4;
 const MARK_GET_NO_RESOLVE: i32 = 2;
 const FMOVE_FIRST_NONBLANK: i32 = 1;
 const FMOVE_SET_PCMARK: i32 = 2;
@@ -2247,7 +2246,7 @@ fn show_one_mark(
         if !got_int() {
             self::retired::emit_mark_row(self::retired::MarkRowKind::Mark, c as u8, 0, *p);
             if let Some(s) = name_cstr {
-                msg_outtrans(s, if current { MARK_LINE_HL_ATTR } else { 0 }, false);
+                msg_outtrans(s, if current { reovim_base::hlf::HLF_D } else { 0 }, false);
             }
         }
     }
@@ -2601,7 +2600,7 @@ pub fn reovim_ex_jumps() {
             msg_outtrans(
                 name_cstr,
                 if m.mark.number == cur_buf_num {
-                    MARK_LINE_HL_ATTR
+                    reovim_base::hlf::HLF_D
                 } else {
                     0
                 },
@@ -2647,7 +2646,7 @@ pub fn reovim_ex_changes() {
             );
             let name = OwnedMarkName::OwnedBytes(mark_line_bytes(&p, 17));
             if let Some(name_cstr) = name.as_cstr() {
-                msg_outtrans(name_cstr, MARK_LINE_HL_ATTR, false);
+                msg_outtrans(name_cstr, reovim_base::hlf::HLF_D, false);
             }
             crate::input::os::reovim_os_breakcheck();
         }

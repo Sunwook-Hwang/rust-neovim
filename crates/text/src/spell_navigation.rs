@@ -19,11 +19,11 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::SyncCell;
+use reovim_base::hlf::HLF_COUNT;
 use reovim_base::{garray::GArray, text};
 
 const HLF_SPB: i32 = 37;
 const HLF_SPR: i32 = 39;
-const HLF_COUNT: i32 = 76;
 const OPT_SPO_FLAG_NOPLAINBUFFER: u32 = 2;
 
 const OFF_W_BUFFER: usize = 8;

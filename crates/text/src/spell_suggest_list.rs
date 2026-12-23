@@ -6,10 +6,9 @@ use crate::spell_models::{Language, Slang};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk::TryState;
-use reovim_base::{garray::GArray, utf8};
+use reovim_base::{garray::GArray, hlf::HLF_COUNT, utf8};
 use std::collections::HashSet;
 
-const HLF_COUNT: i32 = 82;
 use core::{mem, ptr};
 
 const MAXWLEN: usize = 254;
