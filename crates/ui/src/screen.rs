@@ -3383,7 +3383,8 @@ fn win_update_rows(
                     } else {
                         spell.capital_line = 0;
                     }
-                    let mut last_line = state.line + fold.lines - i32::from(fold.lines > 0);
+                    let fold_end = state.line + fold.lines - i32::from(fold.lines > 0);
+                    let mut last_line = fold_end;
                     state.did_update = if fold.lines > 0 { 3 } else { 2 };
                     let plan = RenderPlan::of(win_ptr);
                     let virtual_below = plan.virt_lines
@@ -3411,7 +3412,7 @@ fn win_update_rows(
                     if let Some(cached) = idx.and_then(|i| window_lines_mut(win, i + 1).get_mut(i))
                     {
                         cached.folded = fold.lines > 0;
-                        cached.fold_end = last_line;
+                        cached.fold_end = fold_end;
                         cached.last_line = last_line;
                     }
                 }
