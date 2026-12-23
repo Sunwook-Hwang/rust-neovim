@@ -600,6 +600,8 @@ pub const BUFFER_DID_FILETYPE: usize = 7742;
 pub const BUFFER_KEYMAP_STATE: usize = 7856;
 /// `offsetof(win_T,w_topline_was_set)`
 pub const WINDOW_TOPLINE_WAS_SET: usize = 368;
+/// `offsetof(synblock_T,b_langp)`
+pub const SYNTAX_LANGUAGES: usize = 792;
 /// `offsetof(synblock_T,b_p_spl)`
 pub const SYNTAX_SPELL_LANGUAGE: usize = 1104;
 /// `EVENT_BUFWINENTER`

@@ -1,12 +1,13 @@
 //! The list of spelling suggestions: adding, banning, rescoring with sound-alike scores,
 //! pruning, and combining the word-based and sound-based lists.
-use crate::spell_characters::{self as characters, OFF_B_LANGP};
+use crate::spell_characters::{self as characters};
 use crate::spell_lookup as lookup;
-use crate::spell_models::{Language, Slang};
+use crate::spell_models::Slang;
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk::TryState;
-use reovim_base::{garray::GArray, hlf::HLF_COUNT, utf8};
+use crate::spell_window::SpellBlock;
+use reovim_base::{hlf::HLF_COUNT, utf8};
 use std::collections::HashSet;
 
 use core::{mem, ptr};
@@ -145,30 +146,6 @@ pub enum SugTarget {
     Sound,
 }
 
-#[inline]
-pub fn win_langs() -> *mut GArray {
-    // SAFETY: global slot 19 is `curwin`, a live window on the main editor thread whose
-    // `w_s` synblock embeds the `b_langp` array at `OFF_B_LANGP`; only an address is computed.
-    unsafe {
-        characters::syntax(reovim_base::live_state::current_window_ptr())
-            .cast::<u8>()
-            .add(OFF_B_LANGP)
-            .cast::<GArray>()
-    }
-}
-
-/// Safe main-thread slice of the current window's loaded `Language` entries.
-pub fn win_lang_slice<'a>() -> &'a [Language] {
-    // SAFETY: `win_langs()` points to the current window's live `b_langp` `GArray`.
-    unsafe {
-        let langs = win_langs();
-        if (*langs).len <= 0 || (*langs).data.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts((*langs).data.cast::<Language>(), (*langs).len as usize)
-        }
-    }
-}
 pub fn clean_count(su: &SugInfo) -> i32 {
     if su.maxcount < 130 {
         150
@@ -207,7 +184,7 @@ pub fn has_ascii_whitespace(bytes: &[u8]) -> bool {
 }
 /// The first language of the current window that has sound folding.
 fn first_sal_lang() -> Option<*mut Slang> {
-    for lp in win_lang_slice() {
+    for lp in SpellBlock::current().languages() {
         if lp.slang().sl_sal.has_rules() {
             return Some(lp.lp_slang);
         }

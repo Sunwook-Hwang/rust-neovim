@@ -1,14 +1,14 @@
 //! Drivers of the spelling suggestion search: the 'spellsuggest' option, the expression and
 //! file methods, the special "the the" case and the sequence of word and sound searches.
 use crate::spell_characters as characters;
-use crate::spell_dictionary::OFF_BUF_LANGP;
 use crate::spell_lookup as lookup;
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
-use crate::spell_suggest_sound::{self as suggest_sound, LangP, sps_flags};
+use crate::spell_suggest_sound::{self as suggest_sound, sps_flags};
 use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
 use crate::spell_sugload as sugload;
+use crate::spell_window::SpellBlock;
 use crate::upcalls::{
     reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
@@ -278,19 +278,14 @@ fn try_change(su: &mut SugInfo) {
     if full_len < MAXWLEN {
         fword[full_len] = 0;
     }
-    // SAFETY: Main-thread iteration over current window's `b_langp` array of live `LangP`s.
-    unsafe {
-        let langs = suggest_list::win_langs();
-        for lpi in 0..(*langs).len {
-            let lp = &*(*langs).data.cast::<LangP>().add(lpi as usize);
-            // If reloading a spell file fails it's still in the list but everything has been
-            // cleared.
-            if (*lp.slang).sl_ftrie.is_empty() {
-                continue;
-            }
-            // Try it for this language. Will add possible suggestions.
-            suggest_walk::walk(su, lp, fword.as_mut_ptr(), false, false);
+    for lp in SpellBlock::current().languages() {
+        // If reloading a spell file fails it's still in the list but everything has been
+        // cleared.
+        if lp.slang().sl_ftrie.is_empty() {
+            continue;
         }
+        // Try it for this language. Will add possible suggestions.
+        suggest_walk::walk(su, lp, fword.as_mut_ptr(), false, false);
     }
 }
 /// Find suggestions for the internal method indicated by the 'spellsuggest' flags.
@@ -444,16 +439,13 @@ pub(crate) fn find_suggest(
         }
 
         // Find the default language for sound folding.
-        let buf_langs = (reovim_base::live_state::current_buffer_ptr())
-            .cast::<u8>()
-            .add(OFF_BUF_LANGP)
-            .cast::<GArray>();
-        for i in 0..(*buf_langs).len {
-            let lp = (*buf_langs).data.cast::<LangP>().add(i as usize);
-            if !(*lp).sallang.is_null() {
-                su_ref.sallang = (*lp).sallang;
-                break;
-            }
+        let buffer = reovim_base::live_state::current_buffer().expect("curbuf is set");
+        if let Some(lp) = SpellBlock::of_buffer(buffer)
+            .languages()
+            .iter()
+            .find(|lp| !lp.lp_sallang.is_null())
+        {
+            su_ref.sallang = lp.lp_sallang;
         }
         // Soundfold the bad word with the default sound folding.
         if !su_ref.sallang.is_null() {

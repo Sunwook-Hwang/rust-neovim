@@ -1,15 +1,15 @@
 //! Loader of the suggestion (.sug) files that go with the languages of the current window.
-use crate::spell_characters::{self as characters, OFF_B_LANGP};
 use crate::spell_dictionary as dictionary;
 use crate::spell_file_read::{self as file_read, Reader};
-use crate::spell_models::{Language, Slang};
+use crate::spell_models::Slang;
 use crate::spell_sugtable as sugtable;
+use crate::spell_window::SpellBlock;
 use crate::upcalls::{
     reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
 };
+use reovim_base::libc_ext::fclose;
 use reovim_base::upcalls::path_fnamecmp as fnamecmp;
-use reovim_base::{garray::GArray, libc_ext::fclose};
 
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
@@ -78,11 +78,9 @@ fn read(slang: &mut Slang, r: &mut Reader) -> Option<i32> {
 pub fn load() {
     // SAFETY: Reads current window's live language list and opens matching `.sug` files on the main thread.
     unsafe {
-        let syn = characters::syntax(reovim_base::live_state::current_window_ptr());
-        let langp = &*syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         // Do this for all languages that support sound folding.
-        for lpi in 0..langp.len {
-            let slang = &mut *(*langp.data.cast::<Language>().add(lpi as usize)).lp_slang;
+        for lp in SpellBlock::current().languages() {
+            let slang = &mut *lp.lp_slang;
             if slang.sl_sugtime == 0 || slang.sl_sugloaded {
                 continue;
             }

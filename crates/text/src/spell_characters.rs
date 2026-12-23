@@ -1,4 +1,5 @@
 //! Word characters, capitalization and spelling copies retain dictionary case tables.
+use crate::spell_window::{SpellBlock, checks_spelling};
 use crate::upcalls::{
     reovim_upcall_l3_mb_islower as mb_islower, reovim_upcall_l3_mb_isupper as mb_isupper,
     reovim_upcall_l3_mb_toupper as mb_toupper, reovim_upcall_l3_text_fname as text_fname,
@@ -6,9 +7,10 @@ use crate::upcalls::{
 use core::ffi::{CStr, c_void};
 use reovim_base::SyncCell;
 use reovim_base::text::{copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset};
+use reovim_base::typed_refs::LiveWindow;
 use reovim_base::unicode::utf_class_with_chartab as utf_class;
 use reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
-use reovim_base::{garray::GArray, grapheme, render, text_unicode, unicode, utf8, utf8proc};
+use reovim_base::{grapheme, render, text_unicode, unicode, utf8, utf8proc};
 
 const MAXWLEN: usize = 254;
 
@@ -407,7 +409,7 @@ pub fn valid_case(word: i32, tree: i32) -> bool {
     (word == 4 && tree & 0x40 == 0) || (tree & (4 | 0x80) == 0 && (tree & 2 == 0 || word & 2 != 0))
 }
 
-pub unsafe extern "C-unwind" fn no_spell_error() {
+pub fn no_spell_error() {
     let msg = b"E756: Spell checking is not possible";
     // SAFETY: `msg` is a valid static byte slice for the duration of the upcall.
     unsafe {
@@ -717,35 +719,26 @@ pub extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_check_window(w: *mut c_void) -> bool {
     // SAFETY: Caller passes a live window pointer `w`.
-    unsafe {
-        if *field::<i32>(w, OFF_W_P_SPELL) == 0 {
-            return false;
-        }
-        let s = syntax(w);
-        let language = *field::<*const u8>(s, OFF_B_P_SPL);
-        if *language == 0 {
-            return false;
-        }
-        let a = &*field::<GArray>(s, OFF_B_LANGP);
-        a.len > 0 && !a.data.cast::<*const c_void>().read().is_null()
-    }
+    unsafe { LiveWindow::from_raw(w) }.is_some_and(|window| {
+        checks_spelling(window)
+            && SpellBlock::of_window(window)
+                .languages()
+                .first()
+                .is_some_and(|lp| !lp.lp_slang.is_null())
+    })
 }
 
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
 pub unsafe extern "C-unwind" fn reovim_spell_no_check(w: *mut c_void) -> bool {
     // SAFETY: Caller passes a live window pointer `w`.
-    unsafe {
-        if *field::<i32>(w, OFF_W_P_SPELL) == 0
-            || **field::<*const u8>(syntax(w), OFF_B_P_SPL) == 0
-            || (*field::<GArray>(syntax(w), OFF_B_LANGP)).len == 0
-        {
-            no_spell_error();
-            true
-        } else {
-            false
-        }
+    let checks = unsafe { LiveWindow::from_raw(w) }.is_some_and(|window| {
+        checks_spelling(window) && !SpellBlock::of_window(window).languages().is_empty()
+    });
+    if !checks {
+        no_spell_error();
     }
+    !checks
 }
 
 /// # Safety

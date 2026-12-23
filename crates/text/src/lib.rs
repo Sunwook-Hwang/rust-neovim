@@ -29,6 +29,7 @@ pub mod spell_suggest_walk;
 pub mod spell_sugload;
 pub mod spell_sugtable;
 pub mod spell_tree_debug;
+pub mod spell_window;
 pub mod spell_wordfile;
 pub mod spell_wordlist;
 pub mod spell_wordtree;

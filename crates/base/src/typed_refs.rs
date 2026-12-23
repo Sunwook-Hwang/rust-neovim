@@ -298,8 +298,11 @@ pub type LiveSynBlock<'a> = LiveRef<'a, SynBlockTag>;
 /// Typed `synblock_T` field offsets.
 pub mod synblock {
     use super::{FieldOffset, SynBlockTag};
+    use crate::garray::GArray;
     use crate::window_consts as window;
 
+    pub const LANGUAGES: FieldOffset<SynBlockTag, GArray> =
+        FieldOffset::new(window::SYNTAX_LANGUAGES);
     pub const SPELL_LANGUAGE: FieldOffset<SynBlockTag, *mut u8> =
         FieldOffset::new(window::SYNTAX_SPELL_LANGUAGE);
 }

@@ -2,6 +2,7 @@
 //! `:spellgood` and friends), and choosing the default 'spellfile' name.
 use crate::spell_builder as builder;
 use crate::spell_dictionary as dictionary;
+use crate::spell_window::SpellBlock;
 use crate::upcalls::{
     reovim_upcall_l3_directory_exists as directory_exists,
     reovim_upcall_l3_get_xdg_home as get_xdg_home, reovim_upcall_l3_os_fopen as os_fopen,
@@ -64,7 +65,8 @@ fn init_spellfile() {
         return;
     };
     let spelllang = syntax.read_cstr_bytes(synblock::SPELL_LANGUAGE);
-    let Some(loaded) = crate::spell_suggest_list::win_lang_slice().first() else {
+    let block = SpellBlock::current();
+    let Some(loaded) = block.languages().first() else {
         return;
     };
     if spelllang.is_empty() {

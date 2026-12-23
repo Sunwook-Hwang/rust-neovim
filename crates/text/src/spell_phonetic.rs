@@ -1,10 +1,9 @@
 //! SAL/SOFO phonetic rules retain dictionary ordering and Native output bounds.
-use crate::spell_characters::{self as characters, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL, class};
-use crate::spell_dictionary::field;
-use crate::spell_models::{Language, SalTable, Slang};
-use crate::spell_output::window;
+use crate::spell_characters::{self as characters, class};
+use crate::spell_models::{SalTable, Slang};
+use crate::spell_window::{SpellBlock, checks_spelling};
 use core::ffi::CStr;
-use reovim_base::{allocation, garray::GArray, unicode, utf8};
+use reovim_base::{allocation, live_state, unicode, utf8};
 
 /// Pure Safe Rust SOFO soundfolding from `input` into NUL-terminated `res`.
 pub fn sofo_bytes(
@@ -312,26 +311,19 @@ pub fn fold(slang: &Slang, input: &[u8], folded: bool, res: &mut [u8; 254]) {
 }
 
 fn eval(word: &CStr) -> *mut u8 {
-    // SAFETY: Caller passes a valid NUL-terminated `word` on the main thread.
-    unsafe {
-        let w = window();
-        let syn = characters::syntax(w);
-        if *field::<i32>(w, OFF_W_P_SPELL) != 0 && **field::<*const u8>(syn, OFF_B_P_SPL) != 0 {
-            let languages = field::<GArray>(syn, OFF_B_LANGP);
-            let mut i = 0;
-            while i < (*languages).len {
-                let language = (*languages).data.cast::<Language>().add(i as usize);
-                let p = (*language).lp_slang;
-                if (*p).sl_sal.has_rules() {
-                    let mut sound = [0u8; 254];
-                    fold(&*p, word.to_bytes(), false, &mut sound);
-                    return allocation::reovim_xstrdup(sound.as_ptr());
-                }
-                i += 1;
-            }
-        }
-        allocation::reovim_xstrdup(word.as_ptr().cast())
+    let mut sound = [0u8; 254];
+    let mut result = word.to_bytes_with_nul();
+    if checks_spelling(live_state::current_window().expect("curwin is set"))
+        && let Some(lp) = SpellBlock::current()
+            .languages()
+            .iter()
+            .find(|lp| lp.slang().sl_sal.has_rules())
+    {
+        fold(lp.slang(), word.to_bytes(), false, &mut sound);
+        result = &sound;
     }
+    // SAFETY: `result` is NUL-terminated: a C string, or the output of `fold`.
+    unsafe { allocation::reovim_xstrdup(result.as_ptr()) }
 }
 
 /// # Safety

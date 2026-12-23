@@ -2,9 +2,10 @@
 //! and replacing letters at each node of the word tree (or the sound-folded word tree).
 use crate::spell_characters as characters;
 use crate::spell_dictionary as dictionary;
+use crate::spell_models::Language;
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
-use crate::spell_suggest_sound::{self as suggest_sound, LangP};
+use crate::spell_suggest_sound as suggest_sound;
 use crate::upcalls::{
     reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
@@ -233,12 +234,12 @@ fn at(byts: &[u8], i: i32) -> i32 {
 ///      use "slang->sl_repsal" instead of "lp->lp_replang->sl_rep"
 fn trie_walk(
     su: &mut SugInfo,
-    lp: &LangP,
+    lp: &Language,
     fword: *mut u8,
     soundfold: bool,
     mut record_state: impl FnMut(i32),
 ) {
-    // SAFETY: Caller ensures `fword` is a writable NUL-terminated buffer and `lp.slang` is live.
+    // SAFETY: Caller ensures `fword` is a writable NUL-terminated buffer and `lp.lp_slang` is live.
     unsafe {
         let ptr2char = utf8::reovim_utf_ptr2char;
         let utfc_ptr2len = |p: *const u8| suggest_score::char_len(p);
@@ -301,7 +302,7 @@ fn trie_walk(
         let preword = preword_buf.as_mut_ptr();
         let compflags = compflags_buf.as_mut_ptr();
         let mut repextra = 0i32; // extra bytes in fword[] from REP item
-        let slang = lp.slang;
+        let slang = lp.lp_slang;
         let mut breakcheckcount = 1000;
 
         // Go through the whole case-fold tree, try changes at each node. "tword[]" contains
@@ -557,7 +558,7 @@ fn trie_walk(
                                             newscore,
                                             0,
                                             false,
-                                            lp.sallang,
+                                            lp.lp_sallang,
                                             false,
                                         );
                                     }
@@ -685,7 +686,7 @@ fn trie_walk(
                         if !soundfold {
                             // soundfold words don't have flags
                             if flags & WF_REGION != 0
-                                && ((flags as u32 >> 16) & lp.region as u32) == 0
+                                && ((flags as u32 >> 16) & lp.lp_region as u32) == 0
                             {
                                 newscore += SCORE_REGION;
                             }
@@ -743,7 +744,7 @@ fn trie_walk(
                                         score,
                                         0,
                                         false,
-                                        lp.sallang,
+                                        lp.lp_sallang,
                                         false,
                                     );
 
@@ -766,7 +767,7 @@ fn trie_walk(
                                                 score + SCORE_ICASE,
                                                 0,
                                                 false,
-                                                lp.sallang,
+                                                lp.lp_sallang,
                                                 false,
                                             );
                                         }
@@ -1462,7 +1463,7 @@ fn trie_walk(
                         // - there are no REP items and we are not in the soundfold trie
                         // - the score is going to be too high anyway
                         // - already applied a REP item or swapped here
-                        if (lp.replang.is_null() && !soundfold)
+                        if (lp.lp_replang.is_null() && !soundfold)
                             || (*sp).score + SCORE_REP >= su.maxscore
                             || (*sp).fidx < (*sp).fidxtry
                         {
@@ -1477,7 +1478,7 @@ fn trie_walk(
                         (*sp).curi = if soundfold {
                             (*slang).sl_repsal_first[first]
                         } else {
-                            (*lp.replang).sl_rep_first[first]
+                            (*lp.lp_replang).sl_rep_first[first]
                         };
 
                         if (*sp).curi < 0 {
@@ -1500,7 +1501,7 @@ fn trie_walk(
                         let reps = if soundfold {
                             (*slang).sl_repsal.as_slice()
                         } else {
-                            (*lp.replang).sl_rep.as_slice()
+                            (*lp.lp_replang).sl_rep.as_slice()
                         };
                         let rep_len = reps.len() as i32;
                         while i32::from((*sp).curi) < rep_len {
@@ -1549,7 +1550,7 @@ fn trie_walk(
                         let reps = if soundfold {
                             (*slang).sl_repsal.as_slice()
                         } else {
-                            (*lp.replang).sl_rep.as_slice()
+                            (*lp.lp_replang).sl_rep.as_slice()
                         };
                         let ftp = &reps[((*sp).curi as isize - 1) as usize];
                         let from_bytes = ftp.from.as_slice();
@@ -1595,7 +1596,13 @@ fn trie_walk(
 }
 
 /// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
-pub(crate) fn walk(su: &mut SugInfo, lp: &LangP, fword: *mut u8, soundfold: bool, profiled: bool) {
+pub(crate) fn walk(
+    su: &mut SugInfo,
+    lp: &Language,
+    fword: *mut u8,
+    soundfold: bool,
+    profiled: bool,
+) {
     if profiled {
         let mut profile = SuggestProfile::new();
         trie_walk(su, lp, fword, soundfold, |state| profile.store(state));

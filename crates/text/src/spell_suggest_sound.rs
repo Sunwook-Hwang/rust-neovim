@@ -1,11 +1,12 @@
 //! Sound-based spelling suggestions: walking the sound-folded trie, mapping a sound-folded
 //! word back to the words that fold to it, and finding the keep-case form of a word.
 use crate::spell_characters as characters;
-use crate::spell_models::{Slang, SpellTrie};
+use crate::spell_models::{Language, Slang, SpellTrie};
 use crate::spell_phonetic as phonetic;
 use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
 use crate::spell_suggest_walk as suggest_walk;
+use crate::spell_window::SpellBlock;
 use crate::upcalls::{
     reovim_upcall_l0_siemsg_bytes as siemsg_bytes, reovim_upcall_l2s_ml_get_buf as ml_get_buf,
 };
@@ -28,27 +29,17 @@ const SCORE_ICASE: i32 = 52;
 const SCORE_LIMITMAX: i32 = 350;
 const SCORE_MAXMAX: i32 = 999999;
 const SPS_DOUBLE: i32 = 4;
-#[repr(C)]
-pub struct LangP {
-    pub slang: *mut Slang,
-    pub sallang: *mut Slang,
-    pub replang: *mut Slang,
-    pub region: i32,
-}
 /// Whether `slang` has sound folding and a loaded sound-folded word tree.
 fn has_sound_tree(slang: &Slang) -> bool {
     slang.sl_sal.has_rules() && !slang.sl_strie.is_empty()
 }
 
 fn clear_sounddone() {
-    // SAFETY: Main-thread iteration over current window's `b_langp` array of live `Slang`s.
-    unsafe {
-        let langs = suggest_list::win_langs();
-        for lpi in 0..(*langs).len {
-            let slang = &mut *(*(*langs).data.cast::<LangP>().add(lpi as usize)).slang;
-            if has_sound_tree(slang) {
-                slang.sl_sounddone.clear();
-            }
+    for lp in SpellBlock::current().languages() {
+        // SAFETY: The spell file of a listed language is loaded, and no other borrow of it is live.
+        let slang = unsafe { &mut *lp.lp_slang };
+        if has_sound_tree(slang) {
+            slang.sl_sounddone.clear();
         }
     }
 }
@@ -62,19 +53,13 @@ pub fn prep() {
 
 /// Find suggestions by comparing the word in a sound-a-like form.
 pub fn try_soundalike(su: &mut SugInfo) {
-    // SAFETY: Main-thread iteration over current window's `b_langp` array of live `LangP`s.
-    unsafe {
-        let langs = suggest_list::win_langs();
-        let mut salword = [0u8; MAXWLEN];
-        for lpi in 0..(*langs).len {
-            let lp = &*(*langs).data.cast::<LangP>().add(lpi as usize);
-            let slang = &*lp.slang;
-            if has_sound_tree(slang) {
-                // soundfold the bad word
-                phonetic::fold(slang, su.fbadword_bytes(), true, &mut salword);
-                // try all kinds of inserts/deletes/swaps/etc.
-                suggest_walk::walk(su, lp, salword.as_mut_ptr(), true, false);
-            }
+    let mut salword = [0u8; MAXWLEN];
+    for lp in SpellBlock::current().languages() {
+        if has_sound_tree(lp.slang()) {
+            // soundfold the bad word
+            phonetic::fold(lp.slang(), su.fbadword_bytes(), true, &mut salword);
+            // try all kinds of inserts/deletes/swaps/etc.
+            suggest_walk::walk(su, lp, salword.as_mut_ptr(), true, false);
         }
     }
 }
@@ -318,9 +303,9 @@ pub fn lookup_ftrie_word_by_nr(
 
 /// A sound-a-like word was found in the trie: find all the original words that fold to it
 /// and add them as suggestions.
-pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &LangP) {
-    let slang_ptr = lp.slang;
-    // SAFETY: `lp.slang` is a live dictionary `Slang` on the main thread.
+pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &Language) {
+    let slang_ptr = lp.lp_slang;
+    // SAFETY: `lp.lp_slang` is a live dictionary `Slang` on the main thread.
     if !unsafe { (*slang_ptr).record_sounddone(good_bytes, score as i16) } {
         return;
     }
@@ -398,12 +383,13 @@ pub fn add_sound_suggest(su: &mut SugInfo, good_bytes: &[u8], score: i32, lp: &L
                 }
             } else {
                 // Add a penalty for words in another region.
-                let mut goodscore =
-                    if flags & WF_REGION != 0 && ((flags as u32 >> 16) & lp.region as u32) == 0 {
-                        SCORE_REGION
-                    } else {
-                        0
-                    };
+                let mut goodscore = if flags & WF_REGION != 0
+                    && ((flags as u32 >> 16) & lp.lp_region as u32) == 0
+                {
+                    SCORE_REGION
+                } else {
+                    0
+                };
                 let (_, gc) = utf8::decode_with_length_slice(p);
                 if suggest_score::isupper(gc) {
                     let (_, bc) = utf8::decode_with_length_slice(su.badword_bytes());

@@ -1,10 +1,10 @@
 //! Spell dump traversal, information and replacement share canonical editor owners.
+use crate::spell_window::SpellBlock;
 use crate::{
     regex_types::Position,
     spell_affix::{FormatArg, semsg_fmt},
     spell_characters as characters, spell_dictionary as dictionary, spell_language as language,
     spell_models::Slang,
-    spell_suggest_list::win_lang_slice,
     spell_wordfile::{check_interrupt, copy_cstr_buf, cstr_bytes},
     upcalls::{
         reovim_upcall_l2_undo_msg_end as msg_end,
@@ -413,7 +413,8 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
             }
         }
     }
-    let langs = win_lang_slice();
+    let block = SpellBlock::current();
+    let langs = block.languages();
     for lp in langs {
         let reg = cstr_bytes(&lp.slang().sl_regions);
         if !reg.is_empty() {
@@ -437,7 +438,7 @@ fn dump_safe(pattern: Option<&[u8]>, ignore: bool, mut direction: Option<&mut i3
         do_region = false;
     }
     for lp in langs {
-        // SAFETY: `lp_slang` of each `win_lang_slice()` entry is a live, uniquely-borrowed `Slang` on the main thread.
+        // SAFETY: `lp_slang` of each language entry is a live, uniquely-borrowed `Slang` on the main thread.
         let slang = unsafe { &mut *lp.lp_slang };
         if slang.sl_ftrie.is_empty() {
             continue;
@@ -551,7 +552,8 @@ fn info() {
     if no_spell_check() {
         return;
     }
-    let langs = win_lang_slice();
+    let block = SpellBlock::current();
+    let langs = block.languages();
     // SAFETY: Caller invokes `:spellinfo` on a live editor window with valid spell language table.
     unsafe {
         msg_ext_set_kind(c"list_cmd".as_ptr().cast());
