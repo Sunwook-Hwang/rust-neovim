@@ -138,7 +138,6 @@ fn grow_state_threads(l: &mut StateList) -> bool {
         emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
         return false;
     }
-    l.threads.reserve_total(len as usize);
     l.len = len;
     // nvim moves the captures being added out of the list when it reallocates.
     l.current = None;
@@ -1341,6 +1340,7 @@ pub(super) fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
             (*prog).flags = regflags_get();
             (*prog).engine = nfa_engine().cast_mut();
             (*prog).states = nstate_get();
+            (*prog).used_lists = 0;
             (*prog).zend = (*rex()).zend;
             (*prog).backref = (*rex()).backref;
             (*prog).groups = regnpar_get();

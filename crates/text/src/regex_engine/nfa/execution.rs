@@ -115,7 +115,7 @@ fn interrupted() -> bool {
     false
 }
 
-/// Larger buffers (patterns of roughly 690+ states) are freed rather than kept.
+/// Larger buffers (roughly 690+ threads at one position) are freed rather than kept.
 const SPARE_MAX_BYTES: usize = 512 * 1024;
 const MAX_KEPT_THREAD_BUFS: usize = 6;
 const MAX_KEPT_IDS_BUFS: usize = 4;
@@ -188,12 +188,7 @@ pub(super) fn nfa_regmatch(
         let len = (*prog).states + 1;
         let (threads0, threads1, mut ids) = NFA_EXEC_SCRATCH.with(|cell| {
             let mut pool = cell.borrow_mut();
-            let mut t0 = pool.take_threads();
-            let mut t1 = pool.take_threads();
-            let need = len as usize;
-            t0.reserve_total(need);
-            t1.reserve_total(need);
-            (t0, t1, pool.take_ids())
+            (pool.take_threads(), pool.take_threads(), pool.take_ids())
         });
         let mut lists = [
             StateList {
@@ -244,7 +239,7 @@ pub(super) fn nfa_regmatch(
                 next.threads.clear();
                 next.has_pim = 0;
                 (*rex()).listid += 1;
-                if (*prog).engine_number == 0 && (*rex()).listid >= 100000 {
+                if (*prog).engine_number == 0 && (*rex()).listid - (*prog).used_lists >= 100000 {
                     matched_set(-1);
                     break 'execute;
                 }
@@ -971,11 +966,11 @@ mod spare_list_tests {
         assert!(pool.take_threads().is_empty());
 
         let mut outer = ThreadList::new();
-        outer.reserve_total(20);
+        outer.slots.reserve(20);
         outer.add(core::ptr::null_mut()).count = 3;
         let outer_cap = outer.capacity();
         let mut nested = ThreadList::new();
-        nested.reserve_total(10);
+        nested.slots.reserve(10);
         nested.add(core::ptr::null_mut());
         let nested_cap = nested.capacity();
 
@@ -997,7 +992,7 @@ mod spare_list_tests {
         // Buffers above the cap are dropped rather than retained.
         let too_many = SPARE_MAX_BYTES / size_of::<Thread>() + 1;
         let mut oversized = ThreadList::new();
-        oversized.reserve_total(too_many);
+        oversized.slots.reserve(too_many);
         pool.keep_threads(oversized);
         assert_eq!(pool.take_threads().capacity(), 0);
 

@@ -681,10 +681,6 @@ impl ThreadList {
         self.slots.capacity()
     }
 
-    fn reserve_total(&mut self, count: usize) {
-        self.slots.reserve(count.saturating_sub(self.slots.len()));
-    }
-
     #[inline]
     fn clear(&mut self) {
         self.used = 0;
@@ -863,6 +859,8 @@ pub struct NfaProg {
     pub pattern: *mut u8,
     pub groups: i32,
     pub states: i32,
+    /// Every list id a state was marked with in earlier executions is at most this.
+    pub used_lists: i32,
     pub first_bytes: FirstByteSet,
     pub state: [State; 0],
 }
@@ -1137,17 +1135,25 @@ pub(crate) fn istate_set(v: i32) {
 pub(crate) fn istate_fetch_inc() -> i32 {
     ISTATE.fetch_add(1, Ordering::Relaxed)
 }
+/// Adds `by` to a counter only the editor thread changes, and returns the new value. An atomic
+/// addition would make every state of a match wait for the one before.
+#[inline(always)]
+fn step(counter: &AtomicI32, by: i32) -> i32 {
+    let value = counter.load(Ordering::Relaxed).wrapping_add(by);
+    counter.store(value, Ordering::Relaxed);
+    value
+}
 #[inline(always)]
 pub(crate) fn nfa_ll_index_get() -> i32 {
     NFA_LL_INDEX.load(Ordering::Relaxed)
 }
 #[inline(always)]
 pub(crate) fn nfa_ll_index_inc() {
-    NFA_LL_INDEX.fetch_add(1, Ordering::Relaxed);
+    step(&NFA_LL_INDEX, 1);
 }
 #[inline(always)]
 pub(crate) fn nfa_ll_index_dec() {
-    NFA_LL_INDEX.fetch_sub(1, Ordering::Relaxed);
+    step(&NFA_LL_INDEX, -1);
 }
 #[inline(always)]
 pub(crate) fn wants_nfa_get() -> bool {
@@ -1834,7 +1840,7 @@ pub fn meta_flags() -> *const u8 {
 }
 #[inline(always)]
 fn advance_breakcheck_atomic() -> bool {
-    let next = REOVIM_BREAKCHECK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    let next = step(&REOVIM_BREAKCHECK_COUNT, 1);
     if next >= 10_000 {
         REOVIM_BREAKCHECK_COUNT.store(0, Ordering::Relaxed);
         true
@@ -1856,11 +1862,11 @@ pub(crate) fn add_depth_get() -> i32 {
 }
 #[inline(always)]
 pub(crate) fn add_depth_inc() -> i32 {
-    REOVIM_ADDSTATE_DEPTH.fetch_add(1, Ordering::Relaxed) + 1
+    step(&REOVIM_ADDSTATE_DEPTH, 1)
 }
 #[inline(always)]
 pub(crate) fn add_depth_sub(delta: i32) {
-    REOVIM_ADDSTATE_DEPTH.fetch_sub(delta, Ordering::Relaxed);
+    step(&REOVIM_ADDSTATE_DEPTH, -delta);
 }
 /// Sets the `\z(...\)` groups that `\z1`..`\z9` match against.
 pub fn set_ext_in(groups: Option<Rc<ExtMatch>>) {
@@ -1883,7 +1889,7 @@ pub(crate) fn time_count_reset() {
 }
 #[inline(always)]
 pub(crate) fn time_count_tick() -> bool {
-    let next = NFA_TIME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    let next = step(&NFA_TIME_COUNT, 1);
     if next == 20 {
         NFA_TIME_COUNT.store(0, Ordering::Relaxed);
         true
@@ -2156,7 +2162,7 @@ impl ComplexBraceSlots {
 
     #[inline]
     pub(crate) fn inc_and_bounds(&self, slot: usize) -> (i64, i64, i64) {
-        let count = i64::from(self.count[slot].fetch_add(1, Ordering::Relaxed) + 1);
+        let count = i64::from(step(&self.count[slot], 1));
         let min = self.min[slot].load(Ordering::Relaxed);
         let max = self.max[slot].load(Ordering::Relaxed);
         (count, min, max)
@@ -2164,7 +2170,7 @@ impl ComplexBraceSlots {
 
     #[inline]
     pub(crate) fn dec(&self, slot: usize) {
-        self.count[slot].fetch_sub(1, Ordering::Relaxed);
+        step(&self.count[slot], -1);
     }
 }
 
@@ -5122,8 +5128,6 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
     (*r).zend = (*p).zend;
     (*r).backref = (*p).backref;
     (*r).groups = (*p).groups;
-    (*r).listid = 1;
-    (*r).alt_listid = 2;
     if (*p).anchored != 0 && col > 0 {
         return 0;
     }
@@ -5174,16 +5178,27 @@ kernel!(nfa_regexec_both,(input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i
         return 0;
     }
     nstate_set(0);
-    let states = (&raw mut (*p).state).cast::<State>();
-    for i in 0..(*p).states {
-        let s = states.offset(i as isize);
-        (*s).id = i;
-        (*s).last = [0, 0];
+    // List ids go on from the last execution, so its marks in the states mean nothing now and
+    // the cost of an execution depends on the states it visits, not on the size of the pattern.
+    if (*p).used_lists > i32::MAX / 2 {
+        let states = (&raw mut (*p).state).cast::<State>();
+        for i in 0..(*p).states {
+            (*states.offset(i as isize)).last = [0, 0];
+        }
+        (*p).used_lists = 0;
     }
+    (*r).listid = (*p).used_lists + 1;
+    (*r).alt_listid = (*p).used_lists + 2;
     if (*p).first == 0 {
         NFA_REGTRY_NO_FIRST_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let result = nfa::nfa_regtry(p, col, time, timed_out);
+    (*p).used_lists = if result == -1 {
+        // Given up inside a look-around: marks of its lists may be left.
+        i32::MAX
+    } else {
+        (*r).listid.max((*r).alt_listid) + 1
+    };
     if result > 0 {
         if (*r).single.is_null() {
             let m = (*r).multi;
