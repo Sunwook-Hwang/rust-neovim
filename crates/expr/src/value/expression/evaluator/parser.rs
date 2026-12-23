@@ -463,7 +463,7 @@ pub(super) fn eval7(
         }
         b'(' => {
             cursor.advance_white(1);
-            let parsed = eval1_at(e, cursor, ret, context.as_deref_mut());
+            let parsed = eval1(e, cursor, ret, context.as_deref_mut());
             let closed = cursor.peek() == b')';
             if closed {
                 cursor.advance(1);
@@ -1004,7 +1004,7 @@ fn eval_index(
             || eval_index_inner(ret, false, None, None, false, Some(&rest[..len]), verbose);
     }
     let mut bound = |cursor: &mut Cursor<'_>, value: &mut OwnedValue| {
-        eval1_at(e, cursor, value.as_mut(), context.as_deref_mut())
+        eval1(e, cursor, value.as_mut(), context.as_deref_mut())
             && (!evaluate || safe_tv::check_str(value.as_value()))
     };
     let mut first = OwnedValue::empty();
@@ -1490,13 +1490,11 @@ parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) 
             command,
             !command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0,
         );
-        let mut result = 2;
-        if simple {
-            result = eval0_simple_funccal(e, source, tv, command, &mut context);
-        }
-        if result == 2 {
-            result = eval0(e, source, tv, command, &mut context);
-        }
+        let result = if simple {
+            eval0_simple_funccal(e, source, tv, command, &mut context)
+        } else {
+            eval0(e, source, tv, command, &mut context)
+        };
         let out = if result == 0 {
             crate::allocation::xfree(tv.cast());
             ptr::null_mut()
@@ -2606,7 +2604,7 @@ pub(super) fn get_func_arguments(
         if matches!(cursor.peek(), b')' | b',' | 0) {
             break;
         }
-        parsed = eval1_at(e, cursor, slot, context.as_deref_mut());
+        parsed = eval1(e, cursor, slot, context.as_deref_mut());
         if !parsed {
             break;
         }
@@ -3325,7 +3323,7 @@ parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mu
     with_saved_funccal(|| {
         let _lock = EvalLockGuard::enter(sandbox, false, None);
         // SAFETY: `source` is a NUL-terminated expression string.
-        unsafe { eval_to_string_eap(e, source, false, ptr::null_mut(), simple) }
+        eval_to_owned_string(e, unsafe { CStr::from_ptr(source.cast()) }, false, simple)
     })
 });
 /// Pure Safe Rust extractor converting an evaluated `'foldexpr'` `Value` into `(level, prefix)`.
@@ -3354,21 +3352,16 @@ parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
         let next_sctx = super::retired::hosts::reovim_parser_window_context(window);
         let _lock = EvalLockGuard::enter(sandbox, true, Some(next_sctx));
         let mut tv = OwnedValue::empty();
-        let (level, parsed_prefix) = if eval0_simple_funccal(
-            e,
-            source,
-            tv.as_mut_ptr(),
-            ptr::null_mut(),
-            eval_host::evaluate_context(),
-        ) == 0
-        {
+        let source = CStr::from_ptr(source.cast());
+        let evaluated = with_evaluate_context(|context| {
+            eval0_simple(e, source, tv.as_mut(), Some(context))
+        });
+        let (level, parsed_prefix) = if !evaluated {
             (0, 0)
         } else {
             resolve_foldexpr_value(tv.as_value())
         };
         *prefix = parsed_prefix;
-        drop(tv);
-        clear_evalarg(e, eval_host::evaluate_context(), ptr::null_mut());
         level
     }
 });
@@ -3381,14 +3374,11 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
         with_saved_funccal(|| {
             let _lock = EvalLockGuard::enter(sandbox, false, None);
             let mut tv = OwnedValue::empty();
-            if eval0_simple_funccal(
-                e,
-                source,
-                tv.as_mut_ptr(),
-                ptr::null_mut(),
-                eval_host::evaluate_context(),
-            ) == 0
-            {
+            let source = CStr::from_ptr(source.cast());
+            let evaluated = with_evaluate_context(|context| {
+                eval0_simple(e, source, tv.as_mut(), Some(context))
+            });
+            if !evaluated {
                 super::retired::hosts::reovim_parser_empty_object(output);
             } else {
                 if TypvalRef::from_ref(tv.as_value()).kind()
@@ -3407,8 +3397,6 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
                     );
                 }
             }
-            drop(tv);
-            clear_evalarg(e, eval_host::evaluate_context(), ptr::null_mut());
         });
     }
 });

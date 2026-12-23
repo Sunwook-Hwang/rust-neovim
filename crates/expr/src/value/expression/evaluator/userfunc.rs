@@ -1192,7 +1192,7 @@ fn get_function_args(
                     p.advance_white(1);
                     let expression = p;
                     let frame = super::EvaluatorFrame::new();
-                    if super::eval1_at(&frame, &mut p, &mut empty_value(), None) {
+                    if super::eval1(&frame, &mut p, &mut empty_value(), None) {
                         let text = trim_trailing_ascii_ws(p.since(expression));
                         parsed.push_default(text);
                         p = expression;

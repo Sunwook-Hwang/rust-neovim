@@ -24,16 +24,9 @@ pub(crate) fn eval_clear() {
     userfunc::reovim_user_free_all_functions();
 }
 
-pub(crate) fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {
-    // SAFETY: `source` is a valid NUL-terminated expression C string on the main thread.
-    unsafe {
-        reovim_eval_to_string_eap(
-            source.as_ptr().cast_mut().cast(),
-            join,
-            ptr::null_mut(),
-            simple,
-        )
-    }
+/// Evaluates `source` and returns its value as an owned string, NULL on failure.
+pub fn eval_to_string(source: &core::ffi::CStr, join: bool, simple: bool) -> *mut u8 {
+    super::eval_to_owned_string(&super::EvaluatorFrame::new(), source, join, simple)
 }
 
 pub(crate) fn eval_expr(

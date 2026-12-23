@@ -1794,7 +1794,7 @@ variable!(reovim_vars_patch,(input:*const u8,other:*const u8,output:*const u8)->
     file_expression(as_cstr(input), as_cstr(other), as_cstr(output), true)
 });
 variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,{
-    let mut cursor = whitespace(expression);
+    let cursor = whitespace(expression);
     let _sctx_guard = ScriptContextGuard::new(ptr::read(retired::var_runtime_host::script_context()));
     let index = core::slice::from_raw_parts(retired::var_runtime_host::expr_indices(), 7)[6];
     let mut old = Value::unknown();
@@ -1804,15 +1804,14 @@ variable!(reovim_vars_spell_expr,(word:*const u8,expression:*mut u8)->*mut List,
         let _emsg_guard = EmsgOffGuard::new(reovim_base::option_values::VERBOSE.get() == 0);
         adopt_option_context(3);
         let mut result = Value::unknown();
-        let mut status = reovim_may_call_simple_func(cursor, &mut result);
-        if status == 2 {
-            status = reovim_eval1(
-                &mut cursor,
-                &mut result,
-                super::eval_host::evaluate_context(),
-            );
-        }
-        if status == 1 {
+        let frame = super::EvaluatorFrame::new();
+        let text = core::ffi::CStr::from_ptr(cursor.cast());
+        let evaluated = super::simple_func_call(&frame, text, &mut result).unwrap_or_else(|| {
+            super::with_evaluate_context(|context| {
+                super::eval1(&frame, &mut Cursor::new(text), &mut result, Some(context))
+            })
+        });
+        if evaluated {
             if result.kind != LIST {
                 safe_tv::clear_val(&mut result);
                 ptr::null_mut()

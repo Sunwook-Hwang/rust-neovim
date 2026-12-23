@@ -704,39 +704,58 @@ evaluation!(clear_evalarg, reovim_clear_evalarg, (e, arg: *mut EvalArg, command:
         }
     }
 });
+/// Evaluates `text`, which must be one expression up to its end or the next command. Returns
+/// whether it is and where parsing stopped; a failure that nothing has reported yet is.
+fn eval0_text(
+    e: &EvaluatorFrame,
+    text: &CStr,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+) -> (bool, usize) {
+    let before = reovim_base::editor_globals::did_emsg();
+    let called = reovim_base::editor_globals::called_emsg();
+    let mut cursor = Cursor::new(text);
+    cursor.skip_white();
+    let parsed = eval1(e, &mut cursor, ret, context);
+    let complete = parsed && eval_host::ends_command(i32::from(cursor.peek()));
+    if !complete {
+        if parsed {
+            safe_tv::clear_val(ret);
+        }
+        if !safe_tv::is_aborting()
+            && reovim_base::editor_globals::did_emsg() == before
+            && reovim_base::editor_globals::called_emsg() == called
+        {
+            if parsed {
+                safe_tv::emit_string_error(TRAILING_CHARACTERS, cursor.rest());
+            } else {
+                safe_tv::emit_string_error(INVALID_EXPRESSION, text);
+            }
+        }
+    }
+    (complete, cursor.pos())
+}
+/// [`eval0_text`] with the shortcut for a lone `name()`.
+fn eval0_simple(
+    e: &EvaluatorFrame,
+    text: &CStr,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+) -> bool {
+    simple_func_call(e, text, ret).unwrap_or_else(|| eval0_text(e, text, ret, context).0)
+}
 evaluation!(eval0, reovim_eval0, (e, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
-    // SAFETY: recursive kernels advance the borrowed source; errors retain original command boundaries.
+    // SAFETY: `arg` is NUL-terminated, `ret` live, `command` and `context` NULL or live.
     unsafe {
-        let before = reovim_base::editor_globals::did_emsg();
-        let called = reovim_base::editor_globals::called_emsg();
-        let mut p = whitespace(arg);
-        let result = eval1(e, &mut p, ret, context);
-        let trailing = result != 0 && !eval_host::ends_command(i32::from(*p));
-        if result == 0 || trailing {
-            if result != 0 {
-                safe_tv::clear_val(&mut *ret);
-            }
-            if !safe_tv::is_aborting()
-                && reovim_base::editor_globals::did_emsg() == before
-                && reovim_base::editor_globals::called_emsg() == called
-            {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    if trailing { eval_host::trailing_arg() } else { eval_host::invexpr() },
-                    if trailing { p } else { arg },
-                );
-            }
-            if !command.is_null() && !p.is_null() {
-                let next = eval_host::next_command(p);
-                if !next.is_null() && *next != b'|' {
-                    (*command.cast::<userfunc::ExCommand>()).next = next;
-                }
-            }
-            return 0;
-        }
+        let text = CStr::from_ptr(arg.cast());
+        let (complete, end) = eval0_text(e, text, &mut *ret, context.as_mut());
         if !command.is_null() {
-            (*command.cast::<userfunc::ExCommand>()).next = eval_host::next_command(p);
+            let next = eval_host::next_command(arg.add(end));
+            if complete || (!next.is_null() && *next != b'|') {
+                (*command.cast::<userfunc::ExCommand>()).next = next;
+            }
         }
-        result
+        i32::from(complete)
     }
 });
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -781,34 +800,37 @@ fn classify_simple_func_call(bytes: &[u8]) -> Option<SimpleFuncCallKind> {
     }
 }
 
-evaluation!(may_call_simple_func, reovim_may_call_simple_func, (e, arg: *const u8, ret: *mut Value) -> i32, {
-    // SAFETY: only the first empty-argument suffix is considered, as in strstr("()").
-    unsafe {
-        let bytes = std::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        match classify_simple_func_call(bytes) {
-            Some(SimpleFuncCallKind::Lua {
-                name_start,
-                name_len,
-            }) => {
-                if parser::skip_luafunc_name_bytes(&bytes[name_start..]) == name_len {
-                    return eval_host::simple_lua(arg.add(name_start), name_len, ret);
-                }
+/// Calls the function when `text` is just `name()`; `None` when it has to be parsed.
+fn simple_func_call(e: &EvaluatorFrame, text: &CStr, ret: &mut Value) -> Option<bool> {
+    let bytes = text.to_bytes();
+    let start = text.as_ptr().cast::<u8>();
+    let status = match classify_simple_func_call(bytes)? {
+        SimpleFuncCallKind::Lua {
+            name_start,
+            name_len,
+        } => {
+            if parser::skip_luafunc_name_bytes(&bytes[name_start..]) != name_len {
+                return None;
             }
-            Some(SimpleFuncCallKind::Regular {
-                scan_start,
-                parens_off,
-            }) => {
-                let p = arg.add(scan_start);
-                let parens = arg.add(parens_off);
-                if to_name_end(&e.expression, p, true) == parens {
-                    return eval_host::simple_func(arg, parens_off, ret);
-                }
-            }
-            None => {}
+            // SAFETY: the name lies inside `text`.
+            unsafe { eval_host::simple_lua(start.add(name_start), name_len, ret) }
         }
-        2
-    }
-});
+        SimpleFuncCallKind::Regular {
+            scan_start,
+            parens_off,
+        } => {
+            // SAFETY: both offsets lie inside the NUL-terminated `text`.
+            unsafe {
+                let name_end = to_name_end(&e.expression, start.add(scan_start), true);
+                if name_end != start.add(parens_off) {
+                    return None;
+                }
+                eval_host::simple_func(start, parens_off, ret)
+            }
+        }
+    };
+    (status != 2).then_some(status != 0)
+}
 unsafe fn eval0_simple_funccal(
     e: &EvaluatorFrame,
     arg: *mut u8,
@@ -816,110 +838,109 @@ unsafe fn eval0_simple_funccal(
     command: *mut c_void,
     context: *mut EvalArg,
 ) -> i32 {
-    // SAFETY: NOTDONE alone falls back to the parser; actual errors stay errors.
+    // SAFETY: as for `eval0`.
     unsafe {
-        let result = may_call_simple_func(e, arg, ret);
-        if result == 2 {
-            eval0(e, arg, ret, command, context)
-        } else {
-            result
+        match simple_func_call(e, CStr::from_ptr(arg.cast()), &mut *ret) {
+            Some(called) => i32::from(called),
+            None => eval0(e, arg, ret, command, context),
         }
     }
 }
-evaluation!(eval1, reovim_eval1, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: recursive ternary parsing restores flags and transfers only the selected value.
-    unsafe {
-        let ret_ref = &mut *ret;
-        *ret_ref = empty_value();
-        if eval_logical::<false>(e, arg, ret_ref, context) == 0 {
-            return 0;
-        }
-        if **arg != b'?' {
-            return 1;
-        }
-        let falsy = *(*arg).add(1) == b'?';
-        let mut local = EvalArg::parsing();
-        let used = context.as_mut().unwrap_or(&mut local);
-        let flags = used.flags;
-        let evaluate = flags & 1 != 0;
-        let mut result = false;
-        if evaluate {
-            let mut error = false;
-            result = if falsy {
-                value_bool(ret_ref)
-            } else {
-                let (n, err) = safe_tv::get_number_checked(ret_ref);
-                error = err;
-                n != 0
-            };
-            if error || !falsy || !result {
-                TypvalMut::from_mut(ret_ref).clear();
-            }
-            if error {
-                return 0;
-            }
-        }
-        *arg = whitespace((*arg).add(if falsy { 2 } else { 1 }));
-        used.flags = if if falsy { !result } else { result } {
-            flags
-        } else {
-            flags & !1
-        };
-        let mut second = empty_value();
-        if eval1(e, arg, &mut second, used) == 0 {
-            used.flags = flags;
-            return 0;
-        }
-        if !falsy || !result {
-            *ret_ref = second;
-        }
-        if !falsy {
-            if **arg != b':' {
-                safe_tv::emit_error(c"E109: Missing ':' after '?'");
-                if evaluate && result {
-                    TypvalMut::from_mut(ret_ref).clear();
-                }
-                used.flags = flags;
-                return 0;
-            }
-            *arg = whitespace((*arg).add(1));
-            used.flags = if !result { flags } else { flags & !1 };
-            if eval1(e, arg, &mut second, used) == 0 {
-                if evaluate && result {
-                    TypvalMut::from_mut(ret_ref).clear();
-                }
-                used.flags = flags;
-                return 0;
-            }
-            if evaluate && !result {
-                *ret_ref = second;
-            }
-        }
-        if context.is_null() {
-            clear_evalarg(e, &mut local, ptr::null_mut());
-        } else {
-            (*context).flags = flags;
-        }
-        1
-    }
-});
-/// [`eval1`] at a cursor.
-fn eval1_at(
+/// `cond ? a : b` or `value ?? default`, and everything that binds tighter.
+fn eval1(
     e: &EvaluatorFrame,
     cursor: &mut Cursor<'_>,
     ret: &mut Value,
-    context: Option<&mut EvalArg>,
+    mut context: Option<&mut EvalArg>,
 ) -> bool {
-    let start = cursor.rest().as_ptr().cast_mut().cast::<u8>();
-    let mut end = start;
-    let context = context.map_or(ptr::null_mut(), ptr::from_mut);
-    // SAFETY: `end` stays inside the NUL-terminated text, which parsing only reads.
-    let (parsed, len) = unsafe {
-        let parsed = eval1(e, &mut end, ret, context);
-        (parsed, end.offset_from(start) as usize)
-    };
-    cursor.advance(len);
-    parsed != 0
+    *ret = empty_value();
+    if !eval_logical::<false>(e, cursor, ret, context.as_deref_mut()) {
+        return false;
+    }
+    if cursor.peek() != b'?' {
+        return true;
+    }
+    let falsy = cursor.peek_at(1) == b'?';
+    let mut local = EvalArg::parsing();
+    let used = context.unwrap_or(&mut local);
+    let flags = used.flags;
+    let mut result = false;
+    if flags & 1 != 0 {
+        let mut error = false;
+        if falsy {
+            // SAFETY: `ret` is a live value.
+            result = unsafe { value_bool(ret) };
+        } else {
+            let (n, failed) = safe_tv::get_number_checked(ret);
+            result = n != 0;
+            error = failed;
+        }
+        if error || !falsy || !result {
+            safe_tv::clear_val(ret);
+        }
+        if error {
+            return false;
+        }
+    }
+    cursor.advance_white(if falsy { 2 } else { 1 });
+    let parsed = eval_choice(e, cursor, ret, used, falsy, result);
+    used.flags = flags;
+    parsed
+}
+/// The part behind the `?` or `??`; `result` is what the condition was. May leave other flags in
+/// `context`.
+fn eval_choice(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: &mut EvalArg,
+    falsy: bool,
+    result: bool,
+) -> bool {
+    let flags = context.flags;
+    let flags_if = |wanted: bool| if wanted { flags } else { flags & !1 };
+    let mut value = empty_value();
+    context.flags = flags_if(result != falsy);
+    if !eval1(e, cursor, &mut value, Some(&mut *context)) {
+        return false;
+    }
+    if !falsy || !result {
+        *ret = value;
+    }
+    if falsy {
+        return true;
+    }
+    if cursor.peek() == b':' {
+        cursor.advance_white(1);
+        context.flags = flags_if(!result);
+        if eval1(e, cursor, &mut value, Some(context)) {
+            if !result && flags & 1 != 0 {
+                *ret = value;
+            }
+            return true;
+        }
+    } else {
+        safe_tv::emit_error(c"E109: Missing ':' after '?'");
+    }
+    if result {
+        safe_tv::clear_val(ret);
+    }
+    false
+}
+/// # Safety
+/// `*arg` is NUL-terminated, `ret` a live value and `context` NULL or live.
+pub unsafe extern "C-unwind" fn reovim_eval1(
+    arg: *mut *mut u8,
+    ret: *mut Value,
+    context: *mut EvalArg,
+) -> i32 {
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        with_cursor(arg, |cursor| {
+            let context = context.as_mut();
+            i32::from(eval1(&EvaluatorFrame::new(), cursor, &mut *ret, context))
+        })
+    }
 }
 /// Runs `parse` with the evaluating context that callers outside the parser share. When an
 /// operand of `&&` or `||` fails the context stays switched off, as in C.
@@ -936,104 +957,91 @@ fn with_evaluate_context<R>(parse: impl FnOnce(&mut EvalArg) -> R) -> R {
     unsafe { (*shared).flags = context.flags };
     result
 }
-#[inline]
-unsafe fn eval_logical<const AND: bool>(
+/// `a && b` or, without `AND`, `a || b`. Short circuit only stops evaluation: every operand is
+/// still parsed.
+fn eval_logical<const AND: bool>(
     e: &EvaluatorFrame,
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    context: *mut EvalArg,
-) -> i32 {
-    // SAFETY: short circuit disables evaluation only, still parsing every operand.
-    unsafe {
-        let parse = if AND { eval4 } else { eval_logical::<true> };
-        if parse(e, arg, ret, context) == 0 {
-            return 0;
-        }
-        let op = if AND { b'&' } else { b'|' };
-        let mut p = *arg;
-        if *p != op || *p.add(1) != op {
-            return 1;
-        }
-        let mut local = EvalArg::parsing();
-        let used = if context.is_null() {
-            &mut local
-        } else {
-            context
-        };
-        let flags = (*used).flags;
-        let evaluate = flags & 1 != 0;
-        let mut result = AND;
-        if evaluate {
-            let (n, error) = safe_tv::get_number_checked(&*ret);
-            result = n != 0;
-            TypvalMut::from_mut(&mut *ret).clear();
-            if error {
-                return 0;
-            }
-        }
-        while *p == op && *p.add(1) == op {
-            *arg = whitespace((*arg).add(2));
-            (*used).flags = if result == AND { flags } else { flags & !1 };
-            let mut second = empty_value();
-            // Preserve the original failure exit: flags are restored on success only.
-            if parse(e, arg, &mut second, used) == 0 {
-                return 0;
-            }
-            if evaluate && result == AND {
-                let (n, error) = safe_tv::get_number_checked(&second);
-                result = n != 0;
-                TypvalMut::from_mut(&mut second).clear();
-                if error {
-                    return 0;
-                }
-            }
-            if evaluate {
-                ValueMut::from_value(&mut *ret).set_number(i64::from(result));
-            }
-            p = *arg;
-        }
-        if context.is_null() {
-            clear_evalarg(e, &mut local, ptr::null_mut());
-        } else {
-            (*context).flags = flags;
-        }
-        1
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    let operand = if AND { eval4 } else { eval_logical::<true> };
+    if !operand(e, cursor, ret, context.as_deref_mut()) {
+        return false;
     }
-}
-unsafe fn eval4(
-    e: &EvaluatorFrame,
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    context: *mut EvalArg,
-) -> i32 {
-    // SAFETY: operator suffixes preserve locale-aware name boundaries and case options.
-    unsafe {
-        if eval5(e, arg, ret, context) == 0 {
-            return 0;
+    let op = if AND { b'&' } else { b'|' };
+    let at_op = |cursor: &Cursor<'_>| cursor.peek() == op && cursor.peek_at(1) == op;
+    if !at_op(cursor) {
+        return true;
+    }
+    let mut local = EvalArg::parsing();
+    let used = context.unwrap_or(&mut local);
+    let flags = used.flags;
+    let evaluate = flags & 1 != 0;
+    let mut result = AND;
+    if evaluate {
+        let (n, error) = safe_tv::get_number_checked(ret);
+        result = n != 0;
+        safe_tv::clear_val(ret);
+        if error {
+            return false;
         }
-        let p = *arg;
-        let bytes = CStr::from_ptr(p.cast()).to_bytes();
-        let Some(parsed) = parse_compare_op(bytes) else {
-            return 1;
-        };
-        let ic = match parsed.case_override {
-            CaseOverride::Ignore => true,
-            CaseOverride::Match => false,
-            CaseOverride::Default => userfunc::host_ignorecase(),
-        };
-        *arg = whitespace(p.add(parsed.len));
+    }
+    while at_op(cursor) {
+        cursor.advance_white(2);
+        used.flags = if result == AND { flags } else { flags & !1 };
         let mut second = empty_value();
-        if eval5(e, arg, &mut second, context) == 0 {
-            TypvalMut::from_mut(&mut *ret).clear();
-            return 0;
+        // As in C the flags are only restored on success.
+        if !operand(e, cursor, &mut second, Some(&mut *used)) {
+            return false;
         }
-        if is_evaluating(context.as_ref()) {
-            let result = typval_compare(e, ret, &mut second, parsed.op as i32, ic);
-            TypvalMut::from_mut(&mut second).clear();
-            return result;
+        if evaluate && result == AND {
+            let (n, error) = safe_tv::get_number_checked(&second);
+            result = n != 0;
+            safe_tv::clear_val(&mut second);
+            if error {
+                return false;
+            }
         }
-        1
+        if evaluate {
+            ValueMut::from_value(ret).set_number(i64::from(result));
+        }
     }
+    used.flags = flags;
+    true
+}
+/// `a == b` and the other comparisons.
+fn eval4(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    if !eval5(e, cursor, ret, context.as_deref_mut()) {
+        return false;
+    }
+    let Some(parsed) = parse_compare_op(cursor.bytes()) else {
+        return true;
+    };
+    let ignore_case = match parsed.case_override {
+        CaseOverride::Ignore => true,
+        CaseOverride::Match => false,
+        CaseOverride::Default => userfunc::host_ignorecase(),
+    };
+    cursor.advance_white(parsed.len);
+    let mut second = empty_value();
+    if !eval5(e, cursor, &mut second, context.as_deref_mut()) {
+        safe_tv::clear_val(ret);
+        return false;
+    }
+    if !is_evaluating(context.as_deref()) {
+        return true;
+    }
+    // SAFETY: both are live values.
+    let compared =
+        unsafe { typval_compare(e, ret, &mut second, parsed.op as i32, ignore_case) != 0 };
+    safe_tv::clear_val(&mut second);
+    compared
 }
 #[inline]
 fn eval5_check_lhs(lhs: &Value, op: u8) -> bool {
@@ -1045,89 +1053,77 @@ fn eval5_check_lhs(lhs: &Value, op: u8) -> bool {
     }
 }
 
-unsafe fn eval5(
+/// `a + b`, `a - b`, `a . b` and `a .. b`.
+fn eval5(
     e: &EvaluatorFrame,
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    context: *mut EvalArg,
-) -> i32 {
-    // SAFETY: validation precedes parsing RHS when its side effects must be suppressed.
-    unsafe {
-        let ret_ref = &mut *ret;
-        if eval6(e, arg, ret_ref, context, false) == 0 {
-            return 0;
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    if !eval6(e, cursor, ret, context.as_deref_mut(), false) {
+        return false;
+    }
+    loop {
+        let op = cursor.peek();
+        if !matches!(op, b'+' | b'-' | b'.') {
+            return true;
         }
-        loop {
-            let op = **arg;
-            if !matches!(op, b'+' | b'-' | b'.') {
-                break;
-            }
-            let evaluate = is_evaluating(context.as_ref());
-            if evaluate && !eval5_check_lhs(ret_ref, op) {
-                TypvalMut::from_mut(ret_ref).clear();
-                return 0;
-            }
-            *arg = whitespace((*arg).add(if op == b'.' && *(*arg).add(1) == b'.' {
-                2
-            } else {
-                1
-            }));
-            let mut second = empty_value();
-            if eval6(e, arg, &mut second, context, op == b'.') == 0 {
-                TypvalMut::from_mut(ret_ref).clear();
-                return 0;
-            }
-            if evaluate {
-                let rhs = &mut second;
-                let result = if op == b'.' {
-                    eval_concat_str(&e.expression, ret_ref, rhs)
-                } else if op == b'+' && ret_ref.kind == BLOB && rhs.kind == BLOB {
-                    eval_addblob(ret_ref, rhs);
-                    1
-                } else if op == b'+' && ret_ref.kind == LIST && rhs.kind == LIST {
-                    eval_addlist(ret_ref, rhs)
-                } else {
-                    eval_addsub_number_val(ret_ref, rhs, i32::from(op))
-                };
-                if result == 0 {
-                    return 0;
-                }
-                TypvalMut::from_mut(rhs).clear();
-            }
+        let evaluate = is_evaluating(context.as_deref());
+        // Check the left side first: the right side must not run when it is wrong.
+        if evaluate && !eval5_check_lhs(ret, op) {
+            safe_tv::clear_val(ret);
+            return false;
         }
-        1
+        let long = op == b'.' && cursor.peek_at(1) == b'.';
+        cursor.advance_white(if long { 2 } else { 1 });
+        let mut second = empty_value();
+        if !eval6(e, cursor, &mut second, context.as_deref_mut(), op == b'.') {
+            safe_tv::clear_val(ret);
+            return false;
+        }
+        if !evaluate {
+            continue;
+        }
+        let result = if op == b'.' {
+            eval_concat_str(&e.expression, ret, &mut second)
+        } else if op == b'+' && ret.kind == BLOB && second.kind == BLOB {
+            eval_addblob(ret, &second);
+            1
+        } else if op == b'+' && ret.kind == LIST && second.kind == LIST {
+            eval_addlist(ret, &mut second)
+        } else {
+            eval_addsub_number_val(ret, &mut second, i32::from(op))
+        };
+        if result == 0 {
+            return false;
+        }
+        safe_tv::clear_val(&mut second);
     }
 }
-unsafe fn eval6(
+/// `a * b`, `a / b` and `a % b`. `want_string` keeps `1.2` from being read as a Float.
+fn eval6(
     e: &EvaluatorFrame,
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    context: *mut EvalArg,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
     want_string: bool,
-) -> i32 {
-    // SAFETY: recursive syntax and arithmetic share the same borrowed Rust frame.
-    unsafe {
-        if !with_cursor(arg, |c| {
-            parser::eval7(e, c, &mut *ret, context.as_mut(), want_string)
-        }) {
-            return 0;
-        }
-        while matches!(**arg, b'*' | b'/' | b'%') {
-            let op = **arg;
-            let evaluate = is_evaluating(context.as_ref());
-            *arg = whitespace((*arg).add(1));
-            let mut second = empty_value();
-            if !with_cursor(arg, |c| {
-                parser::eval7(e, c, &mut second, context.as_mut(), false)
-            }) {
-                return 0;
-            }
-            if evaluate && eval_multdiv_number_val(&mut *ret, &mut second, i32::from(op)) == 0 {
-                return 0;
-            }
-        }
-        1
+) -> bool {
+    if !parser::eval7(e, cursor, ret, context.as_deref_mut(), want_string) {
+        return false;
     }
+    while let op @ (b'*' | b'/' | b'%') = cursor.peek() {
+        cursor.advance_white(1);
+        let mut second = empty_value();
+        if !parser::eval7(e, cursor, &mut second, context.as_deref_mut(), false) {
+            return false;
+        }
+        if is_evaluating(context.as_deref())
+            && eval_multdiv_number_val(ret, &mut second, i32::from(op)) == 0
+        {
+            return false;
+        }
+    }
+    true
 }
 fn eval_addsub_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
     let mut fa = 0.0;
@@ -1412,36 +1408,19 @@ fn eval_number(
 }
 /// Moves over one expression without evaluating it.
 fn skip_expression(e: &EvaluatorFrame, cursor: &mut Cursor<'_>) -> bool {
-    let start = cursor.rest().as_ptr().cast_mut().cast::<u8>();
-    let mut end = start;
-    // SAFETY: `end` stays inside the NUL-terminated text, which skipping only reads.
-    let (parsed, len) = unsafe {
-        let parsed = skip_expr(e, &mut end, ptr::null_mut());
-        (parsed, end.offset_from(start) as usize)
-    };
-    cursor.advance(len);
-    parsed != 0
+    cursor.skip_white();
+    eval1(e, cursor, &mut empty_value(), None)
 }
-evaluation!(skip_expr, reovim_skip_expr, (e, arg: *mut *mut u8, context: *mut EvalArg) -> i32, {
-    // SAFETY: parsing receives NULL context but preserves the caller's flag storage.
+/// # Safety
+/// `*arg` is NUL-terminated.
+pub unsafe extern "C-unwind" fn reovim_skip_expr(arg: *mut *mut u8, _context: *mut EvalArg) -> i32 {
+    // SAFETY: forwarded from the caller.
     unsafe {
-        let flags = if context.is_null() {
-            0
-        } else {
-            (*context).flags
-        };
-        if !context.is_null() {
-            (*context).flags &= !1;
-        }
-        *arg = whitespace(*arg);
-        let mut ret = empty_value();
-        let result = eval1(e, arg, &mut ret, ptr::null_mut());
-        if !context.is_null() {
-            (*context).flags = flags;
-        }
-        result
+        with_cursor(arg, |cursor| {
+            i32::from(skip_expression(&EvaluatorFrame::new(), cursor))
+        })
     }
-});
+}
 fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> *mut u8 {
     if join && tv.kind == LIST {
         let mut out = Vec::new();
@@ -1504,31 +1483,47 @@ impl Default for RegMatch {
         Self::new(ptr::null_mut(), false)
     }
 }
-evaluation!(eval1_emsg, reovim_eval1_emsg, (e, arg: *mut *mut u8, ret: *mut Value, command: *mut c_void) -> i32, {
-    // SAFETY: context owns temporary source lines; diagnostics are emitted only when none were raised.
-    unsafe {
-        let start = *arg;
-        let before = reovim_base::editor_globals::did_emsg();
-        let called = reovim_base::editor_globals::called_emsg();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(
-            e,
-            &mut context,
-            command,
-            !command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0,
-        );
-        let result = eval1(e, arg, ret, &mut context);
-        if result == 0
-            && !safe_tv::is_aborting()
-            && reovim_base::editor_globals::did_emsg() == before
-            && reovim_base::editor_globals::called_emsg() == called
-        {
-            (crate::value::typval_retired::reovim_value_string_error)(eval_host::invexpr(), start);
-        }
-        clear_evalarg(e, &mut context, command);
-        result
+/// [`eval1`] that reports E15 with all of the text when nothing else has been reported.
+fn eval1_reporting(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    evaluate: bool,
+) -> bool {
+    let start = cursor.rest();
+    let before = reovim_base::editor_globals::did_emsg();
+    let called = reovim_base::editor_globals::called_emsg();
+    let mut context = EvalArg {
+        flags: i32::from(evaluate),
+        ..EvalArg::parsing()
+    };
+    let parsed = eval1(e, cursor, ret, Some(&mut context));
+    if !parsed
+        && !safe_tv::is_aborting()
+        && reovim_base::editor_globals::did_emsg() == before
+        && reovim_base::editor_globals::called_emsg() == called
+    {
+        safe_tv::emit_string_error(INVALID_EXPRESSION, start);
     }
-});
+    parsed
+}
+/// # Safety
+/// `*arg` is NUL-terminated, `ret` a live value and `command` NULL or a live `ExCommand`.
+pub unsafe extern "C-unwind" fn reovim_eval1_emsg(
+    arg: *mut *mut u8,
+    ret: *mut Value,
+    command: *mut c_void,
+) -> i32 {
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        let command = command.cast::<userfunc::ExCommand>().as_ref();
+        let evaluate = command.is_none_or(|command| command.skip == 0);
+        with_cursor(arg, |cursor| {
+            let frame = EvaluatorFrame::new();
+            i32::from(eval1_reporting(&frame, cursor, &mut *ret, evaluate))
+        })
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 enum LitStringOutcome {
     Parsed {
@@ -1667,7 +1662,7 @@ fn eval_list(
             _ => {}
         }
         let mut item = empty_value();
-        if !eval1_at(e, cursor, &mut item, context.as_deref_mut()) {
+        if !eval1(e, cursor, &mut item, context.as_deref_mut()) {
             break false;
         }
         if let Some(list) = &mut list {
@@ -1715,7 +1710,7 @@ fn eval_dict(
         let mut probe = *cursor;
         probe.advance_white(1);
         if probe.peek() != b'}'
-            && eval1_at(e, &mut probe, &mut empty_value(), None)
+            && eval1(e, &mut probe, &mut empty_value(), None)
             && probe.peek_after_white() == b'}'
         {
             return None;
@@ -1742,7 +1737,7 @@ fn eval_dict(
         let parsed = if literal {
             read_literal_key(cursor, &mut key)
         } else {
-            eval1_at(e, cursor, &mut key, context.as_deref_mut())
+            eval1(e, cursor, &mut key, context.as_deref_mut())
         };
         if !parsed {
             break false;
@@ -1791,7 +1786,7 @@ fn eval_dict_value(
     }
     cursor.advance_white(1);
     let mut value = empty_value();
-    if !eval1_at(e, cursor, &mut value, context) {
+    if !eval1(e, cursor, &mut value, context) {
         return false;
     }
     let Some((dict, key)) = entry else {
@@ -1819,7 +1814,7 @@ fn eval_interp_string(
 ) {
     let double_quoted = cursor.peek_at(1) == b'"';
     cursor.advance(2);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(80);
     loop {
         let mut part = empty_value();
         let parsed = if double_quoted {
@@ -1883,25 +1878,20 @@ fn eval_expr_callable(
 }
 fn eval_expr_string(e: &EvaluatorFrame, expr: &Value, ret: &mut Value) -> i32 {
     let mut buf = [0u8; 65];
-    let Some(s) = safe_tv::get_string_buf(expr, &mut buf) else {
+    let Some(text) = safe_tv::get_string_buf(expr, &mut buf) else {
         return 0;
     };
-    // SAFETY: `s` is a valid NUL-terminated CStr; `eval1_emsg` parses within it.
-    unsafe {
-        let mut p = whitespace(s.as_ptr().cast::<u8>().cast_mut());
-        if eval1_emsg(e, &mut p, ret, ptr::null_mut()) == 0 {
-            return 0;
-        }
-        if *whitespace(p) != 0 {
-            TypvalMut::from_mut(ret).clear();
-            safe_tv::emit_string_error(
-                c"E15: Invalid expression: \"%s\"",
-                CStr::from_ptr(p.cast()),
-            );
-            return 0;
-        }
-        1
+    let mut cursor = Cursor::new(text);
+    cursor.skip_white();
+    if !eval1_reporting(e, &mut cursor, ret, true) {
+        return 0;
     }
+    if cursor.peek_after_white() != 0 {
+        safe_tv::clear_val(ret);
+        safe_tv::emit_string_error(INVALID_EXPRESSION, cursor.rest());
+        return 0;
+    }
+    1
 }
 evaluation!(eval_expr_typval, reovim_eval_expr_typval, (e, expr: *const Value, want_func: bool, argv: *mut Value, argc: i32, ret: *mut Value) -> i32, {
     // SAFETY: `expr` and `ret` are live `Value` pointers supplied by the caller.
@@ -1936,27 +1926,26 @@ evaluation!(eval_expr_to_bool, reovim_eval_expr_to_bool, (e, expr: *const Value,
     }
 });
 evaluation!(eval_to_number, reovim_eval_to_number, (e, expr: *mut u8, simple: bool) -> i64, {
-    // SAFETY: suppression counter covers both fast dispatch and parsing via RAII guard.
-    unsafe {
-        let mut ret = empty_value();
-        let mut p = whitespace(expr);
-        let _emsg_off = EmsgOffGuard::enter();
-        let mut result = if simple {
-            may_call_simple_func(e, expr, &mut ret)
-        } else {
-            2
-        };
-        if result == 2 {
-            result = eval1(e, &mut p, &mut ret, eval_host::evaluate_context());
-        }
-        if result == 0 {
-            -1
-        } else {
-            let n = safe_tv::get_number(&ret);
-            TypvalMut::from_mut(&mut ret).clear();
-            n
-        }
+    // SAFETY: `expr` is NUL-terminated.
+    let text = unsafe { CStr::from_ptr(expr.cast()) };
+    let mut ret = empty_value();
+    let _emsg_off = EmsgOffGuard::enter();
+    let called = if simple {
+        simple_func_call(e, text, &mut ret)
+    } else {
+        None
+    };
+    let evaluated = called.unwrap_or_else(|| {
+        let mut cursor = Cursor::new(text);
+        cursor.skip_white();
+        with_evaluate_context(|context| eval1(e, &mut cursor, &mut ret, Some(context)))
+    });
+    if !evaluated {
+        return -1;
     }
+    let number = safe_tv::get_number(&ret);
+    safe_tv::clear_val(&mut ret);
+    number
 });
 evaluation!(eval_to_bool, reovim_eval_to_bool, (e, arg: *mut u8, error: *mut bool, command: *mut c_void, skip: bool, simple: bool) -> bool, {
     // SAFETY: skip suppresses evaluation while retaining syntax diagnostics and next-command handling.
@@ -1985,45 +1974,28 @@ evaluation!(eval_to_bool, reovim_eval_to_bool, (e, arg: *mut u8, error: *mut boo
         boolean
     }
 });
-evaluation!(eval_to_string_eap, reovim_eval_to_string_eap, (e, arg: *mut u8, join: bool, command: *mut c_void, simple: bool) -> *mut u8, {
-    // SAFETY: evaluation context owns only its source line; returned string retains separate ownership.
-    unsafe {
-        let mut ret = empty_value();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(
-            e,
-            &mut context,
-            command,
-            !command.is_null() && (*command.cast::<userfunc::ExCommand>()).skip != 0,
-        );
-        let result = if simple {
-            eval0_simple_funccal(e, arg, &mut ret, ptr::null_mut(), &mut context)
-        } else {
-            eval0(e, arg, &mut ret, ptr::null_mut(), &mut context)
-        };
-        let string = if result == 0 {
-            ptr::null_mut()
-        } else {
-            let s = typval2string(e, &mut ret, join);
-            TypvalMut::from_mut(&mut ret).clear();
-            s
-        };
-        clear_evalarg(e, &mut context, ptr::null_mut());
-        string
+/// Evaluates `text` as one expression and returns its value as an owned string, NULL on failure.
+fn eval_to_owned_string(e: &EvaluatorFrame, text: &CStr, join: bool, simple: bool) -> *mut u8 {
+    let mut ret = empty_value();
+    let mut context = EvalArg {
+        flags: 1,
+        ..EvalArg::parsing()
+    };
+    let evaluated = if simple {
+        eval0_simple(e, text, &mut ret, Some(&mut context))
+    } else {
+        eval0_text(e, text, &mut ret, Some(&mut context)).0
+    };
+    if !evaluated {
+        return ptr::null_mut();
     }
-});
+    let string = typval2string(e, &mut ret, join);
+    safe_tv::clear_val(&mut ret);
+    string
+}
 /// Evaluates `text` as one expression and returns its string value, `None` on failure.
 fn eval_to_string(e: &EvaluatorFrame, text: &CStr) -> Option<userfunc::OwnedXString> {
-    // SAFETY: `text` is NUL-terminated and stays borrowed; evaluation only reads it.
-    let string = unsafe {
-        eval_to_string_eap(
-            e,
-            text.as_ptr().cast_mut().cast(),
-            false,
-            ptr::null_mut(),
-            false,
-        )
-    };
+    let string = eval_to_owned_string(e, text, false, false);
     (!string.is_null()).then(|| userfunc::OwnedXString::from_raw(string))
 }
 evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e, arg: *mut u8, command: *mut c_void, skip: bool) -> *mut u8, {
@@ -3667,25 +3639,23 @@ pub(crate) fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
     let s = args
         .first()
         .and_then(|v| safe_tv::get_string_buf(v, &mut buf));
-    // SAFETY: `s` is a valid NUL-terminated CStr; `eval1` parses/evaluates within it and `ret` is writable.
-    unsafe {
-        let mut p = match s {
-            Some(cstr) => whitespace(cstr.as_ptr().cast::<u8>().cast_mut()),
-            None => ptr::null_mut(),
-        };
-        let start = p;
-        if s.is_none() || eval1(&frame, &mut p, ret, eval_host::evaluate_context()) == 0 {
-            if !start.is_null() && !safe_tv::is_aborting() {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    eval_host::invexpr(),
-                    start,
-                );
-            }
-            reovim_base::editor_globals::set_need_clr_eos(false);
-            ValueMut::from_value(ret).set_number(0);
-        } else if *p != 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(eval_host::trailing_arg(), p);
+    let mut end = c"";
+    let evaluated = s.is_some_and(|text| {
+        let mut cursor = Cursor::new(text);
+        cursor.skip_white();
+        let start = cursor.rest();
+        let ok = with_evaluate_context(|context| eval1(&frame, &mut cursor, ret, Some(context)));
+        if !ok && !safe_tv::is_aborting() {
+            safe_tv::emit_string_error(INVALID_EXPRESSION, start);
         }
+        end = cursor.rest();
+        ok
+    });
+    if !evaluated {
+        reovim_base::editor_globals::set_need_clr_eos(false);
+        ValueMut::from_value(ret).set_number(0);
+    } else if !end.is_empty() {
+        safe_tv::emit_string_error(TRAILING_CHARACTERS, end);
     }
 }
 

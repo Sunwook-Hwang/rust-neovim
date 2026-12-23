@@ -13,13 +13,19 @@ use std::ffi::CString;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Cursor<'a> {
     text: &'a CStr,
+    /// The bytes of `text` with the terminating NUL.
+    bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Cursor<'a> {
     #[inline]
     pub(super) const fn new(text: &'a CStr) -> Self {
-        Self { text, pos: 0 }
+        Self {
+            text,
+            bytes: text.to_bytes_with_nul(),
+            pos: 0,
+        }
     }
 
     /// Offset from the start of the text.
@@ -31,35 +37,43 @@ impl<'a> Cursor<'a> {
     /// The byte under the cursor, `0` at the end.
     #[inline]
     pub(super) fn peek(&self) -> u8 {
-        self.text.to_bytes_with_nul()[self.pos]
+        self.bytes[self.pos]
     }
 
     /// The byte `ahead` places after the cursor, `0` from the end on.
     #[inline]
     pub(super) fn peek_at(&self, ahead: usize) -> u8 {
-        let bytes = self.text.to_bytes();
-        bytes.get(self.pos + ahead).copied().unwrap_or(0)
+        match self.bytes.get(self.pos + ahead) {
+            Some(&byte) => byte,
+            None => 0,
+        }
     }
 
     /// The byte before the cursor, `0` at the start of the text.
     #[inline]
     pub(super) fn previous(&self) -> u8 {
-        match self.pos.checked_sub(1) {
-            Some(before) => self.text.to_bytes()[before],
-            None => 0,
+        if self.pos == 0 {
+            0
+        } else {
+            self.bytes[self.pos - 1]
         }
     }
 
     /// Moves `count` bytes on, at most to the end.
     #[inline]
     pub(super) fn advance(&mut self, count: usize) {
-        self.pos = (self.pos + count).min(self.text.to_bytes().len());
+        let end = self.bytes.len() - 1;
+        self.pos = if count < end - self.pos {
+            self.pos + count
+        } else {
+            end
+        };
     }
 
     /// Moves over spaces and tabs.
     #[inline]
     pub(super) fn skip_white(&mut self) {
-        while matches!(self.peek(), b' ' | b'\t') {
+        while matches!(self.bytes[self.pos], b' ' | b'\t') {
             self.pos += 1;
         }
     }
@@ -88,13 +102,13 @@ impl<'a> Cursor<'a> {
     /// The bytes from the cursor to the end.
     #[inline]
     pub(super) fn bytes(&self) -> &'a [u8] {
-        &self.text.to_bytes()[self.pos..]
+        &self.bytes[self.pos..self.bytes.len() - 1]
     }
 
     /// The bytes between an earlier place in the same text and the cursor.
     #[inline]
     pub(super) fn since(&self, start: Cursor<'a>) -> &'a [u8] {
-        &self.text.to_bytes()[start.pos..self.pos]
+        &self.bytes[start.pos..self.pos]
     }
 }
 

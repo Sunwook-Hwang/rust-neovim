@@ -93,15 +93,7 @@ fn command(text: &CStr) -> i32 {
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as redraw;
 #[inline]
 pub(crate) fn evaluate_string(source: &CStr, join: bool, simple: bool) -> *mut u8 {
-    // SAFETY: `source` is a valid NUL-terminated expression string; editor evaluator is live.
-    unsafe {
-        crate::value::expression::evaluator::reovim_eval_to_string_eap(
-            source.as_ptr().cast_mut().cast(),
-            join,
-            ptr::null_mut(),
-            simple,
-        )
-    }
+    crate::value::expression::evaluator::lifecycle::eval_to_string(source, join, simple)
 }
 #[inline]
 fn format_keymap(out: &mut [u8], format: &CStr, name: &CStr) -> i32 {

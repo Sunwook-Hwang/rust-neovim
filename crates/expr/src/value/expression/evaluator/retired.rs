@@ -98,7 +98,6 @@ entry!(internal "eval_expr_typval",eval_expr_typval,(expr:*const c_void, want_fu
 entry!(internal "eval_expr_to_bool",eval_expr_to_bool,(expr:*const c_void, error:*mut c_void)->bool,crate::value::expression::evaluator::reovim_eval_expr_to_bool(expr.cast(), error.cast()));
 entry!(internal "eval_to_string_skip",eval_to_string_skip,(arg:*mut c_void, command:*mut c_void, skip:bool)->*mut c_void,crate::value::expression::evaluator::reovim_eval_to_string_skip(arg.cast(), command.cast(), skip).cast());
 entry!("skip_expr",skip_expr,(arg:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_skip_expr(arg.cast(), context.cast()));
-entry!(internal "eval_to_string_eap",eval_to_string_eap,(arg:*mut c_void, join:bool, command:*mut c_void, simple:bool)->*mut c_void,crate::value::expression::evaluator::reovim_eval_to_string_eap(arg.cast(), join, command.cast(), simple).cast());
 entry!(internal "eval_to_string",eval_to_string,(source:*mut c_void, join:bool, simple:bool)->*mut c_void,crate::value::expression::evaluator::lifecycle::eval_to_string(core::ffi::CStr::from_ptr(source.cast()), join, simple).cast());
 entry!(internal "eval_to_string_safe",eval_to_string_safe,(source:*mut c_void, sandbox:bool, simple:bool)->*mut c_void,crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(source.cast(), sandbox, simple).cast());
 entry!(internal "eval_to_number",eval_to_number,(expr:*mut c_void, simple:bool)->i64,crate::value::expression::evaluator::reovim_eval_to_number(expr.cast(), simple));
@@ -115,9 +114,6 @@ entry!(internal "free_for_info",free_for_info,(state:*mut c_void)->(),crate::val
 entry!(internal "set_context_for_expression",set_context_for_expression,(xp:*mut c_void, arg:*mut c_void, command:i32)->(),crate::value::expression::evaluator::completion::reovim_expression_context(xp.cast(), arg.cast(), command));
 entry!(internal "pattern_match",pattern_match,(pattern:*const c_void, text:*const c_void, ic:bool)->i32,crate::value::expression::evaluator::reovim_pattern_match(pattern.cast(), text.cast(), ic));
 entry!(internal "clear_evalarg",clear_evalarg,(arg:*mut c_void, command:*mut c_void)->(),crate::value::expression::evaluator::reovim_clear_evalarg(arg.cast(), command.cast()));
-entry!(internal "eval0",eval0,(arg:*mut c_void, ret:*mut c_void, command:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval0(arg.cast(), ret.cast(), command.cast(), context.cast()));
-entry!(internal "may_call_simple_func",may_call_simple_func,(arg:*const c_void, ret:*mut c_void)->i32,crate::value::expression::evaluator::reovim_may_call_simple_func(arg.cast(), ret.cast()));
-entry!(internal "eval1",eval1,(arg:*mut c_void, ret:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval1(arg.cast(), ret.cast(), context.cast()));
 entry!(internal "grow_string_tv",grow_string_tv,(a:*mut c_void, s:*const c_void)->i32,crate::value::expression::reovim_grow_string_tv(a.cast(), s.cast()));
 entry!("f_slice",f_slice,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_f_slice(args.cast(), ret.cast()));
 entry!(internal "partial_name",partial_name,(partial:*mut c_void)->*mut c_void,crate::value::expression::evaluator::reovim_partial_name(partial.cast()).cast());
