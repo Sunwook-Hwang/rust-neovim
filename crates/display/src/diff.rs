@@ -46,7 +46,7 @@ fn update_current_diff<R: Default>(change: impl FnOnce(&mut TabDiff) -> R) -> R 
 /// That can change the current tab page.
 fn refreshed_tab() -> Option<TabpageId> {
     let tab = current_tab()?;
-    if !tab.with_diff(|diff| diff.invalid) {
+    if !tab.with_diff(|diff| diff.invalid.get()) {
         return Some(tab);
     }
     update::reovim_ex_diffupdate(false);
@@ -590,7 +590,7 @@ pub(crate) fn reovim_diff_invalidate(buffer: BufferRef) {
         if tab.with_diff(|diff| diff.slot(buffer)).is_none() {
             continue;
         }
-        tab.update_diff(|diff| diff.invalid = true);
+        tab.update_diff(|diff| diff.invalid.set(true));
         if current_tab() == Some(tab) {
             // SAFETY: Redraw runs on the main thread after invalidating the live current tabpage.
             unsafe { diff_redraw(true) };
@@ -704,7 +704,7 @@ fn reovim_diff_infold(win: LiveWindow<'_>, line: i32, context: i32) -> bool {
     };
     let answer = current_diff(|diff| match compared(diff) {
         None => Some(false),
-        Some(slot) => (!diff.invalid).then(|| in_fold(diff, slot)),
+        Some(slot) => (!diff.invalid.get()).then(|| in_fold(diff, slot)),
     });
     answer.unwrap_or_else(|| {
         refreshed_diff(|diff| compared(diff).is_some_and(|slot| in_fold(diff, slot)))

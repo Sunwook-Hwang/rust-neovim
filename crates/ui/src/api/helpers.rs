@@ -102,12 +102,6 @@ pub mod helpers_hf {
             .cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub(crate) fn current_tab() -> *mut *mut c_void {
-        crate::startup::globals_retired::curtab
-            .get()
-            .cast::<*mut c_void>()
-    }
-    #[inline(always)]
     pub(crate) fn max_line() -> i64 {
         i32::MAX as i64
     }

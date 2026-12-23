@@ -10,8 +10,8 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 use reovim_base::arena::TabpageId;
-use reovim_base::diff_store::TabDiff;
-use reovim_base::tabpage_store::{current_diff_is_idle, read_current_diff};
+use reovim_base::diff_store::{OutOfDate, TabDiff};
+use reovim_base::tabpage_store::read_current_diff;
 use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveWindow};
 
 pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
@@ -128,18 +128,20 @@ fn window_diff<R>(
     win: LiveWindow<'_>,
     mut read: impl FnMut(&TabDiff, usize) -> Option<R>,
 ) -> Option<(TabpageId, R)> {
-    if current_diff_is_idle() {
+    let in_diff = win.read(reovim_state::typed_refs::win::DIFF) != 0;
+    // Most windows take part in no diff, and this is asked for every line that is drawn.
+    if !in_diff && !OutOfDate::anywhere() {
         return None;
     }
     let mut ask = |diff: &TabDiff| {
-        if diff.blocks.is_empty() || win.read(reovim_state::typed_refs::win::DIFF) == 0 {
+        if diff.blocks.is_empty() || !in_diff {
             return None;
         }
         let slot = diff.slot(win.buffer()?.raw())?;
         read(diff, slot)
     };
     let answer = read_current_diff(|tab, diff| {
-        (!diff.invalid).then(|| ask(diff).map(|answer| (tab, answer)))
+        (!diff.invalid.get()).then(|| ask(diff).map(|answer| (tab, answer)))
     });
     if let Some(answer) = answer? {
         return answer;

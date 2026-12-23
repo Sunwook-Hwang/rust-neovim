@@ -110,7 +110,7 @@ pub(crate) fn reovim_win_line(
     info: FoldInfo,
     viewport_size: &mut [u8; 256],
     check_size: &mut [u8; 256],
-    changes: &mut DiffLine,
+    changes: &mut Option<DiffLine>,
 ) -> i32 {
     let w = win_ref.as_ptr();
     let viewport_size = viewport_size.as_mut_ptr().cast::<c_void>();
@@ -601,7 +601,7 @@ pub(crate) fn reovim_win_line(
                         win_ref,
                         &mut *line,
                         position.offset_from(text),
-                        changes,
+                        changes.as_ref(),
                         &mut diff,
                         previous_column,
                         previous_start,

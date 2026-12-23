@@ -660,7 +660,7 @@ fn normal_check_inner(s: &mut NormalState) -> i32 {
         check_change_events();
         normal_check_safe_state();
         let current_tab = reovim_base::live_state::current_tab();
-        if current_tab.is_some_and(|tab| tab.with_diff(|diff| diff.update || diff.invalid)) {
+        if current_tab.is_some_and(|tab| tab.with_diff(|diff| diff.update || diff.invalid.get())) {
             crate::value::normal_mode::retired::callbacks::update_diffs();
             if let Some(tab) = reovim_base::live_state::current_tab() {
                 tab.update_diff(|diff| diff.update = false);

@@ -301,7 +301,7 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
         if !any {
             super::retired::set_diff_pending(false);
             update_current_diff(|diff| {
-                diff.invalid = false;
+                diff.invalid.set(false);
                 diff.update = false;
                 diff.blocks.clear();
             });

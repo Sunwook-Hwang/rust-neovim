@@ -2092,7 +2092,7 @@ fn unuse_tabpage_opt(tab_mut: Option<LiveTabpageMut<'_>>) {
 export!(live_tab_mut reovim_unuse_tabpage, unuse_tabpage_opt, () -> ());
 
 pub(super) fn use_tabpage_live(live_tp: Option<LiveTabpage<'_>>) {
-    host::set_current_tab(live_tp.map_or(ptr::null_mut(), LiveTabpage::as_ptr));
+    host::set_current_tab(live_tp.map(LiveTabpage::id));
     if let Some(tp) = live_tp {
         set_topframe(tp.frame());
         host::set_first_win(tp.first_win().map_or(ptr::null_mut(), LiveWindow::as_ptr));
@@ -3214,8 +3214,8 @@ pub mod host {
     }
 
     #[inline]
-    pub(crate) fn set_current_tab(ptr: *mut c_void) {
-        write_global(current_tab(), ptr);
+    pub(crate) fn set_current_tab(tab: Option<reovim_base::arena::TabpageId>) {
+        reovim_base::tabpage_store::set_current(tab);
     }
 
     #[inline]
@@ -3349,7 +3349,7 @@ pub mod host {
 
     #[inline]
     pub fn curtab_live<'a>() -> Option<reovim_base::typed_refs::LiveTabpage<'a>> {
-        live_global(current_tab())
+        reovim_base::live_state::current_tab().and_then(LiveTabpage::from_id)
     }
 
     #[inline]
@@ -3371,7 +3371,8 @@ pub mod host {
 
     #[inline]
     pub fn curtab_live_mut<'a>() -> Option<reovim_base::typed_refs::LiveTabpageMut<'a>> {
-        live_global_mut(current_tab())
+        reovim_base::live_state::current_tab()
+            .and_then(reovim_base::typed_refs::LiveTabpageMut::from_id)
     }
 
     #[inline]

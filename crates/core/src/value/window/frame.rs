@@ -2721,7 +2721,10 @@ fn win_free_mem(
     let window = live_win.as_ptr();
     // SAFETY: `live_win` and `live_tab` are live pointers on the editor main thread.
     unsafe {
-        let owner = live_tab.map_or(*super::host::current_tab(), LiveTabpage::as_ptr);
+        let owner = live_tab.map_or(
+            reovim_base::live_state::current_tabpage_ptr(),
+            LiveTabpage::as_ptr,
+        );
         let alternate;
         let is_floating = live_win.is_floating();
         if !is_floating {
@@ -4289,7 +4292,7 @@ fn win_alloc(after: Option<LiveWindow<'_>>, hidden: bool) -> *mut c_void {
             let mut tab = ptr::null_mut();
             if !after.is_null() {
                 tab = win_find_tabpage(after);
-                if tab == *super::host::current_tab() {
+                if tab == reovim_base::live_state::current_tabpage_ptr() {
                     tab = ptr::null_mut();
                 }
             }
@@ -4385,7 +4388,7 @@ fn win_alloc_first() {
         std::process::abort();
     }
     let first = alloc_tabpage();
-    super::host::set_current_tab(first.as_ptr());
+    super::host::set_current_tab(Some(first));
     first.insert_at(0);
     if let Some(mut first_tab) = super::host::firsttab_live_mut() {
         unuse_tabpage_live(&mut first_tab);
@@ -4681,7 +4684,7 @@ fn win_new_tabpage(
         ) {
             new_tab.id().replace_local_dir(old_tab.id().local_dir());
         }
-        super::host::set_current_tab(tab);
+        super::host::set_current_tab(Some(id));
         let old_curwin = old_ref
             .and_then(find_tabpage_by_ref)
             .and_then(LiveTabpage::current_win);
@@ -5321,7 +5324,7 @@ pub fn win_close_othertab(
     let tab = live_tab.map_or(ptr::null_mut(), LiveTabpage::as_ptr);
     // SAFETY: `live_win` and `live_tab` are live editor objects on the main thread.
     unsafe {
-        debug_assert_ne!(tab, *super::host::current_tab());
+        debug_assert_ne!(tab, reovim_base::live_state::current_tabpage_ptr());
         let mut decremented = false;
         let mut reference = BufferNumber::NONE;
         if window_layout_locked(crate::value::window::COMMAND_SIZE) {
@@ -5393,7 +5396,7 @@ pub fn win_close_othertab(
                 );
             }
             if !valid_tabpage(tab)
-                || tab == *super::host::current_tab()
+                || tab == reovim_base::live_state::current_tabpage_ptr()
                 || !tabpage_win_valid(tab, window)
             {
                 break 'close false;
@@ -6005,11 +6008,13 @@ fn win_new_float_live<'a>(
                     if tab.is_null() {
                         return None;
                     }
-                    tail = lastwin_nofloating(if tab == *super::host::current_tab() {
-                        ptr::null_mut()
-                    } else {
-                        tab
-                    });
+                    tail = lastwin_nofloating(
+                        if tab == reovim_base::live_state::current_tabpage_ptr() {
+                            ptr::null_mut()
+                        } else {
+                            tab
+                        },
+                    );
                 }
                 let allocated = win_alloc(LiveWindow::from_raw(tail), false);
                 win_init(
@@ -6040,10 +6045,10 @@ fn win_new_float_live<'a>(
                 debug_assert!(!last && !live_win.as_ref().is_floating());
                 let owner = win_find_tabpage(existing);
                 debug_assert!(!owner.is_null());
-                if (owner == *super::host::current_tab()
+                if (owner == reovim_base::live_state::current_tabpage_ptr()
                     && *super::host::first_win() == existing
                     && lastwin_nofloating(ptr::null_mut()) == existing)
-                    || (owner != *super::host::current_tab()
+                    || (owner != reovim_base::live_state::current_tabpage_ptr()
                         && LiveTabpage::from_raw(owner)
                             .is_some_and(|t| is_win(t.id().first_win(), existing))
                         && lastwin_nofloating(owner) == existing)
@@ -6077,7 +6082,7 @@ fn win_new_float_live<'a>(
                         return None;
                     }
                 }
-                let tab = if owner == *super::host::current_tab() {
+                let tab = if owner == reovim_base::live_state::current_tabpage_ptr() {
                     ptr::null_mut()
                 } else {
                     owner
@@ -6094,7 +6099,7 @@ fn win_new_float_live<'a>(
                 }
                 live_win.set_frame(None);
                 win_remove(Some(&mut live_win), LiveTabpageMut::from_raw(tab));
-                if owner == *super::host::current_tab() {
+                if owner == reovim_base::live_state::current_tabpage_ptr() {
                     last_status(false);
                     win_comp_pos();
                 }
@@ -6373,7 +6378,7 @@ pub fn win_split_ins(
                 win_free_grid_live(&mut live_win, true);
             }
             if live_win.read(win::EXTERNAL) {
-                let cur_tab = *super::host::current_tab();
+                let cur_tab = reovim_base::live_state::current_tabpage_ptr();
                 let mut next = LiveTabpageMut::first();
                 while let Some(tp) = next {
                     if tp.as_ptr() != cur_tab && is_win(tp.id().current_win(), window) {
@@ -6630,7 +6635,7 @@ pub fn win_split_ins(
             );
         }
         desired.set(saved);
-        if tabpage_win_valid(*super::host::current_tab(), old) {
+        if tabpage_win_valid(reovim_base::live_state::current_tabpage_ptr(), old) {
             live_old.write(win::POS_CHANGED, true);
         }
         window

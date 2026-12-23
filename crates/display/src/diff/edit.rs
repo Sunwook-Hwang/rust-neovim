@@ -98,7 +98,7 @@ fn diff_mark_adjust_tp(tab: TabpageId, slot: usize, mut edit: Edit) {
     // Comparing lines reads buffer text, so the blocks are out of the tab page meanwhile.
     let (mut blocks, buffers) = tab.update_diff(|diff| {
         if internal {
-            diff.invalid = true;
+            diff.invalid.set(true);
             diff.update = true;
         }
         diff.ordered = false;

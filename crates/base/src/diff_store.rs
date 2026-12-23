@@ -4,7 +4,10 @@
 //! `TabpageId::with_diff` and `TabpageId::update_diff` lend it out. The closure must not run
 //! editor code: reading buffer text, redrawing and autocommands come before or after it.
 
-use core::ops::Range;
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 use std::rc::Rc;
 
 use crate::typed_refs::BufferRef;
@@ -100,14 +103,47 @@ impl DiffLine {
     }
 }
 
+/// Number of tab pages whose blocks are out of date.
+static OUT_OF_DATE: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether the blocks of one tab page must be computed again before they are used.
+#[derive(Default)]
+pub struct OutOfDate(bool);
+
+impl OutOfDate {
+    pub fn get(&self) -> bool {
+        self.0
+    }
+
+    pub fn set(&mut self, out_of_date: bool) {
+        if out_of_date && !self.0 {
+            OUT_OF_DATE.fetch_add(1, Ordering::Relaxed);
+        } else if self.0 && !out_of_date {
+            OUT_OF_DATE.fetch_sub(1, Ordering::Relaxed);
+        }
+        self.0 = out_of_date;
+    }
+
+    /// Whether any tab page has blocks that are out of date. This is asked for every line that is
+    /// drawn, and does not look at the tab pages.
+    pub fn anywhere() -> bool {
+        OUT_OF_DATE.load(Ordering::Relaxed) != 0
+    }
+}
+
+impl Drop for OutOfDate {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
 /// The diff state of one tab page.
 #[derive(Default)]
 pub struct TabDiff {
     /// Blocks in line order; empty when there is no difference.
     pub blocks: Vec<Block>,
     pub buffers: Buffers,
-    /// `blocks` must be computed again before they are used.
-    pub invalid: bool,
+    pub invalid: OutOfDate,
     /// The text changed since `blocks` were computed.
     pub update: bool,
     /// In every used slot the blocks end in ascending order, so a line is found by halving the
@@ -126,7 +162,7 @@ impl TabDiff {
 
     pub fn set_slot(&mut self, slot: usize, buffer: Option<BufferRef>) {
         self.buffers[slot] = buffer;
-        self.invalid = true;
+        self.invalid.set(true);
         self.ordered = false;
     }
 
@@ -277,6 +313,19 @@ mod tests {
         let mut diff = TabDiff::default();
         assert_eq!(diff.free_slot(), Some(0));
         diff.set_slot(0, None);
-        assert!(diff.invalid && !diff.update);
+        assert!(diff.invalid.get() && !diff.update);
+    }
+
+    #[test]
+    fn blocks_out_of_date_are_seen_without_the_tab_page() {
+        let mut diff = TabDiff::default();
+        assert!(!diff.invalid.get());
+        diff.invalid.set(true);
+        diff.invalid.set(true);
+        assert!(diff.invalid.get() && OutOfDate::anywhere());
+        diff.invalid.set(false);
+        assert!(!diff.invalid.get());
+        diff.set_slot(0, None);
+        assert!(diff.invalid.get() && OutOfDate::anywhere());
     }
 }

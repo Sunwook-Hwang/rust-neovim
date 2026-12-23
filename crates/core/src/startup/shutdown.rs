@@ -169,16 +169,8 @@ pub(crate) fn reovim_free_all_mem() {
         free_cd_dir();
         free_signs();
         set_expr_line(ptr::null_mut());
-        if !(*crate::startup::globals_retired::curtab
-            .get()
-            .cast::<*mut c_void>())
-        .is_null()
-        {
-            diff_clear(
-                *crate::startup::globals_retired::curtab
-                    .get()
-                    .cast::<*mut c_void>(),
-            );
+        if let Some(tab) = reovim_base::tabpage_store::current() {
+            diff_clear(tab.as_ptr());
         }
         clear_sb_text(true);
         let allocation = &reovim_allocation_host;

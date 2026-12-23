@@ -88,13 +88,13 @@ pub fn first_window_ptr() -> *mut c_void {
 /// The current tab page, `None` before the first one exists.
 #[inline]
 pub fn current_tab() -> Option<crate::arena::TabpageId> {
-    crate::arena::TabpageId::from_ptr(current_tabpage_ptr())
+    crate::tabpage_store::current()
 }
 
 /// The current tab page as a C handle.
 #[inline]
 pub fn current_tabpage_ptr() -> *mut c_void {
-    object_slot(&globals::curtab)
+    current_tab().map_or(core::ptr::null_mut(), crate::arena::TabpageId::as_ptr)
 }
 
 /// The window the last `CursorMoved` was triggered for; only valid for identity comparison.

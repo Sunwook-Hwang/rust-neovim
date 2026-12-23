@@ -1271,7 +1271,7 @@ pub unsafe extern "C" fn reovim_decor_redraw(
 fn recompute_number_width(_h: &Decorations, buffer: LiveBuffer<'_>, unplace: bool) {
     // SAFETY: Walks live tabpage and window chains on the main editor thread.
     unsafe {
-        let cur_tab = *crate::value::window::host::current_tab();
+        let cur_tab = reovim_base::live_state::current_tabpage_ptr();
         let mut tab_opt = LiveTabpage::first();
         while let Some(tab) = tab_opt {
             let mut win_opt = if tab.as_ptr() == cur_tab {

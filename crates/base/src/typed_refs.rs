@@ -1389,7 +1389,7 @@ impl<'a> LiveTabpageMut<'a> {
         self.id().next().and_then(Self::from_id)
     }
 
-    fn from_id(id: TabpageId) -> Option<Self> {
+    pub fn from_id(id: TabpageId) -> Option<Self> {
         TabpageRef::from_raw(id.as_ptr()).map(|raw| Self {
             raw,
             _life: PhantomData,

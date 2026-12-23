@@ -223,10 +223,6 @@ pub mod host_retired {
         globals::curwin.get().cast()
     }
     #[inline(always)]
-    pub fn current_tab() -> *mut *mut c_void {
-        globals::curtab.get().cast()
-    }
-    #[inline(always)]
     pub fn global_marks() -> *mut ExtendedMark {
         globals::namedfm.get().cast()
     }

@@ -2081,7 +2081,7 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
     unsafe {
         let was_current = buffer == *super::host::current_buf();
         let old_window = *super::host::current_win();
-        let old_tab = *super::host::current_tab();
+        let old_tab = reovim_base::live_state::current_tabpage_ptr();
         let was_window = super::host::curwin_live().is_some_and(|w| w.read(win::BUFFER) == buffer);
         let locked = buf_mut.read(buf::LOCKED);
         buf_mut.write(buf::LOCKED, locked + 1);
@@ -3410,7 +3410,7 @@ fn close_buffer(
     // SAFETY: `live_buf` and optional `live_win_arg` are live pointers on the editor main thread.
     unsafe {
         let original_window = *super::host::current_win();
-        let original_tab = *super::host::current_tab();
+        let original_tab = reovim_base::live_state::current_tabpage_ptr();
         crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_check_current();
         if let Some(live_win) = live_win_arg
             && win_valid_any_tab(live_win.as_ptr())

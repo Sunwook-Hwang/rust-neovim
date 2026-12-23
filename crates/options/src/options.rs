@@ -3387,8 +3387,8 @@ option_cb!(reovim_did_set_laststatus, (args:*mut OptionSet) -> *const u8, {
     ptr::null()
 });
 option_cb!(reovim_did_set_cmdheight, (args:*mut OptionSet) -> *const u8, {
-    let maximum = *crate::value::window::host::rows() as i64 - crate::value::window::control::min_rows(*crate::value::window::host::current_tab()) as i64 + 1;
-    if reovim_base::option_values::CMDHEIGHT.get() > maximum { reovim_base::option_values::CMDHEIGHT.set(*crate::value::window::host::rows() as i64 - crate::value::window::control::min_rows(*crate::value::window::host::current_tab()) as i64 + 1); }
+    let maximum = *crate::value::window::host::rows() as i64 - crate::value::window::control::min_rows(reovim_base::live_state::current_tabpage_ptr()) as i64 + 1;
+    if reovim_base::option_values::CMDHEIGHT.get() > maximum { reovim_base::option_values::CMDHEIGHT.set(*crate::value::window::host::rows() as i64 - crate::value::window::control::min_rows(reovim_base::live_state::current_tabpage_ptr()) as i64 + 1); }
     if (reovim_base::option_values::CMDHEIGHT.get() != (*args).old.number
         || (crate::value::window::reovim_tabline_height()+crate::value::window::reovim_global_stl_height()+reovim_base::frame_store::topframe().map_or(0, reovim_base::arena::FrameId::height)) as i64 != *crate::value::window::host::rows() as i64 - reovim_base::option_values::CMDHEIGHT.get())
         && reovim_base::editor_globals::full_screen() { crate::value::window::reovim_command_height(); }

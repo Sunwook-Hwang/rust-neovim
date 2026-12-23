@@ -231,7 +231,7 @@ fn restore(save: &mut AutoCommandSave) {
                 let owner =
                     LiveTabpage::all().find(|tab| tab.windows().any(|w| w.as_ptr() == temporary));
                 if let Some(tab) = owner {
-                    if tab.as_ptr() != *crate::autocmd::registration::TAB {
+                    if tab.as_ptr() != reovim_base::live_state::current_tabpage_ptr() {
                         super::retired::goto_tabpage_tp(tab.as_ptr(), true, true);
                     }
                     super::retired::win_goto(temporary);
@@ -250,8 +250,10 @@ fn restore(save: &mut AutoCommandSave) {
                 super::retired::grid_free((*current).cast::<u8>().add(WINDOW[3]).cast());
             }
             (*(*WINDOWS).items.add(save.window_index as usize)).used = false;
-            if super::retired::valid_tabpage_win(*crate::autocmd::registration::TAB) == 0 {
-                super::retired::close_tabpage(*crate::autocmd::registration::TAB);
+            if super::retired::valid_tabpage_win(reovim_base::live_state::current_tabpage_ptr())
+                == 0
+            {
+                super::retired::close_tabpage(reovim_base::live_state::current_tabpage_ptr());
             }
             dispatch::reovim_autocmd_unblock();
             let saved = super::retired::win_find_by_handle(save.window_handle);

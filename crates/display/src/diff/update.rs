@@ -163,7 +163,7 @@ pub(super) fn reovim_ex_diffupdate(force: bool) {
         }
         let files = h.files;
         let had_diffs = update_current_diff(|diff| {
-            diff.invalid = false;
+            diff.invalid.set(false);
             diff.ordered = false;
             !core::mem::take(&mut diff.blocks).is_empty()
         });

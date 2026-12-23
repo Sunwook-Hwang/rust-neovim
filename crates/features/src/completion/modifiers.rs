@@ -12,10 +12,7 @@ pub struct CommandModifiers {
 
 #[inline]
 fn current_tab_index() -> i32 {
-    // SAFETY: Caller runs on the editor thread where `current_tab` is initialized.
-    unsafe {
-        crate::value::window::reovim_tabpage_index(*crate::value::window::host::current_tab())
-    }
+    crate::value::window::reovim_tabpage_index(reovim_base::live_state::current_tabpage_ptr())
 }
 
 /// Appends a single modifier word to `out`, inserting a space if `multiple` is already set.

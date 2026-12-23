@@ -122,7 +122,7 @@ pub(super) fn reovim_diffopt_changed(option: *const u8) -> bool {
         || super::retired::diff_algorithm() != values.algorithm
     {
         for tab in LiveTabpage::all() {
-            tab.id().update_diff(|diff| diff.invalid = true);
+            tab.id().update_diff(|diff| diff.invalid.set(true));
         }
     }
     super::retired::set_diff_flags(values.flags);

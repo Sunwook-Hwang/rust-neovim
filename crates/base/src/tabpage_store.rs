@@ -152,14 +152,13 @@ impl Fields {
 struct TabStore {
     arena: SlotArena<TabpageTag, Tabpage>,
     order: TabOrder<TabpageId>,
+    /// The tab page that is shown (nvim's `curtab`), `None` before the first one is entered.
+    current: Option<TabpageId>,
     /// The tab page `g<Tab>` goes to (nvim's `lastused_tabpage`).
     last_used: Option<TabpageId>,
     last_handle: i32,
     /// Every live tab page, listed or not, by its API handle.
     handles: BTreeMap<i32, TabpageId>,
-    /// The address of the tab page whose diff state was asked for last, and whether it has
-    /// neither blocks nor a pending update. `None` after a diff state changed.
-    diff_idle: Cell<Option<(usize, bool)>>,
 }
 
 std::thread_local! {
@@ -167,10 +166,10 @@ std::thread_local! {
         RefCell::new(TabStore {
             arena: SlotArena::new(),
             order: TabOrder::new(),
+            current: None,
             last_used: None,
             last_handle: 0,
             handles: BTreeMap::new(),
-            diff_idle: Cell::new(None),
         })
     };
 }
@@ -183,6 +182,15 @@ pub fn count() -> usize {
 /// Leftmost tab page.
 pub fn first() -> Option<TabpageId> {
     STORE.with_borrow(|store| store.order.tabs.first().copied())
+}
+
+/// The current tab page, `None` before the first one is entered and when it is freed.
+pub fn current() -> Option<TabpageId> {
+    STORE.with_borrow(|store| store.current.filter(|&tab| store.arena.contains(tab)))
+}
+
+pub fn set_current(tab: Option<TabpageId>) {
+    STORE.with_borrow_mut(|store| store.current = tab);
 }
 
 /// The last used tab page, `None` when it is closed.
@@ -203,27 +211,9 @@ pub fn by_handle(handle: i32) -> Option<TabpageId> {
 /// This is asked for every line that is drawn, so it looks the tab page up once. `body` must
 /// not use the tab pages.
 pub fn read_current_diff<R>(body: impl FnOnce(TabpageId, &TabDiff) -> R) -> Option<R> {
-    let current = crate::live_state::current_tabpage_ptr().addr();
     STORE.with_borrow(|store| {
-        let id = store.arena.id_at_addr(current)?;
+        let id = store.current?;
         Some(body(id, &store.arena.get(id)?.diff))
-    })
-}
-
-/// Whether the current tab page has no diff blocks and none are due to be computed, which is so
-/// for every line drawn while no window is in diff mode.
-#[inline]
-pub fn current_diff_is_idle() -> bool {
-    let current = crate::live_state::current_tabpage_ptr().addr();
-    STORE.with_borrow(|store| match store.diff_idle.get() {
-        Some((tab, idle)) if tab == current => idle,
-        _ => {
-            let tab = store.arena.id_at_addr(current);
-            let tab = tab.and_then(|id| store.arena.get(id));
-            let idle = tab.is_some_and(|tab| !tab.diff.invalid && tab.diff.blocks.is_empty());
-            store.diff_idle.set(Some((current, idle)));
-            idle
-        }
     })
 }
 
@@ -237,14 +227,13 @@ impl TabpageId {
                 ch_used,
                 ..Fields::EMPTY
             };
+            let mut diff = TabDiff::default();
+            diff.invalid.set(true);
             let id = store.arena.insert(Tabpage {
                 c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 fields,
                 directories: Directories::default(),
-                diff: TabDiff {
-                    invalid: true,
-                    ..TabDiff::default()
-                },
+                diff,
             });
             store.handles.insert(fields.handle, id);
             id
@@ -255,7 +244,6 @@ impl TabpageId {
     #[track_caller]
     pub fn free(self) {
         let freed = STORE.with_borrow_mut(|store| {
-            store.diff_idle.set(None);
             store.order.remove(self);
             let removed = store.arena.remove(self);
             removed.is_some_and(|tab| store.handles.remove(&tab.fields.handle).is_some())
@@ -367,7 +355,6 @@ impl TabpageId {
     #[track_caller]
     pub fn update_diff<R: Default>(self, body: impl FnOnce(&mut TabDiff) -> R) -> R {
         let found = STORE.with_borrow_mut(|store| {
-            store.diff_idle.set(None);
             let tab = store.arena.get_mut(self)?;
             Some(body(&mut tab.diff))
         });
@@ -525,6 +512,7 @@ impl TabpageId {
 mod tests {
     use super::TabOrder;
     use crate::arena::TabpageId;
+    use crate::diff_store::Block;
     use crate::typed_refs::WindowRef;
 
     fn order(tabs: &str) -> TabOrder<char> {
@@ -638,6 +626,28 @@ mod tests {
         assert!(reused.handle() > right.handle());
         assert!(!left.is_live());
         assert_eq!(right.ch_used(), 2);
+    }
+
+    #[test]
+    fn the_current_tab_page_lends_its_diff_until_it_is_freed() {
+        let slot_and_tab = || super::read_current_diff(|tab, diff| (tab, diff.blocks.len()));
+        assert_eq!(super::current(), None);
+        assert_eq!(slot_and_tab(), None);
+
+        let [left, right] = [TabpageId::alloc(1), TabpageId::alloc(1)];
+        right.update_diff(|diff| diff.blocks.push(Block::default()));
+        super::set_current(Some(left));
+        assert_eq!(slot_and_tab(), Some((left, 0)));
+        super::set_current(Some(right));
+        assert_eq!(super::current(), Some(right));
+        assert_eq!(slot_and_tab(), Some((right, 1)));
+
+        right.free();
+        // The new tab page has the address of the freed one, but it is not the current one.
+        let reused = TabpageId::alloc(1);
+        assert_eq!(super::current(), None);
+        assert_eq!(slot_and_tab(), None);
+        assert!(reused.is_live());
     }
 
     #[test]

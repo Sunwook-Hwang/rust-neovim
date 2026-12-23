@@ -1242,7 +1242,7 @@ pub struct DiffState {
 pub(super) fn reovim_winline_diff_prepare(
     win: WindowRef,
     line: &mut LineVars,
-    changes: &mut DiffLine,
+    changes: &mut Option<DiffLine>,
     out: &mut DiffState,
 ) {
     let w = win.as_ptr();
@@ -1252,7 +1252,7 @@ pub(super) fn reovim_winline_diff_prepare(
         line.filler_lines = retired::diff_check_with_linestatus(w, line.line, &mut status);
         if status < 0 {
             if status == -1 {
-                *changes = retired::diff_find_change(win.as_live(), line.line);
+                let changes = changes.insert(retired::diff_find_change(win.as_live(), line.line));
                 if changes.added {
                     line.diff_highlight = DIFF_FLAGS[0];
                 } else if let Some(change) = changes.changes().first() {
@@ -1442,7 +1442,7 @@ pub(super) fn kernel_priority(
     win: WindowRef,
     line: &mut LineVars,
     column: isize,
-    changes: &mut DiffLine,
+    changes: Option<&DiffLine>,
     diff: &mut DiffState,
     previous: i32,
     previous_start: i32,
@@ -1453,22 +1453,23 @@ pub(super) fn kernel_priority(
     out: &mut Priority,
 ) {
     if line.diff_highlight != 0 {
-        let diff_changes = changes.changes();
-        if let Some(next_idx) = usize::try_from(diff.index + 1).ok()
-            && diff.index >= 0
-            && let Some(next) = diff_changes.get(next_idx)
-            && column >= next.start[changes.slot] as isize
-        {
-            diff.index += 1;
-        }
         let mut added = false;
-        if let Some(change) = usize::try_from(diff.index)
-            .ok()
-            .and_then(|idx| diff_changes.get(idx))
+        // `diff.index` is -1 for a line without changes.
+        if let Some(changes) = changes
+            && let Ok(mut index) = usize::try_from(diff.index)
         {
-            let bounds = changes.bounds(change);
-            (diff.start, diff.end) = (bounds.start, bounds.end);
-            added = bounds.added;
+            let line_changes = changes.changes();
+            if let Some(next) = line_changes.get(index + 1)
+                && column >= next.start[changes.slot] as isize
+            {
+                index += 1;
+                diff.index += 1;
+            }
+            if let Some(change) = line_changes.get(index) {
+                let bounds = changes.bounds(change);
+                (diff.start, diff.end) = (bounds.start, bounds.end);
+                added = bounds.added;
+            }
         }
         if line.diff_highlight == DIFF_FLAGS[3]
             && column >= diff.start as isize

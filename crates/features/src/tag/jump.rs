@@ -157,7 +157,7 @@ pub(crate) fn reovim_tag_jump(source: *const u8, force: i32, keep_help: bool) ->
                 {
                     *crate::value::window::host::tab_modifier() =
                         crate::value::window::reovim_tabpage_index(
-                            *crate::value::window::host::current_tab(),
+                            reovim_base::live_state::current_tabpage_ptr(),
                         ) + 1;
                 }
                 if crate::value::window::reovim_win_split(

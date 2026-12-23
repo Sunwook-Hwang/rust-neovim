@@ -219,7 +219,9 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                             return 0;
                         }
                         if nr == i32::MAX {
-                            (*mods).tab = reovim_cmd_current_tab(*super::ranges::tab()) + 1;
+                            (*mods).tab = reovim_cmd_current_tab(
+                                reovim_base::live_state::current_tabpage_ptr(),
+                            ) + 1;
                         } else {
                             if nr < 0 || nr > reovim_cmd_current_tab(ptr::null()) {
                                 *error = parser_error_text(0);
@@ -608,7 +610,9 @@ fn current_address(e: *mut Exarg, domain: Option<AddrDomain>) -> i32 {
             Some(AddrDomain::Loaded | AddrDomain::Buffers) => {
                 crate::command::ranges::live_buffer().read(reovim_state::typed_refs::buf::NUMBER)
             }
-            Some(AddrDomain::Tabs) => reovim_cmd_current_tab(*super::ranges::tab()),
+            Some(AddrDomain::Tabs) => {
+                reovim_cmd_current_tab(reovim_base::live_state::current_tabpage_ptr())
+            }
             Some(AddrDomain::Quickfix) => {
                 crate::command::ex_docmd_retired::qf_get_cur_idx(e.cast()) as i32
             }

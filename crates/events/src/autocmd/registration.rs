@@ -370,13 +370,15 @@ fn register_bytes(
                     && !registry::has_commands(EVENTS[3])
                     && !registry::has_commands(EVENTS[4])
                 {
-                    let saved = *TAB;
+                    let saved = reovim_base::live_state::current_tabpage_ptr();
                     for tab in LiveTabpage::all() {
-                        super::retired::unuse_tabpage(*TAB);
+                        super::retired::unuse_tabpage(
+                            reovim_base::live_state::current_tabpage_ptr(),
+                        );
                         super::retired::use_tabpage(tab.as_ptr());
                         super::retired::snapshot_windows_scroll_size();
                     }
-                    super::retired::unuse_tabpage(*TAB);
+                    super::retired::unuse_tabpage(reovim_base::live_state::current_tabpage_ptr());
                     super::retired::use_tabpage(saved);
                 }
                 (*pat).group = resolve_group(group, crate::autocmd::groups::current_group());
@@ -670,11 +672,6 @@ pub(crate) const LAST_WINDOW: *mut *mut c_void =
         .cast();
 /// `offsetof(win_T, w_cursor)`
 pub(crate) const CURSOR: usize = reovim_base::typed_refs::win::CURSOR.offset();
-/// `&curtab`
-pub(crate) const TAB: *const *mut c_void = crate::startup::globals_retired::curtab
-    .get()
-    .cast_const()
-    .cast();
 /// `&current_sctx`
 pub(crate) const SCRIPT: *const ScriptContext = crate::startup::globals_retired::current_sctx
     .get()

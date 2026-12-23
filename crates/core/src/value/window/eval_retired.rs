@@ -880,7 +880,6 @@ use crate::startup::globals_retired::cmdwin_old_curwin;
 use crate::startup::globals_retired::cmdwin_win;
 use crate::startup::globals_retired::curbuf;
 pub(crate) use crate::startup::globals_retired::current_sctx;
-use crate::startup::globals_retired::curtab;
 use crate::startup::globals_retired::curwin;
 pub(crate) use crate::startup::globals_retired::default_grid;
 use crate::startup::globals_retired::default_gridview;
@@ -1022,10 +1021,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn prev_win() -> *mut *mut c_void {
         super::prevwin.get().cast()
-    }
-    #[inline(always)]
-    pub fn current_tab() -> *mut *mut c_void {
-        super::curtab.get().cast()
     }
     #[inline(always)]
     pub fn current_buf() -> *mut *mut c_void {
