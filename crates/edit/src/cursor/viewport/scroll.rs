@@ -1837,7 +1837,11 @@ fn update_top(win: WindowRef) {
             }
         }
         if check_bot {
-            validate_botline(win);
+            // An approximate botline is good enough here. A resized window relies on it:
+            // it keeps the topline of `scroll_to_fraction`, without 'scrolloff'.
+            if win_flags_get(win) & crate::cursor::VALID_BOTLINE_AP == 0 {
+                validate_botline(win);
+            }
             let botline_val = win_read(win, win::BOTLINE);
             if botline_val <= line_count {
                 let cur_line = cursor_pos(win).line;
