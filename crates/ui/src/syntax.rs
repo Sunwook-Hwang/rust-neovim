@@ -4,7 +4,9 @@ use crate::hashtab::HashTable;
 use crate::regex::{ExtMatch, Pos};
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
+use core::hash::{BuildHasherDefault, Hasher};
 use core::mem;
+use core::ops::{Deref, DerefMut};
 use core::ptr;
 use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut, buf, win};
 use std::collections::HashMap;
@@ -132,14 +134,6 @@ pub(crate) mod syn_hf {
     pub(crate) fn set_curbuf(buf: *mut c_void) {
         // SAFETY: `curbuf` is a main-thread `SyncCell<Align8<8>>` holding `*mut c_void`.
         unsafe { *globals_retired::curbuf.get().cast::<*mut c_void>() = buf };
-    }
-    #[inline(always)]
-    pub(crate) fn depth() -> i32 {
-        REOVIM_SYNTAX_DEPTH.with(Cell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn set_depth(value: i32) {
-        REOVIM_SYNTAX_DEPTH.with(|c| c.set(value));
     }
     #[inline(always)]
     pub(crate) fn last_matchgroup() -> i32 {
@@ -498,18 +492,68 @@ impl SynStatePool {
     }
 }
 
+/// A list matching reads while it runs: a clone is a second handle to the same list, and a
+/// change made while another handle is alive leaves that handle on the list it started with.
+struct SharedList<T>(Rc<Vec<T>>);
+
+impl<T> Clone for SharedList<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T> Default for SharedList<T> {
+    fn default() -> Self {
+        Self(Rc::default())
+    }
+}
+
+impl<T> Deref for SharedList<T> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+
+impl<T: Clone> DerefMut for SharedList<T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
 #[derive(Default)]
 struct SynBlockStore {
-    patterns: Vec<SynPattern>,
-    clusters: Vec<SynCluster>,
+    patterns: SharedList<SynPattern>,
+    clusters: SharedList<SynCluster>,
+    tables: RefCell<Option<Rc<SynTables>>>,
     keywords: KeywordTable<KeywordEntry>,
     keywords_ic: KeywordTable<KeywordEntry>,
     states: SynStatePool,
 }
 
 thread_local! {
-    static SYN_STORES: RefCell<HashMap<usize, SynBlockStore>> =
-        RefCell::new(HashMap::new());
+    static SYN_STORES: RefCell<HashMap<usize, SynBlockStore, BuildHasherDefault<AddressHasher>>> =
+        RefCell::new(HashMap::default());
+}
+
+/// Hashes keys made of addresses, for the tables matching looks at many times per line. The
+/// addresses are of this process's own allocations: they need spreading, but no protection
+/// against chosen keys.
+#[derive(Default)]
+struct AddressHasher(u64);
+
+impl Hasher for AddressHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_usize(usize::from(byte));
+        }
+    }
+    fn write_usize(&mut self, value: usize) {
+        self.0 = (self.0.rotate_left(5) ^ value as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
 }
 
 #[inline]
@@ -576,14 +620,15 @@ pub struct SynPattern {
     cchar: i32,
     ic: i32,
     sync_idx: i32,
-    line_id: i32,
-    start_col: i32,
+    /// Line of the last match attempt and the column it found; kept while a line is matched.
+    line_id: Cell<i32>,
+    start_col: Cell<i32>,
     cont_list: Option<IdList>,
     next_list: Option<IdList>,
     syn: SpSyn,
     pattern: Option<std::ffi::CString>,
-    prog: *mut c_void,
-    time: SynTime,
+    prog: Cell<*mut c_void>,
+    time: Cell<SynTime>,
 }
 impl SynPattern {
     #[inline]
@@ -606,14 +651,14 @@ impl Default for SynPattern {
             cchar: 0,
             ic: 0,
             sync_idx: 0,
-            line_id: 0,
-            start_col: 0,
+            line_id: Cell::new(0),
+            start_col: Cell::new(0),
             cont_list: None,
             next_list: None,
             syn: SpSyn::default(),
             pattern: None,
-            prog: ptr::null_mut(),
-            time: SynTime::default(),
+            prog: Cell::new(ptr::null_mut()),
+            time: Cell::default(),
         }
     }
 }
@@ -1998,19 +2043,20 @@ fn syntax_present(window: LiveWindow<'_>) -> bool {
 export!(entry_body "syntax_present", entry_syntax_present, reovim_syntax_present, (window:*mut c_void)->bool, LiveWindow::from_raw(window).is_some_and(syntax_present));
 fn check_state_ends() {
     while let Some((mut si, lnum, col, syn_block, syn_buf)) = with_rt(|rt| {
-        rt.current_state.last().cloned().map(|si| {
-            (
-                si,
-                rt.current_lnum,
-                rt.current_col,
-                rt.syn_block,
-                rt.syn_buf,
-            )
-        })
-    }) {
-        if si.ends == 0 || (si.match_end.line, si.match_end.col) > (lnum, col) {
-            break;
+        let top = rt.current_state.last()?;
+        if top.ends == 0
+            || (top.match_end.line, top.match_end.col) > (rt.current_lnum, rt.current_col)
+        {
+            return None;
         }
+        Some((
+            top.clone(),
+            rt.current_lnum,
+            rt.current_col,
+            rt.syn_block,
+            rt.syn_buf,
+        ))
+    }) {
         if si.end_idx != 0 && (si.end_of_end.line, si.end_of_end.col) > (lnum, col) {
             si.idx = si.end_idx;
             si.end_idx = 0;
@@ -2111,7 +2157,8 @@ fn push_next_match() {
         )
     });
     let key = block_key(syn_block);
-    let pat = with_patterns(key, |pats| pats[next_match_idx as usize].clone());
+    let tables = SynTables::of_block(key);
+    let pat = &tables.patterns[next_match_idx as usize];
     push_current_state(next_match_idx);
     let mut si = with_rt_mut(|rt| {
         let last_idx = rt.current_state.len() - 1;
@@ -2235,6 +2282,21 @@ fn syn_regexec(
             false
         }
     }
+}
+/// Matches one syntax pattern in line `line`, looking from `column` minus its `lc=` offset on.
+fn match_syn_pattern(
+    m: &mut crate::regex::MultiMatch,
+    pat: &SynPattern,
+    line: i32,
+    column: i32,
+) -> bool {
+    m.ic = pat.ic;
+    m.prog = pat.prog.get().cast();
+    let mut time = pat.time.get();
+    let matched = syn_regexec(m, line, (column - pat.offsets[6]).max(0), &mut time);
+    pat.prog.set(m.prog.cast());
+    pat.time.set(time);
+    matched
 }
 fn syn_match_linecont(line: i32) -> i32 {
     let (prog, ic, mut time) =
@@ -2663,6 +2725,7 @@ fn syn_sync(window: &mut LiveWindowMut<'_>, mut start_line: i32, last_valid_lnum
     }
     validate_current_state();
 }
+#[derive(Clone)]
 pub struct SynCluster {
     name: std::ffi::CString,
     upper: Vec<u8>,
@@ -2804,7 +2867,7 @@ fn redraw_curwin_later(kind: i32) {
 fn syn_clear_pattern_entry(pat: &SynPattern) {
     // SAFETY: `pat` owns a valid compiled regexp allocation on the main thread.
     unsafe {
-        syn_hf::regfree(pat.prog.cast());
+        syn_hf::regfree(pat.prog.get().cast());
     }
 }
 fn syn_clear_pattern(block: &SynBlock, index: i32) {
@@ -3033,84 +3096,194 @@ fn decode_id_list_prefix(first: i16, inc_tag: i32, flags: i32) -> Option<bool> {
     };
     matches.then_some(false)
 }
-fn in_id_list_ids(ids: &[i16], syn: &SpSyn, flags: i32) -> i32 {
-    let id = syn.id;
+/// Whether `ids` holds the group of `syn`, looking into clusters up to 30 levels deep.
+fn in_id_list_ids(
+    clusters: &[SynCluster],
+    ids: &[i16],
+    syn: &SpSyn,
+    flags: i32,
+    depth: usize,
+) -> bool {
     let Some((&first, rest)) = ids.split_first() else {
-        return 0;
+        return false;
     };
     let Some(positive) = decode_id_list_prefix(first, syn.inc_tag, flags) else {
-        return 0;
+        return false;
     };
     let search = if positive { ids } else { rest };
     for &value in search {
-        if value == id {
-            return i32::from(positive);
+        if value == syn.id {
+            return positive;
         }
-        if value >= 23000 {
-            let key = block_key(with_rt(|rt| rt.syn_block));
-            let nested = with_clusters(key, |clusters| {
-                clusters[(i32::from(value) - 23000) as usize].list.clone()
-            });
-            if let Some(ref nested_ids) = nested
-                && syn_hf::depth() < 30
-            {
-                syn_hf::set_depth(syn_hf::depth() + 1);
-                let found = in_id_list_ids(nested_ids, syn, flags);
-                syn_hf::set_depth(syn_hf::depth() - 1);
-                if found != 0 {
-                    return i32::from(positive);
-                }
-            }
+        if value >= 23000
+            && depth < 30
+            && let Some(nested) = &clusters[(i32::from(value) - 23000) as usize].list
+            && in_id_list_ids(clusters, nested, syn, flags, depth + 1)
+        {
+            return positive;
         }
     }
-    i32::from(!positive)
+    !positive
+}
+
+/// What decides which patterns may start a match at some place in the text.
+#[derive(PartialEq, Eq, Hash)]
+struct StartContext {
+    /// Address of the "contains" or "nextgroup" list; 0 for no list, 1 for all that is not
+    /// contained.
+    list: usize,
+    nextgroup: bool,
+    /// Pattern of the state item the place is in, when "containedin" applies, or -1.
+    container: i32,
+    syncing: bool,
+    displaying: bool,
+}
+
+/// Indexes of the patterns that may start in a context, last defined first, and the list the
+/// context names, which keeps its address taken.
+struct StartCandidates {
+    _list: Option<IdList>,
+    patterns: Rc<[u32]>,
+}
+
+/// The patterns and clusters of one block and what follows from them alone. Holding on to both
+/// lists makes a later change to either go to a new list, for which new tables are made.
+struct SynTables {
+    patterns: SharedList<SynPattern>,
+    clusters: SharedList<SynCluster>,
+    candidates: RefCell<HashMap<StartContext, StartCandidates, BuildHasherDefault<AddressHasher>>>,
+}
+
+impl SynTables {
+    fn of_block(key: usize) -> Rc<Self> {
+        with_store(key, SynBlockStore::tables).unwrap_or_else(|| SynBlockStore::default().tables())
+    }
+
+    /// Patterns that may start a match in the current state, last defined first.
+    fn start_candidates(&self, rt: &SynRuntime, syncing: bool, displaying: bool) -> Rc<[u32]> {
+        let address = |ids: &IdList| Arc::as_ptr(ids).cast::<i16>().addr();
+        let state = &rt.current_state;
+        let (list, kept, container) = match (&rt.current_next_list, state.last()) {
+            (Some(ids), _) => (address(ids), Some(ids), -1),
+            (None, None) => (1, None, -1),
+            (None, Some(top)) => {
+                let (list, kept) = match &top.cont_list {
+                    ContList::None => (0, None),
+                    ContList::AllNonContained => (1, None),
+                    ContList::List(ids) => (address(ids), Some(ids)),
+                };
+                (
+                    list,
+                    kept,
+                    container_of(state, state.len() - 1).unwrap_or(-1),
+                )
+            }
+        };
+        let context = StartContext {
+            list,
+            nextgroup: rt.current_next_list.is_some(),
+            container,
+            syncing,
+            displaying,
+        };
+        let mut candidates = self.candidates.borrow_mut();
+        let entry = candidates
+            .entry(context)
+            .or_insert_with(|| StartCandidates {
+                _list: kept.cloned(),
+                patterns: (0..self.patterns.len() as u32)
+                    .rev()
+                    .filter(|&idx| {
+                        let pat = &self.patterns[idx as usize];
+                        pat.syncing == syncing
+                            && (displaying || pat.flags & 0x1000 == 0)
+                            && matches!(pat.kind, 1 | 2)
+                            && self.may_match(rt, &pat.syn, pat.flags)
+                    })
+                    .collect(),
+            });
+        Rc::clone(&entry.patterns)
+    }
+
+    /// Whether group `syn` may start inside state item `si_idx`, whose "contains" is `list`.
+    fn in_id_list(
+        &self,
+        state: &[StateItem],
+        si_idx: Option<usize>,
+        list: &ContList,
+        syn: &SpSyn,
+        flags: i32,
+    ) -> bool {
+        if let Some(cont_in) = &syn.cont_in_list
+            && let Some(pat_idx) = si_idx.and_then(|idx| container_of(state, idx))
+        {
+            let container = &self.patterns[pat_idx as usize];
+            if in_id_list_ids(&self.clusters, cont_in, &container.syn, container.flags, 0) {
+                return true;
+            }
+        }
+        match list {
+            ContList::None => false,
+            ContList::AllNonContained => flags & 1 == 0,
+            ContList::List(ids) => in_id_list_ids(&self.clusters, ids, syn, flags, 0),
+        }
+    }
+
+    /// Whether group `syn` may match in the current state: named by a pending "nextgroup",
+    /// contained in the top state item, or not contained at all.
+    fn may_match(&self, rt: &SynRuntime, syn: &SpSyn, flags: i32) -> bool {
+        if let Some(next_ids) = &rt.current_next_list {
+            in_id_list_ids(&self.clusters, next_ids, syn, 0, 0)
+        } else if let Some(top) = rt.current_state.last() {
+            let idx = rt.current_state.len() - 1;
+            self.in_id_list(&rt.current_state, Some(idx), &top.cont_list, syn, flags)
+        } else {
+            flags & 1 == 0
+        }
+    }
+}
+
+/// Pattern whose region "containedin" looks at for something inside state item `idx`.
+fn container_of(state: &[StateItem], mut idx: usize) -> Option<i32> {
+    if state[idx].flags & HL_MATCH != 0 {
+        return None;
+    }
+    while idx > 0 && state[idx].flags & HL_TRANS_CONT != 0 {
+        idx -= 1;
+    }
+    Some(state[idx].idx).filter(|&pat_idx| pat_idx >= 0)
+}
+
+impl SynBlockStore {
+    fn tables(&self) -> Rc<SynTables> {
+        let mut tables = self.tables.borrow_mut();
+        if let Some(tables) = tables.as_ref().filter(|tables| {
+            Rc::ptr_eq(&tables.patterns.0, &self.patterns.0)
+                && Rc::ptr_eq(&tables.clusters.0, &self.clusters.0)
+        }) {
+            return Rc::clone(tables);
+        }
+        Rc::clone(tables.insert(Rc::new(SynTables {
+            patterns: self.patterns.clone(),
+            clusters: self.clusters.clone(),
+            candidates: RefCell::default(),
+        })))
+    }
 }
 
 fn in_id_list(si_idx: Option<usize>, list: &ContList, syn: &SpSyn, flags: i32) -> i32 {
-    if let Some(mut idx) = si_idx
-        && let Some(ref cont_in) = syn.cont_in_list
-        && with_rt(|rt| rt.current_state[idx].flags & HL_MATCH == 0)
-    {
-        let (pat_idx, syn_block) = with_rt(|rt| {
-            while idx > 0 && rt.current_state[idx].flags & HL_TRANS_CONT != 0 {
-                idx -= 1;
-            }
-            (rt.current_state[idx].idx, rt.syn_block)
-        });
-        if pat_idx >= 0 {
-            let (pat_syn, pat_flags) = with_patterns(block_key(syn_block), |pats| {
-                let p = &pats[pat_idx as usize];
-                (p.syn.clone(), p.flags)
-            });
-            if in_id_list_ids(cont_in, &pat_syn, pat_flags) != 0 {
-                return 1;
-            }
-        }
-    }
-    match list {
-        ContList::None => 0,
-        ContList::AllNonContained => i32::from(flags & 1 == 0),
-        ContList::List(ids) => in_id_list_ids(ids, syn, flags),
-    }
+    with_rt(|rt| {
+        let tables = SynTables::of_block(block_key(rt.syn_block));
+        i32::from(tables.in_id_list(&rt.current_state, si_idx, list, syn, flags))
+    })
 }
 
-fn select_keyword(entries: &[KeywordEntry], si_idx: Option<usize>) -> Option<&KeywordEntry> {
-    let (next_list, cont_list) = with_rt(|rt| {
-        (
-            rt.current_next_list.clone(),
-            si_idx.map_or(ContList::None, |idx| {
-                rt.current_state[idx].cont_list.clone()
-            }),
-        )
-    });
-    entries.iter().rev().find(|entry| {
-        if let Some(ref nl) = next_list {
-            in_id_list_ids(nl, &entry.syn, 0) != 0
-        } else if si_idx.is_some() {
-            in_id_list(si_idx, &cont_list, &entry.syn, entry.flags) != 0
-        } else {
-            entry.flags & 1 == 0
-        }
+fn select_keyword<'a>(tables: &SynTables, entries: &'a [KeywordEntry]) -> Option<&'a KeywordEntry> {
+    with_rt(|rt| {
+        entries
+            .iter()
+            .rev()
+            .find(|entry| tables.may_match(rt, &entry.syn, entry.flags))
     })
 }
 #[inline]
@@ -3158,11 +3331,7 @@ fn keyword_match_from_entry(entry: &KeywordEntry, end: i32) -> KeywordMatch {
     }
 }
 
-fn check_keyword_id(
-    line_bytes: &[u8],
-    start: usize,
-    si_idx: Option<usize>,
-) -> Option<KeywordMatch> {
+fn check_keyword_id(line_bytes: &[u8], start: usize, tables: &SynTables) -> Option<KeywordMatch> {
     let (syn_buf, block) = with_rt(|rt| (rt.syn_buf, rt.syn_block));
     let text_bytes = line_bytes.get(start..)?;
     let mut len = 0usize;
@@ -3192,7 +3361,7 @@ fn check_keyword_id(
         store
             .keywords
             .get(key_slice)
-            .and_then(|entries| select_keyword(entries, si_idx))
+            .and_then(|entries| select_keyword(tables, entries))
             .map(|entry| keyword_match_from_entry(entry, end))
     })
     .flatten();
@@ -3209,7 +3378,7 @@ fn check_keyword_id(
         store
             .keywords_ic
             .get(folded_key)
-            .and_then(|entries| select_keyword(entries, si_idx))
+            .and_then(|entries| select_keyword(tables, entries))
             .map(|entry| keyword_match_from_entry(entry, end))
     })
     .flatten()
@@ -3263,7 +3432,6 @@ thread_local! {
     static SYN_TIME_ON: Cell<bool> = const { Cell::new(false) };
     static DID_SYNTAX_ONOFF: Cell<bool> = const { Cell::new(false) };
     static REOVIM_SYNTAX_CHANGEDTICK: Cell<i64> = const { Cell::new(0) };
-    static REOVIM_SYNTAX_DEPTH: Cell<i32> = const { Cell::new(0) };
     static LAST_MATCHGROUP: Cell<i32> = const { Cell::new(0) };
     static SYN_CMDLINEP: Cell<*mut *mut u8> = const { Cell::new(ptr::null_mut()) };
     static EXPAND_WHAT: Cell<i32> = const { Cell::new(0) };
@@ -3617,8 +3785,8 @@ fn syntime_clear() {
         return;
     }
     with_store_mut(block_key(window_block()), |store| {
-        for pat in &mut store.patterns {
-            pat.time.clear();
+        for pat in store.patterns.iter() {
+            pat.time.set(SynTime::default());
         }
     });
 }
@@ -4178,25 +4346,19 @@ fn find_endpos(
     if index < 0 {
         return;
     }
-    let initial_kind = with_patterns(key, |pats| pats[index as usize].kind);
-    if initial_kind != 2 {
+    let tables = SynTables::of_block(key);
+    let patterns = &tables.patterns;
+    if patterns[index as usize].kind != 2 {
         *out.highlight_end = *start;
         return;
     }
-    with_patterns(key, |pats| {
-        while pats[index as usize].kind == 2 {
-            index += 1;
-        }
-    });
-    let skip_idx = with_patterns(key, |pats| {
-        if pats[index as usize].kind == 4 {
-            let s = index;
-            index += 1;
-            Some(s)
-        } else {
-            None
-        }
-    });
+    while patterns[index as usize].kind == 2 {
+        index += 1;
+    }
+    let skip_pat = Some(&patterns[index as usize]).filter(|pat| pat.kind == 4);
+    if skip_pat.is_some() {
+        index += 1;
+    }
     crate::regex::set_ext_in(start_ext.cloned());
     let mut column = start.col;
     let first_end = index;
@@ -4204,23 +4366,11 @@ fn find_endpos(
     let mut m = empty_multi_match();
     let chartab_guard = ChartabGuard::install();
     let mut had_match = false;
-    let pat_len = with_patterns(key, |pats| pats.len() as i32);
     loop {
         let mut best_index = -1;
         index = first_end;
-        while index < pat_len {
-            let mut pat = with_patterns(key, |pats| pats[index as usize].clone());
-            if pat.kind != 3 {
-                break;
-            }
-            let leading = (column - pat.offsets[6]).max(0);
-            m.ic = pat.ic;
-            m.prog = pat.prog.cast();
-            let matched = syn_regexec(&mut m, start.line, leading, &mut pat.time);
-            with_store_mut(key, |store| {
-                store.patterns[index as usize].prog = m.prog.cast();
-                store.patterns[index as usize].time = pat.time;
-            });
+        while let Some(pat) = patterns.get(index as usize).filter(|pat| pat.kind == 3) {
+            let matched = match_syn_pattern(&mut m, pat, start.line, column);
             if matched && (best_index == -1 || m.start[0].col < best.start[0].col) {
                 best_index = index;
                 best.start[0] = m.start[0];
@@ -4231,19 +4381,11 @@ fn find_endpos(
         if best_index == -1 {
             break;
         }
-        if let Some(si) = skip_idx {
-            let mut skip_pat = with_patterns(key, |pats| pats[si as usize].clone());
-            let leading = (column - skip_pat.offsets[6]).max(0);
-            m.ic = skip_pat.ic;
-            m.prog = skip_pat.prog.cast();
-            let matched = syn_regexec(&mut m, start.line, leading, &mut skip_pat.time);
-            with_store_mut(key, |store| {
-                store.patterns[si as usize].prog = m.prog.cast();
-                store.patterns[si as usize].time = skip_pat.time;
-            });
+        if let Some(skip_pat) = skip_pat {
+            let matched = match_syn_pattern(&mut m, skip_pat, start.line, column);
             if matched && m.start[0].col <= best.start[0].col {
                 let mut pos = Pos { line: 0, col: 0 };
-                syn_apply_match_offset(&mut pos, &m, &skip_pat, 1, 1, false);
+                syn_apply_match_offset(&mut pos, &m, skip_pat, 1, 1, false);
                 if pos.line > start.line {
                     break;
                 }
@@ -4255,12 +4397,12 @@ fn find_endpos(
                 continue;
             }
         }
-        let pat = with_patterns(key, |pats| pats[best_index as usize].clone());
-        syn_apply_match_offset(out.match_end, &best, &pat, 1, 1, false);
+        let pat = &patterns[best_index as usize];
+        syn_apply_match_offset(out.match_end, &best, pat, 1, 1, false);
         if out.match_end.line == start.line && out.match_end.col < start.col {
             out.match_end.col = start.col;
         }
-        syn_apply_match_offset(out.end_end, &best, &pat, 3, 1, false);
+        syn_apply_match_offset(out.end_end, &best, pat, 3, 1, false);
         if out.end_end.line == start.line && out.end_end.col < start.col {
             out.end_end.col = start.col;
         }
@@ -4773,15 +4915,16 @@ fn build_syntime_entries(
     let mut total = 0u64;
     let mut total_count = 0i32;
     for pat in patterns {
-        if pat.time.count > 0 {
-            total = total.wrapping_add(pat.time.total);
-            total_count += pat.time.count;
+        let time = pat.time.get();
+        if time.count > 0 {
+            total = total.wrapping_add(time.total);
+            total_count += time.count;
             entries.push(TimeEntry {
-                total: pat.time.total,
-                count: pat.time.count,
-                matched: pat.time.matched,
-                slowest: pat.time.slowest,
-                average: divide(pat.time.total, pat.time.count),
+                total: time.total,
+                count: time.count,
+                matched: time.matched,
+                slowest: time.slowest,
+                average: divide(time.total, time.count),
                 id: i32::from(pat.syn.id),
                 pattern: pat.pattern.clone(),
             });
@@ -5109,15 +5252,16 @@ fn get_syn_pattern(cmd: CmdArg<'_>, at: Option<usize>, pat: &mut SynPattern) -> 
         return None;
     }
     pat.pattern = std::ffi::CString::new(&text[from + 1..end]).ok();
-    pat.prog = pat
+    let prog = pat
         .pattern
         .as_deref()
         .map_or(ptr::null_mut(), compile_syn_pattern);
-    if pat.prog.is_null() {
+    pat.prog.set(prog);
+    if prog.is_null() {
         return None;
     }
     pat.ic = with_window_block(|block| block.ic);
-    pat.time.clear();
+    pat.time.set(SynTime::default());
     let mut end = end + 1;
     end += parse_syn_pattern_offsets(&text[end..], &mut pat.offsets, &mut pat.off_flags);
     let next = cmd.byte(end);
@@ -6298,6 +6442,7 @@ fn syn_current_attr(
     });
     let keywords = !syncing && has_keywords;
     let mut zero: Vec<i32> = Vec::new();
+    let tables = SynTables::of_block(block_key(syn_block));
     let chartab_guard = ChartabGuard::install();
     let mut cur_idx: Option<usize>;
     let mut zero_next = false;
@@ -6310,15 +6455,16 @@ fn syn_current_attr(
         let mut found = false;
         let mut keep_next = false;
         let mut id = 0;
-        let cur_cont_list;
-        (cur_idx, cur_cont_list) = with_rt(|rt| {
-            if let Some(last) = rt.current_state.last() {
-                (Some(rt.current_state.len() - 1), last.cont_list.clone())
-            } else {
-                (None, ContList::None)
-            }
+        let contains;
+        (cur_idx, contains) = with_rt(|rt| {
+            (
+                rt.current_state.len().checked_sub(1),
+                rt.current_state
+                    .last()
+                    .is_none_or(|top| !top.cont_list.is_none()),
+            )
         });
-        if containedin || cur_idx.is_none() || !cur_cont_list.is_none() {
+        if containedin || contains {
             if keywords {
                 // Before this first lookup, only chartab copies and state reads ran.
                 // Subsequent iterations reacquire the line after regexp/callback work.
@@ -6339,7 +6485,7 @@ fn syn_current_attr(
                             };
                             syntax_word_at(line_bytes, head, syn_buf)
                         })
-                    && let Some(kw) = check_keyword_id(line_bytes, col, cur_idx)
+                    && let Some(kw) = check_keyword_id(line_bytes, col, &tables)
                 {
                     id = kw.id;
                     push_current_state(-1);
@@ -6396,66 +6542,40 @@ fn syn_current_attr(
                     });
                 }
             }
-            let pat_len = with_patterns(block_key(syn_block), |pats| pats.len() as i32);
-            if id == 0 && pat_len != 0 {
-                let key = block_key(syn_block);
+            if id == 0 && !tables.patterns.is_empty() {
                 if with_rt(|rt| rt.next_match_idx < 0 || rt.next_match_col < rt.current_col) {
-                    with_rt_mut(|rt| {
+                    let (cur_line_id, cur_lnum, cur_col, candidates) = with_rt_mut(|rt| {
                         rt.next_match_idx = 0;
                         rt.next_match_col = i32::MAX;
+                        (
+                            rt.current_line_id,
+                            rt.current_lnum,
+                            rt.current_col,
+                            tables.start_candidates(rt, syncing, displaying),
+                        )
                     });
-                    for idx in (0..pat_len).rev() {
-                        let mut pat = with_patterns(key, |pats| pats[idx as usize].clone());
-                        if pat.syncing != syncing
-                            || (!displaying && pat.flags & 0x1000 != 0)
-                            || !matches!(pat.kind, 1 | 2)
+                    let mut next_match_col = i32::MAX;
+                    for &idx in candidates.iter() {
+                        let pat = &tables.patterns[idx as usize];
+                        if pat.line_id.get() == cur_line_id && pat.start_col.get() >= next_match_col
                         {
                             continue;
                         }
-                        let current_next_list = with_rt(|rt| rt.current_next_list.clone());
-                        let eligible = if let Some(ref next_ids) = current_next_list {
-                            in_id_list_ids(next_ids, &pat.syn, 0) != 0
-                        } else if cur_idx.is_none() {
-                            pat.flags & 1 == 0
-                        } else {
-                            in_id_list(cur_idx, &cur_cont_list, &pat.syn, pat.flags) != 0
-                        };
-                        if !eligible {
-                            continue;
-                        }
-                        let (cur_line_id, next_match_col, cur_lnum, cur_col) = with_rt(|rt| {
-                            (
-                                rt.current_line_id,
-                                rt.next_match_col,
-                                rt.current_lnum,
-                                rt.current_col,
-                            )
-                        });
-                        if pat.line_id == cur_line_id && pat.start_col >= next_match_col {
-                            continue;
-                        }
-                        let start_column = (cur_col - pat.offsets[6]).max(0);
-                        m.ic = pat.ic;
-                        m.prog = pat.prog.cast();
-                        let matched = syn_regexec(&mut m, cur_lnum, start_column, &mut pat.time);
+                        let idx = idx as i32;
+                        let matched = match_syn_pattern(&mut m, pat, cur_lnum, cur_col);
                         let mut pos = Pos { line: 0, col: 0 };
                         let start_col = if !matched {
                             i32::MAX
                         } else {
-                            syn_apply_match_offset(&mut pos, &m, &pat, 0, -1, true);
+                            syn_apply_match_offset(&mut pos, &m, pat, 0, -1, true);
                             if pos.line > cur_lnum {
                                 i32::MAX
                             } else {
                                 pos.col
                             }
                         };
-                        with_store_mut(key, |store| {
-                            let slot = &mut store.patterns[idx as usize];
-                            slot.line_id = cur_line_id;
-                            slot.prog = m.prog.cast();
-                            slot.time = pat.time;
-                            slot.start_col = start_col;
-                        });
+                        pat.line_id.set(cur_line_id);
+                        pat.start_col.set(start_col);
                         if !matched || pos.line > cur_lnum {
                             continue;
                         }
@@ -6478,8 +6598,8 @@ fn syn_current_attr(
                         let mut end = m.end[0];
                         let mut hl_start = Pos { line: 0, col: 0 };
                         let mut eos = Pos { line: 0, col: 0 };
-                        syn_apply_match_offset(&mut hl_start, &m, &pat, 2, -1, true);
-                        syn_apply_match_offset(&mut eos, &m, &pat, 4, 0, false);
+                        syn_apply_match_offset(&mut hl_start, &m, pat, 2, -1, true);
+                        syn_apply_match_offset(&mut eos, &m, pat, 4, 0, false);
                         external = crate::regex::take_ext_out();
                         let mut flags = 0;
                         let mut eoe = Pos { line: 0, col: 0 };
@@ -6503,8 +6623,8 @@ fn syn_current_attr(
                                 continue;
                             }
                         } else if pat.kind == 1 {
-                            syn_apply_match_offset(&mut hl_end, &m, &pat, 3, 0, false);
-                            syn_apply_match_offset(&mut end, &m, &pat, 1, 0, false);
+                            syn_apply_match_offset(&mut hl_end, &m, pat, 3, 0, false);
+                            syn_apply_match_offset(&mut end, &m, pat, 1, 0, false);
                             if end.line == cur_lnum && end.col + i32::from(syncing) < start {
                                 if m.start[0].col == m.end[0].col {
                                     syn_hf::set_try_next_column(true);
@@ -6516,6 +6636,7 @@ fn syn_current_attr(
                             hl_start.col = start;
                         }
                         clamp_pos_zero(&mut hl_end, end);
+                        next_match_col = start;
                         let old_ext = with_rt_mut(|rt| {
                             rt.next_match_idx = idx;
                             rt.next_match_col = start;
@@ -6541,13 +6662,13 @@ fn syn_current_attr(
                     )
                 });
                 if next_match_idx >= 0 && next_match_col == cur_col {
-                    let pat = with_patterns(key, |pats| pats[next_match_idx as usize].clone());
+                    let pat = &tables.patterns[next_match_idx as usize];
                     if m_endpos.line == cur_lnum
                         && m_endpos.col == cur_col
                         && pat.next_list.is_some()
                     {
                         with_rt_mut(|rt| {
-                            rt.current_next_list = pat.next_list;
+                            rt.current_next_list = pat.next_list.clone();
                             rt.current_next_flags = pat.flags;
                             rt.next_match_idx = -1;
                         });
@@ -7059,8 +7180,8 @@ mod tests {
             cchar: 0,
             ic: 0,
             sync_idx: 0,
-            line_id: 0,
-            start_col: 0,
+            line_id: Cell::new(0),
+            start_col: Cell::new(0),
             cont_list: None,
             next_list: None,
             syn: SpSyn {
@@ -7069,13 +7190,8 @@ mod tests {
                 cont_in_list: None,
             },
             pattern: None,
-            prog: ptr::null_mut(),
-            time: SynTime {
-                total: 0,
-                slowest: 0,
-                count: 0,
-                matched: 0,
-            },
+            prog: Cell::new(ptr::null_mut()),
+            time: Cell::default(),
         }
     }
 
@@ -7453,27 +7569,27 @@ mod tests {
 
     #[test]
     fn build_syntime_entries_filters_zero_counts_sums_and_sorts_desc() {
-        let mut p0 = blank_syn_pattern(10, 0, 0);
-        p0.time = SynTime {
+        let p0 = blank_syn_pattern(10, 0, 0);
+        p0.time.set(SynTime {
             total: 50,
             slowest: 30,
             count: 2,
             matched: 1,
-        };
-        let mut p1 = blank_syn_pattern(20, 0, 0);
-        p1.time = SynTime {
+        });
+        let p1 = blank_syn_pattern(20, 0, 0);
+        p1.time.set(SynTime {
             total: 0,
             slowest: 0,
             count: 0,
             matched: 0,
-        };
-        let mut p2 = blank_syn_pattern(30, 0, 0);
-        p2.time = SynTime {
+        });
+        let p2 = blank_syn_pattern(30, 0, 0);
+        p2.time.set(SynTime {
             total: 200,
             slowest: 120,
             count: 4,
             matched: 3,
-        };
+        });
 
         let (entries, total, total_count) =
             build_syntime_entries(&[p0, p1, p2], |t, c| t / c as u64);
@@ -7682,8 +7798,8 @@ mod tests {
             cchar: 0,
             ic: 0,
             sync_idx: 0,
-            line_id: 0,
-            start_col: 0,
+            line_id: Cell::new(0),
+            start_col: Cell::new(0),
             cont_list: None,
             next_list: None,
             syn: SpSyn {
@@ -7692,13 +7808,13 @@ mod tests {
                 cont_in_list: None,
             },
             pattern: None,
-            prog: core::ptr::null_mut(),
-            time: SynTime {
+            prog: Cell::new(core::ptr::null_mut()),
+            time: Cell::new(SynTime {
                 total: 0,
                 slowest: 0,
                 count: 0,
                 matched: 0,
-            },
+            }),
         };
         let patterns = [mk_pat(12, 2), mk_pat(12, 1), mk_pat(12, 2)];
         assert_eq!(find_sync_region_pattern_idx(&patterns, 12), Some(2));
@@ -7728,8 +7844,8 @@ mod tests {
             cchar: 0,
             ic: 0,
             sync_idx,
-            line_id: 0,
-            start_col: 0,
+            line_id: Cell::new(0),
+            start_col: Cell::new(0),
             cont_list: None,
             next_list: None,
             syn: SpSyn {
@@ -7738,13 +7854,13 @@ mod tests {
                 cont_in_list: None,
             },
             pattern: None,
-            prog: core::ptr::null_mut(),
-            time: SynTime {
+            prog: Cell::new(core::ptr::null_mut()),
+            time: Cell::new(SynTime {
                 total: 0,
                 slowest: 0,
                 count: 0,
                 matched: 0,
-            },
+            }),
         };
         let mut pats = [
             mk_pat(10, 0, -1),
@@ -7780,7 +7896,7 @@ mod tests {
         assert!(pat.next_list.is_none());
         assert!(pat.pattern.is_none());
         assert!(pat.pattern_bytes().is_empty());
-        assert!(pat.prog.is_null());
+        assert!(pat.prog.get().is_null());
         assert!(pat.syn.cont_in_list.is_none());
 
         let pat_with_str = SynPattern {
@@ -7862,7 +7978,7 @@ mod tests {
             assert_eq!(entries.len(), 2);
             assert_eq!(entries[0].syn.id, 1);
             assert_eq!(entries[1].syn.id, 2);
-            select_keyword(entries, None).map(|e| e.syn.id)
+            select_keyword(&store.tables(), entries).map(|e| e.syn.id)
         })
         .flatten();
         assert_eq!(selected_top, Some(1));
@@ -7871,7 +7987,11 @@ mod tests {
         add_keyword(&mut block, b"if", 3, 0, None, None, 0);
         assert_eq!(block.keywords.used, 4);
         let selected_lifo = with_store(key, |store| {
-            select_keyword(store.keywords.get(b"if".as_slice()).unwrap(), None).map(|e| e.syn.id)
+            select_keyword(
+                &store.tables(),
+                store.keywords.get(b"if".as_slice()).unwrap(),
+            )
+            .map(|e| e.syn.id)
         })
         .flatten();
         assert_eq!(selected_lifo, Some(3));
@@ -7885,7 +8005,10 @@ mod tests {
             let entries = store.keywords.get(b"if".as_slice()).unwrap();
             let ids: Vec<i16> = entries.iter().map(|e| e.syn.id).collect();
             assert_eq!(ids, vec![2, 3]);
-            assert_eq!(select_keyword(entries, None).map(|e| e.syn.id), Some(3));
+            assert_eq!(
+                select_keyword(&store.tables(), entries).map(|e| e.syn.id),
+                Some(3)
+            );
         });
 
         // `syn_stack_free_block` must preserve keyword tables even when patterns/clusters are empty.
