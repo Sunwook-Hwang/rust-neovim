@@ -98,6 +98,11 @@ enum UserDataStore {
     },
 }
 
+/// The values are not ones the store holds or compares exactly as Lua does. It stores nothing, raises
+/// nothing and gives no answer: `vim/diagnostic.lua` runs the Lua code of nvim on them instead, which
+/// has nvim's results and nvim's errors, in nvim's order.
+struct Declined;
+
 struct StoredDiagnostic {
     bufnr: i32,
     namespace: i64,
@@ -116,8 +121,6 @@ struct StoredDiagnostic {
     extmark_id: u32,
     user_data: UserDataStore,
     extra_ref: i32,
-    /// A position is not an `i32`: its number is in the table of `extra_ref`.
-    inexact_position: bool,
     mt_ref: i32,
     /// Raw non-number, non-string truthy `severity` (upstream `to_severity` passes it through).
     severity_ref: i32,
@@ -143,7 +146,6 @@ impl StoredDiagnostic {
             extmark_id: 0,
             user_data: UserDataStore::None,
             extra_ref: LUA_NOREF,
-            inexact_position: false,
             mt_ref: LUA_NOREF,
             severity_ref: LUA_NOREF,
         }
@@ -235,10 +237,6 @@ fn place_location_extmarks(
 ) -> bool {
     if diags.is_empty() {
         return true;
-    }
-    // The caller places them in Lua, where a number that is no integer raises nvim's error.
-    if diags.iter().any(|d| d.inexact_position) {
-        return false;
     }
     let mut ids = Vec::with_capacity(diags.len());
     if !set_diag_location_extmarks(bufnr, loc_ns, coords, &mut ids) {
@@ -401,7 +399,7 @@ pub(super) fn maybe_inject_diag_changed_data(lua: LuaStack, tbl_idx: i32) {
     lua.create_table(cap.min(i32::MAX as usize) as i32, 0);
     let diags_tbl = lua.get_top();
 
-    let res: Result<(), String> = STORE.with(|cell| {
+    let res: Result<(), Declined> = STORE.with(|cell| {
         let store = cell.borrow();
         if let Some(ns_map) = store.bufs.get(&hook.bufnr)
             && let Some(ns_store) = ns_map.get(&hook.namespace)
@@ -493,20 +491,6 @@ fn parse_severity_str(s: &[u8]) -> Option<i32> {
 }
 
 /// Lua type name for `lua_type()` codes, as produced by `type()` / `vim.validate`.
-fn lua_type_name(t: i32) -> &'static str {
-    match t {
-        LUA_TNIL => "nil",
-        LUA_TBOOLEAN => "boolean",
-        LUA_TLIGHTUSERDATA | LUA_TUSERDATA => "userdata",
-        LUA_TNUMBER => "number",
-        LUA_TSTRING => "string",
-        LUA_TTABLE => "table",
-        6 => "function",
-        LUA_TTHREAD => "thread",
-        _ => "cdata",
-    }
-}
-
 fn parse_encoding_bytes(s: &[u8]) -> Option<OffsetEncoding> {
     match s {
         b"utf-8" => Some(OffsetEncoding::Utf8),
@@ -539,54 +523,13 @@ fn apply_diag_known_field(
     d: &mut StoredDiagnostic,
     seen: &mut u16,
     kbytes: &[u8],
-) -> Result<bool, String> {
+) -> Result<bool, Declined> {
     let vtype = lua.type_at(-1);
     match kbytes {
-        b"lnum" => {
-            if vtype == LUA_TNIL {
-                return Ok(true);
-            }
-            if vtype != LUA_TNUMBER {
-                return Err(format!(
-                    "diagnostic.lnum: expected number, got {}",
-                    lua_type_name(vtype)
-                ));
-            }
-            *seen |= SEEN_LNUM;
-            Ok(store_position(lua, &mut d.lnum, &mut d.inexact_position))
-        }
-        b"col" => {
-            if vtype == LUA_TNUMBER {
-                *seen |= SEEN_COL;
-                Ok(store_position(lua, &mut d.col, &mut d.inexact_position))
-            } else {
-                // Upstream `norm_diag`: `d.col = d.col or 0`, so both `nil` and `false` normalize
-                // to the default `0` rather than surviving as extra keys.
-                Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
-            }
-        }
-        b"end_lnum" => {
-            if vtype == LUA_TNUMBER {
-                *seen |= SEEN_END_LNUM;
-                Ok(store_position(
-                    lua,
-                    &mut d.end_lnum,
-                    &mut d.inexact_position,
-                ))
-            } else {
-                // Upstream `norm_diag`: `d.end_lnum = d.end_lnum or d.lnum`.
-                Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
-            }
-        }
-        b"end_col" => {
-            if vtype == LUA_TNUMBER {
-                *seen |= SEEN_END_COL;
-                Ok(store_position(lua, &mut d.end_col, &mut d.inexact_position))
-            } else {
-                // Upstream `norm_diag`: `d.end_col = d.end_col or d.col or 0`.
-                Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
-            }
-        }
+        b"lnum" => store_position(lua, &mut d.lnum, seen, SEEN_LNUM),
+        b"col" => store_position(lua, &mut d.col, seen, SEEN_COL),
+        b"end_lnum" => store_position(lua, &mut d.end_lnum, seen, SEEN_END_LNUM),
+        b"end_col" => store_position(lua, &mut d.end_col, seen, SEEN_END_COL),
         b"severity" => {
             *seen |= SEEN_SEVERITY;
             match vtype {
@@ -595,6 +538,9 @@ fn apply_diag_known_field(
                     let num = lua.to_number(-1);
                     if let Some(sev) = exact_i32_severity(num) {
                         d.severity = sev;
+                    } else if num.is_nan() {
+                        // No table key: counting it raises in Lua.
+                        return Err(Declined);
                     } else {
                         lua.push_value(-1);
                         d.severity_ref = store.make_ref(lua);
@@ -606,8 +552,7 @@ fn apply_diag_known_field(
                     if let Some(sev) = parse_severity_str(sb) {
                         d.severity = sev;
                     } else {
-                        let bad = String::from_utf8_lossy(sb).into_owned();
-                        return Err(format!("Invalid severity: {bad}"));
+                        return Err(Declined);
                     }
                 }
                 // Upstream: `d.severity and to_severity(d.severity) or ERROR`; `false` maps
@@ -721,51 +666,28 @@ fn apply_diag_known_field(
     }
 }
 
+/// Stores the value on top of the stack as an optional position. Upstream `norm_diag` replaces `nil`
+/// and `false` by a default; only a number that is an `i32` has a slot here.
+fn store_position(
+    lua: LuaStack,
+    slot: &mut i32,
+    seen: &mut u16,
+    flag: u16,
+) -> Result<bool, Declined> {
+    match lua.type_at(-1) {
+        LUA_TNUMBER => {
+            *slot = lua.exact_i32(-1).ok_or(Declined)?;
+            *seen |= flag;
+            Ok(true)
+        }
+        LUA_TNIL => Ok(true),
+        LUA_TBOOLEAN if !lua.to_bool(-1) => Ok(true),
+        _ => Err(Declined),
+    }
+}
+
 /// Parses a single Lua diagnostic table at `tbl_idx` into `StoredDiagnostic`, appending string
 /// bytes into `arena`.
-/// Stores the number on top of the stack as a position. One that is not an `i32` is stored as the
-/// nearest `i32` for sorting and drawing, and `false` is returned: the caller keeps the number itself
-/// as an extra key, which wins over the stored position whenever Lua gets the diagnostic.
-fn store_position(lua: LuaStack, slot: &mut i32, inexact: &mut bool) -> bool {
-    *slot = lua.to_number(-1) as i32;
-    let exact = lua.exact_i32(-1).is_some();
-    *inexact |= !exact;
-    exact
-}
-
-/// Pushes the number `d` was given for `field`, or the stored position when that is exact.
-fn push_position(lua: LuaStack, d: &StoredDiagnostic, field: &[u8], stored: i32) {
-    let top = lua.get_top();
-    if d.inexact_position {
-        lua.raw_geti(LUA_REGISTRYINDEX, d.extra_ref);
-        lua.push_bytes(field);
-        lua.raw_get(top + 1);
-        if lua.type_at(-1) == LUA_TNUMBER {
-            lua.remove(top + 1);
-            return;
-        }
-        lua.set_top(top);
-    }
-    lua.push_integer(stored as isize);
-}
-
-/// `norm_diag()` copies `lnum`/`col` to an absent end position: an exact number kept as an extra key
-/// is copied too.
-fn copy_extra_position(lua: LuaStack, extra_ref: i32, from: &[u8], to: &[u8]) {
-    if extra_ref == LUA_NOREF {
-        return;
-    }
-    let top = lua.get_top();
-    lua.raw_geti(LUA_REGISTRYINDEX, extra_ref);
-    lua.push_bytes(to);
-    lua.push_bytes(from);
-    lua.raw_get(top + 1);
-    if lua.type_at(-1) == LUA_TNUMBER {
-        lua.raw_set(top + 1);
-    }
-    lua.set_top(top);
-}
-
 fn parse_diagnostic_table(
     lua: LuaStack,
     store: &mut DiagnosticStore,
@@ -774,7 +696,7 @@ fn parse_diagnostic_table(
     bufnr: i32,
     namespace: i64,
     tbl_idx: i32,
-) -> Result<StoredDiagnostic, String> {
+) -> Result<StoredDiagnostic, Declined> {
     let base_top = lua.get_top();
     let mut d = StoredDiagnostic::new(bufnr, namespace);
     let mut seen: u16 = 0;
@@ -791,10 +713,10 @@ fn parse_diagnostic_table(
             let kbytes = lua.bytes_at(-2);
             match apply_diag_known_field(lua, store, arena, last_src, &mut d, &mut seen, kbytes) {
                 Ok(known) => known,
-                Err(e) => {
+                Err(Declined) => {
                     lua.set_top(base_top);
                     store.unref_diag(lua, &mut d);
-                    return Err(e);
+                    return Err(Declined);
                 }
             }
         } else {
@@ -838,12 +760,12 @@ fn parse_diagnostic_table(
             }
             lua.get_field(tbl_idx, cname);
             if lua.type_at(-1) != LUA_TNIL
-                && let Err(e) =
+                && let Err(Declined) =
                     apply_diag_known_field(lua, store, arena, last_src, &mut d, &mut seen, kbytes)
             {
                 lua.set_top(base_top);
                 store.unref_diag(lua, &mut d);
-                return Err(e);
+                return Err(Declined);
             }
             lua.set_top(base_top);
         }
@@ -853,18 +775,16 @@ fn parse_diagnostic_table(
 
     if seen & SEEN_LNUM == 0 {
         store.unref_diag(lua, &mut d);
-        return Err("diagnostic.lnum: expected number, got nil".to_owned());
+        return Err(Declined);
     }
     if seen & SEEN_COL == 0 {
         d.col = 0;
     }
     if seen & SEEN_END_LNUM == 0 {
         d.end_lnum = d.lnum;
-        copy_extra_position(lua, d.extra_ref, b"lnum", b"end_lnum");
     }
     if seen & SEEN_END_COL == 0 {
         d.end_col = d.col;
-        copy_extra_position(lua, d.extra_ref, b"col", b"end_col");
     }
     Ok(d)
 }
@@ -910,9 +830,7 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         || lua.type_at(4) != LUA_TTABLE
     {
         lua.push_bool(false);
-        lua.push_bool(false);
-        lua.push_nil();
-        return 3;
+        return 1;
     }
     let bufnr = lua.to_integer(1) as i32;
     let namespace = lua.to_integer(2) as i64;
@@ -933,7 +851,7 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         Vec::new()
     };
 
-    let parse_res: Result<(), String> = STORE.with(|cell| {
+    let parse_res: Result<(), Declined> = STORE.with(|cell| {
         let mut store = cell.borrow_mut();
         store.ensure_state(lua.as_ptr());
         let plain_list = is_plain_table_lua(lua, 4);
@@ -943,16 +861,7 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
             if etype != LUA_TTABLE {
                 lua.set_top(-2);
                 store.unref_vec(lua, &mut parsed);
-                // Upstream `norm_diag` indexes `d.lnum` directly: strings index the string
-                // library (nil), everything else raises LuaJIT's index error.
-                return Err(if etype == LUA_TSTRING {
-                    "diagnostic.lnum: expected number, got nil".to_owned()
-                } else {
-                    format!(
-                        "attempt to index local 'd' (a {} value)",
-                        lua_type_name(etype)
-                    )
-                });
+                return Err(Declined);
             }
             let tbl_idx = lua.get_top();
             match parse_diagnostic_table(
@@ -970,10 +879,10 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
                     }
                     parsed.push(d);
                 }
-                Err(e) => {
+                Err(Declined) => {
                     lua.set_top(-2);
                     store.unref_vec(lua, &mut parsed);
-                    return Err(e);
+                    return Err(Declined);
                 }
             }
             lua.set_top(-2);
@@ -981,11 +890,14 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         Ok(())
     });
 
-    if let Err(err_msg) = parse_res {
+    if parse_res.is_err() {
         lua.push_bool(false);
-        lua.push_bool(false);
-        lua.push_bytes(err_msg.as_bytes());
-        return 3;
+        return 1;
+    }
+    // The marks of the old list go only once the new list is accepted.
+    if lua.type_at(6) == 6 {
+        lua.push_value(6);
+        lua.call(0, 0);
     }
 
     let extmarks_placed = location_ns
@@ -1026,13 +938,13 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
             }
             table_set(lua, -3, plain_elem);
             lua.push_value(k_col);
-            push_position(lua, d, b"col", d.col);
+            lua.push_integer(d.col as isize);
             table_set(lua, -3, plain_elem);
             lua.push_value(k_elnum);
-            push_position(lua, d, b"end_lnum", d.end_lnum);
+            lua.push_integer(d.end_lnum as isize);
             table_set(lua, -3, plain_elem);
             lua.push_value(k_ecol);
-            push_position(lua, d, b"end_col", d.end_col);
+            lua.push_integer(d.end_col as isize);
             table_set(lua, -3, plain_elem);
             if extmarks_placed && d.extmark_id != 0 {
                 lua.push_value(k_eid);
@@ -1099,7 +1011,6 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
 
     lua.push_bool(true);
     lua.push_bool(extmarks_placed);
-    lua.push_nil();
     lua.push_bool(is_simple);
     if push_ids {
         lua.create_table(ids_snapshot.len() as i32, 0);
@@ -1111,7 +1022,7 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         lua.push_nil();
     }
     lua.push_bool(needs_convert);
-    6
+    5
 }
 
 /// Fast path for `vim.lsp.diagnostic.on_publish_diagnostics`: converts LSP `lsp.Diagnostic[]`
@@ -2100,19 +2011,14 @@ extern "C-unwind" fn diag_show_bulk(lua: LuaStack) -> i32 {
     4
 }
 
-enum RangeBound {
-    Num(f64),
-    NonNum(i32),
-}
-
 enum SeverityFilter {
     Any,
     ExactNum(f64),
     /// Stack index holding a truthy non-number, non-string, non-table severity filter.
     ExactRef(i32),
     Range {
-        min: RangeBound,
-        max: RangeBound,
+        min: f64,
+        max: f64,
     },
     Set {
         nums: Vec<f64>,
@@ -2122,7 +2028,7 @@ enum SeverityFilter {
 }
 
 impl SeverityFilter {
-    fn matches_entry(&self, lua: LuaStack, d: &StoredDiagnostic) -> Result<bool, String> {
+    fn matches_entry(&self, lua: LuaStack, d: &StoredDiagnostic) -> Result<bool, Declined> {
         match self {
             SeverityFilter::Any => Ok(true),
             SeverityFilter::ExactNum(want) => {
@@ -2146,55 +2052,15 @@ impl SeverityFilter {
                 }
             }
             SeverityFilter::Range { min, max } => {
-                let d_num = if d.severity_ref == LUA_NOREF {
-                    Ok(d.severity as f64)
+                let severity = if d.severity_ref == LUA_NOREF {
+                    d.severity as f64
                 } else {
                     lua.raw_geti(LUA_REGISTRYINDEX, d.severity_ref);
-                    let dt = lua.type_at(-1);
-                    let res = if dt == LUA_TNUMBER {
-                        Ok(lua.to_number(-1))
-                    } else {
-                        Err(dt)
-                    };
+                    let number = (lua.type_at(-1) == LUA_TNUMBER).then(|| lua.to_number(-1));
                     lua.set_top(-2);
-                    res
+                    number.ok_or(Declined)?
                 };
-                let d_val = match d_num {
-                    Ok(v) => v,
-                    Err(dt) => {
-                        let mt = match min {
-                            RangeBound::Num(_) => LUA_TNUMBER,
-                            RangeBound::NonNum(t) => *t,
-                        };
-                        return Err(format!(
-                            "attempt to compare {} with {}",
-                            lua_type_name(dt),
-                            lua_type_name(mt)
-                        ));
-                    }
-                };
-                let min_val = match min {
-                    RangeBound::Num(v) => *v,
-                    RangeBound::NonNum(t) => {
-                        return Err(format!(
-                            "attempt to compare number with {}",
-                            lua_type_name(*t)
-                        ));
-                    }
-                };
-                if d_val.partial_cmp(&min_val).is_none_or(|ord| ord.is_gt()) {
-                    return Ok(false);
-                }
-                let max_val = match max {
-                    RangeBound::Num(v) => *v,
-                    RangeBound::NonNum(t) => {
-                        return Err(format!(
-                            "attempt to compare number with {}",
-                            lua_type_name(*t)
-                        ));
-                    }
-                };
-                Ok(d_val >= max_val)
+                Ok(severity <= *min && severity >= *max)
             }
             SeverityFilter::Set { nums, ref_tbl } => {
                 if d.severity_ref == LUA_NOREF {
@@ -2223,15 +2089,9 @@ impl SeverityFilter {
     }
 }
 
-enum LnumFilter {
-    Any,
-    Num(f64),
-    InvalidType(i32),
-}
-
 struct QueryOpts {
     namespaces: Option<Vec<i64>>,
-    lnum: LnumFilter,
+    lnum: Option<f64>,
     severity: SeverityFilter,
     enabled: Option<bool>,
 }
@@ -2244,25 +2104,23 @@ fn exact_i64(num: f64) -> Option<i64> {
     }
 }
 
-fn parse_severity_bound(lua: LuaStack, idx: i32) -> Result<Option<RangeBound>, String> {
+fn parse_severity_bound(lua: LuaStack, idx: i32) -> Result<Option<f64>, Declined> {
     match lua.type_at(idx) {
         LUA_TNIL => Ok(None),
         LUA_TBOOLEAN if !lua.to_bool(idx) => Ok(None),
-        LUA_TNUMBER => Ok(Some(RangeBound::Num(lua.to_number(idx)))),
+        LUA_TNUMBER => Ok(Some(lua.to_number(idx))),
         LUA_TSTRING => {
-            let sb = lua.bytes_at(idx);
-            parse_severity_str(sb)
-                .map(|v| Some(RangeBound::Num(v as f64)))
-                .ok_or_else(|| format!("Invalid severity: {}", String::from_utf8_lossy(sb)))
+            let severity = parse_severity_str(lua.bytes_at(idx)).ok_or(Declined)?;
+            Ok(Some(severity as f64))
         }
-        other => Ok(Some(RangeBound::NonNum(other))),
+        _ => Err(Declined),
     }
 }
 
-fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
+fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, Declined> {
     let mut q = QueryOpts {
         namespaces: None,
-        lnum: LnumFilter::Any,
+        lnum: None,
         severity: SeverityFilter::Any,
         enabled: None,
     };
@@ -2303,12 +2161,9 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
             }
             q.namespaces = Some(v);
         }
-        other => {
+        _ => {
             lua.set_top(base);
-            return Err(format!(
-                "bad argument #1 to 'ipairs' (table expected, got {})",
-                lua_type_name(other)
-            ));
+            return Err(Declined);
         }
     }
     lua.set_top(base);
@@ -2318,10 +2173,11 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
         LUA_TNIL => {}
         LUA_TBOOLEAN if !lua.to_bool(-1) => {}
         LUA_TNUMBER => {
-            q.lnum = LnumFilter::Num(lua.to_number(-1));
+            q.lnum = Some(lua.to_number(-1));
         }
-        other => {
-            q.lnum = LnumFilter::InvalidType(other);
+        _ => {
+            lua.set_top(base);
+            return Err(Declined);
         }
     }
     lua.set_top(base);
@@ -2353,9 +2209,8 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
                     lua.set_top(base);
                 }
                 None => {
-                    let bad = String::from_utf8_lossy(sb).into_owned();
                     lua.set_top(base);
-                    return Err(format!("Invalid severity: {bad}"));
+                    return Err(Declined);
                 }
             }
         }
@@ -2369,8 +2224,8 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
             lua.set_top(sev_tbl);
             if min_v.is_some() || max_v.is_some() {
                 q.severity = SeverityFilter::Range {
-                    min: min_v.unwrap_or(RangeBound::Num(4.0)),
-                    max: max_v.unwrap_or(RangeBound::Num(1.0)),
+                    min: min_v.unwrap_or(4.0),
+                    max: max_v.unwrap_or(1.0),
                 };
                 lua.set_top(base);
             } else {
@@ -2390,7 +2245,7 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
                             let n = lua.to_number(-1);
                             if n.is_nan() {
                                 lua.set_top(base);
-                                return Err("table index is NaN".to_owned());
+                                return Err(Declined);
                             }
                             nums.push(n);
                             lua.set_top(-2);
@@ -2403,15 +2258,14 @@ fn parse_query_opts(lua: LuaStack, opts_idx: i32) -> Result<QueryOpts, String> {
                                     lua.set_top(-2);
                                 }
                                 None => {
-                                    let bad = String::from_utf8_lossy(sb).into_owned();
                                     lua.set_top(base);
-                                    return Err(format!("Invalid severity: {bad}"));
+                                    return Err(Declined);
                                 }
                             }
                         }
                         LUA_TBOOLEAN if !lua.to_bool(-1) => {
                             lua.set_top(base);
-                            return Err("assertion failed!".to_owned());
+                            return Err(Declined);
                         }
                         _ => {
                             let tbl_slot = match ref_tbl {
@@ -2461,9 +2315,9 @@ fn push_deepcopy_value(
     vim_nil_idx: i32,
     seen_idx: i32,
     depth: u32,
-) -> Result<(), String> {
+) -> Result<(), Declined> {
     if !lua.check_stack(16) {
-        return Err("Lua stack overflow during deepcopy".to_owned());
+        return Err(Declined);
     }
     let vt = lua.type_at(val_idx);
     match vt {
@@ -2532,10 +2386,10 @@ fn push_deepcopy_value(
                 lua.push_value(vim_nil_idx);
                 Ok(())
             } else {
-                Err("Cannot deepcopy object of type userdata".to_owned())
+                Err(Declined)
             }
         }
-        LUA_TTHREAD => Err("Cannot deepcopy object of type thread".to_owned()),
+        LUA_TTHREAD => Err(Declined),
         _ => {
             lua.push_value(val_idx);
             Ok(())
@@ -2642,7 +2496,7 @@ fn push_stored_diagnostic(
     keys: &KeySlots,
     clamp_max_line: Option<i32>,
     deepcopy_ud: bool,
-) -> Result<(), String> {
+) -> Result<(), Declined> {
     let mut lnum = d.lnum;
     let mut end_lnum = d.end_lnum;
     let mut col = d.col;
@@ -2961,14 +2815,13 @@ fn check_enabled(
     bufnr: i32,
     ns: i64,
     want: bool,
-) -> Result<bool, String> {
+) -> Result<bool, Declined> {
     lua.push_value(fn_idx);
     lua.push_integer(bufnr as isize);
     lua.push_integer(ns as isize);
     if lua.pcall(2, 1, 0) != 0 {
-        let msg = String::from_utf8_lossy(lua.bytes_at(-1)).into_owned();
         lua.set_top(-2);
-        return Err(msg);
+        return Err(Declined);
     }
     let is_en = lua.to_bool(-1);
     lua.set_top(-2);
@@ -2984,9 +2837,7 @@ extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
     };
     let q = match parse_query_opts(lua, 2) {
         Ok(q) => q,
-        Err(e) => {
-            lua.raise_error(&e);
-        }
+        Err(Declined) => return 0,
     };
     let clamp = lua.to_bool(3);
     let deepcopy_ud = lua.to_bool(4);
@@ -3051,16 +2902,14 @@ extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
             match check_enabled(lua, 5, b, ns, want_enabled) {
                 Ok(true) => active_pairs.push((b, ns)),
                 Ok(false) => {}
-                Err(e) => {
-                    lua.raise_error(&e);
-                }
+                Err(Declined) => return 0,
             }
         }
     } else {
         active_pairs = candidate_pairs;
     }
 
-    let res: Result<(), String> = STORE.with(|cell| {
+    let res: Result<(), Declined> = STORE.with(|cell| {
         let store = cell.borrow();
         let mut clamp_cache: BTreeMap<i32, Option<i32>> = BTreeMap::new();
         for (b, ns) in active_pairs {
@@ -3081,19 +2930,10 @@ extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
                 if !q.severity.matches_entry(lua, d)? {
                     continue;
                 }
-                match q.lnum {
-                    LnumFilter::Any => {}
-                    LnumFilter::Num(want_lnum) => {
-                        if !(want_lnum >= d.lnum as f64 && want_lnum <= d.end_lnum as f64) {
-                            continue;
-                        }
-                    }
-                    LnumFilter::InvalidType(t) => {
-                        return Err(format!(
-                            "attempt to compare {} with number",
-                            lua_type_name(t)
-                        ));
-                    }
+                if q.lnum
+                    .is_some_and(|l| !(l >= d.lnum as f64 && l <= d.end_lnum as f64))
+                {
+                    continue;
                 }
                 push_stored_diagnostic(
                     lua,
@@ -3110,8 +2950,8 @@ extern "C-unwind" fn diag_get(lua: LuaStack) -> i32 {
         Ok(())
     });
 
-    if let Err(e) = res {
-        lua.raise_error(&e);
+    if let Err(Declined) = res {
+        return 0;
     }
 
     1
@@ -3126,9 +2966,7 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
     };
     let q = match parse_query_opts(lua, 2) {
         Ok(q) => q,
-        Err(e) => {
-            lua.raise_error(&e);
-        }
+        Err(Declined) => return 0,
     };
     let has_enabled_fn = lua.type_at(3) == 6;
 
@@ -3169,9 +3007,7 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
             match check_enabled(lua, 3, b, ns, want_enabled) {
                 Ok(true) => active_pairs.push((b, ns)),
                 Ok(false) => {}
-                Err(e) => {
-                    lua.raise_error(&e);
-                }
+                Err(Declined) => return 0,
             }
         }
     } else {
@@ -3180,7 +3016,7 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
 
     let mut counts: BTreeMap<i32, i64> = BTreeMap::new();
     let mut ref_counts: Vec<i32> = Vec::new();
-    let res: Result<(), String> = STORE.with(|cell| {
+    let res: Result<(), Declined> = STORE.with(|cell| {
         let store = cell.borrow();
         for (b, ns) in active_pairs {
             let Some(ns_map) = store.bufs.get(&b) else {
@@ -3193,19 +3029,10 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
                 if !q.severity.matches_entry(lua, d)? {
                     continue;
                 }
-                match q.lnum {
-                    LnumFilter::Any => {}
-                    LnumFilter::Num(want_lnum) => {
-                        if !(want_lnum >= d.lnum as f64 && want_lnum <= d.end_lnum as f64) {
-                            continue;
-                        }
-                    }
-                    LnumFilter::InvalidType(t) => {
-                        return Err(format!(
-                            "attempt to compare {} with number",
-                            lua_type_name(t)
-                        ));
-                    }
+                if q.lnum
+                    .is_some_and(|l| !(l >= d.lnum as f64 && l <= d.end_lnum as f64))
+                {
+                    continue;
                 }
                 if d.severity_ref != LUA_NOREF {
                     ref_counts.push(d.severity_ref);
@@ -3217,8 +3044,8 @@ extern "C-unwind" fn diag_count(lua: LuaStack) -> i32 {
         Ok(())
     });
 
-    if let Err(e) = res {
-        lua.raise_error(&e);
+    if let Err(Declined) = res {
+        return 0;
     }
 
     // Allocate array part for standard severities 1..=4 so `pairs(counts)`
@@ -4229,14 +4056,5 @@ mod tests {
         assert!(lnum_in_vp_ranges(20, &ranges));
         assert!(!lnum_in_vp_ranges(21, &ranges));
         assert!(lnum_in_vp_ranges(30, &ranges));
-    }
-
-    #[test]
-    fn lua_type_name_maps_standard_tags() {
-        assert_eq!(lua_type_name(LUA_TNIL), "nil");
-        assert_eq!(lua_type_name(LUA_TBOOLEAN), "boolean");
-        assert_eq!(lua_type_name(LUA_TNUMBER), "number");
-        assert_eq!(lua_type_name(LUA_TSTRING), "string");
-        assert_eq!(lua_type_name(LUA_TTABLE), "table");
     }
 }

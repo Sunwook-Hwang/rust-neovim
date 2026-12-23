@@ -465,41 +465,93 @@ local function ensure_wipeout_watch(bufnr)
         diag_ns_keys[bufnr] = nil
         if rvim_diag then
           rvim_diag.diag_clear(bufnr, nil)
-        else
-          rawset(diagnostic_cache, bufnr, nil)
         end
+        rawset(diagnostic_cache, bufnr, nil)
       end,
     })
     diag_wipeout_watched[bufnr] = true
   end
 end
 
---- Resolves the buffer of a query. Nothing looks at it if the query names no namespace at all.
-local function resolve_filter_buf(bufnr, opts)
-  local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
-  local namespace = opts and opts.namespace
-  if resolved and not (type(namespace) == 'table' and next(namespace) == nil) then
-    ensure_wipeout_watch(resolved)
-  end
-  return resolved
+--- With the native store, `diagnostic_cache` holds the lists that the store declines because it
+--- could not give them back exactly (a position that is no integer, a buffer that is no handle).
+--- A list is in one of the two, never in both. The native store never raises: whatever it declines,
+--- the code of nvim below handles, with nvim's results and errors in nvim's order.
+
+--- Whether the native store may be asked about `bufnr`, a resolved buffer number.
+local function is_native_buf(bufnr)
+  return rvim_diag ~= nil
+    and bufnr % 1 == 0
+    and (diag_wipeout_watched[bufnr] or (pcall(ensure_wipeout_watch, bufnr)))
 end
 
---- Namespaces with diagnostics in `bufnr`, which must exist.
+--- Whether the native store may answer a query for `bufnr` (nil: all buffers).
+local function is_native_query(bufnr)
+  return rvim_diag ~= nil
+    and next(diagnostic_cache) == nil
+    and (bufnr == nil or is_native_buf(vim._resolve_bufnr(bufnr)))
+end
+
+--- Removes the list of a namespace, or of all namespaces, from the Lua cache.
+local function drop_lua_list(bufnr, namespace)
+  local lists = rawget(diagnostic_cache, bufnr)
+  if lists then
+    if namespace then
+      lists[namespace] = nil
+    end
+    if namespace == nil or next(lists) == nil then
+      rawset(diagnostic_cache, bufnr, nil)
+    end
+  end
+end
+
+--- Buffers with diagnostics, in the order of nvim's table.
+local function diag_buffers()
+  if not rvim_diag then
+    return vim.tbl_keys(diagnostic_cache)
+  end
+  local bufs = {} --- @type integer[]
+  for bufnr, namespaces in pairs(diag_ns_keys) do
+    if next(namespaces) ~= nil then
+      bufs[#bufs + 1] = bufnr
+    end
+  end
+  return bufs
+end
+
+--- Namespaces with diagnostics in `bufnr`, which must exist, in the order of nvim's table.
 local function buf_namespaces(bufnr)
-  if rvim_diag then
-    ensure_wipeout_watch(bufnr)
-    return rvim_diag.diag_namespaces(bufnr)
+  if not rvim_diag then
+    return vim.tbl_keys(diagnostic_cache[bufnr])
   end
-  return vim.tbl_keys(diagnostic_cache[bufnr])
+  ensure_wipeout_watch(bufnr)
+  local lists = rawget(diagnostic_cache, bufnr) or {}
+  local native = {} --- @type table<integer,true>
+  for _, namespace in ipairs(bufnr % 1 == 0 and rvim_diag.diag_namespaces(bufnr) or {}) do
+    native[namespace] = true
+  end
+  local namespaces = {} --- @type integer[]
+  for namespace in pairs(diag_ns_keys[bufnr] or {}) do
+    if native[namespace] or lists[namespace] then
+      namespaces[#namespaces + 1] = namespace
+    end
+  end
+  return namespaces
 end
 
-local function mark_diag_ns(bufnr, namespace)
-  local bt = diag_ns_keys[bufnr]
-  if not bt then
-    bt = {}
-    diag_ns_keys[bufnr] = bt
+--- The list of a namespace in `bufnr`, which must exist.
+local function buf_diagnostics(bufnr, namespace)
+  if not rvim_diag then
+    return diagnostic_cache[bufnr][namespace]
   end
-  bt[namespace] = api.nvim_buf_is_valid(bufnr) and api.nvim_buf_get_changedtick(bufnr) or -1
+  ensure_wipeout_watch(bufnr)
+  local lists = rawget(diagnostic_cache, bufnr)
+  if lists and lists[namespace] then
+    return lists[namespace]
+  end
+  if bufnr % 1 == 0 and namespace % 1 == 0 and rvim_diag.diag_has(bufnr, namespace) then
+    return rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
+  end
 end
 
 local function clear_diag_ns(bufnr, namespace)
@@ -511,6 +563,20 @@ local function clear_diag_ns(bufnr, namespace)
   if bt then
     bt[namespace] = nil
   end
+end
+
+--- Records whether `namespace` has a list, as nvim's table does: that decides the order of `pairs()`.
+local function mark_diag_ns(bufnr, namespace, is_empty)
+  if is_empty then
+    clear_diag_ns(bufnr, namespace)
+    return
+  end
+  local bt = diag_ns_keys[bufnr]
+  if not bt then
+    bt = {}
+    diag_ns_keys[bufnr] = bt
+  end
+  bt[namespace] = api.nvim_buf_is_valid(bufnr) and api.nvim_buf_get_changedtick(bufnr) or -1
 end
 do
   setmetatable(diagnostic_cache, {
@@ -963,7 +1029,22 @@ local function is_enabled_pair(b, ns_id)
   return M.is_enabled({ bufnr = b, ns_id = ns_id })
 end
 
+--- Returns nil if the native store declines the query.
 local function diag_get_ordered(resolved, opts, clamp, deep_copy)
+  if resolved == nil then
+    local bufs = diag_buffers()
+    if #bufs > 1 or (#bufs == 1 and (opts == nil or opts.namespace == nil)) then
+      local out = {}
+      for _, bufnr in ipairs(bufs) do
+        local part = diag_get_ordered(bufnr, opts, clamp, deep_copy)
+        if not part then
+          return nil
+        end
+        vim.list_extend(out, part)
+      end
+      return out
+    end
+  end
   if resolved ~= nil and (opts == nil or opts.namespace == nil) then
     local bt = diag_ns_keys[resolved]
     if bt then
@@ -980,6 +1061,9 @@ local function diag_get_ordered(resolved, opts, clamp, deep_copy)
         for ns in pairs(bt) do
           ns_opts.namespace = ns
           local part = rvim_diag.diag_get(resolved, ns_opts, clamp, deep_copy, is_enabled_pair)
+          if not part then
+            return nil
+          end
           for i = 1, #part do
             n = n + 1
             out[n] = part[i]
@@ -989,9 +1073,7 @@ local function diag_get_ordered(resolved, opts, clamp, deep_copy)
       end
     end
   end
-  -- Not a tail call: an error raised in there names the line of its caller.
-  local result = rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
-  return result
+  return rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
 end
 
 --- @param bufnr integer?
@@ -999,9 +1081,11 @@ end
 --- @param clamp boolean
 --- @return vim.Diagnostic[]
 local function get_diagnostics(bufnr, opts, clamp)
-  if rvim_diag then
-    local resolved = resolve_filter_buf(bufnr, opts)
-    return diag_get_ordered(resolved, opts, clamp, false)
+  if is_native_query(bufnr) then
+    local result = diag_get_ordered(bufnr and vim._resolve_bufnr(bufnr), opts, clamp, false)
+    if result then
+      return result
+    end
   end
   opts = opts or {}
 
@@ -1083,44 +1167,26 @@ local function get_diagnostics(bufnr, opts, clamp)
   end
 
   if not namespace and not bufnr then
-    for buf, ns_diags in pairs(diagnostic_cache) do
-      for _, diags in pairs(ns_diags) do
-        add_all_diags(buf, diags)
+    for _, buf in ipairs(diag_buffers()) do
+      for _, iter_namespace in ipairs(buf_namespaces(buf)) do
+        add_all_diags(buf, buf_diagnostics(buf, iter_namespace))
       end
     end
   elseif not namespace then
     bufnr = vim._resolve_bufnr(bufnr)
-    for iter_namespace in pairs(diagnostic_cache[bufnr]) do
-      add_all_diags(bufnr, diagnostic_cache[bufnr][iter_namespace])
+    for _, iter_namespace in ipairs(buf_namespaces(bufnr)) do
+      add_all_diags(bufnr, buf_diagnostics(bufnr, iter_namespace))
     end
   elseif bufnr == nil then
-    for b, t in pairs(diagnostic_cache) do
+    for _, buf in ipairs(diag_buffers()) do
       for _, iter_namespace in ipairs(namespace) do
-        add_all_diags(b, t[iter_namespace] or {})
+        add_all_diags(buf, buf_diagnostics(buf, iter_namespace) or {})
       end
     end
   else
     bufnr = vim._resolve_bufnr(bufnr)
-    if
-      not opts.severity
-      and opts.enabled == nil
-      and not opts.lnum
-      and not clamp
-      and #namespace == 1
-    then
-      local src = diagnostic_cache[bufnr][namespace[1]]
-      if src then
-        local n = #src
-        local out = table_new(n, 0)
-        for i = 1, n do
-          out[i] = src[i]
-        end
-        return out
-      end
-      return diagnostics
-    end
     for _, iter_namespace in ipairs(namespace) do
-      add_all_diags(bufnr, diagnostic_cache[bufnr][iter_namespace] or {})
+      add_all_diags(bufnr, buf_diagnostics(bufnr, iter_namespace) or {})
     end
   end
 
@@ -1456,29 +1522,9 @@ function M.config(opts, namespace)
     t[k] = v
   end
 
-  if rvim_diag then
-    if namespace then
-      for _, bufnr in ipairs(rvim_diag.diag_buffers()) do
-        if rvim_diag.diag_has(bufnr, namespace) then
-          M.show(namespace, bufnr)
-        end
-      end
-    else
-      for _, bufnr in ipairs(rvim_diag.diag_buffers()) do
-        for _, ns in ipairs(rvim_diag.diag_namespaces(bufnr)) do
-          M.show(ns, bufnr)
-        end
-      end
-    end
-  elseif namespace then
-    for bufnr, v in pairs(diagnostic_cache) do
-      if v[namespace] then
-        M.show(namespace, bufnr)
-      end
-    end
-  else
-    for bufnr, v in pairs(diagnostic_cache) do
-      for ns in pairs(v) do
+  for _, bufnr in ipairs(diag_buffers()) do
+    for _, ns in ipairs(buf_namespaces(bufnr)) do
+      if namespace == nil or namespace == ns then
         M.show(ns, bufnr)
       end
     end
@@ -1773,7 +1819,8 @@ function M._set_lsp(namespace, bufnr, lsp_diagnostics, encoding)
   if not ok then
     return false
   end
-  mark_diag_ns(bufnr, namespace)
+  drop_lua_list(bufnr, namespace)
+  mark_diag_ns(bufnr, namespace, next(lsp_diagnostics) == nil)
   if not extmarks_placed then
     set_diag_template(bufnr, namespace, nil)
     local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
@@ -1820,7 +1867,8 @@ function M._set_lsp_parsed(namespace, bufnr, job_id, encoding)
   if not ok then
     return false
   end
-  mark_diag_ns(bufnr, namespace)
+  drop_lua_list(bufnr, namespace)
+  mark_diag_ns(bufnr, namespace, not rvim_diag.diag_has(bufnr, namespace))
   set_diag_template(bufnr, namespace, nil)
   if not extmarks_placed then
     local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
@@ -1829,6 +1877,92 @@ function M._set_lsp_parsed(namespace, bufnr, job_id, encoding)
   end
   M.show(namespace, bufnr, nil, nil)
   fire_diag_changed(bufnr, namespace, nil)
+  return true
+end
+
+--- The namespace metadata, with a namespace for the extmarks at the diagnostic positions.
+local function get_located_namespace(namespace)
+  local ns = M.get_namespace(namespace)
+  if not ns.user_data.location_ns then
+    ns.user_data.location_ns =
+      api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
+  end
+  return ns
+end
+
+--- Sets diagnostics in the native store. Returns false, with nothing changed, if it declines them.
+local function set_native(namespace, bufnr, diagnostics, opts)
+  if not is_native_buf(bufnr) or namespace % 1 ~= 0 then
+    return false
+  end
+  local unpatched = api.nvim_buf_set_extmark == orig_set_extmark
+    and api.nvim_buf_get_lines == orig_get_lines
+  local ok, extmarks_placed, is_simple, ids, needs_convert
+  local loaded = api.nvim_buf_is_loaded(bufnr)
+  local has_ns, ns = pcall(get_located_namespace, namespace)
+  if loaded and not has_ns then
+    return false
+  end
+  if loaded and unpatched then
+    local location_ns = ns.user_data.location_ns
+    ok, extmarks_placed, is_simple, ids, needs_convert = rvim_diag.diag_set(
+      bufnr,
+      namespace,
+      location_ns,
+      diagnostics,
+      true,
+      function()
+        api.nvim_buf_clear_namespace(bufnr, location_ns, 0, -1)
+      end
+    )
+    if not ok then
+      return false
+    end
+    if not extmarks_placed then
+      ids = place_diag_extmarks_lua(bufnr, location_ns, diagnostics)
+      rvim_diag.diag_set_extmark_ids(bufnr, namespace, ids)
+    end
+  else
+    ok, extmarks_placed, is_simple, ids, needs_convert =
+      rvim_diag.diag_set(bufnr, namespace, nil, diagnostics, true)
+    if not ok then
+      return false
+    end
+    once_buf_loaded(bufnr, function()
+      local location_ns = get_located_namespace(namespace).user_data.location_ns
+      api.nvim_buf_clear_namespace(bufnr, location_ns, 0, -1)
+      if
+        api.nvim_buf_set_extmark == orig_set_extmark
+        and api.nvim_buf_get_lines == orig_get_lines
+        and rvim_diag.diag_place_extmarks(bufnr, namespace, location_ns)
+      then
+        return
+      end
+      local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
+      rvim_diag.diag_set_extmark_ids(
+        bufnr,
+        namespace,
+        place_diag_extmarks_lua(bufnr, location_ns, diags)
+      )
+    end)
+  end
+  drop_lua_list(bufnr, namespace)
+  mark_diag_ns(bufnr, namespace, next(diagnostics) == nil)
+  set_diag_template(
+    bufnr,
+    namespace,
+    extmarks_placed
+        and is_simple
+        and ids
+        and { kind = 'plain', src = diagnostics, ids = ids, bufnr = bufnr, ns = namespace }
+      or nil
+  )
+
+  M.show(namespace, bufnr, nil, opts)
+
+  -- Lua-owned values may not convert to API objects; convert like upstream so the
+  -- same `Invalid 'data'` error surfaces.
+  fire_diag_changed(bufnr, namespace, diagnostics, needs_convert)
   return true
 end
 
@@ -1846,76 +1980,7 @@ function M.set(namespace, bufnr, diagnostics, opts)
 
   bufnr = vim._resolve_bufnr(bufnr)
 
-  if rvim_diag then
-    ensure_wipeout_watch(bufnr)
-    local needs_convert = false
-    local needs_data = needs_diag_changed_data()
-    local unpatched = api.nvim_buf_set_extmark == orig_set_extmark
-      and api.nvim_buf_get_lines == orig_get_lines
-    local loaded = api.nvim_buf_is_loaded(bufnr)
-
-    if loaded and unpatched then
-      local ns = M.get_namespace(namespace)
-      if not ns.user_data.location_ns then
-        ns.user_data.location_ns =
-          api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
-      end
-      api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-      local ok, extmarks_placed, err, is_simple, ids, convert =
-        rvim_diag.diag_set(bufnr, namespace, ns.user_data.location_ns, diagnostics, true)
-      if not ok then
-        error(err)
-      end
-      needs_convert = convert
-      mark_diag_ns(bufnr, namespace)
-      if not extmarks_placed then
-        set_diag_template(bufnr, namespace, nil)
-        local fallback_ids = place_diag_extmarks_lua(bufnr, ns.user_data.location_ns, diagnostics)
-        rvim_diag.diag_set_extmark_ids(bufnr, namespace, fallback_ids)
-      elseif is_simple and ids then
-        set_diag_template(bufnr, namespace, {
-          kind = 'plain',
-          src = diagnostics,
-          ids = ids,
-          bufnr = bufnr,
-          ns = namespace,
-        })
-      else
-        set_diag_template(bufnr, namespace, nil)
-      end
-    else
-      set_diag_template(bufnr, namespace, nil)
-      local ok, _, err, _, _, convert = rvim_diag.diag_set(bufnr, namespace, nil, diagnostics, true)
-      if not ok then
-        error(err)
-      end
-      needs_convert = convert
-      mark_diag_ns(bufnr, namespace)
-      once_buf_loaded(bufnr, function()
-        local ns = M.get_namespace(namespace)
-        if not ns.user_data.location_ns then
-          ns.user_data.location_ns =
-            api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
-        end
-        api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-        if
-          api.nvim_buf_set_extmark == orig_set_extmark
-          and api.nvim_buf_get_lines == orig_get_lines
-          and rvim_diag.diag_place_extmarks(bufnr, namespace, ns.user_data.location_ns)
-        then
-          return
-        end
-        local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
-        local ids = place_diag_extmarks_lua(bufnr, ns.user_data.location_ns, diags)
-        rvim_diag.diag_set_extmark_ids(bufnr, namespace, ids)
-      end)
-    end
-
-    M.show(namespace, bufnr, nil, opts)
-
-    -- Lua-owned values may not convert to API objects; convert like upstream so the
-    -- same `Invalid 'data'` error surfaces.
-    fire_diag_changed(bufnr, namespace, diagnostics, needs_convert)
+  if set_native(namespace, bufnr, diagnostics, opts) then
     return
   end
 
@@ -1925,10 +1990,16 @@ function M.set(namespace, bufnr, diagnostics, opts)
 
   --- @cast diagnostics vim.Diagnostic[]
 
+  diagnostic_cache[bufnr][namespace] = diagnostics
   if vim.tbl_isempty(diagnostics) then
-    diagnostic_cache[bufnr][namespace] = nil
-  else
-    diagnostic_cache[bufnr][namespace] = diagnostics
+    drop_lua_list(bufnr, namespace)
+  end
+  if rvim_diag then
+    set_diag_template(bufnr, namespace, nil)
+    if bufnr % 1 == 0 and namespace % 1 == 0 then
+      rvim_diag.diag_clear(bufnr, namespace)
+    end
+    mark_diag_ns(bufnr, namespace, next(diagnostics) == nil)
   end
 
   -- Compute positions, set them as extmarks, and store in diagnostic._extmark_id
@@ -1943,18 +2014,6 @@ function M.set(namespace, bufnr, diagnostics, opts)
 
     api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
 
-    local rvim = vim.rvim
-    if
-      api.nvim_buf_set_extmark == orig_set_extmark
-      and api.nvim_buf_get_lines == orig_get_lines
-      and rvim
-      and rvim.set_diag_extmarks
-      and rvim.set_diag_extmarks(bufnr, ns.user_data.location_ns, diagnostics)
-    then
-      return
-    end
-
-    api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
     local lines = api.nvim_buf_get_lines(bufnr, 0, -1, true)
     local extmark_opts = { end_row = 0, end_col = 0, invalidate = true }
     -- set extmarks at diagnostic locations to preserve logical positions despite text changes
@@ -2076,8 +2135,8 @@ function M.get(bufnr, opts)
   vim.validate('bufnr', bufnr, 'number', true)
   vim.validate('opts', opts, 'table', true)
 
-  if rvim_diag then
-    local resolved = resolve_filter_buf(bufnr, opts)
+  if is_native_query(bufnr) then
+    local resolved = bufnr and vim._resolve_bufnr(bufnr)
     if
       resolved
       and (
@@ -2107,7 +2166,10 @@ function M.get(bufnr, opts)
         end
       end
     end
-    return diag_get_ordered(resolved, opts, false, true)
+    local result = diag_get_ordered(resolved, opts, false, true)
+    if result then
+      return result
+    end
   end
 
   local diags = get_diagnostics(bufnr, opts, false)
@@ -2151,11 +2213,12 @@ function M.count(bufnr, opts)
   vim.validate('bufnr', bufnr, 'number', true)
   vim.validate('opts', opts, 'table', true)
 
-  if rvim_diag then
-    local resolved = resolve_filter_buf(bufnr, opts)
-    -- Not a tail call: an error raised in there names the line of its caller.
+  if is_native_query(bufnr) then
+    local resolved = bufnr and vim._resolve_bufnr(bufnr)
     local result = rvim_diag.diag_count(resolved, opts, is_enabled_pair)
-    return result
+    if result then
+      return result
+    end
   end
 
   local diagnostics = get_diagnostics(bufnr, opts, false)
@@ -3099,6 +3162,9 @@ local pending_rust_show = {} ---@type table<integer, table<integer, table>>
 local chunk_scroll_au_installed = false
 
 local function cancel_chunk_show(bufnr, namespace)
+  if bufnr ~= bufnr or namespace ~= namespace then
+    return 0 -- NaN is no table key, and no buffer or namespace.
+  end
   local bg = show_gen[bufnr]
   if not bg then
     bg = {}
@@ -3575,7 +3641,7 @@ function M.hide(namespace, bufnr)
   vim.validate('bufnr', bufnr, 'number', true)
 
   local buffers = bufnr and { vim._resolve_bufnr(bufnr) }
-    or (rvim_diag and rvim_diag.diag_buffers() or vim.tbl_keys(diagnostic_cache))
+    or diag_buffers()
   for _, iter_bufnr in ipairs(buffers) do
     local namespaces = namespace and { namespace } or buf_namespaces(iter_bufnr)
     for _, iter_namespace in ipairs(namespaces) do
@@ -3633,14 +3699,8 @@ function M.show(namespace, bufnr, diagnostics, opts)
   if not bufnr or not namespace then
     assert(not diagnostics, 'Cannot show diagnostics without a buffer and namespace')
     if not bufnr then
-      if rvim_diag then
-        for _, iter_bufnr in ipairs(rvim_diag.diag_buffers()) do
-          M.show(namespace, iter_bufnr, nil, opts)
-        end
-      else
-        for iter_bufnr in pairs(diagnostic_cache) do
-          M.show(namespace, iter_bufnr, nil, opts)
-        end
+      for _, iter_bufnr in ipairs(diag_buffers()) do
+        M.show(namespace, iter_bufnr, nil, opts)
       end
     else
       -- namespace is nil
@@ -3657,14 +3717,14 @@ function M.show(namespace, bufnr, diagnostics, opts)
   end
 
   local resolved_bufnr = vim._resolve_bufnr(bufnr)
-  local has_diags
+  local has_diags, is_native
   if diagnostics then
     has_diags = not vim.tbl_isempty(diagnostics)
-  elseif rvim_diag then
-    ensure_wipeout_watch(resolved_bufnr)
+  elseif next(diagnostic_cache) == nil and is_native_buf(resolved_bufnr) then
+    is_native = true
     has_diags = rvim_diag.diag_has(resolved_bufnr, namespace)
   else
-    local cached = diagnostic_cache[resolved_bufnr][namespace]
+    local cached = buf_diagnostics(resolved_bufnr, namespace)
     has_diags = cached ~= nil and not vim.tbl_isempty(cached)
   end
 
@@ -3705,8 +3765,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
   local rust_handled = nil
   local did_hide = false
   if
-    diagnostics == nil
-    and rvim_diag
+    is_native
     and rvim_diag.diag_show_bulk
     and api.nvim_buf_is_loaded(resolved_bufnr)
     and api.nvim_buf_set_extmark == orig_set_extmark
@@ -4199,18 +4258,17 @@ function M.reset(namespace, bufnr)
   vim.validate('bufnr', bufnr, 'number', true)
 
   local buffers = bufnr and { vim._resolve_bufnr(bufnr) }
-    or (rvim_diag and rvim_diag.diag_buffers() or vim.tbl_keys(diagnostic_cache))
+    or diag_buffers()
   for _, iter_bufnr in ipairs(buffers) do
     local namespaces = namespace and { namespace } or buf_namespaces(iter_bufnr)
     for _, iter_namespace in ipairs(namespaces) do
       set_diag_template(iter_bufnr, iter_namespace, nil)
       clear_diag_ns(iter_bufnr, iter_namespace)
-      if rvim_diag then
-        ensure_wipeout_watch(iter_bufnr)
+      ensure_wipeout_watch(iter_bufnr)
+      if rvim_diag and iter_bufnr % 1 == 0 and iter_namespace % 1 == 0 then
         rvim_diag.diag_clear(iter_bufnr, iter_namespace)
-      else
-        diagnostic_cache[iter_bufnr][iter_namespace] = nil
       end
+      drop_lua_list(iter_bufnr, iter_namespace)
       M.hide(iter_namespace, iter_bufnr)
     end
 
@@ -4223,11 +4281,10 @@ function M.reset(namespace, bufnr)
     else
       diag_templates[iter_bufnr] = nil
       clear_diag_ns(iter_bufnr, nil)
-      if rvim_diag then
+      if rvim_diag and iter_bufnr % 1 == 0 then
         rvim_diag.diag_clear(iter_bufnr, nil)
-      else
-        diagnostic_cache[iter_bufnr] = nil
       end
+      drop_lua_list(iter_bufnr, nil)
     end
   end
 end
