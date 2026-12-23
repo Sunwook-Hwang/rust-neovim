@@ -29,7 +29,7 @@ fn curbuf_live_mut<'a>() -> LiveBufferMut<'a> {
 }
 
 #[inline(always)]
-fn current_cursor() -> Position {
+pub(super) fn current_cursor() -> Position {
     curwin_live().read(win::CURSOR)
 }
 
@@ -46,7 +46,7 @@ fn set_cursor_line(line: i32) {
 }
 
 #[inline(always)]
-fn set_cursor_line_col(line: i32, col: i32) {
+pub(super) fn set_cursor_line_col(line: i32, col: i32) {
     let mut pos = current_cursor();
     pos.line = line;
     pos.col = col;
@@ -678,66 +678,6 @@ pub(crate) fn reovim_ex_copy(first: i32, last: i32, destination: i32) {
             reovim_base::editor_globals::VISUAL.set(visual);
         }
         crate::message::reovim_msgmore(count);
-    }
-}
-
-/// # Safety
-/// Marked-line iteration and command execution may mutate current buffer/window state.
-pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(cmd: *mut u8, line: i32) {
-    set_cursor_line_col(line, 0);
-    // SAFETY: `cmd` is a NUL-terminated Ex command string and `line` is valid in `curbuf`.
-    unsafe {
-        let cmd_bytes = CStr::from_ptr(cmd.cast()).to_bytes();
-        let target = if cmd_bytes.is_empty() || cmd_bytes[0] == b'\n' {
-            c"p".as_ptr().cast_mut().cast()
-        } else {
-            cmd
-        };
-        super::services::command(target, None, ptr::null_mut(), id(11));
-    }
-}
-
-/// # Safety
-/// Current buffer may change during global commands; line delta is reported only for the original buffer.
-pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
-    let original = curbuf_live().as_ptr();
-    reovim_base::editor_globals::set_msg_didout(true);
-    reovim_base::editor_globals::set_sub_nsubs(0);
-    reovim_base::editor_globals::set_sub_nlines(0);
-    let old_count = super::ranges::lines();
-    // SAFETY: `cmd` is a NUL-terminated Ex command string on the editor main thread.
-    unsafe {
-        crate::command::ex_docmd_retired::setpcmark();
-        super::ex_cmds_retired::printing_native::set_need_kind(true);
-        super::ex_cmds_retired::printing_native::set_need_begin(false);
-        reovim_base::editor_globals::set_global_busy(1);
-        loop {
-            // Native polling/command callbacks can mutate the shared interrupt flag.
-            if reovim_base::editor_globals::got_int() {
-                break;
-            }
-            let line = crate::storage::memline::reovim_ml_first_marked();
-            if line == 0 || reovim_base::editor_globals::global_busy() != 1 {
-                break;
-            }
-            reovim_global_execute_one(cmd, line);
-            crate::command::ex_docmd_retired::os_breakcheck();
-        }
-        reovim_base::editor_globals::set_global_busy(0);
-        if super::ex_cmds_retired::printing_native::need_begin() {
-            crate::command::ex_docmd_retired::beginline(id(6));
-        } else {
-            super::ex_cmds_retired::check_cursor(curwin_live().as_ptr());
-        }
-        super::ex_cmds_retired::changed_line_abv_curs();
-        if reovim_base::editor_globals::msg_col() == 0
-            && reovim_base::editor_globals::msg_scrolled() == 0
-        {
-            reovim_base::editor_globals::set_msg_didout(false);
-        }
-        if !reovim_sub_message(false) && curbuf_live().as_ptr() == original {
-            crate::message::reovim_msgmore(super::ranges::lines() - old_count);
-        }
     }
 }
 

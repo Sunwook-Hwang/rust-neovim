@@ -1899,9 +1899,8 @@ fn ml_mark_live(buf: &mut LiveBufferMut<'_>, n: i32) {
     lines_mut(buf).flags |= 4;
 }
 
-/// # Safety
-/// Current buffer marking cannot switch buffers, as in Native global command traversal.
-pub unsafe extern "C-unwind" fn reovim_ml_mark(n: i32) {
+/// Marks line `n` of the current buffer for `:global`.
+pub fn reovim_ml_mark(n: i32) {
     let Some(mut buf) = current_live_mut() else {
         return;
     };
@@ -1946,9 +1945,8 @@ fn ml_first_marked_live(buf: &mut LiveBufferMut<'_>) -> i32 {
     0
 }
 
-/// # Safety
-/// Current-buffer mark scanning follows the Native lowest-marked and block traversal contracts.
-pub unsafe extern "C-unwind" fn reovim_ml_first_marked() -> i32 {
+/// Unmarks the first marked line of the current buffer and returns its number, or 0 without one.
+pub fn reovim_ml_first_marked() -> i32 {
     let Some(mut buf) = current_live_mut() else {
         return 0;
     };
@@ -1988,9 +1986,8 @@ fn ml_clear_marked_live(buf: &mut LiveBufferMut<'_>) {
     set_lowest(0);
 }
 
-/// # Safety
-/// Mark scanning operates only on the current live buffer and clears original mark bits.
-pub unsafe extern "C-unwind" fn reovim_ml_clear_marked() {
+/// Removes the marks left in the current buffer.
+pub fn reovim_ml_clear_marked() {
     let Some(mut buf) = current_live_mut() else {
         return;
     };

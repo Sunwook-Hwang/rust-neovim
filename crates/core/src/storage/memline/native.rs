@@ -943,6 +943,9 @@ safe_entry! {
     "check_need_swap" fn check_need_swap(newfile: bool) = reovim_storage_check_swap(newfile);
     "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file);
     "ml_close_notmod" fn ml_close_notmod() = reovim_storage_all(2, true);
+    "ml_setmarked" fn ml_setmarked(lnum: i32) = reovim_ml_mark(lnum);
+    "ml_firstmarked" fn ml_firstmarked() -> i32 = reovim_ml_first_marked();
+    "ml_clearmarked" fn ml_clearmarked() = reovim_ml_clear_marked();
     "ml_recover" fn ml_recover(checkext: bool) = reovim_storage_recover(checkext);
     "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt);
 }
@@ -1025,9 +1028,6 @@ entry! {
     "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0);
     "ml_delete_flags" fn ml_delete_flags(lnum: i32, flags: i32) -> i32 =
         reovim_ml_delete_current(lnum, flags);
-    "ml_setmarked" fn ml_setmarked(lnum: i32) = reovim_ml_mark(lnum);
-    "ml_firstmarked" fn ml_firstmarked() -> i32 = reovim_ml_first_marked();
-    "ml_clearmarked" fn ml_clearmarked() = reovim_ml_clear_marked();
     "ml_flush_deleted_bytes" fn ml_flush_deleted_bytes(
         buf: *mut c_void,
         codepoints: *mut usize,

@@ -533,8 +533,7 @@ pub use crate::command::file_edit::reovim_do_ecmd as retired_do_ecmd;
 pub(crate) use crate::command::line_editing::reovim_do_move as retired_do_move;
 pub use crate::command::printing::reovim_tag_prepare_preview as retired_prepare_tagpreview;
 pub(crate) use crate::command::printing::{
-    reovim_ex_copy as retired_ex_copy, reovim_global_execute as retired_global_exe,
-    reovim_print_line as retired_print_line,
+    reovim_ex_copy as retired_ex_copy, reovim_print_line as retired_print_line,
     reovim_print_line_body as retired_print_line_no_prefix,
     reovim_set_swapcommand as retired_set_swapcommand,
 };

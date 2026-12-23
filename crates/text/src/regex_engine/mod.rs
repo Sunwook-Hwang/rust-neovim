@@ -35,7 +35,7 @@ use reovim_base::{
     libc_ext::{malloc, strnlen},
     text_unicode, unicode, utf8,
 };
-use std::{ffi::CString, rc::Rc};
+use std::{borrow::Cow, ffi::CString, rc::Rc};
 
 pub use crate::regex_types::Position;
 
@@ -2493,52 +2493,128 @@ kernel!(skip_regexp_err,(start:*mut u8,delimiter:i32,magic:i32)->*mut u8, {
     }
 });
 kernel!(skip_regexp_ex,(start:*mut u8,delimiter:i32,magic:i32,newp:*mut *mut u8,dropped:*mut i32,magic_value:*mut i32)->*mut u8, {
+    let text = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
     let mut start = start;
-    let mut p = start;
-    let mut mode = if magic != 0 { 3 } else { 2 };
-    let mut n = 0;
+    // A delimiter that is no `char` value stops at the end only, as 0 does.
+    let span = split_pattern(text, i8::try_from(delimiter).map_or(0, |d| d as u8), magic != 0);
+    let removed = span.end - span.pattern.len();
+    if !magic_value.is_null() {
+        *magic_value = span.magic;
+    }
+    if newp.is_null() || removed == 0 {
+        return start.add(span.end);
+    }
+    let shortened = [&span.pattern[..], &text[span.end..], b"\0"].concat();
+    if (*newp).is_null() {
+        *newp = duplicate(&shortened[..shortened.len() - 1]);
+        start = *newp;
+    } else {
+        ptr::copy_nonoverlapping(shortened.as_ptr(), start, shortened.len());
+    }
+    if !dropped.is_null() {
+        *dropped += removed as i32;
+    }
+    start.add(span.pattern.len())
+});
+
+/// A pattern at the start of a longer text.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PatternSpan<'a> {
+    /// The pattern. When '?' is the delimiter, a "\?" in the text is "?" here.
+    pub pattern: Cow<'a, [u8]>,
+    /// Where the delimiter is in the text, or the text's length without one.
+    pub end: usize,
+    /// How special characters are at the end of the pattern: 1 (`\V`) to 4 (`\v`).
+    pub magic: i32,
+}
+
+/// Finds the end of the pattern that `text` starts with: the first `delimiter` that is not escaped
+/// and not in a `[]` collection.
+pub fn split_pattern(text: &[u8], delimiter: u8, magic: bool) -> PatternSpan<'_> {
     cpo();
-    while *p != 0 {
-        if i32::from(*p as i8) == delimiter {
-            break;
-        }
-        if (*p == b'[' && mode >= 3) || (*p == b'\\' && *p.add(1) == b'[' && mode <= 2) {
-            let rest = core::ffi::CStr::from_ptr(p.add(1).cast()).to_bytes();
-            p = p.add(1 + skip_anyof_slice(rest, reg_cpo_lit_get() != 0, arabic_enabled()));
-            if *p == 0 {
+    let byte = |at: usize| text.get(at).copied().unwrap_or(0);
+    let mut mode = if magic { 3 } else { 2 };
+    let mut at = 0;
+    // The pattern up to `copied`, once an escaped delimiter was shortened.
+    let mut shortened = Vec::new();
+    let mut copied = 0;
+    while at < text.len() && text[at] != delimiter {
+        let next = byte(at + 1);
+        if (text[at] == b'[' && mode >= 3) || (text[at] == b'\\' && next == b'[' && mode <= 2) {
+            at += 1 + skip_anyof_slice(&text[at + 1..], reg_cpo_lit_get() != 0, arabic_enabled());
+            if at >= text.len() {
                 break;
             }
-        } else if *p == b'\\' && *p.add(1) != 0 {
-            if delimiter == 63 && !newp.is_null() && *p.add(1) == b'?' {
-                if n == 0 {
-                    n = garray::string_len(start)
-                }
-                if (*newp).is_null() {
-                    let offset = p.offset_from(start);
-                    *newp = duplicate(core::slice::from_raw_parts(start, n));
-                    start = *newp;
-                    p = start.offset(offset)
-                }
-                if !dropped.is_null() {
-                    *dropped += 1
-                }
-                ptr::copy(p.add(1), p, n - (p.add(1).offset_from(start) as usize) + 1);
-            } else {
-                p = p.add(1)
+        } else if text[at] == b'\\' && next != 0 {
+            if delimiter == b'?' && next == b'?' {
+                shortened.extend_from_slice(&text[copied..at]);
+                copied = at + 1;
             }
-            if *p == b'v' {
-                mode = 4
-            } else if *p == b'V' {
-                mode = 1
+            at += 1;
+            match next {
+                b'v' => mode = 4,
+                b'V' => mode = 1,
+                _ => {}
             }
         }
-        p = p.add(cluster(p));
+        at += cluster_slice(&text[at..], arabic_enabled());
     }
-    if !magic_value.is_null() {
-        *magic_value = mode
+    let end = at.min(text.len());
+    let pattern = if copied == 0 {
+        Cow::Borrowed(&text[..end])
+    } else {
+        shortened.extend_from_slice(&text[copied..end]);
+        Cow::Owned(shortened)
+    };
+    PatternSpan {
+        pattern,
+        end,
+        magic: mode,
     }
-    p
-});
+}
+
+#[cfg(test)]
+mod split_pattern_tests {
+    use super::*;
+
+    fn split(text: &[u8], delimiter: u8) -> (Vec<u8>, usize) {
+        let span = split_pattern(text, delimiter, true);
+        (span.pattern.into_owned(), span.end)
+    }
+
+    #[test]
+    fn ends_at_the_first_bare_delimiter() {
+        assert_eq!(split(b"a/b", b'/'), (b"a".to_vec(), 1));
+        assert_eq!(split(b"a\\/b/c", b'/'), (b"a\\/b".to_vec(), 4));
+        assert_eq!(split(b"a[/]b/c", b'/'), (b"a[/]b".to_vec(), 5));
+        assert_eq!(split(b"abc", b'/'), (b"abc".to_vec(), 3));
+        assert_eq!(split(b"a\\", b'/'), (b"a\\".to_vec(), 2));
+        assert_eq!(split(b"", b'/'), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn an_escaped_question_mark_loses_its_backslash() {
+        assert_eq!(split(b"a\\?b\\?c?p", b'?'), (b"a?b?c".to_vec(), 7));
+        assert_eq!(split(b"\\?", b'?'), (b"?".to_vec(), 2));
+        assert_eq!(split(b"a\\?b/c", b'/'), (b"a\\?b".to_vec(), 4));
+    }
+
+    #[test]
+    fn reports_the_magic_in_effect_at_the_end() {
+        assert_eq!(split_pattern(b"a\\v[/]b/", b'/', true).end, 7);
+        assert_eq!(split_pattern(b"a\\v", b'/', true).magic, 4);
+        assert_eq!(
+            split_pattern(b"\\V[/", b'/', true),
+            PatternSpan {
+                pattern: Cow::Borrowed(b"\\V["),
+                end: 3,
+                magic: 1,
+            }
+        );
+        assert_eq!(split_pattern(b"[/", b'/', false).end, 1);
+    }
+}
+
 pub(crate) fn initchr(s: &[u8]) {
     regparse_init(s);
     PARSER_CURSOR.reset();

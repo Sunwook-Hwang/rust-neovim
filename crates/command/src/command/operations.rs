@@ -257,8 +257,7 @@ impl PrintMode {
 }
 
 fn begin_line(mode: BeginLineMode) {
-    // SAFETY: Moves the cursor of the live main-thread `curwin`.
-    unsafe { super::ex_docmd_retired::beginline(mode.flag()) };
+    super::ex_docmd_retired::beginline(mode.flag());
 }
 
 pub(super) fn may_print_flags(flags: PrintFlags) {

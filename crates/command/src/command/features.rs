@@ -1,4 +1,5 @@
 //! Ex autocmd, fold, digraph, tag and path-search controllers.
+use super::global::{LineCommand, MarkedLines, run_on_marked};
 use super::ranges::cur_window as window;
 use super::{
     arguments::check_nextcmd_offset,
@@ -160,21 +161,17 @@ pub(crate) fn reovim_ex_foldopen(e: &mut ExCommand<'_>) {
     );
 }
 
+/// `:folddoopen` and `:folddoclosed`.
 pub(crate) fn reovim_ex_folddo(e: &mut ExCommand<'_>) {
     let want_folded = e.cmdidx == id(2);
     let win = window();
-    for line in e.line1..=e.line2 {
-        if super::ex_docmd_retired::hasFolding(win, line, ptr::null_mut(), ptr::null_mut())
-            == want_folded
-        {
-            // SAFETY: The range checks keep `line` inside the current buffer.
-            unsafe { super::ex_docmd_retired::ml_setmarked(line) };
-        }
-    }
-    // SAFETY: `arg` is the NUL-terminated argument of the live command.
-    unsafe { super::ex_docmd_retired::global_exe(e.arg) };
-    // SAFETY: The current buffer is live.
-    unsafe { super::ex_docmd_retired::ml_clearmarked() };
+    let lines: Vec<i32> = (e.line1..=e.line2)
+        .filter(|&line| {
+            super::ex_docmd_retired::hasFolding(win, line, ptr::null_mut(), ptr::null_mut())
+                == want_folded
+        })
+        .collect();
+    run_on_marked(MarkedLines::mark(&lines), &LineCommand::new(e.arg()));
 }
 
 pub(crate) fn reovim_ex_digraphs(e: &mut ExCommand<'_>) {

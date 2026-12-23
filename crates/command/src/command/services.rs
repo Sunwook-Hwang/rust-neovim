@@ -126,8 +126,13 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(command: *const u8) -> i32
 }
 /// Runs the Ex commands in `text`.
 pub(crate) fn run_command(text: &CStr) {
-    // SAFETY: `text` is NUL-terminated and not written to.
-    unsafe { reovim_do_cmdline_cmd(text.as_ptr().cast()) };
+    run_command_with(text, self::command_flags());
+}
+/// Runs the Ex commands in `text` with the `DOCMD_` flags `flags`.
+pub(crate) fn run_command_with(text: &CStr, flags: i32) {
+    let line = text.as_ptr().cast_mut().cast();
+    // SAFETY: `text` is NUL-terminated and not written to; there is no getter to read more lines.
+    unsafe { super::commandline::do_cmdline(line, None, ptr::null_mut(), flags) };
 }
 /// # Safety
 /// Message/argument are terminated; the returned error buffer is shared Native storage.

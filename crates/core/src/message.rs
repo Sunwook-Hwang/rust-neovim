@@ -1311,6 +1311,25 @@ pub(crate) fn msg_ext_set_kind_cstr(kind: &core::ffi::CStr) {
 pub fn msg_putchar_safe(code: i32) {
     put_character(code, 0);
 }
+/// Puts the cursor where the next message starts.
+pub fn msg_start_safe() {
+    start();
+}
+/// Clears the rest of the message area, unless messages are silent.
+pub fn msg_clr_eos_safe() {
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        clear_eos();
+    }
+}
+/// Counts the lines for the more prompt from here.
+pub fn msg_starthere_safe() {
+    reovim_base::editor_globals::set_lines_left(reovim_base::editor_globals::cmdline_row());
+    reovim_base::editor_globals::set_msg_didany(false);
+}
+/// Reports `n` lines more, or fewer, as 'report' asks for.
+pub fn msgmore_safe(n: i32) {
+    more_lines(n);
+}
 pub fn msg_outnum_safe(number: i32) {
     out_number(number);
 }
@@ -2548,9 +2567,9 @@ fn display_scroll_line(row: i32, start_idx: usize) -> Option<usize> {
     next
 }
 export!(safe reovim_msg_clr_eos_force,()->(), {clear_eos()});
-export!(safe reovim_msg_clr_eos,()->(), {if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}});
+export!(safe reovim_msg_clr_eos,()->(), {msg_clr_eos_safe()});
 export!(safe reovim_msg_clr_cmdline,()->(), {reovim_base::editor_globals::set_msg_row(reovim_base::editor_globals::cmdline_row());reovim_base::editor_globals::set_msg_col(0);clear_eos();});
-export!(safe reovim_msg_starthere,()->(), {reovim_base::editor_globals::set_lines_left(reovim_base::editor_globals::cmdline_row());reovim_base::editor_globals::set_msg_didany(false);});
+export!(safe reovim_msg_starthere,()->(), {msg_starthere_safe()});
 export!(safe reovim_msg_advance,(column:i32)->(), {msg_advance_safe(column)});
 /// Pads the message line with spaces up to `column` (capped at the last screen column).
 pub fn msg_advance_safe(column: i32) {
@@ -3982,7 +4001,8 @@ export!(reovim_msg_semsg_multiline_event,(args:*mut *mut c_void)->(), {
     reovim_base::allocation::ops::free(text.cast());
 });
 
-fn filtered_cstr(text: &core::ffi::CStr) -> bool {
+/// Whether `:filter` keeps the message `text` from being shown.
+pub fn filtered_cstr(text: &core::ffi::CStr) -> bool {
     // SAFETY: Main-thread filter regex match state and NUL-terminated `text` uphold Neovim invariants.
     unsafe {
         if (*host::filter_match()).prog.is_null() {

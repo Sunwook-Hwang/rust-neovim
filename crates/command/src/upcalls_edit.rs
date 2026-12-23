@@ -26,6 +26,7 @@ macro_rules! safe_edit_services {
             reovim_upcall_l5i_buf_typebuf_typed() -> i32, upcalls_l5_input;
             reovim_upcall_l5i_buf_vpeekc() -> i32, upcalls_l5_input;
             reovim_upcall_l5i_cb_start_batch(), upcalls_l5_input;
+            reovim_upcall_l5i_edit_beginline(flags: i32), upcalls_l5_input;
             reovim_upcall_l5i_nm_end_visual_mode(), upcalls_l5_input;
             reovim_upcall_l5i_nm_normal_enter(cmdwin: bool, noexmode: bool), upcalls_l5_input;
             reovim_upcall_l5i_nm_reset_visual(), upcalls_l5_input;

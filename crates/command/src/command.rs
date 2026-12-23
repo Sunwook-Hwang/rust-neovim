@@ -139,6 +139,8 @@ pub mod services;
 
 pub mod buffer_commands;
 
+mod line_pattern;
+
 pub mod directories;
 
 pub mod redirection;
