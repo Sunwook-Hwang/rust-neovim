@@ -442,7 +442,7 @@ pub unsafe extern "C" fn reovim_tv_check_str_or_nr(tv: *const Value) -> bool {
     check_str_or_nr_val(unsafe { &*tv })
 }
 #[inline]
-fn classify_lock_error(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
+pub(crate) fn classify_lock_error(lock: i32, has_name: bool) -> Option<&'static core::ffi::CStr> {
     if lock == 0 {
         return None;
     }

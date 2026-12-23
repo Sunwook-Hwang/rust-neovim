@@ -32,6 +32,7 @@ pub mod parser;
 pub mod position;
 pub mod prompt;
 pub mod provider;
+mod redirection;
 pub mod region_builtins;
 pub mod registers;
 pub mod remaining_builtins;
@@ -2515,16 +2516,17 @@ pub fn is_valid_varname_bytes(name: &[u8]) -> bool {
         .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#'))
 }
 
-evaluation!(valid_varname, reovim_valid_varname, (e, name: *const u8) -> bool, {
-    // SAFETY: `name` is a valid NUL-terminated C string per the caller contract.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if is_valid_varname_bytes(bytes) {
-            return true;
-        }
-        (crate::value::typval_retired::reovim_value_string_error)(eval_host::illvar(), name);
-        false
+/// Whether a variable can have this name; reports E461 when not.
+fn valid_varname_cstr(name: &CStr) -> bool {
+    let valid = is_valid_varname_bytes(name.to_bytes());
+    if !valid {
+        safe_tv::emit_string_error(reovim_base::errors::E_ILLVAR, name);
     }
+    valid
+}
+evaluation!(valid_varname, reovim_valid_varname, (_e, name: *const u8) -> bool, {
+    // SAFETY: `name` is a valid NUL-terminated C string per the caller contract.
+    valid_varname_cstr(unsafe { CStr::from_ptr(name.cast()) })
 });
 enum VarErrName<'a> {
     Bytes(&'a [u8]),
@@ -2584,59 +2586,58 @@ evaluation!(var_check_fixed, reovim_var_check_fixed, (e, flags: i32, name: *cons
         }
     }
 });
-evaluation!(var_check_ro, reovim_var_check_ro, (e, flags: i32, name: *const u8, len: usize) -> bool, {
-    // SAFETY: readonly has precedence over sandbox readonly, matching C diagnostics.
-    unsafe {
-        let message = if flags & 1 != 0 {
-            eval_host::readonly_var()
-        } else if flags & 2 != 0 && reovim_base::editor_globals::sandbox() != 0 {
-            eval_host::sandbox_var()
-        } else {
-            return false;
-        };
-        variable_error_raw(message, name, len);
-        true
+const E_READONLYVAR: &CStr = c"E46: Cannot change read-only variable \"%.*s\"";
+const E_READONLYSBX: &CStr = c"E794: Cannot set variable in the sandbox: \"%.*s\"";
+/// Why a variable with these item flags cannot be changed. Read-only goes before the sandbox.
+fn read_only_error(flags: i32) -> Option<&'static CStr> {
+    if flags & 1 != 0 {
+        Some(E_READONLYVAR)
+    } else if flags & 2 != 0 && reovim_base::editor_globals::sandbox() != 0 {
+        Some(E_READONLYSBX)
+    } else {
+        None
     }
+}
+fn locked_error(flags: i32) -> Option<&'static CStr> {
+    (flags & 8 != 0).then_some(c"E1122: Variable is locked: %.*s")
+}
+evaluation!(var_check_ro, reovim_var_check_ro, (e, flags: i32, name: *const u8, len: usize) -> bool, {
+    let Some(message) = read_only_error(flags) else {
+        return false;
+    };
+    // SAFETY: the caller's name, of `len` bytes or as `len` says.
+    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
+    true
 });
 evaluation!(var_check_lock, reovim_var_check_lock, (e, flags: i32, name: *const u8, len: usize) -> bool, {
-    // SAFETY: lock flag alone controls the diagnostic.
-    unsafe {
-        if flags & 8 == 0 {
-            false
-        } else {
-            variable_error_raw(
-                c"E1122: Variable is locked: %.*s".as_ptr().cast(),
-                name,
-                len,
-            );
-            true
-        }
-    }
+    let Some(message) = locked_error(flags) else {
+        return false;
+    };
+    // SAFETY: as above.
+    unsafe { variable_error_raw(message.as_ptr().cast(), name, len) };
+    true
 });
-evaluation!(var_wrong_func_name, reovim_var_wrong_func_name, (e, name: *const u8, new_var: bool) -> bool, {
-    // SAFETY: namespace and autoload exceptions are checked before looking for a function conflict.
-    unsafe {
-        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        if requires_capital_funcref_name(bytes) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E704: Funcref variable name must start with a capital: %s"
-                    .as_ptr()
-                    .cast(),
-                name,
-            );
-            return true;
-        }
-        if new_var && eval_host::function_exists(name, false) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E705: Variable name conflicts with existing function: %s"
-                    .as_ptr()
-                    .cast(),
-                name,
-            );
-            return true;
-        }
-        false
+/// Reports a name that a variable with a function in it cannot have.
+fn wrong_func_name(name: &CStr, new_var: bool) -> bool {
+    if requires_capital_funcref_name(name.to_bytes()) {
+        safe_tv::emit_string_error(
+            c"E704: Funcref variable name must start with a capital: %s",
+            name,
+        );
+        return true;
     }
+    if new_var && userfunc::function_exists(name) {
+        safe_tv::emit_string_error(
+            c"E705: Variable name conflicts with existing function: %s",
+            name,
+        );
+        return true;
+    }
+    false
+}
+evaluation!(var_wrong_func_name, reovim_var_wrong_func_name, (_e, name: *const u8, new_var: bool) -> bool, {
+    // SAFETY: `name` is NUL-terminated.
+    wrong_func_name(unsafe { CStr::from_ptr(name.cast()) }, new_var)
 });
 evaluation!(init_var_dict, reovim_init_var_dict, (e, dict: *mut Dict, item: *mut DictItem, scope: i32) -> (), {
     // SAFETY: initialize only the scope fields written by C, preserving unrelated GC and Lua fields.
@@ -3280,7 +3281,7 @@ evaluation!(callback_call, reovim_callback_call, (e, callback: *mut Callback, ar
                     if name_len == 0 {
                         return false;
                     }
-                    partial = vars::reovim_vars_get_partial(101_i32);
+                    partial = vars::lua_partial();
                 } else {
                     partial = ptr::null_mut();
                 }
@@ -3331,7 +3332,7 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e, name: *const u8, ar
                 TypvalMut::from_mut(&mut *ret).clear();
                 return 0;
             }
-            partial = vars::reovim_vars_get_partial(101_i32);
+            partial = vars::lua_partial();
         } else {
             len = bytes.len() as i32;
         }
@@ -3853,9 +3854,7 @@ pub(crate) fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
                     name.as_ptr().cast(),
                 ),
             ),
-            ExistsTarget::Func(name) => {
-                i32::from(eval_host::function_exists(name.as_ptr().cast(), false))
-            }
+            ExistsTarget::Func(name) => i32::from(userfunc::function_exists(name)),
             ExistsTarget::Command(cmd) => {
                 crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_exists(
                     cmd.as_ptr().cast(),
@@ -4284,95 +4283,76 @@ pub(crate) fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
     };
     ValueMut::from_value(ret).set_number(i64::from(result));
 }
-#[repr(C)]
-pub struct LValue {
-    name: *const u8,
-    len: usize,
-    expanded: *mut u8,
-    tv: *mut Value,
-    item: *mut ListItem,
-    list: *mut List,
-    range: bool,
-    empty_end: bool,
-    first: i32,
-    last: i32,
-    dict: *mut Dict,
-    dict_item: *mut DictItem,
-    key: *mut u8,
-    blob: *mut Blob,
-}
-
-impl Default for LValue {
-    fn default() -> Self {
-        Self {
-            name: ptr::null(),
-            len: 0,
-            expanded: ptr::null_mut(),
-            tv: ptr::null_mut(),
-            item: ptr::null_mut(),
-            list: ptr::null_mut(),
-            range: false,
-            empty_end: false,
-            first: 0,
-            last: 0,
-            dict: ptr::null_mut(),
-            dict_item: ptr::null_mut(),
-            key: ptr::null_mut(),
-            blob: ptr::null_mut(),
-        }
-    }
-}
-evaluation!(do_lock_var, reovim_do_lock_var, (e, value: *mut LValue, _name_end: *mut u8, command: *mut c_void, deep: i32) -> i32, {
-    // SAFETY: list range indices and variable flags are updated in original callback order.
+/// Locks or unlocks `lv`, `deep` levels down. False when there is nothing to lock there.
+///
+/// # Safety
+/// No script ran since `lv` was resolved.
+unsafe fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
+    let name = lv.name.as_cstr();
+    // SAFETY: the caller vouches for the containers of the target.
     unsafe {
-        let lock = crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_lock(command);
-        if (*value).tv.is_null() {
-            let name = (*value).name;
-            if *name == b'$' {
-                (crate::value::typval_retired::reovim_value_string_error)(eval_host::lock_unlock(), name);
-                return 0;
+        match lv.target {
+            lvalue::Target::Environment => {
+                safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
+                return false;
             }
-            if !(*value).blob.is_null() {
-                return 0;
-            }
-            let item = find_var(e, name, (*value).len, ptr::null_mut(), 1);
-            if item.is_null() {
-                return 0;
-            }
-            if (*item).flags & 4 != 0 && !matches!((*item).value.kind, DICT | LIST) {
-                (crate::value::typval_retired::reovim_value_string_error)(eval_host::lock_unlock(), name);
-                return 0;
-            }
-            if lock {
-                (*item).flags |= 8;
-            } else {
-                (*item).flags &= !8;
-            }
-            if deep != 0 {
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(ptr::addr_of_mut!((*item).value), deep, lock, false);
-            }
-        } else if deep != 0 {
-            if (*value).range {
-                let mut item = (*value).item;
-                while !item.is_null() && ((*value).empty_end || (*value).last >= (*value).first) {
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(ptr::addr_of_mut!((*item).value), deep, lock, false);
-                    item = (*item).next;
-                    (*value).first = (*value).first.wrapping_add(1);
+            lvalue::Target::Whole => {
+                let item = reovim_find_var(name.as_ptr().cast(), lv.name.len(), ptr::null_mut(), 1);
+                let Some(item) = item.as_mut() else {
+                    return false;
+                };
+                if item.flags & 4 != 0 && !matches!(item.value.kind, DICT | LIST) {
+                    safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
+                    return false;
                 }
-            } else if !(*value).list.is_null() {
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(ptr::addr_of_mut!((*(*value).item).value), deep, lock, false);
-            } else {
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(
-                    ptr::addr_of_mut!((*(*value).dict_item).value),
-                    deep,
-                    lock,
-                    false,
-                );
+                if lock {
+                    item.flags |= 8;
+                } else {
+                    item.flags &= !8;
+                }
+                if deep != 0 {
+                    vars::retired::reovim_evaluator_item_lock(&mut item.value, deep, lock, false);
+                }
+            }
+            _ if deep == 0 && lv.is_place() => {}
+            lvalue::Target::ListRange {
+                mut item,
+                first,
+                last,
+                ..
+            } => {
+                let mut left = last.map(|last| i64::from(last) - i64::from(first) + 1);
+                while !item.is_null() && left != Some(0) {
+                    vars::retired::reovim_evaluator_item_lock(
+                        &raw mut (*item).value,
+                        deep,
+                        lock,
+                        false,
+                    );
+                    item = (*item).next;
+                    left = left.map(|left| left - 1);
+                }
+            }
+            lvalue::Target::ListItem { item, .. } => {
+                vars::retired::reovim_evaluator_item_lock(&raw mut (*item).value, deep, lock, false)
+            }
+            lvalue::Target::Item { item, .. } => {
+                vars::retired::reovim_evaluator_item_lock(&raw mut (*item).value, deep, lock, false)
+            }
+            lvalue::Target::Lua(value) => {
+                vars::retired::reovim_evaluator_item_lock(value, deep, lock, false)
+            }
+            // `:lockvar` does not resolve to a missing key.
+            lvalue::Target::BlobIndex { .. }
+            | lvalue::Target::BlobRange { .. }
+            | lvalue::Target::NewKey { .. } => {
+                return false;
             }
         }
-        1
     }
-});
+    true
+}
+const E_LOCK_UNLOCK: &CStr = c"E940: Cannot lock or unlock variable %s";
 pub use crate::value::abi_types::{NativeString, OptionData, OptionValue};
 #[inline]
 const fn coerce_optval_bool(n: i64) -> i32 {
@@ -5849,7 +5829,6 @@ pub mod eval_host {
             .cast::<DictItem>()
         }
     }
-    pub(crate) use userfunc::reovim_user_function_exists as function_exists;
     pub(crate) fn ends_command(a0: i32) -> bool {
         crate::completion::user::reovim_ends_excmd(a0) != 0
     }

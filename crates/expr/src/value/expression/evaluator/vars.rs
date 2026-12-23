@@ -1,4 +1,5 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
+use super::lvalue::{LValue, LvalueError};
 use super::*;
 use core::mem::offset_of;
 #[repr(C)]
@@ -544,9 +545,11 @@ variable!(reovim_vars_get_list,(index:i32)->*mut List,{
 variable!(reovim_vars_get_dict,(index:i32)->*mut Dict,{
     (*slot(index)).data.dict
 });
-variable!(reovim_vars_get_partial,(index:i32)->*mut Partial,{
-    (*slot(index)).data.pointer.cast()
-});
+/// The partial that `v:lua` holds, which stands for "a Lua function".
+pub(super) fn lua_partial() -> *mut Partial {
+    // SAFETY: `v:lua` has its slot from the start, and always holds a partial.
+    unsafe { (*slot(VV_LUA_INDEX)).data.pointer.cast() }
+}
 variable!(reovim_vars_set_value,(index:i32,input:*mut Value)->(),{
     let output = &mut *slot(index);
     output.clear();
@@ -897,22 +900,21 @@ variable!(reovim_vars_let_one,(arg:*mut u8,input:*mut Value,copy:bool,constant:b
         );
         return ptr::null_mut();
     }
-    let mut local = lvalue::OwnedLValue::new();
-    let end = lvalue::get_lval(arg, input, local.as_mut_ptr(), false, false, 0, 2);
-    let mut result = ptr::null_mut();
-    if !end.is_null() && !local.as_ref().name.is_null() {
-        if !endchars.is_null()
-            && !core::ffi::CStr::from_ptr(endchars.cast())
-                .to_bytes_with_nul()
-                .contains(&*whitespace(end))
-        {
-            safe_tv::emit_error(c"E18: Unexpected characters in :let");
-        } else {
-            lvalue::set_var_lval(local.as_mut_ptr(), end, input, copy, constant, op);
-            result = end;
-        }
+    let mut cursor = Cursor::new(core::ffi::CStr::from_ptr(arg.cast()));
+    let Ok(target) = lvalue::get_lval(&mut cursor, lvalue::Purpose::Assign(&*input), 0, 2) else {
+        return ptr::null_mut();
+    };
+    if !endchars.is_null()
+        && !core::ffi::CStr::from_ptr(endchars.cast())
+            .to_bytes_with_nul()
+            .contains(&cursor.peek_after_white())
+    {
+        safe_tv::emit_error(c"E18: Unexpected characters in :let");
+        return ptr::null_mut();
     }
-    result
+    let op = (!op.is_null()).then(|| core::ffi::CStr::from_ptr(op.cast()));
+    target.assign(&mut *input, copy, constant, op);
+    arg.add(cursor.pos())
 });
 variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8)->i32,{
     if *start != b'[' {
@@ -989,112 +991,76 @@ variable!(reovim_vars_let_vars,(start:*mut u8,input:*mut Value,copy:i32,semicolo
     1
 });
 
-pub type UnletCallback =
-    unsafe extern "C" fn(*mut LValue, *mut u8, *mut userfunc::ExCommand, i32) -> i32;
+#[derive(Clone, Copy)]
 enum VarAction {
-    Native(UnletCallback),
-    Unlet,
-    Lock,
+    Unlet { force: bool },
+    Lock { lock: bool, deep: i32 },
 }
-unsafe fn apply_action(
-    action: &VarAction,
-    value: *mut LValue,
-    end: *mut u8,
-    command: *mut userfunc::ExCommand,
-    deep: i32,
-) -> i32 {
-    // SAFETY: Caller guarantees `value`, `end`, and `command` satisfy the unlet/lock callback ABI.
-    unsafe {
-        match action {
-            VarAction::Native(callback) => callback(value, end, command, deep),
-            VarAction::Unlet => parser::reovim_do_unlet_var(value, end, command.cast(), deep),
-            VarAction::Lock => reovim_do_lock_var(value, end, command.cast(), deep),
-        }
-    }
-}
-unsafe fn unletlock(
-    command: *mut userfunc::ExCommand,
-    start: *mut u8,
-    deep: i32,
-    flags: i32,
-    action: VarAction,
-) {
-    // SAFETY: Caller guarantees `command` and `start` satisfy the `:unlet`/`:lockvar` ABI.
-    unsafe {
-        let mut arg = start;
-        let mut error = false;
-        let mut local = LValue::default();
-        let lp: *mut LValue = &mut local;
-        loop {
-            let end;
-            if *arg == b'$' {
-                (*lp).name = arg;
-                (*lp).tv = ptr::null_mut();
-                arg = arg.add(1);
-                if crate::value::expression::reovim_get_env_len((&mut arg as *mut *mut u8).cast())
-                    == 0
-                {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        super::eval_host::invarg(),
-                        arg.sub(1),
-                    );
-                    return;
-                }
-                if !error
-                    && (*command).skip == 0
-                    && apply_action(&action, lp, arg, command, deep) == 0
-                {
-                    error = true;
-                }
-                end = arg;
+/// Applies `action` to every name in `text` and returns the offset where the command ends: that of
+/// the name that is wrong after an error, `None` when a `$` has no name, after which no other
+/// command runs. With `skip` the names are only passed over.
+fn unletlock(text: &CStr, skip: bool, flags: i32, action: VarAction) -> Option<usize> {
+    let mut cursor = Cursor::new(text);
+    let mut failed = skip;
+    loop {
+        let start = cursor;
+        let target = if cursor.peek() == b'$' {
+            cursor.advance(1);
+            let len = crate::value::expression::env_name_len(cursor.bytes());
+            if len == 0 {
+                safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, start.rest());
+                return None;
+            }
+            cursor.advance(len);
+            let text = start.rest();
+            let name = Name::Source { text, len: len + 1 };
+            Some(LValue {
+                name,
+                target: lvalue::Target::Environment,
+            })
+        } else {
+            let resolved = if failed {
+                lvalue::skip_lval(&mut cursor, 2);
+                None
             } else {
-                end = lvalue::get_lval(
-                    arg,
-                    ptr::null_mut(),
-                    lp,
-                    true,
-                    (*command).skip != 0 || error,
-                    flags,
-                    2,
-                );
-                if (*lp).name.is_null() {
-                    error = true;
-                }
-                if end.is_null() || !is_ws_or_cmd_end(*end) {
-                    if !end.is_null() {
-                        reovim_base::editor_globals::set_emsg_severe(1);
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            super::eval_host::trailing_arg(),
-                            end,
-                        );
+                match lvalue::get_lval(&mut cursor, lvalue::Purpose::Unlet, flags, 2) {
+                    Ok(target) => Some(target),
+                    Err(LvalueError::NameExpansion) => {
+                        failed = true;
+                        None
                     }
-                    if (*command).skip == 0 && !error {
-                        lvalue::clear_lval(&mut *lp);
+                    Err(LvalueError::Invalid) => {
+                        return Some(start.pos());
                     }
-                    break;
                 }
-                if !error
-                    && (*command).skip == 0
-                    && apply_action(&action, lp, end, command, deep) == 0
-                {
-                    error = true;
-                }
-                if (*command).skip == 0 {
-                    lvalue::clear_lval(&mut *lp);
-                }
+            };
+            if !is_ws_or_cmd_end(cursor.peek()) {
+                reovim_base::editor_globals::set_emsg_severe(1);
+                safe_tv::emit_string_error(reovim_base::errors::E_TRAILING_ARG, cursor.rest());
+                return Some(start.pos());
             }
-            arg = whitespace(end);
-            if super::eval_host::ends_command(i32::from(*arg)) {
-                break;
-            }
+            resolved
+        };
+        if let Some(target) = target
+            && !failed
+        {
+            // SAFETY: the target was resolved just now.
+            let done = unsafe {
+                match action {
+                    VarAction::Unlet { force } => {
+                        parser::unlet_lvalue(&EvaluatorFrame::new(), &target, force)
+                    }
+                    VarAction::Lock { lock, deep } => lock_lvalue(&target, lock, deep),
+                }
+            };
+            failed = !done;
         }
-        (*command).next = super::eval_host::next_command(arg);
+        cursor.skip_white();
+        if super::eval_host::ends_command(i32::from(cursor.peek())) {
+            return Some(cursor.pos());
+        }
     }
 }
-variable!(reovim_vars_unletlock,(command:*mut userfunc::ExCommand,start:*mut u8,deep:i32,flags:i32,callback:UnletCallback)->(),{
-    unletlock(command, start, deep, flags, VarAction::Native(callback))
-});
-
 variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     let constant = (*command).index == crate::value::expression::evaluator::vars::retired::CMD_CONST;
     let mut arg = (*command).arg;
@@ -1919,13 +1885,13 @@ variable!(reovim_vars_assert_error,(array:*const GArray)->(),{
 });
 
 variable!(reovim_vars_ex_unlet,(command:*mut userfunc::ExCommand)->(),{
-    unletlock(
-        command,
-        (*command).arg,
-        0,
-        if (*command).force != 0 { crate::value::expression::evaluator::vars::retired::GLV_QUIET } else { 0 },
-        VarAction::Unlet,
-    )
+    let force = (*command).force != 0;
+    let flags = if force { retired::GLV_QUIET } else { 0 };
+    let arg = (*command).arg;
+    let skip = (*command).skip != 0;
+    if let Some(end) = unletlock(CStr::from_ptr(arg.cast()), skip, flags, VarAction::Unlet { force }) {
+        (*command).next = super::eval_host::next_command(arg.add(end));
+    }
 });
 variable!(reovim_vars_ex_lock,(command:*mut userfunc::ExCommand)->(),{
     let mut arg = (*command).arg;
@@ -1939,7 +1905,11 @@ variable!(reovim_vars_ex_lock,(command:*mut userfunc::ExCommand)->(),{
     } else {
         2
     };
-    unletlock(command, arg, deep, 0, VarAction::Lock)
+    let lock = retired::reovim_evaluator_command_lock(command.cast());
+    let skip = (*command).skip != 0;
+    if let Some(end) = unletlock(CStr::from_ptr(arg.cast()), skip, 0, VarAction::Lock { lock, deep }) {
+        (*command).next = super::eval_host::next_command(arg.add(end));
+    }
 });
 variable!(reovim_vars_list_global,(first:*mut i32)->(),{
     reovim_vars_list_table(

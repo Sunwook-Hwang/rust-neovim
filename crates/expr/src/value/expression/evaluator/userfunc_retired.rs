@@ -434,7 +434,6 @@ uf_entry!(internal "save_function_name", entry_save_function_name, reovim_user_s
 uf_entry!("ex_function", entry_ex_function, reovim_user_ex_function, (command:*mut ExCommand) -> ());
 ev_entry!(internal "eval_fname_script", entry_eval_fname_script, super::super::parser::reovim_eval_fname_script, (name: *const u8) -> i32);
 uf_entry!(internal "translated_function_exists", entry_translated_function_exists, reovim_user_translated_function_exists, (key:*const u8) -> bool);
-uf_entry!(internal "function_exists", entry_function_exists, reovim_user_function_exists, (key:*const u8, no_deref:bool) -> bool);
 uf_entry!(internal "get_user_func_name", entry_get_user_func_name, reovim_user_get_user_func_name, (context:*mut core::ffi::c_void, index:i32) -> *mut u8);
 uf_entry!("ex_delfunction", entry_ex_delfunction, reovim_user_ex_delfunction, (command:*mut ExCommand) -> ());
 uf_entry!(internal "func_unref", entry_func_unref, reovim_user_func_unref, (key:*mut u8) -> ());

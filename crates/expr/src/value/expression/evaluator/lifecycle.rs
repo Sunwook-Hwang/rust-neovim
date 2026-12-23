@@ -57,8 +57,7 @@ pub(crate) fn get_callback_depth() -> i32 {
 }
 
 pub(crate) fn is_luafunc(partial: *mut Partial) -> bool {
-    // SAFETY: Compares pointer identity against the global `v:lua` partial without dereferencing `partial`.
-    unsafe { partial == super::vars::reovim_vars_get_partial(101_i32) }
+    partial == super::vars::lua_partial()
 }
 
 /// Pure Safe Rust formatter for `eval_fmt_source_name_line`: writes `"?"` when `source` is

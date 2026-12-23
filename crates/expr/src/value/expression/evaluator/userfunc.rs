@@ -1,5 +1,6 @@
 //! User-function objects and closure frames share typed native storage.
 //! Mutation remains on the main thread; no reference survives a host callback.
+use super::lvalue::{LValue, LvalueError, Target};
 use super::*;
 pub use crate::value::expr_types::SavedCall;
 pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
@@ -1923,7 +1924,7 @@ function!(call_func,reovim_user_call_func,(key:*const u8,length:i32,result:*mut 
                 };
                 *result = number_value(0);
                 error = FuncCallError::Unknown.as_code();
-                if partial == super::vars::reovim_vars_get_partial(101_i32) {
+                if partial == super::vars::lua_partial() {
                     if length > 0 {
                         error = FuncCallError::Ok.as_code();
                         if let Some(base) = execution.basetv.as_ref() {
@@ -2055,15 +2056,24 @@ function!(translated_function_exists,reovim_user_translated_function_exists,(key
     }
 });
 
-function!(function_exists,reovim_user_function_exists,(key:*const u8,no_deref:bool)->bool,{
-    // SAFETY: `key` is a valid NUL-terminated function name string.
+/// Whether `name`, which can be followed by a `(`, is a function or a variable that holds one.
+pub(super) fn function_exists(name: &CStr) -> bool {
+    let mut cursor = name.as_ptr().cast::<u8>().cast_mut();
+    // SAFETY: `name` is NUL-terminated and only read; the cursor stays inside it.
     unsafe {
-        let mut cursor=key.cast_mut();
-        let owned=OwnedXString::from_raw(trans_function_name(&mut cursor,false,7|if no_deref{8}else{0},ptr::null_mut(),ptr::null_mut()));
-        cursor=crate::text::reovim_text_skipwhite(cursor);
-        !owned.is_null() && matches!(*cursor,0|b'(') && translated_function_exists(owned.as_ptr())
+        let owned = OwnedXString::from_raw(trans_function_name(
+            &mut cursor,
+            false,
+            7,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        ));
+        cursor = crate::text::reovim_text_skipwhite(cursor);
+        !owned.is_null()
+            && matches!(*cursor, 0 | b'(')
+            && translated_function_exists(owned.as_ptr())
     }
-});
+}
 function!(safe get_lambda_name,reovim_user_get_lambda_name,()->NativeString,{
     let counter = fn_host::next_lambda_counter();
     // SAFETY: `fn_host::lambda_buffer()` has at least 30 writable bytes on the main thread.
@@ -2206,56 +2216,74 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
         if lead > 2 {
             start = start.add(lead as usize);
         }
-        let mut lv = LValue::default();
-        let end = lvalue::get_lval(
-            start,
-            ptr::null_mut(),
-            &mut lv,
-            false,
-            skip,
-            flags | 16,
-            if lead > 2 { 0 } else { 2 },
-        );
-        let lp: *mut LValue = &mut lv;
+        let name_flags = if lead > 2 { 0 } else { 2 };
+        let text = CStr::from_ptr(start.cast());
+        let mut source = Cursor::new(text);
+        let resolved = if skip {
+            lvalue::skip_lval(&mut source, name_flags);
+            // A skipped name has an end but no length.
+            let name = Name::Source { text, len: 0 };
+            Ok(LValue {
+                name,
+                target: Target::Whole,
+            })
+        } else {
+            lvalue::get_lval(&mut source, lvalue::Purpose::Find, flags | 16, name_flags)
+        };
+        let end = start.add(source.pos());
         let mut output = ptr::null_mut();
         'translate: {
-            if end == start {
+            if end == start && !matches!(resolved, Err(LvalueError::Invalid)) {
                 if !skip {
                     argument_error(FuncArgError::FuncNameRequired, None);
                 }
                 break 'translate;
             }
-            if end.is_null() || (!(*lp).tv.is_null() && (lead > 2 || (*lp).range)) {
-                if !safe_tv::is_aborting() {
-                    if !end.is_null() {
-                        argument_error(
-                            FuncArgError::InvalidArg,
-                            Some(CStr::from_ptr(start.cast())),
-                        );
-                    }
-                } else {
-                    *cursor =
-                        reovim_find_name_end(start, ptr::null_mut(), ptr::null_mut(), 1).cast_mut();
-                }
-                break 'translate;
-            }
-            if !(*lp).tv.is_null() {
-                if let Some(d) = dict.as_mut() {
-                    d.dict = (*lp).dict;
-                    d.new_key = (*lp).key;
-                    (*lp).key = ptr::null_mut();
-                    d.item = (*lp).dict_item;
-                }
-                let tv = &*(*lp).tv;
-                let tv_ref = reovim_features::safe_facade::TypvalRef::from_ref(tv);
-                if tv.kind == FUNC
-                    && let Some(key_bytes) = (!tv.data.string.is_null())
-                        .then(|| CStr::from_ptr(tv.data.string.cast()).to_bytes())
-                {
-                    output = OwnedXString::from_bytes(key_bytes).into_raw();
+            let lv = match resolved {
+                Ok(lv) if !(lv.is_place() && (lead > 2 || lv.is_range())) => lv,
+                Err(LvalueError::NameExpansion) => {
                     *cursor = end;
-                } else if let Some(bound) = tv_ref.as_partial_ptr().map(|p| p.cast::<Partial>()) {
-                    if bound == super::vars::reovim_vars_get_partial(101_i32) && *end == b'.' {
+                    break 'translate;
+                }
+                other => {
+                    if safe_tv::is_aborting() {
+                        *cursor = reovim_find_name_end(start, ptr::null_mut(), ptr::null_mut(), 1)
+                            .cast_mut();
+                    } else if other.is_ok() {
+                        argument_error(FuncArgError::InvalidArg, Some(text));
+                    }
+                    break 'translate;
+                }
+            };
+            if lv.is_place() {
+                // The value there, and the dictionary it is in.
+                let (value, in_dict) = match lv.target {
+                    Target::Item { dict, item } => (Some(&(*item).value), Some((dict, item))),
+                    Target::NewKey { dict, .. } => (None, Some((dict, ptr::null_mut()))),
+                    Target::ListItem { item, .. } => (Some(&(*item).value), None),
+                    Target::Lua(value) => (Some(&*value), None),
+                    _ => (None, None),
+                };
+                if let (Some(out), Some((owner, item))) = (dict.as_mut(), in_dict) {
+                    out.dict = owner;
+                    out.item = item;
+                    if let Target::NewKey { key, .. } = &lv.target {
+                        out.new_key = OwnedXString::from_bytes(key.to_bytes()).into_raw();
+                    }
+                }
+                let function = value.map(reovim_features::safe_facade::TypvalRef::from_ref);
+                if let Some(value) = value
+                    && value.kind == FUNC
+                    && !value.data.string.is_null()
+                {
+                    let name = CStr::from_ptr(value.data.string.cast());
+                    output = OwnedXString::from_bytes(name.to_bytes()).into_raw();
+                    *cursor = end;
+                } else if let Some(bound) = function
+                    .and_then(|function| function.as_partial_ptr())
+                    .map(|p| p.cast::<Partial>())
+                {
+                    if bound == super::vars::lua_partial() && *end == b'.' {
                         let rest = CStr::from_ptr(end.add(1).cast()).to_bytes();
                         let len = parser::check_luafunc_name_bytes(rest, true);
                         if len == 0 {
@@ -2274,7 +2302,7 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     }
                 } else if !skip
                     && flags & 2 == 0
-                    && (dict.is_null() || (*lp).dict.is_null() || (*dict).new_key.is_null())
+                    && (dict.is_null() || !matches!(lv.target, Target::NewKey { .. }))
                 {
                     argument_error(FuncArgError::FuncrefRequired, None);
                 } else {
@@ -2282,22 +2310,21 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 }
                 break 'translate;
             }
-            if (*lp).name.is_null() {
-                *cursor = end;
-                break 'translate;
-            }
+            let mut name = lv.name.as_cstr().as_ptr().cast::<u8>().cast_mut();
+            let mut name_len = lv.name.len();
+            let expanded = lv.name.is_expanded().then(|| lv.name.as_cstr());
             let mut length;
             let mut resolved = ptr::null_mut();
-            if !(*lp).expanded.is_null() {
-                length = garray::string_len((*lp).expanded) as i32;
+            if expanded.is_some() {
+                length = name_len as i32;
                 resolved = parser::reovim_deref_func_name(
-                    (*lp).expanded,
+                    name,
                     &mut length,
                     partial,
                     flags & 4 != 0,
                     ptr::null_mut(),
                 );
-                if resolved == (*lp).expanded {
+                if resolved == name {
                     resolved = ptr::null_mut();
                 }
             } else if flags & 8 == 0 {
@@ -2320,36 +2347,30 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 *cursor = end;
                 break 'translate;
             }
-            if !(*lp).expanded.is_null() {
-                let exp_bytes = CStr::from_ptr((*lp).expanded.cast()).to_bytes();
-                length = exp_bytes.len() as i32;
-                let lp_bytes = CStr::from_ptr((*lp).name.cast()).to_bytes();
-                if lead <= 2
-                    && (*lp).name == (*lp).expanded
-                    && (*lp).len >= 2
-                    && lp_bytes.starts_with(b"s:")
-                {
-                    (*lp).name = (*lp).name.add(2);
-                    (*lp).len -= 2;
+            if let Some(expanded) = expanded {
+                length = expanded.to_bytes().len() as i32;
+                if lead <= 2 && expanded.to_bytes().starts_with(b"s:") {
+                    name = name.add(2);
+                    name_len -= 2;
                     length -= 2;
                     lead = 2;
                 }
             } else {
-                let lp_bytes = CStr::from_ptr((*lp).name.cast()).to_bytes();
+                let lp_bytes = CStr::from_ptr(name.cast()).to_bytes();
                 if lead == 2 || lp_bytes.starts_with(b"g:") {
-                    (*lp).name = (*lp).name.add(2);
+                    name = name.add(2);
                     // Skipped names have an end pointer but get_lval leaves their length at zero.
                     if !skip {
-                        (*lp).len -= 2;
+                        name_len -= 2;
                     }
                 }
-                length = end.offset_from((*lp).name) as i32;
+                length = end.offset_from(name) as i32;
             }
             let prefix = if skip {
                 Vec::new()
             } else if lead > 0 {
-                let needs_sid = (!(*lp).expanded.is_null()
-                    && is_script_sid_bytes(CStr::from_ptr((*lp).expanded.cast()).to_bytes()))
+                let needs_sid = expanded
+                    .is_some_and(|expanded| is_script_sid_bytes(expanded.to_bytes()))
                     || is_script_sid_bytes(CStr::from_ptr((*cursor).cast()).to_bytes());
                 if needs_sid {
                     if *fn_host::script_id() <= 0 {
@@ -2361,9 +2382,9 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     format_sid_prefix(None)
                 }
             } else {
-                let name_slice = core::slice::from_raw_parts((*lp).name, (*lp).len);
+                let name_slice = core::slice::from_raw_parts(name, name_len);
                 // `g:a:b` ends the name at "a"; the colon after it still makes it a scope.
-                let scoped = CStr::from_ptr((*lp).name.cast()).to_bytes().get(1) == Some(&b':');
+                let scoped = CStr::from_ptr(name.cast()).to_bytes().get(1) == Some(&b':');
                 if flags & 1 == 0 && !scoped && parser::is_builtin_function_bytes(name_slice) {
                     argument_error(
                         FuncArgError::InvalidFuncNameStart,
@@ -2374,8 +2395,8 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                 Vec::new()
             };
             if !skip && flags & 2 == 0 && flags & 8 == 0 {
-                let check_len = (*lp).len.min(end.offset_from((*lp).name).max(0) as usize);
-                let name_slice = core::slice::from_raw_parts((*lp).name, check_len);
+                let check_len = name_len.min(end.offset_from(name).max(0) as usize);
+                let name_slice = core::slice::from_raw_parts(name, check_len);
                 if has_disallowed_colon(name_slice) {
                     argument_error(
                         FuncArgError::ColonInFuncName,
@@ -2384,11 +2405,10 @@ function!(trans_function_name,reovim_user_trans_function_name,(cursor:*mut *mut 
                     break 'translate;
                 }
             }
-            let name_slice = core::slice::from_raw_parts((*lp).name, length as usize);
+            let name_slice = core::slice::from_raw_parts(name, length as usize);
             output = OwnedXString::from_parts(&prefix, name_slice).into_raw();
             *cursor = end;
         }
-        lvalue::clear_lval(&mut *lp);
         output
     }
 });

@@ -6,7 +6,6 @@ use super::funcs_retired::Data;
 use super::*;
 use crate::decoration::{ApiArray, ApiString};
 use crate::startup::globals_retired;
-use crate::value::expression::evaluator::LValue;
 use crate::value::expression::evaluator::{Builtin, MpackParser, RandomState};
 
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
@@ -145,14 +144,6 @@ thread_local! {
     static VARNAMEBUF: core::cell::UnsafeCell<*mut u8> =
         const { core::cell::UnsafeCell::new(ptr::null_mut()) };
     static VARNAMEBUFLEN: core::cell::UnsafeCell<usize> = const { core::cell::UnsafeCell::new(0) };
-    static REDIR_LVAL: core::cell::UnsafeCell<*mut LValue> =
-        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
-    static REDIR_ENDP: core::cell::UnsafeCell<*mut u8> =
-        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
-    static REDIR_VARNAME: core::cell::UnsafeCell<*mut u8> =
-        const { core::cell::UnsafeCell::new(ptr::null_mut()) };
-    static REDIR_GA: core::cell::UnsafeCell<GArray> =
-        const { core::cell::UnsafeCell::new(crate::value::expression::empty_zeroed_garray()) };
 }
 
 pub(super) const VIMVAR_COUNT: usize = 107;
@@ -497,22 +488,6 @@ pub mod var_host_fns {
         (&raw const reovim_variable_indices).cast()
     }
     #[inline(always)]
-    pub(crate) fn redir_name() -> *mut *mut u8 {
-        REDIR_VARNAME.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn redir_value() -> *mut *mut LValue {
-        REDIR_LVAL.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn redir_end() -> *mut *mut u8 {
-        REDIR_ENDP.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn redir_array() -> *mut GArray {
-        REDIR_GA.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
     pub(crate) fn prefix_buffer() -> *mut *mut u8 {
         VARNAMEBUF.with(core::cell::UnsafeCell::get)
     }
@@ -552,18 +527,6 @@ pub mod eval_host_fns {
     #[inline(always)]
     pub(crate) fn fixed_var() -> *const u8 {
         c"E795: Cannot delete variable %.*s".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn readonly_var() -> *const u8 {
-        c"E46: Cannot change read-only variable \"%.*s\""
-            .as_ptr()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn sandbox_var() -> *const u8 {
-        c"E794: Cannot set variable in the sandbox: \"%.*s\""
-            .as_ptr()
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
@@ -648,10 +611,6 @@ pub mod eval_host_fns {
     #[inline(always)]
     pub(crate) fn random() -> *mut RandomState {
         REOVIM_RANDOM_STATE.with(core::cell::UnsafeCell::get)
-    }
-    #[inline(always)]
-    pub(crate) fn lock_unlock() -> *const u8 {
-        c"E940: Cannot lock or unlock variable %s".as_ptr().cast()
     }
     #[inline(always)]
     pub(crate) fn unknown_option() -> *const u8 {
