@@ -1147,7 +1147,11 @@ fn ns_set(ns: i64, opts: &NamespaceOptions, err: &mut Error) {
         for obj in win_objs {
             let id = match ApiValue::decode(obj) {
                 Some(ApiValue::Integer(id) | ApiValue::Window(id)) => id as i32,
-                _ => return,
+                _ => {
+                    let want = helpers::ApiObjectKind::Window;
+                    helpers::expect_cstr_kind(err, c"wins", want, obj.kind);
+                    return;
+                }
             };
             let Some(win) = helpers::find_window_live(id, err) else {
                 return;
