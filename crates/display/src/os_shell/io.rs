@@ -91,10 +91,7 @@ pub(super) fn reovim_write_output(data: &mut [u8], eof: bool) -> usize {
             .expect("live curbuf")
             .write(buf::NOEOL_LINE, lnum);
     }
-    // SAFETY: `reovim_upcall_l6u_flush()` flushes UI output on the main editor thread.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     start
 }
 pub(super) fn reovim_shell_write_cb(stream: *mut c_void, status: i32, error: *const u8) {

@@ -249,8 +249,7 @@ pub(crate) mod syn_hf {
     pub(crate) use crate::storage::memline::reovim_ml_get_length as line_len;
     /// `line_breakcheck()`: lets a long syntax sync notice CTRL-C.
     pub(crate) fn poll() {
-        // SAFETY: argument-less main-thread upcall into the input layer.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
+        crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck()
     }
     #[inline]
     pub(crate) fn advance_slice(bytes: &[u8]) -> i32 {

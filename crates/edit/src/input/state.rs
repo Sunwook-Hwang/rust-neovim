@@ -125,17 +125,13 @@ fn run_state_execute(state: &mut VimState, key: i32) -> i32 {
 
 #[inline]
 fn redraw_and_flush_screen() {
-    // SAFETY: Single-threaded editor runtime; screen/cursor upcalls are live.
-    unsafe {
-        update_screen();
-        set_cursor();
-    }
+    update_screen();
+    set_cursor();
 }
 
 #[inline]
 fn flush_ui() {
-    // SAFETY: Single-threaded editor runtime; UI flush upcall is live.
-    unsafe { flush() }
+    flush()
 }
 
 #[inline]
@@ -386,8 +382,7 @@ fn current_mode_bytes() -> ([u8; 4], usize) {
         ctrl_x_not_defined: mode & 0x10 != 0
             && super::complete::tail::reovim_ctrl_x_mode_not_defined_yet(),
         exmode_active: reovim_base::editor_globals::exmode_active(),
-        // SAFETY: Single-threaded editor runtime; cmdline state is live.
-        cmd_overstrike: mode & 0x08 != 0 && unsafe { command_overstrike() },
+        cmd_overstrike: mode & 0x08 != 0 && command_overstrike(),
         visual_active: globals.visual_active,
         visual_select: globals.visual_select,
         visual_mode: reovim_base::editor_globals::visual_mode(),

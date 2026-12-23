@@ -70,7 +70,10 @@ pub unsafe extern "C" fn reovim_did_set_eof_eol_fixeol_bomb(_args: *mut OptionSe
     ptr::null()
 }
 option_cb!(reovim_did_set_autochdir,(args:*mut OptionSet)->*const u8,{let _=args;crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
-option_cb!(reovim_did_set_hlsearch,(args:*mut OptionSet)->*const u8,{let _=args;crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);ptr::null()});
+pub extern "C" fn reovim_did_set_hlsearch(_args: *mut OptionSet) -> *const u8 {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);
+    ptr::null()
+}
 /// `'langremap'` and `'langnoremap'` are each other's negation.
 ///
 /// # Safety
@@ -87,7 +90,10 @@ pub unsafe extern "C" fn reovim_did_set_langnoremap(_args: *mut OptionSet) -> *c
     reovim_base::option_values::LANGREMAP.set(!reovim_base::option_values::LANGNOREMAP.get());
     ptr::null()
 }
-option_cb!(reovim_did_set_foldlevel,(args:*mut OptionSet)->*const u8,{let _=args;crate::upcalls_l2::reovim_upcall_l2_fold_new_level();ptr::null()});
+pub extern "C" fn reovim_did_set_foldlevel(_args: *mut OptionSet) -> *const u8 {
+    crate::upcalls_l2::reovim_upcall_l2_fold_new_level();
+    ptr::null()
+}
 option_cb!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,{crate::upcalls_l2::reovim_upcall_l2_fold_update_all((*args).window);ptr::null()});
 option_cb!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,{crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab((*args).buffer,false);ptr::null()});
 option_cb!(reovim_did_set_showtabline,(args:*mut OptionSet)->*const u8,{let _=args;crate::value::window::reovim_win_new_screen_rows();ptr::null()});

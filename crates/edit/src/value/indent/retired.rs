@@ -166,10 +166,7 @@ enum CurbufRedrawKind {
 /// Schedules a redraw of the current buffer with the given `UPD_*` kind.
 #[inline]
 fn schedule_curbuf_redraw(kind: CurbufRedrawKind) {
-    // SAFETY: Single-threaded editor runtime; current buffer redraw upcall is live.
-    unsafe {
-        redraw_curbuf_later(kind as i32);
-    }
+    redraw_curbuf_later(kind as i32);
 }
 
 // reovim_indent_edit_host

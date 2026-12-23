@@ -49,18 +49,18 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5c_invalidate_botline_win(a: V);
     pub fn reovim_upcall_l5c_changed_window_setting(a: V);
     pub fn reovim_upcall_l5c_changed_window_setting_all();
-    pub fn reovim_upcall_l5c_changed_line_abv_curs();
+    pub safe fn reovim_upcall_l5c_changed_line_abv_curs();
     pub fn reovim_upcall_l5c_changed_line_abv_curs_win(a: V);
     pub fn reovim_upcall_l5c_changed_cline_bef_curs(a: V);
-    pub fn reovim_upcall_l5c_do_check_cursorbind();
-    pub fn reovim_upcall_l5c_scrolldown_clamp();
-    pub fn reovim_upcall_l5c_scrollup_clamp();
+    pub safe fn reovim_upcall_l5c_do_check_cursorbind();
+    pub safe fn reovim_upcall_l5c_scrolldown_clamp();
+    pub safe fn reovim_upcall_l5c_scrollup_clamp();
     pub fn reovim_upcall_l5c_scrolldown(a: V, b: N, c: N) -> B;
     pub fn reovim_upcall_l5c_scrollup(a: V, b: N, c: B) -> B;
     pub fn reovim_upcall_l5c_check_cursor_moved(a: V);
     pub fn reovim_upcall_l5c_cursor_correct(a: V);
     pub fn reovim_upcall_l5c_cursor_valid(a: V) -> N;
-    pub fn reovim_upcall_l5c_update_curswant();
+    pub safe fn reovim_upcall_l5c_update_curswant();
     pub fn reovim_upcall_l5c_set_topline(a: V, b: N);
     pub fn reovim_upcall_l5c_win_col_off(a: V) -> N;
     pub fn reovim_upcall_l5c_win_col_off2(a: V) -> N;
@@ -80,7 +80,7 @@ unsafe extern "C-unwind" {
         f: *mut N,
         g: B,
     );
-    pub fn reovim_upcall_l5c_setmouse();
+    pub safe fn reovim_upcall_l5c_setmouse();
     pub fn reovim_upcall_l5c_reset_dragwin();
     pub fn reovim_upcall_l5c_mouse_find_win_inner(a: *mut N, b: *mut N, c: *mut N) -> V;
     pub fn reovim_upcall_l5c_jump_to_mouse(a: N, b: *mut B, c: N) -> N;

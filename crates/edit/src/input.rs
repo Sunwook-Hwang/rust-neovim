@@ -654,8 +654,7 @@ fn history_kind(name: &[u8], return_default: bool) -> i32 {
         return if return_default {
             -2
         } else {
-            // SAFETY: Single-threaded editor runtime; cmdline state is initialized.
-            history_type(unsafe { first_character() })
+            history_type(first_character())
         };
     }
     parse_history_kind_bytes(name)

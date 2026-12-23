@@ -77,10 +77,7 @@ fn fill_tree(spin: &mut SpellInfo, slang: &mut Slang) -> i32 {
                 wordcount[d - 1] += wordcount[d];
             }
             depth -= 1;
-            // SAFETY: Periodic breakcheck upcall on the main editor thread.
-            unsafe {
-                line_breakcheck();
-            }
+            line_breakcheck();
         } else {
             // Do one more byte at this node.
             let mut n = arridx[d] + curi[d];

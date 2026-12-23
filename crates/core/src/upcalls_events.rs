@@ -28,7 +28,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_is_aucmd_win(win: *mut c_void) -> bool;
     pub fn reovim_upcall_ev_ac_event_name2nr(start: *const u8, end: *mut *mut u8) -> i32;
     pub fn reovim_upcall_ev_ac_event_name2nr_str(str: ApiString) -> i32;
-    pub fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8;
+    pub safe fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8;
     pub fn reovim_upcall_ev_ac_event_ignored(event: i32, ei: *mut u8) -> bool;
     pub fn reovim_upcall_ev_ac_check_ei(ei: *mut u8) -> i32;
     pub fn reovim_upcall_ev_ac_au_event_disable(what: *mut u8) -> *mut u8;
@@ -117,7 +117,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
     pub fn reovim_upcall_ev_ac_block_autocmds();
     pub fn reovim_upcall_ev_ac_unblock_autocmds();
-    pub fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
+    pub safe fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
     pub fn reovim_upcall_ev_ac_has_autocmd(event: i32, sfname: *mut u8, buf: *mut c_void) -> bool;
     pub fn reovim_upcall_ev_ac_expand_get_augroup_name(xp: *mut c_void, idx: i32) -> *mut u8;
     pub fn reovim_upcall_ev_ac_set_context_in_autocmd(
@@ -154,7 +154,7 @@ unsafe extern "C-unwind" {
         do_concat: bool,
     ) -> *mut u8;
     pub fn reovim_upcall_ev_ac_do_termresponse_autocmd(sequence: ApiString);
-    pub fn reovim_upcall_ev_ac_dump_fire_stats();
+    pub safe fn reovim_upcall_ev_ac_dump_fire_stats();
     pub fn reovim_upcall_ev_ac_autocmd_window_needed(buf: *mut c_void) -> bool;
 
     // --- F4: event/{channel,rpc_channel} ---
@@ -162,7 +162,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_ev_ch_teardown();
     pub fn reovim_upcall_ev_ch_alloc(kind: i32) -> *mut c_void;
     pub fn reovim_upcall_ev_ch_free_all_mem();
-    pub fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void;
+    pub safe fn reovim_upcall_ev_ch_find_native(id: u64) -> *mut c_void;
     pub fn reovim_upcall_ev_ch_for_each_native(
         cb: extern "C" fn(*mut c_void, *mut c_void),
         ctx: *mut c_void,
@@ -250,6 +250,13 @@ mod test_stubs {
     use core::ptr;
 
     macro_rules! stub_zero {
+        (safe: $($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
+            #[unsafe(no_mangle)]
+            pub extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
+                // SAFETY: Return types are plain C POD / bool / pointers / unit.
+                unsafe { core::mem::zeroed() }
+            }
+        )*};
         ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
             #[unsafe(no_mangle)]
             pub unsafe extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
@@ -275,7 +282,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_is_aucmd_win(*mut c_void) -> bool;
         reovim_upcall_ev_ac_event_name2nr(*const u8, *mut *mut u8) -> i32;
         reovim_upcall_ev_ac_event_name2nr_str(ApiString) -> i32;
-        reovim_upcall_ev_ac_event_nr2name(i32) -> *const u8;
         reovim_upcall_ev_ac_event_ignored(i32, *mut u8) -> bool;
         reovim_upcall_ev_ac_check_ei(*mut u8) -> i32;
         reovim_upcall_ev_ac_au_event_disable(*mut u8) -> *mut u8;
@@ -297,7 +303,6 @@ mod test_stubs {
         reovim_upcall_ev_ac_trigger_cursorhold() -> bool;
         reovim_upcall_ev_ac_block_autocmds();
         reovim_upcall_ev_ac_unblock_autocmds();
-        reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
         reovim_upcall_ev_ac_has_autocmd(i32, *mut u8, *mut c_void) -> bool;
         reovim_upcall_ev_ac_expand_get_augroup_name(*mut c_void, i32) -> *mut u8;
         reovim_upcall_ev_ac_set_context_in_autocmd(*mut c_void, *mut u8, bool) -> *mut u8;
@@ -316,13 +321,11 @@ mod test_stubs {
         reovim_upcall_ev_ac_do_filetype_autocmd(*mut c_void, bool) -> bool;
         reovim_upcall_ev_ac_getnextac(i32, *mut c_void, i32, bool) -> *mut u8;
         reovim_upcall_ev_ac_do_termresponse_autocmd(ApiString);
-        reovim_upcall_ev_ac_dump_fire_stats();
         reovim_upcall_ev_ac_autocmd_window_needed(*mut c_void) -> bool;
         reovim_upcall_ev_ch_init();
         reovim_upcall_ev_ch_teardown();
         reovim_upcall_ev_ch_alloc(i32) -> *mut c_void;
         reovim_upcall_ev_ch_free_all_mem();
-        reovim_upcall_ev_ch_find_native(u64) -> *mut c_void;
         reovim_upcall_ev_ch_for_each_native(extern "C" fn(*mut c_void, *mut c_void), *mut c_void);
         reovim_upcall_ev_ch_incref_native(*mut c_void);
         reovim_upcall_ev_ch_decref_native(*mut c_void);
@@ -345,6 +348,14 @@ mod test_stubs {
         reovim_upcall_ev_rpc_set_client_info(u64, ApiDict);
         reovim_upcall_ev_rpc_get_client_info(*mut c_void, *const u8) -> *const u8;
         reovim_upcall_ev_rpc_free_all_mem();
+    }
+
+    stub_zero! {
+        safe:
+        reovim_upcall_ev_ac_event_nr2name(i32) -> *const u8;
+        reovim_upcall_ev_ac_is_autocmd_blocked() -> bool;
+        reovim_upcall_ev_ac_dump_fire_stats();
+        reovim_upcall_ev_ch_find_native(u64) -> *mut c_void;
     }
 
     #[allow(dead_code)]

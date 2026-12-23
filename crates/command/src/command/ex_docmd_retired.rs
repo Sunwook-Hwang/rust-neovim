@@ -1654,8 +1654,7 @@ pub mod filename_native {
         reovim_filename_getters.as_ptr()
     }
     pub(crate) fn grep_internal(cmdidx: i32) -> i32 {
-        // SAFETY: Main-thread quickfix grep command dispatch.
-        unsafe { super::grep_internal(cmdidx) }
+        super::grep_internal(cmdidx)
     }
     pub unsafe fn error(text: *const u8) -> bool {
         // SAFETY: Caller passes a valid NUL-terminated error message on the editor main thread.
@@ -1884,8 +1883,7 @@ pub(crate) mod editing_native {
         check_can_set_curbuf_forceit(forceit)
     }
     pub(crate) fn leave_cmdline() {
-        // SAFETY: Main-thread UI cmdline block leave notification.
-        unsafe { ui_ext_cmdline_block_leave() }
+        ui_ext_cmdline_block_leave()
     }
     pub(crate) use super::win_split as split;
 }

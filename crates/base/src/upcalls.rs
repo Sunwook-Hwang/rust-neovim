@@ -10,7 +10,7 @@ use core::ffi::{c_char, c_int};
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     /// `clear_sb_text(all)` of `message.c`: drop the scrollback to free memory.
-    pub fn clear_sb_text(all: bool);
+    pub safe fn clear_sb_text(all: bool);
     /// `mf_release_all()` of `memfile.c`: release unused memfile blocks.
     pub fn mf_release_all() -> bool;
     /// `emsg(text)` of `message.c`.
@@ -21,7 +21,7 @@ unsafe extern "C-unwind" {
     /// `path_fnamecmp(a, b)` of `paths/retired.rs`.
     pub fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
     /// `WLOG(...)` callback for `garray_retired::reovim_array_warn`.
-    pub fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usize);
+    pub safe fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usize);
     /// `siemsg_bytes(...)` callback for `hashtab` internal error reporting.
     pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
     /// `vim_isprintc(c)` of `value/expression/text_retired.rs`.

@@ -101,18 +101,14 @@ pub mod prompt_hf {
 }
 #[inline]
 pub(crate) fn set_mouse() {
-    // SAFETY: Single-threaded editor runtime; UI cursor-shape and mouse upcalls are live.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse()
-    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+    crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse()
 }
 
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as flush;
 #[inline]
 pub(crate) fn external_messages() -> bool {
-    // SAFETY: Single-threaded editor runtime; UI capability query upcall is live.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
 }
 pub(crate) use crate::message::reovim_msg_putchar as put_character;
 

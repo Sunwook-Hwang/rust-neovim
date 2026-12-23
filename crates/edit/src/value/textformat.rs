@@ -1080,10 +1080,7 @@ export!(reovim_op_format,(oap:*mut c_void,keep_cursor:bool) -> () => op_format(&
 fn op_formatexpr(oap: &mut crate::input::buffer::OperatorArguments) {
     if oap.visual {
         // When there is no change: need to remove the Visual selection
-        // SAFETY: Single-threaded editor runtime; screen redraw queue is live.
-        unsafe {
-            retired::redraw_curbuf_later(retired::UPD_INVERTED);
-        }
+        retired::redraw_curbuf_later(retired::UPD_INVERTED);
     }
 
     if fex_format(oap.start.line, core::ffi::c_long::from(oap.line_count), 0) != 0 {

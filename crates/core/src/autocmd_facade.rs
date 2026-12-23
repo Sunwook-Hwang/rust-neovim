@@ -159,8 +159,7 @@ pub mod engine {
     pub const BUFFER: [usize; 10] = [208, 7742, 7743, 7744, 136, 160, 168, 10688, 10416, 120];
 
     pub fn dump_fire_stats() {
-        // SAFETY: Reads autocmd fire counters on shutdown.
-        unsafe { ue::reovim_upcall_ev_ac_dump_fire_stats() }
+        ue::reovim_upcall_ev_ac_dump_fire_stats()
     }
 }
 

@@ -17,8 +17,7 @@ use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 pub(super) fn print_mainerr(msg: &CStr, arg: Option<&CStr>, detail: Option<&CStr>) {
     let name_bytes =
         crate::paths::native::path_tail_slice(host::argv0().map_or(b"", CStr::to_bytes));
-    // SAFETY: Called on the main thread during startup error reporting.
-    unsafe { signal_stop() };
+    signal_stop();
     let mut out = std::io::stderr();
     let _ = out.write_all(name_bytes);
     let _ = out.write_all(b": ");
@@ -78,10 +77,7 @@ fn asan_default_options() -> &'static core::ffi::CStr {
 }
 
 pub(super) fn usage() {
-    // SAFETY: Stops signal handling before writing help text and exiting.
-    unsafe {
-        signal_stop();
-    }
+    signal_stop();
     let mut out = std::io::stdout();
     for line in [
         "Usage:\n",

@@ -360,10 +360,7 @@ pub(in crate::value::normal_mode) fn visual_pos() -> Pos {
 }
 
 pub(in crate::value::normal_mode) fn set_cursor() {
-    // SAFETY: Single-threaded editor runtime; screen cursor state is initialized.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-    }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
 }
 
 pub(in crate::value::normal_mode) fn show_message(msg: &CStr, hl_id: i32) -> bool {
@@ -566,8 +563,7 @@ pub(in crate::value::normal_mode) fn exec_recorded() -> bool {
     do_execreg(reovim_base::editor_globals::reg_recorded(), 0, 0, 0) != 0
 }
 pub(in crate::value::normal_mode) fn show_mode() -> i32 {
-    // SAFETY: Single-threaded editor runtime; screen/mode state is initialized.
-    unsafe { showmode() }
+    showmode()
 }
 pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
     // SAFETY: Single-threaded editor runtime; current buffer is live.
@@ -959,8 +955,7 @@ pub(in crate::value::normal_mode) fn check_col() {
     with_curwin_mut(|w| crate::cursor::check_cursor_col(w.raw()));
 }
 pub(in crate::value::normal_mode) fn beep_esc() {
-    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
-    unsafe { vim_beep(BO_FLAG_ESC) }
+    vim_beep(BO_FLAG_ESC)
 }
 pub(in crate::value::normal_mode) fn can_insert() -> bool {
     with_curbuf(|b| {

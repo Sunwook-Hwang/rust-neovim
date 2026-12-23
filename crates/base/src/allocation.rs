@@ -138,8 +138,7 @@ pub mod ops {
 
     #[inline(always)]
     pub fn release_scrollback(force: bool) {
-        // SAFETY: Caller invokes OOM recovery on the main editor thread.
-        unsafe { crate::upcalls::clear_sb_text(force) }
+        crate::upcalls::clear_sb_text(force)
     }
 
     #[inline(always)]

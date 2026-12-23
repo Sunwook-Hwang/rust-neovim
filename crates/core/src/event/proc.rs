@@ -302,13 +302,10 @@ fn stop_live(lp: LiveProc<'_>) {
     match kind {
         Some(ProcKind::Uv) => {
             lp.write_field(proc_host::EXIT_SIGNAL, proc_host::TERM_SIGNAL as u8);
-            // SAFETY: Sends TERM signal to the live child process tree on the event loop thread.
-            let _ = unsafe {
-                crate::os_proc::os_proc_tree_kill(
-                    lp.read_field(proc_host::PID),
-                    proc_host::TERM_SIGNAL,
-                )
-            };
+            let _ = crate::os_proc::os_proc_tree_kill(
+                lp.read_field(proc_host::PID),
+                proc_host::TERM_SIGNAL,
+            );
         }
         Some(ProcKind::Pty) => {
             lp.write_field(proc_host::EXIT_SIGNAL, proc_host::HUP_SIGNAL as u8);

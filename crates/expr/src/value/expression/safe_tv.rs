@@ -496,8 +496,7 @@ pub(crate) fn check_dict_arg(args: &[Value], idx: usize) -> bool {
 /// Safe query for `secure` / sandbox write protection.
 #[inline]
 pub(crate) fn is_secure() -> bool {
-    // SAFETY: Single-threaded editor runtime; `secure` flag is initialized.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() }
+    crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure()
 }
 
 /// Safe query for evaluator `aborting()`.
@@ -515,8 +514,7 @@ pub(crate) fn update_force_abort() {
 /// Safe wrapper over `os_fast_breakcheck()`.
 #[inline]
 pub(crate) fn fast_breakcheck() {
-    // SAFETY: Single-threaded editor runtime; breakcheck state is initialized.
-    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck() }
+    crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck()
 }
 
 /// Safe handle to a newly-allocated return `List` stored inside `ret`.

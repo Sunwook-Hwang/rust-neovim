@@ -284,8 +284,7 @@ pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *
 }
 
 fn take_uv_errno(errno: &mut i32) -> i32 {
-    // SAFETY: `uv_from_sys_error` maps an integer errno to a libuv status code.
-    let error = unsafe { uv_from_sys_error(*errno) };
+    let error = uv_from_sys_error(*errno);
     *errno = 0;
     error
 }

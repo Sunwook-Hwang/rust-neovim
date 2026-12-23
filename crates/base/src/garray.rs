@@ -17,8 +17,7 @@ mod ops {
 
     #[inline(always)]
     pub(super) fn ga_warn(kind: i32, a: usize, b: usize) {
-        // SAFETY: link-time upcall into `reovim-core` logging (`upcall_exports_l0.rs`).
-        unsafe { crate::upcalls::reovim_upcall_l0_array_warn(kind, a, b) }
+        crate::upcalls::reovim_upcall_l0_array_warn(kind, a, b)
     }
 }
 

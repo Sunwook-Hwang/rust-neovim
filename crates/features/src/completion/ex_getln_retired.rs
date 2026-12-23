@@ -141,8 +141,7 @@ static CMDLINE_ENTER_LAYOUT: [usize; 3] = [640, 1016, 40];
 
 // Static callbacks of retired `ex_getln.c`.
 pub(super) fn reovim_command_popup_ui() -> bool {
-    // SAFETY: Caller runs on the editor thread where UI capabilities are initialized.
-    unsafe { ui_has(K_UI_POPUPMENU) }
+    ui_has(K_UI_POPUPMENU)
 }
 
 use reovim_command_line_check as command_line_check;

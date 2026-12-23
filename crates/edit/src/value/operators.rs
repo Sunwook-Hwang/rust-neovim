@@ -233,10 +233,7 @@ fn u_save_cursor() -> bool {
 
 #[inline]
 fn redraw_curbuf_later(kind: i32) {
-    // SAFETY: Main-thread editor runtime; screen redraw queue is live.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(kind);
-    }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(kind);
 }
 
 #[inline]
@@ -3728,10 +3725,7 @@ fn op_insert(oap: &mut OperatorArguments, count1: i32) {
     // vis block is still marked. Get rid of it now.
     with_cursor_mut(|cur| cur.line = oap.start.line);
     redraw_curbuf_later(20);
-    // SAFETY: Main-thread editor runtime; screen update queue is live.
-    unsafe {
-        ops_hf::update_screen();
-    }
+    ops_hf::update_screen();
 
     if motion_type == MT_BLOCK_WISE {
         if cursor_pos().extra > 0 {

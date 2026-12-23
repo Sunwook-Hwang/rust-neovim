@@ -398,8 +398,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_new_script(sid: *mut i32) {
 }
 
 pub(crate) fn reovim_evaluator_redraw_some() {
-    // SAFETY: Main-thread redraw request with `UPD_SOME_VALID`.
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID) }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID)
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_sourcing(eap: *const c_void) -> bool {

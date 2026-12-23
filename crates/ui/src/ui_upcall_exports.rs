@@ -148,10 +148,9 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(wp: *mut c_
 
 macro_rules! syn_upcall {
     (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
-        /// # Safety
         /// Link-time downcall into L6 `reovim-ui::syntax`.
         #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
             $body
         }
     };

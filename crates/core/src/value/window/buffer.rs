@@ -599,8 +599,7 @@ fn buf_spname(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> *mut
         .copied()
         .unwrap_or(0);
     if bt_first == b'q' {
-        // SAFETY: Queries the active quickfix buffer number on the editor main thread.
-        let qf_bufnr = unsafe { crate::upcalls_features::reovim_upcall_feat_qf_stack_get_bufnr() };
+        let qf_bufnr = crate::upcalls_features::reovim_upcall_feat_qf_stack_get_bufnr();
         return super::host::buffer_label(i32::from(live_buf.number() != qf_bufnr));
     }
     let name = live_buf.read(buf::FNAME);
@@ -3623,8 +3622,7 @@ fn close_buffer(
 export!(live_win_buf_mut reovim_close_buffer, close_buffer, (action: i32, abort_if_last: bool, ignore_abort: bool) -> bool);
 
 pub fn maketitle() {
-    // SAFETY: Queries screen redrawing state via L6 screen upcall on the main thread.
-    if !unsafe { super::host::title_redrawing() } {
+    if !super::host::title_redrawing() {
         reovim_base::editor_globals::set_need_maketitle(1);
         return;
     }

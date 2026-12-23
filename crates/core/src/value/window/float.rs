@@ -231,10 +231,7 @@ fn find_api_window_live<'a>(handle: i32) -> Option<reovim_base::typed_refs::Live
 
 #[inline]
 fn set_must_redraw_live(kind: i32) {
-    // SAFETY: Sets `must_redraw` on the editor main thread.
-    unsafe {
-        super::host::must_redraw(kind);
-    }
+    super::host::must_redraw(kind);
 }
 
 fn win_config_float_live(

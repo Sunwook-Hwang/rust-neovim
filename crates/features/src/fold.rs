@@ -1273,24 +1273,52 @@ pub fn reovim_fold_new_level() {
         }
     }
 }
-safe_query_export!(pub(crate) reovim_fold_range,(first:Position,last:Position,opening:i32,recursive:i32,visual:bool)->(),{
-    let mut done=0;
-    let mut line=first.line;
-    while line<=last.line {
-        let mut next=line;
-        let pos=Position{line,col:0,extra:0};
-        if opening!=0&&recursive==0 {
-            has_fold(host::current_window(),line,None,Some(&mut next),true,None);
+pub(crate) fn reovim_fold_range(
+    first: Position,
+    last: Position,
+    opening: i32,
+    recursive: i32,
+    visual: bool,
+) {
+    let mut done = 0;
+    let mut line = first.line;
+    while line <= last.line {
+        let mut next = line;
+        let pos = Position {
+            line,
+            col: 0,
+            extra: 0,
+        };
+        if opening != 0 && recursive == 0 {
+            has_fold(
+                host::current_window(),
+                line,
+                None,
+                Some(&mut next),
+                true,
+                None,
+            );
         }
-        manual(pos,opening!=0,recursive!=0,Some(&mut done));
-        if opening==0&&recursive==0 {
-            has_fold(host::current_window(),line,None,Some(&mut next),true,None);
+        manual(pos, opening != 0, recursive != 0, Some(&mut done));
+        if opening == 0 && recursive == 0 {
+            has_fold(
+                host::current_window(),
+                line,
+                None,
+                Some(&mut next),
+                true,
+                None,
+            );
         }
-        line=next+1;
+        line = next + 1;
     }
-    if done==0 { retired::reovim_fold_native_nofold_error(); }
-    if visual { retired::redraw_curbuf_later(UPD_INVERTED); }
-});
+    if done == 0 {
+        retired::reovim_fold_native_nofold_error();
+    }
+    if visual {
+        retired::redraw_curbuf_later(UPD_INVERTED);
+    }
+}
 
 fn create_fold_in_list_safe(
     mut list: FoldListMut<'_>,

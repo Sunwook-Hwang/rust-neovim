@@ -71,7 +71,7 @@ unsafe extern "C-unwind" {
         arena: *mut Arena,
         error: *mut ApiError,
     ) -> ApiObject;
-    pub fn nlua_is_deferred_safe() -> bool;
+    pub safe fn nlua_is_deferred_safe() -> bool;
     pub fn nlua_set_sctx(current: *mut ScriptContext);
     pub fn nlua_funcref_str(ref_: i32, arena: *mut Arena) -> *mut u8;
     pub fn reovim_lua_exec_file(path: *const u8) -> bool;

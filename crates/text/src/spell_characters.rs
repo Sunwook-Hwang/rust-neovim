@@ -120,8 +120,7 @@ fn table() -> &'static Table {
 
 pub fn upper(c: i32) -> bool {
     if c >= 128 {
-        // SAFETY: `mb_isupper` accepts any non-ASCII codepoint on the main thread.
-        unsafe { mb_isupper(c) }
+        mb_isupper(c)
     } else if let Ok(idx) = usize::try_from(c) {
         table().upper[idx]
     } else {
@@ -149,8 +148,7 @@ fn fold(c: i32) -> i32 {
 
 pub fn capital(c: i32) -> i32 {
     if c >= 128 {
-        // SAFETY: `mb_toupper` accepts any non-ASCII codepoint on the main thread.
-        unsafe { mb_toupper(c) }
+        mb_toupper(c)
     } else if let Ok(idx) = usize::try_from(c) {
         table().capitals[idx].into()
     } else {

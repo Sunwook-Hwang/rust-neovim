@@ -99,7 +99,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6g_terminal_open(p0: *mut V, p1: V);
     pub fn reovim_upcall_l6g_terminal_check_refresh();
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void;
+    pub safe fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void;
     #[cfg(not(test))]
     pub fn reovim_upcall_l6g_tui_enable_extended_underline(p0: V);
     #[cfg(not(test))]
@@ -111,7 +111,7 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_l6g_tui_startup_timeout(p0: V);
     #[cfg(not(test))]
-    pub fn reovim_upcall_l6g_comp_syn_init();
+    pub safe fn reovim_upcall_l6g_comp_syn_init();
     #[cfg(not(test))]
     pub fn reovim_upcall_l6g_terminal_init();
     #[cfg(not(test))]
@@ -129,7 +129,7 @@ pub use tui_test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod tui_test_stubs {
     use super::*;
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
         core::ptr::null()
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(_: V) {}
@@ -137,7 +137,7 @@ mod tui_test_stubs {
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(_: V) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(_: V, _: i32, _: i32) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_: V) {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {}
+    pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_receive(

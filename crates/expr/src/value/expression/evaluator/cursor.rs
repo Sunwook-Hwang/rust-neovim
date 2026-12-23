@@ -301,8 +301,7 @@ fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol:
             )
         });
         if is_curwin {
-            // SAFETY: Updates `curwin->w_curswant` on the editor main thread.
-            unsafe { update_wanted() };
+            update_wanted();
         }
         let val = window.map_or(0, |w| format_one_based_col(w.read(win::CURSWANT)));
         if is_curwin

@@ -104,8 +104,7 @@ pub(crate) fn exit_editor(status: i32) -> ! {
 pub(crate) fn report_text_lock() -> bool {
     let locked = text_locked();
     if locked {
-        // SAFETY: The message needs only the editor main thread.
-        unsafe { super::ex_docmd_retired::text_locked_msg() };
+        super::ex_docmd_retired::text_locked_msg();
     }
     locked
 }

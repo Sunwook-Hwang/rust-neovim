@@ -38,8 +38,7 @@ pub(crate) use crate::completion::reovim_redrawcmd as redraw_command;
 pub(crate) use crate::completion::reovim_redrawcmdline as redraw_command_line;
 #[inline]
 pub(crate) fn beep() {
-    // SAFETY: Single-threaded editor runtime; UI beep upcall is live.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(BEEP_FLAGS) }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(BEEP_FLAGS)
 }
 
 /// Pure Safe Rust equivalent of C `strncmp(a, b, n) == 0` on NUL-terminated byte slices.

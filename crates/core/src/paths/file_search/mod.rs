@@ -63,8 +63,7 @@ unsafe extern "C-unwind" fn get_visual_text(
 }
 
 unsafe extern "C-unwind" fn fs_breakcheck() {
-    // SAFETY: Called on the editor main thread to poll for user interrupts.
-    unsafe { os_breakcheck() }
+    os_breakcheck()
 }
 
 unsafe extern "C-unwind" fn fs_expand_env_esc(

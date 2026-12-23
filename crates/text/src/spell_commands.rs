@@ -79,8 +79,7 @@ pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
     let mut next = newest;
     while let Some(file) = next {
         file.reload(fname);
-        // SAFETY: main thread, no window is being drawn.
-        unsafe { redraw_all_later(35) };
+        redraw_all_later(35);
         next = file.find_older(uses_file);
     }
     // When a word was added to a new file, 'spelllang' needs to find it.

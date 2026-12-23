@@ -12,18 +12,18 @@ type U = *const u8;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_free_all();
-    pub fn reovim_upcall_l5e_m_adjust(a: N, b: N, c: N, d: N, e: N);
-    pub fn reovim_upcall_l5e_m_adjust_nofold(a: N, b: N, c: N, d: N, e: N);
+    pub safe fn reovim_upcall_l5e_m_adjust(a: N, b: N, c: N, d: N, e: N);
+    pub safe fn reovim_upcall_l5e_m_adjust_nofold(a: N, b: N, c: N, d: N, e: N);
     pub fn reovim_upcall_l5e_m_adjust_buf(a: V, b: N, c: N, d: N, e: N, f: B, g: N, h: N);
     pub fn reovim_upcall_l5e_m_col_adjust(a: N, b: N, c: N, d: N, e: N);
     /// Implemented by the safe `marks::reovim_setpcmark()`.
     pub safe fn reovim_upcall_l5e_m_setpcmark();
-    pub fn reovim_upcall_l5e_m_checkpcmark();
+    pub safe fn reovim_upcall_l5e_m_checkpcmark();
     pub fn reovim_upcall_l5e_m_check(a: *mut Mark, b: *mut U) -> B;
     pub fn reovim_upcall_l5e_m_get(a: V, b: V, c: *mut Mark, d: N, e: N) -> *mut Mark;
     pub fn reovim_upcall_l5e_m_get_visual(a: V, b: N) -> *mut Mark;
     pub fn reovim_upcall_l5e_m_move_to(a: *mut Mark, b: N) -> N;
-    pub fn reovim_upcall_l5e_m_setmark(a: N) -> N;
+    pub safe fn reovim_upcall_l5e_m_setmark(a: N) -> N;
     pub fn reovim_upcall_l5e_m_setmark_pos(a: N, b: *mut Position, c: N, d: *mut MarkView) -> N;
     pub fn reovim_upcall_l5e_m_set_last_cursor(a: V);
     pub fn reovim_upcall_l5e_m_free_fmark(a: Mark);
@@ -42,8 +42,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_global_iter(a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV;
     pub fn reovim_upcall_l5e_i_set_indent(a: N, b: N) -> B;
     pub fn reovim_upcall_l5e_i_copy_indent(a: N, b: *mut u8) -> B;
-    pub fn reovim_upcall_l5e_i_get_indent() -> N;
-    pub fn reovim_upcall_l5e_i_get_indent_lnum(a: N) -> N;
+    pub safe fn reovim_upcall_l5e_i_get_indent() -> N;
+    pub safe fn reovim_upcall_l5e_i_get_indent_lnum(a: N) -> N;
     pub fn reovim_upcall_l5e_i_get_indent_buf(a: V, b: N) -> N;
     pub fn reovim_upcall_l5e_i_get_sw_value(a: V) -> N;
     pub fn reovim_upcall_l5e_i_get_sw_value_col(a: V, b: N, c: B) -> N;
@@ -128,7 +128,6 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_set_last_cursor(V);
         reovim_upcall_l5e_m_setmark(N) -> N;
         reovim_upcall_l5e_m_setmark_pos(N, *mut Position, N, *mut MarkView) -> N;
-        reovim_upcall_l5e_m_setpcmark();
         reovim_upcall_l5e_m_view_make(CV, Position) -> MarkView;
         reovim_upcall_l5e_m_view_restore(*mut Mark);
         reovim_upcall_l5e_op_block_prep(V, V, N, B);
@@ -143,5 +142,9 @@ mod link_test_stubs {
         reovim_upcall_l5e_op_shift(V, B, N);
         reovim_upcall_l5e_op_skip_comment(*mut u8, B, B, *mut B) -> *mut u8;
         reovim_upcall_l5e_tf_comp_textwidth(B) -> N;
+    }
+    crate::upcall_link_test_stubs! {
+        safe:
+        reovim_upcall_l5e_m_setpcmark();
     }
 }

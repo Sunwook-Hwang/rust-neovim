@@ -198,8 +198,7 @@ fn post_chdir(scope: DirScope, trigger: bool) {
 /// Changes the working directory of `scope`; `-` goes to its previous one (nvim's
 /// `changedir_func`). Returns `false` after an error message or when it is not allowed now.
 fn change_directory(new_dir: &[u8], scope: DirScope) -> bool {
-    // SAFETY: argument-free upcall into the completion crate, which exports it as a safe fn.
-    if unsafe { super::ex_docmd_retired::allbuf_locked() } {
+    if super::ex_docmd_retired::allbuf_locked() {
         return false;
     }
     let mut new_dir = if is_previous_dir_arg(new_dir) {

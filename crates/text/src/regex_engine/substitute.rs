@@ -48,13 +48,10 @@ pub fn normalize_eval_sub_bytes(bytes: &mut [u8], preserve_linebreak: bool) -> b
 }
 
 fn transformed(c: i32, once: &mut i32, all: i32) -> i32 {
-    // SAFETY: `case_upper` / `case_lower` operate on valid Unicode scalar/Vim char codes.
-    unsafe {
-        match next_case_transform(once, all) {
-            CaseTransform::Upper => super::case_upper(c),
-            CaseTransform::Lower => super::case_lower(c),
-            CaseTransform::None => c,
-        }
+    match next_case_transform(once, all) {
+        CaseTransform::Upper => super::case_upper(c),
+        CaseTransform::Lower => super::case_lower(c),
+        CaseTransform::None => c,
     }
 }
 /// Pure Safe Rust bounds check for whether a regex substitution output buffer has room.

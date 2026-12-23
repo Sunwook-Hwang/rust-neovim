@@ -62,8 +62,7 @@ fn ctx_command(cmd: &core::ffi::CStr) -> i32 {
 }
 
 fn ctx_get_shada() -> OptionValue {
-    // SAFETY: `OPT_SHADA` and `OPT_GLOBAL` are valid option indices.
-    unsafe { get_option_value(OPT_SHADA, OPT_GLOBAL) }
+    get_option_value(OPT_SHADA, OPT_GLOBAL)
 }
 fn ctx_set_shada(value: OptionValue) {
     // SAFETY: `OPT_SHADA` and `OPT_GLOBAL` are valid option indices.
@@ -258,20 +257,17 @@ pub extern "C" fn ctx_get(index: usize) -> *mut Context {
 pub use free as ctx_free;
 
 fn save_context_fields(target: &mut Context, flags: i32) {
-    // SAFETY: ShaDa encoder upcalls run on the editor main thread and return owned `ApiString`s.
-    unsafe {
-        if flags & 1 != 0 {
-            target.regs = shada_encode_regs();
-        }
-        if flags & 2 != 0 {
-            target.jumps = shada_encode_jumps();
-        }
-        if flags & 4 != 0 {
-            target.bufs = shada_encode_buflist();
-        }
-        if flags & 8 != 0 {
-            target.gvars = shada_encode_gvars();
-        }
+    if flags & 1 != 0 {
+        target.regs = shada_encode_regs();
+    }
+    if flags & 2 != 0 {
+        target.jumps = shada_encode_jumps();
+    }
+    if flags & 4 != 0 {
+        target.bufs = shada_encode_buflist();
+    }
+    if flags & 8 != 0 {
+        target.gvars = shada_encode_gvars();
     }
     if flags & 32 != 0 {
         save_functions(target, false);

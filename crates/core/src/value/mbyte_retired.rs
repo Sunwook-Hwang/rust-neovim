@@ -445,10 +445,7 @@ pub extern "C" fn reovim_mbyte_alnum(c: i32) -> bool {
 }
 
 pub extern "C" fn reovim_mbyte_redraw() {
-    // SAFETY: Schedules full redraw on the main thread.
-    unsafe {
-        redraw_all_later(UPD_NOT_VALID);
-    }
+    redraw_all_later(UPD_NOT_VALID);
 }
 
 pub extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
@@ -972,8 +969,7 @@ fn f_setcellwidths_live(eval_args: EvalArgs<'_>) {
         return;
     }
     let old = cellwidths_swap(rows);
-    // SAFETY: Calls main-thread option validation upcall.
-    let error = unsafe { mbyte_hf::check_options() };
+    let error = mbyte_hf::check_options();
     if !error.is_null() {
         // SAFETY: `error` is a valid NUL-terminated error string from `check_options()`.
         unsafe { (crate::value::typval_retired::reovim_value_message)(error) };

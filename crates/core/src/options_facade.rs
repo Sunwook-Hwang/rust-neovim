@@ -147,8 +147,7 @@ use crate::upcalls_options as up;
 
 pub use reovim_base::text::copy_option_part_cstr as copy_option_part;
 pub fn dump_set_option_copy_stats() {
-    // SAFETY: no-argument downcall into reovim-options; only reads its own copy counters.
-    unsafe { up::reovim_upcall_opt_dump_set_option_copy_stats() }
+    up::reovim_upcall_opt_dump_set_option_copy_stats()
 }
 pub use reovim_base::text::copy_option_part_cstr as reovim_copy_option_part;
 pub use up::reovim_upcall_opt_free_option as free_option;

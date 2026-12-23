@@ -1331,8 +1331,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
     use crate::value::mbyte::Position;
     let saved_wrap = reovim_base::option_values::WRAPSCAN.get();
     let less = |a: Position, b: Position| (a.line, a.col) < (b.line, b.col);
-    // SAFETY: Called on the editor main thread with valid current buffer, window, and visual state.
-    unsafe {
+    {
         let visual = &reovim_base::editor_globals::VISUAL;
         let visual_active = reovim_base::editor_globals::visual_active();
         let saved_visual = visual.get();
@@ -4181,8 +4180,7 @@ fn find_match_pos() -> Option<crate::value::mbyte::Position> {
 }
 #[inline]
 fn beep_match() {
-    // SAFETY: Called on the editor main thread with initialized UI state.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(0x2000) }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(0x2000)
 }
 use crate::os_time::reovim_os_delay as delay;
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail as char_available;

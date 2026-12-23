@@ -428,10 +428,7 @@ pub(super) fn win_drag_status_line(dragwin: Option<LiveWindow<'_>>, mut offset: 
     win_comp_pos();
     win_fix_scroll(true);
     redraw_level_live(None, super::UPDATE_SOME);
-    // SAFETY: Main-thread status mode redraw after statusline drag.
-    unsafe {
-        super::host::showmode();
-    }
+    super::host::showmode();
 }
 export!(live_win reovim_win_drag_status_line,win_drag_status_line,(offset:i32)->());
 pub(super) fn win_drag_vsep_line(dragwin: Option<LiveWindow<'_>>, mut offset: i32) {
@@ -1455,10 +1452,7 @@ fn win_new_screen_rows() {
     }
     win_comp_pos();
     win_reconfig_floats();
-    // SAFETY: Main-thread command row recalculation.
-    unsafe {
-        super::host::compute_cmdrow();
-    }
+    super::host::compute_cmdrow();
     if !reovim_base::editor_globals::skip_win_fix_scroll() {
         win_fix_scroll(true);
     }

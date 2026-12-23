@@ -53,8 +53,7 @@ impl Scope<'_> {
         };
         if option.to_bytes() == b"&" {
             let for_buffer = matches!(self, Self::Buffer(_));
-            // SAFETY: the current buffer and window are live; the result is a new Dictionary or null.
-            let dict = unsafe { crate::options::reovim_get_winbuf_options(i32::from(for_buffer)) };
+            let dict = crate::options::reovim_get_winbuf_options(i32::from(for_buffer));
             if dict.is_null() {
                 return false;
             }

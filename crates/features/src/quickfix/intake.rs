@@ -135,11 +135,7 @@ fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
     }
 }
 fn pre(cmd: i32, group: usize, file: bool) -> bool {
-    // SAFETY: Main-thread aborting check after quickfix pre-autocmd.
-    unsafe {
-        !(apply(cmd, group, false, file)
-            && crate::upcalls_features::reovim_upcall_feat_ex_aborting())
-    }
+    !(apply(cmd, group, false, file) && crate::upcalls_features::reovim_upcall_feat_ex_aborting())
 }
 fn new_list(cmd: i32, group: usize) -> bool {
     cmd != IDS[group * 6 + 2] && cmd != IDS[group * 6 + 5]

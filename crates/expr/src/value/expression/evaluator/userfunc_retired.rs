@@ -167,8 +167,7 @@ pub(super) fn print_message(code: i32, text: Option<&core::ffi::CStr>, number: i
 }
 
 pub(crate) fn reovim_userfunc_command_ui() -> bool {
-    // SAFETY: Queries UI capabilities on the main editor thread.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_CMDLINE) }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_CMDLINE)
 }
 
 pub(super) use crate::completion::ex_getln_retired::{

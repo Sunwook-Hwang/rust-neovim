@@ -109,16 +109,13 @@ impl Formats {
     }
 
     pub(crate) fn detect(&mut self, bytes: &[u8], set: bool) -> i32 {
-        // SAFETY: Valid editor state for fileformat upcalls on the main thread.
-        unsafe {
-            let format = self
-                .detect_bytes(bytes)
-                .unwrap_or_else(|| reovim_default_fileformat());
-            if set {
-                reovim_set_fileformat(format, 2);
-            }
-            format
+        let format = self
+            .detect_bytes(bytes)
+            .unwrap_or_else(|| reovim_default_fileformat());
+        if set {
+            reovim_set_fileformat(format, 2);
         }
+        format
     }
 }
 

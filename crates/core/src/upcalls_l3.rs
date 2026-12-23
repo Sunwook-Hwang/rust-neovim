@@ -58,19 +58,19 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_option_language(w: *mut c_void) -> *const u8;
     pub fn reovim_upcall_l3_spell_valid_file(p: *const u8) -> bool;
     pub fn reovim_upcall_l3_spell_valid_language(p: *const u8) -> bool;
-    pub fn reovim_upcall_l3_spell_option() -> *const u8;
-    pub fn reovim_upcall_l3_spell_reload();
+    pub safe fn reovim_upcall_l3_spell_option() -> *const u8;
+    pub safe fn reovim_upcall_l3_spell_reload();
     pub fn reovim_upcall_l3_spell_compile_cap(s: *mut c_void) -> *const u8;
     pub fn reovim_upcall_l3_spell_table_init();
     pub fn reovim_upcall_l3_spell_check_msm() -> i32;
     pub fn reovim_upcall_l3_spell_check_sps() -> i32;
     pub fn reovim_upcall_l3_spell_check_window(wp: *mut c_void) -> bool;
-    pub fn reovim_upcall_l3_spell_delete_wordlist();
+    pub safe fn reovim_upcall_l3_spell_delete_wordlist();
     pub fn reovim_upcall_l3_parse_spelllang(wp: *mut c_void) -> *mut u8;
 
     // --- syntax ---
     pub fn reovim_upcall_l3_syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;
-    pub fn reovim_upcall_l3_reset_expand_highlight();
+    pub safe fn reovim_upcall_l3_reset_expand_highlight();
     pub fn reovim_upcall_l3_reset_synblock(window: *mut c_void);
     pub fn reovim_upcall_l3_syntax_clear(block: *mut c_void);
 

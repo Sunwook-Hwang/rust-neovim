@@ -1309,10 +1309,7 @@ fn f_win_gotoid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     }
     if let Some((wp, tp)) = win_id_to_live(id) {
         if reovim_base::editor_globals::visual_active() && wp.buffer() != host::curbuf_live() {
-            // SAFETY: Ends visual mode on the editor main thread before switching buffers.
-            unsafe {
-                crate::value::window::eval_retired::end_visual_mode();
-            }
+            crate::value::window::eval_retired::end_visual_mode();
         }
         crate::value::window::frame::goto_tabpage_win_live(tp, wp);
         ret.set_number(1);
@@ -1535,8 +1532,7 @@ fn f_winsaveview(_args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     d.add_number(b"lnum", i64::from(pos.line));
     d.add_number(b"col", i64::from(pos.col));
     d.add_number(b"coladd", i64::from(pos.extra));
-    // SAFETY: Editor main-thread cursor-want refresh.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant() };
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant();
     d.add_number(
         b"curswant",
         i64::from(wp.read(reovim_base::typed_refs::win::CURSWANT)),

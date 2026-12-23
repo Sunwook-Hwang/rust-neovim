@@ -272,8 +272,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn verbose_file() -> *const *const u8 {
-        // SAFETY: returns `&p_vfile`, a process-lifetime static in reovim-options.
-        unsafe { crate::upcalls_options::reovim_upcall_opt_p_vfile_ptr() }
+        crate::upcalls_options::reovim_upcall_opt_p_vfile_ptr()
             .cast_const()
             .cast()
     }
@@ -398,11 +397,8 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn set_mouse() {
-        // SAFETY: L6 UI cursor shape and mouse state update via link-time upcalls.
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
-            crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();
-        }
+        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();
     }
     #[inline(always)]
     pub(crate) fn pager_entered() -> &'static AtomicBool {

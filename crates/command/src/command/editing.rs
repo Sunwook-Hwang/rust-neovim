@@ -416,8 +416,7 @@ pub(crate) fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
             );
         }
     } else if !matches_command(e.cmdidx, &[20, 21]) || !e.arg().is_empty() {
-        // SAFETY: The lock state belongs to the editor main thread.
-        if !e.arg().is_empty() && unsafe { super::ex_docmd_retired::text_or_buf_locked() } {
+        if !e.arg().is_empty() && super::ex_docmd_retired::text_or_buf_locked() {
             return;
         }
         edit_argument(e, old, previous, force);

@@ -80,7 +80,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_fold_method_diff(w: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_fold_method_syntax(w: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_fold_update_all(w: *mut c_void);
-    pub fn reovim_upcall_l2_fold_new_level();
+    pub safe fn reovim_upcall_l2_fold_new_level();
     pub fn reovim_upcall_l2_fold_deepest_window(w: *mut c_void) -> i32;
     pub fn reovim_upcall_l2_fold_delete_tree(b: *mut c_void, folds: *mut GArray);
     pub fn reovim_upcall_l2_fold_copy_state(old: *mut c_void, new: *mut c_void);
@@ -113,7 +113,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_sign_set_context_in_sign_cmd(xp: *mut c_void, arg: *mut u8);
     pub fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut List;
-    pub fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
+    pub safe fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
     pub fn reovim_upcall_l2_shada_write_file(path: *const c_char, nomerge: bool) -> i32;
 }
 

@@ -130,14 +130,12 @@ pub(crate) fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
 }
 
 pub(crate) fn reovim_f_screencol(ret: &mut Value) {
-    // SAFETY: UI state is live on the editor main thread.
-    let col = unsafe { funcs_retired::native::ui_current_col() };
+    let col = funcs_retired::native::ui_current_col();
     safe_tv::set_number(ret, i64::from(col) + 1);
 }
 
 pub(crate) fn reovim_f_screenrow(ret: &mut Value) {
-    // SAFETY: UI state is live on the editor main thread.
-    let row = unsafe { funcs_retired::native::ui_current_row() };
+    let row = funcs_retired::native::ui_current_row();
     safe_tv::set_number(ret, i64::from(row) + 1);
 }
 

@@ -107,10 +107,7 @@ pub(crate) fn verbose_level() -> i64 {
 }
 
 pub(crate) fn check_interrupt() {
-    // SAFETY: `line_breakcheck` polls pending user interrupts without requiring caller invariants.
-    unsafe {
-        line_breakcheck();
-    }
+    line_breakcheck();
 }
 
 fn say_bytes(spin: &SpellInfo, prefix: &[u8], body: &[u8], suffix: &[u8]) {

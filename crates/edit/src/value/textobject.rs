@@ -156,16 +156,12 @@ fn has_folding(w: WindowRef, line: i32, first: Option<&mut i32>, last: Option<&m
 
 #[inline]
 fn redraw_curbuf_later(kind: i32) {
-    // SAFETY: Main-thread editor runtime; screen redraw queue is live.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(kind);
-    }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(kind);
 }
 
 #[inline]
 fn showmode() {
-    // SAFETY: Main-thread editor runtime; screen status mode upcall is live.
-    unsafe {
+    {
         let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
     }
 }

@@ -176,8 +176,7 @@ fn get_trans_bufname(buf: LiveBuffer<'_>) {
 }
 #[inline]
 fn set_fileformat(format: i32, flags: i32) {
-    // SAFETY: Editor option state is initialized on the main thread.
-    unsafe { dn_set_fileformat(format as _, flags as _) }
+    dn_set_fileformat(format as _, flags as _)
 }
 
 use crate::autocmd::retired::has_autocmd;
@@ -778,8 +777,7 @@ pub(super) fn recovery_encoding(encoding: &core::ffi::CStr) {
     set_option_value_give_err(OPT_FILEENCODING, value, OPT_LOCAL);
 }
 pub(super) fn recovery_redraw() {
-    // SAFETY: Runs on the editor main thread with initialized screen state.
-    unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
+    redraw_curbuf_later(UPD_NOT_VALID)
 }
 pub(super) fn recovery_post(event: RecoveryAutocmd, buffer: LiveBuffer<'_>) {
     let event_id = match event {

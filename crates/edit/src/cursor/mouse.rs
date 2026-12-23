@@ -594,11 +594,8 @@ fn check_grid(col: &mut i32, flags: &mut i32) {
 }
 /// Refresh cursor shape and mouse reporting state.
 pub fn reovim_setmouse() {
-    // SAFETY: Single-threaded editor runtime; UI cursor-shape and mouse upcalls are live.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();
-    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+    crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();
 }
 /// Pure Safe Rust classification of mouse keycodes.
 pub fn reovim_is_mouse_key(key: i32) -> bool {

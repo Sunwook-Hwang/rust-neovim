@@ -65,14 +65,11 @@ pub fn count_words_with_interrupt(
 /// Store in `idxs` the number of words below each node of the compressed tree `byts`.
 pub fn count_words(byts: &[u8], idxs: &mut [i32]) {
     count_words_with_interrupt(byts, idxs, |do_breakcheck| {
-        // SAFETY: Main-thread read of `got_int` global and periodic breakcheck upcall.
-        unsafe {
-            if do_breakcheck {
-                fast_breakcheck();
-                false
-            } else {
-                reovim_base::editor_globals::got_int()
-            }
+        if do_breakcheck {
+            fast_breakcheck();
+            false
+        } else {
+            reovim_base::editor_globals::got_int()
         }
     });
 }

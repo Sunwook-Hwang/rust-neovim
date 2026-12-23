@@ -2173,7 +2173,7 @@ pub extern "C-unwind" fn reovim_msg_do_throttle() -> bool {
 export!(safe reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(), {scroll_up(may_throttle,zero)});
 export!(safe reovim_msg_scroll_flush,()->(), {scroll_flush()});
 export!(safe reovim_msg_reset_scroll,()->(), {reset_scroll()});
-export!(reovim_msg_ui_refresh,()->(), {if host::ui_ext_multigrid() && let Some(g) = host::message_grid_ref() && !g.chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from(g.handle),i64::from(g.cols),i64::from(g.rows));position_event(reovim_base::editor_globals::msg_grid_pos(),reovim_base::editor_globals::msg_scrolled()!=0);}});
+export!(safe reovim_msg_ui_refresh,()->(), {if host::ui_ext_multigrid() && let Some(g) = host::message_grid_ref() && !g.chars.is_null() {crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_resize(i64::from(g.handle),i64::from(g.cols),i64::from(g.rows));position_event(reovim_base::editor_globals::msg_grid_pos(),reovim_base::editor_globals::msg_scrolled()!=0);}});
 export!(safe reovim_msg_ui_flush,()->(), {if host::ui_ext_multigrid() && host::message_grid_pending_comp_index_update() {position_event(reovim_base::editor_globals::msg_grid_pos(),reovim_base::editor_globals::msg_scrolled()!=0);}});
 
 fn line_flush() {
@@ -4655,14 +4655,11 @@ fn repeat() {
         confirm_message();
         reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
     } else if host::state_val() == retired::MODE_EXTERNCMD {
-        // SAFETY: Main-thread UI cursor positioning upcall.
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_grid_cursor_goto(
-                1,
-                reovim_base::editor_globals::msg_row(),
-                reovim_base::editor_globals::msg_col(),
-            );
-        }
+        crate::upcalls_l6_ui::reovim_upcall_l6u_grid_cursor_goto(
+            1,
+            reovim_base::editor_globals::msg_row(),
+            reovim_base::editor_globals::msg_col(),
+        );
     } else if host::state_val() == retired::MODE_HITRETURN
         || host::state_val() == retired::MODE_SETWSIZE
     {
@@ -5866,14 +5863,12 @@ pub mod host {
 
     #[inline]
     pub(super) fn beep(kind: u32) {
-        // SAFETY: Main-thread UI beep upcall.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(kind) };
+        crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(kind);
     }
 
     #[inline]
     pub(crate) fn ui_flush() {
-        // SAFETY: Main-thread UI flush upcall.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() };
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 
     #[inline]

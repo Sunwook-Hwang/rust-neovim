@@ -540,9 +540,13 @@ option_cb!(reovim_did_set_verbosefile, (_args:*mut OptionSet) -> *const u8, {
     crate::message::reovim_verbose_stop();
     if **VERBOSE_FILE != 0 && crate::message::reovim_verbose_open() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
 });
-option_cb!(reovim_did_set_wildmode, (_args:*mut OptionSet) -> *const u8, {
-    if crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim() == 0 { crate::options::host::invalid_argument() } else { ptr::null() }
-});
+pub extern "C" fn reovim_did_set_wildmode(_args: *mut OptionSet) -> *const u8 {
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim() == 0 {
+        crate::options::host::invalid_argument()
+    } else {
+        ptr::null()
+    }
+}
 
 export!(reovim_skip_to_option_part, (value:*const u8) -> *mut u8, {
     value.add(parse::skip_to_option_part_offset(bytes(value))).cast_mut()
@@ -981,15 +985,17 @@ option_cb!(reovim_did_set_helpheight, (_args:*mut OptionSet) -> *const u8, {
         && (WindowRef::from_raw_unchecked(*crate::value::window::host::current_win()).read(win::HEIGHT) as i64)<reovim_base::option_values::HELPHEIGHT.get() { crate::value::window::reovim_win_setheight_win(reovim_base::option_values::HELPHEIGHT.get() as i32, *crate::value::window::host::current_win()); }
     ptr::null()
 });
-option_cb!(reovim_did_set_ignorecase, (_args:*mut OptionSet) -> *const u8, {
-    if reovim_base::option_values::HLSEARCH.get() { crate::options::host::all_redraw(35); }
+pub extern "C" fn reovim_did_set_ignorecase(_args: *mut OptionSet) -> *const u8 {
+    if reovim_base::option_values::HLSEARCH.get() {
+        crate::options::host::all_redraw(35);
+    }
     ptr::null()
-});
-option_cb!(reovim_did_set_iminsert, (_args:*mut OptionSet) -> *const u8, {
+}
+pub extern "C" fn reovim_did_set_iminsert(_args: *mut OptionSet) -> *const u8 {
     crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
     crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf();
     ptr::null()
-});
+}
 option_cb!(reovim_did_set_modified, (args:*mut OptionSet) -> *const u8, {
     let buffer=(*args).buffer;
     if (*args).new.boolean==0 { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(buffer); }

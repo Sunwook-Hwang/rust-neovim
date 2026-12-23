@@ -959,8 +959,7 @@ pub(super) fn eval_option(
         return false;
     }
     let Some(ret) = ret else {
-        // SAFETY: `index` is a valid option index here unless `tty`.
-        return !(working && !tty && unsafe { super::retired::hosts::is_option_hidden(index) });
+        return !(working && !tty && super::retired::hosts::is_option_hidden(index));
     };
     // SAFETY: `name`/`index` were just resolved; both option value types share one C layout.
     *ret = unsafe {

@@ -763,8 +763,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line() {
     };
     let line = buf.as_ref().read(buf::U_LINE_LNUM);
     if buf.as_ref().read(buf::U_LINE_PTR).is_null() || line > buf.as_ref().line_count() {
-        // SAFETY: Host beep-flush runs on the main editor thread without raw pointers.
-        unsafe { crate::upcalls::reovim_upcall_l5i_buf_beep_flush() };
+        crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
         return;
     }
     if undo_save_common(&mut buf, line - 1, line + 1, 0, false) == 0 {

@@ -1984,16 +1984,14 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn show_mode() {
-        // SAFETY: Main-thread UI runtime is live.
-        unsafe {
+        {
             let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
         }
     }
 
     #[inline]
     pub(super) fn beep() {
-        // SAFETY: Main-thread UI runtime is live.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(completion_beep()) }
+        crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(completion_beep())
     }
 
     #[inline]
@@ -2083,8 +2081,7 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn allow_backspace(kind: i32) -> bool {
-        // SAFETY: Single-threaded editor runtime; `'backspace'` option state is initialized.
-        unsafe { crate::options::reovim_can_bs(kind) }
+        crate::options::reovim_can_bs(kind)
     }
 
     #[inline]
@@ -2493,20 +2490,17 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn flush_ui() {
-        // SAFETY: Main-thread UI runtime is live.
-        unsafe { crate::input::buffer::host::flush_ui() }
+        crate::input::buffer::host::flush_ui()
     }
 
     #[inline]
     pub(super) fn set_cursor() {
-        // SAFETY: Main-thread UI runtime is live.
-        unsafe { crate::input::buffer::host::set_cursor() }
+        crate::input::buffer::host::set_cursor()
     }
 
     #[inline]
     pub(super) fn update_screen() {
-        // SAFETY: Main-thread screen runtime is live.
-        unsafe {
+        {
             let _ = crate::input::state::update_screen();
         }
     }

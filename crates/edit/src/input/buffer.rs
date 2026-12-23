@@ -314,13 +314,10 @@ pub(crate) mod host {
     pub(crate) use crate::value::control::reovim_value_check_optional_dict as check_dictionary_argument;
     #[inline]
     pub(crate) fn busy(busy: bool) {
-        // SAFETY: Single-threaded editor runtime; UI busy upcalls are live.
-        unsafe {
-            if busy {
-                crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
-            } else {
-                crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
-            }
+        if busy {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
+        } else {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
         }
     }
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as cursor;
@@ -1458,8 +1455,7 @@ fn insert_type(inserted: &[u8], noremap: i32, offset: i32, not_typed: bool, sile
             let extra = added + new_offset + 4 * (MAX_MAPPING + 4);
             if buffer.length > i32::MAX - extra {
                 host::error(c"E74: Command too complex");
-                // SAFETY: `reovim_upcall_l6s_setcursor` runs on the main editor thread.
-                unsafe { host::set_cursor() };
+                host::set_cursor();
                 return false;
             }
             let new_length = buffer.length + extra;
@@ -2357,8 +2353,7 @@ fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
     let mut escape = false;
     let change = host::typebuf().with(|tb| tb.changed);
     if wait == -1 || wait > 100 {
-        // SAFETY: Single-threaded editor runtime; UI flush is safe before blocking input wait.
-        unsafe { host::flush_ui() };
+        host::flush_ui();
     }
     if host::mode().get() != 8193 {
         reovim_base::editor_globals::set_did_outofmem_msg(false);
@@ -2395,8 +2390,7 @@ fn inchar_slice(buf: &mut [u8], wait: isize) -> i32 {
             return i32::from(escape);
         }
         if wait == -1 || wait > 10 {
-            // SAFETY: Single-threaded editor runtime; UI flush is safe before input read.
-            unsafe { host::flush_ui() };
+            host::flush_ui();
         }
         let max_read = (buf.len().saturating_sub(1)) / 3;
         length = host::read_input(

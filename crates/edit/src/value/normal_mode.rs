@@ -2723,10 +2723,7 @@ pub fn reovim_n_start_visual_mode(c: i32) {
     crate::input::state::reovim_may_trigger_modechanged();
     crate::cursor::mouse::reovim_setmouse();
     // Check for redraw after changing the state.
-    // SAFETY: Single-threaded editor runtime; conceal and screen state are live.
-    unsafe {
-        retired::conceal_check_cursor_line();
-    }
+    retired::conceal_check_cursor_line();
 
     // show visual mode later; remember where Visual started for redrawing
     retired::callbacks::visual_start_redraw();

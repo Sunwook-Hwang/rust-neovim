@@ -250,19 +250,16 @@ pub unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
     unsafe { terminal_check_size(terminal) }
 }
 pub(crate) fn reovim_window_viewport_margins(live_win: LiveWindow<'_>) {
-    // SAFETY: `live_win` is a live `win_T` with valid border adjustment and handle fields.
-    unsafe {
-        if ui_has(UI_MULTIGRID) {
-            let adj = live_win.read(win::BORDER_ADJ);
-            ui_call_win_viewport_margins(
-                i64::from(live_win.read(win::GRID_HANDLE)),
-                live_win.read(win::HANDLE),
-                i64::from(live_win.read(win::ROW_OFFSET)),
-                i64::from(adj[2]),
-                i64::from(live_win.read(win::COL_OFFSET)),
-                i64::from(adj[1]),
-            );
-        }
+    if ui_has(UI_MULTIGRID) {
+        let adj = live_win.read(win::BORDER_ADJ);
+        ui_call_win_viewport_margins(
+            i64::from(live_win.read(win::GRID_HANDLE)),
+            live_win.read(win::HANDLE),
+            i64::from(live_win.read(win::ROW_OFFSET)),
+            i64::from(adj[2]),
+            i64::from(live_win.read(win::COL_OFFSET)),
+            i64::from(adj[1]),
+        );
     }
 }
 pub(crate) use redrawWinline as reovim_window_redraw_line;
@@ -275,8 +272,7 @@ pub(crate) fn reovim_window_diff_clear(live_tab: Option<reovim_base::typed_refs:
     unsafe { diff_clear(tab) }
 }
 pub(crate) extern "C" fn reovim_window_hide_grid(grid: i32) {
-    // SAFETY: Emits UI `win_hide` event on the main thread.
-    unsafe { ui_call_win_hide(i64::from(grid)) }
+    ui_call_win_hide(i64::from(grid))
 }
 pub use crate::autocmd::retired::has_event as reovim_window_has_event;
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_buf_is_changed as reovim_window_buffer_changed;
@@ -373,33 +369,27 @@ pub(crate) extern "C" fn reovim_window_send_viewport(
     count: i32,
     delta: i64,
 ) {
-    // SAFETY: Emits UI `win_viewport` event on the main thread.
-    unsafe {
-        ui_call_win_viewport(
-            i64::from(grid),
-            win,
-            i64::from(top),
-            i64::from(bottom),
-            i64::from(line),
-            i64::from(col),
-            i64::from(count),
-            delta,
-        )
-    }
+    ui_call_win_viewport(
+        i64::from(grid),
+        win,
+        i64::from(top),
+        i64::from(bottom),
+        i64::from(line),
+        i64::from(col),
+        i64::from(count),
+        delta,
+    )
 }
 pub use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as reovim_window_help_buffer;
 pub(crate) fn reovim_window_send_position(live_win: LiveWindow<'_>) {
-    // SAFETY: `live_win` is a live `win_T` with valid geometry and handle fields.
-    unsafe {
-        ui_call_win_pos(
-            i64::from(live_win.read(win::GRID_HANDLE)),
-            live_win.read(win::HANDLE),
-            i64::from(live_win.read(win::ROW)),
-            i64::from(live_win.read(win::COL)),
-            i64::from(live_win.read(win::WIDTH)),
-            i64::from(live_win.read(win::HEIGHT)),
-        );
-    }
+    ui_call_win_pos(
+        i64::from(live_win.read(win::GRID_HANDLE)),
+        live_win.read(win::HANDLE),
+        i64::from(live_win.read(win::ROW)),
+        i64::from(live_win.read(win::COL)),
+        i64::from(live_win.read(win::WIDTH)),
+        i64::from(live_win.read(win::HEIGHT)),
+    );
 }
 pub(crate) fn reovim_window_send_float_position(
     live_win: LiveWindow<'_>,
@@ -436,8 +426,7 @@ pub(crate) fn reovim_window_send_float_position(
     }
 }
 pub(crate) extern "C" fn reovim_window_send_external_position(grid: i32, win: i32) {
-    // SAFETY: Emits UI `win_external_pos` event on the main thread.
-    unsafe { ui_call_win_external_pos(i64::from(grid), win) }
+    ui_call_win_external_pos(i64::from(grid), win)
 }
 pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
     // SAFETY: Reads main-thread langmap/input state globals; `langmap_mapchar` has 256 entries.
@@ -463,8 +452,7 @@ pub(crate) extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
     }
 }
 pub(crate) extern "C" fn reovim_window_view_quickfix() {
-    // SAFETY: Displays quickfix result on the main thread.
-    unsafe { qf_view_result(true) }
+    qf_view_result(true)
 }
 pub(crate) fn reovim_buffer_lookup(number: i32) -> *mut c_void {
     // SAFETY: `buffer_handles` is the main-thread global buffer handle map.

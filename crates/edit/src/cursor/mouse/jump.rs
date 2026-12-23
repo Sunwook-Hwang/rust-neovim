@@ -49,11 +49,8 @@ fn no_move(flags: i32) -> i32 {
         return result;
     }
     if flags & 0x10 != 0 {
-        // SAFETY: Caller guarantees editor visual mode and redraw state are live.
-        unsafe {
-            crate::value::window::eval_retired::end_visual_mode();
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
-        }
+        crate::value::window::eval_retired::end_visual_mode();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
     }
     1
 }

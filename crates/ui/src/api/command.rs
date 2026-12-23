@@ -167,8 +167,7 @@ fn delete_user_command_in_array(array: *mut GArray, target: &[u8]) -> bool {
 
 fn delete_buffer(id: i32, name: &[u8], e: &mut Error) {
     let array = if id == -1 {
-        // SAFETY: Global user-commands `GArray` pointer is initialized on the main thread.
-        unsafe { usercmd_retired::ucmds_ptr() }
+        usercmd_retired::ucmds_ptr()
     } else {
         let Some(buf) = helpers::find_buffer_live(id, e) else {
             return;

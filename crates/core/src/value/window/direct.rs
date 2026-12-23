@@ -702,8 +702,7 @@ pub mod host_fns {
     // --- UI / Screen / Compositor / Grid ---
     #[inline]
     fn ui_has(ext: i32) -> bool {
-        // SAFETY: Main-thread UI extension capability query.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(ext) }
+        crate::upcalls_l6_ui::reovim_upcall_l6u_has(ext)
     }
     #[inline]
     pub(crate) fn ui_tabline() -> bool {
@@ -734,8 +733,7 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as remove_grid;
     #[inline]
     pub(crate) fn comp_col() {
-        // SAFETY: Recomputes window/screen columns on the editor main thread.
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col() }
+        crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col()
     }
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw as must_redraw;
     pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
@@ -856,8 +854,7 @@ pub mod host_fns {
     pub(crate) use crate::options::reovim_get_scrolloff_value as scrolloff;
     #[inline]
     pub(crate) fn window_was_set() -> bool {
-        // SAFETY: Main-thread option query.
-        unsafe { crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW) }
+        crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW)
     }
     pub(crate) use crate::options::lifecycle::reovim_get_bkc_flags as write_get_backup_options;
     #[inline]
@@ -904,10 +901,7 @@ pub mod host_fns {
     /// C `setmark('\'')`: like `m'`, the mark stays even when the cursor does not move.
     #[inline]
     pub(crate) fn set_quote_mark() {
-        // SAFETY: Records the `'` mark on the current window/buffer on the main thread.
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
-        }
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
     }
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_copy_jumplist as copy_jumps;
     pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_jumplist as free_jumps;
@@ -1039,24 +1033,19 @@ pub mod host_fns {
     pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked as text_locked;
     #[inline]
     pub(crate) fn check_text_locked_msg() -> bool {
-        // SAFETY: Queries global textlock state and emits the standard textlock error on the main thread.
-        unsafe {
-            if crate::upcalls_features::reovim_upcall_feat_cmp_text_locked() {
-                super::eval_retired::text_locked_msg();
-                return true;
-            }
+        if crate::upcalls_features::reovim_upcall_feat_cmp_text_locked() {
+            super::eval_retired::text_locked_msg();
+            return true;
         }
         false
     }
     #[inline]
     pub(crate) fn buf_beep_flush() {
-        // SAFETY: Beeps and flushes typeahead on the editor main thread.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush() };
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
     }
     #[inline]
     pub(crate) fn reset_visual_and_resel() {
-        // SAFETY: Resets Visual mode and reselection state on the editor main thread.
-        unsafe { super::eval_retired::reset_VIsual_and_resel() };
+        super::eval_retired::reset_VIsual_and_resel();
     }
     #[inline]
     pub(crate) fn window_redraw_line_live(win: reovim_base::typed_refs::LiveWindow<'_>, lnum: i32) {
@@ -1080,8 +1069,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn locked() -> bool {
-        // SAFETY: Queries global textlock/buffer-lock state on the editor main thread.
-        unsafe { crate::upcalls_features::reovim_upcall_feat_cmp_text_or_buf_locked() }
+        crate::upcalls_features::reovim_upcall_feat_cmp_text_or_buf_locked()
     }
     #[inline]
     pub(crate) fn text_or_buffer_locked() -> bool {
@@ -1129,8 +1117,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn begin_start_line() {
-        // SAFETY: Moves the current window's cursor to the first non-blank on the editor main thread.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 2) }
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 2)
     }
 
     // --- Syntax, Regex, Extmark, Statusline, Command, ExEval, Runtime, Event, Search ---
@@ -1378,10 +1365,7 @@ pub mod host_fns {
     pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict as unref_var_dict;
     #[inline]
     pub(crate) fn destroy_grid(handle: i32) {
-        // SAFETY: Emits grid destroy notification for `handle` on the editor main thread.
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
-        }
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
     }
     #[inline]
     pub(crate) fn free_grid(g: reovim_base::typed_refs::LiveScreenGridMut<'_>) {
@@ -1406,10 +1390,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn close_current_tab() {
-        // SAFETY: Closes the current tabpage on the editor main thread.
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
     }
     pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext as clear_virttext;
     #[inline]
@@ -1457,10 +1438,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn close_grid(grid: i32) {
-        // SAFETY: Emits UI `win_close` event for `grid` on the editor main thread.
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());
-        }
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());
     }
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc as alloc_window_grid;
     pub use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all as status_redraw_all;

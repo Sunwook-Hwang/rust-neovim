@@ -100,6 +100,14 @@ macro_rules! upcall_link_test_stubs {
             CELL.get().cast()
         }
     )*};
+    (safe: $($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
+        #[unsafe(export_name = stringify!($n))]
+        #[allow(non_snake_case)]
+        pub(crate) extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
+            // SAFETY: stub return types are plain C data (ints, bools, raw pointers, POD structs).
+            unsafe { core::mem::zeroed() }
+        }
+    )*};
     ($($n:ident($($t:ty),*) $(-> $r:ty)?;)*) => {$(
         #[unsafe(export_name = stringify!($n))]
         #[allow(non_snake_case)]

@@ -501,12 +501,10 @@ fn gc_collect_inner(testing: bool) -> bool {
         abort = unsafe { hosts::set_ref_in_opfunc(id) };
     }
     if !abort {
-        // SAFETY: `tagfunc` global state is initialized on the editor main thread.
-        abort = unsafe { crate::upcalls_features::reovim_upcall_feat_tag_set_ref_in_tagfunc(id) };
+        abort = crate::upcalls_features::reovim_upcall_feat_tag_set_ref_in_tagfunc(id);
     }
     if !abort {
-        // SAFETY: `findfunc` global state is initialized on the editor main thread.
-        abort = unsafe { hosts::set_ref_in_findfunc(id) };
+        abort = hosts::set_ref_in_findfunc(id);
     }
     let curtab = crate::value::window::host::curtab_live();
     for live_tab in crate::value::window::host::tabpages_live_iter() {
@@ -550,8 +548,7 @@ fn gc_collect_inner(testing: bool) -> bool {
     abort = abort || userfunc::reovim_user_set_ref_in_func_args(id);
     abort = abort || reovim_gc_vimvars(id);
     if !abort {
-        // SAFETY: Quickfix stack state is initialized on the editor main thread.
-        abort = unsafe { crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id) };
+        abort = crate::upcalls_features::reovim_upcall_feat_qf_set_ref_in_quickfix(id);
     }
     if !abort {
         let freed = free_unref_items(id);

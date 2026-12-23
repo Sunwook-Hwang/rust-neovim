@@ -2178,10 +2178,7 @@ fn advance_breakcheck(count: &mut i32) -> bool {
 #[inline]
 fn reg_breakcheck() {
     if !rex_get().nobreak && advance_breakcheck_atomic() {
-        // SAFETY: editor-thread breakcheck upcall.
-        unsafe {
-            poll_breakcheck();
-        }
+        poll_breakcheck();
     }
 }
 #[inline]
@@ -6245,8 +6242,7 @@ pub(crate) fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
             return classify_ascii_regex_class(b0, words);
         }
         unsafe extern "C" fn prop_cb(c: i32) -> u32 {
-            // SAFETY: pure Unicode codepoint property lookup.
-            unsafe { regex_input_unicode_property(c) }
+            regex_input_unicode_property(c)
         }
         unicode::reovim_mb_class(p, chartab, prop_cb)
     }

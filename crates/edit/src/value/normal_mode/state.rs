@@ -109,55 +109,37 @@ fn add_global_i32<const N: usize>(slot: &reovim_base::SyncCell<globals::Align8<N
 }
 
 fn ui_cursor_shape() {
-    // SAFETY: Single-threaded editor runtime; UI cursor shape callbacks are initialized.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
-    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
 }
 
 fn ui_flush() {
-    // SAFETY: Single-threaded editor runtime; UI flush callback is initialized.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
 
 fn screen_update() {
-    // SAFETY: Single-threaded editor runtime; screen state is initialized.
-    unsafe {
+    {
         let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
     }
 }
 
 fn screen_redraw_statuslines() {
-    // SAFETY: Single-threaded editor runtime; screen state is initialized.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
-    }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
 }
 
 fn screen_show_cursor_info_later(force: bool) {
-    // SAFETY: Single-threaded editor runtime; screen state is initialized.
-    unsafe {
-        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(force);
-    }
+    crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(force);
 }
 
 fn is_text_locked() -> bool {
-    // SAFETY: Single-threaded editor runtime; completion lock state is live.
-    unsafe { crate::completion::reovim_text_locked() }
+    crate::completion::reovim_text_locked()
 }
 
 fn emit_text_locked_msg() {
-    // SAFETY: Single-threaded editor runtime; completion error state is live.
-    unsafe {
-        crate::completion::boundary::reovim_text_locked_msg();
-    }
+    crate::completion::boundary::reovim_text_locked_msg();
 }
 
 fn is_curbuf_locked() -> bool {
-    // SAFETY: Single-threaded editor runtime; `curbuf_locked` reads live lock state.
-    unsafe { crate::completion::reovim_curbuf_locked() }
+    crate::completion::reovim_curbuf_locked()
 }
 
 fn normal_prepare(s: &mut NormalState) {

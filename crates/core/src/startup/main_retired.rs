@@ -445,10 +445,7 @@ pub(super) fn scan_binary() {
         return;
     };
     let prev = curbuf.read(buf::BINARY);
-    // SAFETY: `curbuf` is initialized on the main thread; `set_options_bin` updates binary-mode options.
-    unsafe {
-        set_options_bin(prev, 1, 0);
-    }
+    set_options_bin(prev, 1, 0);
     curbuf.write(buf::BINARY, 1);
 }
 
@@ -705,10 +702,7 @@ pub(super) fn entry_diff_first_window() {
 }
 
 pub(super) fn entry_redraw_all() {
-    // SAFETY: Marking all windows for redraw on the main thread.
-    unsafe {
-        redraw_all_later(UPD_NOT_VALID);
-    }
+    redraw_all_later(UPD_NOT_VALID);
 }
 
 pub(super) fn entry_vim_enter() {

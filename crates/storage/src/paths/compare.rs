@@ -93,75 +93,71 @@ pub(super) fn path_compare_inline(a: &[u8], b: &[u8], max: i32, flags: u32, ic: 
             grapheme_break_stateful(c1, c2, Some(st))
         })
     };
-    // SAFETY: Main-thread upcalls for `arabic_shaping` and `reovim_upcall_l3_mb_toupper`.
-    unsafe {
-        while i < limit && j < limit {
-            let ba = a.get(i).copied().unwrap_or(0);
-            let bb = b.get(j).copied().unwrap_or(0);
-            if ba < 0x80 && bb < 0x80 {
-                if ba != 0
-                    && bb != 0
-                    && a.get(i + 1).copied().unwrap_or(0) < 0x80
-                    && b.get(j + 1).copied().unwrap_or(0) < 0x80
-                {
-                    let diff = compare_ascii_bytes(ba, bb, flags, ic);
-                    if diff != 0 {
-                        return diff;
-                    }
-                    i += 1;
-                    j += 1;
-                    continue;
-                }
-                if ba == 0 && bb == 0 {
-                    return 0;
-                }
-            }
-            let ar = *arabic.get_or_insert_with(crate::upcalls::arabic_shaping);
-            let (_, c) = decode_with_length_slice(&a[i..]);
-            let (_, d) = decode_with_length_slice(&b[j..]);
-            if c == 0 || d == 0 {
-                if c == d {
-                    return 0;
-                }
-                let (slice_ref, idx, ch, sign) = if c == 0 { (b, j, d, -1) } else { (a, i, c, 1) };
-                if slash(ch)
-                    && idx > 0
-                    && !separator(i32::from(slice_ref[idx - 1] as i8), flags, false)
-                    && decode_with_length_slice(&slice_ref[idx + cluster(&slice_ref[idx..], ar)..])
-                        .1
-                        == 0
-                {
-                    return 0;
-                }
-                return sign;
-            }
-            if c != d && !(slash(c) && slash(d)) {
-                let fc = if ic {
-                    crate::upcalls::reovim_upcall_l3_mb_toupper(c)
-                } else {
-                    c
-                };
-                let fd = if ic {
-                    crate::upcalls::reovim_upcall_l3_mb_toupper(d)
-                } else {
-                    d
-                };
-                let diff = fc - fd;
+    while i < limit && j < limit {
+        let ba = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(j).copied().unwrap_or(0);
+        if ba < 0x80 && bb < 0x80 {
+            if ba != 0
+                && bb != 0
+                && a.get(i + 1).copied().unwrap_or(0) < 0x80
+                && b.get(j + 1).copied().unwrap_or(0) < 0x80
+            {
+                let diff = compare_ascii_bytes(ba, bb, flags, ic);
                 if diff != 0 {
-                    if separator(c, flags, false) {
-                        return -1;
-                    }
-                    if separator(d, flags, false) {
-                        return 1;
-                    }
                     return diff;
                 }
+                i += 1;
+                j += 1;
+                continue;
             }
-            i += cluster(&a[i..], ar);
-            j += cluster(&b[j..], ar);
+            if ba == 0 && bb == 0 {
+                return 0;
+            }
         }
-        0
+        let ar = *arabic.get_or_insert_with(crate::upcalls::arabic_shaping);
+        let (_, c) = decode_with_length_slice(&a[i..]);
+        let (_, d) = decode_with_length_slice(&b[j..]);
+        if c == 0 || d == 0 {
+            if c == d {
+                return 0;
+            }
+            let (slice_ref, idx, ch, sign) = if c == 0 { (b, j, d, -1) } else { (a, i, c, 1) };
+            if slash(ch)
+                && idx > 0
+                && !separator(i32::from(slice_ref[idx - 1] as i8), flags, false)
+                && decode_with_length_slice(&slice_ref[idx + cluster(&slice_ref[idx..], ar)..]).1
+                    == 0
+            {
+                return 0;
+            }
+            return sign;
+        }
+        if c != d && !(slash(c) && slash(d)) {
+            let fc = if ic {
+                crate::upcalls::reovim_upcall_l3_mb_toupper(c)
+            } else {
+                c
+            };
+            let fd = if ic {
+                crate::upcalls::reovim_upcall_l3_mb_toupper(d)
+            } else {
+                d
+            };
+            let diff = fc - fd;
+            if diff != 0 {
+                if separator(c, flags, false) {
+                    return -1;
+                }
+                if separator(d, flags, false) {
+                    return 1;
+                }
+                return diff;
+            }
+        }
+        i += cluster(&a[i..], ar);
+        j += cluster(&b[j..], ar);
     }
+    0
 }
 
 pub unsafe extern "C" fn reovim_path_compare(

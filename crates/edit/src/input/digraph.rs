@@ -338,13 +338,8 @@ pub fn reovim_get_digraph(command_line: bool) -> i32 {
         return first;
     }
     if command_line {
-        if first < 128 && reovim_base::editor_globals::cmdline_star() == 0 {
-            // SAFETY: Single-threaded editor runtime; char-width and cmdline state are live.
-            unsafe {
-                if cells(first) == 1 {
-                    put_command(first as i8, true);
-                }
-            }
+        if first < 128 && reovim_base::editor_globals::cmdline_star() == 0 && cells(first) == 1 {
+            put_command(first as i8, true);
         }
     } else {
         retired::add_to_showcmd(first);

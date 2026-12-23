@@ -174,8 +174,7 @@ pub(crate) fn reovim_f_synIDattr(args: &mut [Value], ret: &mut Value) {
             .unwrap_or(0)
     });
     let ui_rgb = if mode_byte.is_none() {
-        // SAFETY: `ui_rgb_attached` reads live UI state on the main editor thread.
-        unsafe { funcs_retired::native::ui_rgb_attached() }
+        funcs_retired::native::ui_rgb_attached()
     } else {
         false
     };

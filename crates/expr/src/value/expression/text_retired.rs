@@ -131,13 +131,10 @@ pub(super) unsafe extern "C" fn text_buffer_lisp(buffer: *mut c_void) -> bool {
 pub(super) use crate::filesystem::buffered::errno_ptr as text_errno;
 
 pub(super) fn text_shell_kind(kind: i32) -> bool {
-    // SAFETY: Queries `'shell'` flavor flags on the editor main thread.
-    unsafe {
-        if kind == 0 {
-            csh_like_shell() != 0
-        } else {
-            fish_like_shell()
-        }
+    if kind == 0 {
+        csh_like_shell() != 0
+    } else {
+        fish_like_shell()
     }
 }
 
