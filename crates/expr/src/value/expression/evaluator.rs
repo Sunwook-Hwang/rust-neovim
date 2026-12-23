@@ -4361,6 +4361,9 @@ evaluation!(do_lock_var, reovim_do_lock_var, (e, value: *mut LValue, _name_end: 
                 (crate::value::typval_retired::reovim_value_string_error)(eval_host::lock_unlock(), name);
                 return 0;
             }
+            if !(*value).blob.is_null() {
+                return 0;
+            }
             let item = find_var(e, name, (*value).len, ptr::null_mut(), 1);
             if item.is_null() {
                 return 0;

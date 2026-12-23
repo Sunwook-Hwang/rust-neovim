@@ -1973,6 +1973,15 @@ parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c
             let result = if *(*value).name == b'$' {
                 crate::environment::access::reovim_vim_unsetenv_ext((*value).name.add(1));
                 1
+            } else if !(*value).blob.is_null() {
+                let force = (*command.cast::<userfunc::ExCommand>()).force != 0;
+                if !force {
+                    safe_tv::emit_string_error(
+                        c"E108: No such variable: \"%s\"",
+                        CStr::from_ptr((*value).name.cast()),
+                    );
+                }
+                i32::from(force)
             } else {
                 do_unlet(
                     e,

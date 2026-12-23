@@ -547,8 +547,11 @@ pub(super) unsafe fn get_lval(
         if cursor.is_null() {
             return ptr::null_mut();
         }
-        // Expanded names use another allocation; native metadata stores the wrapping address difference.
-        (*lp).len = (cursor as usize).wrapping_sub((*lp).name as usize);
+        // The text of a `name{expr}` is not in the source: its length stays that of the name, where
+        // nvim takes the distance between the two allocations.
+        if (*lp).expanded.is_null() {
+            (*lp).len = cursor.offset_from(name) as usize;
+        }
         cursor
     }
 }
@@ -673,6 +676,12 @@ pub(super) unsafe fn set_var_lval(
                 hosts::reovim_lvalue_diagnostic(15, (*lp).name, 0);
                 return;
             }
+            // get_lval lets a Blob through for any range, and :redir assigns a String without
+            // asking.
+            if (*result).kind != LIST {
+                hosts::reovim_lvalue_diagnostic(7, (*lp).name, 0);
+                return;
+            }
             crate::value::reovim_tv_list_assign_range(
                 (*lp).list,
                 (*result).data.list,
@@ -782,6 +791,8 @@ pub(crate) fn reovim_f_islocked(args: &mut [Value], ret: &mut Value) {
                     c"E488: Trailing characters: %s"
                 };
                 safe_tv::emit_string_error(fmt, core::ffi::CStr::from_ptr(end.cast()));
+            } else if !state.blob.is_null() {
+                // Bytes of a Blob have no lock of their own: -1, as for a missing variable.
             } else if state.tv.is_null() {
                 let di = reovim_find_var(state.name, state.len, ptr::null_mut(), 1);
                 if !di.is_null() {
