@@ -4,26 +4,23 @@
 //! file into 4 KiB `memline` `DataBlock`s:
 //! - Streams the file once via `pread` (`File::read_at`) in 1 MiB chunks using `memchr` SIMD to
 //!   validate UTF-8/NUL/CRLF and record a sparse checkpoint `u64` byte offset every `BLOCK_LINES` lines.
-//! - Retains a `dup()`'d `File` handle so external `unlink()` keeps the inode alive and external
-//!   `truncate(0)` returns EOF (`0` bytes read) instead of ever triggering hardware `SIGBUS`.
+//! - Reads from a private copy of the file (`private_snapshot`), never from the user's inode. The
+//!   buffer text is the file as it was opened, whatever another process does to the file later
+//!   (truncate, rewrite in place, unlink), and `:w` may overwrite the file like any other.
 //! - Serves random/sequential `ml_get` through a 16-slot LRU `BLOCK_LINES`-line block cache.
 //! - Handles `ml_replace`, `ml_append`, and `ml_delete` via a 2-level B-Tree piece-table of line
 //!   spans (`LineSpan::File` vs bounded `OwnedPage` contiguous arenas), guaranteeing O(1) sequential
 //!   mutations and O(log N) random access/edits with zero unbounded scans or per-line heap churn.
-//! - Exposes `is_same_backing_file` so `:w` overwriting the same inode writes to a sibling temp
-//!   file and atomically `rename()`s without truncating its own backing file.
 
 use core::ffi::c_void;
 use reovim_base::typed_refs::LiveBuffer;
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::ffi::OsStr;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Seek, Write};
 use std::mem::ManuallyDrop;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
-use std::os::unix::io::FromRawFd;
+use std::os::unix::fs::{DirBuilderExt, FileExt};
+use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,28 +46,8 @@ const SPAN_GROUP_MAX: usize = 64;
 /// Minimum chunks per `SpanGroup` before merging with an adjacent group during `delete_range`.
 const SPAN_GROUP_MIN: usize = 16;
 
-#[cfg(target_os = "macos")]
-const O_NOFOLLOW_FLAG: i32 = 0x0100;
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86")))]
-const O_NOFOLLOW_FLAG: i32 = 0x20000;
-#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-const O_NOFOLLOW_FLAG: i32 = 0x10000;
-#[cfg(not(any(
-    target_os = "macos",
-    all(
-        target_os = "linux",
-        any(
-            target_arch = "x86_64",
-            target_arch = "x86",
-            target_arch = "aarch64",
-            target_arch = "arm"
-        )
-    )
-)))]
-const O_NOFOLLOW_FLAG: i32 = 0;
-
 static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Safe Rust MRU registry for active `LargeFileStore` instances.
 ///
@@ -918,10 +895,8 @@ struct CacheSlot {
 
 /// Result of streaming-indexing a large file via `pread`.
 pub struct IndexedFile {
+    /// The private snapshot the checkpoints point into.
     pub file: File,
-    pub dev: u64,
-    pub ino: u64,
-    pub file_size: u64,
     pub is_dos: bool,
     pub switched_to_unix: bool,
     pub checkpoints: Vec<u64>,
@@ -932,10 +907,76 @@ pub struct IndexedFile {
     pub tail: Vec<u8>,
 }
 
+/// A directory only this user can enter, removed with its contents on drop.
+struct PrivateDir(PathBuf);
+
+impl PrivateDir {
+    fn create_in(parent: &Path) -> Option<Self> {
+        let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = parent.join(format!(
+            "rvim.snapshot.{}.{seq}.{nanos:x}",
+            std::process::id()
+        ));
+        // `mkdir` never follows or reuses an existing entry, so nobody can plant the directory.
+        std::fs::DirBuilder::new().mode(0o700).create(&path).ok()?;
+        Some(Self(path))
+    }
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `{UF,SF}_{IMMUTABLE,APPEND,NOUNLINK}` and `SF_RESTRICTED` of `<sys/stat.h>`.
+#[cfg(target_os = "macos")]
+const UNDELETABLE_FLAGS: u32 = 0x2 | 0x4 | 0x10 | 0x2_0000 | 0x4_0000 | 0x10_0000 | 0x8_0000;
+
+/// Where snapshots are made, best first. Linux often has a memory-backed `/tmp`; `/var/tmp` is on
+/// disk and, on a single-volume system, on the volume of the user's files.
+fn snapshot_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::with_capacity(2);
+    if std::env::var_os("TMPDIR").is_none() {
+        dirs.push(PathBuf::from("/var/tmp"));
+    }
+    dirs.push(std::env::temp_dir());
+    dirs
+}
+
+/// Copies `source` to a file that has no name, so nothing but this process can change it.
+///
+/// `std::fs::copy` clones the blocks where the volume supports it (APFS, btrfs, xfs), which costs
+/// no data I/O, and copies them otherwise. Returns `None` if no directory can hold a copy of at
+/// least `min_len` bytes; the caller then loads the file into the memline.
+fn private_snapshot(source: &File, min_len: u64) -> Option<File> {
+    // A clone keeps the file flags, and the clone of an undeletable file cannot be deleted.
+    #[cfg(target_os = "macos")]
+    if std::os::macos::fs::MetadataExt::st_flags(&source.metadata().ok()?) & UNDELETABLE_FLAGS != 0
+    {
+        return None;
+    }
+    let from = PathBuf::from(format!("/dev/fd/{}", source.as_raw_fd()));
+    snapshot_dirs().iter().find_map(|parent| {
+        let dir = PrivateDir::create_in(parent)?;
+        let path = dir.0.join("text");
+        // `/dev/fd/N` shares the file offset with `source` on macOS.
+        (&*source).rewind().ok()?;
+        std::fs::copy(&from, &path).ok()?;
+        let copy = File::open(&path).ok()?;
+        (copy.metadata().ok()?.len() >= min_len).then_some(copy)
+    })
+}
+
 /// Validates UTF-8, checks for NUL/CRLF, and builds a sparse `BLOCK_LINES`-line checkpoint table
 /// by streaming `fd` with `pread` (`File::read_at`) in 1 MiB chunks. Never uses `mmap`.
 ///
-/// Returns `None` if the file contains invalid UTF-8, embedded NUL, exceeds `i32::MAX / 2` lines,
+/// Indexes a private snapshot of `fd`, which the store then reads from.
+///
+/// Returns `None` if no snapshot can be made, or if the file contains invalid UTF-8, embedded NUL, exceeds `i32::MAX / 2` lines,
 /// or fails I/O.
 pub fn index_fd_streaming(
     fd: i32,
@@ -950,10 +991,7 @@ pub fn index_fd_streaming(
         return None;
     }
     // SAFETY: `dup_fd` is a newly created valid file descriptor.
-    let file = unsafe { File::from_raw_fd(dup_fd) };
-    let meta = file.metadata().ok()?;
-    let dev = meta.dev();
-    let ino = meta.ino();
+    let file = private_snapshot(&unsafe { File::from_raw_fd(dup_fd) }, file_size)?;
 
     let body_start = bom_len as u64;
     if file_size < body_start {
@@ -1077,9 +1115,6 @@ pub fn index_fd_streaming(
 
     Some(IndexedFile {
         file,
-        dev,
-        ino,
-        file_size,
         is_dos,
         switched_to_unix,
         checkpoints,
@@ -1128,16 +1163,16 @@ pub(crate) fn read_at_exact_or_eof(
 pub struct LargeFileStore {
     fnum: i32,
     file: File,
-    dev: u64,
-    ino: u64,
     is_dos: bool,
     checkpoints: Vec<u64>,
     spans: SpanTree,
     total_lines: i32,
     cache: Vec<CacheSlot>,
     clock: u64,
-    /// Scratch empty NUL-terminated line returned if backing file was externally truncated.
+    /// Scratch empty NUL-terminated line returned for a line number that is out of range.
     empty_line: Box<[u8]>,
+    /// A block could not be read in full, so some lines were served as empty ones.
+    read_failed: bool,
     /// Marked 1-based line numbers for `:global` / `:vglobal`.
     marked: MarkedLines,
     /// O(1) sequential access cursor cache: `(span_first_lnum, span_last_lnum, group_idx, chunk_idx, span_idx)`.
@@ -1163,8 +1198,6 @@ impl LargeFileStore {
         Self {
             fnum,
             file: idx.file,
-            dev: idx.dev,
-            ino: idx.ino,
             is_dos: idx.is_dos,
             checkpoints: idx.checkpoints,
             spans: SpanTree::from_spans(spans),
@@ -1172,6 +1205,7 @@ impl LargeFileStore {
             cache: Vec::with_capacity(CACHE_SLOTS),
             clock: 0,
             empty_line: Box::from(&[0u8][..]),
+            read_failed: false,
             marked: MarkedLines::default(),
             last_locate: None,
             last_slot: None,
@@ -1229,6 +1263,7 @@ impl LargeFileStore {
             let got =
                 read_at_exact_or_eof(&self.file, &mut slot.data[..raw_len], start_off).unwrap_or(0);
             slot.data.truncate(got);
+            self.read_failed |= got < raw_len;
 
             let mut pos = 0usize;
             for nl in memchr::memchr_iter(b'\n', &slot.data) {
@@ -1953,11 +1988,15 @@ impl LargeFileStore {
             cur_line = sp_end;
         }
 
-        if max_file_end > 0 {
-            let actual_len = self.file.metadata().ok()?.len();
-            if actual_len < max_file_end {
-                return None;
-            }
+        // The snapshot cannot shrink. If it cannot be read, fail the write: the caller's fallback
+        // for `None` would write the unreadable lines as empty ones.
+        if max_file_end > 0
+            && !self
+                .file
+                .metadata()
+                .is_ok_and(|meta| meta.len() >= max_file_end)
+        {
+            return Some(Err(()));
         }
 
         // Phase 2: Stream all pieces to `fd` with a single reusable 1 MiB buffer (without closing `fd`).
@@ -2315,10 +2354,6 @@ impl LargeFileStore {
         -1
     }
 
-    fn is_same_file(&self, path: &Path) -> bool {
-        std::fs::metadata(path).is_ok_and(|m| m.dev() == self.dev && m.ino() == self.ino)
-    }
-
     /// Builds a read-only search snapshot over 1-based `[start_lnum..=end_lnum]` suitable
     /// for multi-threaded `pread` + SIMD scanning in `parallel_search`.
     fn build_search_snapshot(
@@ -2555,6 +2590,16 @@ pub unsafe fn search_snapshot(
         let s = reg.get(buf as usize, fnum)?;
         s.build_search_snapshot(start_lnum, end_lnum)
     })
+}
+
+/// Whether some text of `buf` could not be read back from its snapshot. The buffer then holds
+/// more than its lines show, so `:w` must report an error instead of writing them.
+pub fn read_failed(buf: LiveBuffer<'_>) -> bool {
+    has_active()
+        && STORES.with_borrow(|reg| {
+            reg.get(buf.as_ptr() as usize, buf.number())
+                .is_some_and(|s| s.read_failed)
+        })
 }
 
 /// Attaches an `IndexedFile` as a `LargeFileStore` for `buf`.
@@ -2895,113 +2940,57 @@ pub unsafe fn stream_write_fd(
     })
 }
 
-/// Creates a private unlinked temporary file using `O_CREAT | O_EXCL | O_NOFOLLOW` with mode
-/// `0600` and a unique random suffix, trying `preferred_dir` first and then `std::env::temp_dir()`.
-fn create_private_unlinked_temp(preferred_dir: Option<&Path>) -> Option<File> {
-    let pid = std::process::id();
-    let dirs: [Option<PathBuf>; 2] = [
-        preferred_dir
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf),
-        Some(std::env::temp_dir()),
-    ];
-    for dir in dirs.into_iter().flatten() {
-        for _ in 0..32 {
-            let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
-            let name = format!(".rvim_orig_{pid}_{seq}_{nanos:x}.tmp");
-            let path = dir.join(name);
-            let mut opts = std::fs::OpenOptions::new();
-            opts.read(true).write(true).create_new(true).mode(0o600);
-            if O_NOFOLLOW_FLAG != 0 {
-                opts.custom_flags(O_NOFOLLOW_FLAG);
-            }
-            match opts.open(&path) {
-                Ok(file) => {
-                    let _ = std::fs::remove_file(&path);
-                    return Some(file);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(_) => break,
-            }
-        }
-    }
-    None
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Copies `buf`'s backing file to a private unlinked temporary file (`O_CREAT | O_EXCL | O_NOFOLLOW`)
-/// and swaps `store.file` to it. Used before in-place copy-back on symlinks or hardlinks
-/// (`nlink > 1`) so truncating the shared inode never invalidates `LineSpan::File` offsets.
-///
-/// # Safety
-/// `buf` must be a live `buf_T*` on the main editor thread.
-pub unsafe fn isolate_backing_file(buf: *mut c_void, anchor_path: &Path) -> bool {
-    if !has_active() {
-        return false;
+    fn store(text: &[u8]) -> (File, LargeFileStore) {
+        let dir = PrivateDir::create_in(&std::env::temp_dir()).expect("private directory");
+        let path = dir.0.join("source");
+        std::fs::write(&path, text).expect("write the source");
+        let source = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open the source");
+        let idx = index_fd_streaming(source.as_raw_fd(), 0, text.len() as u64, false, true)
+            .expect("index the source");
+        (source, LargeFileStore::from_indexed(1, idx))
     }
-    // SAFETY: Caller passes a live `buf_T*`; null is rejected by `from_raw`.
-    let Some(buffer) = (unsafe { LiveBuffer::from_raw(buf) }) else {
-        return false;
-    };
-    let fnum = buffer.number();
-    STORES.with_borrow_mut(|reg| {
-        let Some(s) = reg.get_mut(buf as usize, fnum) else {
-            return false;
-        };
-        let Some(mut copy_file) = create_private_unlinked_temp(anchor_path.parent()) else {
-            return false;
-        };
-        let Ok(file_len) = s.file.metadata().map(|meta| meta.len()) else {
-            return false;
-        };
-        let mut buf_chunk = vec![0u8; SCAN_CHUNK_BYTES];
-        let mut off = 0u64;
-        while off < file_len {
-            let to_read = ((file_len - off) as usize).min(SCAN_CHUNK_BYTES);
-            let Some(got) = read_at_exact_or_eof(&s.file, &mut buf_chunk[..to_read], off) else {
-                return false;
-            };
-            if got == 0 {
-                break;
-            }
-            if copy_file.write_all(&buf_chunk[..got]).is_err() {
-                return false;
-            }
-            off += got as u64;
-        }
-        let Ok(new_meta) = copy_file.metadata() else {
-            return false;
-        };
-        s.file = copy_file;
-        s.dev = new_meta.dev();
-        s.ino = new_meta.ino();
-        true
-    })
-}
 
-/// Returns `true` if `dest_path` refers to the same `(dev, ino)` as `buf`'s backing file.
-/// Used by `buf_write` to avoid `O_TRUNC`ing the backing file in-place during `:w`.
-pub unsafe fn is_same_backing_file(buf: *mut c_void, dest_cstr: *const u8) -> bool {
-    if !has_active() || dest_cstr.is_null() {
-        return false;
+    fn line(s: &mut LargeFileStore, lnum: i32) -> Vec<u8> {
+        s.get_line(lnum);
+        let page = s.build_search_snapshot(lnum, lnum).expect("snapshot");
+        page.materialize_ts_bytes(true).expect("line bytes")
     }
-    // SAFETY: Caller passes a live-or-null `buf_T*` and a NUL-terminated path string (possibly non-UTF-8).
-    let (buffer, path) = unsafe {
-        (
-            LiveBuffer::from_raw(buf),
-            core::ffi::CStr::from_ptr(dest_cstr.cast()),
-        )
-    };
-    let Some(buffer) = buffer else {
-        return false;
-    };
-    let (fnum, path_bytes) = (buffer.number(), path.to_bytes());
-    let path = Path::new(OsStr::from_bytes(path_bytes));
-    STORES.with_borrow(|reg| {
-        reg.get(buf as usize, fnum)
-            .is_some_and(|s| s.is_same_file(path))
-    })
+
+    #[test]
+    fn text_survives_changes_to_the_source_file() {
+        let text: Vec<u8> = (0..1000)
+            .flat_map(|i| format!("line {i}\n").into_bytes())
+            .collect();
+        let (source, mut s) = store(&text);
+        source.set_len(0).expect("truncate the source");
+        source
+            .write_all_at(b"other\n", 0)
+            .expect("rewrite the source");
+        assert_eq!(line(&mut s, 1), b"line 0");
+        assert_eq!(line(&mut s, 1000), b"line 999");
+        assert!(!s.read_failed);
+    }
+
+    #[test]
+    fn a_failed_read_is_recorded_for_the_writer() {
+        let text = b"some text\n".repeat(1000);
+        let (_source, mut s) = store(&text);
+        // An empty file stands in for a snapshot that can no longer be read.
+        s.file = File::open("/dev/null").expect("open the null device");
+        s.get_line(500);
+        assert!(s.read_failed);
+        let out = File::open("/dev/null").expect("open the null device");
+        assert_eq!(
+            s.stream_write_range(out.as_raw_fd(), 1, 1000, false, false),
+            Some(Err(()))
+        );
+    }
 }
