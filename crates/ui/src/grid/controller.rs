@@ -1437,7 +1437,8 @@ pub unsafe extern "C" fn grid_put_linebuf(
             is_default,
         )
     };
-    debug_assert!(row >= 0 && row < rows);
+    // A row below the grid is not shown. Without a screen (`-l`, `-es`) 'lines' sets the layout
+    // height but the grid keeps its size, so windows may legally reach past its last row.
     if row < 0 || row >= rows || coloff < 0 || coloff >= cols {
         return;
     }

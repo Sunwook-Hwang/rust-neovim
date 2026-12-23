@@ -4972,7 +4972,6 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut error_kind=9;
     let mut failed=false;
-    let mut printed=false;
     let previous=crate::options::host::cmdline_color_previous_prompt();
     let errors=crate::options::host::cmdline_color_previous_errors();
     'work: {
@@ -5014,16 +5013,16 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         crate::options::host::command_try_leave(tried.as_mut_ptr().cast(),&mut error);
         if error.kind!= -1 || !ok { failed=true;break 'work; }
         let value_ref = TypvalRef::from_ref(&value);
-        if value_ref.kind() != TypvalKind::List { command_color_error(0,0,0,0,0,0,ptr::null());printed=true;failed=true;break 'work; }
+        if value_ref.kind() != TypvalKind::List { command_color_error(0,0,0,0,0,0,ptr::null());failed=true;break 'work; }
         let Some(list_ptr) = value_ref.as_list_ptr() else { break 'work; };
         let Some(list_ref) = ListRef::from_ptr(list_ptr) else { break 'work; };
         let mut previous=0i64;
         for (idx, item) in list_ref.iter().enumerate() {
             let index = idx as i32;
-            if item.kind() != TypvalKind::List { command_color_error(1,index,0,0,0,0,ptr::null());printed=true;failed=true;break 'work; }
+            if item.kind() != TypvalKind::List { command_color_error(1,index,0,0,0,0,ptr::null());failed=true;break 'work; }
             let chunk_ref = item.as_list_ptr().and_then(|p| ListRef::from_ptr(p));
             let count = chunk_ref.map_or(0, |c| c.len());
-            if count!=3 { command_color_error(2,index,0,0,0,count,ptr::null());printed=true;failed=true;break 'work; }
+            if count!=3 { command_color_error(2,index,0,0,0,count,ptr::null());failed=true;break 'work; }
             let mut chunk_iter = chunk_ref.expect("count == 3 implies non-null chunk").iter();
             let (Some(first_tv), Some(second_tv), Some(third_tv)) = (chunk_iter.next(), chunk_iter.next(), chunk_iter.next()) else {
                 failed = true;
@@ -5031,13 +5030,13 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
             };
             let Some(start) = first_tv.get_number_checked() else { failed=true;break 'work; };
             let length=command_load::<i32>(line,2);
-            if !(previous<=start && start<length as i64) { command_color_error(3,index,start,0,previous,length,ptr::null());printed=true;failed=true;break 'work; }
+            if !(previous<=start && start<length as i64) { command_color_error(3,index,start,0,previous,length,ptr::null());failed=true;break 'work; }
             let text=command_load::<*mut u8>(line,0);
-            if *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(start as usize) as usize)==0 { command_color_error(5,index,start,0,0,0,ptr::null());printed=true;failed=true;break 'work; }
+            if *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(start as usize) as usize)==0 { command_color_error(5,index,start,0,0,0,ptr::null());failed=true;break 'work; }
             if start!=previous { command_color_push(&mut *colors,previous as i32,start as i32,0); }
             let Some(end) = second_tv.get_number_checked() else { failed=true;break 'work; };
-            if !(start<end && end<=length as i64) { command_color_error(4,index,start,end,0,length,ptr::null());printed=true;failed=true;break 'work; }
-            if end<length as i64 && *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(end as usize) as usize)==0 { command_color_error(6,index,0,end,0,0,ptr::null());printed=true;failed=true;break 'work; }
+            if !(start<end && end<=length as i64) { command_color_error(4,index,start,end,0,length,ptr::null());failed=true;break 'work; }
+            if end<length as i64 && *crate::options::host::cmdline_color_utf8_lengths().add(*text.add(end as usize) as usize)==0 { command_color_error(6,index,0,end,0,0,ptr::null());failed=true;break 'work; }
             previous=end;
             let mut number=[0u8;65];
             let Some(group) = third_tv.to_cstr_ptr(&mut number) else { failed=true;break 'work; };
@@ -5049,8 +5048,7 @@ safe_export!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
         *errors=0;break 'work;
     }
     if failed {
-        if error.kind!= -1 { command_color_error(error_kind,0,0,0,0,0,error.message);printed=true;crate::options::host::command_clear_error(&mut error); }
-        debug_assert!(printed);
+        if error.kind!= -1 { command_color_error(error_kind,0,0,0,0,0,error.message);crate::options::host::command_clear_error(&mut error); }
         *errors+=1;(*colors).size=0;
         reovim_redrawcmdline();
     }

@@ -260,10 +260,13 @@ fn clamp_win_height(requested: i32, is_current: bool, min_height: i64, winbar_he
     } else {
         min_height
     };
-    requested.max(minimum as i32 + winbar_height)
+    requested
+        .min(super::host::LARGEST_SIZE)
+        .max(minimum as i32 + winbar_height)
 }
 
 fn clamp_win_width(requested: i32, is_current: bool, min_width: i64) -> i32 {
+    let requested = requested.min(super::host::LARGEST_SIZE);
     if is_current {
         requested.max(min_width as i32).max(1)
     } else {
@@ -6353,9 +6356,9 @@ pub fn win_split_ins(
             reovim_base::option_values::WINMINHEIGHT.get()
         };
         let wanted = if vertical {
-            reovim_base::option_values::WINWIDTH.get()
+            super::host::wanted_width_val()
         } else {
-            reovim_base::option_values::WINHEIGHT.get()
+            super::host::wanted_height_val()
         };
         let bar = if vertical {
             0

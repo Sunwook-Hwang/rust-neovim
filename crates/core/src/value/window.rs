@@ -3452,14 +3452,22 @@ pub mod host {
         reovim_base::option_values::WINDOW.set(val);
     }
 
+    /// Any larger wanted size ('winheight', `:resize`) means the same: all the room there is.
+    /// The cut keeps sums of sizes, separators and status lines within `i32`.
+    pub const LARGEST_SIZE: i32 = 1 << 30;
+
     #[inline]
     pub fn wanted_height_val() -> i64 {
-        reovim_base::option_values::WINHEIGHT.get()
+        reovim_base::option_values::WINHEIGHT
+            .get()
+            .min(i64::from(LARGEST_SIZE))
     }
 
     #[inline]
     pub fn wanted_width_val() -> i64 {
-        reovim_base::option_values::WINWIDTH.get()
+        reovim_base::option_values::WINWIDTH
+            .get()
+            .min(i64::from(LARGEST_SIZE))
     }
 
     #[inline]
