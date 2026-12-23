@@ -32,7 +32,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_init_incsearch(a: V);
     pub safe fn reovim_upcall_l4e_ui_ext_cmdline_hide(a: B);
     pub safe fn reovim_upcall_l4e_check_opt_wim() -> N;
-    pub fn reovim_upcall_l4e_set_ctx_wildcard(a: V, b: U, c: B, d: V, e: *mut N);
     pub safe fn reovim_upcall_l4e_cmdline_edit_key() -> *mut N;
     pub fn reovim_upcall_l4e_globpath(
         a: *mut u8,

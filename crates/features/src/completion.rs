@@ -1753,7 +1753,7 @@ safe_export!(reovim_set_cmd_context, (xp:*mut c_void,text:*mut u8,length:i32,col
         *field::<*mut u8>(xp,crate::options::EXPAND_ARGUMENT) = command_load(line,12);
         if load::<i32>(xp,crate::options::EXPAND_CONTEXT) == expand::SHELLCMDLINE {
             let mut current = load::<i32>(xp,crate::options::EXPAND_CONTEXT);
-            reovim_set_context_for_wildcard_arg(ptr::null_mut(),load(xp,crate::options::EXPAND_PATTERN),false,xp,&mut current);
+            set_context_for_wildcard_arg(&mut *xp.cast(),CStr::from_ptr(load(xp,crate::options::EXPAND_PATTERN)),false,&mut current);
         }
     } else {
         let mut next = text.cast_const();
@@ -2130,59 +2130,61 @@ pub(crate) fn is_tilde_user_pattern(pattern: &[u8]) -> bool {
     pattern.starts_with(b"~") && pattern.len() > 1 && !pattern[1..].contains(&b'/')
 }
 
-safe_export!(reovim_set_context_for_wildcard_arg, (command:*mut c_void,argument:*const u8,filter:bool,xp:*mut c_void,completion:*mut i32) -> (), {
-    let mut quoted = false;
-    let mut word = ptr::null();
-    *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = skipwhite(argument);
-    let mut text = load::<*const u8>(xp,crate::options::EXPAND_PATTERN);
-    while *text != 0 {
-        let character = crate::utf8::reovim_utf_ptr2char(text);
-        if character == 92 && *text.add(1) != 0 { text = text.add(1); }
-        else if character == 96 {
-            if !quoted { *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = text; word = text.add(1); }
-            quoted = !quoted;
-        } else if matches!(character,124 | 10 | 34 | 32 | 9) {
-            let mut length = 0;
-            while *text != 0 {
-                let value = crate::utf8::reovim_utf_ptr2char(text);
-                if value == 96 || crate::upcalls_l4_eval::reovim_upcall_l4e_x_isfilec_or_wc(value) { break; }
-                length = crate::options::host::cluster_length(text) as usize;
-                text = text.add(length);
+// Completes a file name, shell command, environment variable or user name: the last word of
+// `argument`. `shell` when a shell gets the argument (`:!`, `:terminal`, a filter), which
+// SHELLCMDLINE in `completion` says too.
+safe_export!(set_context_for_wildcard_arg, (xp:&mut Expand,argument:&CStr,shell:bool,completion:&mut i32) -> (), {
+    let text = argument.to_bytes();
+    let character = |at: usize| crate::utf8::reovim_utf_ptr2char(argument.as_ptr().cast::<u8>().add(at));
+    let start = text.iter().take_while(|&&byte| matches!(byte, b' ' | b'\t')).count();
+    let (mut pattern, mut at) = (start, start);
+    let (mut quoted, mut word) = (false, None);
+    while at < text.len() {
+        match character(at) {
+            92 if at + 1 < text.len() => at += 1,
+            96 => {
+                if !quoted { pattern = at; word = Some(at + 1); }
+                quoted = !quoted;
             }
-            if quoted { word = text; } else { *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = text; }
-            text = text.sub(length);
+            124 | 10 | 34 | 32 | 9 => {
+                let mut length = 0;
+                while at < text.len() {
+                    let value = character(at);
+                    if value == 96 || crate::upcalls_l4_eval::reovim_upcall_l4e_x_isfilec_or_wc(value) { break; }
+                    length = cluster_length(&text[at..]);
+                    at += length;
+                }
+                if quoted { word = Some(at); } else { pattern = at; }
+                at -= length;
+            }
+            _ => {}
         }
-        text = text.add(crate::options::host::cluster_length(text) as usize);
+        at += cluster_length(&text[at..]);
     }
-    if !word.is_null() && quoted { *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = word; }
-    *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = expand::FILES;
-    if filter || (!command.is_null() && matches!(load::<i32>(command,crate::options::EX_COMMAND_INDEX),value if value == crate::options::BANG_COMMAND || value == crate::options::TERMINAL_COMMAND)) || *completion == expand::SHELLCMDLINE {
-        *field::<bool>(xp,crate::options::EXPAND_SHELL) = true;
-        if load::<*const u8>(xp,crate::options::EXPAND_PATTERN) == skipwhite(argument) { *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = expand::SHELLCMD; }
+    if quoted && let Some(word) = word { pattern = word; }
+    let mut context = expand::FILES;
+    if shell || *completion == expand::SHELLCMDLINE {
+        xp.shell = true;
+        if pattern == start { context = expand::SHELLCMD; }
     }
-    let pattern = load::<*const u8>(xp,crate::options::EXPAND_PATTERN);
-    let pattern_bytes = bytes(pattern);
-    if pattern_bytes.starts_with(b"$") {
+    if let [b'$', name @ ..] = &text[pattern..] {
         let chartab = core::slice::from_raw_parts(
             crate::value::mbyte::retired::reovim_width_options().chartab,
             256,
         );
-        if pattern_bytes[1..]
-            .iter()
-            .all(|&b| chartab[b as usize] & 0x20 != 0)
-        {
-            *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = expand::ENV_VARS;
-            *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = pattern.add(1);
+        if name.iter().all(|&b| chartab[b as usize] & 0x20 != 0) {
+            context = expand::ENV_VARS;
+            pattern += 1;
             if *completion != expand::USER_DEFINED && *completion != expand::USER_LIST { *completion = expand::ENV_VARS; }
         }
     }
-    let pattern = load::<*mut u8>(xp,crate::options::EXPAND_PATTERN);
-    if is_tilde_user_pattern(bytes(pattern))
-        && crate::environment::users::entry_match_user(pattern.add(1).cast_const().cast()) >= 1
+    if is_tilde_user_pattern(&text[pattern..])
+        && crate::environment::users::entry_match_user(argument.as_ptr().cast::<u8>().add(pattern + 1)) >= 1
     {
-        *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = expand::USER;
-        *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = pattern.add(1);
+        context = expand::USER;
+        pattern += 1;
     }
+    xp.complete(context, argument, pattern);
 });
 
 pub type UserExpand = unsafe extern "C-unwind" fn(*const c_void, i32, *mut c_void) -> *mut c_void;
@@ -3068,40 +3070,56 @@ pub(crate) fn scan_ex_cmd_token_len(cmd: &[u8]) -> usize {
     len
 }
 
-safe_export!(reovim_set_cmd_index, (command:*const u8,ex:*mut c_void,xp:*mut c_void,completion:*mut i32) -> *const u8, {
-    let fuzzy = reovim_cmdline_fuzzy_complete(command);
-    let cmd_bytes = bytes(command);
-    let mut offset;
-    if !fuzzy && !reovim_base::option_values::IGNORECASE.get() && cmd_bytes.first() == Some(&b'k') && cmd_bytes.get(1) != Some(&b'e') {
-        *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = *crate::options::host::completion_command_ids();
-        offset = 1;
+/// The command at the start of a command line.
+pub(crate) struct CommandName {
+    /// Index in the command table, or the `CMD_USER` of a user command.
+    index: i32,
+    /// Offset of what follows the name.
+    end: usize,
+    /// The attributes (`ex_command` argument flags) and completion of a user command.
+    user: Option<(u32, i32)>,
+}
+safe_export!(command_name, (command:&CStr,xp:&mut Expand) -> Option<CommandName>, {
+    let [k_command, unknown, substitute] = *crate::options::host::completion_command_ids().cast::<[i32; 3]>();
+    let name = command.to_bytes();
+    let upper = name.first().is_some_and(u8::is_ascii_uppercase);
+    let fuzzy = reovim_cmdline_fuzzy_complete(command.as_ptr().cast());
+    let mut end;
+    let mut index;
+    if !fuzzy && !reovim_base::option_values::IGNORECASE.get() && name.first() == Some(&b'k') && name.get(1) != Some(&b'e') {
+        index = k_command;
+        end = 1;
     } else {
-        offset = scan_ex_cmd_token_len(cmd_bytes);
-        if offset == 0 { *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = crate::options::EXPAND_UNSUCCESSFUL; return ptr::null(); }
-        *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = crate::options::retired::excmd_get_cmdidx(command, offset);
-        if cmd_bytes.first().is_some_and(u8::is_ascii_uppercase) || (fuzzy && load::<i32>(ex,crate::options::EX_COMMAND_INDEX) != crate::options::BANG_COMMAND && offset < cmd_bytes.len()) {
-            offset += cmd_bytes[offset..]
+        end = scan_ex_cmd_token_len(name);
+        if end == 0 { xp.context = expand::UNSUCCESSFUL; return None; }
+        index = crate::options::retired::excmd_get_cmdidx(command.as_ptr().cast(), end);
+        if upper || (fuzzy && index != crate::options::BANG_COMMAND && end < name.len()) {
+            end += name[end..]
                 .iter()
                 .take_while(|b| b.is_ascii_alphanumeric() || **b == b'*')
                 .count();
         }
     }
-    if offset == cmd_bytes.len() && cmd_bytes[offset - 1].is_ascii_alphanumeric() { return ptr::null(); }
-    let mut text = command.add(offset);
-    if load::<i32>(ex,crate::options::EX_COMMAND_INDEX) == *crate::options::host::completion_command_ids().add(1) {
-        if cmd_bytes.first() == Some(&b's') && cmd_bytes.get(1).is_some_and(|b| b"cgriI".contains(b)) {
-            *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = *crate::options::host::completion_command_ids().add(2);
-            text = command.add(1);
-        } else if cmd_bytes.first().is_some_and(u8::is_ascii_uppercase) {
-            *field::<*mut u8>(ex,crate::options::COMPLETION_EX_COMMAND) = command.cast_mut();
-            text = crate::completion::user_context::usercmd_retired::find_ucmd(ex,text.cast_mut(),ptr::null_mut(),xp,completion);
-            if text.is_null() { *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = *crate::options::host::completion_command_ids().add(1); }
+    if end == name.len() && name[end - 1].is_ascii_alphanumeric() { return None; }
+    let mut user = None;
+    if index == unknown {
+        if let [b's', b'c' | b'g' | b'r' | b'i' | b'I', ..] = name {
+            index = substitute;
+            end = 1;
+        } else if upper && let Some((found, uc)) = crate::completion::user_context::find_user_command(&name[..end]) {
+            xp.lua_ref = uc.completion_reference;
+            xp.argument = uc.completion_argument;
+            xp.script_context = uc.context;
+            xp.script_context.line += crate::completion::user_context::usercmd_retired::reovim_usercmd_native_registry_sourcing();
+            if let Some(length) = found.name_length {
+                index = if found.buffer_local { crate::completion::user_context::usercmd_retired::CMD_USER_BUF } else { crate::completion::user_context::usercmd_retired::CMD_USER };
+                end = length;
+                user = Some((found.flags, uc.completion));
+            }
         }
     }
-    if load::<i32>(ex,crate::options::EX_COMMAND_INDEX) == *crate::options::host::completion_command_ids().add(1) {
-        *field::<i32>(xp,crate::options::EXPAND_CONTEXT) = crate::options::EXPAND_UNSUCCESSFUL; return ptr::null();
-    }
-    text
+    if index == unknown { xp.context = expand::UNSUCCESSFUL; return None; }
+    Some(CommandName { index, end, user })
 });
 
 safe_export!(reovim_showmatches_oneline, (xp:*mut c_void,matches:*mut *mut u8,count:i32,lines:i32,row:i32,width:i32,tail:bool) -> (), {
@@ -3623,7 +3641,7 @@ safe_export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:
             if current == expand::MENUS { crate::upcalls_l6_ui::reovim_upcall_l6u_menu_set_context(xp,c"menu".as_ptr().cast(),load(xp,crate::options::EXPAND_PATTERN),false); }
             else if current == crate::options::COMPLETION_SIGN_TYPE { crate::options::host::completion_sign_context(xp,load(xp,crate::options::EXPAND_PATTERN)); }
             else if current == *crate::options::host::completion_special_contexts().add(5) { crate::options::retired::set_context_in_runtime_cmd(xp,load(xp,crate::options::EXPAND_PATTERN)); }
-            else { let mut current = expand::SHELLCMDLINE; reovim_set_context_for_wildcard_arg(ptr::null_mut(),load(xp,crate::options::EXPAND_PATTERN),false,xp,&mut current); }
+            else { let mut current = expand::SHELLCMDLINE; set_context_for_wildcard_arg(&mut *xp.cast(),CStr::from_ptr(load(xp,crate::options::EXPAND_PATTERN)),false,&mut current); }
             *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) -= load::<*const u8>(xp,crate::options::EXPAND_PATTERN).offset_from(origin) as usize;
         } else if current == expand::FILETYPECMD { crate::completion::retired::set_completion_selector(0, 0); }
     }
@@ -5143,12 +5161,10 @@ pub(crate) fn find_last_unescaped_blank_offset(buf: &[u8]) -> usize {
 }
 
 safe_export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *const u8, {
-    let mut storage=[0usize; 128];let ex=storage.as_mut_ptr().cast::<c_void>();
-    let mut context_value=expand::NOTHING;let mut force=false;let mut filter=false;
+    let mut force=false;let mut filter=false;
     crate::options::host::completion_initialize(xp);
     *field::<*const u8>(xp,crate::options::EXPAND_PATTERN)=buffer;*field::<*const u8>(xp,crate::options::EXPAND_LINE)=buffer;
     *field::<i32>(xp,crate::options::EXPAND_CONTEXT)=crate::options::COMPLETION_COMMAND_CONTEXT;
-    *field::<u32>(ex,crate::options::COMPLETION_EX_ARGUMENT_FLAGS)=0;
     let mut command=buffer.add(skip_leading_cmd_chars(bytes(buffer)));
     *field::<*const u8>(xp,crate::options::EXPAND_PATTERN)=command;
     if *command==0 { return ptr::null(); }
@@ -5158,13 +5174,12 @@ safe_export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *c
     if *command==0 { return ptr::null(); }
     if *command==b'"' { *field::<i32>(xp,crate::options::EXPAND_CONTEXT)=expand::NOTHING;return ptr::null(); }
     if matches!(*command,b'|' | b'\n') { return command.add(1); }
-    let mut text=reovim_set_cmd_index(command,ex,xp,&mut context_value);
-    if text.is_null() { return ptr::null(); }
+    let Some(name)=command_name(CStr::from_ptr(command.cast()),&mut *xp.cast()) else { return ptr::null(); };
+    let mut text=command.add(name.end);
     *field::<i32>(xp,crate::options::EXPAND_CONTEXT)=expand::NOTHING;
     if *text==b'!' { force=true;text=text.add(1); }
-    let index=load::<i32>(ex,crate::options::EX_COMMAND_INDEX);
-    if !crate::options::host::completion_is_user_command(index) { *field::<u32>(ex,crate::options::COMPLETION_EX_ARGUMENT_FLAGS)=crate::options::retired::excmd_get_argt(index); }
-    let flags=load::<u32>(ex,crate::options::COMPLETION_EX_ARGUMENT_FLAGS);
+    let index=name.index;
+    let (flags,mut context_value)=name.user.unwrap_or_else(|| (crate::options::retired::excmd_get_argt(index),expand::NOTHING));
     let masks=core::slice::from_raw_parts(crate::options::host::completion_argument_flags(),6);
     let commands=core::slice::from_raw_parts(crate::options::host::completion_argument_commands(),6);
     let mut argument=skipwhite(text);
@@ -5202,7 +5217,7 @@ safe_export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *c
     }
     if flags & masks[4]==0 && *argument!=0 && !matches!(*argument,b'|' | b'"') { return ptr::null(); }
     *field::<*const u8>(xp,crate::options::EXPAND_PATTERN) = buffer.add(find_last_unescaped_blank_offset(bytes(buffer)));
-    if flags & masks[5]!=0 { crate::options::host::completion_wildcard_context(ex,argument,filter,xp,&mut context_value); }
+    if flags & masks[5]!=0 { let shell=filter || index==crate::options::BANG_COMMAND || index==crate::options::TERMINAL_COMMAND; set_context_for_wildcard_arg(&mut *xp.cast(),CStr::from_ptr(argument.cast()),shell,&mut context_value); }
     let command=CStr::from_ptr(command.cast());let argument=CStr::from_ptr(argument.cast());
     set_context_by_cmdname(command,index,&mut *xp.cast(),argument,flags,context_value,force)
 });

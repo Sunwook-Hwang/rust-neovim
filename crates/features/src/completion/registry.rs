@@ -74,7 +74,7 @@ fn parse_delcommand_arg(arg: &[u8]) -> DelCommandArg<'_> {
         }
     }
 }
-fn commands_slice<'a>(array: *const GArray) -> &'a [Command] {
+pub(super) fn commands_slice<'a>(array: *const GArray) -> &'a [Command] {
     // SAFETY: `array` is a valid `garray_T*` of initialized `Command` entries on the editor thread.
     unsafe {
         if (*array).len <= 0 || (*array).data.is_null() {
@@ -84,7 +84,7 @@ fn commands_slice<'a>(array: *const GArray) -> &'a [Command] {
         }
     }
 }
-fn cmd_name_bytes(command: &Command) -> &[u8] {
+pub(super) fn cmd_name_bytes(command: &Command) -> &[u8] {
     // SAFETY: Every registered `Command` owns a valid NUL-terminated `name` C string.
     unsafe { bytes(command.name) }
 }

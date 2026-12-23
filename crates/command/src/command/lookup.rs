@@ -172,7 +172,25 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 while (*p).is_ascii_alphanumeric() {
                     p = p.add(1);
                 }
-                p = reovim_find_ucmd(e, p, full, ptr::null_mut(), ptr::null_mut());
+                let length = p.offset_from((*eap).cmd) as usize;
+                let name = core::slice::from_raw_parts((*eap).cmd, length);
+                if let Some(found) = reovim_find_ucmd(name) {
+                    (*eap).cmdidx = if found.buffer_local {
+                        crate::completion::user_context::usercmd_retired::CMD_USER_BUF
+                    } else {
+                        crate::completion::user_context::usercmd_retired::CMD_USER
+                    };
+                    (*eap).argt = found.flags;
+                    (*eap).useridx = found.index;
+                    (*eap).addr_type = found.address;
+                    if found.exact && !full.is_null() {
+                        *full = 1;
+                    }
+                    let Some(length) = found.name_length else {
+                        return ptr::null_mut();
+                    };
+                    p = (*eap).cmd.add(length);
+                }
             }
             if p == (*eap).cmd {
                 (*eap).cmdidx = self::count();

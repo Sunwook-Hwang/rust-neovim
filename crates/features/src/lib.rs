@@ -319,7 +319,6 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_l4e_init_incsearch, (a: *mut c_void), cob::reovim_init_incsearch_state(a));
     cmp_e_safe!(reovim_upcall_l4e_ui_ext_cmdline_hide, (a: bool), cob::reovim_ui_ext_cmdline_hide(a));
     cmp_e_safe!(reovim_upcall_l4e_check_opt_wim, () -> i32, co::reovim_check_opt_wim());
-    cmp_e_safe!(reovim_upcall_l4e_set_ctx_wildcard, (a: *mut c_void, b: *const u8, c: bool, d: *mut c_void, e: *mut i32), co::reovim_set_context_for_wildcard_arg(a, b, c, d, e));
     cmp_e_safe!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut i32, cog::c_reovim_cmdline_edit_key());
     cmp_e_safe!(reovim_upcall_l4e_globpath, (a: *mut u8, b: *mut u8, c: *mut crate::garray::GArray, d: i32, e: bool), cor::globpath(a, b, c, d, e));
     cmp_e_safe!(reovim_upcall_l4e_cmdline_init, (), cob::cmdline_init());
@@ -403,7 +402,12 @@ pub mod upcall_exports {
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_str_to_type, (s: *const u8) -> i32, couc::cmdcomplete_str_to_type(s));
     cmp_e_safe!(reovim_upcall_feat_cmp_cmdcomplete_type_to_str, (expand: i32, compl_arg: *const u8) -> *mut u8, couc::cmdcomplete_type_to_str(expand, compl_arg));
     cmp_e_safe!(reovim_upcall_feat_cmp_do_ucmd, (eap: *mut c_void, preview: bool) -> i32, couc::do_ucmd(eap, preview));
-    cmp_e_safe!(reovim_upcall_feat_cmp_find_ucmd, (eap: *mut c_void, p: *mut u8, full: *mut i32, xp: *mut c_void, complp: *mut i32) -> *mut u8, couc::find_ucmd(eap, p, full, xp, complp));
+    #[unsafe(export_name = "reovim_upcall_feat_cmp_find_ucmd")]
+    pub fn reovim_upcall_feat_cmp_find_ucmd(
+        name: &[u8],
+    ) -> Option<reovim_base::expand::UserCommandMatch> {
+        crate::completion::user_context::find_user_command(name).map(|(found, _)| found)
+    }
     cmp_e_safe!(reovim_upcall_feat_cmp_parse_compl_arg, (value: *const u8, vallen: i32, complp: *mut i32, argt: *mut u32, compl_arg: *mut *mut u8) -> i32, couc::parse_compl_arg(value, vallen, complp, argt, compl_arg));
     cmp_e_safe!(reovim_upcall_feat_cmp_uc_mods, (buf: &mut [u8; 200], cmod: *const c_void, quote: bool) -> usize, couc::uc_mods(buf, cmod, quote));
 

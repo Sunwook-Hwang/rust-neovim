@@ -180,7 +180,6 @@ pub(super) mod host_fns {
     pub use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as completion_ui_flush;
 
     // ── Options / Completion / Syntax / Search / Mbyte / Text / UTF8 ────────
-    host_forward!(#[allow(clippy::too_many_arguments)] completion_wildcard_context(command: *mut c_void, argument: *const u8, filter: bool, xp: *mut c_void, context: *mut i32) => crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_wildcard);
     pub use crate::upcalls_l3::reovim_upcall_l3_reset_expand_highlight as reset_highlight_expansion;
     host_forward!(cmdpreview_save_search() => crate::upcalls_l3::reovim_upcall_l3_save_search_patterns);
     host_forward!(cmdpreview_restore_search() => crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns);

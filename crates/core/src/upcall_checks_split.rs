@@ -845,11 +845,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_l4e_set_ctx_runtime_cmd
 );
 check_upcall_same!(
-    reovim_upcall_l4e_set_ctx_wildcard,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_wildcard,
-    reovim_features::upcall_exports::reovim_upcall_l4e_set_ctx_wildcard
-);
-check_upcall_same!(
     reovim_upcall_l4e_should_abort,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_should_abort,
     reovim_features::reovim_upcall_l4e_should_abort

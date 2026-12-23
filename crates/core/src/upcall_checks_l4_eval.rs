@@ -21,7 +21,6 @@ cf!(reovim_upcall_l4e_cmdline_last_prompt_id, () -> u32);
 cf!(reovim_upcall_l4e_init_incsearch, (V));
 cf!(reovim_upcall_l4e_ui_ext_cmdline_hide, (B));
 cf!(reovim_upcall_l4e_check_opt_wim, () -> N);
-cf!(reovim_upcall_l4e_set_ctx_wildcard, (V, U, B, V, *mut N));
 cf!(reovim_upcall_l4e_cmdline_edit_key, () -> *mut N);
 cf!(
     reovim_upcall_l4e_globpath,

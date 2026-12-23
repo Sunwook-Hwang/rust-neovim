@@ -1,6 +1,7 @@
 //! User-command lookup and completion context, borrowing Native parser storage.
-use super::registry::{Command, local_commands};
+use super::registry::{Command, cmd_name_bytes, commands_slice, local_commands};
 use super::*;
+use reovim_base::expand::UserCommandMatch;
 pub mod usercmd_retired;
 
 fn is_plain_cmd_name(cmd: &[u8]) -> bool {
@@ -117,109 +118,61 @@ fn parse_user_cmd_context(input: &[u8]) -> UserCmdContextOutcome {
     }
 }
 
-pub(crate) extern "C" fn reovim_find_ucmd(
-    eap: *mut c_void,
-    p: *mut u8,
-    full: *mut i32,
-    xp: *mut c_void,
-    completion: *mut i32,
-) -> *mut u8 {
-    // SAFETY: Caller guarantees `eap`, `p`, optional outputs, and command arrays are valid.
-    unsafe {
-        let command = load::<*mut u8>(eap, usercmd_retired::EA_CMD);
-        let length = p.offset_from(command) as i32;
-        let cmd_slice = core::slice::from_raw_parts(command, length as usize);
-        let plain = is_plain_cmd_name(cmd_slice);
-        let mut match_length = 0;
-        let mut found = false;
-        let mut possible = false;
-        let mut ambiguous_local = false;
-        let global_arr = usercmd_retired::ucmds_ptr();
-        let mut array = local_commands();
-        loop {
-            let global = array == global_arr;
-            let mut j = 0;
-            if plain && (*array).len >= 16 {
-                let commands = core::slice::from_raw_parts(
-                    (*array).data.cast::<Command>(),
-                    (*array).len as usize,
-                );
-                j = commands
-                    .partition_point(|entry| cmp_prefix_bytes(bytes(entry.name), cmd_slice).is_lt())
-                    as i32;
-            }
-            while j < (*array).len {
-                let uc = (*array).data.cast::<Command>().offset(j as isize);
-                let candidate = bytes((*uc).name);
-                if let Some(m) = match_user_cmd_name(cmd_slice, candidate, plain) {
-                    if m.full_input && found && !m.exact {
-                        if global {
-                            return ptr::null_mut();
-                        }
-                        ambiguous_local = true;
-                    }
-                    if !found || m.exact {
-                        if m.full_input {
-                            found = true;
-                        } else {
-                            possible = true;
-                        }
-                        *field::<i32>(eap, usercmd_retired::EA_CMDIDX) = if global {
-                            usercmd_retired::CMD_USER
-                        } else {
-                            usercmd_retired::CMD_USER_BUF
-                        };
-                        *field::<u32>(eap, usercmd_retired::EA_ARGT) = (*uc).flags;
-                        *field::<i32>(eap, usercmd_retired::EA_USERIDX) = j;
-                        *field::<i32>(eap, usercmd_retired::EA_ADDR_TYPE) = (*uc).address;
-                        if !completion.is_null() {
-                            *completion = (*uc).completion;
-                        }
-                        if !xp.is_null() {
-                            *field::<i32>(xp, usercmd_retired::XP_LUAREF) =
-                                (*uc).completion_reference;
-                            *field::<*mut u8>(xp, usercmd_retired::XP_ARG) =
-                                (*uc).completion_argument;
-                            *field::<crate::value::abi_types::ScriptContext>(
-                                xp,
-                                usercmd_retired::XP_SCRIPT_CTX,
-                            ) = (*uc).context;
-                            (*field::<crate::value::abi_types::ScriptContext>(
-                                xp,
-                                usercmd_retired::XP_SCRIPT_CTX,
-                            ))
-                            .line += usercmd_retired::reovim_usercmd_native_registry_sourcing();
-                        }
-                        match_length = m.match_len as i32;
-                        if m.exact {
-                            if !full.is_null() {
-                                *full = 1;
-                            }
-                            ambiguous_local = false;
-                            break;
-                        }
-                    }
-                }
-                j += 1;
-            }
-            if j < (*array).len || global {
-                break;
-            }
-            array = global_arr;
-        }
-        if ambiguous_local {
-            if !xp.is_null() {
-                *field::<i32>(xp, usercmd_retired::XP_CONTEXT) =
-                    usercmd_retired::EXPAND_UNSUCCESSFUL;
-            }
-            return ptr::null_mut();
-        }
-        if found || possible {
-            p.offset((match_length - length) as isize)
+/// The command that `name` is or abbreviates. A full name wins over an abbreviation; the commands of
+/// the buffer come first, but one of them does not hide a global command with the same prefix.
+fn find_command<'a>(
+    name: &[u8],
+    local: &'a [Command],
+    global: &'a [Command],
+) -> Option<(UserCommandMatch, &'a Command)> {
+    let plain = is_plain_cmd_name(name);
+    let mut best = None;
+    let mut found = false;
+    let mut ambiguous = false;
+    'arrays: for (buffer_local, commands) in [(true, local), (false, global)] {
+        let start = if plain && commands.len() >= 16 {
+            commands.partition_point(|entry| cmp_prefix_bytes(cmd_name_bytes(entry), name).is_lt())
         } else {
-            p
+            0
+        };
+        for (index, command) in commands.iter().enumerate().skip(start) {
+            let Some(candidate) = match_user_cmd_name(name, cmd_name_bytes(command), plain) else {
+                continue;
+            };
+            if found && !candidate.exact {
+                ambiguous |= candidate.full_input;
+                if ambiguous && !buffer_local {
+                    break 'arrays;
+                }
+                continue;
+            }
+            found |= candidate.full_input;
+            let found = UserCommandMatch {
+                buffer_local,
+                index: index as i32,
+                flags: command.flags,
+                address: command.address,
+                name_length: Some(candidate.match_len),
+                exact: candidate.exact,
+            };
+            best = Some((found, command));
+            if candidate.exact {
+                return best;
+            }
         }
     }
+    if let Some((found, _)) = &mut best
+        && ambiguous
+    {
+        found.name_length = None;
+    }
+    best
+}
+
+/// [`find_command`] among the commands of the current buffer and the global ones.
+pub(crate) fn find_user_command<'a>(name: &[u8]) -> Option<(UserCommandMatch, &'a Command)> {
+    let global = commands_slice(usercmd_retired::ucmds_ptr());
+    find_command(name, commands_slice(local_commands()), global)
 }
 /// Offset in `argument` where the command that `:command` defines starts, once its attributes and
 /// name are complete.

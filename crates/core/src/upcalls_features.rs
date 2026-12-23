@@ -10,6 +10,13 @@ use crate::allocation::Arena;
 use crate::script::api_object::ApiDict;
 use core::ffi::c_void;
 
+// Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_features`.
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_feat_cmp_find_ucmd(
+        name: &[u8],
+    ) -> Option<reovim_base::expand::UserCommandMatch>;
+}
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     #[cfg(not(test))]
@@ -319,14 +326,6 @@ unsafe extern "C-unwind" {
     ) -> *mut u8;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_do_ucmd(eap: *mut c_void, preview: bool) -> i32;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_feat_cmp_find_ucmd(
-        eap: *mut c_void,
-        p: *mut u8,
-        full: *mut i32,
-        xp: *mut c_void,
-        complp: *mut i32,
-    ) -> *mut u8;
     #[cfg(not(test))]
     pub fn reovim_upcall_feat_cmp_parse_compl_arg(
         value: *const u8,
@@ -670,6 +669,11 @@ pub use test_stubs::*;
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod test_stubs {
     use super::*;
+    pub fn reovim_upcall_feat_cmp_find_ucmd(
+        _: &[u8],
+    ) -> Option<reovim_base::expand::UserCommandMatch> {
+        None
+    }
     pub extern "C-unwind" fn reovim_upcall_feat_tag_free_tagfunc_option() {}
     pub extern "C-unwind" fn reovim_upcall_feat_tag_set_ref_in_tagfunc(_: i32) -> bool {
         false
@@ -854,7 +858,6 @@ mod test_stubs {
         reovim_upcall_feat_cmp_cmdcomplete_str_to_type(*const u8) -> i32;
         reovim_upcall_feat_cmp_cmdcomplete_type_to_str(i32, *const u8) -> *mut u8;
         reovim_upcall_feat_cmp_do_ucmd(*mut c_void, bool) -> i32;
-        reovim_upcall_feat_cmp_find_ucmd(*mut c_void, *mut u8, *mut i32, *mut c_void, *mut i32) -> *mut u8;
         reovim_upcall_feat_cmp_parse_compl_arg(*const u8, i32, *mut i32, *mut u32, *mut *mut u8) -> i32;
         reovim_upcall_feat_cmp_uc_mods(&mut [u8; 200], *const c_void, bool) -> usize;
         reovim_upcall_feat_cmp_f_getcmdcomplpat(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);

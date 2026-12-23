@@ -62,6 +62,21 @@ pub struct ScriptContext {
     pub channel: u64,
 }
 
+/// The user command that a name typed on the command line stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserCommandMatch {
+    /// Defined in the current buffer; else for all buffers.
+    pub buffer_local: bool,
+    pub index: i32,
+    pub flags: u32,
+    pub address: i32,
+    /// Bytes of the name that belong to the command (digits after them are its count), or `None`
+    /// when the name also abbreviates another command.
+    pub name_length: Option<usize>,
+    /// The name is the command's full name.
+    pub exact: bool,
+}
+
 /// `expand_T`. The pattern and the line point into the text being completed, which outlives the
 /// completion; the match list and the original text are owned and released by `ExpandCleanup`.
 #[repr(C)]

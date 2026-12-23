@@ -30,9 +30,7 @@ pub use crate::completion::user::{
     reovim_uc_nargs_upper_bound as uc_nargs_upper_bound,
     reovim_uc_split_args_iter as uc_split_args_iter,
 };
-pub(crate) use crate::completion::user_context::{
-    reovim_find_ucmd as find_ucmd, set_context_in_user_cmd,
-};
+pub(crate) use crate::completion::user_context::set_context_in_user_cmd;
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;
 pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes as replace_termcodes;
