@@ -65,6 +65,27 @@ fn is_vim_regex_meta(b: u8) -> bool {
     )
 }
 
+/// Whether a line holds a match for `text` exactly where it holds the bytes of `text`.
+///
+/// Two kinds of characters break that: a composing character matches in any order after its base
+/// and never at the start of a line, and a character from U+0080 to U+00FF also matches the single
+/// byte of that value, which is how an invalid byte in the line reads.
+fn bytes_stand_for_text(text: &str) -> bool {
+    let alone = |at: usize, c: char| {
+        reovim_base::grapheme::cluster_len_slice::<false>(
+            &text.as_bytes()[at..],
+            true,
+            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+        ) == c.len_utf8()
+    };
+    text.char_indices().all(|(at, c)| {
+        c.is_ascii()
+            || !('\u{80}'..='\u{ff}').contains(&c)
+                && !reovim_base::grapheme::utf_iscomposing_legacy(c as i32)
+                && alone(at, c)
+    })
+}
+
 /// Parses a raw Vim search pattern into a `SimplePattern` if it is a pure literal
 /// (optionally `^` / `$` anchored) that can be matched identically with SIMD.
 ///
@@ -100,7 +121,7 @@ pub fn parse_simple_pattern(raw: &[u8], ignore_case: bool) -> Option<SimplePatte
             return None;
         }
         // Must be valid UTF-8 so self-synchronizing byte matches always align on codepoints.
-        if core::str::from_utf8(core).is_err() {
+        if !core::str::from_utf8(core).is_ok_and(bytes_stand_for_text) {
             return None;
         }
     }
@@ -1192,6 +1213,27 @@ mod tests {
 
     #[test]
     fn parse_simple_pattern_cases() {
+        // Bytes that do not decide the match alone: composing characters, a cluster, and
+        // characters an invalid byte can stand for.
+        for text in [
+            "\u{301}",
+            "e\u{301}",
+            "a\u{ff}",
+            "é",
+            "👨\u{200d}👩",
+            "\u{1100}\u{1161}",
+        ] {
+            assert!(
+                parse_simple_pattern(text.as_bytes(), false).is_none(),
+                "{text}"
+            );
+        }
+        for text in ["한글", "a→b", "日本", "👍", "\u{100}"] {
+            assert!(
+                parse_simple_pattern(text.as_bytes(), false).is_some(),
+                "{text}"
+            );
+        }
         assert_eq!(
             parse_simple_pattern(b"hello", false).map(|p| (p.kind, p.needle)),
             Some((SimplePatKind::Contains, &b"hello"[..]))

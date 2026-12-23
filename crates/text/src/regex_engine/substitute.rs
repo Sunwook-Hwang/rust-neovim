@@ -147,9 +147,11 @@ impl Quoted<'_> {
                 }
                 // A group that ends before it starts runs into the end of the text, as in nvim.
                 let len = group_len(start.addr(), end.addr(), || usize::MAX);
+                // So does one that ends inside a character: `k` matches the first byte of U+212A with
+                // 'ignorecase' and regexpengine=1. The rest of the text is measured only then.
                 // SAFETY: The group lies in the NUL-terminated text that was searched.
                 let text = unsafe {
-                    if len == usize::MAX {
+                    if len == usize::MAX || *end & 0xc0 == 0x80 {
                         CStr::from_ptr(start.cast()).to_bytes()
                     } else {
                         core::slice::from_raw_parts(start, len)

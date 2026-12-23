@@ -4904,7 +4904,9 @@ fn complete_literal_tail(text: &[u8]) -> bool {
 fn match_literal_tail_slice(haystack: &[u8], needle: &[u8], ic: bool) -> Option<usize> {
     let len = needle.len();
     let needle_is_ascii = needle.is_ascii();
-    if !ic && (needle_is_ascii || complete_literal_tail(needle)) {
+    // U+0080 to U+00FF (lead bytes C2 and C3) also match the invalid byte of that value.
+    let may_be_invalid_byte = || needle.iter().any(|&b| matches!(b, 0xc2 | 0xc3));
+    if !ic && (needle_is_ascii || complete_literal_tail(needle) && !may_be_invalid_byte()) {
         return (haystack.len() >= len && &haystack[..len] == needle).then_some(len);
     }
     if ic && needle_is_ascii {
@@ -4920,7 +4922,10 @@ fn match_literal_tail_slice(haystack: &[u8], needle: &[u8], ic: bool) -> Option<
     let mut b = 0usize;
     while a < len {
         let (n, c) = utf8::decode_with_length_slice(&needle[a..]);
-        let (m, d) = utf8::decode_with_length_slice(&haystack[b..]);
+        let (m, d) = haystack
+            .get(b..)
+            .filter(|rest| !rest.is_empty())
+            .map(utf8::decode_with_length_slice)?;
         if c != d && (!ic || literal_fold(c) != literal_fold(d)) {
             return None;
         }
