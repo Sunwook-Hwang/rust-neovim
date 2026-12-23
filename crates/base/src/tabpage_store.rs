@@ -157,6 +157,9 @@ struct TabStore {
     last_handle: i32,
     /// Every live tab page, listed or not, by its API handle.
     handles: BTreeMap<i32, TabpageId>,
+    /// The address of the tab page whose diff state was asked for last, and whether it has
+    /// neither blocks nor a pending update. `None` after a diff state changed.
+    diff_idle: Cell<Option<(usize, bool)>>,
 }
 
 std::thread_local! {
@@ -167,6 +170,7 @@ std::thread_local! {
             last_used: None,
             last_handle: 0,
             handles: BTreeMap::new(),
+            diff_idle: Cell::new(None),
         })
     };
 }
@@ -206,6 +210,23 @@ pub fn read_current_diff<R>(body: impl FnOnce(TabpageId, &TabDiff) -> R) -> Opti
     })
 }
 
+/// Whether the current tab page has no diff blocks and none are due to be computed, which is so
+/// for every line drawn while no window is in diff mode.
+#[inline]
+pub fn current_diff_is_idle() -> bool {
+    let current = crate::live_state::current_tabpage_ptr().addr();
+    STORE.with_borrow(|store| match store.diff_idle.get() {
+        Some((tab, idle)) if tab == current => idle,
+        _ => {
+            let tab = store.arena.id_at_addr(current);
+            let tab = tab.and_then(|id| store.arena.get(id));
+            let idle = tab.is_some_and(|tab| !tab.diff.invalid && tab.diff.blocks.is_empty());
+            store.diff_idle.set(Some((current, idle)));
+            idle
+        }
+    })
+}
+
 impl TabpageId {
     /// Makes a tab page that is not listed yet, with the next free handle.
     pub fn alloc(ch_used: i64) -> Self {
@@ -234,6 +255,7 @@ impl TabpageId {
     #[track_caller]
     pub fn free(self) {
         let freed = STORE.with_borrow_mut(|store| {
+            store.diff_idle.set(None);
             store.order.remove(self);
             let removed = store.arena.remove(self);
             removed.is_some_and(|tab| store.handles.remove(&tab.fields.handle).is_some())
@@ -345,6 +367,7 @@ impl TabpageId {
     #[track_caller]
     pub fn update_diff<R: Default>(self, body: impl FnOnce(&mut TabDiff) -> R) -> R {
         let found = STORE.with_borrow_mut(|store| {
+            store.diff_idle.set(None);
             let tab = store.arena.get_mut(self)?;
             Some(body(&mut tab.diff))
         });

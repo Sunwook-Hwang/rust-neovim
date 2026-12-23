@@ -13,6 +13,7 @@
 //!   byte and changing a line cost O(log spans) plus a scan inside one span, wherever they happen.
 
 mod marks;
+mod recent;
 mod swap_image;
 
 use core::ffi::c_void;
@@ -30,16 +31,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sum_tree::{Item, Path as SpanPath, SumTree};
 use marks::MarkedLines;
+use recent::RecentSpans;
 pub use swap_image::SwapStep;
 use swap_image::{SpanImage, SwapImage};
 
 /// Default threshold above which regular UTF-8 files use lazy `LargeFileStore` (16 MiB).
 pub const DEFAULT_LARGE_FILE_THRESHOLD: u64 = 16 * 1024 * 1024;
-/// Number of lines per sparse checkpoint block (~4.8 KiB per `pread` for 75-byte lines).
-const BLOCK_LINES: u32 = 64;
+/// Lines per block: the start of every block is known, so finding a line scans less than one.
+const BLOCK_LINES: u32 = 16;
+/// Blocks read at once when the line behind or in front of the blocks read last is asked for.
+const BLOCKS_AHEAD: u32 = 4;
 /// Streaming index chunk size (1 MiB, freed immediately after indexing).
 const SCAN_CHUNK_BYTES: usize = 1024 * 1024;
-/// Number of decoded `BLOCK_LINES`-line blocks retained in the per-buffer LRU cache.
+/// Number of decoded runs of blocks retained in the per-buffer LRU cache.
 const CACHE_SLOTS: usize = 16;
 /// Evicted cache slots whose `data` capacity exceeds 1 MiB are shrunk to avoid permanent RSS bloat.
 const CACHE_SLOT_SHRINK_THRESHOLD: usize = 1024 * 1024;
@@ -459,13 +463,22 @@ impl Item for LineSpan {
 }
 
 struct CacheSlot {
-    block_idx: u32,
+    first_block: u32,
     last_used: u64,
-    /// Packed NUL-terminated lines for this `BLOCK_LINES`-line block (capacity reused on eviction
-    /// unless it exceeds `CACHE_SLOT_SHRINK_THRESHOLD`).
+    /// Packed NUL-terminated lines of one block or of `BLOCKS_AHEAD` blocks (capacity reused on
+    /// eviction unless it exceeds `CACHE_SLOT_SHRINK_THRESHOLD`).
     data: Vec<u8>,
-    /// `(start, len_with_nul)` inside `data` for each line in this block.
+    /// `(start, len_with_nul)` inside `data` for each line of the blocks.
     lines: Vec<(u32, u32)>,
+}
+
+impl CacheSlot {
+    /// Which of `lines` line `orig_line` of the file is.
+    #[inline]
+    fn index_of(&self, orig_line: u32) -> Option<usize> {
+        let index = orig_line.checked_sub(self.first_block * BLOCK_LINES)? as usize;
+        (index < self.lines.len()).then_some(index)
+    }
 }
 
 /// Result of streaming-indexing a large file via `pread`.
@@ -581,7 +594,7 @@ pub fn index_fd_streaming(
     }
 
     let mut buf = vec![0u8; SCAN_CHUNK_BYTES];
-    let mut checkpoints: Vec<u64> = Vec::with_capacity(((body_len / 16384) as usize).max(64));
+    let mut checkpoints: Vec<u64> = Vec::with_capacity(((body_len / 1024) as usize).max(64));
     checkpoints.push(body_start);
 
     let mut line_count: u64 = 0;
@@ -739,6 +752,55 @@ pub(crate) fn read_at_exact_or_eof(
     Some(total)
 }
 
+/// Collects text for `file` and writes it in large pieces.
+struct OutBuffer<'a> {
+    file: &'a mut File,
+    buf: Vec<u8>,
+    /// How much of `buf` is waiting to be written.
+    len: usize,
+    written: u64,
+}
+
+impl OutBuffer<'_> {
+    /// Fails if the write does, or when the user interrupts it.
+    fn flush(&mut self) -> Result<(), ()> {
+        if reovim_base::editor_globals::got_int() {
+            return Err(());
+        }
+        self.file.write_all(&self.buf[..self.len]).map_err(drop)?;
+        self.written += self.len as u64;
+        self.len = 0;
+        Ok(())
+    }
+
+    /// The free part of the buffer, which is not empty.
+    #[inline]
+    fn room(&mut self) -> Result<&mut [u8], ()> {
+        if self.len == self.buf.len() {
+            self.flush()?;
+        }
+        Ok(&mut self.buf[self.len..])
+    }
+
+    /// Adds `text`. A NUL of the file is a line feed in the buffer text: `nul_as_nl`.
+    fn put(&mut self, mut text: &[u8], nul_as_nl: bool) -> Result<(), ()> {
+        while !text.is_empty() {
+            let room = self.room()?;
+            let (now, later) = text.split_at(text.len().min(room.len()));
+            let room = &mut room[..now.len()];
+            room.copy_from_slice(now);
+            if nul_as_nl {
+                for byte in room.iter_mut().filter(|byte| **byte == b'\n') {
+                    *byte = 0;
+                }
+            }
+            self.len += now.len();
+            text = later;
+        }
+        Ok(())
+    }
+}
+
 pub struct LargeFileStore {
     fnum: i32,
     file: File,
@@ -753,10 +815,9 @@ pub struct LargeFileStore {
     read_failed: bool,
     /// Marked 1-based line numbers for `:global` / `:vglobal`.
     marked: MarkedLines,
-    /// O(1) sequential access cursor cache: `(span_first_lnum, span_last_lnum, span)`.
-    last_locate: Option<(i32, i32, SpanPath)>,
-    /// O(1) sequential block cache slot: `(block_idx, slot_idx)`.
-    last_slot: Option<(u32, usize)>,
+    recent: RecentSpans,
+    /// The slot of `cache` used last.
+    last_slot: usize,
     swap: SwapImage,
 }
 
@@ -785,8 +846,8 @@ impl LargeFileStore {
             empty_line: Box::from(&[0u8][..]),
             read_failed: false,
             marked: MarkedLines::default(),
-            last_locate: None,
-            last_slot: None,
+            recent: RecentSpans::default(),
+            last_slot: 0,
             swap: SwapImage::new(),
         }
     }
@@ -799,10 +860,9 @@ impl LargeFileStore {
     /// Finds the span of 1-based `lnum`, and the 0-based line in it.
     #[inline]
     fn locate(&self, lnum: i32) -> Option<(SpanPath, usize)> {
-        if let Some((lo, hi, path)) = self.last_locate
-            && (lo..=hi).contains(&lnum)
-        {
-            return Some((path, (lnum - lo) as usize));
+        let recent = self.recent.find(lnum);
+        if recent.is_some() {
+            return recent;
         }
         if lnum < 1 {
             return None;
@@ -813,134 +873,136 @@ impl LargeFileStore {
         Some((path, line as usize))
     }
 
-    fn load_block(&mut self, block_idx: u32) -> usize {
-        self.clock = self.clock.wrapping_add(1);
-        let clk = self.clock;
-        if let Some(pos) = self.cache.iter().position(|s| s.block_idx == block_idx) {
-            self.cache[pos].last_used = clk;
-            return pos;
-        }
+    /// The slot of the cache that holds line `orig_line` of the file, and the line in it.
+    #[inline]
+    fn cached(&self, orig_line: u32) -> Option<(usize, usize)> {
+        let find = |at: usize| Some((at, self.cache.get(at)?.index_of(orig_line)?));
+        find(self.last_slot).or_else(|| (0..self.cache.len()).find_map(find))
+    }
 
-        let idx = if self.cache.len() < CACHE_SLOTS {
+    /// Like `cached`, but reads the line if it is not there. `None` if that fails.
+    #[inline]
+    fn load(&mut self, orig_line: u32) -> Option<(usize, usize)> {
+        let last = self.cache.get(self.last_slot);
+        if let Some(index) = last.and_then(|slot| slot.index_of(orig_line)) {
+            return Some((self.last_slot, index));
+        }
+        let (at, index) = match self.cached(orig_line) {
+            Some(found) => found,
+            None => {
+                let at = self.load_block(orig_line / BLOCK_LINES);
+                (at, self.cache[at].index_of(orig_line)?)
+            }
+        };
+        self.clock = self.clock.wrapping_add(1);
+        self.cache[at].last_used = self.clock;
+        self.last_slot = at;
+        Some((at, index))
+    }
+
+    /// Reads a block into the cache, and with it the next ones in the direction of reading.
+    fn load_block(&mut self, block: u32) -> usize {
+        let blocks = self.checkpoints.len() as u32 - 1;
+        let (first, end) = match self.cache.get(self.last_slot) {
+            Some(last) if last.first_block + last.lines.len() as u32 / BLOCK_LINES == block => {
+                (block, block + BLOCKS_AHEAD)
+            }
+            Some(last) if last.first_block == block + 1 => {
+                ((block + 1).saturating_sub(BLOCKS_AHEAD), block + 1)
+            }
+            _ => (block, block + 1),
+        };
+        let end = end.min(blocks);
+
+        let at = if self.cache.len() < CACHE_SLOTS {
             self.cache.push(CacheSlot {
-                block_idx,
-                last_used: clk,
+                first_block: first,
+                last_used: 0,
                 data: Vec::new(),
-                lines: Vec::with_capacity(BLOCK_LINES as usize),
+                lines: Vec::with_capacity((BLOCK_LINES * BLOCKS_AHEAD) as usize),
             });
             self.cache.len() - 1
         } else {
-            let evict = self
-                .cache
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, s)| s.last_used)
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            let slot = &mut self.cache[evict];
-            slot.block_idx = block_idx;
-            slot.last_used = clk;
-            if slot.data.capacity() > CACHE_SLOT_SHRINK_THRESHOLD {
-                slot.data = Vec::new();
-            } else {
-                slot.data.clear();
-            }
-            slot.lines.clear();
-            evict
+            let ages = self.cache.iter().map(|slot| slot.last_used).enumerate();
+            ages.min_by_key(|&(_, age)| age).map_or(0, |(at, _)| at)
+        };
+        let slot = &mut self.cache[at];
+        slot.first_block = first;
+        slot.lines.clear();
+        let (Some(&start), Some(&stop)) = (
+            self.checkpoints.get(first as usize),
+            self.checkpoints.get(end as usize),
+        ) else {
+            return at;
         };
 
-        let b = block_idx as usize;
-        if b + 1 < self.checkpoints.len() {
-            let start_off = self.checkpoints[b];
-            let end_off = self.checkpoints[b + 1];
-            let raw_len = end_off.saturating_sub(start_off) as usize;
-            let slot = &mut self.cache[idx];
-            slot.data.resize(raw_len, 0);
-            let got =
-                read_at_exact_or_eof(&self.file, &mut slot.data[..raw_len], start_off).unwrap_or(0);
-            slot.data.truncate(got);
-            self.read_failed |= got < raw_len;
-
-            let mut pos = 0usize;
-            for nl in memchr::memchr_iter(b'\n', &slot.data) {
-                let mut end = nl;
-                if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                slot.lines.push((pos as u32, (end - pos + 1) as u32));
-                pos = nl + 1;
-            }
-            for &(s, l) in &slot.lines {
-                slot.data[(s + l - 1) as usize] = 0;
-            }
-            if pos < got {
-                let mut end = got;
-                if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
-                    end -= 1;
-                    slot.data[end] = 0;
-                } else {
-                    slot.data.push(0);
-                }
-                slot.lines.push((pos as u32, (end - pos + 1) as u32));
-            }
-        } else {
-            self.cache[idx].data.push(0);
+        let raw_len = stop.saturating_sub(start) as usize;
+        if slot.data.capacity() > CACHE_SLOT_SHRINK_THRESHOLD {
+            slot.data = Vec::new();
         }
+        // The old text is overwritten, it need not be cleared.
+        slot.data.resize(raw_len, 0);
+        let got = read_at_exact_or_eof(&self.file, &mut slot.data, start).unwrap_or(0);
+        slot.data.truncate(got);
+        self.read_failed |= got < raw_len;
 
-        self.last_slot = Some((block_idx, idx));
-        idx
+        let mut pos = 0usize;
+        for nl in memchr::memchr_iter(b'\n', &slot.data) {
+            let mut end = nl;
+            if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
+                end -= 1;
+            }
+            slot.lines.push((pos as u32, (end - pos + 1) as u32));
+            pos = nl + 1;
+        }
+        for &(s, l) in &slot.lines {
+            slot.data[(s + l - 1) as usize] = 0;
+        }
+        if pos < got {
+            let mut end = got;
+            if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
+                end -= 1;
+                slot.data[end] = 0;
+            } else {
+                slot.data.push(0);
+            }
+            slot.lines.push((pos as u32, (end - pos + 1) as u32));
+        }
+        at
     }
 
     #[inline]
     fn get_line(&mut self, lnum: i32) -> (*mut u8, usize) {
-        let Some((path, off)) = self.locate(lnum) else {
-            return (self.empty_line.as_mut_ptr(), 1);
+        let (path, off, known) = match self.recent.find(lnum) {
+            Some((path, off)) => (path, off, true),
+            None => match self.locate(lnum) {
+                Some((path, off)) => (path, off, false),
+                None => return (self.empty_line.as_mut_ptr(), 1),
+            },
         };
         let Some(span) = self.spans.get_unchanged_mut(&path) else {
             return (self.empty_line.as_mut_ptr(), 1);
         };
-        let lo = lnum - off as i32;
-        self.last_locate = Some((lo, lo + span.len() as i32 - 1, path));
-        match span {
-            LineSpan::Owned(page) => page.line_ptr_len(off),
-            LineSpan::File { orig_start, .. } => {
-                let orig_line = *orig_start + off as u32;
-                let block_idx = orig_line / BLOCK_LINES;
-                let in_block = (orig_line % BLOCK_LINES) as usize;
-                let slot_idx = if let Some((lb, ls)) = self.last_slot
-                    && lb == block_idx
-                {
-                    ls
-                } else {
-                    let s = self.load_block(block_idx);
-                    self.last_slot = Some((block_idx, s));
-                    s
-                };
-                let slot = &mut self.cache[slot_idx];
-                if let Some(&(s, l)) = slot.lines.get(in_block) {
-                    let ptr = slot.data[s as usize..].as_mut_ptr();
-                    (ptr, l as usize)
-                } else {
-                    (self.empty_line.as_mut_ptr(), 1)
-                }
-            }
+        if !known {
+            self.recent.add(lnum - off as i32, span.len(), path);
         }
+        let orig_line = match span {
+            LineSpan::Owned(page) => return page.line_ptr_len(off),
+            LineSpan::File { orig_start, .. } => *orig_start + off as u32,
+        };
+        let Some((at, index)) = self.load(orig_line) else {
+            return (self.empty_line.as_mut_ptr(), 1);
+        };
+        let slot = &mut self.cache[at];
+        let (start, len) = slot.lines[index];
+        (slot.data[start as usize..].as_mut_ptr(), len as usize)
     }
 
-    /// Returns the exact on-disk byte length of 0-based `orig_line` in O(1) from `last_slot` or
-    /// `self.cache` when loaded, avoiding any `pread` syscall during sequential `replace_line`.
+    /// The length of a line in the file, if it can be told without reading.
     #[inline]
     fn orig_line_disk_len_cached(&self, orig_line: u32) -> Option<u64> {
-        let block_idx = orig_line / BLOCK_LINES;
-        let in_block = (orig_line % BLOCK_LINES) as usize;
-        let slot = if let Some((lb, ls)) = self.last_slot
-            && lb == block_idx
-        {
-            self.cache.get(ls)
-        } else {
-            self.cache.iter().find(|s| s.block_idx == block_idx)
-        }?;
-        let &(_, len_with_nul) = slot.lines.get(in_block)?;
+        let (at, index) = self.cached(orig_line)?;
+        let (_, len_with_nul) = self.cache[at].lines[index];
         Some(u64::from(len_with_nul) + u64::from(self.is_dos))
     }
 
@@ -1003,6 +1065,7 @@ impl LargeFileStore {
         }
         let more = more.slice_clone(0, more.len());
         self.edit_page(path, |page| page.extend_from_page(&more));
+        self.recent.clear();
         self.spans.remove(&next, Some(&next.behind()));
     }
 
@@ -1025,7 +1088,7 @@ impl LargeFileStore {
                         .then(|| page.split_half())
                 });
                 if let Some(Some(second)) = second {
-                    self.last_locate = None;
+                    self.recent.clear();
                     self.spans
                         .splice(&path.behind(), 0, [LineSpan::Owned(second)]);
                 }
@@ -1034,7 +1097,6 @@ impl LargeFileStore {
             None => return,
         };
         let off = off as u32;
-        self.last_locate = None;
 
         if cnt == 1 {
             let page = OwnedPage::from_single_line(bytes_with_nul);
@@ -1061,7 +1123,7 @@ impl LargeFileStore {
             let rest = self.make_file_span(orig + 1, cnt - 1, next_start, Some(b_end));
             self.spans.update(&path, |span| *span = rest);
             self.edit_page(&previous, |page| page.push_line(bytes_with_nul));
-            self.last_locate = Some((lnum + 1, lnum + cnt as i32 - 1, path));
+            self.recent.border_moved(lnum, lnum + 1);
             return;
         }
         if off == cnt - 1
@@ -1070,6 +1132,7 @@ impl LargeFileStore {
             let rest = self.make_file_span(orig, cnt - 1, Some(b_start), None);
             self.spans.update(&path, |span| *span = rest);
             self.edit_page(&next, |page| page.insert_line(0, bytes_with_nul));
+            self.recent.border_moved(lnum + 1, lnum);
             return;
         }
         let mut parts = Vec::with_capacity(3);
@@ -1080,6 +1143,7 @@ impl LargeFileStore {
         if off + 1 < cnt {
             parts.push(self.make_file_span(orig + off + 1, cnt - off - 1, None, Some(b_end)));
         }
+        self.recent.clear();
         self.spans.splice(&path, 1, parts);
     }
 
@@ -1105,7 +1169,6 @@ impl LargeFileStore {
         after_lnum: i32,
         bytes_with_nul: &[u8],
     ) {
-        self.last_locate = None;
         let Some(span) = self.spans.get(path) else {
             return;
         };
@@ -1113,8 +1176,7 @@ impl LargeFileStore {
         let file = match *span {
             LineSpan::Owned(ref page) if !page.is_full() => {
                 self.edit_page(path, |page| page.insert_line(at, bytes_with_nul));
-                let first = after_lnum - at as i32 + 1;
-                self.last_locate = Some((first, first + len as i32, *path));
+                self.recent.resized(after_lnum - at as i32 + 1, 1);
                 return;
             }
             LineSpan::Owned(_) => None,
@@ -1126,16 +1188,20 @@ impl LargeFileStore {
             } => Some((orig_start, count, byte_start, byte_end)),
         };
         let new_page = |line| LineSpan::Owned(OwnedPage::from_single_line(line));
+        if at == len
+            && let Some(next) = self.page_with_room(self.spans.next(path))
+        {
+            self.edit_page(&next, |page| page.insert_line(0, bytes_with_nul));
+            self.recent.resized(after_lnum + 1, 1);
+            return;
+        }
+        self.recent.clear();
         if at == 0 {
             self.spans.splice(path, 0, [new_page(bytes_with_nul)]);
         } else if at == len {
             // Bulk appends come here once per page; the lines of a full page are not copied.
-            if let Some(next) = self.page_with_room(self.spans.next(path)) {
-                self.edit_page(&next, |page| page.insert_line(0, bytes_with_nul));
-            } else {
-                self.spans
-                    .splice(&path.behind(), 0, [new_page(bytes_with_nul)]);
-            }
+            self.spans
+                .splice(&path.behind(), 0, [new_page(bytes_with_nul)]);
         } else if let Some((orig, cnt, b_start, b_end)) = file {
             let before = at as u32;
             let cut = self.orig_line_byte_offset(orig + before);
@@ -1180,7 +1246,10 @@ impl LargeFileStore {
         let front = (from > 0).then(|| self.make_file_span(orig, from, Some(b_start), None));
         let back = (to < cnt).then(|| self.make_file_span(orig + to, cnt - to, None, Some(b_end)));
         match (front, back) {
-            (Some(front), Some(back)) => self.spans.splice(path, 1, [front, back]),
+            (Some(front), Some(back)) => {
+                self.recent.clear();
+                self.spans.splice(path, 1, [front, back]);
+            }
             (Some(rest), None) | (None, Some(rest)) => {
                 self.spans.update(path, |span| *span = rest);
             }
@@ -1196,13 +1265,15 @@ impl LargeFileStore {
         let (Some((first, from)), Some((last, to))) = (self.locate(start), self.locate(end)) else {
             return;
         };
-        self.last_locate = None;
         let len = |path| self.spans.get(path).map_or(0, LineSpan::len);
         let (first_len, last_len) = (len(&first), len(&last));
         let (from, to) = (from as u32, to as u32 + 1);
         if first == last && to - from < first_len {
             self.delete_in_span(&first, from, to);
+            self.recent
+                .resized(start - from as i32, from as i32 - to as i32);
         } else {
+            self.recent.clear();
             // Shortening the two outer spans keeps their places.
             if from > 0 {
                 self.delete_in_span(&first, from, first_len);
@@ -1216,6 +1287,7 @@ impl LargeFileStore {
         }
         self.marked.shift_delete(start, end);
         if self.total_lines() == 0 {
+            self.recent.clear();
             self.spans = SumTree::new(vec![LineSpan::Owned(OwnedPage::from_single_line(&[0]))]);
         }
     }
@@ -1229,19 +1301,12 @@ impl LargeFileStore {
         if rem == 0 {
             return Some(start_off);
         }
-        if !self.is_dos {
-            let slot = if let Some((lb, ls)) = self.last_slot
-                && lb == block_idx as u32
-            {
-                self.cache.get(ls)
-            } else {
-                self.cache.iter().find(|s| s.block_idx == block_idx as u32)
-            };
-            if let Some(slot) = slot
-                && let Some(&(s, _)) = slot.lines.get(rem)
-            {
-                return Some(start_off + u64::from(s));
-            }
+        if !self.is_dos
+            && let Some((at, index)) = self.cached(orig_line)
+        {
+            let slot = &self.cache[at];
+            let slot_start = *self.checkpoints.get(slot.first_block as usize)?;
+            return Some(slot_start + u64::from(slot.lines[index].0));
         }
         let end_off = *self.checkpoints.get(block_idx + 1)?;
         let raw_len = end_off.checked_sub(start_off)? as usize;
@@ -1299,7 +1364,8 @@ impl LargeFileStore {
             .spans
             .find(|total| total.lines.into(), req_start.into())?;
         let mut cur_line = req_start - skipped as u32;
-        let mut plan: Vec<WritePiece<'_>> = Vec::with_capacity(self.spans.iter_from(first).count());
+        let mut plan: Vec<WritePiece<'_>> = Vec::new();
+        let mut planned: u64 = 0;
 
         for sp in self.spans.iter_from(first) {
             let sp_len = sp.len();
@@ -1339,6 +1405,7 @@ impl LargeFileStore {
                         max_file_end = b_end;
                     }
                     if b_end > b_start {
+                        planned += b_end - b_start;
                         plan.push(WritePiece::FileBytes {
                             byte_start: b_start,
                             byte_end: b_end,
@@ -1346,6 +1413,7 @@ impl LargeFileStore {
                     }
                 }
                 LineSpan::Owned(page) => {
+                    planned += page.byte_len() + page.len() as u64;
                     plan.push(WritePiece::OwnedSlice {
                         page,
                         lo: sub_lo as usize,
@@ -1368,32 +1436,17 @@ impl LargeFileStore {
             return Some(Err(()));
         }
 
-        // Phase 2: Stream all pieces to `fd` with a single reusable 1 MiB buffer (without closing `fd`).
+        // Phase 2: Stream all pieces to `fd` through one buffer (without closing `fd`).
         // SAFETY: `fd` is a valid open write descriptor owned by `buf_write`; `ManuallyDrop` ensures
         // `File::drop` never closes `fd`.
         let mut out_file = ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
-        let mut buf = vec![0u8; SCAN_CHUNK_BYTES];
-        let mut out_len: usize = 0;
-        let mut total_written: u64 = 0;
-        let eol_bytes: &[u8] = if want_dos { b"\r\n" } else { b"\n" };
-
-        let flush_buf = |out_file: &mut File,
-                         buf: &[u8],
-                         out_len: &mut usize,
-                         total_written: &mut u64|
-         -> Result<(), ()> {
-            if reovim_base::editor_globals::got_int() {
-                return Err(());
-            }
-            if *out_len > 0 {
-                if out_file.write_all(&buf[..*out_len]).is_err() {
-                    return Err(());
-                }
-                *total_written += *out_len as u64;
-                *out_len = 0;
-            }
-            Ok(())
+        let mut out = OutBuffer {
+            file: &mut out_file,
+            buf: vec![0u8; planned.clamp(1, SCAN_CHUNK_BYTES as u64) as usize],
+            len: 0,
+            written: 0,
         };
+        let eol_bytes: &[u8] = if want_dos { b"\r\n" } else { b"\n" };
 
         for piece in plan {
             match piece {
@@ -1401,27 +1454,18 @@ impl LargeFileStore {
                     mut byte_start,
                     byte_end,
                 } => {
-                    if flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written).is_err() {
-                        return Some(Err(()));
-                    }
                     while byte_start < byte_end {
-                        if reovim_base::editor_globals::got_int() {
-                            return Some(Err(()));
-                        }
-                        let to_read = ((byte_end - byte_start) as usize).min(SCAN_CHUNK_BYTES);
-                        let Some(got) =
-                            read_at_exact_or_eof(&self.file, &mut buf[..to_read], byte_start)
-                        else {
+                        let Ok(room) = out.room() else {
                             return Some(Err(()));
                         };
-                        if got == 0 {
-                            return Some(Err(()));
+                        let to_read = ((byte_end - byte_start) as usize).min(room.len());
+                        match read_at_exact_or_eof(&self.file, &mut room[..to_read], byte_start) {
+                            None | Some(0) => return Some(Err(())),
+                            Some(got) => {
+                                out.len += got;
+                                byte_start += got as u64;
+                            }
                         }
-                        if out_file.write_all(&buf[..got]).is_err() {
-                            return Some(Err(()));
-                        }
-                        total_written += got as u64;
-                        byte_start += got as u64;
                     }
                 }
                 WritePiece::OwnedSlice {
@@ -1436,46 +1480,18 @@ impl LargeFileStore {
                         let line_nul = page.line_slice(lo + idx);
                         let raw = &line_nul[..line_nul.len().saturating_sub(1)];
                         let has_nl = memchr::memchr(b'\n', raw).is_some();
-                        let mut pos = 0usize;
-                        while pos < raw.len() {
-                            if out_len == SCAN_CHUNK_BYTES
-                                && flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written)
-                                    .is_err()
-                            {
-                                return Some(Err(()));
-                            }
-                            let take = (raw.len() - pos).min(SCAN_CHUNK_BYTES - out_len);
-                            let dst = &mut buf[out_len..out_len + take];
-                            dst.copy_from_slice(&raw[pos..pos + take]);
-                            if has_nl {
-                                for b in dst.iter_mut() {
-                                    if *b == b'\n' {
-                                        *b = 0;
-                                    }
-                                }
-                            }
-                            out_len += take;
-                            pos += take;
-                        }
-                        if !(omit_final_eol && idx == last_idx) {
-                            if out_len + eol_bytes.len() > SCAN_CHUNK_BYTES
-                                && flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written)
-                                    .is_err()
-                            {
-                                return Some(Err(()));
-                            }
-                            buf[out_len..out_len + eol_bytes.len()].copy_from_slice(eol_bytes);
-                            out_len += eol_bytes.len();
+                        if out.put(raw, has_nl).is_err()
+                            || !(omit_final_eol && idx == last_idx)
+                                && out.put(eol_bytes, false).is_err()
+                        {
+                            return Some(Err(()));
                         }
                     }
                 }
             }
         }
 
-        if flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written).is_err() {
-            return Some(Err(()));
-        }
-        Some(Ok(total_written))
+        Some(out.flush().map(|()| out.written))
     }
 
     /// Reads the byte ranges that could not be read when their spans were made.
@@ -1539,7 +1555,10 @@ impl LargeFileStore {
         if line >= total.lines {
             return (total.unknown == 0).then(|| total.byte_size(eol, file_eol));
         }
-        let (path, lines) = self.spans.find(|total| total.lines.into(), line.into())?;
+        if line == 0 {
+            return Some(0);
+        }
+        let (path, lines) = self.locate(line as i32 + 1)?;
         let before = self.spans.total_before(&path);
         if before.unknown > 0 {
             return None;
@@ -1670,7 +1689,7 @@ impl LargeFileStore {
         let mut cur_line = req_start - skipped as u32;
 
         // Target ~4096 lines (~300-512 KiB) per FileChunk, aligned to `BLOCK_LINES` checkpoints.
-        const CHUNK_LINES: u32 = BLOCK_LINES * 16;
+        const CHUNK_LINES: u32 = BLOCK_LINES * 64;
 
         for sp in self.spans.iter_from(first) {
             let sp_len = sp.len();
@@ -1998,7 +2017,7 @@ where
                     let mut rem = take;
                     // Bulk sequential read fast path: stream large contiguous `File` runs
                     // in 256 KiB `pread` chunks without thrashing the 64-line LRU cache.
-                    if rem >= (BLOCK_LINES as usize) * 4
+                    if rem >= (BLOCK_LINES * BLOCKS_AHEAD) as usize * 4
                         && let Some(b0) = s.orig_line_byte_offset(orig_cur)
                         && let Some(b1) = s.orig_line_byte_offset(orig_cur + rem as u32)
                         && b1 >= b0
@@ -2061,34 +2080,22 @@ where
                         }
                     }
                     while rem > 0 {
-                        let block_idx = orig_cur / BLOCK_LINES;
-                        let in_block = (orig_cur % BLOCK_LINES) as usize;
-                        let in_this_block = ((BLOCK_LINES as usize) - in_block).min(rem);
-                        let slot_idx = if let Some((lb, ls)) = s.last_slot
-                            && lb == block_idx
-                        {
-                            ls
-                        } else {
-                            let idx = s.load_block(block_idx);
-                            s.last_slot = Some((block_idx, idx));
-                            idx
-                        };
-                        let slot = &s.cache[slot_idx];
-                        let avail = slot.lines.len().saturating_sub(in_block);
-                        let direct = in_this_block.min(avail);
-                        if direct > 0 {
-                            for &(st, ln) in &slot.lines[in_block..in_block + direct] {
-                                let ptr = slot.data[st as usize..].as_ptr();
-                                cb(emitted, ptr, (ln as usize).saturating_sub(1));
-                                emitted += 1;
-                            }
-                        }
-                        for _ in direct..in_this_block {
+                        let Some((at, index)) = s.load(orig_cur) else {
                             cb(emitted, s.empty_line.as_ptr(), 0);
                             emitted += 1;
+                            orig_cur += 1;
+                            rem -= 1;
+                            continue;
+                        };
+                        let slot = &s.cache[at];
+                        let here = (slot.lines.len() - index).min(rem);
+                        for &(st, ln) in &slot.lines[index..index + here] {
+                            let ptr = slot.data[st as usize..].as_ptr();
+                            cb(emitted, ptr, (ln as usize).saturating_sub(1));
+                            emitted += 1;
                         }
-                        orig_cur += in_this_block as u32;
-                        rem -= in_this_block;
+                        orig_cur += here as u32;
+                        rem -= here;
                     }
                 }
             }
