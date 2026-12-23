@@ -110,12 +110,9 @@ fn parse(option: &[u8]) -> Option<Options> {
     Some(values)
 }
 
-pub(super) fn reovim_diffopt_changed(
-    option: *const u8,
-    tabs: &DiffTabs,
-    context: *mut i32,
-    foldcolumn: *mut i32,
-) -> bool {
+/// Takes over `option` as 'diffopt'. The redraw at the end recomputes the folds, so every value it
+/// reads is stored before it.
+pub(super) fn reovim_diffopt_changed(option: *const u8, tabs: &DiffTabs) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated `'diffopt'` C string.
     let Some(values) = parse(unsafe { CStr::from_ptr(option.cast()) }.to_bytes()) else {
         return false;
@@ -129,13 +126,13 @@ pub(super) fn reovim_diffopt_changed(
             tab = t.into_next();
         }
     }
-    // SAFETY: Main-thread global diff option update with valid `context`/`foldcolumn` out-pointers.
+    super::retired::set_diff_flags(values.flags);
+    reovim_base::editor_globals::set_diff_context(values.context);
+    reovim_base::editor_globals::set_diff_foldcolumn(values.foldcolumn);
+    super::retired::set_linematch_lines(values.linematch);
+    super::retired::set_diff_algorithm(values.algorithm);
+    // SAFETY: Main-thread redraw of the diff windows; every diff option above is already stored.
     unsafe {
-        super::retired::set_diff_flags(values.flags);
-        *context = values.context;
-        *foldcolumn = values.foldcolumn;
-        super::retired::set_linematch_lines(values.linematch);
-        super::retired::set_diff_algorithm(values.algorithm);
         diff_redraw(true);
         crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind(0, 0);
     }

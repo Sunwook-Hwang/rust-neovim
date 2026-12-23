@@ -395,13 +395,7 @@ pub unsafe extern "C" fn diffopt_changed() -> i32 {
     // SAFETY: Main-thread option lookup for `'diffopt'`.
     unsafe {
         let dip = *option_variable(K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
-        let mut ctx = reovim_base::editor_globals::diff_context();
-        let mut foldcolumn = reovim_base::editor_globals::diff_foldcolumn();
-        let changed =
-            options::reovim_diffopt_changed(dip, diff_tabs(), &raw mut ctx, &raw mut foldcolumn);
-        reovim_base::editor_globals::set_diff_context(ctx);
-        reovim_base::editor_globals::set_diff_foldcolumn(foldcolumn);
-        i32::from(changed)
+        i32::from(options::reovim_diffopt_changed(dip, diff_tabs()))
     }
 }
 
