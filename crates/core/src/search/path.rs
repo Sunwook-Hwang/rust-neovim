@@ -103,6 +103,12 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 ) {
     // SAFETY: Caller upholds the `# Safety` contract for editor state and `pattern[..len]`.
     unsafe {
+        // The word to complete may be empty: the pointer is null then, and it never ends in a NUL.
+        let pattern: &[u8] = if len == 0 || pattern.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(pattern, len)
+        };
         let mut file_line_buf = vec![0u8; LINE_SIZE];
         let file_line = file_line_buf.as_mut_ptr();
         let mut matched = empty_match();
@@ -113,12 +119,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 && kind != 2
                 && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
             {
-                let pat_slice = if len == 0 || pattern.is_null() {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(pattern, len)
-                };
-                let mut pat = build_path_pattern(pat_slice, whole);
+                let mut pat = build_path_pattern(pattern, whole);
                 matched.ic = ignorecase_opt(
                     core::ffi::CStr::from_bytes_until_nul(&pat).unwrap_or(c""),
                     i32::from(reovim_base::option_values::IGNORECASE.get()),
@@ -356,7 +357,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 hit = super::compare_prefix(
                                     reovim_base::option_values::IGNORECASE.get(),
                                     core::ffi::CStr::from_ptr(start.cast()).to_bytes(),
-                                    core::ffi::CStr::from_ptr(pattern.cast()).to_bytes(),
+                                    pattern,
                                     len,
                                 ) == 0;
                                 if hit
