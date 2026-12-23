@@ -530,9 +530,7 @@ fn compute_block_line_splice(
         before = increment - after;
         text_col -= 1;
         deleted = 1;
-        while text_col > 0 && (old[text_col as usize] & 0xC0) == 0x80 {
-            text_col -= 1;
-        }
+        text_col -= crate::value::mbyte::utf_head_off_slice(old, text_col as usize) as i32;
         if old.get(text_col as usize).copied() != Some(b'\t') {
             deleted = 0;
             after = 0;
@@ -1563,6 +1561,11 @@ mod tests {
                 after: 0,
                 deleted: 0,
             }
+        );
+        // Overshot a character of several code points -> walk back to its first one
+        assert_eq!(
+            compute_block_line_splice("a👍🏽b".as_bytes(), 9, 3, 2, 2).text_col,
+            1
         );
     }
 
