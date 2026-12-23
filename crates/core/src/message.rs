@@ -6160,6 +6160,12 @@ fn truncated_message_slice(text: &[u8], max_cap: usize) -> &[u8] {
     &text[..nul_pos.min(max_cap.saturating_sub(1))]
 }
 
+/// Like [`emsg_cstr`] for text built from the user's own bytes, cut where a formatted message is.
+pub fn emsg_bytes(text: &[u8]) -> bool {
+    let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
+    emsg_cstr(core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c""))
+}
+
 pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
     if error_not_now() {
         return true;

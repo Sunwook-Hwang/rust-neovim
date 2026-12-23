@@ -131,11 +131,7 @@ pub unsafe extern "C" fn reovim_ex_errmsg(message: *const u8, arg: *const u8) ->
 }
 /// Reports `before`, `arg` and `after` as one error message, cut like a formatted one.
 pub(crate) fn emsg_with_arg(before: &[u8], arg: &[u8], after: &[u8]) {
-    let mut text = [before, arg, after].concat();
-    text.truncate(error_capacity() - 1);
-    if let Ok(text) = std::ffi::CString::new(text) {
-        crate::message::emsg_cstr(&text);
-    }
+    crate::message::emsg_bytes(&[before, arg, after].concat());
 }
 pub(crate) fn reovim_ex_goto(e: &mut ExCommand<'_>) {
     super::ex_docmd_retired::goto_byte(e.line2);

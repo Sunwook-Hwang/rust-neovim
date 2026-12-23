@@ -112,29 +112,10 @@ fn emit_msg(msg: &CStr, attr: i32) {
 
 #[inline]
 fn emit_fmt_msg(msg: impl AsRef<[u8]>, is_err: bool) {
-    let bytes = msg.as_ref();
-    let mut stack = [0u8; 512];
-    if bytes.len() < stack.len() {
-        stack[..bytes.len()].copy_from_slice(bytes);
-        stack[bytes.len()] = 0;
-        if let Ok(cstr) = CStr::from_bytes_until_nul(&stack) {
-            if is_err {
-                emit_emsg(cstr);
-            } else {
-                emit_msg(cstr, 0);
-            }
-        }
+    if is_err {
+        crate::message::emsg_bytes(msg.as_ref());
     } else {
-        let mut owned = Vec::with_capacity(bytes.len() + 1);
-        owned.extend_from_slice(bytes);
-        owned.push(0);
-        if let Ok(cstr) = CStr::from_bytes_until_nul(&owned) {
-            if is_err {
-                emit_emsg(cstr);
-            } else {
-                emit_msg(cstr, 0);
-            }
-        }
+        crate::message::smsg_bytes(0, msg.as_ref());
     }
 }
 
