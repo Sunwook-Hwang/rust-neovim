@@ -8423,10 +8423,30 @@ fn build_continued_word_into(
     true
 }
 
+/// The text found at a match position.
+struct NextText<'a> {
+    /// The word or line to offer.
+    text: &'a [u8],
+    /// `text` and what follows it in its line.
+    to_line_end: &'a [u8],
+    /// The text goes on in the next line.
+    continued: bool,
+}
+
+impl<'a> NextText<'a> {
+    fn whole(text: &'a [u8], continued: bool) -> Self {
+        Self {
+            text,
+            to_line_end: text,
+            continued,
+        }
+    }
+}
+
 fn with_next_word_or_line<R>(
     buffer: BufferRef,
     position: crate::value::mbyte::Position,
-    f: impl FnOnce(&[u8], bool) -> R,
+    f: impl FnOnce(NextText<'_>) -> R,
 ) -> Option<R> {
     let col = position.col.max(0) as usize;
     let line_count = buf_line_count(buffer);
@@ -8447,13 +8467,13 @@ fn with_next_word_or_line<R>(
                     } else {
                         0
                     };
-                    f(&next_line[skip..], false)
+                    f(NextText::whole(&next_line[skip..], false))
                 },
             ));
         }
         return Some(host::with_buf_line(buffer, position.line, |line_bytes| {
             let tail = line_bytes.get(col..).unwrap_or(&[]);
-            f(tail, false)
+            f(NextText::whole(tail, false))
         }));
     }
     let compl_len = compl_state(|s| s.length.get()).max(0) as usize;
@@ -8481,7 +8501,11 @@ fn with_next_word_or_line<R>(
             }
             return NextWordAction::Done;
         }
-        NextWordAction::Immediate((f.take().expect("single call"))(word, false))
+        NextWordAction::Immediate((f.take().expect("single call"))(NextText {
+            text: word,
+            to_line_end: tail,
+            continued: false,
+        }))
     });
     match action {
         NextWordAction::Done => None,
@@ -8502,8 +8526,9 @@ fn with_next_word_or_line<R>(
                 })
             });
             NEXT_WORD_SCRATCH.with_borrow(|scratch| {
-                (scratch.len() != compl_len)
-                    .then(|| (f.take().expect("single call"))(scratch, did_continue))
+                (scratch.len() != compl_len).then(|| {
+                    (f.take().expect("single call"))(NextText::whole(scratch, did_continue))
+                })
             })
         }
     }
@@ -8803,9 +8828,6 @@ fn get_next_default_completion(
         let cur_leader = leader_text();
         let preinsert_now = reovim_ins_compl_has_preinsert();
         let add_candidate = |bytes: &[u8], score_val: i32, is_continued: bool| -> i32 {
-            if preinsert_now && !cur_leader.data.is_null() && bytes == api_bytes(cur_leader) {
-                return 2;
-            }
             ins_compl_add_infercase_bytes(bytes, ic_now, filename_opt, 0, is_continued, score_val)
         };
         if (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0)
@@ -8815,8 +8837,16 @@ fn get_next_default_completion(
             score = (cur_pos.line - cursor_pos(curwin()).line).abs();
         }
         let added = if !fuzzy_collect {
-            let Some(res) = with_next_word_or_line(buf_ref, cur_pos, |bytes, is_continued| {
-                add_candidate(bytes, score, is_continued)
+            let Some(res) = with_next_word_or_line(buf_ref, cur_pos, |next| {
+                // nvim compares the leader with the line from the match on, not with the word: the
+                // typed word is offered as a match unless it is the last one in its line.
+                if preinsert_now
+                    && !cur_leader.data.is_null()
+                    && next.to_line_end == api_bytes(cur_leader)
+                {
+                    return 2;
+                }
+                add_candidate(next.text, score, next.continued)
             }) else {
                 continue;
             };
