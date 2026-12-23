@@ -123,7 +123,7 @@ const MAX_KEPT_IDS_BUFS: usize = 4;
 /// Thread-local scratch pool for NFA execution thread lists and recursive lookaround `ids`
 /// snapshots.
 struct NfaExecScratch {
-    threads: Vec<Vec<Thread>>,
+    threads: Vec<ThreadList>,
     ids: Vec<Vec<i32>>,
 }
 
@@ -136,14 +136,14 @@ impl NfaExecScratch {
     }
 
     #[inline(always)]
-    fn take_threads(&mut self) -> Vec<Thread> {
+    fn take_threads(&mut self) -> ThreadList {
         let mut threads = self.threads.pop().unwrap_or_default();
         threads.clear();
         threads
     }
 
     #[inline(always)]
-    fn keep_threads(&mut self, mut threads: Vec<Thread>) {
+    fn keep_threads(&mut self, mut threads: ThreadList) {
         let cap_bytes = threads.capacity() * size_of::<Thread>();
         threads.clear();
         if cap_bytes <= SPARE_MAX_BYTES && self.threads.len() < MAX_KEPT_THREAD_BUFS {
@@ -191,12 +191,8 @@ pub(super) fn nfa_regmatch(
             let mut t0 = pool.take_threads();
             let mut t1 = pool.take_threads();
             let need = len as usize;
-            if t0.capacity() < need {
-                t0.reserve(need - t0.len());
-            }
-            if t1.capacity() < need {
-                t1.reserve(need - t1.len());
-            }
+            t0.reserve_total(need);
+            t1.reserve_total(need);
             (t0, t1, pool.take_ids())
         });
         let mut lists = [
@@ -974,11 +970,13 @@ mod spare_list_tests {
         let mut pool = NfaExecScratch::new();
         assert!(pool.take_threads().is_empty());
 
-        let mut outer = Vec::with_capacity(20);
-        outer.push(Thread::zeroed());
+        let mut outer = ThreadList::new();
+        outer.reserve_total(20);
+        outer.add(core::ptr::null_mut()).count = 3;
         let outer_cap = outer.capacity();
-        let mut nested = Vec::with_capacity(10);
-        nested.push(Thread::zeroed());
+        let mut nested = ThreadList::new();
+        nested.reserve_total(10);
+        nested.add(core::ptr::null_mut());
         let nested_cap = nested.capacity();
 
         // Both nested and outer buffers are kept in the TLS stack without freeing.
@@ -998,7 +996,9 @@ mod spare_list_tests {
 
         // Buffers above the cap are dropped rather than retained.
         let too_many = SPARE_MAX_BYTES / size_of::<Thread>() + 1;
-        pool.keep_threads(Vec::with_capacity(too_many));
+        let mut oversized = ThreadList::new();
+        oversized.reserve_total(too_many);
+        pool.keep_threads(oversized);
         assert_eq!(pool.take_threads().capacity(), 0);
 
         // `ids` pool reuses and evicts oversized buffers identically.
@@ -1013,5 +1013,31 @@ mod spare_list_tests {
         let too_many_ids = SPARE_MAX_BYTES / size_of::<i32>() + 1;
         pool.keep_ids(Vec::with_capacity(too_many_ids));
         assert_eq!(pool.take_ids().capacity(), 0);
+    }
+
+    #[test]
+    fn replaced_thread_makes_room_for_the_last_ones_in_order() {
+        let counts = |list: &ThreadList| list.iter().map(|t| t.count).collect::<Vec<_>>();
+        for (tail, expected) in [(1, vec![0, 5, 2, 3, 4]), (3, vec![0, 3, 4, 5, 2])] {
+            let mut list = ThreadList::new();
+            for count in 0..6 {
+                list.add(core::ptr::null_mut()).count = count;
+            }
+            list.replace_with_last(1, tail);
+            assert_eq!(counts(&list), expected);
+        }
+
+        // A reused slot starts without what the thread before it left there.
+        let mut list = ThreadList::new();
+        let thread = list.add(core::ptr::null_mut());
+        thread.subs.normal.used = 3;
+        thread.pim.result = 1;
+        list.clear();
+        assert!(list.is_empty());
+        let thread = list.add(core::ptr::null_mut());
+        assert_eq!(
+            (thread.count, thread.pim.result, thread.subs.normal.used),
+            (0, 0, 0)
+        );
     }
 }

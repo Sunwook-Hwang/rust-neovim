@@ -138,14 +138,24 @@ fn grow_state_threads(l: &mut StateList) -> bool {
         emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
         return false;
     }
-    let additional = (len as usize).saturating_sub(l.threads.capacity());
-    if additional > 0 {
-        l.threads.reserve(additional);
-    }
+    l.threads.reserve_total(len as usize);
     l.len = len;
     // nvim moves the captures being added out of the list when it reallocates.
     l.current = None;
     true
+}
+
+#[inline(always)]
+fn add_thread(l: &mut StateList, state: *mut State, subs: &Subs, pim: Option<&Pim>) {
+    let thread = l.threads.add(state);
+    if let Some(p) = pim {
+        copy_pim(&mut thread.pim, p);
+        l.has_pim = 1;
+    }
+    copy_sub(&mut thread.subs.normal, &subs.normal);
+    if rex_get().zgroups != 0 {
+        copy_sub(&mut thread.subs.syntax, &subs.syntax);
+    }
 }
 
 #[inline(always)]
@@ -189,17 +199,7 @@ fn register_state_thread(
             return (false, false);
         }
         (*state).last[nfa_ll_index_get() as usize] = l.id;
-        let mut thread = Thread::zeroed();
-        thread.state = state;
-        if let Some(p) = pim {
-            copy_pim(&mut thread.pim, p);
-            l.has_pim = 1;
-        }
-        copy_sub(&mut thread.subs.normal, &subs.normal);
-        if (*rex()).zgroups != 0 {
-            copy_sub(&mut thread.subs.syntax, &subs.syntax);
-        }
-        l.threads.push(thread);
+        add_thread(l, state, subs, pim);
         (true, true)
     }
 }
@@ -299,17 +299,7 @@ pub(super) fn addstate(
                 return false;
             }
             (*state).last[nfa_ll_index_get() as usize] = l.id;
-            let mut thread = Thread::zeroed();
-            thread.state = state;
-            if let Some(p) = pim.as_deref() {
-                copy_pim(&mut thread.pim, p);
-                l.has_pim = 1;
-            }
-            copy_sub(&mut thread.subs.normal, &subs.normal);
-            if (*rex()).zgroups != 0 {
-                copy_sub(&mut thread.subs.syntax, &subs.syntax);
-            }
-            l.threads.push(thread);
+            add_thread(l, state, subs, pim.as_deref());
         }
         match c {
             NFA_SPLIT => {
@@ -486,14 +476,7 @@ pub(super) fn addstate_here(
     if count == 0 {
         return true;
     }
-    if count == 1 {
-        if let Some(last) = l.threads.pop() {
-            l.threads[idx as usize] = last;
-        }
-    } else {
-        l.threads.remove(idx as usize);
-        l.threads[idx as usize..].rotate_right(count as usize);
-    }
+    l.threads.replace_with_last(idx as usize, count as usize);
     *ip = idx - 1;
     true
 }

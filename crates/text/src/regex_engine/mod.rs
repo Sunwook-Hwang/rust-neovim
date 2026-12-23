@@ -572,6 +572,13 @@ impl Sub {
             original_col: 0,
         }
     }
+
+    /// Drops the captures; positions from `used` on are not looked at.
+    #[inline]
+    fn reset(&mut self) {
+        self.used = 0;
+        self.original_col = 0;
+    }
 }
 impl Default for Sub {
     fn default() -> Self {
@@ -638,9 +645,84 @@ impl Thread {
         }
     }
 }
+/// Threads of a state list. A `Thread` has room for every capture of three groups of positions,
+/// far more than a match uses, so emptying the list keeps its slots and adding a thread fills in
+/// only what that thread has.
+#[derive(Default)]
+pub struct ThreadList {
+    slots: Vec<Thread>,
+    used: usize,
+}
+
+impl core::ops::Deref for ThreadList {
+    type Target = [Thread];
+    #[inline]
+    fn deref(&self) -> &[Thread] {
+        &self.slots[..self.used]
+    }
+}
+
+impl core::ops::DerefMut for ThreadList {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [Thread] {
+        &mut self.slots[..self.used]
+    }
+}
+
+impl ThreadList {
+    const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            used: 0,
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        self.slots.capacity()
+    }
+
+    fn reserve_total(&mut self, count: usize) {
+        self.slots.reserve(count.saturating_sub(self.slots.len()));
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.used = 0;
+    }
+
+    /// Appends a thread in `state` without captures or a postponed look-around.
+    #[inline]
+    fn add(&mut self, state: *mut State) -> &mut Thread {
+        if self.used == self.slots.len() {
+            self.slots.push(Thread::zeroed());
+        }
+        let thread = &mut self.slots[self.used];
+        self.used += 1;
+        thread.state = state;
+        thread.count = 0;
+        thread.pim.result = 0;
+        thread.pim.state = ptr::null_mut();
+        thread.subs.normal.reset();
+        thread.subs.syntax.reset();
+        thread
+    }
+
+    /// Puts the last `count` threads where thread `idx` is, which goes away.
+    fn replace_with_last(&mut self, idx: usize, count: usize) {
+        let last = self.used - 1;
+        if count == 1 {
+            self.slots.swap(idx, last);
+        } else {
+            self.slots[idx..=last].rotate_left(1);
+            self.slots[idx..last].rotate_right(count);
+        }
+        self.used = last;
+    }
+}
+
 #[derive(Default)]
 pub struct StateList {
-    pub threads: Vec<Thread>,
+    pub threads: ThreadList,
     pub len: i32,
     pub id: i32,
     pub has_pim: i32,
@@ -651,7 +733,7 @@ pub struct StateList {
 impl StateList {
     pub const fn zeroed() -> Self {
         Self {
-            threads: Vec::new(),
+            threads: ThreadList::new(),
             len: 0,
             id: 0,
             has_pim: 0,
@@ -1324,73 +1406,41 @@ pub(crate) fn rsm_get() -> SubMatch {
 pub(crate) fn rsm_set(v: SubMatch) {
     RSM.with(|c| c.set(v));
 }
-/// Typed payload attached to a backtracking stack frame (eliminates raw `Star`/`Behind` pointer casts).
-#[derive(Clone, Copy)]
-pub(crate) enum RegExtra {
-    None,
-    Star(Star),
-    Behind(Behind),
-}
-
-impl RegExtra {
-    #[inline]
-    const fn logical_bytes(&self) -> usize {
-        match self {
-            Self::None => 0,
-            Self::Star(_) => size_of::<Star>(),
-            Self::Behind(_) => size_of::<Behind>(),
-        }
-    }
-}
-
-/// Typed backtracking execution frame.
-#[derive(Clone, Copy)]
-pub(crate) struct RegFrame {
-    pub item: RegItem,
-    pub extra: RegExtra,
-}
-
-impl RegFrame {
-    #[inline]
-    pub(crate) const fn plain(state: i32, scan: *mut u8) -> Self {
-        Self {
-            item: RegItem::new(state, scan),
-            extra: RegExtra::None,
-        }
-    }
-
-    #[inline]
-    pub(crate) const fn with_star(state: i32, scan: *mut u8, star: Star) -> Self {
-        Self {
-            item: RegItem::new(state, scan),
-            extra: RegExtra::Star(star),
-        }
-    }
-
-    #[inline]
-    pub(crate) const fn with_behind(state: i32, scan: *mut u8, behind: Behind) -> Self {
-        Self {
-            item: RegItem::new(state, scan),
-            extra: RegExtra::Behind(behind),
-        }
-    }
-
-    #[inline]
-    const fn logical_bytes(&self) -> usize {
-        size_of::<RegItem>() + self.extra.logical_bytes()
-    }
-}
-
-/// 100% Safe Rust typed backtracking execution stack (replaces `REGSTACK: SyncCell<GArray>`).
-struct RegStack {
-    frames: Vec<RegFrame>,
+/// Backtracking stack of one match. An item says where to go on; the items for `*`, `\{}` and
+/// look-behind also own the entry on top of the matching payload stack, so an item without a
+/// payload stays small.
+#[derive(Default)]
+pub(crate) struct RegStack {
+    items: Vec<RegItem>,
+    stars: Vec<Star>,
+    behinds: Vec<Behind>,
     logical_bytes: usize,
+}
+
+/// Payload stack an item in `state` owns an entry of.
+enum Payload {
+    None,
+    Star,
+    Behind,
+}
+
+impl Payload {
+    #[inline]
+    const fn of(state: i32) -> Self {
+        match state {
+            10 | 11 => Self::Behind,
+            12 | 13 => Self::Star,
+            _ => Self::None,
+        }
+    }
 }
 
 impl RegStack {
     const fn new() -> Self {
         Self {
-            frames: Vec::new(),
+            items: Vec::new(),
+            stars: Vec::new(),
+            behinds: Vec::new(),
             logical_bytes: 0,
         }
     }
@@ -1407,46 +1457,99 @@ impl RegStack {
     }
 
     #[inline]
-    fn reset(&mut self) {
-        self.frames.clear();
+    pub(crate) fn reset(&mut self) {
+        self.items.clear();
+        self.stars.clear();
+        self.behinds.clear();
         self.logical_bytes = 0;
     }
 
     #[inline]
-    fn clear(&mut self) {
-        self.frames = Vec::new();
-        self.logical_bytes = 0;
-    }
-
-    #[inline]
-    fn trim_if_over(&mut self, max_frames: usize) {
-        if self.frames.capacity() > max_frames {
-            self.frames = Vec::new();
-            self.logical_bytes = 0;
+    fn trim_if_over(&mut self, max_items: usize) {
+        if self.items.capacity() > max_items {
+            *self = Self::new();
         }
     }
 
     #[inline]
-    fn try_push(&mut self, frame: RegFrame, maxmem_kb: i64) -> bool {
+    #[must_use]
+    pub(crate) fn push(&mut self, item: RegItem, maxmem_kb: i64) -> bool {
         if self.exceeds_maxmem(maxmem_kb) {
             return false;
         }
-        self.logical_bytes += frame.logical_bytes();
-        self.frames.push(frame);
+        self.logical_bytes += size_of::<RegItem>();
+        self.items.push(item);
         true
     }
 
     #[inline]
-    fn push_unchecked(&mut self, frame: RegFrame) {
-        self.logical_bytes += frame.logical_bytes();
-        self.frames.push(frame);
+    #[must_use]
+    pub(crate) fn push_star(&mut self, item: RegItem, star: Star, maxmem_kb: i64) -> bool {
+        let pushed = self.push(item, maxmem_kb);
+        if pushed {
+            self.logical_bytes += size_of::<Star>();
+            self.stars.push(star);
+        }
+        pushed
     }
 
     #[inline]
-    fn pop(&mut self) -> Option<RegFrame> {
-        let frame = self.frames.pop()?;
-        self.logical_bytes = self.logical_bytes.saturating_sub(frame.logical_bytes());
-        Some(frame)
+    #[must_use]
+    pub(crate) fn push_behind(&mut self, item: RegItem, behind: Behind, maxmem_kb: i64) -> bool {
+        let pushed = self.push(item, maxmem_kb);
+        if pushed {
+            self.logical_bytes += size_of::<Behind>();
+            self.behinds.push(behind);
+        }
+        pushed
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn top(&self) -> Option<RegItem> {
+        self.items.last().copied()
+    }
+
+    #[inline]
+    pub(crate) fn set_top(&mut self, item: RegItem) {
+        if let Some(top) = self.items.last_mut() {
+            *top = item;
+        }
+    }
+
+    /// Payload of the topmost `*` or `\{}` item.
+    #[inline]
+    pub(crate) fn top_star(&mut self) -> Option<&mut Star> {
+        self.stars.last_mut()
+    }
+
+    /// Payload of the topmost look-behind item.
+    #[inline]
+    pub(crate) fn top_behind(&mut self) -> Option<&mut Behind> {
+        self.behinds.last_mut()
+    }
+
+    #[inline]
+    pub(crate) fn pop(&mut self) {
+        let Some(item) = self.items.pop() else {
+            return;
+        };
+        let payload = match Payload::of(item.state) {
+            Payload::None => 0,
+            Payload::Star => {
+                self.stars.pop();
+                size_of::<Star>()
+            }
+            Payload::Behind => {
+                self.behinds.pop();
+                size_of::<Behind>()
+            }
+        };
+        self.logical_bytes -= size_of::<RegItem>() + payload;
     }
 }
 
@@ -1455,39 +1558,24 @@ thread_local! {
         const { core::cell::RefCell::new(RegStack::new()) };
 }
 
+/// Runs `f` on the emptied backtracking stack, keeping its buffers for the next match.
 #[inline]
-pub(crate) fn regstack_reset() {
-    REG_STACK.with(|s| s.borrow_mut().reset());
+pub(crate) fn with_regstack<R>(f: impl FnOnce(&mut RegStack) -> R) -> R {
+    let mut stack = REG_STACK.with(core::cell::RefCell::take);
+    stack.reset();
+    let result = f(&mut stack);
+    REG_STACK.with(|s| s.replace(stack));
+    result
 }
 
 #[inline]
 pub(crate) fn regstack_clear() {
-    REG_STACK.with(|s| s.borrow_mut().clear());
+    REG_STACK.with(|s| s.replace(RegStack::new()));
 }
 
 #[inline]
 pub(crate) fn regstack_trim() {
     REG_STACK.with(|s| s.borrow_mut().trim_if_over(64));
-}
-
-#[inline]
-pub(crate) fn regstack_is_empty() -> bool {
-    REG_STACK.with(|s| s.borrow().frames.is_empty())
-}
-
-#[inline]
-pub(crate) fn regstack_try_push(frame: RegFrame, maxmem_kb: i64) -> bool {
-    REG_STACK.with(|s| s.borrow_mut().try_push(frame, maxmem_kb))
-}
-
-#[inline]
-pub(crate) fn regstack_push_back(frame: RegFrame) {
-    REG_STACK.with(|s| s.borrow_mut().push_unchecked(frame));
-}
-
-#[inline]
-pub(crate) fn regstack_pop_frame() -> Option<RegFrame> {
-    REG_STACK.with(|s| s.borrow_mut().pop())
 }
 #[inline(always)]
 pub(crate) fn had_endbrace_clear() {
@@ -6943,7 +7031,7 @@ mod posix_char_class_tests {
 
         let mut rstack = super::RegStack::new();
         assert_eq!(rstack.len_bytes(), 0);
-        assert!(rstack.pop().is_none());
+        assert!(rstack.top().is_none());
         assert!(!rstack.exceeds_maxmem(1));
         let star = super::Star {
             next: b'a' as i32,
@@ -6952,20 +7040,20 @@ mod posix_char_class_tests {
             min: 1,
             max: 5,
         };
-        assert!(rstack.try_push(super::RegFrame::plain(7, key1), 1024));
-        assert!(rstack.try_push(super::RegFrame::with_star(12, key2, star), 1024));
-        assert!(rstack.len_bytes() > core::mem::size_of::<super::RegItem>());
-        let popped_star = rstack.pop().expect("star frame");
-        assert_eq!(popped_star.item.state, 12);
-        assert_eq!(popped_star.item.scan, key2);
-        assert!(matches!(popped_star.extra, super::RegExtra::Star(_)));
-        let popped_plain = rstack.pop().expect("plain frame");
-        assert_eq!(popped_plain.item.state, 7);
-        assert_eq!(popped_plain.item.scan, key1);
+        assert!(rstack.push(super::RegItem::new(7, key1), 1024));
+        assert!(rstack.push_star(super::RegItem::new(12, key2), star, 1024));
+        assert!(rstack.len_bytes() > 2 * core::mem::size_of::<super::RegItem>());
+        let star_item = rstack.top().expect("star item");
+        assert_eq!((star_item.state, star_item.scan), (12, key2));
+        assert_eq!(rstack.top_star().map(|star| star.count), Some(3));
+        rstack.pop();
+        assert!(rstack.top_star().is_none());
+        let plain_item = rstack.top().expect("plain item");
+        assert_eq!((plain_item.state, plain_item.scan), (7, key1));
+        rstack.pop();
         assert_eq!(rstack.len_bytes(), 0);
-        rstack.reset();
-        rstack.clear();
-        assert_eq!(rstack.frames.capacity(), 0);
+        rstack.trim_if_over(0);
+        assert_eq!(rstack.items.capacity(), 0);
     }
 
     #[test]
@@ -7117,7 +7205,7 @@ mod posix_char_class_tests {
             val: 0,
         };
         let sl = super::StateList {
-            threads: Vec::new(),
+            threads: super::ThreadList::new(),
             len: 0,
             id: 7,
             has_pim: 0,
