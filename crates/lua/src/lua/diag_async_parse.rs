@@ -496,6 +496,7 @@ pub(super) fn parse_publish_diagnostics(body: &[u8]) -> Result<ParsedPublishDiag
     let mut uri: Option<String> = None;
     let mut is_publish = false;
     let mut has_params = false;
+    let mut has_diagnostics = false;
 
     sc.expect_byte(b'{')?;
     if sc.peek() == Some(b'}') {
@@ -541,6 +542,7 @@ pub(super) fn parse_publish_diagnostics(body: &[u8]) -> Result<ParsedPublishDiag
                                 }
                             }
                             b"diagnostics" => {
+                                has_diagnostics = true;
                                 sc.expect_byte(b'[')?;
                                 if sc.peek() != Some(b']') {
                                     loop {
@@ -587,7 +589,7 @@ pub(super) fn parse_publish_diagnostics(body: &[u8]) -> Result<ParsedPublishDiag
             _ => return Err(()),
         }
     }
-    if sc.peek().is_some() || !is_publish || !has_params {
+    if sc.peek().is_some() || !is_publish || !has_params || !has_diagnostics {
         return Err(());
     }
     let uri = uri.ok_or(())?;
@@ -641,8 +643,9 @@ impl<'a> JsonScanner<'a> {
             }
         }
         let slice = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| ())?;
-        if !is_float && let Ok(iv) = slice.parse::<i64>() {
-            return Ok(ParsedJsonVal::Int(iv));
+        if !is_float {
+            // vim.json.decode() decides what an integer beyond int64 is.
+            return slice.parse().map(ParsedJsonVal::Int).map_err(|_| ());
         }
         let fv = slice.parse::<f64>().map_err(|_| ())?;
         if !fv.is_finite() {

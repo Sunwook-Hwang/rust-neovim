@@ -138,6 +138,15 @@ impl LuaStack {
         unsafe { lua_tonumber(self.0, idx) }
     }
 
+    /// The number at `idx` when it is exactly an `i32`; `None` for any other number or type.
+    #[inline]
+    pub(crate) fn exact_i32(self, idx: i32) -> Option<i32> {
+        const LUA_TNUMBER: i32 = 3;
+        let number = (self.type_at(idx) == LUA_TNUMBER).then(|| self.to_number(idx))?;
+        let integer = number as i32;
+        (f64::from(integer) == number).then_some(integer)
+    }
+
     #[inline]
     pub(crate) fn to_integer(self, idx: i32) -> isize {
         // SAFETY: `self.0` is a live `lua_State*`.

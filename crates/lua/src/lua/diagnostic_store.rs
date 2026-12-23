@@ -116,6 +116,8 @@ struct StoredDiagnostic {
     extmark_id: u32,
     user_data: UserDataStore,
     extra_ref: i32,
+    /// A position is not an `i32`: its number is in the table of `extra_ref`.
+    inexact_position: bool,
     mt_ref: i32,
     /// Raw non-number, non-string truthy `severity` (upstream `to_severity` passes it through).
     severity_ref: i32,
@@ -141,6 +143,7 @@ impl StoredDiagnostic {
             extmark_id: 0,
             user_data: UserDataStore::None,
             extra_ref: LUA_NOREF,
+            inexact_position: false,
             mt_ref: LUA_NOREF,
             severity_ref: LUA_NOREF,
         }
@@ -232,6 +235,10 @@ fn place_location_extmarks(
 ) -> bool {
     if diags.is_empty() {
         return true;
+    }
+    // The caller places them in Lua, where a number that is no integer raises nvim's error.
+    if diags.iter().any(|d| d.inexact_position) {
+        return false;
     }
     let mut ids = Vec::with_capacity(diags.len());
     if !set_diag_location_extmarks(bufnr, loc_ns, coords, &mut ids) {
@@ -545,15 +552,13 @@ fn apply_diag_known_field(
                     lua_type_name(vtype)
                 ));
             }
-            d.lnum = lua.to_number(-1) as i32;
             *seen |= SEEN_LNUM;
-            Ok(true)
+            Ok(store_position(lua, &mut d.lnum, &mut d.inexact_position))
         }
         b"col" => {
             if vtype == LUA_TNUMBER {
-                d.col = lua.to_number(-1) as i32;
                 *seen |= SEEN_COL;
-                Ok(true)
+                Ok(store_position(lua, &mut d.col, &mut d.inexact_position))
             } else {
                 // Upstream `norm_diag`: `d.col = d.col or 0`, so both `nil` and `false` normalize
                 // to the default `0` rather than surviving as extra keys.
@@ -562,9 +567,12 @@ fn apply_diag_known_field(
         }
         b"end_lnum" => {
             if vtype == LUA_TNUMBER {
-                d.end_lnum = lua.to_number(-1) as i32;
                 *seen |= SEEN_END_LNUM;
-                Ok(true)
+                Ok(store_position(
+                    lua,
+                    &mut d.end_lnum,
+                    &mut d.inexact_position,
+                ))
             } else {
                 // Upstream `norm_diag`: `d.end_lnum = d.end_lnum or d.lnum`.
                 Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
@@ -572,9 +580,8 @@ fn apply_diag_known_field(
         }
         b"end_col" => {
             if vtype == LUA_TNUMBER {
-                d.end_col = lua.to_number(-1) as i32;
                 *seen |= SEEN_END_COL;
-                Ok(true)
+                Ok(store_position(lua, &mut d.end_col, &mut d.inexact_position))
             } else {
                 // Upstream `norm_diag`: `d.end_col = d.end_col or d.col or 0`.
                 Ok(vtype == LUA_TNIL || (vtype == LUA_TBOOLEAN && !lua.to_bool(-1)))
@@ -716,6 +723,49 @@ fn apply_diag_known_field(
 
 /// Parses a single Lua diagnostic table at `tbl_idx` into `StoredDiagnostic`, appending string
 /// bytes into `arena`.
+/// Stores the number on top of the stack as a position. One that is not an `i32` is stored as the
+/// nearest `i32` for sorting and drawing, and `false` is returned: the caller keeps the number itself
+/// as an extra key, which wins over the stored position whenever Lua gets the diagnostic.
+fn store_position(lua: LuaStack, slot: &mut i32, inexact: &mut bool) -> bool {
+    *slot = lua.to_number(-1) as i32;
+    let exact = lua.exact_i32(-1).is_some();
+    *inexact |= !exact;
+    exact
+}
+
+/// Pushes the number `d` was given for `field`, or the stored position when that is exact.
+fn push_position(lua: LuaStack, d: &StoredDiagnostic, field: &[u8], stored: i32) {
+    let top = lua.get_top();
+    if d.inexact_position {
+        lua.raw_geti(LUA_REGISTRYINDEX, d.extra_ref);
+        lua.push_bytes(field);
+        lua.raw_get(top + 1);
+        if lua.type_at(-1) == LUA_TNUMBER {
+            lua.remove(top + 1);
+            return;
+        }
+        lua.set_top(top);
+    }
+    lua.push_integer(stored as isize);
+}
+
+/// `norm_diag()` copies `lnum`/`col` to an absent end position: an exact number kept as an extra key
+/// is copied too.
+fn copy_extra_position(lua: LuaStack, extra_ref: i32, from: &[u8], to: &[u8]) {
+    if extra_ref == LUA_NOREF {
+        return;
+    }
+    let top = lua.get_top();
+    lua.raw_geti(LUA_REGISTRYINDEX, extra_ref);
+    lua.push_bytes(to);
+    lua.push_bytes(from);
+    lua.raw_get(top + 1);
+    if lua.type_at(-1) == LUA_TNUMBER {
+        lua.raw_set(top + 1);
+    }
+    lua.set_top(top);
+}
+
 fn parse_diagnostic_table(
     lua: LuaStack,
     store: &mut DiagnosticStore,
@@ -810,9 +860,11 @@ fn parse_diagnostic_table(
     }
     if seen & SEEN_END_LNUM == 0 {
         d.end_lnum = d.lnum;
+        copy_extra_position(lua, d.extra_ref, b"lnum", b"end_lnum");
     }
     if seen & SEEN_END_COL == 0 {
         d.end_col = d.col;
+        copy_extra_position(lua, d.extra_ref, b"col", b"end_col");
     }
     Ok(d)
 }
@@ -974,13 +1026,13 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
             }
             table_set(lua, -3, plain_elem);
             lua.push_value(k_col);
-            lua.push_integer(d.col as isize);
+            push_position(lua, d, b"col", d.col);
             table_set(lua, -3, plain_elem);
             lua.push_value(k_elnum);
-            lua.push_integer(d.end_lnum as isize);
+            push_position(lua, d, b"end_lnum", d.end_lnum);
             table_set(lua, -3, plain_elem);
             lua.push_value(k_ecol);
-            lua.push_integer(d.end_col as isize);
+            push_position(lua, d, b"end_col", d.end_col);
             table_set(lua, -3, plain_elem);
             if extmarks_placed && d.extmark_id != 0 {
                 lua.push_value(k_eid);
@@ -1154,21 +1206,19 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
             let start_idx = lua.get_top();
             lua.push_value(k_line);
             lua.raw_get(start_idx);
-            if lua.type_at(-1) != LUA_TNUMBER {
+            let Some(start_line) = lua.exact_i32(-1).filter(|line| *line >= 0) else {
                 lua.set_top(base);
                 store.unref_vec(lua, &mut parsed);
                 return false;
-            }
-            let start_line = lua.to_number(-1) as i32;
+            };
             lua.set_top(start_idx);
             lua.push_value(k_char);
             lua.raw_get(start_idx);
-            if lua.type_at(-1) != LUA_TNUMBER {
+            let Some(start_char) = lua.exact_i32(-1) else {
                 lua.set_top(base);
                 store.unref_vec(lua, &mut parsed);
                 return false;
-            }
-            let start_char = lua.to_number(-1) as i32;
+            };
             lua.set_top(range_idx);
 
             lua.push_value(k_end);
@@ -1181,21 +1231,19 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
             let end_idx = lua.get_top();
             lua.push_value(k_line);
             lua.raw_get(end_idx);
-            if lua.type_at(-1) != LUA_TNUMBER {
+            let Some(end_line) = lua.exact_i32(-1).filter(|line| *line >= 0) else {
                 lua.set_top(base);
                 store.unref_vec(lua, &mut parsed);
                 return false;
-            }
-            let end_line = lua.to_number(-1) as i32;
+            };
             lua.set_top(end_idx);
             lua.push_value(k_char);
             lua.raw_get(end_idx);
-            if lua.type_at(-1) != LUA_TNUMBER {
+            let Some(end_char) = lua.exact_i32(-1) else {
                 lua.set_top(base);
                 store.unref_vec(lua, &mut parsed);
                 return false;
-            }
-            let end_char = lua.to_number(-1) as i32;
+            };
             lua.set_top(diag_idx);
 
             // message must be string on fast path
@@ -2599,14 +2647,10 @@ fn push_stored_diagnostic(
     let mut end_lnum = d.end_lnum;
     let mut col = d.col;
     let mut end_col = d.end_col;
-    if let Some(max_line) = clamp_max_line
-        && (lnum > max_line
-            || end_lnum > max_line
-            || lnum < 0
-            || end_lnum < 0
-            || col < 0
-            || end_col < 0)
-    {
+    let clamped = clamp_max_line.filter(|&max_line| {
+        lnum > max_line || end_lnum > max_line || lnum < 0 || end_lnum < 0 || col < 0 || end_col < 0
+    });
+    if let Some(max_line) = clamped {
         lnum = lnum.min(max_line).max(0);
         end_lnum = end_lnum.min(max_line).max(0);
         col = col.max(0);
@@ -2888,6 +2932,19 @@ fn push_stored_diagnostic(
             }
         }
         lua.set_top(extra_abs - 1);
+        if clamped.is_some() {
+            let positions = [
+                (keys.lnum, lnum, true),
+                (keys.end_lnum, end_lnum, true),
+                (keys.col, col, d.col < 0),
+                (keys.end_col, end_col, d.end_col < 0),
+            ];
+            for (key, value, _) in positions.into_iter().filter(|&(_, _, moved)| moved) {
+                lua.push_value(key);
+                lua.push_integer(value as isize);
+                lua.raw_set(tbl);
+            }
+        }
     }
 
     if d.mt_ref != LUA_NOREF {

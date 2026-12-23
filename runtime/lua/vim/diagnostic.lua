@@ -989,7 +989,9 @@ local function diag_get_ordered(resolved, opts, clamp, deep_copy)
       end
     end
   end
-  return rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
+  -- Not a tail call: an error raised in there names the line of its caller.
+  local result = rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
+  return result
 end
 
 --- @param bufnr integer?
@@ -2151,7 +2153,9 @@ function M.count(bufnr, opts)
 
   if rvim_diag then
     local resolved = resolve_filter_buf(bufnr, opts)
-    return rvim_diag.diag_count(resolved, opts, is_enabled_pair)
+    -- Not a tail call: an error raised in there names the line of its caller.
+    local result = rvim_diag.diag_count(resolved, opts, is_enabled_pair)
+    return result
   end
 
   local diagnostics = get_diagnostics(bufnr, opts, false)
