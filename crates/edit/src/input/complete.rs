@@ -3263,6 +3263,18 @@ fn common_utf8_prefix_len(a: &[u8], b: &[u8]) -> usize {
     offset
 }
 
+/// Byte length of the common prefix of `original` and `text` that a repeated <BS> can go back to:
+/// <BS> deletes a whole character with its composing characters, so the prefix never ends inside
+/// a character of `original`.
+fn common_cluster_prefix_len(original: &[u8], text: &[u8]) -> usize {
+    let same = original
+        .iter()
+        .zip(text)
+        .take_while(|(a, b)| a == b)
+        .count();
+    same - crate::value::mbyte::utf_head_off_slice(original, same)
+}
+
 /// Compute the navigation direction (`-1` or `1`) for a completion key.
 fn compl_key_direction(
     key: i32,
@@ -4077,7 +4089,7 @@ fn ins_compl_fix_redo_buf_for_leader(arg: Option<&[u8]>) {
     let mut length = 0usize;
     if !orig_api.data.is_null() {
         let orig_bytes = api_bytes(orig_api);
-        length = common_utf8_prefix_len(orig_bytes, text);
+        length = common_cluster_prefix_len(orig_bytes, text);
         let mut idx = length;
         while idx < orig_bytes.len() {
             super::buffer::reovim_AppendCharToRedobuff(host::backspace());
@@ -9772,6 +9784,21 @@ mod arena_tests {
             3
         );
         assert_eq!(common_utf8_prefix_len(b"", b"abc"), 0);
+
+        // The base character goes with its composing character, a flag is two regional indicators.
+        assert_eq!(
+            common_cluster_prefix_len("cafe\u{301}".as_bytes(), b"cafeteria"),
+            3
+        );
+        assert_eq!(
+            common_cluster_prefix_len("x🇰🇷".as_bytes(), "x🇰🇵".as_bytes()),
+            1
+        );
+        assert_eq!(
+            common_cluster_prefix_len("한글".as_bytes(), "한자".as_bytes()),
+            3
+        );
+        assert_eq!(common_cluster_prefix_len(b"caf", b"cafe"), 3);
 
         assert_eq!(compl_key_direction(0, true, 1, 3, false), -1);
         assert_eq!(compl_key_direction(0, true, 4, 3, false), 1);
