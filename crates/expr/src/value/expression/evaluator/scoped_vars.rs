@@ -64,9 +64,7 @@ impl Scope<'_> {
             options.clone_into(ret);
             return true;
         }
-        let mut name = option.as_ptr().cast::<u8>();
-        // SAFETY: `name` points into the NUL-terminated `option`, and `ret` is a live value.
-        unsafe { parser::eval_option(e, &mut name, ret, true) != 0 }
+        parser::eval_option(e, &mut Cursor::new(option), Some(ret), true)
     }
 
     /// The value `name` has in this scope, stored in `ret`. False if there is none.

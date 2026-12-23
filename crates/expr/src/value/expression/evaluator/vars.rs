@@ -1464,12 +1464,15 @@ variable!(reovim_vars_heredoc,(command:*mut userfunc::ExCommand,cmd:*mut u8,scri
                 .map_or(0, |indent| common_prefix_len(line_bytes, indent));
             let text = line.add(trim);
             if header.evaluate && (*command).skip == 0 {
-                let expanded = parser::reovim_eval_all_expr_in_str(text);
-                if expanded.is_null() {
+                let text = core::ffi::CStr::from_ptr(text.cast());
+                let Some(expanded) = parser::eval_all_expr_in_str(text) else {
                     failed = true;
                     continue;
-                }
-                reovim_tv_list_append_allocated_string(list, expanded);
+                };
+                reovim_tv_list_append_allocated_string(
+                    list,
+                    crate::value::duplicate_bytes(&expanded),
+                );
             } else {
                 reovim_tv_list_append_string(list, text, -1);
             }

@@ -761,20 +761,19 @@ pub fn scan_env_len_bytes(source: &[u8], chartab: &[u8; 256]) -> usize {
         .take_while(|&&b| (chartab[usize::from(b)] & 0x20) != 0)
         .count()
 }
+/// Length of the environment variable name at the start of `source`.
+pub(crate) fn env_name_len(source: &[u8]) -> usize {
+    // SAFETY: `g_chartab` is a live 256-byte table on the main thread.
+    let chartab = unsafe {
+        &*crate::value::expression::evaluator::retired::hosts::reovim_chartab().cast::<[u8; 256]>()
+    };
+    scan_env_len_bytes(source, chartab)
+}
 expression!(get_env_len, reovim_get_env_len, (e, arg: *mut *const u8) -> i32, {
-    // SAFETY: `g_chartab` is a 256-byte table and `*arg` is a valid NUL-terminated C string.
+    // SAFETY: `*arg` is a valid NUL-terminated C string.
     unsafe {
-        let table = core::slice::from_raw_parts(
-            crate::value::expression::evaluator::retired::hosts::reovim_chartab(),
-            256,
-        );
-        let chartab: &[u8; 256] = table.try_into().expect("256-byte chartab");
-        let start = *arg;
-        let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let len = scan_env_len_bytes(bytes, chartab);
-        if len != 0 {
-            *arg = start.add(len);
-        }
+        let len = env_name_len(CStr::from_ptr((*arg).cast()).to_bytes());
+        *arg = (*arg).add(len);
         len as i32
     }
 });
@@ -854,19 +853,6 @@ pub fn scan_literal_key_bytes(source: &[u8]) -> Option<(usize, usize)> {
         .count();
     Some((key_len, key_len + ws_len))
 }
-expression!(get_literal_key, reovim_get_literal_key, (e, arg: *mut *mut u8, tv: *mut Value) -> i32, {
-    // SAFETY: `*arg` is NUL-terminated and `*tv` is writable; key bytes are copied before cursor advances.
-    unsafe {
-        let start = *arg;
-        let bytes = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
-        let Some((key_len, next_off)) = scan_literal_key_bytes(bytes) else {
-            return 0;
-        };
-        safe_tv::set_string_bytes(&mut *tv, &bytes[..key_len]);
-        *arg = start.add(next_off);
-        1
-    }
-});
 expression!(to_name_end, reovim_to_name_end, (e, arg: *const u8, namespaces: bool) -> *const u8, {
     // SAFETY: `arg` is a valid NUL-terminated C string per caller contract.
     unsafe {
@@ -984,17 +970,25 @@ pub fn parse_special_float_prefix(bytes: &[u8]) -> Option<(f64, usize)> {
         None
     }
 }
-expression!(string2float, reovim_string2float, (e, s: *const u8, output: *mut f64) -> usize, {
-    // SAFETY: preserve special literal prefixes and strtod's exact consumed endpoint.
+/// Reads the Float at the start of `text`; returns it with the number of bytes used, `0` for none.
+pub(crate) fn read_float(text: &CStr) -> (f64, usize) {
+    if let Some(special) = parse_special_float_prefix(text.to_bytes()) {
+        return special;
+    }
+    let start = text.as_ptr().cast::<u8>();
+    let mut end = ptr::null_mut();
+    // SAFETY: `text` is NUL-terminated and `strtod` leaves `end` inside it.
     unsafe {
-        let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
-        if let Some((val, consumed)) = parse_special_float_prefix(bytes) {
-            *output = val;
-            return consumed;
-        }
-        let mut end = ptr::null_mut();
-        *output = strtod(s, &mut end);
-        end.offset_from(s) as usize
+        let value = strtod(start, &mut end);
+        (value, end.offset_from(start) as usize)
+    }
+}
+expression!(string2float, reovim_string2float, (e, s: *const u8, output: *mut f64) -> usize, {
+    // SAFETY: `s` is NUL-terminated and `output` is writable.
+    unsafe {
+        let (value, used) = read_float(CStr::from_ptr(s.cast()));
+        *output = value;
+        used
     }
 });
 expression!(float_op_wrapper, reovim_float_op_wrapper, (_e, args: *mut Value, ret: *mut Value, op: unsafe extern "C" fn(f64) -> f64) -> (), {

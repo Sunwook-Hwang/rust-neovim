@@ -434,14 +434,20 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
         };
         let mut result = match **arg {
             b'0'..=b'9' => {
-                let mut r = eval_number(e, arg, ret, evaluate, want_string);
+                let mut r = i32::from(with_cursor(arg, |cursor| {
+                    eval_number(cursor, &mut *ret, evaluate, want_string)
+                }));
                 if r == 1 && evaluate && end > start {
                     r = eval7_leader(e, ret, true, start, &mut end);
                 }
                 r
             }
-            b'"' => eval_string(e, arg, ret, evaluate, false),
-            b'\'' => eval_lit_string(e, arg, ret, evaluate, false),
+            b'"' => i32::from(with_cursor(arg, |cursor| {
+                eval_string(cursor, &mut *ret, evaluate, false)
+            })),
+            b'\'' => i32::from(with_cursor(arg, |cursor| {
+                eval_lit_string(cursor, &mut *ret, evaluate, false)
+            })),
             b'[' => eval_list(e, arg, ret, context),
             b'#' => eval_lit_dict(e, arg, ret, context),
             b'{' => {
@@ -452,12 +458,19 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                     r
                 }
             }
-            b'&' => eval_option(e, arg.cast(), ret, evaluate),
+            b'&' => i32::from(with_cursor(arg, |cursor| {
+                eval_option(e, cursor, ret.as_mut(), evaluate)
+            })),
             b'$' => {
                 if matches!(*(*arg).add(1), b'"' | b'\'') {
-                    eval_interp_string(e, arg, ret, evaluate)
+                    with_cursor(arg, |cursor| {
+                        eval_interp_string(e, cursor, &mut *ret, evaluate);
+                    });
+                    1
                 } else {
-                    eval_env_var(e, arg, ret, i32::from(evaluate))
+                    i32::from(with_cursor(arg, |cursor| {
+                        eval_env_var(cursor, &mut *ret, evaluate)
+                    }))
                 }
             }
             b'@' => {
@@ -493,7 +506,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
         if result == 2 {
             let mut name = *arg;
             let mut alias = OwnedXString::null();
-            let len = get_name_len(e, arg.cast(), alias.slot_mut(), evaluate, true);
+            let len = reovim_get_name_len(arg.cast(), alias.slot_mut(), evaluate, true);
             if !alias.is_null() {
                 name = alias.as_mut_ptr();
             }
@@ -711,112 +724,117 @@ fn is_valid_string_terminator(bytes: &[u8], idx: usize, interpolate: bool) -> bo
     bytes.get(idx) == Some(&b'"') || (interpolate && bytes.get(idx) == Some(&b'{'))
 }
 
-parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, interpolate: bool) -> i32, {
-    // SAFETY: `*arg` points to a NUL-terminated Vimscript string literal; `ret` is writable.
+/// Length of the `<Key>` at the start of `bytes` (`<` included), `None` when it is no special key.
+fn special_key_len(bytes: &[u8]) -> Option<usize> {
+    let mut end = bytes.as_ptr();
+    let mut modifiers = 0;
+    let flags = special_key_scan_flags(&bytes[1..]);
+    // SAFETY: at most `bytes.len()` bytes are read and `end` stays inside them.
     unsafe {
-        let source = *arg;
-        let source_cstr = CStr::from_ptr(source.cast());
-        let source_bytes = source_cstr.to_bytes();
-        let arabic = crate::value::mbyte::arabic_shaping();
-        let off = usize::from(!interpolate);
-        let mut idx = off;
-        while idx < source_bytes.len() && source_bytes[idx] != b'"' {
-            let b = source_bytes[idx];
-            if b == b'\\' && idx + 1 < source_bytes.len() {
-                idx += 1;
-                if source_bytes[idx] == b'<' {
-                    let mut modifiers = 0;
-                    let flags = special_key_scan_flags(&source_bytes[idx + 1..]);
-                    let mut cursor = source.add(idx).cast_const();
-                    if crate::keycodes::reovim_find_special_key(
-                        &mut cursor,
-                        source_bytes.len() - idx,
-                        &mut modifiers,
-                        flags,
-                        ptr::null_mut(),
-                    ) != 0
-                    {
-                        idx = (cursor.offset_from(source) as usize).saturating_sub(1);
-                    }
-                }
-            } else if interpolate && matches!(b, b'{' | b'}') {
-                if b == b'{' && source_bytes.get(idx + 1) != Some(&b'{') {
-                    break;
-                }
-                idx += 1;
-                if b == b'}' && source_bytes.get(idx) != Some(&b'}') {
-                    safe_tv::emit_string_error(
-                        CStr::from_ptr(eval_host::stray_curly().cast()),
-                        source_cstr,
-                    );
-                    return 0;
-                }
+        let key = crate::keycodes::reovim_find_special_key(
+            &mut end,
+            bytes.len(),
+            &mut modifiers,
+            flags,
+            ptr::null_mut(),
+        );
+        (key != 0).then(|| end.offset_from(bytes.as_ptr()) as usize)
+    }
+}
+
+/// Appends the key code of the `<Key>` at the start of `bytes`; returns its length in the source.
+fn push_special_key(bytes: &[u8], out: &mut Vec<u8>) -> Option<usize> {
+    let mut end = bytes.as_ptr();
+    let mut code = [0u8; 32];
+    let flags = special_key_scan_flags(&bytes[1..]);
+    // SAFETY: as in `special_key_len`; a key code needs far less than 32 bytes.
+    let (len, used) = unsafe {
+        let len = crate::keycodes::reovim_trans_special(
+            &mut end,
+            bytes.len(),
+            code.as_mut_ptr(),
+            flags,
+            false,
+            ptr::null_mut(),
+        );
+        (len as usize, end.offset_from(bytes.as_ptr()) as usize)
+    };
+    out.extend_from_slice(&code[..len]);
+    (len != 0).then_some(used)
+}
+
+/// `"text"`, or with `interpolate` the part of `$"text{expr}"` up to the next `{` or the end.
+pub(super) fn eval_string(
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    evaluate: bool,
+    interpolate: bool,
+) -> bool {
+    let source = cursor.bytes();
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let off = usize::from(!interpolate);
+    let mut idx = off;
+    while idx < source.len() && source[idx] != b'"' {
+        let b = source[idx];
+        if b == b'\\' && idx + 1 < source.len() {
+            idx += 1;
+            if source[idx] == b'<'
+                && let Some(len) = special_key_len(&source[idx..])
+            {
+                idx += len.saturating_sub(1);
             }
-            let step = cluster_len_slice_bytes(&source_bytes[idx..], arabic);
-            idx += step;
+        } else if interpolate && matches!(b, b'{' | b'}') {
+            if b == b'{' && source.get(idx + 1) != Some(&b'{') {
+                break;
+            }
+            idx += 1;
+            if b == b'}' && source.get(idx) != Some(&b'}') {
+                safe_tv::emit_string_error(STRAY_CURLY, cursor.rest());
+                return false;
+            }
         }
-        if !is_valid_string_terminator(source_bytes, idx, interpolate) {
-            safe_tv::emit_string_error(c"E114: Missing quote: %s", source_cstr);
-            return 0;
-        }
-        if !evaluate {
-            *arg = source.add(idx + off);
-            return 1;
-        }
-        let mut out = Vec::with_capacity(idx.saturating_sub(off));
-        let mut pos = off;
-        while pos < source_bytes.len() && source_bytes[pos] != b'"' {
-            let b = source_bytes[pos];
-            if b == b'\\' {
+        idx += cluster_len_slice_bytes(&source[idx..], arabic);
+    }
+    if !is_valid_string_terminator(source, idx, interpolate) {
+        safe_tv::emit_string_error(c"E114: Missing quote: %s", cursor.rest());
+        return false;
+    }
+    if !evaluate {
+        cursor.advance(idx + off);
+        return true;
+    }
+    let mut out = Vec::with_capacity(idx.saturating_sub(off));
+    let mut pos = off;
+    while pos < source.len() && source[pos] != b'"' {
+        match source[pos] {
+            b'\\' => {
                 pos += 1;
-                if let Some(consumed) = decode_string_backslash_escape(&source_bytes[pos..], &mut out)
+                if let Some(consumed) = decode_string_backslash_escape(&source[pos..], &mut out) {
+                    pos += consumed;
+                    continue;
+                }
+                if source[pos] == b'<'
+                    && let Some(consumed) = push_special_key(&source[pos..], &mut out)
                 {
                     pos += consumed;
-                } else if source_bytes[pos] == b'<' {
-                    let flags = special_key_scan_flags(&source_bytes[pos + 1..]);
-                    let mut cursor = source.add(pos).cast_const();
-                    let mut special = [0u8; 32];
-                    let n = crate::keycodes::reovim_trans_special(
-                        &mut cursor,
-                        source_bytes.len() - pos,
-                        special.as_mut_ptr(),
-                        flags,
-                        false,
-                        ptr::null_mut(),
-                    );
-                    pos = cursor.offset_from(source) as usize;
-                    if n != 0 {
-                        out.extend_from_slice(&special[..n as usize]);
-                    } else {
-                        let step = cluster_len_slice_bytes(&source_bytes[pos..], arabic);
-                        out.extend_from_slice(&source_bytes[pos..pos + step]);
-                        pos += step;
-                    }
-                } else {
-                    let step = cluster_len_slice_bytes(&source_bytes[pos..], arabic);
-                    out.extend_from_slice(&source_bytes[pos..pos + step]);
-                    pos += step;
+                    continue;
                 }
-            } else {
-                if interpolate && matches!(b, b'{' | b'}') {
-                    if b == b'{' && source_bytes.get(pos + 1) != Some(&b'{') {
-                        break;
-                    }
-                    pos += 1;
-                }
-                let step = cluster_len_slice_bytes(&source_bytes[pos..], arabic);
-                out.extend_from_slice(&source_bytes[pos..pos + step]);
-                pos += step;
             }
+            b'{' if interpolate && source.get(pos + 1) != Some(&b'{') => break,
+            b'{' | b'}' if interpolate => pos += 1,
+            _ => {}
         }
-        safe_tv::set_string_bytes(&mut *ret, &out);
-        if source_bytes.get(pos) == Some(&b'"') && !interpolate {
-            pos += 1;
-        }
-        *arg = source.add(pos);
-        1
+        let step = cluster_len_slice_bytes(&source[pos..], arabic);
+        out.extend_from_slice(&source[pos..pos + step]);
+        pos += step;
     }
-});
+    safe_tv::set_string_bytes(ret, &out);
+    if source.get(pos) == Some(&b'"') && !interpolate {
+        pos += 1;
+    }
+    cursor.advance(pos);
+    true
+}
 /// Pure Safe Rust option scope prefix parser (`g:` -> `(2, 1)`, `l:` -> `(2, 2)`, else `(0, 0)`).
 #[inline]
 pub fn parse_option_scope_prefix(bytes: &[u8]) -> (usize, i32) {
@@ -827,78 +845,122 @@ pub fn parse_option_scope_prefix(bytes: &[u8]) -> (usize, i32) {
     }
 }
 
-parser!(find_option_var_end, (e, arg: *mut *const u8, index: *mut i32, flags: *mut i32) -> *const u8, {
-    // SAFETY: `*arg` points to a NUL-terminated option expression starting with `&` or `+`.
+/// An option in an expression: `&name`, `&g:name` or `&l:name` (also with `+` for exists()).
+struct OptionName<'a> {
+    name: &'a [u8],
+    /// Index in the option table, [`INVALID_OPTION`] when there is no such option.
+    index: i32,
+    /// Which value is meant: `0` the effective one, else the global or the local one.
+    scope: i32,
+}
+
+/// Reads the option at the cursor; `None` leaves the cursor in place when no name follows.
+fn read_option_name<'a>(cursor: &mut Cursor<'a>) -> Option<OptionName<'a>> {
+    let mut end = *cursor;
+    end.advance(1);
+    let (skip, scope) = parse_option_scope_prefix(end.bytes());
+    end.advance(skip);
+    let start = end;
+    let first = start.rest().as_ptr().cast::<u8>();
+    let mut index = 0;
+    // SAFETY: `first` starts a NUL-terminated string; the end found is NULL or inside it.
+    let len = unsafe {
+        let last = crate::options::reovim_find_option_end(first, &mut index);
+        (!last.is_null()).then(|| last.offset_from(first) as usize)
+    }?;
+    end.advance(len);
+    *cursor = end;
+    Some(OptionName {
+        name: end.since(start),
+        index,
+        scope,
+    })
+}
+
+/// # Safety
+/// `*arg` points to `&` or `+` in a NUL-terminated string; `index` and `flags` are writable.
+pub unsafe extern "C-unwind" fn reovim_find_option_var_end(
+    arg: *mut *const u8,
+    index: *mut i32,
+    flags: *mut i32,
+) -> *const u8 {
+    // SAFETY: forwarded from the caller.
     unsafe {
-        let _ = e;
-        let base = (*arg).add(1);
-        let bytes = core::ffi::CStr::from_ptr(base.cast()).to_bytes();
-        let (skip, scope_flags) = parse_option_scope_prefix(bytes);
-        *flags = scope_flags;
-        let p = base.add(skip);
-        let end = crate::options::reovim_find_option_end(p, index);
-        if !end.is_null() {
-            *arg = p;
-        }
+        let mut cursor = Cursor::new(CStr::from_ptr((*arg).cast()));
+        let Some(option) = read_option_name(&mut cursor) else {
+            return ptr::null();
+        };
+        *index = option.index;
+        *flags = option.scope;
+        let end = (*arg).add(cursor.pos());
+        *arg = end.sub(option.name.len());
         end
     }
-});
-parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -> i32, {
-    // SAFETY: `*arg` points to a NUL-terminated option expression; `ret` is NULL or writable.
-    unsafe {
-        let working = **arg == b'+';
-        let mut index = 0;
-        let mut flags = 0;
-        let end = find_option_var_end(e, arg, &mut index, &mut flags).cast_mut();
-        if end.is_null() {
-            if !ret.is_null() {
-                safe_tv::emit_string_error(
-                    c"E112: Option name missing: %s",
-                    core::ffi::CStr::from_ptr((*arg).cast()),
-                );
-            }
-            return 0;
+}
+
+/// The value of an option, `ret` being `None` when only its existence matters.
+pub(super) fn eval_option(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: Option<&mut Value>,
+    evaluate: bool,
+) -> bool {
+    let working = cursor.peek() == b'+';
+    let Some(OptionName { name, index, scope }) = read_option_name(cursor) else {
+        if ret.is_some() {
+            safe_tv::emit_string_error(c"E112: Option name missing: %s", cursor.rest());
         }
-        if !evaluate {
-            *arg = end;
-            return 1;
-        }
-        // The option services take a whole NUL-terminated name, the source goes on after it.
-        let name = concat_cstr_bytes(
-            core::slice::from_raw_parts(*arg, end.offset_from(*arg) as usize),
-            b"",
-        );
-        let tty = crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(
-            name.as_ptr(),
-        );
-        let mut result = 1;
-        if index == INVALID_OPTION && !tty {
-            if !ret.is_null() {
-                safe_tv::emit_string_error(
-                    c"E113: Unknown option: %s",
-                    CStr::from_ptr(name.as_ptr().cast()),
-                );
-            }
-            result = 0;
-        } else if let Some(ret_ref) = ret.as_mut() {
-            let value = if tty {
-                core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                    crate::options::reovim_get_tty_option(name.as_ptr()),
-                )
-            } else {
-                core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                    crate::options::reovim_get_option_value(index, flags),
-                )
-            };
-            debug_assert!(value.kind != -1);
-            *ret_ref = optval_as_tv(e, value, true);
-        } else if working && !tty && super::retired::hosts::is_option_hidden(index) {
-            result = 0;
-        }
-        *arg = end;
-        result
+        return false;
+    };
+    if !evaluate {
+        return true;
     }
-});
+    let Ok(name) = CString::new(name) else {
+        return false;
+    };
+    // SAFETY: `name` is NUL-terminated.
+    let tty = unsafe {
+        crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(
+            name.as_ptr().cast(),
+        )
+    };
+    if index == INVALID_OPTION && !tty {
+        if ret.is_some() {
+            safe_tv::emit_string_error(c"E113: Unknown option: %s", &name);
+        }
+        return false;
+    }
+    let Some(ret) = ret else {
+        // SAFETY: `index` is a valid option index here unless `tty`.
+        return !(working && !tty && unsafe { super::retired::hosts::is_option_hidden(index) });
+    };
+    // SAFETY: `name`/`index` were just resolved; both option value types share one C layout.
+    *ret = unsafe {
+        let value = core::mem::transmute::<crate::options::OptionValue, OptionValue>(if tty {
+            crate::options::reovim_get_tty_option(name.as_ptr().cast())
+        } else {
+            crate::options::reovim_get_option_value(index, scope)
+        });
+        debug_assert!(value.kind != -1);
+        optval_as_tv(e, value, true)
+    };
+    true
+}
+
+/// # Safety
+/// `*arg` points to `&` or `+` in a NUL-terminated string; `ret` is NULL or writable.
+pub unsafe extern "C-unwind" fn reovim_eval_option(
+    arg: *mut *const u8,
+    ret: *mut Value,
+    evaluate: bool,
+) -> i32 {
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        with_cursor(arg.cast(), |cursor| {
+            i32::from(eval_option(&fresh_frame(), cursor, ret.as_mut(), evaluate))
+        })
+    }
+}
 /// Pure Safe Rust parser for `.key` dictionary subscript syntax (`rest` begins immediately after `.`).
 /// Returns `Some((key_len, after_ws_offset))` when at least one valid dictionary key byte is present.
 #[inline]
@@ -1660,40 +1722,39 @@ fn watched(dict: Option<&Dict>) -> bool {
     };
     !ptr::eq(dict.watchers.next.cast_const(), &dict.watchers)
 }
-parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate: bool) -> *mut u8, {
-    // SAFETY: `source` points to `{` in a NUL-terminated string; `array` is a live byte `GArray`.
-    unsafe {
-        let start = whitespace(source.add(1));
-        let mut end = start;
-        if *start == 0 {
-            safe_tv::emit_string_error(
-                c"E1279: Missing '}': %s",
-                core::ffi::CStr::from_ptr(source.cast()),
-            );
-            return ptr::null_mut();
-        }
-        if skip_expr(e, &mut end, ptr::null_mut()) == 0 {
-            return ptr::null_mut();
-        }
-        end = whitespace(end);
-        if *end != b'}' {
-            safe_tv::emit_string_error(
-                c"E1279: Missing '}': %s",
-                core::ffi::CStr::from_ptr(source.cast()),
-            );
-            return ptr::null_mut();
-        }
-        if evaluate {
-            let expr = core::slice::from_raw_parts(start, end.offset_from(start) as usize);
-            let result = CString::new(expr).ok().and_then(|expr| eval_to_string(e, &expr));
-            let Some(value) = result.as_ref().and_then(OwnedXString::as_cstr) else {
-                return ptr::null_mut();
-            };
-            append_garray(&mut *array, value.to_bytes());
-        }
-        end.add(1)
+/// Appends the string value of the `{expr}` at the cursor to `out` and moves behind the `}`.
+/// On failure the error is reported and the cursor stays at the `{`.
+pub(super) fn eval_interp_expr(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    out: &mut Vec<u8>,
+    evaluate: bool,
+) -> bool {
+    let mut end = *cursor;
+    end.advance_white(1);
+    let start = end;
+    let opened = start.peek() != 0;
+    if opened && !skip_expression(e, &mut end) {
+        return false;
     }
-});
+    end.skip_white();
+    if !opened || end.peek() != b'}' {
+        safe_tv::emit_string_error(c"E1279: Missing '}': %s", cursor.rest());
+        return false;
+    }
+    if evaluate {
+        let value = CString::new(end.since(start))
+            .ok()
+            .and_then(|expr| eval_to_string(e, &expr));
+        let Some(value) = value.as_ref().and_then(OwnedXString::as_cstr) else {
+            return false;
+        };
+        out.extend_from_slice(value.to_bytes());
+    }
+    end.advance(1);
+    *cursor = end;
+    true
+}
 /// Pure Safe Rust classification of the next chunk in an interpolated string.
 #[derive(Debug, PartialEq, Eq)]
 enum InterpScan<'a> {
@@ -1730,54 +1791,42 @@ fn scan_interp_chunk(bytes: &[u8]) -> InterpScan<'_> {
     }
 }
 
-parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
-    // SAFETY: `source` is a NUL-terminated mutable string.
-    unsafe {
-        let mut array = OwnedByteGArray::new(80);
-        let total_len = CStr::from_ptr(source.cast()).to_bytes().len();
-        let mut offset = 0usize;
-        while offset < total_len {
-            let chunk = {
-                let rest = core::slice::from_raw_parts(source.add(offset), total_len - offset);
-                match scan_interp_chunk(rest) {
-                    InterpScan::Literal(lit) => {
-                        array.append(lit);
-                        break;
-                    }
-                    InterpScan::Escaped {
-                        prefix,
-                        next_offset,
-                    } => {
-                        array.append(prefix);
-                        offset += next_offset;
-                        continue;
-                    }
-                    InterpScan::StrayCurly => {
-                        safe_tv::emit_string_error(
-                            CStr::from_ptr(eval_host::stray_curly().cast()),
-                            CStr::from_ptr(source.cast()),
-                        );
-                        return ptr::null_mut();
-                    }
-                    InterpScan::Expr {
-                        prefix,
-                        expr_offset,
-                    } => {
-                        array.append(prefix);
-                        offset + expr_offset
-                    }
-                }
-            };
-            let next_ptr = eval_one_expr_in_str(e, source.add(chunk), array.as_mut_ptr(), true);
-            if next_ptr.is_null() {
-                return ptr::null_mut();
+/// Replaces the `{expr}` parts of a heredoc line; `None` when one failed (which it has reported).
+pub(super) fn eval_all_expr_in_str(text: &CStr) -> Option<Vec<u8>> {
+    let frame = fresh_frame();
+    let mut cursor = Cursor::new(text);
+    let mut out = Vec::new();
+    while cursor.peek() != 0 {
+        match scan_interp_chunk(cursor.bytes()) {
+            InterpScan::Literal(rest) => {
+                out.extend_from_slice(rest);
+                break;
             }
-            offset = next_ptr.offset_from(source) as usize;
+            InterpScan::Escaped {
+                prefix,
+                next_offset,
+            } => {
+                out.extend_from_slice(prefix);
+                cursor.advance(next_offset);
+            }
+            InterpScan::StrayCurly => {
+                safe_tv::emit_string_error(STRAY_CURLY, text);
+                return None;
+            }
+            InterpScan::Expr {
+                prefix,
+                expr_offset,
+            } => {
+                out.extend_from_slice(prefix);
+                cursor.advance(expr_offset);
+                if !eval_interp_expr(&frame, &mut cursor, &mut out, true) {
+                    return None;
+                }
+            }
         }
-        array.append(b"\0");
-        array.into_raw()
     }
-});
+    Some(out)
+}
 
 /// Pure Safe Rust predicate checking whether `next_byte` is an allowed terminator in `endchars`.
 #[inline]
@@ -2157,7 +2206,7 @@ parser!(var_exists, (e, source: *const u8) -> bool, {
     unsafe {
         let mut arg = source;
         let mut owned = OwnedXString::null();
-        let len = get_name_len(e, &mut arg, owned.slot_mut(), true, false);
+        let len = reovim_get_name_len(&mut arg, owned.slot_mut(), true, false);
         let mut result = false;
         if len > 0 {
             let name = if owned.is_null() {
@@ -3568,9 +3617,6 @@ parser_export!(eval7, reovim_eval7, (arg: *mut *mut u8, ret: *mut Value, context
 parser_export!(eval_func, reovim_eval_func, (arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, len: i32, ret: *mut Value, flags: i32, base: *mut Value) -> i32);
 parser_export!(eval_lambda, reovim_eval_lambda, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
 parser_export!(eval_lit_dict, reovim_eval_lit_dict, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32);
-parser_export!(eval_string, reovim_eval_string, (arg: *mut *mut u8, ret: *mut Value, evaluate: bool, interpolate: bool) -> i32);
-parser_export!(find_option_var_end, reovim_find_option_var_end, (arg: *mut *const u8, index: *mut i32, flags: *mut i32) -> *const u8);
-parser_export!(eval_option, reovim_eval_option, (arg: *mut *const u8, ret: *mut Value, evaluate: bool) -> i32);
 parser_export!(eval_index, reovim_eval_index, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
 parser_export!(eval_index_inner, reovim_eval_index_inner, (ret: *mut Value, range: bool, first: *mut Value, second: *mut Value, exclusive: bool, key: *const u8, keylen: isize, verbose: bool) -> i32);
 parser_export!(handle_subscript, reovim_handle_subscript, (arg: *mut *const u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
@@ -3580,8 +3626,6 @@ parser_export!(get_v_event, reovim_get_v_event, (saved: *mut SavedEvent) -> *mut
 parser_export!(restore_v_event, reovim_restore_v_event, (event: *mut Dict, saved: *mut SavedEvent) -> ());
 parser_export!(eval_expr_ext, reovim_eval_expr_ext, (source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value);
 parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
-parser_export!(eval_one_expr_in_str, reovim_eval_one_expr_in_str, (source: *mut u8, array: *mut GArray, evaluate: bool) -> *mut u8);
-parser_export!(eval_all_expr_in_str, reovim_eval_all_expr_in_str, (source: *mut u8) -> *mut u8);
 parser_export!(ex_let_env, reovim_ex_let_env, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
 parser_export!(ex_let_register, reovim_ex_let_register, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
 parser_export!(do_unlet_var, reovim_do_unlet_var, (value: *mut LValue, name_end: *mut u8, command: *mut c_void, _deep: i32) -> i32);
@@ -3677,7 +3721,7 @@ parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalA
             *arg = lua.add(lua_len);
             lua_len as i32
         } else {
-            let n = get_name_len(e, arg.cast(), alias.slot_mut(), evaluate, true);
+            let n = reovim_get_name_len(arg.cast(), alias.slot_mut(), evaluate, true);
             if !alias.is_null() {
                 name = alias.as_mut_ptr();
             }

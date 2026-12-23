@@ -907,6 +907,16 @@ fn str2nr_compute(
     Some((pre, offset, signed, value, overflowed))
 }
 
+/// Reads the number literal at the start of `bytes`: decimal, `0x`, `0b`, `0o` or legacy octal,
+/// clamped to the `i64` range. Returns the value and its length, `None` when no number stands
+/// there or a letter or digit follows it directly.
+#[inline]
+pub fn number_literal(bytes: &[u8]) -> Option<(i64, usize)> {
+    const BIN_OCT_HEX_OOCT: i32 = 1 | 2 | 4 | 8;
+    let (_, len, value, ..) = str2nr_compute(bytes, BIN_OCT_HEX_OOCT, true, true)?;
+    (len > 0).then_some((value, len))
+}
+
 /// # Safety
 /// p satisfies vim_str2nr's terminated/prefix lookahead contract. Optional output
 /// pointers are writable; outputs/overflow retain their original write ordering.

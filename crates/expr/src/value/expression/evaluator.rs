@@ -6,6 +6,7 @@ use crate::value::expression::safe_tv;
 use crate::value::{DictMut, DictRef, ListMut, ValueMut, ValueRef, duplicate_bytes};
 use core::ffi::CStr;
 use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
+use source::{Cursor, Name, NameError, with_cursor};
 use std::ffi::CString;
 pub mod buffer_builtins;
 pub mod capture;
@@ -39,6 +40,7 @@ mod scoped_vars;
 pub mod screen_builtins;
 pub mod search_builtins;
 pub mod services;
+mod source;
 pub mod spell_builtins;
 pub mod syntax_builtins;
 pub mod system;
@@ -658,6 +660,9 @@ fn cluster_at(base: &CStr, offset: usize) -> usize {
 }
 
 use crate::text::reovim_text_skipwhite as whitespace;
+const INVALID_EXPRESSION: &CStr = c"E15: Invalid expression: \"%s\"";
+const TRAILING_CHARACTERS: &CStr = c"E488: Trailing characters: %s";
+const STRAY_CURLY: &CStr = c"E1278: Stray '}' without a matching '{': %s";
 #[inline]
 fn is_evaluating(arg: Option<&EvalArg>) -> bool {
     arg.is_some_and(|a| a.flags & 1 != 0)
@@ -1258,42 +1263,48 @@ fn check_can_index_val(ret: &Value, evaluate: bool, verbose: bool) -> i32 {
     }
     0
 }
-unsafe fn eval_env_var(
-    e: &EvaluatorFrame,
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    evaluate: i32,
-) -> i32 {
-    // SAFETY: `*arg` starts at `$` in a NUL-terminated string; the services read an owned name.
-    unsafe {
-        let dollar = *arg;
-        *arg = (*arg).add(1);
-        let len = get_env_len(&e.expression, arg.cast());
-        if evaluate != 0 {
-            if len == 0 {
-                return 0;
-            }
-            let reference = parser::concat_cstr_bytes(
-                b"$",
-                core::slice::from_raw_parts(dollar.add(1), len as usize),
-            );
-            let mut string = eval_host::getenv(reference[1..].as_ptr());
-            if string.is_null() || *string == 0 {
-                crate::allocation::xfree(string.cast());
-                string =
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(
-                        reference.as_ptr(),
-                    );
-                if !string.is_null() && *string == b'$' {
-                    crate::allocation::xfree(string.cast());
-                    string = ptr::null_mut();
-                }
-            }
-            ValueMut::from_value(&mut *ret).set_owned_string(string);
-            (*ret).lock = 0;
-        }
-        1
+/// The value of the environment variable in `reference` (`$NAME`), null when it is not set.
+fn env_value(reference: &CStr) -> userfunc::OwnedXString {
+    // SAFETY: `reference` is NUL-terminated; the result is NULL or an owned C string.
+    let value = userfunc::OwnedXString::from_raw(unsafe {
+        eval_host::getenv(reference[1..].as_ptr().cast())
+    });
+    if value.as_cstr().is_some_and(|v| !v.is_empty()) {
+        return value;
     }
+    // SAFETY: as above; expansion returns the reference itself when it finds nothing.
+    let expanded = userfunc::OwnedXString::from_raw(unsafe {
+        crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(
+            reference.as_ptr().cast(),
+        )
+    });
+    if expanded
+        .as_cstr()
+        .is_some_and(|v| v.to_bytes().starts_with(b"$"))
+    {
+        userfunc::OwnedXString::null()
+    } else {
+        expanded
+    }
+}
+/// `$NAME`.
+fn eval_env_var(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
+    let start = *cursor;
+    cursor.advance(1);
+    cursor.advance(env_name_len(cursor.bytes()));
+    if !evaluate {
+        return true;
+    }
+    let reference = cursor.since(start);
+    if reference.len() == 1 {
+        return false;
+    }
+    let Ok(reference) = CString::new(reference) else {
+        return false;
+    };
+    ValueMut::from_value(ret).set_owned_string(env_value(&reference).into_raw());
+    ret.lock = 0;
+    true
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NumberLiteralPrefix {
@@ -1320,85 +1331,69 @@ fn classify_number_literal(bytes: &[u8], want_string: bool) -> NumberLiteralPref
     }
 }
 
-unsafe fn eval_number(
-    e: &EvaluatorFrame,
-    arg: *mut *mut u8,
-    ret: *mut Value,
+/// A Number, Float or `0z` Blob literal; `want_string` reads `1.2` as the start of a concatenation.
+fn eval_number(
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
     evaluate: bool,
     want_string: bool,
-) -> i32 {
-    // SAFETY: strict float grammar and blob hex pairs preserve failure/advance semantics.
-    unsafe {
-        let bytes = core::ffi::CStr::from_ptr((*arg).cast()).to_bytes();
-        match classify_number_literal(bytes, want_string) {
-            NumberLiteralPrefix::Float => {
-                let mut f = 0.0;
-                *arg = (*arg).add(string2float(&e.expression, *arg, &mut f));
-                if evaluate {
-                    safe_tv::set_float(&mut *ret, f);
-                }
-            }
-            NumberLiteralPrefix::BlobHex => match parse_blob_hex_literal(&bytes[2..], evaluate) {
-                None => {
-                    if evaluate {
-                        safe_tv::emit_error(
-                            c"E973: Blob literal should have an even number of hex characters",
-                        );
-                    }
-                    return 0;
-                }
-                Some((decoded, consumed)) => {
-                    if evaluate {
-                        let blob = (*ret).alloc_blob();
-                        if let Ok(len) = i32::try_from(decoded.len())
-                            && len > 0
-                        {
-                            garray::grow(ptr::addr_of_mut!(blob.array), len);
-                            blob.array.len = len;
-                            safe_tv::blob_bytes_mut(blob).copy_from_slice(&decoded);
-                        }
-                    }
-                    *arg = (*arg).add(2 + consumed);
-                }
-            },
-            NumberLiteralPrefix::SingleDigit(digit) => {
-                // No prefix, separator or overflow is possible for a single decimal digit.
-                if evaluate {
-                    ValueMut::from_value(&mut *ret).set_number(digit);
-                }
-                *arg = (*arg).add(1);
-            }
-            NumberLiteralPrefix::General => {
-                let mut len = 0;
-                let mut n = 0;
-                crate::text::reovim_text_str2nr(
-                    *arg,
-                    ptr::null_mut(),
-                    &mut len,
-                    15,
-                    &mut n,
-                    ptr::null_mut(),
-                    0,
-                    true,
-                    ptr::null_mut(),
-                );
-                if len == 0 {
-                    if evaluate {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            eval_host::invexpr(),
-                            *arg,
-                        );
-                    }
-                    return 0;
-                }
-                *arg = (*arg).add(len as usize);
-                if evaluate {
-                    ValueMut::from_value(&mut *ret).set_number(n);
-                }
+) -> bool {
+    let bytes = cursor.bytes();
+    match classify_number_literal(bytes, want_string) {
+        NumberLiteralPrefix::Float => {
+            let (value, len) = read_float(cursor.rest());
+            cursor.advance(len);
+            if evaluate {
+                safe_tv::set_float(ret, value);
             }
         }
-        1
+        NumberLiteralPrefix::BlobHex => {
+            let Some((decoded, consumed)) = parse_blob_hex_literal(&bytes[2..], evaluate) else {
+                if evaluate {
+                    safe_tv::emit_error(
+                        c"E973: Blob literal should have an even number of hex characters",
+                    );
+                }
+                return false;
+            };
+            if evaluate {
+                parser::append_garray(&mut ret.alloc_blob().array, &decoded);
+            }
+            cursor.advance(2 + consumed);
+        }
+        NumberLiteralPrefix::SingleDigit(digit) => {
+            // No prefix, separator or overflow is possible for a single decimal digit.
+            if evaluate {
+                ValueMut::from_value(ret).set_number(digit);
+            }
+            cursor.advance(1);
+        }
+        NumberLiteralPrefix::General => {
+            let Some((number, len)) = crate::text::number_literal(bytes) else {
+                if evaluate {
+                    safe_tv::emit_string_error(INVALID_EXPRESSION, cursor.rest());
+                }
+                return false;
+            };
+            cursor.advance(len);
+            if evaluate {
+                ValueMut::from_value(ret).set_number(number);
+            }
+        }
     }
+    true
+}
+/// Moves over one expression without evaluating it.
+fn skip_expression(e: &EvaluatorFrame, cursor: &mut Cursor<'_>) -> bool {
+    let start = cursor.rest().as_ptr().cast_mut().cast::<u8>();
+    let mut end = start;
+    // SAFETY: `end` stays inside the NUL-terminated text, which skipping only reads.
+    let (parsed, len) = unsafe {
+        let parsed = skip_expr(e, &mut end, ptr::null_mut());
+        (parsed, end.offset_from(start) as usize)
+    };
+    cursor.advance(len);
+    parsed != 0
 }
 evaluation!(skip_expr, reovim_skip_expr, (e, arg: *mut *mut u8, context: *mut EvalArg) -> i32, {
     // SAFETY: parsing receives NULL context but preserves the caller's flag storage.
@@ -1584,44 +1579,37 @@ fn parse_lit_string_cstr(input: &CStr, evaluate: bool, interpolate: bool) -> Lit
     }
 }
 
-unsafe fn eval_lit_string(
-    _e: &EvaluatorFrame,
-    arg: *mut *mut u8,
-    ret: *mut Value,
+/// `'text'`, or with `interpolate` the part of `$'text{expr}'` up to the next `{` or the end.
+fn eval_lit_string(
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
     evaluate: bool,
     interpolate: bool,
-) -> i32 {
-    // SAFETY: `*arg` is a valid NUL-terminated string and `ret` is writable when `evaluate` is true.
-    unsafe {
-        let input = CStr::from_ptr((*arg).cast());
-        match parse_lit_string_cstr(input, evaluate, interpolate) {
-            LitStringOutcome::StrayCurly => {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    eval_host::stray_curly(),
-                    *arg,
-                );
-                0
+) -> bool {
+    let input = cursor.rest();
+    match parse_lit_string_cstr(input, evaluate, interpolate) {
+        LitStringOutcome::StrayCurly => {
+            safe_tv::emit_string_error(STRAY_CURLY, input);
+            false
+        }
+        LitStringOutcome::MissingQuote => {
+            safe_tv::emit_string_error(c"E115: Missing quote: %s", input);
+            false
+        }
+        LitStringOutcome::Parsed {
+            consumed,
+            start,
+            end,
+            unescaped,
+        } => {
+            if evaluate {
+                let bytes = unescaped
+                    .as_deref()
+                    .unwrap_or(&input.to_bytes()[start..end]);
+                safe_tv::set_string_bytes(ret, bytes);
             }
-            LitStringOutcome::MissingQuote => {
-                safe_tv::emit_string_error(c"E115: Missing quote: %s", input);
-                0
-            }
-            LitStringOutcome::Parsed {
-                consumed,
-                start,
-                end,
-                unescaped,
-            } => {
-                if evaluate {
-                    let bytes = match &unescaped {
-                        Some(v) => v.as_slice(),
-                        None => &input.to_bytes()[start..end],
-                    };
-                    safe_tv::set_string_bytes(&mut *ret, bytes);
-                }
-                *arg = (*arg).add(consumed);
-                1
-            }
+            cursor.advance(consumed);
+            true
         }
     }
 }
@@ -1682,6 +1670,16 @@ unsafe fn eval_list(
         1
     }
 }
+/// The unquoted key of a `#{key: value}` entry.
+fn read_literal_key(cursor: &mut Cursor<'_>, key: &mut Value) -> bool {
+    let bytes = cursor.bytes();
+    let Some((len, next)) = scan_literal_key_bytes(bytes) else {
+        return false;
+    };
+    safe_tv::set_string_bytes(key, &bytes[..len]);
+    cursor.advance(next);
+    true
+}
 unsafe fn eval_dict(
     e: &EvaluatorFrame,
     arg: *mut *mut u8,
@@ -1708,7 +1706,9 @@ unsafe fn eval_dict(
         let mut failed = false;
         while **arg != b'}' && **arg != 0 {
             let parsed = if literal {
-                get_literal_key(&e.expression, arg, &mut keytv)
+                i32::from(with_cursor(arg, |cursor| {
+                    read_literal_key(cursor, &mut keytv)
+                }))
             } else {
                 eval1(e, arg, &mut keytv, context)
             };
@@ -1797,48 +1797,58 @@ unsafe fn eval_dict(
         1
     }
 }
-evaluation!(eval_interp_string, reovim_eval_interp_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool) -> i32, {
-    // SAFETY: segments own strings until appended; preserve C's final OK even after a segment diagnostic.
-    unsafe {
-        let mut ga = empty_byte_garray(80);
-        *arg = (*arg).add(1);
-        let quote = **arg;
-        *arg = (*arg).add(1);
-        let mut result;
-        loop {
-            let mut tv = empty_value();
-            result = if quote == b'"' {
-                parser::eval_string(e, arg, &mut tv, evaluate, true)
-            } else {
-                eval_lit_string(e, arg, &mut tv, evaluate, true)
-            };
-            if result == 0 {
-                break;
-            }
-            if evaluate {
-                let s = tv.data.string;
-                garray::concat(&mut ga, s, garray::string_len(s));
-                TypvalMut::from_mut(&mut tv).clear();
-            }
-            if **arg != b'{' {
-                *arg = (*arg).add(1);
-                break;
-            }
-            let next = eval_host::interp_expr(*arg, &mut ga, evaluate);
-            if next.is_null() {
-                result = 0;
-                break;
-            }
-            *arg = next;
+/// `$"text{expr}"` or `$'text{expr}'`. A failing part has reported its error; the parts before it
+/// are the value, and the parser goes on at the `{`, as in C.
+fn eval_interp_string(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    evaluate: bool,
+) {
+    let double_quoted = cursor.peek_at(1) == b'"';
+    cursor.advance(2);
+    let mut out = Vec::new();
+    loop {
+        let mut part = empty_value();
+        let parsed = if double_quoted {
+            parser::eval_string(cursor, &mut part, evaluate, true)
+        } else {
+            eval_lit_string(cursor, &mut part, evaluate, true)
+        };
+        if !parsed {
+            break;
         }
-        (*ret).kind = STRING;
-        if result != 0 && evaluate {
-            garray::reovim_ga_append(&mut ga, 0);
+        out.extend_from_slice(TypvalRef::from_ref(&part).as_str_bytes().unwrap_or(b""));
+        TypvalMut::from_mut(&mut part).clear();
+        if cursor.peek() != b'{' {
+            cursor.advance(1);
+            break;
         }
-        (*ret).data.string = ga.data;
-        1
+        if !parser::eval_interp_expr(e, cursor, &mut out, evaluate) {
+            break;
+        }
     }
-});
+    if evaluate {
+        safe_tv::set_string_bytes(ret, &out);
+    } else {
+        ValueMut::from_value(ret).set_owned_string(ptr::null_mut());
+    }
+}
+/// # Safety
+/// `*arg` points to `$"` or `$'` in a NUL-terminated string and `ret` is writable.
+pub unsafe extern "C-unwind" fn reovim_eval_interp_string(
+    arg: *mut *mut u8,
+    ret: *mut Value,
+    evaluate: bool,
+) -> i32 {
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        with_cursor(arg, |cursor| {
+            eval_interp_string(&EvaluatorFrame::new(), cursor, &mut *ret, evaluate);
+        });
+    }
+    1
+}
 fn eval_expr_callable(
     e: &EvaluatorFrame,
     expr: &Value,
@@ -3037,48 +3047,90 @@ pub fn plain_name_length_bytes(bytes: &[u8]) -> Option<usize> {
     }
 }
 
-evaluation!(get_name_len, reovim_get_name_len, (e, arg: *mut *const u8, alias: *mut *mut u8, evaluate: bool, verbose: bool) -> i32, {
-    // SAFETY: script prefixes and temporary curly expansion preserve original pointer advancement.
+/// Reads the name at the cursor, including `<SNR>`/`s:` prefixes and `{expr}` parts, and skips
+/// the blanks after it. When not evaluating, `{expr}` parts are only skipped.
+fn read_name<'a>(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'a>,
+    evaluate: bool,
+    verbose: bool,
+) -> Result<Name<'a>, NameError> {
+    let start = *cursor;
+    let text = start.rest();
+    if text.to_bytes().starts_with(&[0x80, 253, 82]) {
+        cursor.advance(3);
+        let (len, next) = scan_id_len_bytes(cursor.bytes());
+        cursor.advance(next);
+        return Ok(Name::Source { text, len: len + 3 });
+    }
+    let prefix = parser::eval_fname_script_bytes(text.to_bytes()) as usize;
+    cursor.advance(prefix);
+    if let Some(len) = plain_name_length_bytes(cursor.bytes()) {
+        cursor.advance_white(len);
+        return Ok(Name::Source {
+            text,
+            len: prefix + len,
+        });
+    }
+    let rest = cursor.rest();
+    let span = find_name_end_bytes(rest.to_bytes_with_nul(), if prefix > 0 { 0 } else { 2 });
+    if span.expr_start.is_some() {
+        let name = if evaluate {
+            expand_curly_name(e, &text.to_bytes()[..prefix], rest.to_bytes(), span)
+                .map(Name::Expanded)
+                .ok_or(NameError::Expansion)?
+        } else {
+            Name::Source {
+                text,
+                len: prefix + span.end,
+            }
+        };
+        cursor.advance_white(span.end);
+        // An empty expansion names nothing.
+        return if name.len() == 0 {
+            Err(NameError::Missing)
+        } else {
+            Ok(name)
+        };
+    }
+    let (len, next) = scan_id_len_bytes(cursor.bytes());
+    cursor.advance(next);
+    if prefix + len > 0 {
+        return Ok(Name::Source {
+            text,
+            len: prefix + len,
+        });
+    }
+    if verbose && cursor.peek() != 0 {
+        safe_tv::emit_string_error(INVALID_EXPRESSION, cursor.rest());
+    }
+    Err(NameError::Missing)
+}
+/// # Safety
+/// `*arg` points into a NUL-terminated string and `alias` is writable.
+pub unsafe extern "C-unwind" fn reovim_get_name_len(
+    arg: *mut *const u8,
+    alias: *mut *mut u8,
+    evaluate: bool,
+    verbose: bool,
+) -> i32 {
+    // SAFETY: forwarded from the caller.
     unsafe {
         *alias = ptr::null_mut();
-        let raw_bytes = core::ffi::CStr::from_ptr((*arg).cast()).to_bytes();
-        if raw_bytes.starts_with(&[0x80, 253, 82]) {
-            *arg = (*arg).add(3);
-            return get_id_len(&e.expression, arg) + 3;
-        }
-        let mut len = parser::eval_fname_script_bytes(raw_bytes);
-        if len > 0 {
-            *arg = (*arg).add(len as usize);
-        }
-        let arg_bytes = &raw_bytes[len as usize..];
-        if let Some(plain_len) = plain_name_length_bytes(arg_bytes) {
-            len = len.wrapping_add(plain_len as i32);
-            *arg = whitespace((*arg).add(plain_len).cast_mut());
-            return len;
-        }
-        let text = CStr::from_ptr((*arg).cast());
-        let span = find_name_end_bytes(text.to_bytes_with_nul(), if len > 0 { 0 } else { 2 });
-        if span.expr_start.is_some() {
-            let after = whitespace((*arg).add(span.end).cast_mut());
-            if !evaluate {
-                *arg = after;
-                return len.wrapping_add(span.end as i32);
+        with_cursor(arg.cast(), |cursor| {
+            match read_name(&EvaluatorFrame::new(), cursor, evaluate, verbose) {
+                Ok(name) => {
+                    if name.is_expanded() {
+                        *alias = duplicate_bytes(name.as_cstr().to_bytes());
+                    }
+                    name.len() as i32
+                }
+                Err(NameError::Missing) => 0,
+                Err(NameError::Expansion) => -1,
             }
-            let prefix = &raw_bytes[..len as usize];
-            let Some(expanded) = expand_curly_name(e, prefix, text.to_bytes(), span) else {
-                return -1;
-            };
-            *alias = duplicate_bytes(expanded.as_bytes());
-            *arg = after;
-            return expanded.as_bytes().len() as i32;
-        }
-        len = len.wrapping_add(get_id_len(&e.expression, arg));
-        if len == 0 && verbose && **arg != 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(eval_host::invexpr(), *arg);
-        }
-        len
+        })
     }
-});
+}
 /// Replaces every `{expr}` of the name at the start of `text` by the value of `expr`; `span` is
 /// what [`find_name_end_bytes`] found there, `prefix` a script prefix that goes before the name.
 /// `None` when a `{` has no `}` or an expression fails (which it has reported).
@@ -3879,9 +3931,9 @@ pub(crate) fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
                 }
             }
             ExistsTarget::Option(opt) => {
-                let mut cursor = opt.as_ptr().cast::<u8>();
-                let result = parser::eval_option(&frame, &mut cursor, ptr::null_mut(), true);
-                i32::from(result != 0 && *whitespace(cursor.cast_mut()) == 0)
+                let mut cursor = Cursor::new(opt);
+                let known = parser::eval_option(&frame, &mut cursor, None, true);
+                i32::from(known && cursor.peek_after_white() == 0)
             }
             ExistsTarget::LuaFunc(name) => i32::from(
                 crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_exists(
@@ -5890,7 +5942,6 @@ pub mod eval_host {
         i32::from((0..=127).contains(&a0) && (a0 as u8).is_ascii_alphanumeric())
     }
     pub(crate) use crate::environment::reovim_vim_getenv as getenv;
-    pub(crate) use parser::reovim_eval_one_expr_in_str as interp_expr;
     pub use userfunc::reovim_user_call_func as call_func;
     pub(crate) use userfunc::reovim_user_func_ptr_unref as function_unref;
     pub(crate) use userfunc::{
