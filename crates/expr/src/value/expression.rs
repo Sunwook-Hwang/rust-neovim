@@ -123,7 +123,6 @@ pub enum CallbackKind {
     Func = 1,
     Partial = 2,
     Lua = 3,
-    Script4 = 4,
     Script5 = 5,
 }
 
@@ -135,7 +134,6 @@ impl CallbackKind {
             1 => Some(Self::Func),
             2 => Some(Self::Partial),
             3 => Some(Self::Lua),
-            4 => Some(Self::Script4),
             5 => Some(Self::Script5),
             _ => None,
         }
@@ -2173,31 +2171,57 @@ struct JoinParts {
     spans: Vec<(usize, usize)>,
 }
 
-/// Typed borrowed view over `Callback`'s union payload.
+/// The reference a `Callback` holds.
 enum CallbackView<'a> {
     None,
     Func(&'a CStr),
-    Partial(*mut Partial),
-    Lua(i32),
+    /// A partial and, when it is not a lambda, its function's name.
+    Partial(&'a Partial, Option<&'a CStr>),
     Script(crate::script::ScriptEngine, i32),
 }
 
+const NO_CALLBACK: Callback = Callback {
+    data: crate::value::CallbackPayload {
+        pointer: ptr::null_mut(),
+    },
+    kind: CallbackKind::None as i32,
+};
+
 #[inline]
 fn callback_view(cb: &Callback) -> CallbackView<'_> {
-    // SAFETY: `cb.kind` discriminates the active union member of `cb.data`.
+    // SAFETY: `cb.kind` discriminates the active union member; names are NUL-terminated and
+    // a callback keeps its partial alive.
     unsafe {
         match CallbackKind::from_raw(cb.kind) {
             Some(CallbackKind::None) => CallbackView::None,
             Some(CallbackKind::Func) => CallbackView::Func(CStr::from_ptr(cb.data.pointer.cast())),
-            Some(CallbackKind::Partial) => CallbackView::Partial(cb.data.pointer.cast()),
-            Some(CallbackKind::Lua) => CallbackView::Lua(cb.data.lua_ref),
-            Some(CallbackKind::Script4 | CallbackKind::Script5) => CallbackView::Script(
+            Some(CallbackKind::Partial) => {
+                let partial = &*cb.data.pointer.cast::<Partial>();
+                let name = (!partial.name.is_null()).then(|| CStr::from_ptr(partial.name.cast()));
+                CallbackView::Partial(partial, name)
+            }
+            Some(CallbackKind::Lua | CallbackKind::Script5) => CallbackView::Script(
                 crate::script::ScriptEngine::from_callback_kind(cb.kind).expect("script kind"),
                 cb.data.lua_ref,
             ),
             None => unreachable!(),
         }
     }
+}
+
+/// The Funcref or Partial value `cb` refers to, sharing its reference: clearing the value
+/// releases `cb`'s reference, cloning it takes a new one. `None` for other callback kinds.
+pub(crate) fn callback_funcref(cb: &Callback) -> Option<Value> {
+    let (kind, pointer) = match callback_view(cb) {
+        CallbackView::Func(name) => (FUNC, name.as_ptr().cast_mut().cast()),
+        CallbackView::Partial(p, _) => (PARTIAL, ptr::from_ref(p).cast_mut().cast()),
+        CallbackView::None | CallbackView::Script(..) => return None,
+    };
+    Some(Value {
+        kind,
+        lock: 0,
+        data: Payload { pointer },
+    })
 }
 
 fn callback_equal(one: &Callback, two: &Callback) -> bool {
@@ -2207,135 +2231,113 @@ fn callback_equal(one: &Callback, two: &Callback) -> bool {
     match (callback_view(one), callback_view(two)) {
         (CallbackView::None, CallbackView::None) => true,
         (CallbackView::Func(a), CallbackView::Func(b)) => a == b,
-        (CallbackView::Partial(a), CallbackView::Partial(b)) => a == b,
-        (CallbackView::Lua(a), CallbackView::Lua(b)) => a == b,
+        (CallbackView::Partial(a, _), CallbackView::Partial(b, _)) => ptr::eq(a, b),
         (CallbackView::Script(_, a), CallbackView::Script(_, b)) => a == b,
         _ => false,
     }
 }
 
-expression!(tv_callback_equal, reovim_tv_callback_equal, (_e, one: *const Callback, two: *const Callback) -> bool, {
+/// Drops the reference `cb` holds and leaves it empty.
+pub(crate) fn callback_release(cb: &mut Callback) {
+    let old = core::mem::replace(cb, NO_CALLBACK);
+    if let Some(mut funcref) = callback_funcref(&old) {
+        clear_val(&mut funcref);
+    } else if let CallbackView::Script(engine, id) = callback_view(&old) {
+        crate::script::free_ref(engine, id);
+    }
+}
+
+/// A second callback holding its own reference to what `src` refers to.
+fn callback_duplicate(src: &Callback) -> Callback {
+    let data = if let Some(funcref) = callback_funcref(src) {
+        let mut owned = empty_value();
+        funcref.clone_into(&mut owned);
+        // SAFETY: a Funcref's name and a Partial are both pointers in the value union.
+        let pointer = unsafe { owned.data.pointer };
+        crate::value::CallbackPayload { pointer }
+    } else if let CallbackView::Script(engine, id) = callback_view(src) {
+        crate::value::CallbackPayload {
+            lua_ref: crate::script::copy_ref(engine, id),
+        }
+    } else {
+        NO_CALLBACK.data
+    };
+    Callback {
+        data,
+        kind: src.kind,
+    }
+}
+
+/// Stores the callback in `tv` as a Funcref or Partial, or `v:null` for other kinds.
+/// The lock of `tv` is kept, as in C.
+pub(crate) fn callback_store(cb: &Callback, tv: &mut Value) {
+    let lock = tv.lock;
+    match callback_funcref(cb) {
+        Some(funcref) => funcref.clone_into(tv),
+        None => {
+            tv.kind = SPECIAL;
+            tv.data.small = 0;
+        }
+    }
+    tv.lock = lock;
+}
+
+/// # Safety
+/// `one` and `two` must point to live `Callback`s.
+pub unsafe extern "C" fn reovim_tv_callback_equal(
+    one: *const Callback,
+    two: *const Callback,
+) -> bool {
     // SAFETY: caller passes valid `Callback` pointers.
-    let (one_ref, two_ref) = unsafe { (&*one, &*two) };
-    callback_equal(one_ref, two_ref)
-});
-expression!(callback_free, reovim_callback_free, (_e, cb: *mut Callback) -> (), {
-    // SAFETY: release the active reference once, then clear kind and the pointer union member as in C.
-    unsafe {
-        match CallbackKind::from_raw((*cb).kind) {
-            Some(CallbackKind::Func) => {
-                (crate::value::typval_retired::reovim_value_func_unref)((*cb).data.pointer.cast());
-                crate::allocation::xfree((*cb).data.pointer);
-            }
-            Some(CallbackKind::Partial) => {
-                (crate::value::typval_retired::reovim_value_partial_unref)((*cb).data.pointer);
-            }
-            Some(CallbackKind::Lua) => {
-                (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!(
-                    (*cb).data.lua_ref
-                ));
-            }
-            Some(CallbackKind::Script5) => {
-                crate::script::free_ref(
-                    crate::script::ScriptEngine::from_callback_kind((*cb).kind)
-                        .expect("script kind"),
-                    (*cb).data.lua_ref,
-                );
-            }
-            _ => {}
-        }
-        (*cb).kind = CallbackKind::None as i32;
-        (*cb).data.pointer = ptr::null_mut();
-    }
-});
-expression!(callback_copy, reovim_callback_copy, (_e, dest: *mut Callback, src: *mut Callback) -> (), {
-    // SAFETY: read/write only the active union member, retaining partial/function/Lua reference ownership.
-    unsafe {
-        (*dest).kind = (*src).kind;
-        match callback_view(&*src) {
-            CallbackView::Partial(p) => {
-                (*dest).data.pointer = p.cast();
-                (*p).refs += 1;
-            }
-            CallbackView::Func(s) => {
-                (*dest).data.pointer = duplicate_bytes(s.to_bytes()).cast();
-                (crate::value::typval_retired::reovim_value_func_ref)(s.as_ptr().cast_mut().cast());
-            }
-            CallbackView::Lua(r) => {
-                (*dest).data.lua_ref =
-                    crate::value::expression::evaluator::retired::hosts::api_new_luaref(r);
-            }
-            CallbackView::Script(engine, r) => {
-                (*dest).data.lua_ref = crate::script::copy_ref(engine, r);
-            }
-            CallbackView::None => (*dest).data.pointer = ptr::null_mut(),
-        }
-    }
-});
-expression!(callback_put, reovim_callback_put, (_e, cb: *mut Callback, tv: *mut Value) -> (), {
-    // SAFETY: output lock is deliberately preserved; only the selected active payload is written.
-    unsafe {
-        match callback_view(&*cb) {
-            CallbackView::Partial(p) => {
-                (*tv).kind = PARTIAL;
-                (*tv).data.pointer = p.cast();
-                (*p).refs += 1;
-            }
-            CallbackView::Func(s) => {
-                (*tv).kind = FUNC;
-                (*tv).data.string = duplicate_bytes(s.to_bytes());
-                (crate::value::typval_retired::reovim_value_func_ref)(s.as_ptr().cast_mut().cast());
-            }
-            _ => {
-                (*tv).kind = SPECIAL;
-                (*tv).data.small = 0;
-            }
-        }
-    }
-});
+    let (one, two) = unsafe { (&*one, &*two) };
+    callback_equal(one, two)
+}
+/// # Safety
+/// `cb` must point to a live `Callback` that owns its reference.
+pub unsafe extern "C" fn reovim_callback_free(cb: *mut Callback) {
+    // SAFETY: caller passes a valid `Callback` pointer.
+    callback_release(unsafe { &mut *cb });
+}
+/// # Safety
+/// `src` must point to a live `Callback` and `dest` to writable `Callback` storage.
+pub unsafe extern "C" fn reovim_callback_copy(dest: *mut Callback, src: *mut Callback) {
+    // SAFETY: caller passes valid pointers; the old bytes of `dest` are not dropped, as in C.
+    unsafe { dest.write(callback_duplicate(&*src)) };
+}
+/// # Safety
+/// `cb` and `tv` must point to a live `Callback` and an initialized `Value`.
+pub unsafe extern "C" fn reovim_callback_put(cb: *mut Callback, tv: *mut Value) {
+    // SAFETY: caller passes valid, distinct pointers.
+    let (cb, tv) = unsafe { (&*cb, &mut *tv) };
+    callback_store(cb, tv);
+}
 expression!(callback_to_string, reovim_callback_to_string, (_e, cb: *mut Callback, arena: *mut c_void) -> *mut u8, {
-    // SAFETY: formats `cb`'s active payload into `arena` or `xmalloc` buffer with trailing NUL.
-    unsafe {
-        match callback_view(&*cb) {
-            CallbackView::Lua(r) => {
-                crate::value::expression::evaluator::retired::hosts::nlua_funcref_str(r, arena)
-            }
-            CallbackView::Script(engine, r) => {
-                let label = engine.label(r);
-                let out =
-                    crate::allocation::reovim_arena_alloc(arena.cast(), label.len() + 1, false)
-                        .cast::<u8>();
-                let dst = core::slice::from_raw_parts_mut(out, label.len() + 1);
-                dst[..label.len()].copy_from_slice(label.as_bytes());
-                dst[label.len()] = 0;
-                out
-            }
-            view => {
-                let msg = crate::allocation::xmalloc(101).cast::<u8>();
-                *msg.add(100) = 0;
-                match view {
-                    CallbackView::Func(s) => {
-                        crate::value::expression::evaluator::retired::hosts::reovim_expression_callback_format(
-                            msg,
-                            100,
-                            c"<vim function: %s>".as_ptr().cast(),
-                            s.as_ptr().cast(),
-                        );
-                    }
-                    CallbackView::Partial(p) => {
-                        crate::value::expression::evaluator::retired::hosts::reovim_expression_callback_format(
-                            msg,
-                            100,
-                            c"<vim partial: %s>".as_ptr().cast(),
-                            (*p).name,
-                        );
-                    }
-                    _ => *msg = 0,
-                }
-                msg
-            }
+    use crate::script::ScriptEngine;
+    use crate::value::expression::evaluator::retired::hosts;
+    // SAFETY: caller passes a valid `Callback` pointer.
+    let (format, name) = match callback_view(unsafe { &*cb }) {
+        CallbackView::None => return duplicate_bytes(b""),
+        CallbackView::Func(name) => (&b"<vim function: %s>"[..], Some(name)),
+        CallbackView::Partial(_, name) => (&b"<vim partial: %s>"[..], name),
+        // SAFETY: the callback owns a live Lua ref and the caller supplies the arena.
+        CallbackView::Script(ScriptEngine::Lua, id) => unsafe {
+            return hosts::nlua_funcref_str(id, arena);
+        },
+        CallbackView::Script(engine, id) => {
+            let label = engine.label(id);
+            // SAFETY: the arena returns `label.len() + 1` writable bytes.
+            let out = unsafe {
+                let out = crate::allocation::reovim_arena_alloc(arena.cast(), label.len() + 1, false);
+                core::slice::from_raw_parts_mut(out.cast::<u8>(), label.len() + 1)
+            };
+            out[..label.len()].copy_from_slice(label.as_bytes());
+            out[label.len()] = 0;
+            return out.as_mut_ptr();
         }
-    }
+    };
+    let mut text = [0u8; 100];
+    let len = hosts::format_single_s(&mut text, format, name.map_or(b"(null)", CStr::to_bytes));
+    duplicate_bytes(&text[..len])
 });
 expression!(tv_dict_watcher_add, reovim_tv_dict_watcher_add, (_e, d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> (), {
     // SAFETY: callback bytes transfer ownership to an allocated watcher linked at the existing queue tail.
@@ -2361,7 +2363,7 @@ expression!(tv_dict_watcher_add, reovim_tv_dict_watcher_add, (_e, d: *mut Dict, 
 expression!(tv_dict_watcher_free, reovim_tv_dict_watcher_free, (e, w: *mut DictWatcher) -> (), {
     // SAFETY: detached owned watcher releases callback, pattern, then its allocation once.
     unsafe {
-        callback_free(e, ptr::addr_of_mut!((*w).callback));
+        callback_release(&mut (*w).callback);
         crate::allocation::xfree((*w).pattern.cast());
         crate::allocation::xfree(w.cast());
     }

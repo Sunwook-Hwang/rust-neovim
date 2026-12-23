@@ -267,7 +267,7 @@ pub(crate) unsafe extern "C" fn reovim_expression_line_position(
     }
 }
 /// Pure Safe Rust bounded single-`%s` formatter into a NUL-terminated buffer `dst`.
-fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
+pub(crate) fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
     if dst.is_empty() {
         return 0;
     }
@@ -289,27 +289,6 @@ fn format_single_s(dst: &mut [u8], fmt: &[u8], arg: &[u8]) -> usize {
     pos
 }
 
-pub(crate) unsafe extern "C" fn reovim_expression_callback_format(
-    buf: *mut u8,
-    n: usize,
-    fmt: *const u8,
-    name: *const u8,
-) {
-    if buf.is_null() || n == 0 {
-        return;
-    }
-    // SAFETY: Caller supplies writable `buf[..n]` and NUL-terminated `fmt`/`name`.
-    unsafe {
-        let dst = core::slice::from_raw_parts_mut(buf, n);
-        let fmt_bytes = core::ffi::CStr::from_ptr(fmt.cast()).to_bytes();
-        let name_bytes = if name.is_null() {
-            b"(null)".as_slice()
-        } else {
-            core::ffi::CStr::from_ptr(name.cast()).to_bytes()
-        };
-        format_single_s(dst, fmt_bytes, name_bytes);
-    }
-}
 pub(crate) unsafe extern "C" fn reovim_expression_fixed_check(
     flags: u8,
     name: *const u8,

@@ -3217,22 +3217,9 @@ evaluation!(get_copyID, reovim_get_copyID, (_e) -> i32, {
 });
 pub use crate::value::abi_types::CallbackReader;
 evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e, callback: *mut Callback, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
-    // SAFETY: only partial callbacks carry a GC value; Lua remains the original impossible branch.
+    // SAFETY: caller passes a live callback and optional mark stacks.
     unsafe {
-        match CallbackKind::from_raw((*callback).kind) {
-            Some(CallbackKind::None | CallbackKind::Func) => false,
-            Some(CallbackKind::Partial) => {
-                let tv = Value {
-                    kind: PARTIAL,
-                    lock: 0,
-                    data: Payload {
-                        pointer: (*callback).data.pointer,
-                    },
-                };
-                gc::reovim_gc_item(&tv, copy_id, hash_stack.cast::<*mut gc::HashStack>().as_mut(), list_stack.cast::<*mut gc::ListStack>().as_mut())
-            }
-            _ => std::process::abort(),
-        }
+        gc::callback(&*callback, copy_id, hash_stack.cast::<*mut gc::HashStack>().as_mut(), list_stack.cast::<*mut gc::ListStack>().as_mut())
     }
 });
 evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e, reader: *mut CallbackReader, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
@@ -4009,7 +3996,7 @@ pub(crate) fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
             key.to_bytes().len(),
             &callback,
         );
-        callback_free(&frame.expression, &mut callback);
+        callback_release(&mut callback);
         ok
     };
     if !removed {

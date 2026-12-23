@@ -745,6 +745,12 @@ impl<'a> DictMut<'a> {
         self.0.add_list(key, list.0)
     }
 
+    /// Moves `value` into the dictionary under `key`. A list or dictionary gains a reference.
+    #[inline]
+    pub fn add_value(&mut self, key: &[u8], value: Value) -> i32 {
+        self.0.add_owned(key, value)
+    }
+
     /// Transfers an owned dictionary (`refs >= 1`) into `self` under `key`.
     /// Releases the caller's reference on both success and failure.
     #[inline]

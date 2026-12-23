@@ -98,7 +98,7 @@ fn walk_gc_chain<T>(
     }
 }
 
-fn callback(
+pub(super) fn callback(
     cb: &Callback,
     id: i32,
     hash: Option<&mut *mut HashStack>,
@@ -106,18 +106,10 @@ fn callback(
 ) -> bool {
     match CallbackKind::from_raw(cb.kind) {
         Some(CallbackKind::None | CallbackKind::Func) => false,
-        Some(CallbackKind::Partial) => {
-            // SAFETY: `CallbackKind::Partial` (`cb.kind == 2`) guarantees `cb.data.pointer` is active.
-            let pointer = unsafe { cb.data.pointer };
-            let tv = Value {
-                kind: PARTIAL,
-                lock: 0,
-                data: Payload { pointer },
-            };
-            reovim_gc_item(&tv, id, hash, list)
-        }
+        Some(CallbackKind::Partial) => super::super::callback_funcref(cb)
+            .is_some_and(|partial| reovim_gc_item(&partial, id, hash, list)),
         Some(CallbackKind::Lua) => std::process::abort(),
-        Some(CallbackKind::Script4 | CallbackKind::Script5) | None => unreachable!(),
+        Some(CallbackKind::Script5) | None => unreachable!(),
     }
 }
 

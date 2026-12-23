@@ -170,18 +170,10 @@ fn append_timer_info(list: &mut ListMut<'_>, timer: &TimerRecord) {
     ] {
         d.add_number(key, number);
     }
-    let d_ptr = d.as_ptr();
+    let mut callback = empty_value();
+    super::super::callback_store(&timer.callback.get(), &mut callback);
+    d.add_value(b"callback", callback);
     list.append_dict(d);
-    let mut cb = timer.callback.get();
-    // SAFETY: `d_ptr` is a live `Dict` owned by `list` and `cb` is a valid `Callback` on the editor main thread.
-    unsafe {
-        let item = crate::value::reovim_tv_dict_item_alloc_len(c"callback".as_ptr().cast(), 8);
-        if crate::value::reovim_tv_dict_add(d_ptr, item) == 0 {
-            crate::allocation::xfree(item.cast());
-            return;
-        }
-        crate::value::expression::reovim_callback_put(&mut cb, ptr::addr_of_mut!((*item).value));
-    }
 }
 
 pub(crate) fn reovim_timer_info_all(ret: &mut Value) {
@@ -221,7 +213,7 @@ pub(crate) unsafe fn reovim_timer_closed(_watcher: *mut c_void, data: *mut c_voi
         let events = (*timer.watcher.get()).events;
         crate::event::multiqueue::entry_multiqueue_free(events.cast());
         let mut cb = timer.callback.get();
-        crate::value::expression::reovim_callback_free(&mut cb);
+        super::super::callback_release(&mut cb);
         timer.callback.set(cb);
         timer
     };
