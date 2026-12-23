@@ -532,6 +532,13 @@ impl Lines {
         self.text = ptr::null_mut();
     }
 
+    /// Whether the cache owns the text at `address`: an edited line, freed when it leaves the cache.
+    fn owns_text_at(&self, address: usize) -> bool {
+        let start = self.text as usize;
+        self.flags & (2 | 16) != 0
+            && (start..start + self.text_length.max(0) as usize).contains(&address)
+    }
+
     /// Borrows the valid cached bytes of `self.text`.
     fn cached_bytes(&self) -> &[u8] {
         if self.text.is_null() {
@@ -1453,7 +1460,6 @@ fn datablock_replace_in_place(
     n: i32,
     new_bytes: &[u8],
     write_nul_byte: bool,
-    record_deleted_if_callbacks: bool,
 ) -> Option<(*mut u8, i32)> {
     let (low, high) = {
         let l = lines_mut(buf);
@@ -1461,25 +1467,13 @@ fn datablock_replace_in_place(
     };
     let count = (high - low + 1) as usize;
     let index = (n - low) as usize;
-    let deleted_copy = {
-        let db = handle.lock_data()?;
-        let (_, old_len) = db.line_span(index);
-        let len_with_nul = new_bytes.len() as i32 + i32::from(write_nul_byte);
-        let extra = len_with_nul - old_len as i32;
-        if (db.free() as i32) < extra {
-            return None;
-        }
-        if record_deleted_if_callbacks && buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
-            Some(db.line_bytes(index)[..old_len - 1].to_vec())
-        } else {
-            None
-        }
-    };
-    if let Some(old_bytes) = deleted_copy {
-        ml_deleted_len_live(buf, &old_bytes);
-    }
     let (dst, extra) = {
         let mut db = handle.lock_data()?;
+        let (_, old_len) = db.line_span(index);
+        let len_with_nul = new_bytes.len() as i32 + i32::from(write_nul_byte);
+        if (db.free() as i32) < len_with_nul - old_len as i32 {
+            return None;
+        }
         let (new_start, extra) = db.replace_in_place(count, index, new_bytes, write_nul_byte)?;
         (db.line_mut_ptr(new_start), extra)
     };
@@ -1526,8 +1520,7 @@ fn ml_flush_live(buf: &mut LiveBufferMut<'_>, noalloc: bool) {
             (l.number, l.text, l.cached_bytes().to_vec())
         };
         if let Some(mut handle) = ml_find_live(buf, n, 0x13) {
-            let replaced =
-                datablock_replace_in_place(buf, &mut handle, n, &cached_copy, false, false);
+            let replaced = datablock_replace_in_place(buf, &mut handle, n, &cached_copy, false);
             if let Some((_, extra)) = replaced {
                 if extra != 0 {
                     update_chunk(buf, n, extra, 3);
@@ -1591,13 +1584,10 @@ pub unsafe extern "C" fn reovim_ml_new_pointer(m: *mut MemFile) -> *mut Block {
     mf_new_pointer(&mut mf).map_or(ptr::null_mut(), |h| h.as_ptr())
 }
 
-fn ml_replace_finish_owned(
-    buf: &mut LiveBufferMut<'_>,
-    n: i32,
-    text: *mut u8,
-    len_with_nul: i32,
-    noalloc: bool,
-) -> i32 {
+/// Starts the replacement of line `n`: another edited line leaves the cache, and the text line `n`
+/// has now is counted as deleted. An edited line has it in the cache, its block still holds the
+/// text from before the edit, so this must come before the cached text is dropped.
+fn ml_begin_replace(buf: &mut LiveBufferMut<'_>, n: i32) {
     if lines_mut(buf).number != n {
         ml_flush_live(buf, false);
     }
@@ -1605,6 +1595,24 @@ fn ml_replace_finish_owned(
         let old = ml_get_line_bytes(buf, n).to_vec();
         ml_deleted_len_live(buf, &old);
     }
+}
+
+/// Counts the empty line that nvim leaves in a buffer between deleting all its lines and putting
+/// the new ones in, for a caller that replaces the lines one by one instead.
+pub fn count_emptied_buffer(buf: &mut LiveBufferMut<'_>) {
+    if buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
+        ml_deleted_len_live(buf, b"");
+    }
+}
+
+/// Second half of a replacement that `ml_begin_replace` started: the cache takes `text` over.
+fn ml_replace_finish_owned(
+    buf: &mut LiveBufferMut<'_>,
+    n: i32,
+    text: *mut u8,
+    len_with_nul: i32,
+    noalloc: bool,
+) -> i32 {
     let l = lines_mut(buf);
     if l.flags & (2 | 16) != 0 {
         l.free_cached_text();
@@ -1620,45 +1628,29 @@ fn ml_replace_finish_owned(
     1
 }
 
+/// The block of line `n` when the replacement text at `text_addr` can be written into it directly.
+/// `ml_begin_replace` ran, and the cache does not own that text.
 fn ml_prepare_in_place_replace(
     buf: &mut LiveBufferMut<'_>,
     n: i32,
-    text_addr: Option<usize>,
+    text_addr: usize,
 ) -> Option<BlockHandle> {
     let count = lines_mut(buf).count;
     if n < 1 || n > count {
         // No block holds such a line: Native only caches the text, and reports it when it flushes.
         return None;
     }
-    let cache_num = lines_mut(buf).number;
-    if cache_num != n {
-        ml_flush_live(buf, false);
-    } else if lines_mut(buf).flags & (2 | 16) != 0 {
-        let l = lines_mut(buf);
-        let aliases_prev = text_addr.is_some_and(|addr| {
-            let prev = l.text as usize;
-            let end = prev + l.text_length.max(0) as usize;
-            addr >= prev && addr < end
-        });
-        if !aliases_prev {
-            l.free_cached_text();
-            l.flags &= !(2 | 16);
-        }
-    }
-    if lines_mut(buf).flags & (2 | 16) != 0 {
-        return None;
+    let l = lines_mut(buf);
+    if l.flags & (2 | 16) != 0 {
+        l.free_cached_text();
+        l.flags &= !(2 | 16);
     }
     let mut handle = ml_find_live(buf, n, 0x13)?;
-    if let Some(addr) = text_addr {
-        let aliases_block = handle.lock_data().is_none_or(|db| {
-            let (blk_start, blk_end) = db.addr_range();
-            addr >= blk_start && addr < blk_end
-        });
-        if aliases_block {
-            return None;
-        }
-    }
-    Some(handle)
+    let aliases_block = handle.lock_data().is_none_or(|db| {
+        let (blk_start, blk_end) = db.addr_range();
+        text_addr >= blk_start && text_addr < blk_end
+    });
+    (!aliases_block).then_some(handle)
 }
 
 fn ml_replace_in_place_commit(
@@ -1667,8 +1659,7 @@ fn ml_replace_in_place_commit(
     n: i32,
     new_bytes: &[u8],
 ) -> bool {
-    let Some((dst, extra)) = datablock_replace_in_place(buf, handle, n, new_bytes, true, true)
-    else {
+    let Some((dst, extra)) = datablock_replace_in_place(buf, handle, n, new_bytes, true) else {
         return false;
     };
     let flush_count = buf.read(buf::FLUSH_COUNT) + 1;
@@ -1707,18 +1698,22 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace(
         if lines_mut(&mut buf).file.is_null() && reovim_upcall_l2_ml_open_buffer() == 0 {
             return 0;
         }
-        if copy
+        let in_place = copy
             && !noalloc
             && !is_large_file(&buf)
-            && let Some(mut handle) = ml_prepare_in_place_replace(&mut buf, n, Some(text as usize))
-        {
-            let new_slice = core::slice::from_raw_parts(text, length);
-            if ml_replace_in_place_commit(&mut buf, &mut handle, n, new_slice) {
-                return 1;
-            }
-        }
-        if copy {
+            && !lines_mut(&mut buf).owns_text_at(text as usize);
+        if copy && !in_place {
             assert!(!noalloc);
+            text = reovim_xmemdupz(text.cast(), length).cast();
+        }
+        ml_begin_replace(&mut buf, n);
+        if in_place {
+            if let Some(mut handle) = ml_prepare_in_place_replace(&mut buf, n, text as usize) {
+                let new_slice = core::slice::from_raw_parts(text, length);
+                if ml_replace_in_place_commit(&mut buf, &mut handle, n, new_slice) {
+                    return 1;
+                }
+            }
             text = reovim_xmemdupz(text.cast(), length).cast();
         }
         ml_replace_finish_owned(&mut buf, n, text, (length as i32).wrapping_add(1), noalloc)
@@ -1975,9 +1970,10 @@ fn current_opened_mut<'a>() -> Option<LiveBufferMut<'a>> {
 }
 
 fn ml_replace_bytes_live(buf: &mut LiveBufferMut<'_>, n: i32, bytes: &[u8], noalloc: bool) -> i32 {
+    ml_begin_replace(buf, n);
     if !noalloc
         && !is_large_file(buf)
-        && let Some(mut handle) = ml_prepare_in_place_replace(buf, n, None)
+        && let Some(mut handle) = ml_prepare_in_place_replace(buf, n, bytes.as_ptr() as usize)
         && ml_replace_in_place_commit(buf, &mut handle, n, bytes)
     {
         return 1;

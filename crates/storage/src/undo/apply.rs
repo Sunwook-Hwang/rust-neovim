@@ -108,6 +108,9 @@ pub fn undo_apply(undo: bool, event: bool) {
                     allocation::reovim_xfree(text.cast());
                 }
                 allocation::reovim_xfree((*entry).lines.cast());
+                if old_size >= buf.as_ref().line_count() {
+                    memline::count_emptied_buffer(&mut buf);
+                }
                 let post_delete_count = (buf.as_ref().line_count() - old_size).max(1);
                 if (*cursor()).line > post_delete_count {
                     (*cursor()).line = post_delete_count;
