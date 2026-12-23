@@ -31,6 +31,8 @@ fn prepare_spell_window<'a>() -> Option<(reovim_base::typed_refs::LiveWindowMut<
     let saved = cw.read(win::SPELL);
     if saved == 0 {
         crate::spell::language::parse(cw.as_ref());
+        // A SpellFileMissing autocommand can go to another window.
+        cw = crate::value::window::host::curwin_live_mut()?;
         cw.write(win::SPELL, 1);
     }
     let has_lang = cw

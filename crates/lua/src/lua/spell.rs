@@ -30,13 +30,14 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
         lua.arg_error(1, c"expected string");
     }
     let mut cur_win = crate::value::window::host::curwin_live_mut().expect("live curwin");
-    let win_ptr = cur_win.as_ptr();
     let saved = cur_win.read(win::SPELL);
     // SAFETY: `cur_win` is the live current `win_T` on the main thread; Lua stack owns arg 1 string.
     unsafe {
         let mut text = lua.bytes_at(1).as_ptr();
         if saved == 0 {
-            crate::spell::language::reovim_spell_language_parse_direct(win_ptr);
+            crate::spell::language::parse(cur_win.as_ref());
+            // A SpellFileMissing autocommand can go to another window.
+            cur_win = crate::value::window::host::curwin_live_mut().expect("live curwin");
             cur_win.write(win::SPELL, 1);
         }
         let language = LiveSynBlock::from_raw(cur_win.read(win::SYNTAX)).map_or(ptr::null(), |s| {
@@ -54,7 +55,7 @@ pub extern "C-unwind" fn reovim_lua_spell_check(lua: LuaStack) -> i32 {
         while *text != 0 {
             let mut attribute = HLF_COUNT;
             let length = crate::spell::incoming::reovim_spell_lookup_check_direct(
-                win_ptr,
+                cur_win.as_ptr(),
                 text.cast_mut(),
                 &mut attribute,
                 &mut capital_column,
