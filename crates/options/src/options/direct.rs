@@ -198,7 +198,7 @@ pub(super) mod host_fns {
                 0,
                 false,
                 crate::options::retired::utf8proc_grapheme_break_stateful,
-                *super::host::arabic_shape() != 0 && *super::host::terminal_bidi() == 0,
+                reovim_base::live_state::arabic_shaping(),
             )
         }
     });

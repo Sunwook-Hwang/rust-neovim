@@ -358,15 +358,7 @@ fn compute_size_cached(changed: bool) {
         // run in this scan, so options and item storage remain stable until it ends.
         let widths = unsafe { crate::value::mbyte::retired::reovim_width_options() };
         let arabic = crate::value::mbyte::arabic_shaping();
-        // SAFETY: `dy_flags` is a live main-thread `u32` global.
-        let uhex = unsafe {
-            (*crate::startup::globals_retired::dy_flags
-                .get()
-                .cast_const()
-                .cast::<u32>()
-                & crate::unicode::DY_FLAG_UHEX)
-                != 0
-        };
+        let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
         let opts_key = crate::unicode::DisplayWidthKey::from_options(&widths, arabic, uhex);
         let has_cellwidths = widths.count != 0;
         let generation = if changed {

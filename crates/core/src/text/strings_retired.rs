@@ -11,7 +11,6 @@ pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
 
 use crate::ffi::libc_ext::snprintf;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::startup::globals_retired::{p_arshape, p_tbidi};
 unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
     // SAFETY: C callback adapter for L4 rem_backslash upcall.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(s) }
@@ -20,23 +19,6 @@ unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
 use crate::xmalloc_u8 as alloc_u8;
 
 pub(crate) use crate::value::mbyte::retired::utf_ptr2cells as format_cells;
-
-#[inline]
-fn arabic_shaping_active(arshape: i32, tbidi: i32) -> bool {
-    arshape != 0 && tbidi == 0
-}
-
-#[inline]
-unsafe fn is_arabic_shaping_enabled() -> bool {
-    // SAFETY: `p_arshape` and `p_tbidi` are process-global option cells holding `i32` flags.
-    let (arshape, tbidi) = unsafe {
-        (
-            *(p_arshape.get().cast_const().cast::<i32>()),
-            *(p_tbidi.get().cast_const().cast::<i32>()),
-        )
-    };
-    arabic_shaping_active(arshape, tbidi)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FormatErrorAction {
@@ -118,7 +100,7 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
             bsl,
             rem_backslash_c,
             utf8proc_grapheme_break_stateful,
-            is_arabic_shaping_enabled(),
+            reovim_base::live_state::arabic_shaping(),
             alloc_u8,
         )
     }
@@ -244,7 +226,7 @@ pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fpt
             &raw const options,
             crate::value::mbyte::retired::reovim_unicode_property,
             utf8proc_grapheme_break_stateful,
-            is_arabic_shaping_enabled(),
+            reovim_base::live_state::arabic_shaping(),
         );
     }
 }
@@ -252,14 +234,6 @@ pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fpt
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn arabic_shaping_active_requires_arshape_without_tbidi() {
-        assert!(!arabic_shaping_active(0, 0));
-        assert!(!arabic_shaping_active(0, 1));
-        assert!(arabic_shaping_active(1, 0));
-        assert!(!arabic_shaping_active(1, 1));
-    }
 
     #[test]
     fn build_format_error_dispatches_null_ap_types_and_too_many_args() {

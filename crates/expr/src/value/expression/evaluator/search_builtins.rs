@@ -9,7 +9,6 @@ pub struct Arguments {
     timed_out: i32,
     wrapped: i32,
 }
-const WRAPSCAN: *mut i32 = p_ws.get().cast();
 const CPOPTIONS: *mut *mut u8 = p_cpo.get().cast();
 const EMPTY_OPTION: *mut u8 = empty_string_option.get().cast();
 const UNKNOWN_VALUE: Value = Value {
@@ -71,38 +70,6 @@ fn set_curswant_flag() {
     crate::value::window::host::curwin_live_mut()
         .expect("live curwin")
         .write(reovim_state::typed_refs::win::SET_CURSWANT, 1);
-}
-
-#[inline]
-fn wrapscan_state(next: Option<bool>) -> bool {
-    // SAFETY: `WRAPSCAN` points to the initialized main-thread `'wrapscan'` option cell.
-    unsafe {
-        let prev = *WRAPSCAN != 0;
-        if let Some(enabled) = next {
-            *WRAPSCAN = i32::from(enabled);
-        }
-        prev
-    }
-}
-
-struct WrapscanGuard {
-    saved: bool,
-}
-
-impl WrapscanGuard {
-    #[inline]
-    fn enter() -> Self {
-        Self {
-            saved: wrapscan_state(None),
-        }
-    }
-}
-
-impl Drop for WrapscanGuard {
-    #[inline]
-    fn drop(&mut self) {
-        wrapscan_state(Some(self.saved));
-    }
 }
 
 #[inline]
@@ -440,7 +407,7 @@ fn reovim_search_common(
     matched: Option<&mut Position>,
     output_flags: &mut i32,
 ) -> i32 {
-    let _wrapscan = WrapscanGuard::enter();
+    let _wrapscan = reovim_base::option_values::WRAPSCAN.restore_on_drop();
     let pattern = safe_tv::get_string(&args[0]);
     let arg1 = args.get(1).unwrap_or(&UNKNOWN_VALUE);
     let direction = remaining_builtins::reovim_remaining_search_flags(arg1, Some(output_flags));
@@ -567,7 +534,7 @@ pub(crate) fn reovim_search_pair(
     let fast_pair = if middle_empty
         && (direction == 1 || direction == -1)
         && flags & (START | REPEAT | COUNT) == 0
-        && !wrapscan_state(None)
+        && !reovim_base::option_values::WRAPSCAN.get()
         && let (Some(s_byte), Some(e_byte)) = (
             single_literal_nonalpha_ascii_bytes(start_bytes),
             single_literal_nonalpha_ascii_bytes(end_bytes),
@@ -712,7 +679,7 @@ pub(crate) fn reovim_search_pair(
 }
 
 fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>) -> i32 {
-    let _wrapscan = WrapscanGuard::enter();
+    let _wrapscan = reovim_base::option_values::WRAPSCAN.restore_on_drop();
     let mut middle_buffer = [0u8; 65];
     let mut end_buffer = [0u8; 65];
     let (Some(start), Some(middle), Some(end)) = (
@@ -735,7 +702,7 @@ fn reovim_search_pair_common(args: &mut [Value], matched: Option<&mut Position>)
         return 0;
     }
     if flags & REPEAT != 0 {
-        wrapscan_state(Some(false));
+        reovim_base::option_values::WRAPSCAN.set(false);
     }
     let mut stop = 0;
     let mut limit = 0;

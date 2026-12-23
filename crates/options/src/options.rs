@@ -192,8 +192,8 @@ export!(reovim_check_str_opt, (index:i32, value:*mut *mut u8) -> i32, {
     let list = lifecycle::reovim_get_option_flags(index) & ((1 << 10) | (1 << 11)) != 0;
     let names = (*lifecycle::reovim_get_option(values_option_index(index)).cast::<option_retired::VimOption>()).values();
     let Some(flags) = string_flags(bytes(*value), names, list) else { return 0; };
-    let output: *mut u32 = load(option, OPTION_FLAGS_VAR);
-    if !output.is_null() { *output = flags; }
+    let word: Option<&'static reovim_base::editor_globals::OptionFlags> = load(option, OPTION_FLAGS_VAR);
+    if let Some(word) = word { word.set(flags); }
     1
 });
 export!(reovim_did_set_option_listflag, (value:*const u8, allowed:*const u8, buffer:*mut u8, capacity:usize) -> *const u8, {
@@ -3616,7 +3616,7 @@ option_safe!(reovim_get_winbuf_options, (buffer_options:i32) -> *mut crate::valu
 
 // OptionCompletionState moved to reovim_base::options_consts.
 export!(reovim_escape_option_str_cmdline, (value:*mut u8) -> *mut u8, {
-    crate::text_unicode::reovim_text_escape(value,reovim_base::editor_globals::ESCAPE_CHARS.as_ptr().cast(),92,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0,crate::options::retired::xmalloc)
+    crate::text_unicode::reovim_text_escape(value,reovim_base::editor_globals::ESCAPE_CHARS.as_ptr().cast(),92,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,reovim_base::live_state::arabic_shaping(),crate::options::retired::xmalloc)
 });
 export!(reovim_option_value2string, (option:*mut c_void, flags:i32) -> (), {
     let index = lifecycle::reovim_get_opt_idx(option);
@@ -3909,9 +3909,9 @@ option_cb!(reovim_did_set_arabic, (args:*mut OptionSet) -> *const u8, {
     let window = (*args).window;
     let rightleft = field::<i32>(window,crate::options::RIGHTLEFT_WINDOW);
     if load::<i32>(window,ARABIC_WINDOW) != 0 {
-        if *crate::options::host::terminal_bidi() == 0 {
+        if !reovim_base::option_values::TERMBIDI.get() {
             if *rightleft == 0 { *rightleft = 1; crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window); }
-            if *crate::options::host::arabic_shape() == 0 { *crate::options::host::arabic_shape().cast_mut() = 1; crate::options::host::all_redraw(40); }
+            if !reovim_base::option_values::ARABICSHAPE.get() { reovim_base::option_values::ARABICSHAPE.set(true); crate::options::host::all_redraw(40); }
         }
         if bytes(*ENCODING) != b"utf-8" {
             let warning = crate::options::retired::translate(c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'".as_ptr().cast());
@@ -3923,7 +3923,7 @@ option_cb!(reovim_did_set_arabic, (args:*mut OptionSet) -> *const u8, {
         let value = OptionValue{kind:2,data:OptionData{string:OptionString{data:c"arabic".as_ptr().cast_mut().cast(),size:6}}};
         reovim_set_option_value(KEYMAP_INDEX,value,2)
     } else {
-        if *crate::options::host::terminal_bidi() == 0 && *rightleft != 0 {
+        if !reovim_base::option_values::TERMBIDI.get() && *rightleft != 0 {
             *rightleft = 0;
             crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window);
         }

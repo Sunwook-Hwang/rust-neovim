@@ -799,7 +799,8 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
             "values" if value == "NULL" => continue,
             "type" | "flags" | "scope_flags" => names.number(value).to_string(),
             "immutable" => value.to_owned(),
-            "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
+            "flags_var" if value == "NULL" => "None".into(),
+            "var" if value == "NULL" => "ptr::null_mut()".into(),
             "values" => value.to_ascii_uppercase(),
             "flags_var" | "var" => {
                 let place = value.strip_prefix('&').unwrap();

@@ -50,19 +50,7 @@ pub fn cellwidths_generation() -> u64 {
 
 #[inline(always)]
 pub fn arabic_shaping() -> bool {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe {
-        *crate::startup::globals_retired::p_arshape
-            .get()
-            .cast_const()
-            .cast::<i32>()
-            != 0
-            && *crate::startup::globals_retired::p_tbidi
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                == 0
-    }
+    reovim_base::live_state::arabic_shaping()
 }
 fn encoding_prefix_len(name: &[u8]) -> usize {
     if name.starts_with(b"2byte-") {
@@ -285,13 +273,7 @@ pub const CMP_INTERNAL: u32 = 1;
 /// Current 'casemap' bits; a cache of case-mapped text must key on them.
 #[inline]
 pub fn cmp_flags() -> u32 {
-    // SAFETY: Reads main-thread `cmp_flags` option bitmask.
-    unsafe {
-        *crate::startup::globals_retired::cmp_flags
-            .get()
-            .cast_const()
-            .cast::<u32>()
-    }
+    reovim_base::editor_globals::CMP_FLAGS.get()
 }
 fn mb_case(c: i32, upper: bool) -> i32 {
     let flags = cmp_flags();

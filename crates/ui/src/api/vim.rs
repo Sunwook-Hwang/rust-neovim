@@ -1927,10 +1927,10 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             }
             flush_ui = true;
         }
-        let saved_lazy = *s.lazyredraw() != 0;
+        let saved_lazy = reovim_base::option_values::LAZYREDRAW.get();
         let saved_disabled = reovim_base::editor_globals::redrawing_disabled();
         reovim_base::editor_globals::set_redrawing_disabled(0);
-        *s.lazyredraw().cast_mut() = 0;
+        reovim_base::option_values::LAZYREDRAW.set(false);
         if opts.statuscolumn || opts.statusline || opts.winbar {
             let mut flush_flag = opts.flush;
             if let Some(wref) = win {
@@ -1973,7 +1973,7 @@ fn redraw(opts: &mut RedrawOptions, err: &mut Error) {
             crate::ui::reovim_ui_flush();
         }
         reovim_base::editor_globals::set_redrawing_disabled(saved_disabled);
-        *s.lazyredraw().cast_mut() = i32::from(saved_lazy);
+        reovim_base::option_values::LAZYREDRAW.set(saved_lazy);
     }
 }
 fn complete_set(index: i64, opts: &CompleteOptions, arena: *mut Arena, err: &mut Error) -> Dict {

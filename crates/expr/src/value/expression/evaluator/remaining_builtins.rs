@@ -436,7 +436,7 @@ const SEARCH_FLAG_MASKS: [i32; 8] = [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParsedSearchFlags {
     pub(crate) direction: i32,
-    pub(crate) wrapscan: Option<i32>,
+    pub(crate) wrapscan: Option<bool>,
     pub(crate) mask: i32,
 }
 
@@ -444,15 +444,15 @@ pub(crate) struct ParsedSearchFlags {
 pub(crate) fn parse_search_flags(
     bytes: &[u8],
     allow_flags: bool,
-) -> Result<ParsedSearchFlags, (Option<i32>, usize)> {
+) -> Result<ParsedSearchFlags, (Option<bool>, usize)> {
     let mut direction = 1;
     let mut wrapscan = None;
     let mut mask = 0;
     for (idx, &byte) in bytes.iter().enumerate() {
         match byte {
             b'b' => direction = -1,
-            b'w' => wrapscan = Some(1),
-            b'W' => wrapscan = Some(0),
+            b'w' => wrapscan = Some(true),
+            b'W' => wrapscan = Some(false),
             other => {
                 let index = match other {
                     b'c' => Some(0),
@@ -484,13 +484,6 @@ pub(crate) fn parse_search_flags(
     })
 }
 
-fn set_wrapscan(ws: i32) {
-    // SAFETY: `search_wrapscan()` points to the initialized main-thread `'wrapscan'` option cell.
-    unsafe {
-        *remaining_builtins_funcs_retired::search_wrapscan() = ws;
-    }
-}
-
 pub(crate) fn reovim_remaining_search_flags(value: &Value, flags: Option<&mut i32>) -> i32 {
     if TypvalRef::from_ref(value).is_unknown() {
         return 1;
@@ -502,7 +495,7 @@ pub(crate) fn reovim_remaining_search_flags(value: &Value, flags: Option<&mut i3
     match parse_search_flags(text.to_bytes(), flags.is_some()) {
         Ok(parsed) => {
             if let Some(ws) = parsed.wrapscan {
-                set_wrapscan(ws);
+                reovim_base::option_values::WRAPSCAN.set(ws);
             }
             if let Some(flags) = flags {
                 *flags |= parsed.mask;
@@ -511,7 +504,7 @@ pub(crate) fn reovim_remaining_search_flags(value: &Value, flags: Option<&mut i3
         }
         Err((ws_opt, bad_offset)) => {
             if let Some(ws) = ws_opt {
-                set_wrapscan(ws);
+                reovim_base::option_values::WRAPSCAN.set(ws);
             }
             let bad_cstr =
                 CStr::from_bytes_with_nul(&text.to_bytes_with_nul()[bad_offset..]).unwrap_or(c"");
@@ -540,7 +533,7 @@ mod tests {
             parse_search_flags(b"bcnW", true),
             Ok(ParsedSearchFlags {
                 direction: -1,
-                wrapscan: Some(0),
+                wrapscan: Some(false),
                 mask: 0x10 | 0x01,
             })
         );
@@ -548,11 +541,11 @@ mod tests {
             parse_search_flags(b"w", false),
             Ok(ParsedSearchFlags {
                 direction: 1,
-                wrapscan: Some(1),
+                wrapscan: Some(true),
                 mask: 0,
             })
         );
-        assert_eq!(parse_search_flags(b"wc", false), Err((Some(1), 1)));
+        assert_eq!(parse_search_flags(b"wc", false), Err((Some(true), 1)));
         assert_eq!(parse_search_flags(b"bX", true), Err((None, 1)));
     }
 

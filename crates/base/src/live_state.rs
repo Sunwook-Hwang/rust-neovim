@@ -14,7 +14,6 @@ use crate::typed_refs::{
 };
 
 type PointerCell = SyncCell<Align8<8>>;
-type IntCell = SyncCell<Align8<4>>;
 
 /// Reads the C scalar (`int`, `OptInt` or pointer) at the start of a global cell.
 fn read_scalar<T: Copy, const N: usize>(cell: &'static SyncCell<Align8<N>>) -> T {
@@ -42,10 +41,6 @@ fn live_slot<'a, Tag>(cell: &'static PointerCell) -> Option<LiveRef<'a, Tag>> {
 fn live_slot_mut<'a, Tag>(cell: &'static PointerCell) -> Option<LiveRefMut<'a, Tag>> {
     // SAFETY: Current-object and list-head slots hold null or a live native struct of their type.
     unsafe { LiveRefMut::from_raw(object_slot(cell)) }
-}
-
-fn flag(cell: &'static IntCell) -> bool {
-    read_scalar::<i32, 4>(cell) != 0
 }
 
 /// The window `curwin` points at, or `None` before the first window exists.
@@ -219,12 +214,12 @@ pub fn ignorecase() -> bool {
 /// `'wrapscan'`.
 #[inline]
 pub fn wrapscan() -> bool {
-    flag(&globals::p_ws)
+    option_values::WRAPSCAN.get()
 }
 
 /// Sets `'wrapscan'` and returns the value it had.
 pub fn replace_wrapscan(value: bool) -> bool {
-    replace_int(&globals::p_ws, i32::from(value)) != 0
+    option_values::WRAPSCAN.replace(value)
 }
 
 /// `'regexpengine'`.
@@ -242,7 +237,7 @@ pub fn file_ignore_case() -> bool {
 /// Whether Arabic letters are shaped: `'arabicshape'` is set and `'termbidi'` is not.
 #[inline]
 pub fn arabic_shaping() -> bool {
-    flag(&globals::p_arshape) && !flag(&globals::p_tbidi)
+    option_values::ARABICSHAPE.get() && !option_values::TERMBIDI.get()
 }
 
 /// A global string option.
@@ -326,5 +321,16 @@ mod tests {
         assert!(wrapscan());
         assert!(replace_wrapscan(before));
         assert_eq!(wrapscan(), before);
+    }
+
+    #[test]
+    fn arabic_shaping_needs_arabicshape_without_termbidi() {
+        let _shape = option_values::ARABICSHAPE.restore_on_drop();
+        let _bidi = option_values::TERMBIDI.restore_on_drop();
+        for (shape, bidi) in [(false, false), (false, true), (true, false), (true, true)] {
+            option_values::ARABICSHAPE.set(shape);
+            option_values::TERMBIDI.set(bidi);
+            assert_eq!(arabic_shaping(), shape && !bidi);
+        }
     }
 }

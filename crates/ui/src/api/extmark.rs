@@ -1854,7 +1854,6 @@ fn text_width(p: *const u8) -> usize {
         if *p == 0 {
             return 0;
         }
-        let g = &crate::grid::controller::GridCtl;
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             p,
@@ -1863,7 +1862,7 @@ fn text_width(p: *const u8) -> usize {
             &widths,
             crate::options::host::unicode_property(),
             crate::grapheme::utf8proc_grapheme_break_stateful,
-            *g.arabic() != 0 && *g.bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
         )
     }
 }

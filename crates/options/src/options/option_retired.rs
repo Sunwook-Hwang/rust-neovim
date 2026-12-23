@@ -18,7 +18,7 @@ pub(super) struct VimOption {
     kind: i32,
     scope_flags: u8,
     var: *mut c_void,
-    flags_var: *mut u32,
+    flags_var: Option<&'static reovim_base::editor_globals::OptionFlags>,
     scope_idx: [isize; 3],
     immutable: bool,
     /// The allowed values (`opt_<name>_values`), empty for options without a list.

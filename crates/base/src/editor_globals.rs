@@ -110,8 +110,12 @@ pub static BO_FLAGS: OptionFlags = OptionFlags::new();
 pub static CB_FLAGS: OptionFlags = OptionFlags::new();
 /// Global `'completeitemalign'` items (`cia_flags`).
 pub static CIA_FLAGS: OptionFlags = OptionFlags::new();
+/// `'casemap'` (`cmp_flags`).
+pub static CMP_FLAGS: OptionFlags = OptionFlags::new();
 /// Global `'completeopt'` items (`cot_flags`).
 pub static COT_FLAGS: OptionFlags = OptionFlags::new();
+/// `'display'` (`dy_flags`).
+pub static DY_FLAGS: OptionFlags = OptionFlags::new();
 /// Global `'foldopen'` items (`fdo_flags`).
 pub static FDO_FLAGS: OptionFlags = OptionFlags::new();
 /// Global `'jumpoptions'` items (`jop_flags`).

@@ -2,9 +2,7 @@
 use super::{
     LIST_OFFSETS, NONTEXT_ATTRIBUTE, TAB_OFFSETS, UHEX_FLAG, WHITESPACE_ATTRIBUTE, attribute, field,
 };
-use crate::drawline::{
-    ATTENTION_HIGHLIGHT, BUFFER_VARIABLE_TABSTOPS, LineVars, grid_host, screen_host,
-};
+use crate::drawline::{ATTENTION_HIGHLIGHT, BUFFER_VARIABLE_TABSTOPS, LineVars, grid_host};
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
@@ -41,7 +39,6 @@ pub(super) unsafe fn kernel_special(
 ) {
     unsafe {
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w);
-        let screen = &*screen_host();
         let chartab = crate::value::expression::text::chartab();
         if crate::unicode::reovim_isprint(state.code, chartab) {
             return;
@@ -238,7 +235,7 @@ pub(super) unsafe fn kernel_special(
                 reovim_base::typed_refs::buffer_file_format(
                     reovim_base::typed_refs::LiveBuffer::from_raw(buffer.cast()),
                 ),
-                *screen.display_flags() & UHEX_FLAG != 0,
+                reovim_base::editor_globals::DY_FLAGS.intersects(UHEX_FLAG),
             );
             let n = crate::text::length(translated).min(line.extra.len() - 1);
             ptr::copy_nonoverlapping(translated, line.extra.as_mut_ptr(), n);
@@ -247,7 +244,7 @@ pub(super) unsafe fn kernel_special(
             if line.extra_count == 0 {
                 line.extra_count = crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
             }
-            if *screen.display_flags() & UHEX_FLAG != 0
+            if reovim_base::editor_globals::DY_FLAGS.intersects(UHEX_FLAG)
                 && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                     .field(reovim_state::typed_refs::win::RIGHTLEFT)
                     != 0

@@ -969,7 +969,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             if direction == 1 {
                 current.line += 1;
                 if current.line > line_count {
-                    if *crate::startup::globals_retired::p_ws.get().cast::<i32>() != 0 {
+                    if reovim_base::option_values::WRAPSCAN.get() {
                         current.line = 1;
                         looped = true;
                     } else {
@@ -979,7 +979,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             } else {
                 current.line -= 1;
                 if current.line < 1 {
-                    if *crate::startup::globals_retired::p_ws.get().cast::<i32>() != 0 {
+                    if reovim_base::option_values::WRAPSCAN.get() {
                         current.line = line_count;
                         looped = true;
                     } else {

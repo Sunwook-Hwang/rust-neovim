@@ -608,10 +608,6 @@ pub fn cmd_flags() -> *const i32 {
     globals::cmdmod.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn wrapscan() -> *const i32 {
-    globals::p_ws.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn last_direction() -> &'static AtomicI32 {
     &lastcdir
 }
@@ -707,18 +703,6 @@ pub(super) fn set_match_position(pos: Position) -> *mut Position {
 #[inline(always)]
 pub(super) fn is_hlsearch() -> bool {
     reovim_base::option_values::HLSEARCH.get()
-}
-#[inline(always)]
-pub(super) fn wrapscan_val() -> i32 {
-    read_global(&globals::p_ws)
-}
-#[inline(always)]
-pub(super) fn is_wrapscan() -> bool {
-    wrapscan_val() != 0
-}
-#[inline(always)]
-pub(super) fn set_wrapscan_val(val: i32) {
-    write_global(&globals::p_ws, val);
 }
 #[inline(always)]
 pub(super) fn cpo_contains(flag: u8) -> bool {

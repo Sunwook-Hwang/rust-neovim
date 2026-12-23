@@ -484,7 +484,7 @@ pub(crate) mod host {
                 reovim_base::typed_refs::buffer_file_format(
                     reovim_base::typed_refs::LiveBuffer::from_raw(buffer.cast()),
                 ),
-                *crate::message::host::display_flags() & crate::message::host::uhex_mask() != 0,
+                reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX),
             );
             CStr::from_ptr(ptr.cast()).to_bytes()
         };
@@ -1362,7 +1362,7 @@ fn advance_cluster(text: &CStr) -> usize {
             0,
             false,
             host::grapheme_break(),
-            *host::arabic_shape() != 0 && *host::terminal_bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
         ) as usize
     }
 }
@@ -1463,7 +1463,7 @@ fn parse_langmap_bytes<'a>(
 export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*const u8,h,{
     reovim_langmap_init();
     let input = CStr::from_ptr((*host::language_option()).cast()).to_bytes();
-    let arabic = *host::arabic_shape() != 0 && *host::terminal_bidi() == 0;
+    let arabic = reovim_base::live_state::arabic_shaping();
     let res = parse_langmap_bytes(
         input,
         |rest| {
@@ -2130,7 +2130,7 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
                 0,
                 false,
                 host::grapheme_break(),
-                *host::arabic_shape() != 0 && *host::terminal_bidi() == 0,
+                reovim_base::live_state::arabic_shaping(),
             ) as usize
         },
     ) else {

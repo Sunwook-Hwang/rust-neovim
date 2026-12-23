@@ -400,11 +400,7 @@ pub(in crate::completion) fn reovim_usercmd_native_attribute_error(kind: i32, te
 
 /// `static bool reovim_expansion_arabic(void) { return p_arshape && !p_tbidi; }`
 pub(in crate::completion) fn reovim_usercmd_native_expansion_arabic() -> bool {
-    // SAFETY: Main-thread arabic option globals are initialized.
-    unsafe {
-        *globals_retired::p_arshape.get().cast_const().cast::<i32>() != 0
-            && *globals_retired::p_tbidi.get().cast_const().cast::<i32>() == 0
-    }
+    reovim_base::live_state::arabic_shaping()
 }
 
 /// `static int reovim_registry_sourcing(void) { return SOURCING_LNUM; }`

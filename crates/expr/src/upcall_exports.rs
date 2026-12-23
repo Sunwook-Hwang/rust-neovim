@@ -139,7 +139,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_escape_text(
             bsl,
             crate::value::expression::text::reovim_rem_backslash,
             crate::message::host::breaks(),
-            *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
             alloc,
         )
     }

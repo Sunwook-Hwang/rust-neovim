@@ -27,14 +27,6 @@ pub(crate) fn preview() -> bool {
     crate::startup::globals_retired::cmdpreview.flag(0)
 }
 #[inline(always)]
-pub(crate) fn lazy() -> i32 {
-    crate::startup::globals_retired::p_lz.int(0)
-}
-#[inline(always)]
-pub(crate) fn set_lazy(value: i32) {
-    crate::startup::globals_retired::p_lz.set_int(0, value);
-}
-#[inline(always)]
 pub(crate) fn check_cursor(wp: *mut c_void) {
     // SAFETY: `wp` is a live `win_T*` on the editor main thread.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
@@ -81,12 +73,12 @@ pub(crate) fn reovim_ex_stopinsert(_e: &mut ExCommand<'_>) {
 /// Runs `redraw` with redrawing allowed: 'lazyredraw' and the redraw lock are off until it ends.
 fn with_redrawing(redraw: impl FnOnce()) {
     let disabled = reovim_base::editor_globals::redrawing_disabled();
-    let lazy = self::lazy();
+    let lazy = reovim_base::option_values::LAZYREDRAW.get();
     reovim_base::editor_globals::set_redrawing_disabled(0);
-    self::set_lazy(0);
+    reovim_base::option_values::LAZYREDRAW.set(false);
     redraw();
     reovim_base::editor_globals::set_redrawing_disabled(disabled);
-    self::set_lazy(lazy);
+    reovim_base::option_values::LAZYREDRAW.set(lazy);
 }
 pub(crate) fn reovim_ex_redraw(e: &mut ExCommand<'_>) {
     if self::preview() {

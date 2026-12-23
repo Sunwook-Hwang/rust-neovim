@@ -28,8 +28,7 @@ pub(crate) fn compose(first: &core::ffi::CStr, second: &core::ffi::CStr, state: 
             second.as_ptr().cast(),
             state,
             super::mapping::host::grapheme_break(),
-            *super::mapping::host::arabic_shape() != 0
-                && *super::mapping::host::terminal_bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
         )
     }
 }
@@ -457,13 +456,6 @@ pub(crate) mod rh_hf {
             .cast_const()
             .cast::<i64>()
     }
-    #[inline(always)]
-    pub(crate) fn lazy_redraw() -> *const i32 {
-        crate::startup::globals_retired::p_lz
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
 }
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as display_mode;
 pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode as hide_mode;
@@ -757,7 +749,7 @@ pub extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         break;
                     }
                     if (*crate::input::state::state_hf::mode() & 16 != 0
-                        || *rh_hf::lazy_redraw() != 0)
+                        || reovim_base::option_values::LAZYREDRAW.get())
                         && *crate::input::state::state_hf::mode() & 8 == 0
                         && advance
                         && reovim_base::editor_globals::must_redraw() != 0

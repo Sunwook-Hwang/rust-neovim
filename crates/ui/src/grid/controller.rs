@@ -539,20 +539,6 @@ impl GridCtl {
         crate::startup::globals_retired::default_grid.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn arabic(&self) -> *const i32 {
-        crate::startup::globals_retired::p_arshape
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn bidi(&self) -> *const i32 {
-        crate::startup::globals_retired::p_tbidi
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn message_grid(&self) -> *mut Grid {
         crate::startup::globals_retired::msg_grid.get().cast()
     }

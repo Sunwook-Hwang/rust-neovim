@@ -8,7 +8,6 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr};
 
 // Exact compile-time constants verified against Neovim C headers.
-const K_OPT_DY_FLAG_UHEX: u32 = 4;
 const HLF_8: i32 = 1;
 const HLF_T: i32 = 23;
 pub(super) const HLF_MSG: i32 = 63;
@@ -114,9 +113,8 @@ pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, dy_flags, main_loop,
-    msg_grid_adj, on_print, p_arshape, p_ch, p_debug, p_mopt, p_report, p_tbidi, p_verbose,
-    redir_fd, resize_events,
+    Columns, IObuff, Rows, State, capture_ga, cmdmod, default_grid, main_loop, msg_grid_adj,
+    on_print, p_ch, p_debug, p_mopt, p_report, p_verbose, redir_fd, resize_events,
 };
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
@@ -307,22 +305,6 @@ pub mod host_fns {
         test_breaks
     }
     #[inline(always)]
-    pub fn arabic() -> *const i32 {
-        super::p_arshape.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn bidi() -> *const i32 {
-        super::p_tbidi.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn display_flags() -> *const u32 {
-        super::dy_flags.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn uhex_mask() -> u32 {
-        K_OPT_DY_FLAG_UHEX
-    }
-    #[inline(always)]
     pub fn columns() -> *const i32 {
         super::Columns.get().cast_const().cast()
     }
@@ -421,15 +403,6 @@ pub mod host_fns {
         super::State.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn redraw_flags() -> *const u32 {
-        reovim_base::editor_globals::RDB_FLAGS.as_ptr().cast_const()
-    }
-
-    #[inline(always)]
-    pub(crate) fn more() -> *mut i32 {
-        reovim_base::option_values::MORE.as_ptr().cast()
-    }
-    #[inline(always)]
     pub(crate) fn shell_bell() -> u32 {
         K_OPT_BO_FLAG_SHELL
     }
@@ -488,13 +461,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn debug_option() -> *const *const u8 {
         super::p_debug.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn error_bell() -> *const i32 {
-        reovim_base::option_values::ERRORBELLS
-            .as_ptr()
-            .cast_const()
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn error_highlight() -> i32 {

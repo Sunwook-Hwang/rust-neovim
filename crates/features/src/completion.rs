@@ -526,8 +526,7 @@ pub(crate) fn escape_text(text: *const u8, characters: *const u8) -> *mut u8 {
             false,
             crate::options::retired::rem_backslash,
             crate::options::retired::utf8proc_grapheme_break_stateful,
-            *crate::options::host::arabic_shape() != 0
-                && *crate::options::host::terminal_bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
             crate::options::retired::xmalloc,
         )
     }
@@ -3839,7 +3838,7 @@ safe_internal!(reovim_command_line_changed, (state:*mut c_void) -> i32, {
         reovim_do_autocmd_cmdlinechanged(if first>0 { first } else { b'-' as i32 });
     }
     reovim_may_trigger_cursormovedc(state);
-    if *crate::options::host::arabic_shape() != 0 && *crate::options::host::terminal_bidi() == 0 && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && crate::options::host::completion_peek_character()==0 { reovim_redrawcmd(); }
+    if reovim_base::live_state::arabic_shaping() && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) && crate::options::host::completion_peek_character()==0 { reovim_redrawcmd(); }
     1
 });
 safe_internal!(reovim_command_line_not_changed, (state:*mut c_void) -> i32, {

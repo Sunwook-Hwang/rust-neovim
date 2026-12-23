@@ -289,8 +289,7 @@ pub(crate) mod host {
                 &widths,
                 crate::options::host::unicode_property(),
                 crate::options::retired::utf8proc_grapheme_break_stateful,
-                *crate::options::host::arabic_shape() != 0
-                    && *crate::options::host::terminal_bidi() == 0,
+                reovim_base::live_state::arabic_shaping(),
             )
         }
     }
@@ -372,8 +371,7 @@ pub(crate) mod host {
                 0,
                 false,
                 crate::options::retired::utf8proc_grapheme_break_stateful,
-                *crate::options::host::arabic_shape() != 0
-                    && *crate::options::host::terminal_bidi() == 0,
+                reovim_base::live_state::arabic_shaping(),
             )
         }
     }
@@ -1031,7 +1029,7 @@ export!(safe reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->
         reovim_base::editor_globals::NEW_LAST_CMDLINE.take();
         let escaped=crate::text_unicode::reovim_text_escape(last.as_ptr().cast(),
             c"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f".as_ptr().cast(),
-            22,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0,crate::options::retired::xmalloc);
+            22,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,reovim_base::live_state::arabic_shaping(),crate::options::retired::xmalloc);
         let text=if reovim_base::editor_globals::visual_active() && CStr::from_ptr(escaped.cast()).to_bytes().starts_with(b"'<,'>") {escaped.add(5)} else {escaped};
         let result=reovim_put_in_typebuf(text,true,true,silent);crate::input::free(escaped.cast());return result;
     }
@@ -1184,7 +1182,7 @@ export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
     let mut remaining= *crate::input::input_hf::columns()-6;let mut text=text;
     while *text!=0 && !(*text==27 && skip_escape && *text.add(1)==0) {
         remaining-=host::pointer_cells(CStr::from_ptr(text.cast()));if remaining<0 {break;}
-        let length=crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0);
+        let length=crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,reovim_base::live_state::arabic_shaping());
         let length=length.max(1);host::outtrans(text,length,0,false);text=text.add(length as usize);
     }
     super::os::reovim_os_breakcheck();

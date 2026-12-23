@@ -16,7 +16,7 @@ pub unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
         crate::grapheme::cluster_len_with(
             p,
             crate::message::host::breaks(),
-            *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
         )
     }
 }

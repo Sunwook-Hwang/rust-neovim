@@ -105,14 +105,6 @@ pub(crate) mod host_retired {
         globals::p_langmap.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn arabic_shape() -> *const i32 {
-        globals::p_arshape.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn terminal_bidi() -> *const i32 {
-        globals::p_tbidi.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn grapheme_break() -> crate::grapheme::Break {
         utf8proc_grapheme_break_stateful
     }

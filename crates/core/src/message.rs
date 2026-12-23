@@ -2016,7 +2016,8 @@ fn scroll_size() -> i32 {
     scrolled + ch as i32 + i32::from(ch > 0 || scrolled > 1)
 }
 fn throttle() -> bool {
-    use_grid() && host::redraw_flags_val() & retired::K_OPT_RDB_FLAG_NOTHROTTLE == 0
+    use_grid()
+        && !reovim_base::editor_globals::RDB_FLAGS.intersects(retired::K_OPT_RDB_FLAG_NOTHROTTLE)
 }
 fn scroll_up(may_throttle: bool, zero: bool) {
     // SAFETY: Main-thread message grid and L6 grid upcalls uphold Neovim invariants.
@@ -2271,7 +2272,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
         let mut saved_start = 0usize;
         loop {
             if reovim_base::editor_globals::msg_col() >= host::columns_val() {
-                if host::more_val() != 0 && !recurse {
+                if reovim_base::option_values::MORE.get() && !recurse {
                     let chunk = &source.as_bytes()[saved_start..pos];
                     SCROLLBACK.with(|sb| {
                         sb.borrow_mut()
@@ -2319,7 +2320,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                             reovim_base::editor_globals::lines_left() - 1,
                         );
                     }
-                    if host::more_val() != 0
+                    if reovim_base::option_values::MORE.get()
                         && reovim_base::editor_globals::lines_left() == 0
                         && host::state_val() != retired::MODE_HITRETURN
                         && !reovim_base::editor_globals::msg_no_more()
@@ -2390,7 +2391,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
                         reovim_base::editor_globals::set_msg_row(
                             reovim_base::editor_globals::msg_row() + 1,
                         );
-                        if host::more_val() != 0 && !recurse {
+                        if reovim_base::option_values::MORE.get() && !recurse {
                             let chunk = &source.as_bytes()[saved_start..pos];
                             SCROLLBACK.with(|sb| {
                                 sb.borrow_mut()
@@ -2436,7 +2437,7 @@ fn display_bytes(bytes: &[u8], highlight: i32, recurse: bool) {
             reovim_base::editor_globals::msg_row(),
             reovim_base::editor_globals::msg_col(),
         );
-        if host::more_val() != 0 && !recurse {
+        if reovim_base::option_values::MORE.get() && !recurse {
             let chunk = &source.as_bytes()[saved_start..pos];
             SCROLLBACK.with(|sb| {
                 sb.borrow_mut()
@@ -2982,15 +2983,10 @@ export!(safe reovim_msg_start,()->(), {start()});
 export!(safe reovim_msg_end,()->bool, {end()});
 export!(safe reovim_msg_end_prompt,()->(), {host::set_wait_return(false);reovim_base::editor_globals::set_emsg_on_display(false);reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());reovim_base::editor_globals::set_msg_col(0);if reovim_base::editor_globals::msg_silent()==0 {clear_eos();}reovim_base::editor_globals::set_lines_left(-1);});
 fn is_messaging() -> bool {
-    let p_lz = host::read_global(
-        crate::startup::globals_retired::p_lz
-            .get()
-            .cast_const()
-            .cast::<i32>(),
-    );
+    let lazyredraw = reovim_base::option_values::LAZYREDRAW.get();
     let key_typed = reovim_base::editor_globals::key_typed();
-    let lazy_suppressed = if p_lz != 0 && !key_typed {
-        // SAFETY: Queries main-thread input buffer availability when `p_lz` is enabled.
+    let lazy_suppressed = if lazyredraw && !key_typed {
+        // SAFETY: Queries main-thread input buffer availability when 'lazyredraw' is set.
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
     } else {
         false
@@ -3456,14 +3452,14 @@ fn reset_source() {
     SOURCE_TRACKER.with(|s| s.borrow_mut().reset());
 }
 fn hit_return(newline: bool) {
-    let saved = host::more_val();
+    let saved = reovim_base::option_values::MORE.get();
     if !newline {
-        host::set_more(0);
+        reovim_base::option_values::MORE.set(false);
     }
     if reovim_base::editor_globals::msg_didout() {
         put_character(10, 0);
     }
-    host::set_more(0);
+    reovim_base::option_values::MORE.set(false);
     if reovim_base::editor_globals::got_int() {
         puts_bytes(b"Interrupt: ", 0, false);
     }
@@ -3475,7 +3471,7 @@ fn hit_return(newline: bool) {
     if !use_printf() && reovim_base::editor_globals::msg_silent() == 0 {
         clear_eos();
     }
-    host::set_more(saved);
+    reovim_base::option_values::MORE.set(saved);
 }
 #[inline]
 fn is_wait_return_back_key(code: i32) -> bool {
@@ -3603,7 +3599,7 @@ fn wait_return(redraw: i32) {
                             reovim_base::editor_globals::set_got_int(false);
                         }
                     }
-                    if host::more_val() != 0 {
+                    if reovim_base::option_values::MORE.get() {
                         let rows = host::rows_val();
                         if is_wait_return_back_key(code) {
                             if reovim_base::editor_globals::msg_scrolled() > rows {
@@ -3918,7 +3914,7 @@ fn error_cstr(
                     reovim_base::editor_globals::global_busy() + 1,
                 );
             }
-            if host::error_bell_val() != 0 {
+            if reovim_base::option_values::ERRORBELLS.get() {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             } else {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers(
@@ -5632,11 +5628,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn redraw_flags_val() -> u32 {
-        read_global(redraw_flags())
-    }
-
-    #[inline]
     pub(super) fn rows_val() -> i32 {
         read_global(rows())
     }
@@ -5664,16 +5655,6 @@ pub mod host {
     #[inline]
     pub(super) fn set_wait_return(value: bool) {
         reovim_base::editor_globals::set_need_wait_return(value);
-    }
-
-    #[inline]
-    pub(super) fn more_val() -> i32 {
-        read_global(more())
-    }
-
-    #[inline]
-    pub(super) fn set_more(value: i32) {
-        write_global(more(), value);
     }
 
     #[inline]
@@ -5715,11 +5696,6 @@ pub mod host {
     }
 
     #[inline]
-    pub(super) fn error_bell_val() -> i32 {
-        read_global(error_bell())
-    }
-
-    #[inline]
     pub(super) fn report_val() -> i64 {
         read_global(report())
     }
@@ -5736,12 +5712,12 @@ pub mod host {
 
     #[inline]
     pub(super) fn arabic_bidi_active() -> bool {
-        read_global(arabic()) != 0 && read_global(bidi()) == 0
+        reovim_base::live_state::arabic_shaping()
     }
 
     #[inline]
     pub(super) fn display_uhex() -> bool {
-        read_global(display_flags()) & uhex_mask() != 0
+        reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX)
     }
 
     #[inline]

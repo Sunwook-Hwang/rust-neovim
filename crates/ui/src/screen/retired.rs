@@ -258,6 +258,6 @@ use crate::value::window::reovim_min_rows_for_all_tabpages as min_rows;
 /// `bool redrawing(void)`
 pub fn redrawing() -> bool {
     // SAFETY: Main-thread `'lazyredraw'` global is initialized.
-    let lazy = unsafe { *Screen.lazyredraw() };
+    let lazy = reovim_base::option_values::LAZYREDRAW.get();
     reovim_redrawing(lazy, reovim_base::editor_globals::do_redraw())
 }

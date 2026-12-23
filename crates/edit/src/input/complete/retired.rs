@@ -190,17 +190,6 @@ pub mod host_retired {
             .cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub fn ignore_case() -> *const i32 {
-        reovim_base::option_values::IGNORECASE
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub fn wrap_scan() -> *mut i32 {
-        crate::startup::globals_retired::p_ws.get().cast::<i32>()
-    }
-    #[inline(always)]
     pub fn search_options() -> i32 {
         1032
     }
@@ -304,13 +293,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn preinsert() -> u32 {
         512
-    }
-    #[inline(always)]
-    pub fn infer_case() -> *const i32 {
-        reovim_base::option_values::INFERCASE
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline(always)]
     pub fn callback_offsets() -> [usize; 3] {
@@ -434,13 +416,6 @@ pub mod host_retired {
         10104
     }
     #[inline(always)]
-    pub fn global_autocomplete() -> *const i32 {
-        reovim_base::option_values::AUTOCOMPLETE
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn buffer_handle_offset() -> usize {
         0
     }
@@ -453,10 +428,6 @@ pub mod host_retired {
         512
     }
     #[inline(always)]
-    pub fn smart_case() -> *mut i32 {
-        reovim_base::option_values::SMARTCASE.as_ptr().cast::<i32>()
-    }
-    #[inline(always)]
     pub fn spell_offset() -> usize {
         1036
     }
@@ -467,10 +438,6 @@ pub mod host_retired {
             .get()
             .cast_const()
             .cast::<i64>()
-    }
-    #[inline(always)]
-    pub fn global_flags() -> *const u32 {
-        reovim_base::editor_globals::COT_FLAGS.as_ptr().cast_const()
     }
     #[inline(always)]
     pub fn deleted_completion_error() -> *const u8 {
@@ -557,29 +524,8 @@ pub mod host_retired {
         [s(c"Hit end of paragraph"), s(c"Pattern not found")]
     }
     #[inline(always)]
-    pub fn show_mode_option() -> *const i32 {
-        reovim_base::option_values::SHOWMODE
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn buffer_name_offset() -> usize {
         176
-    }
-    #[inline(always)]
-    pub fn paste_mode() -> *const i32 {
-        reovim_base::option_values::PASTE
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub fn join_spaces() -> *const i32 {
-        reovim_base::option_values::JOINSPACES
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline(always)]
     pub fn next_state() -> *mut NextState {
@@ -607,20 +553,6 @@ pub mod host_retired {
     #[inline(always)]
     pub fn complete_slash_offset() -> usize {
         0
-    }
-    #[inline(always)]
-    pub fn file_ignore_case() -> *const i32 {
-        reovim_base::option_values::FILEIGNORECASE
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub fn wild_ignore_case() -> *const i32 {
-        reovim_base::option_values::WILDIGNORECASE
-            .as_ptr()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline(always)]
     pub fn local_flags_offset() -> usize {

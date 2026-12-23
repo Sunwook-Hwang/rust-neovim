@@ -644,12 +644,7 @@ fn get_breakindent_win(
         let listopt = win.read(reovim_state::typed_refs::win::BRIOPT_LIST);
         let flp = retired::native_edit_flp(b);
         let wopts = crate::value::mbyte::retired::reovim_width_options();
-        let uhex = (*crate::startup::globals_retired::dy_flags
-            .get()
-            .cast_const()
-            .cast::<u32>()
-            & crate::unicode::DY_FLAG_UHEX)
-            != 0;
+        let uhex = reovim_base::editor_globals::DY_FLAGS.intersects(crate::unicode::DY_FLAG_UHEX);
         let display_width = crate::unicode::DisplayWidthKey::from_options(
             &wopts,
             crate::value::mbyte::arabic_shaping(),

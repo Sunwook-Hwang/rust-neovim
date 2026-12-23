@@ -34,7 +34,6 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::no_mapping;
-use crate::startup::globals_retired::p_arshape;
 use crate::startup::globals_retired::p_bdir;
 pub(crate) use crate::startup::globals_retired::p_bex;
 pub(crate) use crate::startup::globals_retired::p_bg;
@@ -88,7 +87,6 @@ pub(crate) use crate::startup::globals_retired::p_sps;
 use crate::startup::globals_retired::p_syn;
 pub(crate) use crate::startup::globals_retired::p_tags;
 use crate::startup::globals_retired::p_tal;
-use crate::startup::globals_retired::p_tbidi;
 pub(crate) use crate::startup::globals_retired::p_tc;
 pub(crate) use crate::startup::globals_retired::p_titlelen;
 pub(crate) use crate::startup::globals_retired::p_ts;
@@ -1645,14 +1643,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn current_context() -> *const OptionContext {
         current_sctx.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn arabic_shape() -> *const i32 {
-        p_arshape.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn terminal_bidi() -> *const i32 {
-        p_tbidi.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn short_message_abbreviations() -> *const u8 {

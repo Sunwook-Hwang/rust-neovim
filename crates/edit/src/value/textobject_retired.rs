@@ -58,11 +58,6 @@ pub(crate) fn p_para() -> *mut *const u8 {
 pub(crate) fn p_sel() -> *mut *const u8 {
     crate::startup::globals_retired::p_sel.get().cast()
 }
-#[inline]
-pub(crate) fn p_ws() -> *mut i32 {
-    crate::startup::globals_retired::p_ws.get().cast()
-}
-
 /// `MAXCOL` (pos_defs.h).
 pub(crate) const MAXCOL: i32 = 0x7fff_ffff;
 /// `UPD_INVERTED` (drawscreen.h).

@@ -263,7 +263,7 @@ pub unsafe fn reovim_find_decl(
         }
         pattern.push(0);
         let origin = *cursor();
-        let wrap = (&raw mut (*crate::value::textobject_retired::p_ws())).replace(0);
+        let wrap = reovim_base::option_values::WRAPSCAN.replace(false);
         let smart = reovim_base::option_values::SMARTCASE.replace(false);
         let mut inclusive = false;
         let paragraph_line;
@@ -363,7 +363,7 @@ pub unsafe fn reovim_find_decl(
         } else {
             *cursor() = origin;
         }
-        (*crate::value::textobject_retired::p_ws()) = wrap;
+        reovim_base::option_values::WRAPSCAN.set(wrap);
         reovim_base::option_values::SMARTCASE.set(smart);
         found
     }

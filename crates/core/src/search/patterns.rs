@@ -955,7 +955,7 @@ fn find_exact_line_in_buf(
     loop {
         pos.line += dir;
         if pos.line < 1 {
-            if retired::is_wrapscan() {
+            if reovim_base::option_values::WRAPSCAN.get() {
                 pos.line = line_count;
                 wrap_warning(true);
             } else {
@@ -963,7 +963,7 @@ fn find_exact_line_in_buf(
                 break;
             }
         } else if pos.line > line_count {
-            if retired::is_wrapscan() {
+            if reovim_base::option_values::WRAPSCAN.get() {
                 pos.line = 1;
                 wrap_warning(false);
             } else {
@@ -1329,7 +1329,7 @@ fn showmatch(c: i32) {
 export_safe_abi!(reovim_showmatch,showmatch,(c:i32) -> ());
 fn current_search(count: i32, forward: bool) -> i32 {
     use crate::value::mbyte::Position;
-    let saved_wrap = retired::wrapscan_val();
+    let saved_wrap = reovim_base::option_values::WRAPSCAN.get();
     let less = |a: Position, b: Position| (a.line, a.col) < (b.line, b.col);
     // SAFETY: Called on the editor main thread with valid current buffer, window, and visual state.
     unsafe {
@@ -1376,7 +1376,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
             let flags = if !dir && zero == 0 { 0x40 } else { 0 };
             end = pos;
             if round == 0 {
-                retired::set_wrapscan_val(0);
+                reovim_base::option_values::WRAPSCAN.set(false);
             }
             let pat_bytes = retired::with_pattern_view(cur_slot, |b, _, _| b.to_vec());
             let result = searchit(
@@ -1394,7 +1394,7 @@ fn current_search(count: i32, forward: bool) -> i32 {
                 Some(&mut end),
                 None,
             );
-            retired::set_wrapscan_val(saved_wrap);
+            reovim_base::option_values::WRAPSCAN.set(saved_wrap);
             if round == 1 && result == 0 {
                 write_cursor(original);
                 if visual_active {
@@ -1941,7 +1941,7 @@ fn update_search_stat(
 ) {
     use crate::value::mbyte::Position;
     let order = |p: Position| (p.line, p.col, p.extra);
-    let saved_wrap = retired::wrapscan_val();
+    let saved_wrap = reovim_base::option_values::WRAPSCAN.get();
     let p = *pos;
     *stat = SearchStat::default();
     retired::with_stat_cache(|entry| {
@@ -1978,7 +1978,7 @@ fn update_search_stat(
                 entry.cache.last = p;
                 entry.cache.text = cur_text;
                 *stat = entry.cache.stat;
-                retired::set_wrapscan_val(saved_wrap);
+                reovim_base::option_values::WRAPSCAN.set(saved_wrap);
                 return;
             }
 
@@ -2024,7 +2024,7 @@ fn update_search_stat(
                     col: 0,
                     extra: 0,
                 };
-                retired::set_wrapscan_val(0);
+                reovim_base::option_values::WRAPSCAN.set(false);
                 let start = if timeout > 0 {
                     time_limit(i64::from(timeout))
                 } else {
@@ -2117,7 +2117,7 @@ fn update_search_stat(
                 }
             }
             *stat = entry.cache.stat;
-            retired::set_wrapscan_val(saved_wrap);
+            reovim_base::option_values::WRAPSCAN.set(saved_wrap);
         });
     });
 }
@@ -2410,7 +2410,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
             // Same magic `search_regcomp` used above; `matched.ic` is its ignore-case result.
             // `search_regcomp` reads an empty pattern (`n` passes "") as the last pattern too.
             let (pat_bytes, magic) = resolve_pat_bytes();
-            let wrap = retired::is_wrapscan();
+            let wrap = reovim_base::option_values::WRAPSCAN.get();
             let include_start = (options & 0x100) != 0;
             let key = index_key(BufferText::current(), matched.ic, magic);
 
@@ -2872,7 +2872,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 first_line = false;
                 let timed_out_now = !timed_out.is_null() && *timed_out != 0;
                 if matched.prog.is_null()
-                    || !retired::is_wrapscan()
+                    || !reovim_base::option_values::WRAPSCAN.get()
                     || stop != 0
                     || aborted(i32::from(timed_out_now))
                     || break_loop
@@ -2912,7 +2912,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                 search_error(SearchErrorKind::Interrupted);
             } else if options & 0x0c == 0x0c {
                 search_error(SearchErrorKind::for_not_found(
-                    retired::is_wrapscan(),
+                    reovim_base::option_values::WRAPSCAN.get(),
                     line_number == 0,
                     last_compiled_pat_cstr(),
                 ));

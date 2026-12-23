@@ -642,7 +642,7 @@ pub fn generate_options_from_lua_with_resolver(
             let expr = if resolver.has_any_statics() && !resolver.is_sync_cell_static(&fv) {
                 // A typed `OptionFlags` word: `bkc_flags` is `editor_globals::BKC_FLAGS`.
                 format!(
-                    "reovim_base::editor_globals::{}.as_ptr()",
+                    "Some(&reovim_base::editor_globals::{})",
                     fv.to_ascii_uppercase()
                 )
             } else {
@@ -651,7 +651,7 @@ pub fn generate_options_from_lua_with_resolver(
             };
             entry.insert("flags_var".into(), expr);
         } else {
-            entry.insert("flags_var".into(), "ptr::null_mut()".into());
+            entry.insert("flags_var".into(), "None".into());
         }
 
         // enable_if branch
@@ -924,7 +924,7 @@ pub fn render_options_rs_with_resolver(
         ("type", "0"),
         ("scope_flags", "0"),
         ("var", "ptr::null_mut()"),
-        ("flags_var", "ptr::null_mut()"),
+        ("flags_var", "None"),
         ("scope_idx", "[0, 0, 0]"),
         ("immutable", "false"),
         ("values", "&[]"),

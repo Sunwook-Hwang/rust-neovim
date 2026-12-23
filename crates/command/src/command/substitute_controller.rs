@@ -912,10 +912,7 @@ pub(crate) fn reovim_do_sub(
                                     } else {
                                         let mut original_line: *mut u8 = ptr::null_mut();
                                         let mut length_change = 0;
-                                        let lazy = (*crate::startup::globals_retired::p_lz
-                                            .get()
-                                            .cast::<i32>())
-                                            != 0;
+                                        let lazy = reovim_base::option_values::LAZYREDRAW.get();
                                         let cur_win =
                                             reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                                                 super::ranges::cur_window(),
@@ -926,9 +923,7 @@ pub(crate) fn reovim_do_sub(
                                         let disabled =
                                             reovim_base::editor_globals::redrawing_disabled();
                                         reovim_base::editor_globals::set_redrawing_disabled(0);
-                                        (*crate::startup::globals_retired::p_lz
-                                            .get()
-                                            .cast::<i32>()) = 0;
+                                        reovim_base::option_values::LAZYREDRAW.set(false);
                                         if !new_text.is_null() {
                                             original_line = reovim_xstrnsave(
                                                 crate::storage::memline::reovim_ml_get(line),
@@ -997,9 +992,7 @@ pub(crate) fn reovim_do_sub(
                                         reovim_base::editor_globals::set_highlight_match(0);
                                         reovim_base::editor_globals::set_msg_didout(false);
                                         gotocmdline(true);
-                                        (*crate::startup::globals_retired::p_lz
-                                            .get()
-                                            .cast::<i32>()) = lazy as i32;
+                                        reovim_base::option_values::LAZYREDRAW.set(lazy);
                                         reovim_base::editor_globals::set_redrawing_disabled(
                                             disabled,
                                         );

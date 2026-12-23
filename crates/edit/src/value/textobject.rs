@@ -148,16 +148,6 @@ fn selection_first_byte() -> u8 {
 }
 
 #[inline]
-fn wrapscan() -> i32 {
-    read_global(&crate::startup::globals_retired::p_ws)
-}
-
-#[inline]
-fn set_wrapscan(value: i32) {
-    write_global(&crate::startup::globals_retired::p_ws, value);
-}
-
-#[inline]
 fn has_folding(w: WindowRef, line: i32, first: Option<&mut i32>, last: Option<&mut i32>) -> bool {
     let first_ptr = first.map_or(ptr::null_mut(), |r| r);
     let last_ptr = last.map_or(ptr::null_mut(), |r| r);
@@ -1526,10 +1516,8 @@ fn current_tagblock(
 ) -> i32 {
     let mut count = count_arg;
     let mut do_include = include;
-    let save_p_ws = wrapscan();
+    let save_p_ws = reovim_base::option_values::WRAPSCAN.replace(false);
     let mut is_inclusive = true;
-
-    set_wrapscan(0);
 
     let old_pos = cursor_pos();
     let mut old_end = old_pos; // remember where we started
@@ -1722,7 +1710,7 @@ fn current_tagblock(
         }
     };
 
-    set_wrapscan(save_p_ws);
+    reovim_base::option_values::WRAPSCAN.set(save_p_ws);
     retval
 }
 export!(reovim_current_tagblock,(oap:*mut c_void,count_arg:i32,include:bool) -> i32 => current_tagblock(&mut *oap.cast(),count_arg,include));

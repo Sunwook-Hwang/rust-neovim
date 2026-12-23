@@ -31,11 +31,6 @@ pub static reovim_remaining_expand_fields: [usize; 3] = [8, 80, 104];
 /// WILD_ALL, WILD_ALL_KEEP`.
 pub static reovim_remaining_expand_constants: [i32; 7] = [69, 32, 256, 0, 2, 6, 8];
 
-/// The `'wrapscan'` option cell the search-flag parser toggles.
-pub(super) fn search_wrapscan() -> *mut i32 {
-    p_ws.get().cast()
-}
-
 pub(crate) use super::reovim_remaining_function_name as get_function_name;
 
 /// `"expand({expr} [, {nosuf} [, {list}]])"` function.

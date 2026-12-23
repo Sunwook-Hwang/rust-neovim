@@ -39,10 +39,31 @@ impl BoolOption {
         self.0.swap(i32::from(on), Ordering::Relaxed) != 0
     }
 
+    /// Keep the current value and put it back when the returned guard is dropped.
+    #[must_use = "the value is restored as soon as the guard is dropped"]
+    pub fn restore_on_drop(&'static self) -> RestoreBool {
+        RestoreBool {
+            option: self,
+            saved: self.get(),
+        }
+    }
+
     /// Address of the value for the `options[]` table and the option copy tables.
     #[inline]
     pub const fn as_ptr(&self) -> *mut i32 {
         self.0.as_ptr()
+    }
+}
+
+/// Restores a [`BoolOption`] to the value it had in [`BoolOption::restore_on_drop`].
+pub struct RestoreBool {
+    option: &'static BoolOption,
+    saved: bool,
+}
+
+impl Drop for RestoreBool {
+    fn drop(&mut self) {
+        self.option.set(self.saved);
     }
 }
 
@@ -54,6 +75,8 @@ impl Default for BoolOption {
 
 /// Global `'allowrevins'` (`p_ari`).
 pub static ALLOWREVINS: BoolOption = BoolOption::new();
+/// Global `'arabicshape'` (`p_arshape`).
+pub static ARABICSHAPE: BoolOption = BoolOption::new();
 /// Global `'autochdir'` (`p_acd`).
 pub static AUTOCHDIR: BoolOption = BoolOption::new();
 /// Global `'autocomplete'` (`p_ac`).
@@ -126,6 +149,8 @@ pub static JOINSPACES: BoolOption = BoolOption::new();
 pub static LANGNOREMAP: BoolOption = BoolOption::new();
 /// Global `'langremap'` (`p_lrm`).
 pub static LANGREMAP: BoolOption = BoolOption::new();
+/// Global `'lazyredraw'` (`p_lz`).
+pub static LAZYREDRAW: BoolOption = BoolOption::new();
 /// Global `'lisp'` (`p_lisp`).
 pub static LISP: BoolOption = BoolOption::new();
 /// Global `'loadplugins'` (`p_lpl`).
@@ -192,6 +217,8 @@ pub static TAGBSEARCH: BoolOption = BoolOption::new();
 pub static TAGRELATIVE: BoolOption = BoolOption::new();
 /// Global `'tagstack'` (`p_tgst`).
 pub static TAGSTACK: BoolOption = BoolOption::new();
+/// Global `'termbidi'` (`p_tbidi`).
+pub static TERMBIDI: BoolOption = BoolOption::new();
 /// Global `'termguicolors'` (`p_tgc`).
 pub static TERMGUICOLORS: BoolOption = BoolOption::new();
 /// Global `'termsync'` (`p_termsync`).
@@ -216,6 +243,8 @@ pub static WARN: BoolOption = BoolOption::new();
 pub static WILDIGNORECASE: BoolOption = BoolOption::new();
 /// Global `'wildmenu'` (`p_wmnu`).
 pub static WILDMENU: BoolOption = BoolOption::new();
+/// Global `'wrapscan'` (`p_ws`).
+pub static WRAPSCAN: BoolOption = BoolOption::new();
 /// Global `'write'` (`p_write`).
 pub static WRITE: BoolOption = BoolOption::new();
 /// Global `'writeany'` (`p_wa`).

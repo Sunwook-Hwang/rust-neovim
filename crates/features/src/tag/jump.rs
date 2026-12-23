@@ -231,10 +231,10 @@ pub(crate) fn reovim_tag_jump(
                 }
                 if text > end.wrapping_sub(1) {
                     let mut len = end.offset_from(pattern) as usize;
-                    let old_wrap = *crate::search::patterns::retired::wrapscan() != 0;
+                    let old_wrap = reovim_base::option_values::WRAPSCAN.get();
                     let old_ic = reovim_base::option_values::IGNORECASE.get();
                     let old_scs = reovim_base::option_values::SMARTCASE.get();
-                    *crate::search::patterns::retired::wrapscan().cast_mut() = 1;
+                    reovim_base::option_values::WRAPSCAN.set(true);
                     reovim_base::option_values::IGNORECASE.set(false);
                     reovim_base::option_values::SMARTCASE.set(false);
                     let old_line = (*slot::<Position>(
@@ -304,7 +304,7 @@ pub(crate) fn reovim_tag_jump(
                             ret = 1;
                         }
                     }
-                    *crate::search::patterns::retired::wrapscan().cast_mut() = i32::from(old_wrap);
+                    reovim_base::option_values::WRAPSCAN.set(old_wrap);
                     reovim_base::option_values::IGNORECASE.set(old_ic);
                     reovim_base::option_values::SMARTCASE.set(old_scs);
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(

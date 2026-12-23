@@ -123,13 +123,6 @@ pub struct Screen;
 
 impl Screen {
     #[inline(always)]
-    pub(crate) fn display_flags(&self) -> *const u32 {
-        crate::startup::globals_retired::dy_flags
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn state(&self) -> *const i32 {
         crate::startup::globals_retired::State
             .get()
@@ -185,13 +178,6 @@ impl Screen {
             .get()
             .cast()
     }
-    #[inline(always)]
-    pub fn lazyredraw(&self) -> *const i32 {
-        crate::startup::globals_retired::p_lz
-            .get()
-            .cast_const()
-            .cast()
-    }
 }
 pub(crate) unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
     // SAFETY: Caller supplies a valid struct pointer and known field byte offset.
@@ -206,7 +192,7 @@ fn is_current_win(win: WindowRef) -> bool {
 }
 fn is_redrawing_now() -> bool {
     // SAFETY: `'lazyredraw'` global is initialized on the main editor thread.
-    let lazy = unsafe { *Screen.lazyredraw() };
+    let lazy = reovim_base::option_values::LAZYREDRAW.get();
     reovim_redrawing(lazy, reovim_base::editor_globals::do_redraw())
 }
 fn has_pending_untyped_input() -> bool {
@@ -3276,7 +3262,6 @@ fn win_update_rows(
     cursor_fold: FoldInfo,
     restart: bool,
 ) {
-    let h = &Screen;
     let win_ptr = win.as_ptr();
     if restart {
         restart_statuscolumn(win, state);
@@ -3362,8 +3347,8 @@ fn win_update_rows(
                                 cached.valid
                                     && cached.line == state.line
                                     && state.line > topline
-                                    && (*h.display_flags() & (DISPLAY_LASTLINE | DISPLAY_TRUNCATE))
-                                        == 0
+                                    && !reovim_base::editor_globals::DY_FLAGS
+                                        .intersects(DISPLAY_LASTLINE | DISPLAY_TRUNCATE)
                                     && state.start_row + i32::from(cached.rows) > view_height
                             })
                     })
@@ -3575,7 +3560,7 @@ pub(crate) fn reovim_win_update_bottom(
             {
                 win.write(win::BOTLINE, state.line);
                 win.write(win::FILLER_ROWS, view_height - state.start_row);
-            } else if *h.display_flags() & DISPLAY_TRUNCATE != 0 {
+            } else if reovim_base::editor_globals::DY_FLAGS.intersects(DISPLAY_TRUNCATE) {
                 start_window_grid_line(win.as_ref(), view_height - 1);
                 crate::grid::controller::grid_line_fill(
                     0,
@@ -3587,7 +3572,7 @@ pub(crate) fn reovim_win_update_bottom(
                 crate::grid::controller::grid_line_flush();
                 h.set_empty_rows(win.raw(), state.start_row);
                 win.write(win::BOTLINE, state.line);
-            } else if *h.display_flags() & DISPLAY_LASTLINE != 0 {
+            } else if reovim_base::editor_globals::DY_FLAGS.intersects(DISPLAY_LASTLINE) {
                 start_window_grid_line(win.as_ref(), view_height - 1);
                 let width = if crate::grid::controller::abi::reovim_grid_grid_line_getchar(
                     (view_width - 3).max(0),
@@ -3914,9 +3899,9 @@ pub fn reovim_msg_pos_mode() {
     reovim_base::editor_globals::set_msg_row(host::rows_val() - 1);
 }
 /// Reports whether screen redrawing is currently permitted.
-pub fn reovim_redrawing(lazy: i32, redraw: bool) -> bool {
+pub fn reovim_redrawing(lazy: bool, redraw: bool) -> bool {
     let disabled = reovim_base::editor_globals::redrawing_disabled() != 0;
-    !disabled && !(lazy != 0 && !redraw && has_pending_untyped_input())
+    !disabled && !(lazy && !redraw && has_pending_untyped_input())
 }
 /// Moves the cursor to the active position in the current window if redrawing.
 pub fn reovim_setcursor() {

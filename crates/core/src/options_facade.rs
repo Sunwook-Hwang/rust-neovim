@@ -35,20 +35,6 @@ pub mod host {
             .cast()
     }
     #[inline(always)]
-    pub fn terminal_bidi() -> *const i32 {
-        crate::startup::globals_retired::p_tbidi
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub fn arabic_shape() -> *const i32 {
-        crate::startup::globals_retired::p_arshape
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn state() -> *const i32 {
         crate::startup::globals_retired::State
             .get()

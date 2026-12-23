@@ -590,7 +590,6 @@ fn cells(s: &String, bounded: bool) -> i32 {
     }
     // SAFETY: Caller supplies a valid `ApiString` (`s.data` non-null) for display-width calculation.
     unsafe {
-        let g = &GridCtl;
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
             s.data,
@@ -599,7 +598,7 @@ fn cells(s: &String, bounded: bool) -> i32 {
             &widths,
             crate::options::host::unicode_property(),
             crate::grapheme::utf8proc_grapheme_break_stateful,
-            *g.arabic() != 0 && *g.bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
         ) as i32
     }
 }

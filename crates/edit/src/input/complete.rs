@@ -1161,8 +1161,8 @@ pub(crate) mod host {
     #[derive(Clone, Copy)]
     pub(super) struct ComplGlobals {
         pub(super) ignore_case: bool,
-        pub(super) smart_case: i32,
-        pub(super) wrap_scan: i32,
+        pub(super) smart_case: bool,
+        pub(super) wrap_scan: bool,
         pub(super) infer_case: bool,
         pub(super) interrupted: bool,
         pub(super) autocomplete_delay: i64,
@@ -1172,7 +1172,7 @@ pub(crate) mod host {
         pub(super) global_flags: u32,
         pub(super) file_ignore_case: bool,
         pub(super) wild_ignore_case: bool,
-        pub(super) show_mode_option: i32,
+        pub(super) show_mode_option: bool,
         pub(super) paste_mode: bool,
         pub(super) join_spaces: bool,
         pub(super) error_silent: bool,
@@ -1205,21 +1205,21 @@ pub(crate) mod host {
                 let g_tsrfu = *global_thesaurus();
                 let pum_want = reovim_base::editor_globals::PUM_WANT.get();
                 Self {
-                    ignore_case: *ignore_case() != 0,
-                    smart_case: *smart_case(),
-                    wrap_scan: *wrap_scan(),
-                    infer_case: *infer_case() != 0,
+                    ignore_case: reovim_base::option_values::IGNORECASE.get(),
+                    smart_case: reovim_base::option_values::SMARTCASE.get(),
+                    wrap_scan: reovim_base::option_values::WRAPSCAN.get(),
+                    infer_case: reovim_base::option_values::INFERCASE.get(),
                     interrupted: reovim_base::editor_globals::got_int(),
                     autocomplete_delay: *autocomplete_delay(),
-                    global_autocomplete: *global_autocomplete() != 0,
+                    global_autocomplete: reovim_base::option_values::AUTOCOMPLETE.get(),
                     timeout_option: *timeout_option(),
                     autocomplete_timeout: *autocomplete_timeout(),
-                    global_flags: *global_flags(),
-                    file_ignore_case: *file_ignore_case() != 0,
-                    wild_ignore_case: *wild_ignore_case() != 0,
-                    show_mode_option: *show_mode_option(),
-                    paste_mode: *paste_mode() != 0,
-                    join_spaces: *join_spaces() != 0,
+                    global_flags: reovim_base::editor_globals::COT_FLAGS.get(),
+                    file_ignore_case: reovim_base::option_values::FILEIGNORECASE.get(),
+                    wild_ignore_case: reovim_base::option_values::WILDIGNORECASE.get(),
+                    show_mode_option: reovim_base::option_values::SHOWMODE.get(),
+                    paste_mode: reovim_base::option_values::PASTE.get(),
+                    join_spaces: reovim_base::option_values::JOINSPACES.get(),
                     error_silent: reovim_base::editor_globals::emsg_silent() != 0,
                     assert_failure: reovim_base::editor_globals::in_assert_fails(),
                     did_error: reovim_base::editor_globals::did_emsg() != 0,
@@ -1242,12 +1242,9 @@ pub(crate) mod host {
 
     #[derive(Clone, Copy)]
     pub(super) enum GlobalI32 {
-        SmartCase,
-        WrapScan,
         TextLock,
         RedrawDisabled,
         InputMode,
-        IgnoreCase,
     }
 
     #[inline]
@@ -1255,8 +1252,6 @@ pub(crate) mod host {
         // SAFETY: Single-threaded editor runtime; target slot points to a live global `i32`.
         unsafe {
             match slot {
-                GlobalI32::SmartCase => *smart_case() = value,
-                GlobalI32::WrapScan => *wrap_scan() = value,
                 GlobalI32::TextLock => *text_lock() = value,
                 GlobalI32::RedrawDisabled => {
                     reovim_base::editor_globals::set_redrawing_disabled(value)
@@ -1264,7 +1259,6 @@ pub(crate) mod host {
                 GlobalI32::InputMode => {
                     *crate::input::state::state_hf::mode().cast_mut() = value;
                 }
-                GlobalI32::IgnoreCase => *ignore_case().cast_mut() = value,
             }
         }
     }
@@ -1717,7 +1711,7 @@ pub(crate) mod host {
                 crate::search::patterns::reovim_ignorecase_opt(
                     cstr.as_ptr().cast_mut().cast(),
                     i32::from(g.ignore_case),
-                    g.smart_case,
+                    i32::from(g.smart_case),
                 )
             }
         })
@@ -2695,7 +2689,7 @@ pub(crate) mod host {
         if whole && start.line != pos.line {
             current.line += direction;
         }
-        let wrap_scan = ComplGlobals::read().wrap_scan != 0;
+        let wrap_scan = ComplGlobals::read().wrap_scan;
         loop {
             if looped
                 && (if whole {
@@ -6668,10 +6662,9 @@ fn ins_compl_dictionaries(start: &[u8], pattern: &[u8], flags: i32, thesaurus: b
         }
     }
     let mut buffer = vec![0u8; host::dictionary_capacity() as usize];
-    let g = host::ComplGlobals::read();
-    let _smart_guard = GlobalI32Guard::save(host::GlobalI32::SmartCase, g.smart_case);
+    let _smart_guard = reovim_base::option_values::SMARTCASE.restore_on_drop();
     if host::live_curbuf().read(host::buf_infer_case()) != 0 {
-        host::set_global_i32(host::GlobalI32::SmartCase, 0);
+        reovim_base::option_values::SMARTCASE.set(false);
     }
     let mode = compl_state(|s| s.mode.get());
     let prog = if matches!(mode, 3 | 16) {
@@ -7363,9 +7356,8 @@ fn spell_back_to_badword() {
 
 fn get_next_tag_completion() {
     let pat = compl_pattern();
-    let old_ic = host::ComplGlobals::read().ignore_case;
-    let new_ic = host::case_insensitive_bytes(api_bytes(pat));
-    host::set_global_i32(host::GlobalI32::IgnoreCase, new_ic);
+    let new_ic = host::case_insensitive_bytes(api_bytes(pat)) != 0;
+    let old_ic = reovim_base::option_values::IGNORECASE.replace(new_ic);
     reovim_base::editor_globals::set_g_tag_at_cursor(1);
     let mut count = 0;
     let mut matches = ptr::null_mut();
@@ -7387,10 +7379,10 @@ fn get_next_tag_completion() {
         && count > 0
     {
         let wm = host::WildMatches::from_raw(matches, count);
-        add_wild_matches(&wm, CompleteSlashMode::Default, new_ic != 0);
+        add_wild_matches(&wm, CompleteSlashMode::Default, new_ic);
     }
     reovim_base::editor_globals::set_g_tag_at_cursor(0);
-    host::set_global_i32(host::GlobalI32::IgnoreCase, i32::from(old_ic));
+    reovim_base::option_values::IGNORECASE.set(old_ic);
 }
 
 fn previous_character(line: &[u8], offset: usize) -> usize {
@@ -8139,7 +8131,7 @@ fn ins_compl_show_statusmsg() {
         if let Some(extra) = reovim_base::editor_globals::edit_submode(
             reovim_base::editor_globals::EditSubmode::Extra,
         ) {
-            if g.show_mode_option == 0 {
+            if !g.show_mode_option {
                 let _guard = MsgHistOffGuard::enter();
                 host::set_message_kind(c"completion");
                 let hi = reovim_base::editor_globals::edit_submode_highl();
@@ -8663,16 +8655,15 @@ fn get_next_default_completion(
         compl_state(|s| s.continuation.get() & 1 == 0 && fuzzy() && s.length.get() > 0);
     let leader_api = leader_text();
     let leader_bytes = api_bytes(leader_api);
-    let g = host::ComplGlobals::read();
-    let _smart_guard = GlobalI32Guard::save(host::GlobalI32::SmartCase, g.smart_case);
+    let _smart_guard = reovim_base::option_values::SMARTCASE.restore_on_drop();
     if host::live_ref(buf_ref).read(host::buf_infer_case()) != 0 {
-        host::set_global_i32(host::GlobalI32::SmartCase, 0);
+        reovim_base::option_values::SMARTCASE.set(false);
     }
-    let _wrap_guard = GlobalI32Guard::save(host::GlobalI32::WrapScan, g.wrap_scan);
+    let _wrap_guard = reovim_base::option_values::WRAPSCAN.restore_on_drop();
     if !current {
-        host::set_global_i32(host::GlobalI32::WrapScan, 0);
+        reovim_base::option_values::WRAPSCAN.set(false);
     } else if compl_state(|s| s.next_source_first()) == Some(b'.') {
-        host::set_global_i32(host::GlobalI32::WrapScan, 1);
+        reovim_base::option_values::WRAPSCAN.set(true);
     }
     // WS-M3: another buffer's word index answers the scan steps below when it can. Like
     // `compl_pattern`, a keyword query keeps the text completion started with: the leader changes
@@ -8688,7 +8679,7 @@ fn get_next_default_completion(
         .then(|| {
             let g = host::ComplGlobals::read();
             let ignore_case = g.ignore_case
-                && !(g.smart_case != 0 && index_pattern.iter().any(u8::is_ascii_uppercase));
+                && !(g.smart_case && index_pattern.iter().any(u8::is_ascii_uppercase));
             let eligible = if fuzzy_collect {
                 true
             } else {

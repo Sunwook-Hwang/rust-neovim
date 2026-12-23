@@ -298,8 +298,7 @@ pub(crate) unsafe fn string_width(text: *const u8) -> i32 {
     let (bytes, arabic) = unsafe {
         (
             core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
-            *crate::options::host::arabic_shape() != 0
-                && *crate::options::host::terminal_bidi() == 0,
+            reovim_base::live_state::arabic_shaping(),
         )
     };
     slice_text_width(bytes, arabic)
@@ -556,8 +555,7 @@ export!(reovim_stl_fill_click_defs, (definitions: *mut ClickDefinition, records:
     while !(*records.add(count)).start.is_null() { count += 1; }
     let records = core::slice::from_raw_parts(records, count);
     let text = core::ffi::CStr::from_ptr(buffer.cast()).to_bytes();
-    let arabic = *crate::options::host::arabic_shape() != 0
-        && *crate::options::host::terminal_bidi() == 0;
+    let arabic = reovim_base::live_state::arabic_shaping();
     fill_click_definitions(defs, records, text, buffer as usize, tabline, &|span| slice_text_width(span, arabic),
         &mut |function| crate::allocation::reovim_xfree(function.cast()));
 });
@@ -582,7 +580,7 @@ fn is_window_connected(w: LiveWindow<'_>) -> bool {
 }
 
 /// Pure Safe Rust predicate for redrawing a window's winbar.
-fn should_redraw_winbar(w: LiveWindow<'_>, lazyredraw: i32, global_winbar: &[u8]) -> bool {
+fn should_redraw_winbar(w: LiveWindow<'_>, lazyredraw: bool, global_winbar: &[u8]) -> bool {
     w.bar_height() != 0
         && crate::screen::reovim_redrawing(lazyredraw, reovim_base::editor_globals::do_redraw())
         && (!global_winbar.is_empty() || !w.read_cstr_bytes(win::WINBAR).is_empty())
@@ -618,7 +616,7 @@ export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), {
     status_hf::set_winbar_busy(true);
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
     let global_winbar = core::ffi::CStr::from_ptr((*crate::value::window::host::winbar()).cast()).to_bytes();
-    if should_redraw_winbar(win_live, *(*status_hf::screen()).lazyredraw(), global_winbar) {
+    if should_redraw_winbar(win_live, reovim_base::option_values::LAZYREDRAW.get(), global_winbar) {
         reovim_win_redr_custom(win, true, false, false);
     }
     status_hf::set_winbar_busy(false);
@@ -634,7 +632,7 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
     let is_curwin = curwin_live().is_some_and(|cw| cw.as_ptr() == win);
     if win_live.status_height() == 0 && !(global && is_curwin) {
         reovim_base::editor_globals::set_redraw_cmdline(true);
-    } else if !crate::screen::reovim_redrawing(*s.lazyredraw(), reovim_base::editor_globals::do_redraw()) {
+    } else if !crate::screen::reovim_redrawing(reovim_base::option_values::LAZYREDRAW.get(), reovim_base::editor_globals::do_redraw()) {
         win_mut.set_redr_status(true);
     } else if !win_live.read_cstr_bytes(win::STATUSLINE).is_empty() || !win_live.is_floating()
         || (global && is_curwin) {
@@ -642,7 +640,7 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), {
     }
     let mut group = SEPARATOR_HIGHLIGHT;
     let win_live = WindowRef::from_raw_unchecked(win).as_live();
-    if win_live.vsep() != 0 && win_live.status_height() != 0 && crate::screen::reovim_redrawing(*s.lazyredraw(), reovim_base::editor_globals::do_redraw()) {
+    if win_live.vsep() != 0 && win_live.status_height() != 0 && crate::screen::reovim_redrawing(reovim_base::option_values::LAZYREDRAW.get(), reovim_base::editor_globals::do_redraw()) {
         let character = if is_window_connected(win_live) { reovim_fillchar_status(&mut group, win) }
             else { win_live.read(WIN_FILL_VERTICAL) };
         let attr = crate::screen::retired::reovim_screen_window_highlight(win, group);
@@ -1102,8 +1100,7 @@ export!(reovim_draw_tabline, () -> (), {
         let total_tabs = tabpages_live_iter().count() as i32;
         let mut column = 0;
         let cols = *s.columns();
-        let arabic = *crate::options::host::arabic_shape() != 0
-            && *crate::options::host::terminal_bidi() == 0;
+        let arabic = reovim_base::live_state::arabic_shaping();
         let click_defs = core::slice::from_raw_parts_mut(
             (*s.tab_click_definitions()).cast::<ClickDefinition>(),
             reovim_base::editor_globals::tab_page_click_defs_size(),
@@ -1231,8 +1228,7 @@ export!(reovim_redraw_ruler, () -> (), {
         reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4));
         return;
     }
-    let arabic = *crate::options::host::arabic_shape() != 0
-        && *crate::options::host::terminal_bidi() == 0;
+    let arabic = reovim_base::live_state::arabic_shaping();
     let mut group = status_hf::groups()[3];
     let offset = if win_live.status_height() != 0 { win_live.col() } else { 0 };
     let width = if win_live.status_height() != 0 { win_live.width() } else { *s.columns() };
@@ -2799,8 +2795,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         crate::value::expression::evaluator::parser::reovim_do_unlet(c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
     }
     let fill = if fill == 0 { u32::from_ne_bytes([b' ', 0, 0, 0]) } else { fill };
-    let arabic = *crate::options::host::arabic_shape() != 0
-        && *crate::options::host::terminal_bidi() == 0;
+    let arabic = reovim_base::live_state::arabic_shaping();
     let mut win_mut = WindowRef::from_raw_unchecked(win).as_live_mut();
     let mut cursor = win_mut.read(win::CURSOR);
     let mut cursor_dirty = false;
@@ -2998,8 +2993,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     if used_format != format { crate::allocation::reovim_xfree(used_format.cast()); }
     if !highlights.is_null() { *highlights = state.highlights_ptr(); }
     if !clicks.is_null() { *clicks = state.clicks_ptr(); }
-    let arabic = *crate::options::host::arabic_shape() != 0
-        && *crate::options::host::terminal_bidi() == 0;
+    let arabic = reovim_base::live_state::arabic_shaping();
     let width = stl_postprocess(out_buf, state, evaluation_start, &mut count,
         (output_length, maximum, fill), (!highlights.is_null(), !clicks.is_null()),
         (!statuscolumn.is_null(), arabic));

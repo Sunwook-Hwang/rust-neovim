@@ -700,10 +700,10 @@ pub fn refresh() {
             return;
         }
         default_colors();
-        let saved = *crate::startup::globals_retired::p_lz.get().cast::<i32>();
-        *crate::startup::globals_retired::p_lz.get().cast::<i32>() = 0;
+        let saved = reovim_base::option_values::LAZYREDRAW.get();
+        reovim_base::option_values::LAZYREDRAW.set(false);
         crate::screen::reovim_screen_resize(width, height);
-        *crate::startup::globals_retired::p_lz.get().cast::<i32>() = saved;
+        reovim_base::option_values::LAZYREDRAW.set(saved);
     }
     reovim_ui_mode_info_set();
     with_ui_state(|s| s.pending_mode_update = true);

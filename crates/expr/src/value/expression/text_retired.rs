@@ -12,18 +12,6 @@ pub fn curbuf_fileformat() -> reovim_base::text::FileFormat {
 fn curbuf() -> *mut *mut u8 {
     crate::startup::globals_retired::curbuf.get().cast()
 }
-#[inline]
-fn dy_flags() -> *mut u32 {
-    crate::startup::globals_retired::dy_flags.get().cast()
-}
-#[inline]
-fn p_arshape() -> *mut i32 {
-    crate::startup::globals_retired::p_arshape.get().cast()
-}
-#[inline]
-fn p_tbidi() -> *mut i32 {
-    crate::startup::globals_retired::p_tbidi.get().cast()
-}
 #[cfg(windows)]
 use crate::autocmd::retired::p_ssl;
 pub(super) use crate::ffi::libc_ext::isspace;
@@ -122,8 +110,7 @@ pub(super) fn text_option(kind: i32) -> *const u8 {
 }
 
 pub(super) fn text_uhex() -> bool {
-    // SAFETY: `dy_flags()` points to the live `'display'` flags cell on the main thread.
-    unsafe { ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0 }
+    reovim_base::editor_globals::DY_FLAGS.intersects(K_OPT_DY_FLAG_UHEX)
 }
 
 pub(super) unsafe extern "C" fn text_buffer_table(buffer: *mut c_void) -> *mut u64 {
@@ -301,7 +288,7 @@ crate::text::reovim_text_translate(
     G_CHARTAB.get().cast_const().cast(),
     *chartab_initialized_ptr(),
     reovim_base::typed_refs::buffer_file_format(reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())),
-    ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
+    text_uhex(),
 ));
 entry!(internal "transchar_byte", entry_transchar_byte, (c: i32) -> *mut u8,
     reovim_transchar_byte_buf((*curbuf()).cast(), c));
@@ -313,7 +300,7 @@ crate::text::reovim_text_nonprint(
     charbuf,
     c,
     reovim_base::typed_refs::buffer_file_format(reovim_base::typed_refs::LiveBuffer::from_raw(buf.cast_mut())),
-    ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
+    text_uhex(),
 ));
 entry!("transchar_hex", entry_transchar_hex, (buf: *mut u8, c: i32) -> usize,
     crate::text::reovim_text_hexchar(buf, c));
@@ -333,7 +320,7 @@ entry!(internal "vim_strsize", entry_vim_strsize, (s: *const u8) -> i32, {
         &raw const options,
         crate::value::mbyte::retired::reovim_unicode_property,
         utf8proc_grapheme_break_stateful,
-        (*p_arshape()) != 0 && (*p_tbidi()) == 0,
+        reovim_base::live_state::arabic_shaping(),
     )
 });
 entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
@@ -344,7 +331,7 @@ entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
         &raw const options,
         crate::value::mbyte::retired::reovim_unicode_property,
         utf8proc_grapheme_break_stateful,
-        (*p_arshape()) != 0 && (*p_tbidi()) == 0,
+        reovim_base::live_state::arabic_shaping(),
     )
 });
 entry!("vim_isIDc", entry_vim_is_idc, (c: i32) -> bool,

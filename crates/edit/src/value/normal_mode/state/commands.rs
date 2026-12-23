@@ -27,7 +27,7 @@ fn read_composing(s: &mut NormalState) {
                 s.c,
                 &mut state,
                 crate::message::host::breaks(),
-                *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
+                reovim_base::live_state::arabic_shaping(),
             ) {
                 buffer::reovim_vungetc(s.c);
                 break;

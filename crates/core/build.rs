@@ -1776,7 +1776,8 @@ fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Dire
             "type" | "flags" | "scope_flags" => names.number(value).to_string(),
             "immutable" => value.to_owned(),
             "values" if value == "NULL" => "&[]".into(),
-            "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
+            "flags_var" if value == "NULL" => "None".into(),
+            "var" if value == "NULL" => "ptr::null_mut()".into(),
             "values" => value.to_ascii_uppercase(),
             "flags_var" | "var" => {
                 let place = value.strip_prefix('&').expect("variable address");
