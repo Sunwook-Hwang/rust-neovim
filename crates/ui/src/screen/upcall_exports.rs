@@ -3,15 +3,21 @@
 use core::ffi::c_void;
 
 macro_rules! upcall_export {
-    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
+    // Any caller may call it with any values: the types are plain scalars, and `$body` is safe code.
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
             $body
         }
+        const _: () = {
+            $(reovim_command::assert_scalar::<$ty>();)*
+            $(reovim_command::assert_scalar::<$ret>();)?
+        };
     };
-    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
+    // `$body` is safe code, but the signature carries a pointer, or an API value that holds one.
+    (raw $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
             $body
         }
     };
@@ -42,7 +48,7 @@ upcall_export!(
     super::reovim_screen_invalidate_highlights()
 );
 upcall_export!(
-    safe reovim_upcall_l6s_redraw_buf_later,
+    raw reovim_upcall_l6s_redraw_buf_later,
     (buffer: *mut c_void, kind: i32),
     if let Some(b) = reovim_state::typed_refs::BufferRef::from_raw(buffer) {
         super::reovim_redraw_buf_later(b, kind);

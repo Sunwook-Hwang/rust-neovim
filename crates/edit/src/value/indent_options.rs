@@ -1,8 +1,10 @@
 //! Effective 'shiftwidth'/'softtabstop', indent queries and smart-indent gates.
-use super::indent::retired;
+use super::indent::{indent_size_ts_bytes, retired};
+use super::operators::vts_slice_raw;
+use crate::storage::memline::native::with_buf_line;
 use crate::value::mbyte::Position;
 use core::ffi::CStr;
-use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, buf, win};
+use reovim_state::typed_refs::{BufferRef, BufferTag, FieldOffset, LiveBuffer, buf, win};
 
 /// `offsetof(buf_T, b_p_lop)` (`char *`).
 const BUF_LISPOPTIONS: FieldOffset<BufferTag, *mut u8> = FieldOffset::new(retired::B_P_LOP);
@@ -87,40 +89,33 @@ pub(crate) fn get_sts_value() -> i32 {
     resolve_soft_tabstop(sts, || get_sw_value(curbuf.raw()))
 }
 
-fn buffer_indent(b: BufferRef, line: &CStr) -> i32 {
-    // SAFETY: `b` is a live `BufferRef` and `line` is a valid NUL-terminated buffer line.
-    unsafe {
-        let live_b = b.as_live();
-        retired::native_option_size(
-            line.as_ptr().cast(),
-            live_b.read(buf::TABSTOP_VALUE),
-            live_b.read(buf::TABSTOPS),
-        )
-    }
-}
-
 pub(crate) fn get_indent() -> i32 {
-    let curbuf = crate::value::window::host::curbuf_live()
-        .expect("live curbuf")
-        .raw();
-    // SAFETY: `get_cursor_line_ptr()` returns a valid NUL-terminated cursor line string.
-    let line = unsafe { CStr::from_ptr(retired::get_cursor_line_ptr().cast()) };
-    buffer_indent(curbuf, line)
+    let cursor = crate::value::window::host::curwin_live().expect("live curwin");
+    get_indent_lnum(cursor.read(win::CURSOR).line)
 }
 
 pub(crate) fn get_indent_lnum(line: i32) -> i32 {
-    let curbuf = crate::value::window::host::curbuf_live()
-        .expect("live curbuf")
-        .raw();
-    // SAFETY: `curbuf` is valid and `line` is within buffer bounds per caller contract.
-    let line_cstr = unsafe { CStr::from_ptr(retired::ml_get_unwind(line).cast()) };
-    buffer_indent(curbuf, line_cstr)
+    get_indent_buf(
+        crate::value::window::host::curbuf_live().expect("live curbuf"),
+        line,
+    )
 }
 
-pub(crate) fn get_indent_buf(b: BufferRef, line: i32) -> i32 {
-    // SAFETY: `b` is a valid `BufferRef` and `line` is within buffer bounds per caller contract.
-    let line_cstr = unsafe { CStr::from_ptr(retired::ml_get_buf_unwind(b.as_ptr(), line).cast()) };
-    buffer_indent(b, line_cstr)
+/// Width of the leading white space of `line`. Any number names a line: the memline reports one
+/// that is out of range and gives a placeholder text for it.
+pub(crate) fn get_indent_buf(buffer: LiveBuffer<'_>, line: i32) -> i32 {
+    let tabstop = buffer.read(buf::TABSTOP_VALUE);
+    let counted = buffer.read(buf::TABSTOPS);
+    let tabstops = if counted.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: 'vartabstop' of a live buffer is a counted array when it is set, and the memline
+        // lookup below does not set options.
+        unsafe { vts_slice_raw(counted) }
+    };
+    with_buf_line(buffer, line, |text| {
+        indent_size_ts_bytes(text, tabstop, tabstops)
+    })
 }
 
 /// Whether a '#' line start keeps preprocessor lines at the left margin.

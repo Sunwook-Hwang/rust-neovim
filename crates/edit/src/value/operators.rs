@@ -1020,7 +1020,7 @@ fn compute_new_vts_indent(
 
 /// # Safety
 /// `vts_array` must point to a valid `'vartabstop'` array whose `[0]` element is the length.
-unsafe fn vts_slice_raw<'a>(vts_array: *const i32) -> &'a [i32] {
+pub(super) unsafe fn vts_slice_raw<'a>(vts_array: *const i32) -> &'a [i32] {
     // SAFETY: Caller guarantees `vts_array` points to a length-prefixed `'vartabstop'` array.
     unsafe {
         let len = (*vts_array).max(0) as usize;

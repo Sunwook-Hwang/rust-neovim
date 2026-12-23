@@ -316,6 +316,15 @@ pub(crate) fn poll_live(lp: LiveEventLoop<'_>, ms: i64) -> bool {
     expired
 }
 
+/// Polls the editor's main loop for up to `ms` milliseconds (`-1`: until an event) and tells whether
+/// the time ran out. A loop that `loop_init` has not set up yet has no events.
+pub fn poll_main_loop(ms: i64) -> bool {
+    // SAFETY: The main loop is a static, so its storage is live and zeroed before `loop_init`.
+    unsafe { LiveEventLoop::from_raw(crate::startup::globals_retired::main_loop.get().cast()) }
+        .filter(|lp| !lp.queue(runtime::LOOP_FAST_EVENTS).is_null())
+        .is_some_and(|lp| poll_live(lp, ms))
+}
+
 fn schedule_fast_live(lp: LiveEventLoop<'_>, event: q::Event) {
     let mutex = lp.mutex_ptr();
     // SAFETY: `lp` is a live initialized `Loop`; `MUTEX` guards `LOOP_THREAD_EVENTS`.

@@ -417,7 +417,7 @@ entry!(safe "get_sts_value",entry_get_sts_value,()->i32,options::get_sts_value()
 entry!(safe "get_indent",entry_get_indent,()->i32,options::get_indent());
 entry!(safe "get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));
 entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,
-    options::get_indent_buf(reovim_state::typed_refs::BufferRef::from_raw_unchecked(b),line));
+    options::get_indent_buf(reovim_state::typed_refs::LiveBuffer::from_raw(b).expect("live buffer"),line));
 entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::reovim_indent_size_no_ts(p));
 entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::reovim_indent_size_ts(p,ts,vts));
 entry!(safe "set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(size,flags));

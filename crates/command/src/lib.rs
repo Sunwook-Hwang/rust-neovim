@@ -18,5 +18,6 @@ pub mod upcall_exports;
 #[macro_use]
 mod upcalls_ui;
 mod upcalls_edit;
+pub use upcalls_ui::{Scalar, assert_scalar};
 
 pub(crate) use reovim_features::ex_eval;

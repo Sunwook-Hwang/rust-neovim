@@ -469,8 +469,7 @@ pub(crate) mod os_hf {
         }
     }
     pub(crate) use crate::autocmd::dispatch::reovim_autocmd_trigger_cursorhold as trigger_hold;
-    pub(crate) use crate::event::loop_state::reovim_event_loop_loop_poll_events as poll;
-    pub(crate) use crate::os_time::entry_os_hrtime as clock;
+    pub(crate) use crate::runtime_rs::uv::os::hrtime_ns as clock;
     #[inline(always)]
     pub(crate) fn profile_start() {
         // SAFETY: Single-threaded editor runtime; profile input timer slot is live.
@@ -541,7 +540,14 @@ export!(safe reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut(
 pub fn reovim_os_isatty(descriptor: i32) -> bool {
     retired::reovim_os_is_terminal(descriptor)
 }
-export!(safe reovim_os_breakcheck,()->(),_h,{if reovim_base::editor_globals::got_int() || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return;}os_hf::poll(os_hf::loop_state(),0);});
+pub fn reovim_os_breakcheck() {
+    if reovim_base::editor_globals::got_int()
+        || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock())
+    {
+        return;
+    }
+    crate::event::loop_state::poll_main_loop(0);
+}
 fn breakcheck(threshold: i32) {
     if with_os_state(|s| s.record_breakcheck(threshold)) {
         reovim_os_breakcheck();
@@ -669,7 +675,7 @@ export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     let mut remaining = milliseconds as i64;
     let mut before = if remaining > 0 { os_hf::clock() } else { 0 };
     while !reovim_os_input_ready(events) && !with_os_state(|s| s.eof) {
-        os_hf::poll(os_hf::loop_state(), remaining);
+        crate::event::loop_state::poll_main_loop(remaining);
         if remaining == 0 {
             break;
         } else if remaining > 0 {

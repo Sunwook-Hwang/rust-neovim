@@ -171,13 +171,7 @@ fn until(ms: i64, mut done: impl FnMut() -> bool) {
         0
     };
     while !done() {
-        // SAFETY: Runs on the main event loop thread while `done` polls stack-local state.
-        unsafe {
-            loop_state::reovim_event_loop_loop_poll_events(
-                socket_host::socket_hf::main_loop(),
-                remaining,
-            );
-        }
+        loop_state::poll_main_loop(remaining);
         if remaining == 0 {
             break;
         }

@@ -40,4 +40,6 @@ macro_rules! safe_edit_services {
     };
 }
 
-safe_edit_services!(ui_services);
+use crate::upcalls_ui::assert_scalar;
+
+safe_edit_services!(declare_services);
