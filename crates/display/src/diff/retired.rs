@@ -1,30 +1,24 @@
 //! Direct C entry points and lazily-initialized host structs for retired `diff.c`.
 #![allow(unused_imports, private_interfaces)]
 use super::{
-    BlockSlot, Buffers, DiffTabs, SLOTS,
     anchors::{self, Anchors},
     commands::{self, Commands},
     edit,
     files::Files,
     functions::{self, Highlights},
-    inline, options, patch,
-    status::{self, Change, DiffLine},
+    inline, options, patch, status,
     update::{self, Update},
     windows::{self, SavedOptions},
 };
 use crate::value::abi_types::EvalFuncData as Data;
-use crate::{
-    options::{field, option_variable},
-    storage::memfile,
-    value::Value,
-    value::abi_types::Exarg,
-};
+use crate::{options::option_variable, storage::memfile, value::Value, value::abi_types::Exarg};
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
     sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
-use reovim_base::SyncCell;
+use reovim_base::arena::TabpageId;
+use reovim_base::typed_refs::{BufferRef, LiveWindow};
 use std::sync::OnceLock;
 
 const DIFF_FILLER: i32 = 0x001;
@@ -59,12 +53,6 @@ static DIFF_FLAGS: AtomicI32 = AtomicI32::new(
 static DIFF_ALGORITHM: AtomicI32 = AtomicI32::new(XDF_INDENT_HEURISTIC);
 static LINEMATCH_LINES: AtomicI32 = AtomicI32::new(40);
 static DIFF_A_WORKS: AtomicI32 = AtomicI32::new(-1); // kNone
-static SIMPLE_DIFFLINE_CHANGE: SyncCell<Change> = SyncCell::new(Change {
-    start: [0; SLOTS],
-    end: [0; SLOTS],
-    start_line: [0; SLOTS],
-    end_line: [0; SLOTS],
-});
 
 #[inline]
 pub(super) fn diff_flags() -> i32 {
@@ -236,23 +224,6 @@ static COMMANDS: Commands = Commands {
     error: diff_command_error,
 };
 
-const DIFF_TABS: DiffTabs = {
-    let update = 164_usize;
-    let invalid = update - size_of::<i32>();
-    let buffers = invalid - SLOTS * size_of::<*mut c_void>();
-    let first = buffers - size_of::<*mut c_void>();
-    DiffTabs {
-        buffers,
-        invalid,
-        update,
-        first,
-    }
-};
-
-pub(crate) fn diff_tabs() -> &'static DiffTabs {
-    &DIFF_TABS
-}
-
 fn diff_files() -> &'static Files {
     FILES.get_or_init(|| {
         // SAFETY: Main-thread option lookup for `'diffexpr'` and `'shellredir'`.
@@ -260,7 +231,6 @@ fn diff_files() -> &'static Files {
             let expr = option_variable(K_OPT_DIFFEXPR, OPT_GLOBAL).cast();
             let redirect = option_variable(K_OPT_SHELLREDIR, OPT_GLOBAL).cast();
             Files {
-                tabs: diff_tabs(),
                 format: crate::options::BUFFER_FORMAT,
                 mem_flags: 40_usize,
                 modifiers: crate::startup::globals_retired::cmdmod.get().cast(),
@@ -280,7 +250,6 @@ fn diff_anchors() -> &'static Anchors {
             let dia_ptr = option_variable(K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
             let global = option_variable(K_OPT_DIFFANCHORS, OPT_GLOBAL).cast();
             Anchors {
-                tabs: diff_tabs(),
                 local: dia_ptr - curbuf,
                 global,
                 error: diff_anchor_error,
@@ -332,19 +301,23 @@ pub(super) fn diff_command_host() -> &'static Commands {
 }
 
 pub unsafe extern "C" fn diff_buf_adjust(win: *mut c_void) {
-    if !super::reovim_diff_buf_adjust(win, diff_tabs()) {
+    // SAFETY: Caller passes null or a live window pointer.
+    let win = unsafe { LiveWindow::from_raw(win) };
+    if !win.is_some_and(super::reovim_diff_buf_adjust) {
         diff_file_error(4);
     }
 }
 
 pub unsafe extern "C" fn diff_buf_add(buf: *mut c_void) {
-    if !super::reovim_diff_buf_add(buf, diff_tabs()) {
+    if !BufferRef::from_raw(buf).is_some_and(super::reovim_diff_buf_add) {
         diff_file_error(4);
     }
 }
 
 pub unsafe extern "C" fn diff_invalidate(buf: *mut c_void) {
-    super::reovim_diff_invalidate(buf, diff_tabs())
+    if let Some(buffer) = BufferRef::from_raw(buf) {
+        super::reovim_diff_invalidate(buffer);
+    }
 }
 
 pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
@@ -357,6 +330,7 @@ pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
 
 pub use super::{
     commands::{reovim_ex_diffgetput as ex_diffgetput, reovim_nv_diffgetput as nv_diffgetput},
+    inline::reovim_diff_find_change as diff_find_change,
     patch::reovim_ex_diffpatch as ex_diffpatch,
     status::{
         reovim_diff_check_fill as diff_check_fill,
@@ -375,13 +349,14 @@ pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffoff((*eap).forceit != 0) }
 }
 
-pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
-    // SAFETY: The caller passes a live tabpage, whose `tp_first_diff` is this slot.
-    unsafe { *field::<BlockSlot>(tp, diff_tabs().first) = None };
+pub(crate) fn diff_clear(tp: *mut c_void) {
+    if let Some(tab) = TabpageId::from_ptr(tp) {
+        tab.update_diff(|diff| diff.blocks.clear());
+    }
 }
 
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {
-    super::reovim_diff_set_topline(fromwin, towin, diff_tabs())
+    super::reovim_diff_set_topline(fromwin, towin)
 }
 
 pub extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
@@ -392,7 +367,7 @@ pub unsafe extern "C" fn diffopt_changed() -> i32 {
     // SAFETY: Main-thread option lookup for `'diffopt'`.
     unsafe {
         let dip = *option_variable(K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
-        i32::from(options::reovim_diffopt_changed(dip, diff_tabs()))
+        i32::from(options::reovim_diffopt_changed(dip))
     }
 }
 
@@ -423,48 +398,32 @@ pub unsafe extern "C" fn diff_internal() -> i32 {
     }
 }
 
-pub unsafe extern "C" fn diff_change_parse(
-    diffline: &DiffLine,
-    change: &Change,
-    change_start: *mut i32,
-    change_end: *mut i32,
-) -> bool {
-    status::reovim_diff_change_parse(
-        diffline,
-        change,
-        change_start,
-        change_end,
-        core::ptr::eq(change, SIMPLE_DIFFLINE_CHANGE.get().cast_const()),
-    )
-}
-
-pub unsafe extern "C" fn diff_find_change(
-    wp: *mut c_void,
-    lnum: i32,
-    diffline: *mut DiffLine,
-) -> bool {
-    inline::reovim_diff_find_change(wp, lnum, diffline, SIMPLE_DIFFLINE_CHANGE.get())
+/// The filler lines above the lines `first..=last` of `win` together.
+pub fn diff_fill_between(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
+    super::status::fill_between(win, first, last)
 }
 
 pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
-    super::reovim_diff_infold(
-        wp,
-        lnum,
-        &reovim_base::editor_globals::diff_context(),
-        diff_tabs(),
-    )
+    // SAFETY: Caller passes null or a live window pointer.
+    let win = unsafe { LiveWindow::from_raw(wp) };
+    let context = reovim_base::editor_globals::diff_context();
+    win.is_some_and(|win| super::reovim_diff_infold(win, lnum, context))
 }
 
 pub extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
-    i32::from(super::reovim_diff_move_to(dir, count, diff_tabs()))
+    i32::from(super::reovim_diff_move_to(dir, count))
 }
 
 pub unsafe extern "C" fn diff_get_corresponding_line(buf1: *mut c_void, lnum1: i32) -> i32 {
-    super::reovim_diff_get_corresponding_line(buf1, lnum1, diff_tabs())
+    BufferRef::from_raw(buf1).map_or(lnum1, |buffer| {
+        super::reovim_diff_get_corresponding_line(buffer, lnum1)
+    })
 }
 
 pub unsafe extern "C" fn diff_lnum_win(lnum: i32, wp: *mut c_void) -> i32 {
-    super::reovim_diff_lnum_win(lnum, wp, diff_tabs())
+    // SAFETY: Caller passes null or a live window pointer.
+    let win = unsafe { LiveWindow::from_raw(wp) };
+    win.map_or(0, |win| super::reovim_diff_lnum_win(lnum, win))
 }
 
 pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
@@ -479,21 +438,12 @@ pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fp
         text: HLF_TXD,
         added_text: HLF_TXA,
     };
-    functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS, SIMPLE_DIFFLINE_CHANGE.get())
+    functions::reovim_f_diff_hl_id(argvars, rettv, &HIGHLIGHTS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn diff_tabs_const_offsets_are_consistent() {
-        let t = diff_tabs();
-        assert_eq!(t.update, 164);
-        assert_eq!(t.invalid, t.update - size_of::<i32>());
-        assert_eq!(t.buffers, t.invalid - SLOTS * size_of::<*mut c_void>());
-        assert_eq!(t.first, t.buffers - size_of::<*mut c_void>());
-    }
 
     #[test]
     fn atomic_diff_state_round_trips() {

@@ -1,5 +1,4 @@
 //! Resolve each diff anchor against the buffer and window that own its address.
-use super::DiffTabs;
 use crate::{options::load, upcalls_l4_eval::reovim_upcall_l4e_get_address as reovim_get_address};
 use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::LiveBuffer;
@@ -9,7 +8,6 @@ pub(super) const MAX_ANCHORS: usize = 20;
 pub(super) const ANCHOR: i32 = 0x20000;
 
 pub(super) struct Anchors {
-    pub tabs: &'static DiffTabs,
     pub(super) local: usize,
     pub(super) global: *const *mut u8,
     pub(super) error: fn(i32),
@@ -96,12 +94,10 @@ pub(super) fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
         return 0;
     }
     if super::retired::diff_flags() & ANCHOR != 0 {
-        let mut tab = crate::value::window::host::firsttab_live_mut();
-        while let Some(mut t) = tab {
-            if !local || h.tabs.slot(t.as_ref(), cur_buf.as_ptr()).is_some() {
-                t.write(h.tabs.invalid_field(), 1);
-            }
-            tab = t.into_next();
+        for tab in reovim_base::typed_refs::LiveTabpage::all() {
+            tab.id().update_diff(|diff| {
+                diff.invalid |= !local || diff.slot(cur_buf.raw()).is_some();
+            });
         }
     }
     1

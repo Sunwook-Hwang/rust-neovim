@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::ffi::CString;
 
 use crate::arena::{FrameId, SlotArena, TabpageId, TabpageTag, report_stale};
+use crate::diff_store::TabDiff;
 use crate::typed_refs::WindowRef;
 
 /// Tab pages from left to right. Slot 0 is the leftmost one.
@@ -94,11 +95,12 @@ const SNAPSHOTS: usize = 3;
 /// One tab page.
 #[repr(C)]
 struct Tabpage {
-    /// The fields that are still read by offset: `t:` variables and diff state.
+    /// The fields that are still read by offset: the `t:` variables.
     /// A C handle to the tab page is the address of this block, so it must stay first.
     c_fields: UnsafeCell<[u64; C_SIZE / 8]>,
     fields: Fields,
     directories: Directories,
+    diff: TabDiff,
 }
 
 /// What `:tcd` left in a tab page.
@@ -193,6 +195,17 @@ pub fn by_handle(handle: i32) -> Option<TabpageId> {
     STORE.with_borrow(|store| store.handles.get(&handle).copied())
 }
 
+/// Reads the diff state of the current tab page, `None` when there is no current tab page.
+/// This is asked for every line that is drawn, so it looks the tab page up once. `body` must
+/// not use the tab pages.
+pub fn read_current_diff<R>(body: impl FnOnce(TabpageId, &TabDiff) -> R) -> Option<R> {
+    let current = crate::live_state::current_tabpage_ptr().addr();
+    STORE.with_borrow(|store| {
+        let id = store.arena.id_at_addr(current)?;
+        Some(body(id, &store.arena.get(id)?.diff))
+    })
+}
+
 impl TabpageId {
     /// Makes a tab page that is not listed yet, with the next free handle.
     pub fn alloc(ch_used: i64) -> Self {
@@ -207,6 +220,10 @@ impl TabpageId {
                 c_fields: UnsafeCell::new([0; C_SIZE / 8]),
                 fields,
                 directories: Directories::default(),
+                diff: TabDiff {
+                    invalid: true,
+                    ..TabDiff::default()
+                },
             });
             store.handles.insert(fields.handle, id);
             id
@@ -310,6 +327,29 @@ impl TabpageId {
         });
         found.unwrap_or_else(|| {
             report_stale("tab page directory", self);
+            R::default()
+        })
+    }
+
+    /// Reads the diff state. `body` must not use the tab pages.
+    #[track_caller]
+    pub fn with_diff<R: Default>(self, body: impl FnOnce(&TabDiff) -> R) -> R {
+        let found = STORE.with_borrow(|store| store.arena.get(self).map(|tab| body(&tab.diff)));
+        found.unwrap_or_else(|| {
+            report_stale("tab page diff read", self);
+            R::default()
+        })
+    }
+
+    /// Changes the diff state. `body` must not use the tab pages.
+    #[track_caller]
+    pub fn update_diff<R: Default>(self, body: impl FnOnce(&mut TabDiff) -> R) -> R {
+        let found = STORE.with_borrow_mut(|store| {
+            let tab = store.arena.get_mut(self)?;
+            Some(body(&mut tab.diff))
+        });
+        found.unwrap_or_else(|| {
+            report_stale("tab page diff changed", self);
             R::default()
         })
     }

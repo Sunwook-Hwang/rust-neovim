@@ -643,11 +643,6 @@ fn check_change_events() {
     );
 }
 
-fn with_curtab_mut<R>(f: impl FnOnce(&mut reovim_state::typed_refs::LiveTabpageMut<'_>) -> R) -> R {
-    let mut live = crate::value::window::host::curtab_live_mut().expect("curtab is live");
-    f(&mut live)
-}
-
 fn normal_check_inner(s: &mut NormalState) -> i32 {
     normal_check_stuff_buffer();
     normal_check_interrupt(s);
@@ -669,15 +664,12 @@ fn normal_check_inner(s: &mut NormalState) -> i32 {
         update_normal_cursor();
         check_change_events();
         normal_check_safe_state();
-        let needs_diff_update = with_curtab_mut(|curtab| {
-            curtab.read(reovim_state::typed_refs::tab::DIFF_UPDATE) != 0
-                || curtab.read(reovim_state::typed_refs::tab::DIFF_INVALID) != 0
-        });
-        if needs_diff_update {
+        let current_tab = reovim_base::live_state::current_tab();
+        if current_tab.is_some_and(|tab| tab.with_diff(|diff| diff.update || diff.invalid)) {
             crate::value::normal_mode::retired::callbacks::update_diffs();
-            with_curtab_mut(|curtab| {
-                curtab.write(reovim_state::typed_refs::tab::DIFF_UPDATE, 0);
-            });
+            if let Some(tab) = reovim_base::live_state::current_tab() {
+                tab.update_diff(|diff| diff.update = false);
+            }
         }
         if reovim_base::editor_globals::diff_need_scrollbind() {
             scrollbind::check_scrollbind(0, 0);

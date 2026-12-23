@@ -2294,10 +2294,6 @@ pub mod tab {
     use crate::window_consts as window;
     use core::ffi::c_void;
 
-    pub const DIFF_INVALID: FieldOffset<TabpageTag, i32> =
-        FieldOffset::new(window::TAB_DIFF_INVALID);
-    /// `offsetof(tabpage_T, tp_diff_update)` (`int`)
-    pub const DIFF_UPDATE: FieldOffset<TabpageTag, i32> = FieldOffset::new(164);
     pub const WINVAR: FieldOffset<TabpageTag, c_void> = FieldOffset::new(window::TAB_WINVAR);
     pub const VARS: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_VARS);
 }
@@ -2537,13 +2533,8 @@ mod tests {
         assert_eq!(win::CONFIG.offset(), crate::window_consts::WIN_CONFIG);
         assert_eq!(win::BLEND.offset(), crate::options_consts::WINDOW_BLEND);
 
-        assert_aligned(tab::DIFF_INVALID);
         assert_aligned(tab::VARS);
 
-        assert_eq!(
-            tab::DIFF_INVALID.offset(),
-            crate::window_consts::TAB_DIFF_INVALID
-        );
         assert_eq!(tab::VARS.offset(), crate::window_consts::TAB_VARS);
 
         // Wave 2 edit/ui/display buffer & window descriptors: alignment + single-source parity.
@@ -3245,7 +3236,6 @@ mod tests {
         assert_aligned(win::GRID_VALID);
         assert_aligned(win::STATUSCOL_LINE_COUNT);
         assert_aligned(win::NRWIDTH_WIDTH);
-        assert_aligned(tab::DIFF_UPDATE);
     }
 
     #[test]

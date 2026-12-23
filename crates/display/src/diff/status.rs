@@ -1,106 +1,39 @@
 //! Window-visible diff status, filler rows and cached inline ranges.
-pub(super) use super::retired::diff_tabs;
 use super::{
-    Block, BlockSlot, BlockSpan, Buffers, DiffTabs, SLOTS, active_slots,
-    compare::reovim_diff_equal_entry, reovim_diff_check_sanity, reovim_diff_linematch,
-    reovim_diff_set_topline, reovim_get_max_diff_length, reovim_run_linematch_algorithm,
-    update::reovim_ex_diffupdate,
+    Block, BlockSpan, Buffers, active_slots, apply_linematch, compare::reovim_diff_equal_entry,
+    current_slot, linematch_blocks, refreshed_tab, reovim_diff_check_sanity, reovim_diff_linematch,
+    reovim_diff_set_topline, reovim_get_max_diff_length, update_current_diff,
 };
 use crate::{
-    decoration::reovim_decor_conceal_line,
-    fold,
-    options::{field, load},
-    upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
+    decoration::reovim_decor_conceal_line, fold, upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
     value::window::reovim_buf_valid,
 };
 use core::{ffi::c_void, ptr};
-
-fn find_block_idx(blocks: &[Block], slot: usize, line: i32) -> Option<usize> {
-    blocks
-        .iter()
-        .position(|b| line <= b.line[slot] + b.count[slot])
-}
+use reovim_base::arena::TabpageId;
+use reovim_base::diff_store::TabDiff;
+use reovim_base::tabpage_store::read_current_diff;
+use reovim_base::typed_refs::{BufferRef, LiveBuffer, LiveWindow};
 
 pub unsafe extern "C" fn reovim_diff_update_line(line: i32) {
-    let tabs = diff_tabs();
     if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
         return;
     }
     let Some(cur_buf) = crate::value::window::host::curbuf_live() else {
         return;
     };
-    let Some(slot) = tabs.current_slot(cur_buf.as_ptr()) else {
-        return;
-    };
-    if let Some(mut tab) = crate::value::window::host::curtab_live_mut()
-        && let Some(blocks) = tabs.blocks_mut(&mut tab)
-        && let Some(idx) = find_block_idx(blocks, slot, line)
-    {
-        blocks[idx].has_changes = false;
-        blocks[idx].changes.clear();
-    }
+    update_current_diff(|diff| {
+        if let Some(slot) = diff.slot(cur_buf.raw())
+            && let Some(idx) = diff.block_from(slot, line)
+        {
+            diff.blocks[idx].changes = None;
+        }
+    });
 }
 
-#[repr(C)]
-pub struct Change {
-    pub start: [i32; SLOTS],
-    pub end: [i32; SLOTS],
-    pub start_line: [i32; SLOTS],
-    pub end_line: [i32; SLOTS],
-}
-
-#[repr(C)]
-pub struct DiffLine {
-    pub changes: *mut Change,
-    pub count: i32,
-    pub slot: i32,
-    pub offset: i32,
-}
-
-pub(super) fn parse_change_bounds(
-    line: &DiffLine,
-    change: &Change,
-    simple: bool,
-) -> (i32, i32, bool) {
-    let slot = line.slot as usize;
-    let start = if change.start_line[slot] < line.offset {
-        0
-    } else {
-        change.start[slot]
-    };
-    let end = if change.end_line[slot] > line.offset {
-        i32::MAX
-    } else {
-        change.end[slot]
-    };
-    let added = !simple
-        && (0..SLOTS).all(|i| {
-            i == slot
-                || (change.start[i] == change.end[i] && change.start_line[i] == change.end_line[i])
-        });
-    (start, end, added)
-}
-
-pub(super) fn reovim_diff_change_parse(
-    line: &DiffLine,
-    change: &Change,
-    start: *mut i32,
-    end: *mut i32,
-    simple: bool,
-) -> bool {
-    let (s, e, added) = parse_change_bounds(line, change, simple);
-    // SAFETY: Caller passes writable `start` and `end` out-pointers.
-    unsafe {
-        *start = s;
-        *end = e;
-    }
-    added
-}
-
-fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) -> i32 {
+fn status(block: &BlockSpan, slots: &Buffers, index: usize) -> i32 {
     let peers = || active_slots(slots).filter(|&i| i != index && block.count[i] != 0);
     if peers().any(|i| block.count[i] != block.count[index])
-        || peers().any(|i| !reovim_diff_equal_entry(block, index, i, tabs))
+        || peers().any(|i| !reovim_diff_equal_entry(block, slots, index, i))
     {
         -1
     } else if active_slots(slots).any(|i| i != index && block.count[i] == 0) {
@@ -110,6 +43,188 @@ fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) -> i32 
     }
 }
 
+/// The block that has `line` of buffer `slot`, or ends right above it.
+#[derive(Clone, Copy)]
+struct Found {
+    idx: usize,
+    span: BlockSpan,
+    matched: bool,
+    buffers: Buffers,
+    above: Above,
+}
+
+/// The filler lines above a line, and the last of the blocks that end there or have it.
+#[derive(Clone, Copy)]
+struct Above {
+    fill: i32,
+    span: BlockSpan,
+}
+
+fn find_block(diff: &TabDiff, slot: usize, line: i32, filler: bool) -> Option<Found> {
+    let idx = diff.block_from(slot, line)?;
+    let block = &diff.blocks[idx];
+    if line < block.line[slot] {
+        return None;
+    }
+    Some(Found {
+        idx,
+        span: BlockSpan::from_block(block),
+        matched: block.matched,
+        buffers: diff.buffers,
+        above: fill_above(diff, idx, slot, line, filler)?,
+    })
+}
+
+/// Counts the filler lines above `line` from block `idx` on.
+fn fill_above(
+    diff: &TabDiff,
+    mut idx: usize,
+    slot: usize,
+    line: i32,
+    filler: bool,
+) -> Option<Above> {
+    let mut block = diff.blocks.get(idx)?;
+    let mut fill = 0;
+    while line == block.line[slot] + block.count[slot] {
+        if filler {
+            fill += reovim_get_max_diff_length(block, &diff.buffers) - block.count[slot];
+        }
+        let Some(next) = diff.blocks.get(idx + 1) else {
+            break;
+        };
+        if line < next.line[slot] || line > next.line[slot] + next.count[slot] {
+            break;
+        }
+        idx += 1;
+        block = next;
+    }
+    Some(Above {
+        fill,
+        span: BlockSpan::from_block(block),
+    })
+}
+
+/// What a query about a line of a window in diff mode answers.
+#[derive(Clone, Copy, Default)]
+struct LineState {
+    /// Filler lines above the line. The query that lines the block of the line up ('diffopt'
+    /// "linematch") still counts them for the first part of the block only.
+    fill: i32,
+    /// -1 for a changed line, -2 for an added line, else 0.
+    status: i32,
+}
+
+/// Whether `line` is in a block of buffer `slot`, or right below one.
+fn at_block(diff: &TabDiff, slot: usize, line: i32) -> bool {
+    diff.block_from(slot, line)
+        .is_some_and(|idx| line >= diff.blocks[idx].line[slot])
+}
+
+/// Asks the diff that `win` takes part in, after its blocks were computed again when they were
+/// out of date. `read` gets the slot of the buffer of `win`, and must not use the tab pages.
+fn window_diff<R>(
+    win: LiveWindow<'_>,
+    mut read: impl FnMut(&TabDiff, usize) -> Option<R>,
+) -> Option<(TabpageId, R)> {
+    let mut ask = |diff: &TabDiff| {
+        if diff.blocks.is_empty() || win.read(reovim_state::typed_refs::win::DIFF) == 0 {
+            return None;
+        }
+        let slot = diff.slot(win.buffer()?.raw())?;
+        read(diff, slot)
+    };
+    let answer = read_current_diff(|tab, diff| {
+        (!diff.invalid).then(|| ask(diff).map(|answer| (tab, answer)))
+    });
+    if let Some(answer) = answer? {
+        return answer;
+    }
+    let tab = refreshed_tab()?;
+    Some((tab, tab.with_diff(ask)?))
+}
+
+/// Reads the state of `line` in `win`, and lines its block up when the window shows the line.
+/// `LineState::status` is only computed `with_status`: it compares the text of the line.
+fn line_state(win: LiveWindow<'_>, line: i32, with_status: bool) -> LineState {
+    let probe = |diff: &TabDiff, slot| at_block(diff, slot, line).then_some(slot);
+    let Some((tab, slot)) = window_diff(win, probe) else {
+        return LineState::default();
+    };
+    let lines = win.buffer().map_or(0, LiveBuffer::line_count);
+    if line < 1 || i64::from(line) > i64::from(lines) + 1 {
+        return LineState::default();
+    }
+    // SAFETY: `win` is a live window, and a fold query takes null for the lines it need not store.
+    let hidden = unsafe {
+        fold::reovim_fold_has(win.as_ptr(), line, ptr::null_mut(), ptr::null_mut())
+            || reovim_decor_conceal_line(win.as_ptr(), line - 1, false)
+    };
+    if hidden {
+        return LineState::default();
+    }
+    let flags = super::retired::diff_flags();
+    let filler = flags & 1 != 0;
+    // The fold query can evaluate 'foldexpr', so the block is only looked up now.
+    let Some(found) = tab.with_diff(|diff| find_block(diff, slot, line, filler)) else {
+        return LineState::default();
+    };
+    let mut above = found.above;
+    let slots = &found.buffers;
+    if !found.matched
+        && line >= win.topline()
+        && line < win.botline()
+        && reovim_diff_linematch(
+            &found.span,
+            slots,
+            flags & 0x1000 != 0,
+            super::retired::linematch_lines(),
+        )
+        && reovim_diff_check_sanity(&found.span, slots)
+        && let Some(planned) =
+            linematch_blocks(found.span, slots, flags & 0x18 != 0, flags & 4 != 0)
+    {
+        let first = tab.update_diff(|diff| {
+            apply_linematch(&mut diff.blocks, found.idx, &planned);
+            fill_above(diff, found.idx, slot, line, filler)
+        });
+        above = first.unwrap_or(above);
+    }
+    LineState {
+        fill: above.fill,
+        status: if with_status && line < above.span.end(slot) {
+            status(&above.span, slots, slot)
+        } else {
+            0
+        },
+    }
+}
+
+/// The filler lines above the lines `first..=last` of `win` together. Only the line below a block
+/// has filler lines, so the lines between the blocks are not looked at.
+pub(super) fn fill_between(win: LiveWindow<'_>, first: i32, last: i32) -> i32 {
+    let lines_up = super::retired::diff_flags() & 0x1000 != 0;
+    let mut total = 0;
+    let mut line = first.max(1);
+    while line <= last {
+        // Without "linematch" no block is lined up.
+        let shown = if lines_up {
+            win.topline()..win.botline()
+        } else {
+            0..0
+        };
+        let next = window_diff(win, |diff, slot| diff.next_filler_line(slot, line, &shown));
+        let Some((_, next)) = next else {
+            break;
+        };
+        line = next;
+        if line <= last {
+            total += line_state(win, line, false).fill;
+        }
+        line += 1;
+    }
+    total
+}
+
 pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
     win: *mut c_void,
     line: i32,
@@ -117,85 +232,13 @@ pub unsafe extern "C" fn reovim_diff_check_with_linestatus(
 ) -> i32 {
     // SAFETY: Caller passes a live `win_T` pointer and optional writable `result` out-pointer.
     unsafe {
-        let tabs = diff_tabs();
-        let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-            .read(reovim_state::typed_refs::win::BUFFER);
+        let state = LiveWindow::from_raw(win).map_or_else(LineState::default, |win| {
+            line_state(win, line, !result.is_null())
+        });
         if !result.is_null() {
-            *result = 0;
+            *result = state.status;
         }
-        if load::<i32>(*crate::value::window::host::current_tab(), tabs.invalid) != 0 {
-            reovim_ex_diffupdate(false);
-        }
-        if tabs.current_head().is_null()
-            || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::DIFF)
-                == 0
-            || line < 1
-            || i64::from(line)
-                > i64::from(
-                    reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                        .read(reovim_state::typed_refs::buf::LINES),
-                ) + 1
-        {
-            return 0;
-        }
-        let Some(slot) = tabs.current_slot(buf) else {
-            return 0;
-        };
-        if fold::reovim_fold_has(win, line, ptr::null_mut(), ptr::null_mut())
-            || reovim_decor_conceal_line(win, line - 1, false)
-        {
-            return 0;
-        }
-        let tab = *crate::value::window::host::current_tab();
-        let Some(blocks) = (*field::<BlockSlot>(tab, tabs.first)).as_mut() else {
-            return 0;
-        };
-        let Some(mut idx) = find_block_idx(blocks, slot, line) else {
-            return 0;
-        };
-        if line < blocks[idx].line[slot] {
-            return 0;
-        }
-        let slots = &*field::<Buffers>(tab, tabs.buffers);
-        let flags = super::retired::diff_flags();
-        if line
-            >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::TOPLINE)
-            && line
-                < reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::BOTLINE)
-            && !blocks[idx].matched
-            && reovim_diff_linematch(
-                &blocks[idx],
-                slots,
-                flags & 0x1000 != 0,
-                super::retired::linematch_lines(),
-            )
-            && reovim_diff_check_sanity(&blocks[idx], slots, crate::value::window::BUF_LINES)
-        {
-            reovim_run_linematch_algorithm(blocks, idx, slots, flags & 0x18 != 0, flags & 4 != 0);
-        }
-        let mut fill = 0;
-        while line == blocks[idx].line[slot] + blocks[idx].count[slot] {
-            if super::retired::diff_flags() & 1 != 0 {
-                fill += reovim_get_max_diff_length(&blocks[idx], slots) - blocks[idx].count[slot];
-            }
-            let Some(next) = blocks.get(idx + 1) else {
-                break;
-            };
-            if line < next.line[slot] || line > next.line[slot] + next.count[slot] {
-                break;
-            }
-            idx += 1;
-        }
-        if line < blocks[idx].line[slot] + blocks[idx].count[slot] {
-            let value = status(&blocks[idx], slots, slot, tabs);
-            if !result.is_null() {
-                *result = value;
-            }
-        }
-        fill
+        state.fill
     }
 }
 
@@ -208,21 +251,19 @@ pub unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> 
     }
 }
 
-pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: i32) {
+pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: usize) {
     // SAFETY: Main-thread window list and current tabpage diff buffers are live editor state.
     unsafe {
-        let tabs = diff_tabs();
         let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
-            for i in 0..SLOTS {
-                if i as i32 != skip
-                    && (*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers))
-                        [i]
-                        == reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                            .read(reovim_state::typed_refs::win::BUFFER)
-                {
-                    fold::reovim_fold_update(win, block.line[i], block.line[i] + block.count[i]);
-                }
+            let buffer = BufferRef::from_raw(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast(),
+            );
+            let slot = buffer.and_then(current_slot).filter(|&slot| slot != skip);
+            if let Some(slot) = slot {
+                fold::reovim_fold_update(win, block.line[slot], block.end(slot));
             }
             win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .read(reovim_state::typed_refs::win::NEXT)
@@ -234,7 +275,6 @@ pub(super) fn reovim_diff_fold_update(block: &BlockSpan, skip: i32) {
 pub unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
     // SAFETY: Main-thread diff redraw across live windows of the current tabpage.
     unsafe {
-        let tabs = diff_tabs();
         let mut other = ptr::null_mut();
         let (mut max_current, mut max_other) = (false, false);
         reovim_base::editor_globals::set_need_diff_redraw(false);
@@ -288,9 +328,9 @@ pub unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
                 != 0
         {
             if max_current {
-                reovim_diff_set_topline(other, current, tabs);
+                reovim_diff_set_topline(other, current);
             } else if max_other {
-                reovim_diff_set_topline(current, other, tabs);
+                reovim_diff_set_topline(current, other);
             }
         }
     }

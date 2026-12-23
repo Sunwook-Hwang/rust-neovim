@@ -1,19 +1,14 @@
 //! Find the byte ranges of changes on an editor line.
 use super::{
-    Block, Buffers, SLOTS, active_slots,
-    compare::{copy_line, reovim_diff_equal_char},
-    reovim_diff_check_sanity,
-    retired::diff_tabs,
-    status::{Change, DiffLine},
+    BlockSpan, Buffers, SLOTS, active_slots,
+    compare::{line_text, reovim_diff_equal_char},
+    current_diff, reovim_diff_check_sanity, update_current_diff,
 };
-use crate::{
-    allocation::xfree, options::field, storage::memline::reovim_ml_get_buf,
-    value::mbyte::utf_head_off_slice,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::value::mbyte::utf_head_off_slice;
+use core::ops::Range;
+use reovim_base::diff_store::{Change, DiffLine};
+use reovim_base::typed_refs::LiveWindow;
+use std::rc::Rc;
 
 /// Byte at `index` of the NUL-less line `text`, reading the implicit terminator as 0.
 fn at(text: &[u8], index: i32) -> u8 {
@@ -80,126 +75,101 @@ fn compare_ends(a: &[u8], b: &[u8], flags: i32, first: &mut i32, last: &mut i32)
     *last = (*last).max(end_a);
 }
 
+/// Narrow `first..=last` to the bytes of `line` that differ from any other buffer. Returns
+/// `true` when no other buffer has the line.
 fn diff_find_change_simple(
-    win: *mut c_void,
+    buffers: &Buffers,
     line: i32,
-    block: &Block,
+    block: &BlockSpan,
     slot: usize,
     first: &mut i32,
     last: &mut i32,
 ) -> bool {
-    // SAFETY: `win` is a live diff window and `block` is a valid diff block for `slot`.
-    unsafe {
-        let tabs = diff_tabs();
-        let flags = super::retired::diff_flags();
-        let text = if flags & 0x2000 == 0 {
-            copy_line(
-                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                    .read(reovim_state::typed_refs::win::BUFFER)
-                    .cast(),
-                line,
-            )
-        } else {
-            ptr::null_mut()
-        };
-        let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
-        let offset = line - block.line[slot];
-        let mut added = true;
-        for i in active_slots(buffers).filter(|&i| i != slot && offset < block.count[i]) {
-            added = false;
-            if text.is_null() {
-                break;
-            }
-            let peer = reovim_ml_get_buf(buffers[i], block.line[i] + offset);
-            compare_ends(
-                CStr::from_ptr(text.cast()).to_bytes(),
-                CStr::from_ptr(peer.cast()).to_bytes(),
-                flags,
-                first,
-                last,
-            );
-        }
-        xfree(text.cast());
-        added
+    let flags = super::retired::diff_flags();
+    let offset = line - block.line[slot];
+    let mut peers = active_slots(buffers).filter(|&i| i != slot && offset < block.count[i]);
+    if flags & 0x2000 != 0 {
+        return peers.next().is_none();
     }
+    let Some(own) = buffers[slot] else {
+        return false;
+    };
+    // SAFETY: the caller checked that the buffers have all lines of `block`, and a buffer leaves
+    // the list before it is freed.
+    let text = unsafe { line_text(own, line) }.to_vec();
+    let mut added = true;
+    for (i, peer) in peers.filter_map(|i| Some((i, buffers[i]?))) {
+        added = false;
+        // SAFETY: as above; `text` is a copy.
+        let peer = unsafe { line_text(peer, block.line[i] + offset) };
+        compare_ends(&text, peer, flags, first, last);
+    }
+    added
 }
 
-pub(super) fn reovim_diff_find_change(
-    win: *mut c_void,
-    line: i32,
-    out: *mut DiffLine,
-    simple: *mut Change,
-) -> bool {
-    // SAFETY: Caller passes a live diff window `win`, valid `out` pointer, and `simple` buffer.
-    unsafe {
-        let tabs = diff_tabs();
-        let buffers = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
-        let Some(slot) = super::buffer_slot(
-            buffers,
-            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
-                .read(reovim_state::typed_refs::win::BUFFER)
-                .cast(),
-        ) else {
-            return false;
+/// The changes to highlight in `line` of `win`, none when it is not in a block.
+pub fn reovim_diff_find_change(win: LiveWindow<'_>, line: i32) -> DiffLine {
+    let Some(buffer) = win.buffer().map(|buffer| buffer.raw()) else {
+        return DiffLine::default();
+    };
+    let found = current_diff(|diff| {
+        let slot = diff.slot(buffer)?;
+        let idx = diff.block_from(slot, line + 1)?;
+        let block = &diff.blocks[idx];
+        let span = BlockSpan::from_block(block);
+        Some((slot, idx, span, block.changes.clone(), diff.buffers))
+    });
+    let Some((slot, idx, block, changes, buffers)) = found else {
+        return DiffLine::default();
+    };
+    if !reovim_diff_check_sanity(&block, &buffers) {
+        return DiffLine::default();
+    }
+    let offset = line - block.line[slot];
+    if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
+        let (mut first, mut last) = (i32::MAX, -1);
+        let added = diff_find_change_simple(&buffers, line, &block, slot, &mut first, &mut last);
+        let mut change = Change::default();
+        change.start[slot] = first;
+        change.end[slot] = last + 1;
+        change.start_line[slot] = offset;
+        change.end_line[slot] = offset;
+        return DiffLine {
+            changes: Some(Rc::from([change])),
+            run: 0..1,
+            slot,
+            offset,
+            simple: true,
+            added,
         };
-        let Some(blocks) = tabs.current_head().cast_mut().as_mut() else {
-            return false;
-        };
-        let Some(block) = blocks
-            .iter_mut()
-            .find(|b| line < b.line[slot] + b.count[slot])
-        else {
-            return false;
-        };
-        if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
-            return false;
-        }
-        let off = line - block.line[slot];
-        if super::retired::diff_flags() & (0x8000 | 0x10000) == 0 {
-            let (mut first, mut last) = (i32::MAX, -1);
-            let added = diff_find_change_simple(win, line, block, slot, &mut first, &mut last);
-            simple.write(core::mem::zeroed());
-            (*simple).start[slot] = first;
-            (*simple).end[slot] = last + 1;
-            (*simple).start_line[slot] = off;
-            (*simple).end_line[slot] = off;
-            out.write(DiffLine {
-                changes: simple,
-                count: 1,
-                slot: slot as i32,
-                offset: off,
-            });
-            return added;
-        }
-        if !block.has_changes {
-            super::tokens::diff_find_change_inline_diff(block);
-        }
-        let changes = block.changes.as_mut_slice();
-        let (first_idx, count, at) = select_inline_changes(changes, slot, off);
-        let first = if count == 0 {
-            ptr::null_mut()
-        } else {
-            changes.as_mut_ptr().add(first_idx)
-        };
-        out.write(DiffLine {
-            changes: first,
-            count: count as i32,
-            slot: slot as i32,
-            offset: off,
+    }
+    let changes = changes.unwrap_or_else(|| {
+        let changes: Rc<[Change]> =
+            Rc::from(super::tokens::diff_find_change_inline_diff(&block, buffers));
+        update_current_diff(|diff| {
+            if let Some(block) = diff.blocks.get_mut(idx) {
+                block.changes = Some(Rc::clone(&changes));
+            }
         });
-        let buffers = &*field::<[*mut c_void; SLOTS]>(
-            *crate::value::window::host::current_tab(),
-            tabs.buffers,
-        );
-        count == 1
-            && at == changes.len()
-            && active_slots(buffers).all(|i| i == slot || changes[at - 1].start_line[i] == i32::MAX)
+        changes
+    });
+    let (run, at) = select_inline_changes(&changes, slot, offset);
+    let added = run.len() == 1
+        && at == changes.len()
+        && active_slots(&buffers).all(|i| i == slot || changes[at - 1].start_line[i] == i32::MAX);
+    DiffLine {
+        changes: Some(changes),
+        run,
+        slot,
+        offset,
+        simple: false,
+        added,
     }
 }
 
 /// Pure Safe Rust scan over a block's inline `changes` for `slot` at line offset `off`.
-/// Returns `(first_idx, count, stop_idx)` where `first_idx` is valid when `count > 0`.
-fn select_inline_changes(changes: &[Change], slot: usize, off: i32) -> (usize, usize, usize) {
+/// Returns the changes that touch the line and the index where the scan stopped.
+fn select_inline_changes(changes: &[Change], slot: usize, off: i32) -> (Range<usize>, usize) {
     let mut first_idx = 0usize;
     let mut count = 0usize;
     let mut at = 0usize;
@@ -216,7 +186,7 @@ fn select_inline_changes(changes: &[Change], slot: usize, off: i32) -> (usize, u
         }
         at += 1;
     }
-    (first_idx, count, at)
+    (first_idx..first_idx + count, at)
 }
 
 #[cfg(test)]
@@ -243,8 +213,8 @@ mod inline_safe_tests {
             make_change(0, 2, 2),
             make_change(0, 3, 4),
         ];
-        assert_eq!(select_inline_changes(&changes, 0, 2), (1, 2, 3));
-        assert_eq!(select_inline_changes(&changes, 0, 5), (0, 0, 4));
+        assert_eq!(select_inline_changes(&changes, 0, 2), (1..3, 3));
+        assert_eq!(select_inline_changes(&changes, 0, 5), (0..0, 4));
     }
 }
 

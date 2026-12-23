@@ -2002,10 +2002,6 @@ mod tests {
         assert!(vars.inline_text.items.is_null());
         assert!(vars.color_columns.is_empty());
 
-        let diff = super::winline::DiffLine::default();
-        assert!(diff.changes.is_null());
-        assert_eq!(diff.count, 0);
-
         let area = super::winline::AreaState::default();
         assert!(!area.active);
         assert_eq!(area.search, 0);

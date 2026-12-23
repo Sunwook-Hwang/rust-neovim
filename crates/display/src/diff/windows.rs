@@ -1,8 +1,8 @@
 //! Save and restore window-local settings when entering or leaving diff mode.
 use super::{
-    BlockSlot, reovim_diff_buf_add, reovim_diff_buf_adjust, reovim_diff_buf_clear,
-    retired::diff_update_host,
-    retired::{diff_tabs, diff_window_host},
+    reovim_diff_buf_add, reovim_diff_buf_adjust, reovim_diff_buf_clear,
+    retired::{diff_update_host, diff_window_host},
+    update_current_diff,
 };
 use crate::{
     allocation::xstrdup as copy_text,
@@ -18,6 +18,7 @@ use core::{
     ffi::{CStr, c_char, c_void},
     mem::MaybeUninit,
 };
+use reovim_base::typed_refs::{BufferRef, LiveWindow};
 
 pub(super) struct SavedOptions {
     pub(super) saved: usize,
@@ -82,7 +83,6 @@ fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
     // SAFETY: `win` is a live `win_T` pointer on the main editor thread.
     unsafe {
         let h = diff_window_host();
-        let _tabs = diff_tabs();
         let old = *crate::value::window::host::current_win();
         *crate::value::window::host::current_win() = win;
         *crate::value::window::host::current_buf() =
@@ -137,7 +137,6 @@ fn restore_text(win: *mut c_void, current: usize, saved: usize, default: &CStr) 
 pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool) {
     // SAFETY: Caller passes a live `win_T` pointer on the main editor thread.
     unsafe {
-        let tabs = diff_tabs();
         let h = diff_window_host();
         let win_ref = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win);
         let old = *crate::value::window::host::current_win();
@@ -197,10 +196,9 @@ pub unsafe extern "C" fn reovim_diff_win_options(win: *mut c_void, add_buffer: b
         *field::<i32>(win, h.saved) = 1;
         reovim_set_diff_option(win, true);
         if add_buffer
-            && !reovim_diff_buf_add(
-                win_ref.read(reovim_state::typed_refs::win::BUFFER).cast(),
-                tabs,
-            )
+            && let Some(buffer) =
+                BufferRef::from_raw(win_ref.read(reovim_state::typed_refs::win::BUFFER).cast())
+            && !reovim_diff_buf_add(buffer)
         {
             (diff_update_host().files.error)(4);
         }
@@ -275,7 +273,6 @@ fn restore_options(win: *mut c_void) {
 pub(super) fn reovim_ex_diffoff(force: bool) {
     // SAFETY: Main-thread `:diffoff` walking the live window list.
     unsafe {
-        let tabs = diff_tabs();
         let mut any = false;
         let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
@@ -293,7 +290,7 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::TOPFILL) = 0;
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
-                if !reovim_diff_buf_adjust(win, tabs) {
+                if !LiveWindow::from_raw(win).is_some_and(reovim_diff_buf_adjust) {
                     (diff_update_host().files.error)(4);
                 }
             }
@@ -305,14 +302,15 @@ pub(super) fn reovim_ex_diffoff(force: bool) {
                 .cast();
         }
         if force {
-            reovim_diff_buf_clear(tabs);
+            reovim_diff_buf_clear();
         }
         if !any {
             super::retired::set_diff_pending(false);
-            let tab = *crate::value::window::host::current_tab();
-            *field::<i32>(tab, tabs.invalid) = 0;
-            *field::<i32>(tab, tabs.update) = 0;
-            *field::<BlockSlot>(tab, tabs.first) = None;
+            update_current_diff(|diff| {
+                diff.invalid = false;
+                diff.update = false;
+                diff.blocks.clear();
+            });
             horizontal_scroll(false);
         }
     }
@@ -328,7 +326,6 @@ fn split_window() -> bool {
 pub unsafe extern "C" fn reovim_ex_diffsplit(e: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
-        let tabs = diff_tabs();
         let old = *crate::value::window::host::current_win();
         let mut reference = MaybeUninit::<buffer::Reference>::uninit();
         buffer::reovim_buffer_reference(
@@ -354,11 +351,10 @@ pub unsafe extern "C" fn reovim_ex_diffsplit(e: *mut Exarg) {
             reovim_diff_win_options(old, true);
             if window::reovim_bufref_valid(reference.as_mut_ptr().cast()) {
                 let line = load::<i32>(old, crate::value::window::host::win_cursor());
-                let mapped = super::reovim_diff_get_corresponding_line(
-                    (*reference.as_ptr()).buffer,
-                    line,
-                    tabs,
-                );
+                let mapped = BufferRef::from_raw((*reference.as_ptr()).buffer.cast())
+                    .map_or(line, |buffer| {
+                        super::reovim_diff_get_corresponding_line(buffer, line)
+                    });
                 *field::<i32>(
                     *crate::value::window::host::current_win(),
                     crate::value::window::host::win_cursor(),

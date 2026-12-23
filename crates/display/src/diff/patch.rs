@@ -1,5 +1,5 @@
 //! Apply a patch to a temporary copy, then open the result as a diff.
-use super::{retired::diff_tabs, retired::diff_update_host, windows};
+use super::{retired::diff_update_host, windows};
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(unix)]
 use crate::filesystem::{

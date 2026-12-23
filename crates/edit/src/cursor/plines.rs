@@ -2,7 +2,7 @@
 use super::CharSize;
 use crate::{input::edit::text::CharacterSizeContext as Context, value::mbyte::Position};
 use core::{cmp::Ordering, ffi::c_void, ptr};
-use reovim_state::typed_refs::{BufferRef, WindowRef, buf, win};
+use reovim_state::typed_refs::{BufferRef, LiveWindow, WindowRef, buf, win};
 #[inline]
 fn state_ptr() -> *const i32 {
     crate::startup::globals_retired::State
@@ -1241,7 +1241,7 @@ export!(reovim_plines_m_win,(w:*mut c_void,first:i32,last:i32,maximum:i32)->i32,
 export!(reovim_plines_m_win_fill,(w:*mut c_void,first:i32,last:i32)->i32,{
     let mut count=last-first+1+reovim_display::decoration::reovim_decor_virt_lines(w, first-1, last, ptr::null_mut(), ptr::null_mut(), false);
     if self::retired::diffopt_filler() {
-        for n in first..=last {count+=self::retired::diff_check_fill(w,n).max(0);}
+        count+=LiveWindow::from_raw(w).map_or(0,|w| self::retired::diff_fill_between(w,first,last));
     }
     count.max(0)
 });

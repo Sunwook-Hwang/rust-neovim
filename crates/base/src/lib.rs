@@ -26,6 +26,7 @@ pub mod api_string;
 pub mod arena;
 pub mod array_host;
 pub mod codec;
+pub mod diff_store;
 pub mod editor_globals;
 pub mod environment_identity;
 pub mod environment_users;

@@ -2,11 +2,10 @@
 #![allow(non_upper_case_globals)]
 use crate::screen::{FoldInfo, SpellVars};
 use core::{ffi::c_void, ptr};
+use reovim_base::diff_store::DiffLine;
 
 pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
-pub(super) use reovim_display::diff::retired::{
-    diff_change_parse, diff_check_with_linestatus, diff_find_change,
-};
+pub(super) use reovim_display::diff::retired::{diff_check_with_linestatus, diff_find_change};
 
 // Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
 pub static reovim_line_host: super::LineDeps = super::LineDeps {};
@@ -106,6 +105,7 @@ pub unsafe extern "C-unwind" fn win_line(
         foldinfo,
         &mut viewport_size.0,
         &mut check_size.0,
+        &mut DiffLine::default(),
     )
 }
 

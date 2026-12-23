@@ -85,6 +85,12 @@ pub fn first_window_ptr() -> *mut c_void {
     object_slot(&globals::firstwin)
 }
 
+/// The current tab page, `None` before the first one exists.
+#[inline]
+pub fn current_tab() -> Option<crate::arena::TabpageId> {
+    crate::arena::TabpageId::from_ptr(current_tabpage_ptr())
+}
+
 /// The current tab page as a C handle.
 #[inline]
 pub fn current_tabpage_ptr() -> *mut c_void {

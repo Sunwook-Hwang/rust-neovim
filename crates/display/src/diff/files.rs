@@ -1,5 +1,5 @@
 //! Run editor diffs against in-memory inputs, a diff expression or temporary files.
-use super::{DiffTabs, engine, hunk};
+use super::{engine, hunk};
 use crate::{
     allocation::xstrdup,
     environment::{reovim_os_env_exists as os_env_exists, reovim_os_unsetenv as os_unsetenv},
@@ -60,7 +60,6 @@ impl Io {
 }
 
 pub(super) struct Files {
-    pub tabs: &'static DiffTabs,
     pub(super) format: usize,
     pub(super) mem_flags: usize,
     pub(super) modifiers: *mut i32,

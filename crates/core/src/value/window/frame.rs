@@ -4331,7 +4331,6 @@ fn alloc_tabpage() -> TabpageId {
             let vars = reovim_tv_dict_alloc();
             tp.write(tab::VARS, vars.cast());
             super::host::init_vars(&mut *vars, &mut tp, tab::WINVAR);
-            tp.write(tab::DIFF_INVALID, 1);
         }
     }
     id

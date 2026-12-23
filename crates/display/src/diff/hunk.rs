@@ -196,7 +196,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
     0
 }
 
-use super::{Block, BlockList, Buffers, DiffTabs, compact_blocks, diff_copy_entry};
+use super::{Block, Buffers, diff_copy_entry, update_current_diff};
 use core::ptr;
 
 pub(super) fn reovim_clear_diffin(filename: *const u8, data: &mut *mut u8) {
@@ -226,7 +226,7 @@ struct MergeCursor {
     fresh: bool,
 }
 impl MergeCursor {
-    fn advance(&mut self, blocks: &mut BlockList, src: usize, dst: usize) {
+    fn advance(&mut self, blocks: &mut [Block], src: usize, dst: usize) {
         if self.fresh {
             if self.idx == 0 {
                 diff_copy_entry(None, &mut blocks[0], src, dst);
@@ -244,10 +244,10 @@ impl MergeCursor {
         h: Hunk,
         src: usize,
         dst: usize,
-        blocks: &mut BlockList,
+        blocks: &mut Vec<Block>,
         buffers: &Buffers,
     ) {
-        let active = |start: usize| (start..dst).filter(|&slot| !buffers[slot].is_null());
+        let active = |start: usize| (start..dst).filter(|&slot| buffers[slot].is_some());
         while self.idx < blocks.len()
             && h.old_line > blocks[self.idx].line[src] + blocks[self.idx].count[src]
         {
@@ -255,7 +255,7 @@ impl MergeCursor {
         }
         let end = h.old_line + h.old_count;
         if self.idx >= blocks.len() || end < blocks[self.idx].line[src] {
-            let mut b = Block::new();
+            let mut b = Block::default();
             b.line[src] = h.old_line;
             b.count[src] = h.old_count;
             b.line[dst] = h.new_line;
@@ -310,7 +310,7 @@ impl MergeCursor {
 
 // The same hunk merger is used for a tab's line diff and private token diffs.
 fn merge(
-    blocks: &mut BlockList,
+    blocks: &mut Vec<Block>,
     buffers: &Buffers,
     src: usize,
     dst: usize,
@@ -329,7 +329,7 @@ fn merge(
 }
 
 pub(super) fn merge_internal(
-    blocks: &mut BlockList,
+    blocks: &mut Vec<Block>,
     buffers: &Buffers,
     src: usize,
     dst: usize,
@@ -338,43 +338,35 @@ pub(super) fn merge_internal(
     merge(blocks, buffers, src, dst, hunks.iter().copied())
 }
 
+/// Merges the differences between buffer `src` and buffer `dst` into the current tab page.
+/// Returns `false` when the output of the external diff cannot be read.
 pub(super) fn reovim_diff_read(
-    src: i32,
-    dst: i32,
+    src: usize,
+    dst: usize,
     internal: bool,
     filename: *const u8,
     hunks: &[Hunk],
-    tabs: &DiffTabs,
 ) -> bool {
-    let Some(mut tab) = crate::value::window::host::curtab_live_mut() else {
-        return false;
-    };
-    let buffers = tab.as_ref().read(tabs.buffers_field());
-    let slot = tabs.blocks_mut(&mut tab);
-    let blocks = slot.get_or_insert_default();
-    // SAFETY: Main-thread read of current tab diff state and optional external diff file.
-    unsafe {
-        if internal {
-            merge_internal(blocks, &buffers, src as usize, dst as usize, hunks);
-        } else {
-            let file = os_fopen(filename, c"r".as_ptr().cast());
-            if file.is_null() {
-                compact_blocks(slot);
-                return false;
-            }
-            let mut style = Style::Unknown;
-            merge(
-                blocks,
-                &buffers,
-                src as usize,
-                dst as usize,
-                core::iter::from_fn(|| reovim_extract_hunk(file, &mut style)),
-            );
-            fclose(file);
-        }
-        compact_blocks(slot);
-        true
+    if internal {
+        update_current_diff(|diff| {
+            merge_internal(&mut diff.blocks, &diff.buffers, src, dst, hunks)
+        });
+        return true;
     }
+    // SAFETY: `filename` is a NUL-terminated path; the file is closed after its last read.
+    let read = unsafe {
+        let file = os_fopen(filename, c"r".as_ptr().cast());
+        if file.is_null() {
+            return false;
+        }
+        let mut style = Style::Unknown;
+        let read: Vec<Hunk> =
+            core::iter::from_fn(|| reovim_extract_hunk(file, &mut style)).collect();
+        fclose(file);
+        read
+    };
+    update_current_diff(|diff| merge_internal(&mut diff.blocks, &diff.buffers, src, dst, &read));
+    true
 }
 
 #[cfg(test)]

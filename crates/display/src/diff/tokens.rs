@@ -1,12 +1,10 @@
 //! Compute inline highlights by diffing newline-delimited grapheme or word tokens.
 use super::{
-    Block, BlockList, Buffers, SLOTS, active_slots,
-    compare::{cluster_slice, fold},
+    Block, BlockSpan, Buffers, SLOTS, active_slots,
+    compare::{cluster_slice, fold, line_text},
     engine::reovim_diff_file_internal,
     hunk::{self, Hunk},
-    retired::diff_tabs,
     retired::diff_update_host,
-    status::Change,
 };
 use crate::{
     linematch::File, options::load, storage::memline::reovim_ml_get_buf,
@@ -17,6 +15,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_base::diff_store::Change;
 use reovim_base::unicode::mb_class_slice;
 
 const WORD: i32 = 0x10000;
@@ -134,7 +133,7 @@ fn is_only_separators(line: &[u8], pos: usize, gap: usize, table: &[u64; 4]) -> 
             .all(|i| mb_class_slice(&text[i..], table, |c| reovim_input_unicode_property(c)) != 2)
 }
 
-fn join(blocks: &mut BlockList, idx: usize, slots: impl Iterator<Item = usize>) {
+fn join(blocks: &mut Vec<Block>, idx: usize, slots: impl Iterator<Item = usize>) {
     let next = blocks.remove(idx + 1);
     let block = &mut blocks[idx];
     for i in slots {
@@ -142,7 +141,7 @@ fn join(blocks: &mut BlockList, idx: usize, slots: impl Iterator<Item = usize>) 
     }
 }
 
-fn refine_chars(blocks: &mut BlockList, map: &[Token], slot: usize) {
+fn refine_chars(blocks: &mut Vec<Block>, map: &[Token], slot: usize) {
     for _ in 0..4 {
         let mut idx = 0usize;
         let (mut deferred, mut merged) = (false, false);
@@ -191,7 +190,7 @@ fn changed_bytes(block: &Block, maps: &Maps, buffers: &Buffers) -> i64 {
 }
 
 fn refine_words(
-    blocks: &mut BlockList,
+    blocks: &mut Vec<Block>,
     maps: &Maps,
     buffers: &Buffers,
     slot: usize,
@@ -221,14 +220,11 @@ fn refine_words(
                 && end_line == b.line
             {
                 let gap = b.byte - pos;
-                if (1..=5).contains(&gap) {
-                    // SAFETY: `buffers[slot]` is a live buffer with valid 1-based line `start_line + end_line`.
-                    let line_bytes = unsafe {
-                        CStr::from_ptr(
-                            reovim_ml_get_buf(buffers[slot], start_line + end_line).cast(),
-                        )
-                        .to_bytes()
-                    };
+                if (1..=5).contains(&gap)
+                    && let Some(buffer) = buffers[slot]
+                {
+                    // SAFETY: `buffer` is a live buffer that has the lines of the block.
+                    let line_bytes = unsafe { line_text(buffer, start_line + end_line) };
                     if is_only_separators(line_bytes, pos as usize, gap as usize, table)
                         && changed_bytes(&blocks[idx], maps, buffers)
                             + changed_bytes(&blocks[idx + 1], maps, buffers)
@@ -277,13 +273,13 @@ fn mmfile(bytes: &mut [u8]) -> Option<File> {
     })
 }
 
-pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
+/// Computes the changes inside the lines of `block`; none when the texts cannot be compared.
+pub(super) fn diff_find_change_inline_diff(block: &BlockSpan, mut buffers: Buffers) -> Vec<Change> {
     let arabic = crate::value::mbyte::arabic_shaping();
-    // SAFETY: `block` is a live `Block` in the current tabpage's diff list on the main thread.
+    // SAFETY: the caller checked that the buffers have all lines of `block`, and a buffer leaves
+    // the list before it is freed.
     unsafe {
-        let tabs = diff_tabs();
         let flags = super::retired::diff_flags();
-        let mut buffers = load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         let update = diff_update_host();
         let algorithm = super::retired::diff_algorithm() | 1 << 23;
         let mut maps: Maps = core::array::from_fn(|_| Vec::new());
@@ -291,28 +287,28 @@ pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
         let mut peer = Vec::new();
         let mut base = None;
         let mut table = [0u64; 4];
-        let mut blocks: BlockList = Vec::new();
+        let mut blocks: Vec<Block> = Vec::new();
         let mut hunks: Vec<Hunk> = Vec::with_capacity(1000);
         let mut ok = true;
         for (i, map) in maps.iter_mut().enumerate() {
-            let buf = buffers[i];
-            if buf.is_null() || load::<*mut c_void>(buf, update.memfile).is_null() {
+            let Some(buf) = buffers[i] else {
+                continue;
+            };
+            if load::<*mut c_void>(buf.as_ptr(), update.memfile).is_null() {
                 continue;
             }
             if block.count[i] == 0 {
-                buffers[i] = ptr::null_mut();
+                buffers[i] = None;
                 continue;
             }
             let slot = *base.get_or_insert(i);
             if i == slot {
-                table = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                    .read(reovim_state::typed_refs::buf::CHARTAB);
+                table = buf.read(reovim_state::typed_refs::buf::CHARTAB);
             }
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();
             for off in 0..block.count[i] {
-                let line =
-                    CStr::from_ptr(reovim_ml_get_buf(buf, block.line[i] + off).cast()).to_bytes();
+                let line = line_text(buf, block.line[i] + off);
                 tokenize(line, off, &table, flags, arabic, bytes, map);
             }
             if i != slot {
@@ -342,13 +338,10 @@ pub(super) fn diff_find_change_inline_diff(block: &mut Block) {
                     refine_chars(&mut blocks, &maps[slot], slot);
                 }
             }
-            block.changes.clear();
-            for cur in &blocks {
-                block.changes.push(map_change(cur, &maps));
-            }
+            return blocks.iter().map(|cur| map_change(cur, &maps)).collect();
         }
-        block.has_changes = true;
     }
+    Vec::new()
 }
 
 #[cfg(test)]

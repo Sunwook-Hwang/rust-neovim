@@ -7,6 +7,7 @@ use super::{
 use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
+use reovim_base::diff_store::DiffLine;
 use reovim_state::typed_refs::{LiveWindow, WindowRef, win as win_fields};
 
 // Verified offsets and constants from the retired `drawline.c` winline host table.
@@ -1230,31 +1231,6 @@ pub(super) unsafe fn kernel_extra(
 }
 
 #[repr(C)]
-pub struct DiffChange {
-    pub start: [i32; 8],
-    pub end: [i32; 8],
-    pub start_line: [i32; 8],
-    pub end_line: [i32; 8],
-}
-#[repr(C)]
-pub struct DiffLine {
-    pub changes: *mut DiffChange,
-    pub count: i32,
-    pub buffer_index: i32,
-    pub line_offset: i32,
-}
-
-impl Default for DiffLine {
-    fn default() -> Self {
-        Self {
-            changes: ptr::null_mut(),
-            count: 0,
-            buffer_index: 0,
-            line_offset: 0,
-        }
-    }
-}
-#[repr(C)]
 pub struct DiffState {
     pub index: i32,
     pub start: i32,
@@ -1276,17 +1252,14 @@ pub(super) fn reovim_winline_diff_prepare(
         line.filler_lines = retired::diff_check_with_linestatus(w, line.line, &mut status);
         if status < 0 {
             if status == -1 {
-                let changes_ptr: *mut DiffLine = changes;
-                if retired::diff_find_change(w, line.line, changes_ptr.cast()) {
+                *changes = retired::diff_find_change(win.as_live(), line.line);
+                if changes.added {
                     line.diff_highlight = DIFF_FLAGS[0];
-                } else if changes.count > 0 && !changes.changes.is_null() {
-                    let added = retired::diff_change_parse(
-                        &*(changes_ptr as *const _),
-                        &*changes.changes.cast(),
-                        &mut out.start,
-                        &mut out.end,
-                    );
-                    line.diff_highlight = select_diff_highlight(changes.count, out.start, added);
+                } else if let Some(change) = changes.changes().first() {
+                    let bounds = changes.bounds(change);
+                    (out.start, out.end) = (bounds.start, bounds.end);
+                    line.diff_highlight =
+                        select_diff_highlight(changes.run.len() as i32, out.start, bounds.added);
                     out.index = 0;
                 } else {
                     line.diff_highlight = select_diff_highlight(0, 0, false);
@@ -1480,48 +1453,36 @@ pub(super) fn kernel_priority(
     out: &mut Priority,
 ) {
     if line.diff_highlight != 0 {
-        let changes_ptr: *const DiffLine = changes;
-        // SAFETY: `win` is a live `WindowRef` and `changes.changes` holds `changes.count` valid entries.
-        unsafe {
-            let diff_changes = if changes.count > 0 && !changes.changes.is_null() {
-                core::slice::from_raw_parts(changes.changes, changes.count as usize)
-            } else {
-                &[]
-            };
-            if let Some(next_idx) = usize::try_from(diff.index + 1).ok()
-                && diff.index >= 0
-                && next_idx < diff_changes.len()
-                && column >= diff_changes[next_idx].start[changes.buffer_index as usize] as isize
-            {
-                diff.index += 1;
-            }
-            let mut added = false;
-            if let Some(cur_change) = usize::try_from(diff.index)
-                .ok()
-                .and_then(|idx| diff_changes.get(idx))
-            {
-                let change_ptr: *const DiffChange = cur_change;
-                added = retired::diff_change_parse(
-                    &*changes_ptr.cast(),
-                    &*change_ptr.cast(),
-                    &mut diff.start,
-                    &mut diff.end,
-                );
-            }
-            if line.diff_highlight == DIFF_FLAGS[3]
-                && column >= diff.start as isize
-                && line.extra_count == 0
-            {
-                line.diff_highlight = DIFF_FLAGS[if added { 1 } else { 2 }];
-            }
-            if (line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1])
-                && ((column >= diff.end as isize && line.extra_count == 0)
-                    || (line.extra_count > 0 && line.extra_for_extmark))
-            {
-                line.diff_highlight = DIFF_FLAGS[3];
-            }
-            diff_attribute(win, line);
+        let diff_changes = changes.changes();
+        if let Some(next_idx) = usize::try_from(diff.index + 1).ok()
+            && diff.index >= 0
+            && let Some(next) = diff_changes.get(next_idx)
+            && column >= next.start[changes.slot] as isize
+        {
+            diff.index += 1;
         }
+        let mut added = false;
+        if let Some(change) = usize::try_from(diff.index)
+            .ok()
+            .and_then(|idx| diff_changes.get(idx))
+        {
+            let bounds = changes.bounds(change);
+            (diff.start, diff.end) = (bounds.start, bounds.end);
+            added = bounds.added;
+        }
+        if line.diff_highlight == DIFF_FLAGS[3]
+            && column >= diff.start as isize
+            && line.extra_count == 0
+        {
+            line.diff_highlight = DIFF_FLAGS[if added { 1 } else { 2 }];
+        }
+        if (line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1])
+            && ((column >= diff.end as isize && line.extra_count == 0)
+                || (line.extra_count > 0 && line.extra_for_extmark))
+        {
+            line.diff_highlight = DIFF_FLAGS[3];
+        }
+        diff_attribute(win, line);
     }
     out.primary = if area != 0 {
         let attr = combine(line.line_attribute, area);

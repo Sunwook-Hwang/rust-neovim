@@ -963,7 +963,6 @@ pub const WIN_WINVAR: usize = 4128;
 /// `offsetof(tabpage_T,tp_winvar)`
 pub const TAB_WINVAR: usize = 192;
 /// `offsetof(tabpage_T,tp_diff_invalid)`
-pub const TAB_DIFF_INVALID: usize = 160;
 /// `offsetof(win_T,w_scbind_pos)`
 pub const WIN_SCBIND_POS: usize = 4120;
 /// `offsetof(win_T,w_config)`

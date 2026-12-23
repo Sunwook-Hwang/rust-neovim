@@ -1,7 +1,7 @@
 //! Select the source and target buffers and drive :diffget, :diffput, do and dp.
 use super::{
-    Buffers, DiffTabs, diff_redraw,
-    retired::{diff_command_host, diff_tabs, diff_update_host},
+    current_diff, current_slot, diff_redraw,
+    retired::{diff_command_host, diff_update_host},
     status::reovim_diff_check_with_linestatus,
     transfer::reovim_diffgetput,
     update::reovim_ex_diffupdate,
@@ -19,6 +19,7 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
+use reovim_base::typed_refs::BufferRef;
 
 pub(super) struct Commands {
     pub(super) get: i32,
@@ -27,22 +28,23 @@ pub(super) struct Commands {
     pub(super) error: fn(i32, &[u8]),
 }
 
-fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
+fn select_other(e: &Exarg) -> Option<usize> {
     // SAFETY: Main-thread current tabpage and `e.arg` NUL-terminated buffer argument.
     unsafe {
-        let buffers = load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
+        let buffers = current_diff(|diff| diff.buffers);
         let commands = diff_command_host();
         if *e.arg == 0 {
             let mut result = None;
             let mut readonly = false;
             for (slot, buf) in buffers.into_iter().enumerate() {
-                if buf.is_null() || buf == *crate::value::window::host::current_buf() {
+                let Some(buf) = buf else {
+                    continue;
+                };
+                if buf.as_ptr() == *crate::value::window::host::current_buf() {
                     continue;
                 }
                 if e.cmdidx == commands.put
-                    && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
-                        .read(reovim_state::typed_refs::buf::MODIFIABLE)
-                        == 0
+                    && buf.read(reovim_state::typed_refs::buf::MODIFIABLE) == 0
                 {
                     readonly = true;
                     continue;
@@ -89,7 +91,7 @@ fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
         if buf == *crate::value::window::host::current_buf() {
             return None;
         }
-        let other = tabs.current_slot(buf);
+        let other = BufferRef::from_raw(buf.cast()).and_then(current_slot);
         if other.is_none() {
             (commands.error)(103, bytes);
         }
@@ -97,7 +99,7 @@ fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
     }
 }
 
-fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
+fn include_neighbor(e: &mut Exarg) {
     // SAFETY: Main-thread current buffer and window for range adjustment.
     unsafe {
         let mut status = 0;
@@ -127,7 +129,11 @@ fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
     }
 }
 
-fn finish(tabs: &DiffTabs) {
+fn current_buffer_slot() -> Option<usize> {
+    crate::value::window::host::curbuf_live().and_then(|buffer| current_slot(buffer.raw()))
+}
+
+fn finish() {
     // SAFETY: Main-thread diff update and redraw after `:diffget`/`:diffput`.
     unsafe {
         let update = diff_update_host();
@@ -139,7 +145,7 @@ fn finish(tabs: &DiffTabs) {
             *crate::value::window::host::current_win(),
         );
         crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();
-        if tabs.current_head().is_null() {
+        if current_diff(|diff| diff.blocks.is_empty()) {
             let mut win = *crate::value::window::host::first_win();
             while !win.is_null() {
                 if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
@@ -173,23 +179,22 @@ fn finish(tabs: &DiffTabs) {
 pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
     // SAFETY: Caller passes a valid `Exarg` pointer on the main editor thread.
     unsafe {
-        let tabs = diff_tabs();
         let commands = diff_command_host();
-        let Some(current) = tabs.current_slot(*crate::value::window::host::current_buf()) else {
+        let Some(current) = current_buffer_slot() else {
             (commands.error)(99, b"");
             return;
         };
-        let Some(other) = select_other(&*e, tabs) else {
+        let Some(other) = select_other(&*e) else {
             return;
         };
         super::retired::set_diff_busy(true);
         if (*e).addr_count == 0 {
-            include_neighbor(&mut *e, tabs);
+            include_neighbor(&mut *e);
         }
         let mut save = MaybeUninit::<AutoCommandSave>::uninit();
         if (*e).cmdidx != commands.get {
-            let target =
-                load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers)[other];
+            let target = current_diff(|diff| diff.buffers[other])
+                .map_or(core::ptr::null_mut(), |buffer| buffer.as_ptr());
             context::reovim_autocmd_prepare(save.as_mut_ptr(), target);
         }
         let (from, to) = if (*e).cmdidx == commands.get {
@@ -204,27 +209,20 @@ pub unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
             == 0
         {
             notify::reovim_change_warning(*crate::value::window::host::current_buf(), 0);
-            if tabs.current_slot(*crate::value::window::host::current_buf()) != Some(to) {
+            if current_buffer_slot() != Some(to) {
                 (commands.error)(787, b"");
-                finish(tabs);
+                finish();
                 return;
             }
         }
-        reovim_diffgetput(
-            (*e).addr_count,
-            current as i32,
-            from as i32,
-            to as i32,
-            (*e).line1,
-            (*e).line2,
-        );
+        reovim_diffgetput((*e).addr_count, current, from, to, (*e).line1, (*e).line2);
         if (*e).cmdidx != commands.get {
             if reovim_base::editor_globals::key_typed() {
                 undo::reovim_undo_sync(false);
             }
             context::reovim_autocmd_restore(save.as_mut_ptr());
         }
-        finish(tabs);
+        finish();
     }
 }
 

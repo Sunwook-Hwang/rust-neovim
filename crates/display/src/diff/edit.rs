@@ -1,11 +1,11 @@
 //! Adjust the diff block list when an edit inserts or removes buffer lines.
 use super::{
-    Block, BlockSlot, Buffers, DiffTabs, active_slots, compact_blocks,
-    compare::reovim_diff_check_unchanged, options::reovim_diff_internal, retired::diff_tabs,
-    retired::diff_update_host,
+    Block, BlockSpan, Buffers, active_slots, compare::reovim_diff_check_unchanged, current_tab,
+    options::reovim_diff_internal, retired::diff_update_host,
 };
-use crate::options::field;
 use core::ffi::c_void;
+use reovim_base::arena::TabpageId;
+use reovim_base::typed_refs::{BufferRef, LiveTabpage};
 
 struct Edit {
     first: i32,
@@ -90,94 +90,98 @@ impl Edit {
     }
 }
 
-fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTabs) {
-    // SAFETY: `tab` is a live `tabpage_T` with verified `h` offsets and valid `Block` linked list.
-    unsafe {
-        let update = diff_update_host();
-        if reovim_diff_internal(super::retired::diff_flags(), *update.files.expr) {
-            *field::<i32>(tab, h.invalid) = 1;
-            *field::<i32>(tab, h.update) = 1;
+fn diff_mark_adjust_tp(tab: TabpageId, slot: usize, mut edit: Edit) {
+    let update = diff_update_host();
+    // SAFETY: 'diffexpr' is a NUL-terminated option string.
+    let internal =
+        unsafe { reovim_diff_internal(super::retired::diff_flags(), *update.files.expr) };
+    // Comparing lines reads buffer text, so the blocks are out of the tab page meanwhile.
+    let (mut blocks, buffers) = tab.update_diff(|diff| {
+        if internal {
+            diff.invalid = true;
+            diff.update = true;
         }
-        let slots = &*field::<Buffers>(tab, h.buffers);
-        let slot_blocks = &mut *field::<BlockSlot>(tab, h.first);
-        let blocks = slot_blocks.get_or_insert_default();
-        let mut idx = 0usize;
-        loop {
-            let before_next = idx >= blocks.len()
-                || blocks[idx].line[slot] - 1 > edit.last
-                || (edit.last == i32::MAX && blocks[idx].line[slot] > edit.first);
-            let after_previous =
-                idx == 0 || blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot] < edit.first;
-            if before_next && after_previous && !super::retired::diff_busy() {
-                let mut new = Block::new();
-                new.line[slot] = edit.first;
-                new.count[slot] = edit.inserted;
-                let prev = idx.checked_sub(1).map(|i| &blocks[i]);
-                for i in active_slots(slots).filter(|&i| i != slot) {
-                    let offset = prev.map_or(0, |p| {
-                        (p.line[i] + p.count[i]) - (p.line[slot] + p.count[slot])
-                    });
-                    new.line[i] = edit.first + offset;
-                    new.count[i] = edit.deleted;
-                }
-                blocks.insert(idx, new);
-                idx += 1;
+        diff.ordered = false;
+        (core::mem::take(&mut diff.blocks), diff.buffers)
+    });
+    let slots: &Buffers = &buffers;
+    let mut idx = 0usize;
+    loop {
+        let before_next = idx >= blocks.len()
+            || blocks[idx].line[slot] - 1 > edit.last
+            || (edit.last == i32::MAX && blocks[idx].line[slot] > edit.first);
+        let after_previous =
+            idx == 0 || blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot] < edit.first;
+        if before_next && after_previous && !super::retired::diff_busy() {
+            let mut new = Block::default();
+            new.line[slot] = edit.first;
+            new.count[slot] = edit.inserted;
+            let prev = idx.checked_sub(1).map(|i| &blocks[i]);
+            for i in active_slots(slots).filter(|&i| i != slot) {
+                let offset = prev.map_or(0, |p| {
+                    (p.line[i] + p.count[i]) - (p.line[slot] + p.count[slot])
+                });
+                new.line[i] = edit.first + offset;
+                new.count[i] = edit.deleted;
             }
-            if idx >= blocks.len() {
-                break;
-            }
-            let start = blocks[idx].line[slot];
-            let last = start + blocks[idx].count[slot] - 1;
-            if last >= edit.first - 1 {
-                if super::retired::diff_busy() {
-                    if start > edit.last {
-                        blocks[idx].line[slot] += edit.after;
-                    }
-                    idx += 1;
-                    continue;
-                }
-                if start - i32::from(edit.deleted + edit.inserted != 0) > edit.last {
-                    if edit.after == 0 {
-                        break;
-                    }
+            blocks.insert(idx, new);
+            idx += 1;
+        }
+        if idx >= blocks.len() {
+            break;
+        }
+        let start = blocks[idx].line[slot];
+        let last = start + blocks[idx].count[slot] - 1;
+        if last >= edit.first - 1 {
+            if super::retired::diff_busy() {
+                if start > edit.last {
                     blocks[idx].line[slot] += edit.after;
-                } else {
-                    let next_slot_line = blocks.get(idx + 1).map(|b| b.line[slot]);
-                    let trim = if edit.deleted > 0 {
-                        edit.delete_from(&mut blocks[idx], next_slot_line, last, slot, slots)
-                    } else if start <= edit.first {
-                        blocks[idx].count[slot] += edit.inserted;
-                        true
-                    } else {
-                        blocks[idx].line[slot] += edit.inserted;
-                        false
-                    };
-                    if trim {
-                        reovim_diff_check_unchanged(slots, &mut blocks[idx]);
-                    }
                 }
-            }
-            if idx > 0
-                && !blocks[idx].matched
-                && !super::retired::diff_busy()
-                && blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot]
-                    == blocks[idx].line[slot]
-            {
-                let cur_counts = blocks[idx].count;
-                for i in active_slots(slots) {
-                    blocks[idx - 1].count[i] += cur_counts[i];
-                }
-                blocks.remove(idx);
-            } else {
                 idx += 1;
+                continue;
+            }
+            if start - i32::from(edit.deleted + edit.inserted != 0) > edit.last {
+                if edit.after == 0 {
+                    break;
+                }
+                blocks[idx].line[slot] += edit.after;
+            } else {
+                let next_slot_line = blocks.get(idx + 1).map(|b| b.line[slot]);
+                let trim = if edit.deleted > 0 {
+                    edit.delete_from(&mut blocks[idx], next_slot_line, last, slot, slots)
+                } else if start <= edit.first {
+                    blocks[idx].count[slot] += edit.inserted;
+                    true
+                } else {
+                    blocks[idx].line[slot] += edit.inserted;
+                    false
+                };
+                if trim {
+                    let mut span = BlockSpan::from_block(&blocks[idx]);
+                    reovim_diff_check_unchanged(slots, &mut span);
+                    span.write_to(&mut blocks[idx]);
+                }
             }
         }
-        blocks.retain(|b| !active_slots(slots).all(|i| b.count[i] == 0));
-        compact_blocks(slot_blocks);
-        if tab == *crate::value::window::host::current_tab() {
-            reovim_base::editor_globals::set_need_diff_redraw(true);
-            reovim_base::editor_globals::set_diff_need_scrollbind(true);
+        if idx > 0
+            && !blocks[idx].matched
+            && !super::retired::diff_busy()
+            && blocks[idx - 1].line[slot] + blocks[idx - 1].count[slot] == blocks[idx].line[slot]
+        {
+            let cur_counts = blocks[idx].count;
+            for i in active_slots(slots) {
+                blocks[idx - 1].count[i] += cur_counts[i];
+            }
+            blocks.remove(idx);
+        } else {
+            idx += 1;
         }
+    }
+    blocks.retain(|b| !active_slots(slots).all(|i| b.count[i] == 0));
+    tab.update_diff(|diff| diff.blocks = blocks);
+    if current_tab() == Some(tab) {
+        reovim_base::editor_globals::set_need_diff_redraw(true);
+        reovim_base::editor_globals::set_diff_need_scrollbind(true);
     }
 }
 
@@ -188,17 +192,12 @@ pub unsafe extern "C" fn reovim_diff_mark_adjust(
     amount: i32,
     after: i32,
 ) {
-    let tabs = diff_tabs();
-    let mut tab = crate::value::window::host::firsttab_live();
-    while let Some(t) = tab {
-        if let Some(slot) = tabs.slot(t, buf) {
-            diff_mark_adjust_tp(
-                t.as_ptr(),
-                slot,
-                Edit::new(first, last, amount, after),
-                tabs,
-            );
+    let Some(buffer) = BufferRef::from_raw(buf) else {
+        return;
+    };
+    for tab in LiveTabpage::all().map(LiveTabpage::id) {
+        if let Some(slot) = tab.with_diff(|diff| diff.slot(buffer)) {
+            diff_mark_adjust_tp(tab, slot, Edit::new(first, last, amount, after));
         }
-        tab = t.next();
     }
 }

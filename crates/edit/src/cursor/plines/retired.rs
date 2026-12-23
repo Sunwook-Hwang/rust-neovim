@@ -8,7 +8,9 @@ use super::*;
 pub(super) use crate::options::option_retired::c_get_showbreak_value as get_showbreak_value;
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 pub(super) use crate::value::indent::retired::entry_get_breakindent_win as get_breakindent_win;
-pub(super) use reovim_display::diff::retired::{diff_check_fill, diffopt_filler};
+pub(super) use reovim_display::diff::retired::{
+    diff_check_fill, diff_fill_between, diffopt_filler,
+};
 
 /// Port of the static `reovim_plines_fold` callback: `hasFoldingWin(w, n, first, last,
 /// cache, NULL)`. The other static callbacks of `plines.c` only forwarded to a C

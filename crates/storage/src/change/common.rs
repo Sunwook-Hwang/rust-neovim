@@ -95,8 +95,9 @@ pub fn change_common(buf_ref: LiveBuffer<'_>, mut line: i32, column: i32, end: i
                 && win.read(win::DIFF) != 0
                 && retired::diff_internal() != 0
             {
-                TabpageRef::from_raw_unchecked(reovim_base::live_state::current_tabpage_ptr())
-                    .write(tab::DIFF_UPDATE, 1);
+                if let Some(tab) = reovim_base::live_state::current_tab() {
+                    tab.update_diff(|diff| diff.update = true);
+                }
                 retired::diff_update_line(line);
             }
         }

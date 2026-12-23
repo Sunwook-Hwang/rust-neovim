@@ -1,7 +1,6 @@
 //! Compare buffer lines and trim common edges from a diff block.
-use super::{Block, Buffers, DiffTabs, active_slots, reovim_diff_check_sanity};
+use super::{BlockSpan, Buffers, active_slots, reovim_diff_check_sanity};
 use crate::{
-    allocation::xstrdup,
     grapheme::{cluster_len_slice, reovim_cluster_len, utf8proc_grapheme_break_stateful},
     storage::memline::reovim_ml_get_buf,
     text_unicode::{
@@ -10,10 +9,8 @@ use crate::{
     utf8::decode_with_length_slice,
     utf8proc::{fold_single, grapheme_break_stateful},
 };
-use core::{
-    cmp::Ordering,
-    ffi::{CStr, c_void},
-};
+use core::{cmp::Ordering, ffi::CStr};
+use reovim_base::typed_refs::BufferRef;
 
 const IGNORE_BLANK: i32 = 2;
 const IGNORE_CASE: i32 = 4;
@@ -161,77 +158,84 @@ fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i
     })
 }
 
-pub(super) fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
-    // SAFETY: Caller passes a live buffer and valid 1-based line number.
-    unsafe { xstrdup(reovim_ml_get_buf(buffer, line)) }
+/// Text of line `line` of `buffer`, valid until the next line is read.
+///
+/// # Safety
+/// `buffer` must be loaded and have that line.
+pub(super) unsafe fn line_text<'a>(buffer: BufferRef, line: i32) -> &'a [u8] {
+    // SAFETY: the caller guarantees the line; its text ends with a NUL.
+    unsafe { CStr::from_ptr(reovim_ml_get_buf(buffer.as_ptr(), line).cast()) }.to_bytes()
 }
 
-pub(super) fn reovim_diff_equal_entry(block: &Block, a: usize, b: usize, tabs: &DiffTabs) -> bool {
+/// Returns `true` when the lines of buffers `a` and `b` are equal under 'diffopt'.
+pub(super) fn reovim_diff_equal_entry(
+    block: &BlockSpan,
+    buffers: &Buffers,
+    a: usize,
+    b: usize,
+) -> bool {
     let arabic = crate::value::mbyte::arabic_shaping();
-    let Some(tab) = crate::value::window::host::curtab_live() else {
+    let (Some(buf_a), Some(buf_b)) = (buffers[a], buffers[b]) else {
         return false;
     };
-    let buffers = tab.read(tabs.buffers_field());
-    if block.count[a] != block.count[b]
-        || !reovim_diff_check_sanity(block, &buffers, crate::value::window::BUF_LINES)
-    {
+    if block.count[a] != block.count[b] || !reovim_diff_check_sanity(block, buffers) {
         return false;
     }
     let flags = super::retired::diff_flags();
     let mut scratch = Vec::new();
-    // SAFETY: Active diff buffers in `buffers` are live `buf_T` pointers with in-bounds lines.
-    unsafe {
-        (0..block.count[a]).all(|off| {
-            let line_a = CStr::from_ptr(reovim_ml_get_buf(buffers[a], block.line[a] + off).cast())
-                .to_bytes();
+    (0..block.count[a]).all(|off| {
+        scratch.clear();
+        // SAFETY: the sanity check found all lines of the block in both buffers. The first text
+        // is copied before the second line is read.
+        let line_b = unsafe {
+            scratch.extend_from_slice(line_text(buf_a, block.line[a] + off));
+            line_text(buf_b, block.line[b] + off)
+        };
+        diff_cmp_bytes(&scratch, line_b, flags, arabic) == 0
+    })
+}
+
+/// Drops the equal lines at both ends of `block`.
+pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut BlockSpan) {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let mut others = buffers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, buf)| Some((i, (*buf)?)));
+    let Some((first, first_buf)) = others.next() else {
+        return;
+    };
+    if !reovim_diff_check_sanity(block, buffers) {
+        return;
+    }
+    let flags = super::retired::diff_flags();
+    let mut scratch = Vec::new();
+    for at_end in [false, true] {
+        while block.count[first] > 0 {
+            let line = |slot: usize| {
+                let off = if at_end { block.count[slot] - 1 } else { 0 };
+                block.line[slot] + off
+            };
             scratch.clear();
-            scratch.extend_from_slice(line_a);
-            let line_b = CStr::from_ptr(reovim_ml_get_buf(buffers[b], block.line[b] + off).cast())
-                .to_bytes();
-            diff_cmp_bytes(&scratch, line_b, flags, arabic) == 0
-        })
-    }
-}
-
-pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut Block) {
-    let arabic = crate::value::mbyte::arabic_shaping();
-    let Some(first) = active_slots(buffers).next() else {
-        return;
-    };
-    if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
-        return;
-    }
-    let flags = super::retired::diff_flags();
-    let mut scratch = Vec::new();
-    // SAFETY: Active diff buffers in `buffers` are live `buf_T` pointers with in-bounds lines.
-    unsafe {
-        for at_end in [false, true] {
-            while block.count[first] > 0 {
-                let off = |slot: usize| if at_end { block.count[slot] - 1 } else { 0 };
-                let line_first = CStr::from_ptr(
-                    reovim_ml_get_buf(buffers[first], block.line[first] + off(first)).cast(),
-                )
-                .to_bytes();
-                scratch.clear();
-                scratch.extend_from_slice(line_first);
-                let same = active_slots(buffers).skip(1).all(|slot| {
-                    if block.count[slot] <= 0 {
-                        return false;
-                    }
-                    let other = CStr::from_ptr(
-                        reovim_ml_get_buf(buffers[slot], block.line[slot] + off(slot)).cast(),
-                    )
-                    .to_bytes();
-                    diff_cmp_bytes(&scratch, other, flags, arabic) == 0
-                });
-                if !same {
-                    break;
-                }
-                for slot in active_slots(buffers) {
-                    block.count[slot] -= 1;
-                    if !at_end {
-                        block.line[slot] += 1;
-                    }
+            // SAFETY: the sanity check found all lines of the block, which only gets smaller.
+            scratch.extend_from_slice(unsafe { line_text(first_buf, line(first)) });
+            let same = others.clone().all(|(slot, buf)| {
+                // SAFETY: as above; `scratch` holds a copy of the line read before.
+                block.count[slot] > 0
+                    && diff_cmp_bytes(
+                        &scratch,
+                        unsafe { line_text(buf, line(slot)) },
+                        flags,
+                        arabic,
+                    ) == 0
+            });
+            if !same {
+                break;
+            }
+            for slot in active_slots(buffers) {
+                block.count[slot] -= 1;
+                if !at_end {
+                    block.line[slot] += 1;
                 }
             }
         }

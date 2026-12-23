@@ -10,7 +10,7 @@ use reovim_base::{
     garray::string_len,
     typed_refs::{
         BufferRef, BufferTag, FieldOffset, LiveBuffer, LiveBufferMut, LiveTabpage, LiveWindow,
-        LiveWindowMut, TabpageRef, WindowIter, buf, tab, win,
+        LiveWindowMut, WindowIter, buf, win,
     },
 };
 

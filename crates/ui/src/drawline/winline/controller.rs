@@ -110,6 +110,7 @@ pub(crate) fn reovim_win_line(
     info: FoldInfo,
     viewport_size: &mut [u8; 256],
     check_size: &mut [u8; 256],
+    changes: &mut DiffLine,
 ) -> i32 {
     let w = win_ref.as_ptr();
     let viewport_size = viewport_size.as_mut_ptr().cast::<c_void>();
@@ -153,14 +154,13 @@ pub(crate) fn reovim_win_line(
             reovim_winline_visual(win_ref, &mut *line, current, foldtext, &mut visual);
         }
         let background = crate::highlight::core::abi::reovim_hlcore_win_bg_attr(w);
-        let mut changes = DiffLine::default();
         let mut diff = DiffState {
             index: -1,
             start: i32::MAX,
             end: -1,
             area: visual.area,
         };
-        reovim_winline_diff_prepare(win_ref, &mut *line, &mut changes, &mut diff);
+        reovim_winline_diff_prepare(win_ref, &mut *line, changes, &mut diff);
         visual.area = diff.area;
         let mut virtual_lines: NativeVec<VirtLine> = NativeVec {
             size: 0,
@@ -596,7 +596,7 @@ pub(crate) fn reovim_win_line(
                         win_ref,
                         &mut *line,
                         position.offset_from(text),
-                        &mut changes,
+                        changes,
                         &mut diff,
                         previous_column,
                         previous_start,
