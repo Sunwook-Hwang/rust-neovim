@@ -129,41 +129,32 @@ fn format_server_log_event(
 }
 
 fn uv_error_lossy(status: i32) -> String {
-    // SAFETY: `UvError::message_ptr` returns a static NUL-terminated libuv error string.
-    unsafe { crate::logging::cstr_lossy(UvError(status).message_ptr()).into_owned() }
+    UvError(status).message().into_owned()
 }
 
 pub(crate) fn log_socket_event(event: SocketLogEvent<'_>) {
     let (level, msg) = format_socket_log_event(event, uv_error_lossy);
-    // SAFETY: `log_fmt` is valid on the main thread with a static NUL-terminated function name.
-    unsafe {
-        crate::logging::log_fmt(
-            level,
-            ptr::null(),
-            c"reovim_socket_log",
-            429,
-            true,
-            format_args!("{msg}"),
-        );
-    }
+    crate::logging::log_line(
+        level,
+        c"reovim_socket_log",
+        429,
+        true,
+        format_args!("{msg}"),
+    );
 }
 
 pub(crate) fn log_server_event(event: ServerLogEvent<'_>) {
     let (level, msg) = format_server_log_event(event, uv_error_lossy);
-    // SAFETY: `log_fmt` is valid on the main thread with a static NUL-terminated function name.
-    unsafe {
-        crate::logging::log_fmt(
-            level,
-            ptr::null(),
-            c"reovim_server_log",
-            441,
-            true,
-            format_args!("{msg}"),
-        );
-    }
+    crate::logging::log_line(
+        level,
+        c"reovim_server_log",
+        441,
+        true,
+        format_args!("{msg}"),
+    );
 }
 
-pub unsafe extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
+pub extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
     false
 }
 
@@ -176,35 +167,29 @@ pub unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
 pub(crate) unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
     // SAFETY: `uv` is a live `uv_loop_t*` during event loop teardown on the main thread.
     unsafe {
-        crate::logging::log_cstr(
+        crate::logging::log_line(
             LOGLVL_ERR,
-            ptr::null(),
             c"reovim_event_loop_report_hang",
             336,
             true,
-            c"uv_loop_close() hang?",
+            format_args!("uv_loop_close() hang?"),
         );
         log_uv_handles(uv);
     }
 }
 
 pub(crate) fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
-    // SAFETY: Logging formatted stream pointer and pending byte count on the main thread.
-    unsafe {
-        crate::logging::log_fmt(
-            LOGLVL_WRN,
-            ptr::null(),
-            c"reovim_stream_log_unwritten",
-            354,
-            true,
-            format_args!("closed Stream ({stream:p}) with {size} unwritten bytes"),
-        );
-    }
+    crate::logging::log_line(
+        LOGLVL_WRN,
+        c"reovim_stream_log_unwritten",
+        354,
+        true,
+        format_args!("closed Stream ({stream:p}) with {size} unwritten bytes"),
+    );
 }
 
 pub(crate) fn reovim_server_runtime_dir() -> *mut u8 {
-    // SAFETY: `K_XDG_RUNTIME_DIR` is a valid XDG variable index on the main thread.
-    unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_RUNTIME_DIR) }
+    crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_RUNTIME_DIR)
 }
 
 pub fn reovim_server_primary() -> *const u8 {

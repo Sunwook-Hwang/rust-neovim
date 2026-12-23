@@ -76,7 +76,7 @@ pub unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { i32::from(fs::chmod(CStr::from_ptr(path.cast()), mode).is_ok()) }
 }
-pub unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
+pub extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
     UvError::status(fs::fchown(fd, uid, gid))
 }
 pub(crate) fn reovim_os_rename(from: &CStr, to: &CStr) -> i32 {

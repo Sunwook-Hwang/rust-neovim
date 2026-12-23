@@ -1,4 +1,5 @@
-use super::backend::libuv;
+use super::{backend::libuv, native};
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UvError(pub i32);
@@ -26,6 +27,14 @@ impl UvError {
     // Keep the legacy C string and its libuv-defined lifetime for editor diagnostics.
     pub fn message_ptr(self) -> *const u8 {
         libuv::error_message(self.0)
+    }
+
+    pub fn message(self) -> Cow<'static, str> {
+        native::error::error_text(self.0).1
+    }
+
+    pub fn name(self) -> Cow<'static, str> {
+        native::error::error_text(self.0).0
     }
 
     pub fn name_ptr(self) -> *const u8 {

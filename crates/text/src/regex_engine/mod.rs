@@ -6379,9 +6379,7 @@ pub unsafe extern "C" fn entry_vim_regfree(prog: *mut Prog) {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
     unsafe { boundaries::reovim_regex_free_program(prog) }
 }
-/// # Safety
-/// Retains Neovim's C `free_regexp_stuff` entry point contract.
-pub unsafe extern "C" fn entry_free_regexp_stuff() {
+pub extern "C" fn entry_free_regexp_stuff() {
     boundaries::reovim_regex_free_scratch();
 }
 /// # Safety

@@ -1363,8 +1363,7 @@ fn combine_linebuf_bg(col: usize, end: usize, bg: i32) {
                 attrs[c..next].fill(prev_combined);
                 Ok(next)
             } else {
-                // SAFETY: Main-thread highlight attribute combination cache is initialized.
-                let cached = unsafe { crate::highlight::core::cached_combination(bg, attr) };
+                let cached = crate::highlight::core::cached_combination(bg, attr);
                 if cached > 0 {
                     prev_attr = last_attr;
                     prev_combined = last_combined;

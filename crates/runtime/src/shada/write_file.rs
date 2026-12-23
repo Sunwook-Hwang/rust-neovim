@@ -80,8 +80,7 @@ fn publish(writer: &File, temp: &CStr, file: &CStr, status: i32) -> bool {
             return false;
         }
         if uid == 0 && (info.uid != 0 || info.gid != gid) {
-            // SAFETY: `writer.fd` is an open file descriptor.
-            let err = unsafe { os_fchown(writer.fd, info.uid as u32, info.gid as u32) };
+            let err = os_fchown(writer.fd, info.uid as u32, info.gid as u32);
             if err != 0 {
                 report_semsg(
                     message(Error::Chown),

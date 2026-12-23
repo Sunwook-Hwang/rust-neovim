@@ -1014,7 +1014,7 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
     }
 }
 
-pub unsafe extern "C" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
+pub extern "C" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
     reovim_get_encoding_name(idx)
 }
 

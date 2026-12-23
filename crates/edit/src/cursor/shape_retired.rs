@@ -64,17 +64,13 @@ pub static shape_table: SyncCell<[Entry; 18]> = SyncCell::new([
 /// `static void reovim_shape_unknown_mode(const char *mode) { WLOG("Unknown mode %s", mode); }`
 pub(super) fn unknown_mode(mode: &core::ffi::CStr) {
     let mode_s = mode.to_string_lossy();
-    // SAFETY: `log_fmt` takes static metadata and formatted args in the single-threaded runtime.
-    unsafe {
-        crate::logging::log_fmt(
-            3,
-            ptr::null(),
-            c"reovim_shape_unknown_mode",
-            420,
-            true,
-            format_args!("Unknown mode {mode_s}"),
-        );
-    }
+    crate::logging::log_line(
+        3,
+        c"reovim_shape_unknown_mode",
+        420,
+        true,
+        format_args!("Unknown mode {mode_s}"),
+    );
 }
 
 /// `reovim_cursor_shape_host` of the retired `cursor_shape.c`.

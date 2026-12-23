@@ -159,8 +159,6 @@ pub(super) mod host_fns {
     host_forward!(with_messages message_goto(row: i32, col: i32) => crate::message::reovim_msg_cursor_goto);
     host_forward!(with_messages message_clear() => crate::message::reovim_msg_clr_eos);
     host_forward!(with_messages cmdline_clear_eos() => crate::message::reovim_msg_clr_eos);
-    host_forward!(with_messages message_restart_cmdline() => crate::message::reovim_sb_text_restart_cmdline);
-    host_forward!(with_messages cmdline_text_end() => crate::message::reovim_sb_text_end_cmdline);
     host_forward!(with_messages message_character(c: i32) => crate::message::reovim_msg_putchar);
     host_forward!(with_messages message_text(text: *const u8, len: i32, hl: i32, hist: bool) -> i32 => crate::message::reovim_msg_outtrans_len);
     host_forward!(with_messages message_advance(col: i32) => crate::message::reovim_msg_advance);

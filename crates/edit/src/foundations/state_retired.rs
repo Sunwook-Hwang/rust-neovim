@@ -22,7 +22,7 @@ const TYPEBUF_CHANGE: usize = 40;
 /// NVIM_LOG_DEBUG (only Debug builds of `nvim_bin` define it).
 pub extern "C" fn reovim_state_native_log_safe_transition(_safe: bool) {}
 /// `reovim_state_log_safe_reset`: `DLOG(...)`, empty without NVIM_LOG_DEBUG.
-pub unsafe extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
+pub extern "C" fn reovim_state_native_log_safe_reset(_reason: *const u8) {}
 
 /// `reovim_state_host` of the retired `state.c`.
 #[allow(unused_unsafe, dead_code)]

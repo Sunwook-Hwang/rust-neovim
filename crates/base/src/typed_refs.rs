@@ -562,12 +562,11 @@ impl<Tag> TypedRef<Tag> {
         }
     }
 
-    /// Returns a typed raw pointer to the field described by `offset`.
+    /// Returns the address of the field described by `offset`.
     ///
-    /// # Safety
-    /// `self` must point to a live struct whose layout matches `offset`.
+    /// Computing it touches no memory; reading or writing through it needs a live struct.
     #[inline(always)]
-    pub unsafe fn field<T>(self, offset: FieldOffset<Tag, T>) -> *mut T {
+    pub fn field<T>(self, offset: FieldOffset<Tag, T>) -> *mut T {
         self.ptr
             .as_ptr()
             .cast::<u8>()
@@ -609,12 +608,12 @@ impl<Tag> TypedRef<Tag> {
         }
     }
 
-    /// Returns a raw pointer at a dynamic byte offset (e.g. table-driven copy/save loops).
+    /// Returns the address `offset` bytes into the struct (e.g. table-driven copy/save loops).
     ///
-    /// # Safety
-    /// `offset` must be in-bounds and properly aligned for `T` within `self`.
+    /// Computing it touches no memory; reading or writing through it needs a live struct with an
+    /// aligned `T` there.
     #[inline(always)]
-    pub unsafe fn raw_field<T>(self, offset: usize) -> *mut T {
+    pub fn raw_field<T>(self, offset: usize) -> *mut T {
         self.ptr.as_ptr().cast::<u8>().wrapping_add(offset).cast()
     }
 

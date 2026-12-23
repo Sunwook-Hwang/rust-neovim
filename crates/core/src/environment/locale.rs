@@ -394,9 +394,7 @@ pub fn reovim_free_locales() {
 #[allow(dead_code)]
 pub use reovim_free_locales as free_locales;
 
-/// # Safety
-/// Callback for `ExpandGeneric()` per Neovim's `get_locales`.
-pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
+pub extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
     init_locales();
     LOCALES.with(|l| l.borrow().get_ptr(index))
 }
@@ -407,8 +405,7 @@ pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
     if let Some((name, _)) = CATEGORIES.get(index as usize) {
         name.as_ptr().cast_mut().cast()
     } else if index >= 4 {
-        // SAFETY: Delegates to `get_locales` with the shifted index per `ExpandGeneric()`.
-        unsafe { get_locales(xp, index - 4) }
+        get_locales(xp, index - 4)
     } else {
         ptr::null_mut()
     }
@@ -434,13 +431,12 @@ pub unsafe extern "C" fn lang_init() {
             setlocale(LC_ALL, c"".as_ptr().cast());
             numeric_c();
         } else {
-            crate::logging::log_cstr(
+            crate::logging::log_line(
                 LOGLVL_ERR,
-                ptr::null(),
                 c"lang_init",
                 line!(),
                 true,
-                c"$LANG is empty and the macOS primary language cannot be inferred.",
+                format_args!("$LANG is empty and the macOS primary language cannot be inferred."),
             );
         }
     }

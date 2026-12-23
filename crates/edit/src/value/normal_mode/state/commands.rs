@@ -164,11 +164,8 @@ fn normal_get_additional_char(s: &mut NormalState) {
 }
 
 fn reset_register() {
-    // SAFETY: Single-threaded editor runtime; register globals are live.
-    unsafe {
-        let reg = crate::input::register::reovim_get_default_register_name();
-        crate::value::normal_mode::retired::set_reg_var(reg);
-    }
+    let reg = crate::input::register::reovim_get_default_register_name();
+    crate::value::normal_mode::retired::set_reg_var(reg);
 }
 
 fn normal_finish_command(s: &mut NormalState) {

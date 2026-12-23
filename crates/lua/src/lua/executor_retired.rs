@@ -216,11 +216,8 @@ pub unsafe extern "C-unwind" fn nlua_exec(
     // SAFETY: Forwarded with caller-validated C ABI arguments.
     unsafe { reovim_lua_exec(text, chunkname, args, mode, arena, error) }
 }
-/// # Safety
-/// As the C function.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn nlua_is_deferred_safe() -> bool {
-    // SAFETY: Main-thread Lua runtime state is initialized.
+pub extern "C-unwind" fn nlua_is_deferred_safe() -> bool {
     reovim_lua_deferred_safe()
 }
 /// # Safety

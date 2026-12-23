@@ -1885,9 +1885,7 @@ entry!("nvim_get_namespaces",entry_nvim_get_namespaces,(arena:*mut Arena)->Dict,
 pub unsafe extern "C" fn entry_describe_ns(ns: i32, unknown: *const u8) -> *const u8 {
     describe(ns, unknown)
 }
-/// # Safety
-/// Retains the C entry point of the retired `api/extmark.c`.
-pub unsafe extern "C" fn entry_ns_initialized(ns: u32) -> bool {
+pub extern "C" fn entry_ns_initialized(ns: u32) -> bool {
     valid(ns)
 }
 entry!("virt_text_to_array",entry_virt_text_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array,virtual_to_array(vt,hl_name,arena.as_mut()));
@@ -2507,21 +2505,14 @@ pub fn apply_semantic_tokens_batch(
 
 /// Validates that `decor_state` has an active decoration provider window matching `buf`
 /// and that `ns` is initialized, returning `(buf_ptr, line_count)` for ephemeral highlight insertion.
-///
-/// # Safety
-/// Must be called on the main editor thread with live Neovim state.
-pub unsafe fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void, i32)> {
+pub fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void, i32)> {
     let b = resolve_live_buf_and_ns(buf, ns)?;
     decor_state_draws_buf(b).then_some(())?;
     Some((b.as_ptr(), b.line_count()))
 }
 
 /// Inserts a single ephemeral tree-sitter highlight/spell range directly into `decor_state`.
-///
-/// # Safety
-/// Must be called on the main editor thread while `ephemeral_decor_context` holds for the
-/// current decoration provider callback.
-pub unsafe fn add_ephemeral_ts_highlight(
+pub fn add_ephemeral_ts_highlight(
     ns: u32,
     start_row: i32,
     start_col: i32,

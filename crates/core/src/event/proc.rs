@@ -671,7 +671,7 @@ fn exit_on_closed_live(status: i32) {
         );
     }
 }
-pub unsafe fn exit_on_closed_native(status: i32) {
+pub fn exit_on_closed_native(status: i32) {
     exit_on_closed_live(status);
 }
 unsafe extern "C" fn on_exit_native(p: *mut c_void) {

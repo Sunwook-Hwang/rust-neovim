@@ -141,9 +141,8 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
                 *SMALL_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 0, icon as isize) as Handle;
                 *BIG_ICON.get() = SendMessageA(*WINDOW.get(), 0x80, 1, icon as isize) as Handle;
             } else {
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     3,
-                    ptr::null(),
                     c"os_icon_init",
                     line!(),
                     true,

@@ -395,9 +395,8 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
                 crate::message::msg_schedule_semsg_bytes(&buf[..n]);
             }
             TempLogEvent::TmpdirUnset => {
-                let _ = crate::logging::log_fmt(
+                let _ = crate::logging::log_line(
                     LOGLVL_DBG,
-                    ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
@@ -405,9 +404,8 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
                 );
             }
             TempLogEvent::TmpdirNotDir => {
-                let _ = crate::logging::log_fmt(
+                let _ = crate::logging::log_line(
                     LOGLVL_WRN,
-                    ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
@@ -415,9 +413,8 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
                 );
             }
             TempLogEvent::RootNotOwned => {
-                let _ = crate::logging::log_fmt(
+                let _ = crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
@@ -425,9 +422,8 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
                 );
             }
             TempLogEvent::RootNotDir => {
-                let _ = crate::logging::log_fmt(
+                let _ = crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
@@ -435,9 +431,8 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
                 );
             }
             TempLogEvent::RootBadPerms(perm) => {
-                let _ = crate::logging::log_fmt(
+                let _ = crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
@@ -448,9 +443,8 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
                 let err = CStr::from_ptr(UvError(code).message_ptr().cast())
                     .to_str()
                     .unwrap_or("");
-                let _ = crate::logging::log_fmt(
+                let _ = crate::logging::log_line(
                     LOGLVL_WRN,
-                    ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
@@ -458,9 +452,8 @@ pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
                 );
             }
             TempLogEvent::Disappeared => {
-                let _ = crate::logging::log_fmt(
+                let _ = crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     c"temp_log",
                     line!(),
                     true,
@@ -688,7 +681,7 @@ pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
     unsafe { encoding::reovim_fileio_set_encoding(eap, K_OPT_FILEENCODING) }
 }
 pub use names::shorten as c_shorten_buf_fname;
-pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
+pub extern "C-unwind" fn c_shorten_fnames(force: i32) {
     let mut dirname = vec![0u8; MAXPATHL];
     names::shorten_all(force, &mut dirname);
 }

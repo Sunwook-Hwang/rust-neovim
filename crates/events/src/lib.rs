@@ -71,7 +71,7 @@ mod upcall_exports {
     ac_export!(reovim_upcall_ev_ac_event_name2nr, ar::event_name2nr, (start: *const u8, end: *mut *mut u8) -> i32);
     ac_export!(reovim_upcall_ev_ac_event_name2nr_str, ar::event_name2nr_str, (str: ApiString) -> i32);
     #[unsafe(export_name = "reovim_upcall_ev_ac_event_nr2name")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8 {
+    pub extern "C-unwind" fn reovim_upcall_ev_ac_event_nr2name(event: i32) -> *const u8 {
         crate::autocmd::reovim_autocmd_event_name(event, core::ptr::null())
     }
     ac_export!(reovim_upcall_ev_ac_event_ignored, ar::event_ignored, (event: i32, ei: *mut u8) -> bool);
@@ -100,7 +100,7 @@ mod upcall_exports {
         ()
     );
     #[unsafe(export_name = "reovim_upcall_ev_ac_is_autocmd_blocked")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool {
+    pub extern "C-unwind" fn reovim_upcall_ev_ac_is_autocmd_blocked() -> bool {
         crate::autocmd::dispatch::is_blocked()
     }
     ac_export!(reovim_upcall_ev_ac_has_autocmd, ar::has_autocmd, (event: i32, sfname: *mut u8, buf: *mut c_void) -> bool);

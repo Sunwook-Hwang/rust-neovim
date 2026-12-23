@@ -91,28 +91,32 @@ pub(super) static reovim_fs_modes: Modes = Modes {
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
-enum Query {
-    Path(*const u8),
-    Link(*const u8),
+enum Query<'a> {
+    Path(Option<&'a CStr>),
+    Link(Option<&'a CStr>),
     Fd(i32),
 }
 
-unsafe fn metadata(query: Query) -> UvResult<Stat> {
+/// Borrow the path argument of a C entry point; null is a path that names nothing.
+///
+/// # Safety
+/// `path` is null or a NUL-terminated string that stays live and unchanged for `'a`.
+unsafe fn path_arg<'a>(path: *const u8) -> Option<&'a CStr> {
+    // SAFETY: Non-null `path` is NUL-terminated per this function's contract.
+    (!path.is_null()).then(|| unsafe { CStr::from_ptr(path.cast()) })
+}
+
+fn metadata(query: Query<'_>) -> UvResult<Stat> {
     match query {
-        Query::Path(path) | Query::Link(path) if path.is_null() => {
-            Err(UvError(reovim_fs_modes.invalid))
-        }
-        // SAFETY: The FileInfo ABI passes NUL-terminated paths when non-null.
-        Query::Path(path) => fs::stat(unsafe { CStr::from_ptr(path.cast()) }),
-        // SAFETY: The FileInfo ABI passes NUL-terminated paths when non-null.
-        Query::Link(path) => fs::lstat(unsafe { CStr::from_ptr(path.cast()) }),
+        Query::Path(Some(path)) => fs::stat(path),
+        Query::Link(Some(path)) => fs::lstat(path),
+        Query::Path(None) | Query::Link(None) => Err(UvError(reovim_fs_modes.invalid)),
         Query::Fd(fd) => fs::fstat(fd),
     }
 }
 
-unsafe fn fileinfo(query: Query, out: &mut Stat) -> bool {
-    // SAFETY: Caller passes valid `Query` path (or null).
-    let stat = unsafe { metadata(query) };
+fn fileinfo(query: Query<'_>, out: &mut Stat) -> bool {
+    let stat = metadata(query);
     let found = stat.is_ok();
     *out = stat.unwrap_or_default();
     found
@@ -120,11 +124,11 @@ unsafe fn fileinfo(query: Query, out: &mut Stat) -> bool {
 
 pub unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
     // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
-    unsafe { fileinfo(Query::Path(path), &mut *out) }
+    unsafe { fileinfo(Query::Path(path_arg(path)), &mut *out) }
 }
 pub unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
     // SAFETY: Caller passes null or NUL-terminated `path` and writable `out`.
-    unsafe { fileinfo(Query::Link(path), &mut *out) }
+    unsafe { fileinfo(Query::Link(path_arg(path)), &mut *out) }
 }
 pub unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
     // SAFETY: Caller passes writable `out` `Stat` pointer.
@@ -139,7 +143,7 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) 
 pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileId) -> bool {
     // SAFETY: Caller passes null or NUL-terminated `path` and writable `id`.
     unsafe {
-        if let Ok(info) = metadata(Query::Path(path)) {
+        if let Ok(info) = metadata(Query::Path(path_arg(path))) {
             id.write(info.id());
             true
         } else {
@@ -150,29 +154,30 @@ pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileI
 
 pub unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
     // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path)).map_or_else(|error| error.0, |s| s.mode as i32) }
+    unsafe { metadata(Query::Path(path_arg(path))).map_or_else(|error| error.0, |s| s.mode as i32) }
 }
 pub unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
     // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path)).is_ok() }
+    unsafe { metadata(Query::Path(path_arg(path))).is_ok() }
 }
 
 pub unsafe fn has_nonempty_file(path: *const u8) -> bool {
     // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path)).is_ok_and(|stat| stat.size != 0) }
+    unsafe { metadata(Query::Path(path_arg(path))).is_ok_and(|stat| stat.size != 0) }
 }
 
 pub unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
     // SAFETY: Caller passes null or a valid NUL-terminated `path`.
-    unsafe { metadata(Query::Path(path)).is_ok_and(|s| s.is_dir()) }
+    unsafe { metadata(Query::Path(path_arg(path))).is_ok_and(|s| s.is_dir()) }
 }
 unsafe extern "C" fn reovim_os_file_owned(_path: *const u8) -> bool {
     #[cfg(unix)]
     // SAFETY: Caller passes null or a valid NUL-terminated `_path`; `getuid()` has no preconditions.
     unsafe {
         let uid = u64::from(getuid());
-        let file = metadata(Query::Path(_path));
-        let link = metadata(Query::Link(_path));
+        let path = path_arg(_path);
+        let file = metadata(Query::Path(path));
+        let link = metadata(Query::Link(path));
         file.is_ok_and(|f| f.uid == uid) && link.is_ok_and(|f| f.uid == uid)
     }
     #[cfg(not(unix))]
@@ -181,19 +186,18 @@ unsafe extern "C" fn reovim_os_file_owned(_path: *const u8) -> bool {
     }
 }
 
-unsafe fn accessible(path: *const u8, mode: i32) -> bool {
-    // SAFETY: the editor passes a NUL-terminated path.
-    fs::access(unsafe { CStr::from_ptr(path.cast()) }, mode).is_ok()
+fn accessible(path: &CStr, mode: i32) -> bool {
+    fs::access(path, mode).is_ok()
 }
 
 pub unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
     // SAFETY: Caller passes a valid NUL-terminated `path`.
-    unsafe { accessible(path, reovim_fs_modes.read_mode) }
+    unsafe { accessible(CStr::from_ptr(path.cast()), reovim_fs_modes.read_mode) }
 }
 pub unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated `path`.
     unsafe {
-        if !accessible(path, reovim_fs_modes.write_mode) {
+        if !accessible(CStr::from_ptr(path.cast()), reovim_fs_modes.write_mode) {
             0
         } else if reovim_os_isdir(path) {
             2

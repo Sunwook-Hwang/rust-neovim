@@ -656,9 +656,7 @@ unsafe fn push_pair(dict: *mut ApiDict, pair: ApiPair) {
         (*dict).size += 1;
     }
 }
-/// # Safety
-/// Host points to exclusively updated Native attribute storage and event services.
-pub unsafe extern "C" fn highlight_init() {
+pub extern "C" fn highlight_init() {
     ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).init();
 }
 /// Safe implementation of `highlight_use_hlstate`.
@@ -669,9 +667,7 @@ pub fn highlight_use_hlstate_safe() -> bool {
     clear_hl_tables_safe(true);
     true
 }
-/// # Safety
-/// Host remains valid through highlight rebuild callbacks.
-pub unsafe extern "C" fn highlight_use_hlstate() -> bool {
+pub extern "C" fn highlight_use_hlstate() -> bool {
     highlight_use_hlstate_safe()
 }
 /// Safe implementation of `clear_hl_tables`.
@@ -698,9 +694,7 @@ pub fn clear_hl_tables_safe(reinit: bool) {
         }
     }
 }
-/// # Safety
-/// Attribute/URL/maps and rebuild callbacks obey Native table ownership.
-pub unsafe extern "C" fn clear_hl_tables(reinit: bool) {
+pub extern "C" fn clear_hl_tables(reinit: bool) {
     clear_hl_tables_safe(reinit);
 }
 /// Safe implementation of `get_attr_entry`.
@@ -760,9 +754,7 @@ pub fn get_attr_entry_safe(mut value: Entry) -> i32 {
         }
     }
 }
-/// # Safety
-/// Entry is initialized in every byte; host remains live across recursive rebuild/UI events.
-pub unsafe extern "C" fn get_attr_entry(value: Entry) -> i32 {
+pub extern "C" fn get_attr_entry(value: Entry) -> i32 {
     get_attr_entry_safe(value)
 }
 /// # Safety
@@ -829,9 +821,7 @@ pub fn hl_get_syn_attr_safe(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
         0
     }
 }
-/// # Safety
-/// Namespace/group ID and host follow Native highlight registration rules.
-pub unsafe extern "C" fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
+pub extern "C" fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
     hl_get_syn_attr_safe(ns, id, attrs)
 }
 /// # Safety
@@ -849,10 +839,8 @@ pub fn syn_attr2entry_safe(id: i32) -> HlAttrs {
         .unwrap_or_else(|e| e.into_inner())
         .get_attrs(id)
 }
-/// # Safety
-/// Host owns the entry table; invalid IDs return the Native default attributes.
 #[inline]
-pub unsafe extern "C" fn syn_attr2entry(id: i32) -> HlAttrs {
+pub extern "C" fn syn_attr2entry(id: i32) -> HlAttrs {
     syn_attr2entry_safe(id)
 }
 /// # Safety
@@ -938,14 +926,12 @@ pub fn hl_apply_winblend_safe(blend: i32, id: i32) -> i32 {
         id
     }
 }
-/// # Safety
-/// ID selects an existing Native entry and host owns mutable ID storage.
-pub unsafe extern "C" fn hl_apply_winblend(blend: i32, id: i32) -> i32 {
+pub extern "C" fn hl_apply_winblend(blend: i32, id: i32) -> i32 {
     hl_apply_winblend_safe(blend, id)
 }
 // Only a read-only cache hit can be reused without invoking Native callbacks.
 #[inline(always)]
-pub unsafe fn cached_combination(low: i32, high: i32) -> i32 {
+pub fn cached_combination(low: i32, high: i32) -> i32 {
     if low == 0 {
         return high;
     }
@@ -989,10 +975,8 @@ pub fn hl_combine_attr_safe(low: i32, high: i32) -> i32 {
     }
     hl_combine_attr_miss(low, high, tag)
 }
-/// # Safety
-/// Host owns attribute IDs and their composition cache.
 #[inline(always)]
-pub unsafe extern "C" fn hl_combine_attr(low: i32, high: i32) -> i32 {
+pub extern "C" fn hl_combine_attr(low: i32, high: i32) -> i32 {
     hl_combine_attr_safe(low, high)
 }
 /// Safe implementation of `get_colors_force`.
@@ -1019,9 +1003,7 @@ pub fn get_colors_force_safe(mut attrs: HlAttrs) -> HlAttrs {
     }
     attrs
 }
-/// # Safety
-/// Normal-color pointers and background option obey Native option lifetimes.
-pub unsafe extern "C" fn get_colors_force(attrs: HlAttrs) -> HlAttrs {
+pub extern "C" fn get_colors_force(attrs: HlAttrs) -> HlAttrs {
     get_colors_force_safe(attrs)
 }
 /// Safe implementation of `hl_blend_attrs`.
@@ -1083,9 +1065,7 @@ pub fn hl_get_underline_safe() -> i32 {
     attrs.cterm_ae_attr = 8;
     get_attr_entry_safe(entry(attrs, 1, 0, 0))
 }
-/// # Safety
-/// Host references mutable Native attribute IDs.
-pub unsafe extern "C" fn hl_get_underline() -> i32 {
+pub extern "C" fn hl_get_underline() -> i32 {
     hl_get_underline_safe()
 }
 /// Safe implementation of `hl_add_url` operating on a byte slice.
@@ -1106,9 +1086,7 @@ pub unsafe extern "C" fn hl_add_url(id: i32, url: *const u8) -> i32 {
     let bytes = unsafe { core::ffi::CStr::from_ptr(url.cast()) }.to_bytes();
     hl_add_url_bytes(id, bytes)
 }
-/// # Safety
-/// Index is a live URL-table entry.
-pub unsafe extern "C" fn hl_get_url(index: u32) -> *const u8 {
+pub extern "C" fn hl_get_url(index: u32) -> *const u8 {
     URL_TABLE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1121,9 +1099,7 @@ pub fn hl_inspect_size_safe(id: i32) -> usize {
         .unwrap_or_else(|e| e.into_inner())
         .inspect_size(id)
 }
-/// # Safety
-/// ID table is live; composite entries form the Native acyclic composition history.
-pub unsafe extern "C" fn hl_inspect_size(id: i32) -> usize {
+pub extern "C" fn hl_inspect_size(id: i32) -> usize {
     hl_inspect_size_safe(id)
 }
 /// Appends the inspection dictionaries of attribute `id` (its composition history, oldest

@@ -17,8 +17,7 @@ type TimeT = i64;
 const WIN_TM_SIZE: usize = 9 * size_of::<i32>();
 
 pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
-    // SAFETY: Caller passes a valid NUL-terminated message string.
-    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
+    crate::text::strings_retired::reovim_text_gettext(message).cast_const()
 }
 
 #[cfg(windows)]
@@ -68,29 +67,22 @@ unsafe fn calendar_local(seconds: i64, output: *mut c_void) -> *mut c_void {
     }
 }
 
-pub unsafe extern "C" fn reovim_os_hrtime() -> u64 {
+pub extern "C" fn reovim_os_hrtime() -> u64 {
     os::hrtime_ns()
 }
 
-pub unsafe extern "C" fn reovim_os_realtime() -> i64 {
+pub extern "C" fn reovim_os_realtime() -> i64 {
     match os::realtime_ns() {
         Ok(now) => now,
         Err(error) => {
             let status = error.0;
-            // SAFETY: The editor logger takes a static caller and a libuv error name.
-            unsafe {
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"os_realtime",
-                    line!(),
-                    true,
-                    format_args!(
-                        "uv_clock_gettime failed: {status} {}",
-                        crate::logging::cstr_lossy(error.name_ptr()),
-                    ),
-                );
-            }
+            crate::logging::log_line(
+                LOGLVL_ERR,
+                c"os_realtime",
+                line!(),
+                true,
+                format_args!("uv_clock_gettime failed: {status} {}", error.name(),),
+            );
             0
         }
     }
@@ -129,7 +121,7 @@ pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     }
 }
 
-pub unsafe extern "C" fn reovim_os_sleep(ms: u64) {
+pub extern "C" fn reovim_os_sleep(ms: u64) {
     os::sleep_ms(ms.min(u64::from(u32::MAX)) as u32)
 }
 
@@ -213,7 +205,7 @@ pub unsafe extern "C" fn reovim_os_strptime(
     }
 }
 
-pub unsafe extern "C" fn reovim_os_time() -> u64 {
+pub extern "C" fn reovim_os_time() -> u64 {
     calendar_seconds() as u64
 }
 

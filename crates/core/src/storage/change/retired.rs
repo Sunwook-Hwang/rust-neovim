@@ -149,7 +149,7 @@ mod l2_upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_delay")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool) {
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool) {
         msg_delay(ms, ignore_input)
     }
 
@@ -160,12 +160,12 @@ mod l2_upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_warning")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_warning() {
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_readonly_warning() {
         readonly_warning()
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_open_lisp_indent")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_open_lisp_indent() {
+    pub extern "C-unwind" fn reovim_upcall_l2_chg_open_lisp_indent() {
         open_lisp_indent()
     }
 

@@ -218,6 +218,9 @@ fn cstr_as_string(text: *const u8) -> ApiString {
 }
 
 // C entry points of the retired `decoration.c`, calling the Rust kernels directly.
+macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+ #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)->$ret{$body}
+}}
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `decoration.c`; Native editor state is live.
@@ -228,19 +231,14 @@ entry!("decor_redraw",decor_redraw,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,d
 entry!("decor_redraw_sh",decor_redraw_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:SignHighlight),decoration::reovim_decor_redraw_sh(buf,row1,row2,sh));
 entry!("decor_put_sh",decor_put_sh,(item:SignHighlight)->u32,decoration::reovim_decor_put_sh(item));
 entry!("decor_put_vt",decor_put_vt,(vt:VirtText,next:*mut VirtText)->*mut VirtText,lifecycle::reovim_decor_put_vt(vt,next));
-entry!("decor_sh_from_inline",decor_sh_from_inline,(item:InlineHighlight)->SignHighlight,decoration::reovim_decor_sh_from_inline(item));
+safe_entry!("decor_sh_from_inline",decor_sh_from_inline,(item: InlineHighlight)->SignHighlight,decoration::reovim_decor_sh_from_inline(item));
 entry!("buf_put_decor",buf_put_decor,(buf:*mut c_void,decor:InlineDecoration,row:i32,row2:i32),decoration::reovim_buf_put_decor(buf,decor,row,row2));
 entry!("buf_put_decor_sh",buf_put_decor_sh,(buf:*mut c_void,sh:*mut SignHighlight,row1:i32,row2:i32),decoration::reovim_buf_put_decor_sh(buf,sh,row1,row2));
 entry!("buf_decor_remove",buf_decor_remove,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration,free:bool),decoration::reovim_buf_decor_remove(buf,row1,row2,col1,decor,free));
 entry!("buf_remove_decor_sh",buf_remove_decor_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:*mut SignHighlight),decoration::reovim_buf_remove_decor_sh(buf,row1,row2,sh));
 entry!("decor_free",decor_free,(decor:InlineDecoration),decoration::reovim_decor_free(decor));
 entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void),lifecycle::reovim_decor_state_invalidate(buf));
-entry!(
-    "decor_check_to_be_deleted",
-    decor_check_to_be_deleted,
-    (),
-    decoration::reovim_decor_check_to_be_deleted()
-);
+safe_entry!("decor_check_to_be_deleted",decor_check_to_be_deleted,()->(),decoration::reovim_decor_check_to_be_deleted());
 entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(state));
 entry!("clear_virttext",clear_virttext,(text:*mut NativeVec<VirtChunk>),decoration::reovim_clear_virttext(text));
 entry!("clear_virtlines",clear_virtlines,(lines:*mut NativeVec<VirtLine>),decoration::reovim_clear_virtlines(lines));

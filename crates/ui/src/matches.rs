@@ -169,7 +169,7 @@ pub(crate) fn compatibility() -> *const *const u8 {
     retired::p_cpo.get().cast_const().cast()
 }
 #[inline(always)]
-pub(crate) fn clock() -> unsafe extern "C" fn() -> u64 {
+pub(crate) fn clock() -> extern "C" fn() -> u64 {
     crate::os_time::reovim_os_hrtime
 }
 #[inline(always)]

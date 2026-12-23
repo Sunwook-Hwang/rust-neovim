@@ -3583,9 +3583,7 @@ parser_export!(ex_let_env, reovim_ex_let_env, (source: *mut u8, tv: *const Value
 parser_export!(ex_let_register, reovim_ex_let_register, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
 parser_export!(do_unlet_var, reovim_do_unlet_var, (value: *mut LValue, name_end: *mut u8, command: *mut c_void, _deep: i32) -> i32);
 parser_export!(do_unlet, reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
-/// # Safety
-/// Caller upholds `reovim_set_reg_var` contract.
-pub unsafe extern "C-unwind" fn reovim_set_reg_var(register: i32) {
+pub extern "C-unwind" fn reovim_set_reg_var(register: i32) {
     set_reg_var(register);
 }
 /// # Safety
@@ -3598,16 +3596,12 @@ pub unsafe extern "C-unwind" fn reovim_v_exception(old: *mut u8) -> *mut u8 {
 pub unsafe extern "C-unwind" fn reovim_v_throwpoint(old: *mut u8) -> *mut u8 {
     swap_vim_var_string(VimVarSlot::Throwpoint, old)
 }
-/// # Safety
-/// Caller upholds `reovim_set_vcount` contract.
-pub unsafe extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
+pub extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
     set_vcount(count, count1, previous);
 }
 parser_export!(var_redir_start, reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
 parser_export!(var_redir_str, reovim_var_redir_str, (source: *const u8, length: i32) -> ());
-/// # Safety
-/// Caller upholds `reovim_var_redir_stop` contract.
-pub unsafe extern "C-unwind" fn reovim_var_redir_stop() {
+pub extern "C-unwind" fn reovim_var_redir_stop() {
     var_redir_stop(&fresh_frame());
 }
 parser_export!(cat_prefix_varname, reovim_cat_prefix_varname, (prefix: i32, name: *const u8) -> *mut u8);

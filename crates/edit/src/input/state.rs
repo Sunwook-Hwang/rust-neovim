@@ -522,12 +522,9 @@ pub fn reovim_state_no_longer_safe(reason: Option<&CStr>) {
     if is_was_safe()
         && let Some(reason) = reason
     {
-        // SAFETY: `reason` is a valid NUL-terminated `&CStr`.
-        unsafe {
-            crate::foundations::state_retired::reovim_state_native_log_safe_reset(
-                reason.as_ptr().cast(),
-            );
-        }
+        crate::foundations::state_retired::reovim_state_native_log_safe_reset(
+            reason.as_ptr().cast(),
+        );
     }
     set_was_safe(false);
 }

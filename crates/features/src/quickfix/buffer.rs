@@ -7,8 +7,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 fn lines(b: *mut c_void) -> *mut Lines {
-    // SAFETY: `b` is a live `buf_T*` on the editor main thread.
-    unsafe { field(b, crate::storage::memline::LINES_OFFSET) }
+    field(b, crate::storage::memline::LINES_OFFSET)
 }
 /// Updates `w:quickfix_title` from the active quickfix list title, if present.
 pub(crate) fn reovim_qf_buffer_title(l: *const List) {

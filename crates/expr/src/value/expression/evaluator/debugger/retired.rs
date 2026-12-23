@@ -215,7 +215,7 @@ pub(super) fn stack_name() -> Option<OwnedCStr> {
 }
 
 /// `reovim_debug_source_line`: `SOURCING_LNUM`, the `es_lnum` of the last `exestack` entry.
-pub unsafe extern "C" fn reovim_debugger_native_source_line() -> i32 {
+pub extern "C" fn reovim_debugger_native_source_line() -> i32 {
     source_line()
 }
 
@@ -338,14 +338,14 @@ pub(super) fn emit_message(kind: DebugMsg<'_>) {
 }
 
 /// `reovim_debug_file_name`: `curbuf->b_ffname`.
-pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
+pub extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
     crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
         b.read(reovim_state::typed_refs::buf::FULL_NAME)
     })
 }
 
 /// `reovim_debug_cursor_line`: `curwin->w_cursor.lnum`.
-pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
+pub extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
     crate::value::window::host::curwin_live()
         .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
 }

@@ -155,8 +155,7 @@ fn format_parser_error(code: i32, c: u8) -> Option<Vec<u8>> {
 
 fn parser_error(code: i32, c: i32) {
     if let Some(msg) = format_parser_error(code, c as u8) {
-        // SAFETY: `semsg_bytes` formats a valid byte slice on the editor main thread.
-        unsafe { crate::message::semsg_bytes(&msg) };
+        crate::message::semsg_bytes(&msg);
     }
 }
 const CODES: &[u8; 14] = b"fbnlecktmrpvso";

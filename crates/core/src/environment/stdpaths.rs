@@ -258,7 +258,7 @@ pub(crate) fn stdpaths_get_xdg_var_bytes(index: usize) -> Option<Vec<u8>> {
     value
 }
 
-pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
+pub extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
     stdpaths_get_xdg_var_bytes(index).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
@@ -284,7 +284,7 @@ fn get_xdg_home_bytes(index: usize) -> Option<Vec<u8>> {
     Some(result)
 }
 
-pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
+pub extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
     get_xdg_home_bytes(index).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
@@ -318,15 +318,11 @@ pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
 pub(crate) use reovim_get_appname as get_appname;
 pub use reovim_get_appname as entry_get_appname;
 
-/// # Safety
-/// Retains Neovim's `stdpaths_get_xdg_var` C entry point contract.
-pub unsafe extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
+pub extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
     stdpaths_get_xdg_var_bytes(idx as usize).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 
-/// # Safety
-/// Retains Neovim's `get_xdg_home` C entry point contract.
-pub unsafe extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
+pub extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
     get_xdg_home_bytes(idx as usize).map_or(ptr::null_mut(), |bytes| alloc_cstr(&bytes))
 }
 

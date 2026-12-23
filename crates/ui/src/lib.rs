@@ -58,7 +58,7 @@ pub mod upcall_exports {
     use core::ffi::c_void;
 
     #[unsafe(export_name = "reovim_upcall_l6g_tui_tinput_layout")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
         (&raw const tuir::REOVIM_TINPUT_LAYOUT).cast()
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_enable_extended_underline")]
@@ -93,15 +93,15 @@ pub mod upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l6u_cl_free_all_mem")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {
         uc::reovim_ui_client_free_all_mem();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_ascii_runs_negotiated")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> bool {
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> bool {
         uc::ascii_runs_negotiated()
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_attach_to_restarted_server")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_attach_to_restarted_server() {
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_attach_to_restarted_server() {
         ucr::ui_client_attach_to_restarted_server();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_get_redraw_handler")]
@@ -114,11 +114,11 @@ pub mod upcall_exports {
         unsafe { ucr::ui_client_get_redraw_handler(a, b, c) }
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_stop")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {
         ucr::ui_client_stop();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_run")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_run() -> ! {
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_run() -> ! {
         ucr::ui_client_run()
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_start_server")]
@@ -168,7 +168,7 @@ pub mod upcall_exports {
     }
 
     #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
+    pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
         crate::compositor::ui_comp_syn_init();
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_init")]

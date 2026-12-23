@@ -230,9 +230,7 @@ pub unsafe extern "C" fn lookup(name: *const u8, len: usize) -> i32 {
 /// # Safety
 /// Name has len readable bytes, host points to the native highlight map.
 pub use self::lookup as reovim_syn_name2id_len;
-/// # Safety
-/// Index names a live native highlight group.
-pub unsafe extern "C" fn reovim_highlight_clear(index: i32) {
+pub extern "C" fn reovim_highlight_clear(index: i32) {
     host::update_group(index, |g| {
         g.cleared = true;
         g.attr = 0;
@@ -692,8 +690,7 @@ pub unsafe extern "C" fn set_attr(index: i32) {
         hl_blend: g.blend,
         url: -1,
     };
-    // SAFETY: Main-thread highlight attribute registration and mode-info notification.
-    let attr = unsafe { crate::highlight::core::hl_get_syn_attr(0, index + 1, attrs) };
+    let attr = crate::highlight::core::hl_get_syn_attr(0, index + 1, attrs);
     host::update_group(index, |slot| slot.attr = attr);
     // SAFETY: Checks cursor highlight usage and updates UI mode info on main thread.
     unsafe {
@@ -713,9 +710,7 @@ fn has_highlight_attr(attr: i32, flag: i32) -> bool {
     }
 }
 
-/// # Safety
-/// Host points to native highlight groups.
-pub unsafe extern "C" fn reovim_highlight_has_attr(id: i32, flag: i32, mode: i32) -> *const u8 {
+pub extern "C" fn reovim_highlight_has_attr(id: i32, flag: i32, mode: i32) -> *const u8 {
     if id <= 0 || id > host::groups_len() {
         return ptr::null();
     }
@@ -874,7 +869,7 @@ pub unsafe extern "C" fn reovim_combine_stl_hlt(
     }
 }
 
-pub unsafe extern "C" fn has_settings(index: i32, check_link: bool) -> bool {
+pub extern "C" fn has_settings(index: i32, check_link: bool) -> bool {
     let g = host::get_group(index);
     !g.cleared
         && (g.attr != 0
@@ -1314,7 +1309,7 @@ fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) {
     }
 }
 
-pub unsafe extern "C-unwind" fn apply_init_cmdline(reset: bool, init: bool) {
+pub extern "C-unwind" fn apply_init_cmdline(reset: bool, init: bool) {
     apply_init_def(&init_tables::INIT_CMDLINE_INTERNAL_ERROR, reset, init);
     for link in &init_tables::INIT_CMDLINE_LINKS {
         apply_init_link(link, reset, init);
@@ -2202,7 +2197,7 @@ pub unsafe extern "C" fn reovim_ns_get_hl_defs(
 fn ends_command(c: u8) -> bool {
     matches!(c, 0 | b'|' | b'"' | b'\n')
 }
-pub unsafe extern "C" fn restore_terminal_colors() {
+pub extern "C" fn restore_terminal_colors() {
     reovim_base::editor_globals::set_normal_fg(-1);
     reovim_base::editor_globals::set_normal_bg(-1);
     reovim_base::editor_globals::set_normal_sp(-1);

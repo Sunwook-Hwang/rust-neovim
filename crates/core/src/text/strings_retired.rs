@@ -3,9 +3,7 @@
 use crate::value::Value;
 use core::ffi::{c_char, c_void};
 
-/// # Safety
-/// `message` points to a NUL-terminated string.
-pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
+pub extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
     message.cast_mut()
 }
 
@@ -60,8 +58,7 @@ pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
     };
     match build_format_error(kind, arg, &fmt_s) {
         FormatErrorAction::InternalNullApTypes(msg) => {
-            // SAFETY: `msg` is a valid UTF-8 byte slice for `siemsg_bytes`.
-            unsafe { crate::message::siemsg_bytes(msg.as_bytes()) };
+            crate::message::siemsg_bytes(msg.as_bytes());
         }
         FormatErrorAction::TooManyArgs => {
             // SAFETY: Static NUL-terminated error message literal.

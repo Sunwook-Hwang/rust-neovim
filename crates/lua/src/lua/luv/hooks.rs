@@ -81,7 +81,7 @@ impl Drop for WorkerVm {
 }
 
 #[inline(never)]
-unsafe extern "C-unwind" fn acquire_default_vm() -> *mut State {
+extern "C-unwind" fn acquire_default_vm() -> *mut State {
     let Some(vm) = crate::lua::stack::OwnedLuaState::try_new() else {
         return core::ptr::null_mut();
     };

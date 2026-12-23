@@ -870,20 +870,30 @@ var_entry!(internal "ex_let_vars", entry_ex_let_vars, reovim_vars_let_vars, (sta
 var_entry!("ex_unlet", entry_ex_unlet, reovim_vars_ex_unlet, (command:*mut userfunc::ExCommand) -> ());
 var_entry!("ex_lockvar", entry_ex_lockvar, reovim_vars_ex_lock, (command:*mut userfunc::ExCommand) -> ());
 var_entry!(internal "del_menutrans_vars", entry_del_menutrans_vars, reovim_vars_delete_menutrans, () -> ());
-var_entry!(internal "get_vimvar_dict", entry_get_vimvar_dict, reovim_vars_get_vim_dict, () -> *mut Dict);
-var_entry!(internal "get_vim_var_tv", entry_get_vim_var_tv, reovim_vars_get_value, (index:i32) -> *mut Value);
-var_entry!(internal "get_vim_var_nr", entry_get_vim_var_nr, reovim_vars_get_number, (index:i32) -> i64);
+pub extern "C" fn entry_get_vimvar_dict() -> *mut Dict {
+    super::reovim_vars_get_vim_dict()
+}
+pub extern "C" fn entry_get_vim_var_tv(index: i32) -> *mut Value {
+    super::reovim_vars_get_value(index)
+}
+pub extern "C" fn entry_get_vim_var_nr(index: i32) -> i64 {
+    super::reovim_vars_get_number(index)
+}
 var_entry!("get_vim_var_str", entry_get_vim_var_str, reovim_vars_get_string, (index:i32) -> *mut u8);
 var_entry!(internal "get_user_var_name", entry_get_user_var_name, reovim_vars_complete, (expand:*const c_void, index:i32) -> *mut u8);
 var_entry!(internal "set_vim_var_type", entry_set_vim_var_type, reovim_vars_set_type, (index:i32, kind:i32) -> ());
 var_entry!(internal "set_vim_var_nr", entry_set_vim_var_nr, reovim_vars_set_number, (index:i32, value:i64) -> ());
 var_entry!(internal "set_vim_var_char", entry_set_vim_var_char, reovim_vars_set_char, (character:i32) -> ());
 eval_entry!("set_vim_var_string", entry_set_vim_var_string, super::super::reovim_set_vim_var_string, (index: i32, string: *const u8, len: isize) -> ());
-eval_entry!(internal "set_reg_var", entry_set_reg_var, super::super::parser::reovim_set_reg_var, (register: i32) -> ());
+pub extern "C" fn entry_set_reg_var(register: i32) {
+    super::super::parser::reovim_set_reg_var(register);
+}
 eval_entry!(internal "v_exception", entry_v_exception, super::super::parser::reovim_v_exception, (old: *mut u8) -> *mut u8);
 var_entry!(internal "set_cmdarg", entry_set_cmdarg, reovim_vars_cmdarg, (command:*mut userfunc::ExCommand, oldarg:*mut u8) -> *mut u8);
 eval_entry!(internal "v_throwpoint", entry_v_throwpoint, super::super::parser::reovim_v_throwpoint, (old: *mut u8) -> *mut u8);
-eval_entry!(internal "set_vcount", entry_set_vcount, super::super::parser::reovim_set_vcount, (count: i64, count1: i64, previous: bool) -> ());
+pub extern "C" fn entry_set_vcount(count: i64, count1: i64, previous: bool) {
+    super::super::parser::reovim_set_vcount(count, count1, previous);
+}
 var_entry!(internal "get_var_value", entry_get_var_value, reovim_vars_get_var_value, (name:*const u8) -> *mut u8);
 var_entry!(internal "vars_clear", entry_vars_clear, reovim_vars_clear, (table:*mut HashTable) -> ());
 eval_entry!(internal "before_set_vvar", entry_before_set_vvar, super::super::reovim_before_set_vvar, (name: *const u8, item: *mut DictItem, tv: *mut Value, copy: bool, watched: bool, type_error: *mut bool) -> bool);
@@ -892,4 +902,6 @@ eval_entry!(internal "var_check_ro", entry_var_check_ro, super::super::reovim_va
 eval_entry!(internal "var_check_fixed", entry_var_check_fixed, super::super::reovim_var_check_fixed, (flags: i32, name: *const u8, len: usize) -> bool);
 var_entry!(internal "assert_error", entry_assert_error, reovim_vars_assert_error, (array:*const GArray) -> ());
 eval_entry!(internal "var_redir_start", entry_var_redir_start, super::super::parser::reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
-eval_entry!(internal "var_redir_stop", entry_var_redir_stop, super::super::parser::reovim_var_redir_stop, () -> ());
+pub extern "C" fn entry_var_redir_stop() {
+    super::super::parser::reovim_var_redir_stop();
+}

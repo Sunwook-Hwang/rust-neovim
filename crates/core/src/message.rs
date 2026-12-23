@@ -645,14 +645,10 @@ export!(reovim_msg_hist_add,(text:*const u8,len:i32,highlight:i32)->(), {
     };
     add_history_bytes(bytes, highlight);
 });
-/// # Safety
-/// Editor main-thread ABI entry point for trimming message history to `keep` entries.
-pub unsafe extern "C-unwind" fn reovim_msg_hist_clear(keep: i32) {
+pub extern "C-unwind" fn reovim_msg_hist_clear(keep: i32) {
     clear_history(keep);
 }
-/// # Safety
-/// Editor main-thread ABI entry point for clearing temporary message history entries.
-pub unsafe extern "C-unwind" fn reovim_msg_hist_clear_temp() {
+pub extern "C-unwind" fn reovim_msg_hist_clear_temp() {
     clear_temporary();
 }
 export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,column:*mut i32,finish:i32)->(), {
@@ -669,29 +665,19 @@ export!(reovim_store_sb_text,(start:*mut *const u8,end:*const u8,highlight:i32,c
     *column = 0;
 });
 export!(safe reovim_may_clear_sb_text,()->(), {flush_external();SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(1));HISTORY.with(|h| h.borrow_mut().mark_clear_temporary());});
-/// # Safety
-/// Editor main-thread ABI entry point for starting command-line scrollback capture.
-pub unsafe extern "C-unwind" fn reovim_sb_text_start_cmdline() {
+pub extern "C-unwind" fn reovim_sb_text_start_cmdline() {
     start_scroll();
 }
-/// # Safety
-/// Editor main-thread ABI entry point for restarting command-line scrollback capture.
-pub unsafe extern "C-unwind" fn reovim_sb_text_restart_cmdline() {
+pub extern "C-unwind" fn reovim_sb_text_restart_cmdline() {
     restart_scroll();
 }
-/// # Safety
-/// Editor main-thread ABI entry point for ending command-line scrollback capture.
-pub unsafe extern "C-unwind" fn reovim_sb_text_end_cmdline() {
+pub extern "C-unwind" fn reovim_sb_text_end_cmdline() {
     SCROLLBACK.with(|sb| sb.borrow_mut().set_clear_mode(3));
 }
-/// # Safety
-/// Editor main-thread ABI entry point for clearing scrollback text.
-pub unsafe extern "C-unwind" fn reovim_clear_sb_text(all: bool) {
+pub extern "C-unwind" fn reovim_clear_sb_text(all: bool) {
     clear_scroll(all);
 }
-/// # Safety
-/// Editor main-thread ABI entry point for marking scrollback end-of-line.
-pub unsafe extern "C-unwind" fn reovim_msg_sb_eol() {
+pub extern "C-unwind" fn reovim_msg_sb_eol() {
     end_line();
 }
 
@@ -3710,9 +3696,7 @@ fn wait_return(redraw: i32) {
         }
     }
 }
-/// # Safety
-/// Editor main-thread ABI entry point for resetting last error-source tracking.
-pub unsafe extern "C-unwind" fn reovim_reset_last_sourcing() {
+pub extern "C-unwind" fn reovim_reset_last_sourcing() {
     reset_source();
 }
 export!(safe reovim_hit_return_msg,(newline:bool)->(), {hit_return(newline)});
@@ -6168,7 +6152,7 @@ pub fn emsg_bytes(text: &[u8]) -> bool {
     emsg_cstr(core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c""))
 }
 
-pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
+pub fn semsg_bytes(text: &[u8]) -> bool {
     if error_not_now() {
         return true;
     }
@@ -6177,7 +6161,7 @@ pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
     error_cstr(cstr, Some(c"emsg"), host::error_highlight(), false)
 }
 
-pub unsafe fn siemsg_bytes(text: &[u8]) {
+pub fn siemsg_bytes(text: &[u8]) {
     if error_not_now() {
         return;
     }
@@ -6193,7 +6177,7 @@ pub fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
     i32::from(message_cstr(cstr, highlight, false, false))
 }
 
-pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
+pub(crate) fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
     let buf = copy_into_stack_buf::<{ retired::IOSIZE }>(text);
     let cstr = core::ffi::CStr::from_bytes_until_nul(&buf).unwrap_or(c"");
     i32::from(message_cstr(cstr, highlight, true, false))

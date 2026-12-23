@@ -186,17 +186,14 @@ pub(crate) fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
         Some(StdpathTarget::XdgList(kind)) => xdg_var_list(kind, ret),
         None => safe_tv::emit_string_error(c"E6100: \"%s\" is not a valid stdpath", key),
         Some(target) => {
-            // SAFETY: `kind` is a valid XDG/home directory index on the editor main thread.
-            let path = unsafe {
-                match target {
-                    StdpathTarget::Home(kind) => {
-                        environment_funcs_retired::reovim_environment_home(kind)
-                    }
-                    StdpathTarget::XdgSingle(kind) => {
-                        environment_funcs_retired::reovim_environment_xdg(kind)
-                    }
-                    StdpathTarget::XdgList(_) => unreachable!(),
+            let path = match target {
+                StdpathTarget::Home(kind) => {
+                    environment_funcs_retired::reovim_environment_home(kind)
                 }
+                StdpathTarget::XdgSingle(kind) => {
+                    environment_funcs_retired::reovim_environment_xdg(kind)
+                }
+                StdpathTarget::XdgList(_) => unreachable!(),
             };
             crate::value::ValueMut::from_value(ret).set_owned_string(path);
         }

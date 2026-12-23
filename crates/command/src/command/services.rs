@@ -148,8 +148,7 @@ pub(crate) fn reovim_ex_goto(e: &mut ExCommand<'_>) {
     super::ex_docmd_retired::goto_byte(e.line2);
 }
 pub(crate) fn reovim_ex_redo(_e: &mut ExCommand<'_>) {
-    // SAFETY: The current buffer owns the undo tree this walks.
-    unsafe { super::ex_docmd_retired::u_redo(1) };
+    super::ex_docmd_retired::u_redo(1);
 }
 pub(crate) fn reovim_ex_bang(e: &mut ExCommand<'_>) {
     super::ex_docmd_retired::do_bang(e.addr_count, e, e.forceit != 0, true, true);

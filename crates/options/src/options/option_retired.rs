@@ -121,7 +121,7 @@ use crate::startup::globals_retired::p_vsts;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option as free_tagfunc_option;
 use reovim_base::editor_globals::SPO_FLAGS;
 #[cfg(not(feature = "exitfree"))]
-pub(super) unsafe fn free_tagfunc_option() {}
+pub(super) fn free_tagfunc_option() {}
 #[cfg(feature = "exitfree")]
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_free_findfunc_opt as free_findfunc_option;
 #[cfg(feature = "exitfree")]
@@ -187,9 +187,7 @@ static COMPLETION_STATE: OptionCompletionState = OptionCompletionState {
     name: EXPAND_OPTION_NAME.get().cast(),
 };
 
-/// # Safety
-/// No preconditions; returns the static completion state.
-pub unsafe extern "C" fn c_reovim_option_completion_state() -> *const OptionCompletionState {
+pub extern "C" fn c_reovim_option_completion_state() -> *const OptionCompletionState {
     &raw const COMPLETION_STATE
 }
 
@@ -209,11 +207,7 @@ const fn dep(
     }
 }
 
-/// # Safety
-/// No preconditions; `kind` 0 selects the 'binary' fields, anything else the 'paste' ones.
-pub unsafe extern "C" fn c_reovim_dependent_option_fields(
-    kind: i32,
-) -> *const DependentOptionField {
+pub extern "C" fn c_reovim_dependent_option_fields(kind: i32) -> *const DependentOptionField {
     if kind == 0 {
         BINARY_FIELDS.as_ptr()
     } else {
@@ -221,9 +215,7 @@ pub unsafe extern "C" fn c_reovim_dependent_option_fields(
     }
 }
 
-/// # Safety
-/// No preconditions; `kind` 0 selects `p_bin_dep_opts`, anything else `p_paste_dep_opts`.
-pub unsafe extern "C" fn c_reovim_dependent_option_indices(kind: i32) -> *mut i32 {
+pub extern "C" fn c_reovim_dependent_option_indices(kind: i32) -> *mut i32 {
     if kind == 0 {
         P_BIN_DEP_OPTS.as_ptr().cast_mut()
     } else {
@@ -231,9 +223,7 @@ pub unsafe extern "C" fn c_reovim_dependent_option_indices(kind: i32) -> *mut i3
     }
 }
 
-/// # Safety
-/// No preconditions.
-pub unsafe extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
+pub extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
     if saved != 0 {
         P_VSTS_NOPASTE.get()
     } else {
@@ -241,9 +231,7 @@ pub unsafe extern "C" fn c_reovim_paste_strings(saved: i32) -> *mut *mut u8 {
     }
 }
 
-/// # Safety
-/// No preconditions; `kind` 0 selects 'term', anything else 'ttytype'.
-pub unsafe extern "C" fn c_reovim_option_terminal_name(kind: i32) -> *mut *mut u8 {
+pub extern "C" fn c_reovim_option_terminal_name(kind: i32) -> *mut *mut u8 {
     if kind == 0 {
         P_TERM.get()
     } else {

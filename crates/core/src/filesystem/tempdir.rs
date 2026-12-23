@@ -114,7 +114,7 @@ fn set(name: &CStr) -> bool {
         let len = CStr::from_ptr(tmp.as_ptr().cast()).to_bytes().len();
         let trailing_sep =
             (!crate::paths::native::after_separator(tmp.as_ptr(), tmp.as_ptr().add(len)))
-                .then(|| crate::paths::native::native_separator());
+                .then(crate::paths::native::native_separator);
         TEMP_DIR.with(|cell| cell.borrow_mut().set_dir(&tmp[..len], trailing_sep));
         open_dir();
     }

@@ -1234,8 +1234,7 @@ pub mod host_fns {
     }
     #[inline]
     pub(crate) fn exit_editor() {
-        // SAFETY: Invokes editor shutdown (`getout(0)`) on the main thread.
-        unsafe { crate::event::lifecycle::leave::getout(0) }
+        crate::event::lifecycle::leave::getout(0)
     }
     pub use crate::event::channel::reovim_channel_job_running_native as job_running;
     #[inline]

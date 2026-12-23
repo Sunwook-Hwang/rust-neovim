@@ -1,8 +1,9 @@
 //! Retired `src/nvim/log.c` symbols, backed directly by `crate::logging`.
 
 use super::{records, retired_prep, trace};
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
+use core::sync::atomic::AtomicI16;
 use reovim_base::SyncCell;
 
 const MAXPATHL: usize = 4096;
@@ -106,15 +107,15 @@ unsafe extern "C" fn reovim_warn_log_dir(dir: *const c_char, error: c_int) {
     let mut buf = [0u8; 512];
     unsafe {
         let dir_s = super::cstr_lossy(dir.cast());
-        let err_s = super::cstr_lossy(UvError(error).message_ptr());
+        let err_s = UvError(error).message();
         let n = retired_prep::format_log_dir_warning(&mut buf, &dir_s, &err_s);
         let _ = log_text(
             LOGLVL_WRN,
-            ptr::null(),
-            c"reovim_warn_log_dir".as_ptr().cast(),
+            None,
+            Some(c"reovim_warn_log_dir"),
             139,
             true,
-            buf[..=n].as_ptr(),
+            CStr::from_bytes_until_nul(&buf[..=n]).unwrap_or_default(),
         );
     }
 }
@@ -136,23 +137,26 @@ unsafe extern "C" fn reovim_log_open_failed() {
     }
 }
 
-pub(super) unsafe fn log_text(
+pub(super) fn log_text(
     level: i32,
-    context: *const u8,
-    function: *const u8,
+    context: Option<&CStr>,
+    function: Option<&CStr>,
     line: i32,
     eol: bool,
-    text: *const u8,
+    text: &CStr,
 ) -> bool {
+    let or_null = |s: Option<&CStr>| s.map_or(ptr::null(), |s| s.as_ptr().cast());
     let record = records::Record {
         level,
-        context,
-        function,
+        context: or_null(context),
+        function: or_null(function),
         line,
         newline: eol,
-        format: text,
+        format: text.as_ptr().cast(),
         args: ptr::null_mut(),
     };
+    // SAFETY: The record's strings are borrowed for this call, the streams are the process's own
+    // stdio, and the skip counter is an aligned `i16` inside `g_stats` that only the logger writes.
     unsafe {
         let streams = records::Streams {
             out: stdout,
@@ -166,11 +170,13 @@ pub(super) unsafe fn log_text(
         let cleanup = entered_free_all_mem.load(core::sync::atomic::Ordering::Acquire);
         #[cfg(not(feature = "exitfree"))]
         let cleanup = false;
-        let skipped = g_stats
-            .get()
-            .cast::<u8>()
-            .add(OFF_G_STATS_LOG_SKIP)
-            .cast::<i16>();
+        let skipped = AtomicI16::from_ptr(
+            g_stats
+                .get()
+                .cast::<u8>()
+                .add(OFF_G_STATS_LOG_SKIP)
+                .cast::<i16>(),
+        );
         records::reovim_logmsg(
             &record,
             &streams,

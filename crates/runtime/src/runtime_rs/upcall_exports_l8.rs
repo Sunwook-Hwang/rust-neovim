@@ -2,10 +2,8 @@
 
 #![allow(improper_ctypes_definitions)]
 
-/// # Safety
-/// Returns the integer ShaDa parameter for `kind`.
 #[unsafe(export_name = "reovim_upcall_l2_get_shada_parameter")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32 {
+pub extern "C-unwind" fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32 {
     crate::shada::reovim_get_shada_parameter(kind)
 }
 
@@ -19,10 +17,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_shada_write_file(
     crate::shada::write_file(path, nomerge)
 }
 
-/// # Safety
-/// Ensures ShaDa file marks have been read.
 #[unsafe(export_name = "reovim_upcall_l8_shada_check_marks_read")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_check_marks_read() {
+pub extern "C-unwind" fn reovim_upcall_l8_shada_check_marks_read() {
     crate::shada::reovim_check_marks_read()
 }
 
@@ -37,35 +33,27 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_read_everything(
     crate::shada::reovim_shada_read_everything(path, force, missing_ok)
 }
 
-/// # Safety
-/// Encodes the ShaDa buffer list into an `ApiString`.
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_buflist")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_buflist()
+pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_buflist()
 -> crate::script::api_object::ApiString {
     crate::shada::pack::reovim_shada_encode_buflist()
 }
 
-/// # Safety
-/// Encodes ShaDa global variables into an `ApiString`.
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_gvars")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_gvars()
+pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_gvars()
 -> crate::script::api_object::ApiString {
     crate::shada::pack::reovim_shada_encode_gvars()
 }
 
-/// # Safety
-/// Encodes ShaDa jump list into an `ApiString`.
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_jumps")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_jumps()
+pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_jumps()
 -> crate::script::api_object::ApiString {
     crate::shada::pack::reovim_shada_encode_jumps()
 }
 
-/// # Safety
-/// Encodes ShaDa registers into an `ApiString`.
 #[unsafe(export_name = "reovim_upcall_l8_shada_encode_regs")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_encode_regs()
--> crate::script::api_object::ApiString {
+pub extern "C-unwind" fn reovim_upcall_l8_shada_encode_regs() -> crate::script::api_object::ApiString
+{
     crate::shada::pack::reovim_shada_encode_regs()
 }
 

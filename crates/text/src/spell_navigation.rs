@@ -377,14 +377,10 @@ pub unsafe extern "C-unwind" fn reovim_spell_navigation_cap(
     // SAFETY: the caller guarantees it.
     unsafe { LiveWindow::from_raw(w) }.is_some_and(|w| needs_cap(w, n, c))
 }
-/// # Safety
-/// Called on the main editor thread during spell completion word-start lookup.
-pub unsafe extern "C-unwind" fn reovim_spell_navigation_word_start(c: i32) -> i32 {
+pub extern "C-unwind" fn reovim_spell_navigation_word_start(c: i32) -> i32 {
     word_start(c)
 }
-/// # Safety
-/// Called on the main editor thread during spell completion capitalization check.
-pub unsafe extern "C-unwind" fn reovim_spell_navigation_expand_cap(c: i32) {
+pub extern "C-unwind" fn reovim_spell_navigation_expand_cap(c: i32) {
     expand_cap(c);
 }
 /// # Safety

@@ -2247,7 +2247,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (l: *mut List, first_item: *mut Li
 });
 
 #[inline]
-pub unsafe fn dict_key(di: *const DictItem) -> *const u8 {
+pub fn dict_key(di: *const DictItem) -> *const u8 {
     di.cast::<u8>().wrapping_add(offset_of!(DictItem, key))
 }
 #[inline]

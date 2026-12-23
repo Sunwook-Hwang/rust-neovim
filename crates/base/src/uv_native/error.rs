@@ -3,6 +3,7 @@
 //! Matches `libuv 1.52.1` (pinned by Neovim 0.12.6)'s `UV_ERRNO_MAP` on macOS and Linux.
 
 use core::ffi::CStr;
+use std::borrow::Cow;
 
 #[cfg(target_os = "macos")]
 mod sys {
@@ -353,6 +354,17 @@ fn format_unknown_into(cell: &core::cell::RefCell<[u8; 64]>, err: i32) -> *const
     format_unknown_into_buf(&mut buf, err).as_ptr().cast()
 }
 
+/// The name and the message of `err`; an unknown code gets the text libuv makes for both.
+pub fn error_text(err: i32) -> (Cow<'static, str>, Cow<'static, str>) {
+    match lookup(err) {
+        Some((name, msg)) => (name.to_string_lossy(), msg.to_string_lossy()),
+        None => {
+            let text = format!("Unknown system error {err}");
+            (Cow::Owned(text.clone()), Cow::Owned(text))
+        }
+    }
+}
+
 pub fn uv_err_name(err: i32) -> *const u8 {
     std::thread_local! {
         static ERR_NAME_BUF: core::cell::RefCell<[u8; 64]> =
@@ -405,5 +417,8 @@ mod tests {
             format_unknown_into_buf(&mut buf, -8888),
             c"Unknown system error -8888"
         );
+        assert_eq!(error_text(-4095), ("EOF".into(), "end of file".into()));
+        let unknown = "Unknown system error -9999";
+        assert_eq!(error_text(-9999), (unknown.into(), unknown.into()));
     }
 }

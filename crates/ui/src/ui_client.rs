@@ -625,7 +625,7 @@ export!(safe_body reovim_ui_client_dict2hlattrs,(d:ApiDict,rgb:bool)->HlAttrs,{a
 pub unsafe extern "C" fn reovim_ui_client_event_grid_resize(args: ApiArray) {
     resize(args);
 }
-pub unsafe extern "C" fn reovim_ui_client_event_grid_line(args: ApiArray) {
+pub extern "C" fn reovim_ui_client_event_grid_line(args: ApiArray) {
     let _ = args;
     std::process::abort();
 }

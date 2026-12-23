@@ -214,9 +214,8 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
                 p
             }
             Err((msg, err)) => {
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     4,
-                    ptr::null(),
                     c"os_conpty_init",
                     line!(),
                     true,
@@ -274,9 +273,8 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16,
         if (*pResizePseudoConsole.get()).unwrap()(p.cast::<Handle>().read(), coord(width, height))
             != 0
         {
-            crate::logging::log_fmt(
+            crate::logging::log_line(
                 4,
-                ptr::null(),
                 c"os_conpty_set_size",
                 line!(),
                 true,

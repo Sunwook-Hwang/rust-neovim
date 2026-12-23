@@ -34,28 +34,18 @@ pub(crate) fn profile_setlimit_safe(milliseconds: i64, clock: SafeClock) -> u64 
 pub(crate) fn profile_passed_limit_safe(time: u64, clock: SafeClock) -> bool {
     time != 0 && is_past_deadline(clock(), time)
 }
-pub unsafe extern "C" fn reovim_profile_setlimit(
-    milliseconds: i64,
-    clock: unsafe extern "C" fn() -> u64,
-) -> u64 {
+pub extern "C" fn reovim_profile_setlimit(milliseconds: i64, clock: SafeClock) -> u64 {
     if milliseconds <= 0 {
         return 0;
     }
-    // SAFETY: Caller provides a valid monotonic clock callback.
-    let now = unsafe { clock() };
+    let now = clock();
     deadline_after_ms(now, milliseconds)
 }
-/// # Safety
-/// `clock` must be a valid monotonic clock callback.
-pub unsafe extern "C" fn reovim_profile_passed_limit(
-    time: u64,
-    clock: unsafe extern "C" fn() -> u64,
-) -> bool {
+pub extern "C" fn reovim_profile_passed_limit(time: u64, clock: SafeClock) -> bool {
     if time == 0 {
         return false;
     }
-    // SAFETY: Caller provides a valid monotonic clock callback.
-    let now = unsafe { clock() };
+    let now = clock();
     is_past_deadline(now, time)
 }
 pub extern "C" fn reovim_profile_zero() -> u64 {

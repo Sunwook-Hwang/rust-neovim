@@ -1274,8 +1274,7 @@ pub(crate) fn hl_id(o: &Object, what: &[u8], err: &mut Error) -> i32 {
         Some(ApiValue::Integer(n)) => {
             let id = n as i32;
             // SAFETY: Highlight group count query runs on the main thread.
-            let max_groups =
-                unsafe { crate::highlight_group::boundary::reovim_group_highlight_num_groups() };
+            let max_groups = crate::highlight_group::boundary::reovim_group_highlight_num_groups();
             if id >= 1 && id <= max_groups { id } else { 0 }
         }
         _ => {
@@ -1867,8 +1866,7 @@ fn next_script_context(
 
 pub(crate) fn stl(win: Option<WindowRef>, bar: bool, id: i32) -> *const u8 {
     if win.is_some() && !bar && id > 0 {
-        // SAFETY: Highlight group table is live on the main thread.
-        return unsafe { crate::highlight_group::boundary::reovim_group_syn_id2name(id) };
+        return crate::highlight_group::boundary::reovim_group_syn_id2name(id);
     }
     let is_current = win.is_some()
         && crate::value::window::host::curwin_live().is_some_and(|cw| Some(cw.raw()) == win);

@@ -1578,8 +1578,7 @@ pub(crate) mod directory_native {
         unsafe { pathcmp(a.as_ptr().cast(), b.as_ptr().cast(), -1) != 0 }
     }
     pub(crate) fn shorten(force: i32) {
-        // SAFETY: Main-thread filename shortening via `shorten_fnames`.
-        unsafe { shorten_fnames(force) }
+        shorten_fnames(force)
     }
 }
 

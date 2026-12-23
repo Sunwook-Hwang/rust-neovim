@@ -696,21 +696,15 @@ fn replace() {
     }
 }
 
-/// # Safety
-/// Called on the main editor thread for `:spellrepall`.
-pub unsafe extern "C-unwind" fn reovim_spell_output_replace_inner() {
+pub extern "C-unwind" fn reovim_spell_output_replace_inner() {
     replace();
 }
 
-/// # Safety
-/// Called on the main editor thread for `:spellinfo`.
-pub unsafe extern "C-unwind" fn reovim_spell_output_info_inner() {
+pub extern "C-unwind" fn reovim_spell_output_info_inner() {
     info();
 }
 
-/// # Safety
-/// Called on the main editor thread for `:spelldump`.
-pub unsafe extern "C-unwind" fn reovim_spell_output_ex_dump_force(forceit: bool) {
+pub extern "C-unwind" fn reovim_spell_output_ex_dump_force(forceit: bool) {
     ex_dump(forceit);
 }
 

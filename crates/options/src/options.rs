@@ -33,9 +33,8 @@ pub use reovim_base::SyncCell;
 
 /// # Safety
 /// `object` must be valid for reads/writes at `offset` aligned for `T`.
-pub unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `object` permits a pointer offset of `offset` bytes.
-    unsafe { object.cast::<u8>().add(offset).cast() }
+pub fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
+    object.cast::<u8>().wrapping_add(offset).cast()
 }
 /// # Safety
 /// `object` must be readable and properly aligned for `T` at `offset`.
@@ -4274,16 +4273,12 @@ export!(reovim_was_set_insecurely, (window:*mut c_void,index:i32,flags:i32) -> i
     debug_assert_ne!(index,-1);
     i32::from(*reovim_insecure_flag(window,index,flags) & (1<<18) != 0)
 });
-/// # Safety
-/// Main-thread option query; `index` is `-1` or a valid option index.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_option_is_global_only(index: i32) -> bool {
+pub extern "C" fn reovim_option_is_global_only(index: i32) -> bool {
     option_single_scope(index, 0)
 }
-/// # Safety
-/// Main-thread option query; `index` is `-1` or a valid option index.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_option_is_window_local(index: i32) -> bool {
+pub extern "C" fn reovim_option_is_window_local(index: i32) -> bool {
     option_single_scope(index, 1)
 }
 option_safe!(reovim_get_equalprg, () -> *mut u8, {

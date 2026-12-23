@@ -56,7 +56,7 @@ fn split_delim_entry(value: &[u8], delim: u8) -> (&[u8], Option<&[u8]>) {
     }
 }
 
-pub unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
+pub extern "C" fn reovim_os_get_fullenv_size() -> usize {
     std::env::vars_os().count()
 }
 

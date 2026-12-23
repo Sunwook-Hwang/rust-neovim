@@ -848,7 +848,7 @@ safe_internal!(reovim_redrawcmd, () -> (), {
         return;
     }
     reovim_base::editor_globals::set_redrawing_cmdline(true);
-    crate::options::host::message_restart_cmdline();
+    crate::message::reovim_sb_text_restart_cmdline();
     crate::value::window::eval_retired::msg_start();
     reovim_redrawcmdprompt();
     reovim_base::editor_globals::set_msg_no_more(true);
@@ -5860,7 +5860,7 @@ safe_internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_
         crate::options::reovim_set_option_direct(crate::options::CMDPREVIEW_OPTION_INDEX,crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:preview_option,size:bytes(preview_option).len()}}},0,crate::options::CMDLINE_NO_SCRIPT_ID);
         *crate::options::host::state().cast_mut()=state_load(state,27);
         if *crate::options::host::preview_active()!=previous_preview { *crate::options::host::preview_active().cast_mut()=previous_preview;crate::options::host::all_redraw(35); }
-        crate::options::host::cmdline_mode_changed();crate::options::host::set_mouse();crate::options::host::cmdline_text_end();
+        crate::options::host::cmdline_mode_changed();crate::options::host::set_mouse();crate::message::reovim_sb_text_end_cmdline();
     }
     crate::allocation::xfree(state_load::<*mut u8>(state,28).cast());
     let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();let colored=command_field::<c_void>(line,17);

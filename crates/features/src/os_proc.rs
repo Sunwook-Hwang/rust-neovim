@@ -343,17 +343,13 @@ pub extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
         TreeKillAction::AbortSilent => return false,
         TreeKillAction::AbortWithLog(log) | TreeKillAction::Kill { log, .. } => log,
     };
-    // SAFETY: `log_fmt` accepts a null filename and static C function name.
-    unsafe {
-        crate::logging::log_fmt(
-            log.level(),
-            ptr::null(),
-            c"os_proc_tree_kill",
-            line!(),
-            true,
-            format_args!("{log}"),
-        );
-    }
+    crate::logging::log_line(
+        log.level(),
+        c"os_proc_tree_kill",
+        line!(),
+        true,
+        format_args!("{log}"),
+    );
     match action {
         TreeKillAction::Kill { target, .. } => dispatch_tree_kill(target, sig),
         TreeKillAction::AbortSilent | TreeKillAction::AbortWithLog(_) => false,

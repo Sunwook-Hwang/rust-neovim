@@ -36,25 +36,20 @@ use crate::ffi::libc_ext::_putenv_s;
 use crate::runtime_rs::uv::{error::UvError, os};
 
 fn log_failure(caller: &CStr, operation: &CStr, name: &CStr, status: i32, line: u32) {
-    // SAFETY: `UvError::name_ptr` returns a static NUL-terminated C string.
-    let err_name = unsafe { crate::logging::cstr_lossy(UvError(status).name_ptr()) };
-    // SAFETY: `caller` is a static C string and `format_args!` produces valid UTF-8.
-    unsafe {
-        crate::logging::log_fmt(
-            LOGLVL_ERR,
-            ptr::null(),
-            caller,
-            line,
-            true,
-            format_args!(
-                "{}({}) failed: {} {}",
-                operation.to_string_lossy(),
-                name.to_string_lossy(),
-                status,
-                err_name,
-            ),
-        );
-    }
+    let err_name = UvError(status).name();
+    crate::logging::log_line(
+        LOGLVL_ERR,
+        caller,
+        line,
+        true,
+        format_args!(
+            "{}({}) failed: {} {}",
+            operation.to_string_lossy(),
+            name.to_string_lossy(),
+            status,
+            err_name,
+        ),
+    );
 }
 
 fn is_loggable_getenv_error(status: i32) -> bool {

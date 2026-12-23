@@ -376,18 +376,15 @@ pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
 }
 
 pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
-    // SAFETY: Caller passes a live tabpage pointer `tp`.
-    unsafe {
-        let first = field::<*mut BlockList>(tp, diff_tabs().first);
-        super::reovim_diff_clear(first);
-    }
+    let first = field::<*mut BlockList>(tp, diff_tabs().first);
+    super::reovim_diff_clear(first);
 }
 
 pub unsafe extern "C" fn diff_set_topline(fromwin: *mut c_void, towin: *mut c_void) {
     super::reovim_diff_set_topline(fromwin, towin, diff_tabs())
 }
 
-pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
+pub extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
     anchors::reovim_diffanchors_changed(buflocal, diff_anchors())
 }
 
@@ -458,7 +455,7 @@ pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
     )
 }
 
-pub unsafe extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
+pub extern "C" fn diff_move_to(dir: i32, count: i32) -> i32 {
     i32::from(super::reovim_diff_move_to(dir, count, diff_tabs()))
 }
 

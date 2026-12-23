@@ -261,8 +261,7 @@ pub(crate) fn teardown(main_loop: *mut c_void) {
             let _ = kill(id, 15);
         }
     }
-    // SAFETY: `reovim_event_teardown` runs on the main editor thread with the live event host.
-    let _host = unsafe { crate::event::runtime::native_host() };
+    let _host = crate::event::runtime::native_host();
     let poll_until_reaped = |budget: std::time::Duration| -> Vec<(ProcessId, bool)> {
         let start = std::time::Instant::now();
         loop {

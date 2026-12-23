@@ -614,15 +614,11 @@ pub extern "C" fn reovim_eval_isnamec1(c: i32) -> bool {
     is_name_start_char(c)
 }
 
-/// # Safety
-/// Pure integer arithmetic exported with the original C ABI.
-pub unsafe extern "C" fn reovim_num_divide(a: i64, b: i64) -> i64 {
+pub extern "C" fn reovim_num_divide(a: i64, b: i64) -> i64 {
     vim_num_divide(a, b)
 }
 
-/// # Safety
-/// Pure integer arithmetic exported with the original C ABI.
-pub unsafe extern "C" fn reovim_num_modulus(a: i64, b: i64) -> i64 {
+pub extern "C" fn reovim_num_modulus(a: i64, b: i64) -> i64 {
     vim_num_modulus(a, b)
 }
 #[inline]

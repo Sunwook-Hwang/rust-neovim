@@ -3,7 +3,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 use std::cell::RefCell;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::libc_ext::{fclose, fflush, fprintf, fwrite};
@@ -65,19 +65,19 @@ pub struct Streams {
 }
 
 /// # Safety
-/// The native va_list in the record lives until this call returns. The skip
-/// counter and stream operations use the same editor state as the caller.
+/// The record's strings and native va_list live until this call returns, and the
+/// stream operations accept the record and the streams they are given.
 pub unsafe fn reovim_logmsg(
     record: &Record,
     streams: &Streams,
-    skipped: *mut i16,
+    skipped: &AtomicI16,
     min_level: i32,
     in_cleanup: bool,
 ) -> bool {
     // SAFETY: `record`, `streams`, and `skipped` follow the active editor's logging ABI contract.
     unsafe {
         if !INITIALIZED.load(Ordering::Acquire) {
-            *skipped = (*skipped).wrapping_add(1);
+            skipped.fetch_add(1, Ordering::Relaxed);
             return false;
         }
         if record.level < min_level {
@@ -107,7 +107,7 @@ pub unsafe fn reovim_logmsg(
                 };
                 (streams.recursive)(name, record.line);
             }
-            *skipped = (*skipped).wrapping_add(1);
+            skipped.fetch_add(1, Ordering::Relaxed);
             reovim_log_unlock();
             return false;
         }

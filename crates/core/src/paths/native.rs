@@ -42,7 +42,7 @@ pub unsafe fn directory_exists(path: *mut u8) -> bool {
     }
 }
 
-pub unsafe fn native_separator() -> u8 {
+pub fn native_separator() -> u8 {
     PATHSEP_BYTE
 }
 
@@ -82,7 +82,7 @@ pub unsafe fn shorten_dir(path: *mut u8, trim: i32) {
     }
 }
 
-pub unsafe fn adjust_slashes(_path: *mut u8) {}
+pub fn adjust_slashes(_path: *mut u8) {}
 
 pub unsafe fn shorten(full: *mut u8, dir: *mut u8) -> *mut u8 {
     // SAFETY: Caller passes valid NUL-terminated `full` and `dir` path buffers.

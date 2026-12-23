@@ -471,9 +471,7 @@ fn providers_start() {
         i += 1;
     }
 }
-/// # Safety
-/// Host points to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_start() {
+pub extern "C" fn reovim_decor_providers_start() {
     providers_start();
 }
 /// # Safety
@@ -722,9 +720,7 @@ fn providers_invoke_end() {
     }
     decor_check_to_be_deleted();
 }
-/// # Safety
-/// Host points to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_invoke_end() {
+pub extern "C" fn reovim_decor_providers_invoke_end() {
     providers_invoke_end();
 }
 /// # Safety
@@ -737,9 +733,7 @@ pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
         let _ = unsafe { crate::highlight_core::abi::reovim_hlcore_hl_check_ns() };
     }
 }
-/// # Safety
-/// Host points to live native editor storage; namespace is positive.
-pub unsafe extern "C" fn reovim_get_decor_provider(namespace: i32, force: bool) -> *mut Provider {
+pub extern "C" fn reovim_get_decor_provider(namespace: i32, force: bool) -> *mut Provider {
     debug_assert!(namespace > 0);
     crate::decoration_provider::get_or_insert_provider_ptr(namespace, force)
 }
@@ -1036,9 +1030,7 @@ fn decor_check_to_be_deleted() {
     free_inner(&Decorations, pending_virt, pending_sign);
     with_decor_state(|state| state.window = ptr::null_mut());
 }
-/// # Safety
-/// No decoration provider is running; host points to the native deletion lists.
-pub unsafe extern "C" fn reovim_decor_check_to_be_deleted() {
+pub extern "C" fn reovim_decor_check_to_be_deleted() {
     decor_check_to_be_deleted();
 }
 /// Pure Safe Rust stepper over virtual-text chunks, accumulating highlight attributes.
@@ -1155,9 +1147,7 @@ fn inline_sign(item: InlineHighlight) -> SignHighlight {
         url: ptr::null(),
     }
 }
-/// # Safety
-/// Inline item is a non-sign native decoration.
-pub unsafe extern "C" fn reovim_decor_sh_from_inline(item: InlineHighlight) -> SignHighlight {
+pub extern "C" fn reovim_decor_sh_from_inline(item: InlineHighlight) -> SignHighlight {
     inline_sign(item)
 }
 fn redraw_sign(_h: &Decorations, buffer: LiveBuffer<'_>, row1: i32, row2: i32, sh: SignHighlight) {

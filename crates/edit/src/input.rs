@@ -132,8 +132,7 @@ pub(crate) fn msg_putchar(c: i32) {
 }
 #[inline]
 fn os_time_now() -> u64 {
-    // SAFETY: `entry_os_time` has no pointer preconditions and returns the current wall-clock timestamp.
-    unsafe { crate::os_time::entry_os_time() }
+    crate::os_time::entry_os_time()
 }
 #[inline]
 pub(crate) fn msg_outtrans(text: &CStr, attr: i32, file: bool) {

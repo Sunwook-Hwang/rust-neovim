@@ -274,8 +274,7 @@ macro_rules! entry_safe {
     };
 }
 extern "C" fn hrtime() -> u64 {
-    // SAFETY: `os_hrtime` is a process-safe monotonic clock call.
-    unsafe { os_hrtime() }
+    os_hrtime()
 }
 entry_safe!("profile_start", profile_start, () -> u64, owner::reovim_profile_start(hrtime));
 entry_safe!("profile_end", profile_end, (tm: u64) -> u64, owner::reovim_profile_end(tm, hrtime));

@@ -2579,14 +2579,12 @@ pub(crate) mod host {
 
     #[inline]
     pub(super) fn spell_start(col: i32) -> i32 {
-        // SAFETY: Main-thread spell/cursor state is live.
-        unsafe { crate::spell::incoming::reovim_spell_word_start_direct(col) }
+        crate::spell::incoming::reovim_spell_word_start_direct(col)
     }
 
     #[inline]
     pub(super) fn spell_capital(col: i32) {
-        // SAFETY: Main-thread spell/cursor state is live.
-        unsafe { crate::spell::incoming::reovim_spell_expand_cap_direct(col) }
+        crate::spell::incoming::reovim_spell_expand_cap_direct(col)
     }
 
     #[inline]

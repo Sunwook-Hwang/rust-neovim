@@ -78,7 +78,7 @@ pub unsafe extern "C" fn tinput_stop(input: Input) {
 }
 
 unsafe extern "C" fn done_event(_: *mut Input) {
-    unsafe { os_exit(1) }
+    os_exit(1)
 }
 
 fn arm_timeout(input: InputRef, ms: u64) {

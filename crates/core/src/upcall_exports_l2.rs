@@ -119,17 +119,13 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_open(
     }
 }
 
-/// # Safety
-/// Forwards `uv::fs::close` for `reovim-storage::filesystem_descriptors`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_uv_close")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32 {
+pub extern "C-unwind" fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32 {
     crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::close(fd))
 }
 
-/// # Safety
-/// Forwards `UvError::from_sys_error` for `reovim-storage::filesystem_descriptors`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_uv_from_sys_error")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32 {
+pub extern "C-unwind" fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32 {
     crate::runtime_rs::uv::error::UvError::from_sys_error(error).0
 }
 
@@ -149,9 +145,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_log_cloexec_err(
     unsafe {
         let prefix_str =
             core::str::from_utf8_unchecked(core::slice::from_raw_parts(prefix, prefix_len));
-        crate::logging::log_fmt(
+        crate::logging::log_line(
             level,
-            core::ptr::null(),
             c"os_set_cloexec",
             line,
             true,
@@ -387,7 +382,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_option_var(which: i32) -> 
 
 /// Checks multibyte `mb_isalpha` for `reovim-storage::paths::tree`.
 #[unsafe(export_name = "reovim_upcall_l2_path_mb_isalpha")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool {
+pub extern "C-unwind" fn reovim_upcall_l2_path_mb_isalpha(c: i32) -> bool {
     // SAFETY: `reovim_mbyte_host` is a static immutable host descriptor.
     crate::value::mbyte::reovim_mb_isalpha(c)
 }
@@ -441,6 +436,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_path_regexec_ic(
 
 /// Returns pointer to `STATE_HOST` for `reovim-storage::paths::file_search`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_state_host_ptr")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void {
+pub extern "C-unwind" fn reovim_upcall_l2_fs_state_host_ptr() -> *const c_void {
     crate::paths::file_search::state_host_ptr()
 }

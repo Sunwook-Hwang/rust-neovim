@@ -100,7 +100,7 @@ pub(super) const TV_NUMBER: usize = 8;
 
 // Static C callbacks of the retired file, ported. `reovim_cindent_native_callbacks`
 // lists them so the retirement test can compare the host fields against them.
-pub(crate) unsafe extern "C" fn get_c_indent_c() -> i32 {
+pub(crate) extern "C" fn get_c_indent_c() -> i32 {
     get_c_indent()
 }
 

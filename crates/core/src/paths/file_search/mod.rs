@@ -86,13 +86,13 @@ unsafe extern "C" fn fs_fileid(path: *const u8, id: *mut FileId) -> bool {
     unsafe { crate::filesystem::reovim_os_fileid(path, id.cast()) }
 }
 
-unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
+extern "C" fn fs_buffer_name() -> *mut u8 {
     crate::value::window::host::curbuf_live().map_or(core::ptr::null_mut(), |b| {
         b.read(reovim_base::typed_refs::buf::FULL_NAME)
     })
 }
 
-unsafe extern "C" fn fs_column() -> i32 {
+extern "C" fn fs_column() -> i32 {
     crate::value::window::host::curwin_live()
         .map_or(0, |w| w.read(reovim_base::typed_refs::win::CURSOR).col)
 }
@@ -125,7 +125,7 @@ unsafe extern "C-unwind" fn fs_set_fname(name: *const u8, len: isize) {
     unsafe { set_vim_var_string(VV_FNAME, name, len) }
 }
 
-unsafe extern "C" fn fs_line_message() -> *const u8 {
+extern "C" fn fs_line_message() -> *const u8 {
     c" line ".as_ptr().cast()
 }
 

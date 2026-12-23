@@ -643,9 +643,7 @@ pub unsafe extern "C-unwind" fn reovim_spell_language_parse(w: *mut c_void) -> *
 }
 pub use reovim_spell_language_parse as reovim_spell_language_parse_direct;
 
-/// # Safety
-/// Called on the main editor thread when `'spelllang'` option is evaluated.
-pub unsafe extern "C-unwind" fn reovim_spell_language_option() -> *const u8 {
+pub extern "C-unwind" fn reovim_spell_language_option() -> *const u8 {
     message_ptr(option())
 }
 /// # Safety

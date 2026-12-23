@@ -24,21 +24,13 @@ fn os_uv_homedir() -> Option<Vec<u8>> {
         Ok(dir) if dir.len() < MAXPATHL => Some(dir),
         Ok(_) => None,
         Err(err) => {
-            // SAFETY: `UvError::message_ptr` returns a static NUL-terminated C string.
-            unsafe {
-                crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"os_uv_homedir",
-                    line!(),
-                    true,
-                    format_args!(
-                        "uv_os_homedir() failed {}: {}",
-                        err.0,
-                        crate::logging::cstr_lossy(err.message_ptr()),
-                    ),
-                );
-            }
+            crate::logging::log_line(
+                LOGLVL_ERR,
+                c"os_uv_homedir",
+                line!(),
+                true,
+                format_args!("uv_os_homedir() failed {}: {}", err.0, err.message(),),
+            );
             None
         }
     }

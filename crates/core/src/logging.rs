@@ -48,21 +48,16 @@ impl StackLogWriter {
         }
     }
 
-    fn as_nul_terminated(&mut self) -> *const u8 {
-        if let Some(vec) = &mut self.overflow {
-            if let Some(pos) = vec.iter().position(|&b| b == 0) {
-                vec.truncate(pos);
-            }
+    /// The text up to its first NUL, as C's `%s` would print it.
+    fn as_cstr(&mut self) -> &CStr {
+        let text = if let Some(vec) = &mut self.overflow {
             vec.push(0);
-            vec.as_ptr()
+            vec.as_slice()
         } else {
-            let end = self.buf[..self.len]
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(self.len);
-            self.buf[end] = 0;
-            self.buf.as_ptr()
-        }
+            self.buf[self.len] = 0;
+            &self.buf[..=self.len]
+        };
+        CStr::from_bytes_until_nul(text).unwrap_or_default()
     }
 }
 
@@ -81,6 +76,33 @@ pub unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
     }
 }
 
+/// Write one line to the editor log; `function` and `line` say who logs.
+pub fn log_line(
+    level: i32,
+    function: &CStr,
+    line: u32,
+    eol: bool,
+    args: core::fmt::Arguments<'_>,
+) -> bool {
+    log_record(level, None, Some(function), line as i32, eol, args)
+}
+
+fn log_record(
+    level: i32,
+    context: Option<&CStr>,
+    function: Option<&CStr>,
+    line: i32,
+    eol: bool,
+    args: core::fmt::Arguments<'_>,
+) -> bool {
+    use core::fmt::Write as _;
+    let mut writer = StackLogWriter::new();
+    let _ = writer.write_fmt(args);
+    retired::log_text(level, context, function, line, eol, writer.as_cstr())
+}
+
+/// # Safety
+/// `context` is null or a NUL-terminated string that lives through the call.
 pub unsafe fn log_cstr(
     level: i32,
     context: *const u8,
@@ -89,18 +111,13 @@ pub unsafe fn log_cstr(
     eol: bool,
     text: &CStr,
 ) -> bool {
-    unsafe {
-        retired::log_text(
-            level,
-            context,
-            function.as_ptr().cast(),
-            line as i32,
-            eol,
-            text.as_ptr().cast(),
-        )
-    }
+    // SAFETY: A non-null `context` is NUL-terminated per this function's contract.
+    let context = (!context.is_null()).then(|| unsafe { CStr::from_ptr(context.cast()) });
+    retired::log_text(level, context, Some(function), line as i32, eol, text)
 }
 
+/// # Safety
+/// `context` is null or a NUL-terminated string that lives through the call.
 pub unsafe fn log_fmt(
     level: i32,
     context: *const u8,
@@ -109,18 +126,13 @@ pub unsafe fn log_fmt(
     eol: bool,
     args: core::fmt::Arguments<'_>,
 ) -> bool {
-    unsafe {
-        log_fmt_raw(
-            level,
-            context,
-            function.as_ptr().cast(),
-            line as i32,
-            eol,
-            args,
-        )
-    }
+    // SAFETY: A non-null `context` is NUL-terminated per this function's contract.
+    let context = (!context.is_null()).then(|| unsafe { CStr::from_ptr(context.cast()) });
+    log_record(level, context, Some(function), line as i32, eol, args)
 }
 
+/// # Safety
+/// `context` and `function` are null or NUL-terminated strings that live through the call.
 pub unsafe fn log_fmt_raw(
     level: i32,
     context: *const u8,
@@ -129,11 +141,11 @@ pub unsafe fn log_fmt_raw(
     eol: bool,
     args: core::fmt::Arguments<'_>,
 ) -> bool {
-    use core::fmt::Write as _;
-    let mut writer = StackLogWriter::new();
-    let _ = writer.write_fmt(args);
-    let ptr = writer.as_nul_terminated();
-    unsafe { retired::log_text(level, context, function, line, eol, ptr) }
+    let borrow = |text: *const u8| {
+        // SAFETY: Both strings are NUL-terminated when non-null per this function's contract.
+        (!text.is_null()).then(|| unsafe { CStr::from_ptr(text.cast()) })
+    };
+    log_record(level, borrow(context), borrow(function), line, eol, args)
 }
 
 #[inline]
@@ -246,5 +258,29 @@ pub unsafe extern "C" fn reovim_log_uv_handles(
             fclose(stream);
         }
         unlock();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StackLogWriter;
+
+    fn logged(parts: &[&str]) -> Vec<u8> {
+        let mut writer = StackLogWriter::new();
+        for part in parts {
+            writer.push_bytes(part.as_bytes());
+        }
+        writer.as_cstr().to_bytes().to_vec()
+    }
+
+    #[test]
+    fn log_text_ends_at_its_first_nul_on_the_stack_and_on_the_heap() {
+        assert_eq!(logged(&[]), b"");
+        assert_eq!(logged(&["ab", "c\0d"]), b"abc");
+        for len in [1022, 1023, 1024, 5000] {
+            let long = "x".repeat(len);
+            assert_eq!(logged(&[&long]).len(), len);
+            assert_eq!(logged(&[&long, "\0tail"]).len(), len);
+        }
     }
 }

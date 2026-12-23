@@ -285,9 +285,7 @@ pub unsafe extern "C" fn reovim_buffer_reset_title() {
     }
 }
 
-/// # Safety
-/// Native current buffer is live and follows no_write_message's error contract.
-pub unsafe extern "C-unwind" fn reovim_buffer_current_no_write() {
+pub extern "C-unwind" fn reovim_buffer_current_no_write() {
     buffer_no_write_live(crate::value::window::host::curbuf_live(), true);
 }
 

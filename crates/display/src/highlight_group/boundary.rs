@@ -26,14 +26,10 @@ pub unsafe extern "C" fn reovim_group_highlight_exists(name: *const u8) -> i32 {
     // SAFETY: Caller supplies valid NUL-terminated `name` text.
     unsafe { i32::from(reovim_group_syn_name2id(name) > 0) }
 }
-/// # Safety
-/// Index is a valid zero-based Native highlight table slot.
-pub unsafe extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u8 {
+pub extern "C" fn reovim_group_highlight_group_name(index: i32) -> *mut u8 {
     super::get_group(index).name
 }
-/// # Safety
-/// Index is a valid zero-based Native highlight table slot.
-pub unsafe extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
+pub extern "C" fn reovim_group_highlight_link_id(index: i32) -> i32 {
     super::group_link(index)
 }
 /// # Safety
@@ -56,9 +52,7 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
         );
     }
 }
-/// # Safety
-/// Group array is live.
-pub unsafe extern "C" fn reovim_group_highlight_num_groups() -> i32 {
+pub extern "C" fn reovim_group_highlight_num_groups() -> i32 {
     super::group_count()
 }
 /// # Safety
@@ -71,9 +65,7 @@ pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32) -> i32 {
     // SAFETY: Group/namespace host storage is live for `id`.
     unsafe { reovim_syn_ns_id2attr(-1, id, &mut optional) }
 }
-/// # Safety
-/// Host points to a live Native group array; result is borrowed storage.
-pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
+pub extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
     if id <= 0 || id > super::groups_len() {
         c"".as_ptr().cast::<u8>().cast_mut()
     } else {

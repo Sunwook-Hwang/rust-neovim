@@ -263,10 +263,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_free_all() {
     unsafe { crate::signs::retired::free_signs() }
 }
 
-/// # Safety
-/// Shows the popup menu for the current mouse/editor state.
 #[unsafe(export_name = "reovim_upcall_l6u_menu_show_popupmenu")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_show_popupmenu(
+pub extern "C-unwind" fn reovim_upcall_l6u_menu_show_popupmenu(
     state: i32,
     visual_active: bool,
     visual_select: bool,

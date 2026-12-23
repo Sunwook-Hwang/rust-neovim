@@ -116,7 +116,7 @@ pub(super) fn path_compare_inline(a: &[u8], b: &[u8], max: i32, flags: u32, ic: 
                     return 0;
                 }
             }
-            let ar = *arabic.get_or_insert_with(|| crate::upcalls::arabic_shaping());
+            let ar = *arabic.get_or_insert_with(crate::upcalls::arabic_shaping);
             let (_, c) = decode_with_length_slice(&a[i..]);
             let (_, d) = decode_with_length_slice(&b[j..]);
             if c == 0 || d == 0 {

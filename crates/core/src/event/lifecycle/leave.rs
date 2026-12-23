@@ -47,18 +47,16 @@ fn tab_first_window(tp: LiveTabpage<'_>) -> Handle {
     }
 }
 
-pub unsafe fn getout(exitval: i32) -> ! {
-    // SAFETY: Runs main-thread `reovim_getout` sequence and terminates via `os_exit`.
+pub fn getout(exitval: i32) -> ! {
+    debug_assert!(super::ui_client_channel_id() == 0);
+    let exitval = reovim_getout(exitval);
+    // SAFETY: The console window handle is owned by this process until it exits below.
+    #[cfg(windows)]
     unsafe {
-        debug_assert!(super::ui_client_channel_id() == 0);
-        let exitval = reovim_getout(exitval);
-        #[cfg(windows)]
-        {
-            crate::os_win_console::reovim_os_icon_reset();
-            crate::os_win_console::reovim_os_title_reset();
-        }
-        os_exit(exitval)
+        crate::os_win_console::reovim_os_icon_reset();
+        crate::os_win_console::reovim_os_title_reset();
     }
+    os_exit(exitval)
 }
 
 fn leave_buffers() {

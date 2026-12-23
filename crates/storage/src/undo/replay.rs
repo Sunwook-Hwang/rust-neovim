@@ -76,9 +76,7 @@ pub fn undo_do(count: i32, quiet: bool, event: bool) {
     }
 }
 
-/// # Safety
-/// Count is a valid undo/redo request; live cpoptions string controls vi undo toggling.
-pub unsafe fn undo_command(mut count: i32, redo: bool) {
+pub fn undo_command(mut count: i32, redo: bool) {
     if !redo && !current_live_mut().as_ref().read(buf::UNDO_SYNCED) {
         undo_sync(true);
         count = 1;

@@ -402,10 +402,7 @@ static reovim_ts_registrations: [runtime::Registration; 9] = [
 // Exported C entry points of the retired `lua/treesitter.c`.
 
 /// `void nlua_treesitter_free(void)`
-///
-/// # Safety
-/// Called during Neovim shutdown.
-pub unsafe extern "C" fn nlua_treesitter_free() {
+pub extern "C" fn nlua_treesitter_free() {
     super::clear_meta_refs();
     reaper_drain(true);
 }

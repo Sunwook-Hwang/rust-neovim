@@ -2007,9 +2007,7 @@ pub struct ZeroBlock {
     pub magic_short: i16,
     pub magic_char: i8,
 }
-/// # Safety
-/// Native current buffer is live and line numbers follow ml_get's contract.
-pub unsafe extern "C-unwind" fn reovim_ml_get(n: i32) -> *mut u8 {
+pub extern "C-unwind" fn reovim_ml_get(n: i32) -> *mut u8 {
     let Some(mut buf) = current_live_mut() else {
         return ptr::null_mut();
     };
@@ -2033,17 +2031,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_mut(b: *mut c_void, n: i32) -> *mu
     };
     ml_get_impl_live(&mut buf, n, true)
 }
-/// # Safety
-/// Current buffer is live and line number follows ml_get_len's Native contract.
-pub unsafe extern "C-unwind" fn reovim_ml_length(n: i32) -> i32 {
+pub extern "C-unwind" fn reovim_ml_length(n: i32) -> i32 {
     let Some(mut buf) = current_live_mut() else {
         return 0;
     };
     ml_get_length_live(&mut buf, n)
 }
-/// # Safety
-/// Current buffer is live and cached-line flags are initialized.
-pub unsafe extern "C" fn reovim_ml_allocated() -> i32 {
+pub extern "C" fn reovim_ml_allocated() -> i32 {
     let Some(mut buf) = current_live_mut() else {
         return 0;
     };

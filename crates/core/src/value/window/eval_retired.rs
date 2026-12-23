@@ -680,8 +680,7 @@ pub(crate) extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
     if fatal {
         crate::message::emsg_cstr(c"E82: Cannot allocate any buffer, exiting...");
         reovim_base::editor_globals::set_v_dying(2);
-        // SAFETY: Exits on fatal buffer allocation OOM on the editor main thread.
-        unsafe { getout(2) }
+        getout(2)
     } else {
         crate::message::emsg_cstr(c"E83: Cannot allocate buffer, using other one...");
     }

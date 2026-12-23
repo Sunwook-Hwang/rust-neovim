@@ -1854,10 +1854,7 @@ fn sync_undo() {
     if (host::mode().get() & (16 | 8) == 0 || reovim_base::editor_globals::arrow_used())
         && retired::with_getchar_state(|s| s.curscript < 0)
     {
-        // SAFETY: Single-threaded editor runtime; current buffer undo state is live.
-        unsafe {
-            host::undo_sync(false);
-        }
+        host::undo_sync(false);
     }
 }
 pub fn reovim_may_sync_undo() {

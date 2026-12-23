@@ -201,7 +201,7 @@ pub unsafe extern "C" fn reovim_value_readonly(flags: u8, name: *const u8, len: 
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_check_ro(i32::from(flags), name, len) }
 }
 
-pub unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
+pub extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
 }
 

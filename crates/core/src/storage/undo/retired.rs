@@ -521,15 +521,15 @@ entry!("u_write_undo",entry_u_write_undo,(name:*const u8,force:bool,b:*mut c_voi
     file::reovim_undo_write_file(name,force,b,hash));
 entry!("u_read_undo",entry_u_read_undo,(name:*mut u8,hash:*const u8,original:*const u8)->(),
     file::reovim_undo_read_file(name,hash,original));
-entry!("u_undo",entry_u_undo,(count:i32)->(),replay::undo_command(count,false));
-entry!("u_redo",entry_u_redo,(count:i32)->(),replay::undo_command(count,true));
+safe_entry!("u_undo",entry_u_undo,(count: i32)->(),replay::undo_command(count, false));
+safe_entry!("u_redo",entry_u_redo,(count: i32)->(),replay::undo_command(count, true));
 entry!("u_undo_and_forget",entry_u_undo_and_forget,(count:i32,event:bool)->bool,
     replay::undo_forget(count,event));
 entry!("undo_time",entry_undo_time,(step:i32,sec:bool,file:bool,absolute:bool)->(),
     time::undo_time(step,sec,file,absolute));
 entry!("undo_fmt_time",entry_undo_fmt_time,(out:*mut u8,capacity:usize,stamp:i64)->(),
     report::format_time(out,capacity,stamp));
-entry!("u_sync",entry_u_sync,(force:bool)->(),reovim_undo_sync(force));
+safe_entry!("u_sync",entry_u_sync,(force: bool)->(),reovim_undo_sync(force));
 entry!("ex_undolist",entry_ex_undolist,(_eap:*mut c_void)->(),report::undo_list());
 entry!("ex_undojoin",entry_ex_undojoin,(_eap:*mut c_void)->(),replay::undo_join());
 entry!("u_unchanged",entry_u_unchanged,(b:*mut c_void)->(),reovim_undo_unchanged(b));
@@ -541,8 +541,8 @@ entry!("u_clearallandblockfree",entry_u_clearallandblockfree,(b:*mut c_void)->()
 entry!("u_clearline",entry_u_clearline,(b:*mut c_void)->(),reovim_undo_clear_line(b));
 entry!("u_undoline",entry_u_undoline,()->(),reovim_undo_line());
 entry!("bufIsChanged",entry_bufIsChanged,(b:*mut c_void)->bool,reovim_undo_buffer_changed(b));
-entry!("anyBufIsChanged",entry_anyBufIsChanged,()->bool,reovim_undo_any_changed());
-entry!("curbufIsChanged",entry_curbufIsChanged,()->bool,reovim_undo_current_changed());
+safe_entry!("anyBufIsChanged",entry_anyBufIsChanged,()->bool,reovim_undo_any_changed());
+safe_entry!("curbufIsChanged",entry_curbufIsChanged,()->bool,reovim_undo_current_changed());
 entry!("f_undofile",entry_f_undofile,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
     metadata::file_result(&*args,&mut *result));
 entry!("f_undotree",entry_f_undotree,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
@@ -643,15 +643,12 @@ mod l2_upcall_exports {
         // SAFETY: Caller passes null or a valid NUL-terminated `stamp` C string.
         let stamp_cstr = unsafe { (!stamp.is_null()).then(|| CStr::from_ptr(stamp.cast())) };
         if let Some(text) = format_undo_summary(kind, count, undo, sequence, stamp_cstr) {
-            // SAFETY: Main-thread message emission.
-            unsafe {
-                crate::message::smsg_keep_bytes(0, text.as_bytes());
-            }
+            crate::message::smsg_keep_bytes(0, text.as_bytes());
         }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_undo_native_list_message")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_list_message(header: bool) {
+    pub extern "C-unwind" fn reovim_upcall_l2_undo_native_list_message(header: bool) {
         if header {
             crate::message::msg_puts_hl_bytes(
                 b"number changes  when               saved",

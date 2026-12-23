@@ -132,13 +132,12 @@ pub extern "C" fn reovim_signal_init() {
     // SAFETY: Runs on the editor thread to register signal watchers on `main_loop`.
     unsafe {
         if unblock_signals() != 0 {
-            crate::logging::log_cstr(
+            crate::logging::log_line(
                 4,
-                ptr::null(),
                 c"signal_init",
                 line!(),
                 true,
-                c"Could not unblock signals, nvim might behave strangely.",
+                format_args!("Could not unblock signals, nvim might behave strangely."),
             );
         }
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
@@ -223,9 +222,8 @@ fn deadly_signal(signum: i32) -> ! {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
         reovim_base::editor_globals::set_v_dying(1);
         let name = signal_name(signum);
-        crate::logging::log_fmt(
+        crate::logging::log_line(
             2,
-            ptr::null(),
             c"deadly_signal",
             line!(),
             true,
@@ -283,9 +281,8 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
                 );
             }
             _ => {
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     4,
-                    ptr::null(),
                     c"on_signal",
                     line!(),
                     true,

@@ -31,8 +31,7 @@ pub(super) static reovim_mouse_keys: [i32; 22] = [
 // `static` C callbacks of the retired file, ported one to one.
 pub(super) extern "C" fn reovim_mouse_invalid_direction(dir: i32) {
     let msg = format!("Invalid ins_mousescroll() argument: {dir}");
-    // SAFETY: Single-threaded editor runtime; `siemsg_bytes` accepts any valid byte slice.
-    unsafe { crate::message::siemsg_bytes(msg.as_bytes()) }
+    crate::message::siemsg_bytes(msg.as_bytes())
 }
 pub(super) extern "C" fn reovim_mouse_fold(pos: Position, open: bool) {
     if open {

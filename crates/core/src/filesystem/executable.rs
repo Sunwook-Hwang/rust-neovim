@@ -1,7 +1,5 @@
 //! Executable search, node kinds, and directory-change notifications.
-#[cfg(unix)]
-use super::{Query, metadata};
-use super::{reovim_fs_modes, reovim_os_getperm};
+use super::{Query, metadata, reovim_fs_modes};
 use crate::allocation::xstrdup;
 use crate::decoration::ApiString;
 use crate::environment::access::getenv_bytes;
@@ -141,7 +139,7 @@ pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
     unsafe {
         #[cfg(unix)]
         {
-            let Ok(stat) = metadata(Query::Path(name)) else {
+            let Ok(stat) = metadata(Query::Path(super::path_arg(name))) else {
                 return 0;
             };
             classify_unix_nodetype(
@@ -161,9 +159,8 @@ pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
             }
             let kind = legacy::guess_handle(fd);
             if _close(fd) == -1 {
-                crate::logging::log_fmt(
+                crate::logging::log_line(
                     LOGLVL_ERR,
-                    ptr::null(),
                     c"os_nodetype",
                     line!(),
                     true,
@@ -185,23 +182,12 @@ pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
 }
 
 fn is_executable(name: &CStr, absolute: Option<&mut *mut u8>) -> bool {
-    let ptr = name.as_ptr().cast::<u8>();
-    // SAFETY: `ptr` is a valid NUL-terminated path string.
-    let ok = unsafe {
-        let mode = reovim_os_getperm(ptr);
-        if mode < 0 || (mode as u64 & reovim_fs_modes.type_mask) != S_IFREG {
-            false
-        } else {
-            #[cfg(unix)]
-            {
-                super::accessible(ptr, X_OK)
-            }
-            #[cfg(not(unix))]
-            {
-                true
-            }
-        }
-    };
+    let regular = metadata(Query::Path(Some(name)))
+        .is_ok_and(|stat| stat.mode & reovim_fs_modes.type_mask == S_IFREG);
+    #[cfg(unix)]
+    let ok = regular && super::accessible(name, X_OK);
+    #[cfg(not(unix))]
+    let ok = regular;
     if !ok {
         return false;
     }

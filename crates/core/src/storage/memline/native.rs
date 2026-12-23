@@ -951,6 +951,9 @@ safe_entry! {
     "ml_clearmarked" fn ml_clearmarked() = reovim_ml_clear_marked();
     "ml_recover" fn ml_recover(checkext: bool) = reovim_storage_recover(checkext);
     "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt);
+    "ml_get" fn ml_get(lnum: i32) -> *mut u8 = reovim_ml_get(lnum);
+    "ml_get_len" fn ml_get_len(lnum: i32) -> i32 = reovim_ml_length(lnum);
+    "ml_line_alloced" fn ml_line_alloced() -> i32 = reovim_ml_allocated();
 }
 entry! {
     "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
@@ -978,19 +981,16 @@ entry! {
         reovim_storage_sync_all(check_file, check_char, do_fsync);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
         reovim_storage_preserve(buf, message, do_fsync);
-    "ml_get" fn ml_get(lnum: i32) -> *mut u8 = reovim_ml_get(lnum);
     "ml_get_buf" fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8 =
         reovim_ml_get_buf(buf, lnum);
     "ml_get_buf_mut" fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8 =
         reovim_ml_get_mut(buf, lnum);
     "ml_get_pos" fn ml_get_pos(pos: *const Position) -> *mut u8 = reovim_ml_position(pos);
-    "ml_get_len" fn ml_get_len(lnum: i32) -> i32 = reovim_ml_length(lnum);
     "ml_get_pos_len" fn ml_get_pos_len(pos: *const Position) -> i32 =
         reovim_ml_position_length(pos);
     "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
         reovim_ml_get_length(buf, lnum);
     "gchar_pos" fn gchar_pos(pos: *const Position) -> i32 = reovim_ml_position_char(pos);
-    "ml_line_alloced" fn ml_line_alloced() -> i32 = reovim_ml_allocated();
     // newfile ? ML_APPEND_NEW : 0
     "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: i32, newfile: bool) -> i32 =
         reovim_ml_append_current(lnum, line, len, i32::from(newfile));

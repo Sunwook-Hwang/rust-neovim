@@ -9,7 +9,7 @@
 //! - `log_callstack_to_file` -> `trace::reovim_log_callstack_to_file`
 //! - `log_callstack` -> `trace::reovim_log_callstack`
 //! - `logmsg` (C-variadic) -> only called by `eval/funcs.c` in C and `logging.rs` in Rust;
-//!   once `eval/funcs.c` retires, all Rust callers use `crate::logging::{log_cstr, log_fmt}`
+//!   once `eval/funcs.c` retires, all Rust callers use `crate::logging::log_line`
 //!   directly via `records::reovim_logmsg` without any C `va_list`.
 //!
 //! The helpers below stage the non-variadic glue currently static in `log.c` so that

@@ -6,7 +6,7 @@ type B = bool;
 type N = i32;
 type V = *mut c_void;
 type U = *const u8;
-type Clock = unsafe extern "C" fn() -> u64;
+type Clock = extern "C" fn() -> u64;
 type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
 
 macro_rules! cf {

@@ -14,7 +14,7 @@ type N = i32;
 type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
-type Clock = unsafe extern "C" fn() -> u64;
+type Clock = extern "C" fn() -> u64;
 type RtpCb = unsafe extern "C" fn(N, *mut *mut u8, B, V) -> B;
 /// `command::lines::Getter`: the line-source callback `do_cmdline` reads from.
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;

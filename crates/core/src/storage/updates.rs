@@ -758,17 +758,13 @@ pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void) {
 use crate::event::rpc_channel::retired::rpc_send_event;
 fn dead_channel(channel: u64) {
     // ELOG(...) of the retired reovim_update_dead_channel (LOGLVL_ERR == 4).
-    // SAFETY: Logs static function name and formatted channel ID via main-thread logger.
-    unsafe {
-        crate::logging::log_fmt(
-            4,
-            ptr::null(),
-            c"reovim_update_dead_channel",
-            495,
-            true,
-            format_args!("Disabling buffer updates for dead channel {channel}"),
-        );
-    }
+    crate::logging::log_line(
+        4,
+        c"reovim_update_dead_channel",
+        495,
+        true,
+        format_args!("Disabling buffer updates for dead channel {channel}"),
+    );
 }
 /// Attach a native listener to buffer handle `buf`, like
 /// `nvim_buf_attach(buf, false, {on_lines = ..})` from Lua. The buffer takes over the

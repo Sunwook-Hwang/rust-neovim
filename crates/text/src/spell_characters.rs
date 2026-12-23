@@ -676,9 +676,7 @@ pub(crate) fn is_valid_spellfile_list(mut value: &[u8], is_fname: impl Fn(u8) ->
     true
 }
 
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_character_type(c: i32) -> i32 {
+pub extern "C-unwind" fn reovim_spell_character_type(c: i32) -> i32 {
     character_type_with(c, upper)
 }
 
@@ -782,15 +780,11 @@ pub(crate) fn encoding_bytes() -> &'static [u8] {
     encoding_cstr().to_bytes()
 }
 
-/// # Safety
-/// Native supplies audited field offsets, live options and original byte-string bounds.
-pub unsafe extern "C-unwind" fn reovim_spell_encoding() -> *mut u8 {
+pub extern "C-unwind" fn reovim_spell_encoding() -> *mut u8 {
     encoding_cstr().as_ptr().cast_mut().cast()
 }
 
-/// # Safety
-/// Main editor thread only.
-pub unsafe extern "C-unwind" fn reovim_spell_table_init() {
+pub extern "C-unwind" fn reovim_spell_table_init() {
     init_table();
 }
 

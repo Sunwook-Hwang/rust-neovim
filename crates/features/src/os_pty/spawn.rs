@@ -51,7 +51,7 @@ pub struct Config {
 
 macro_rules! error {
     ($func:expr, $($arg:tt)+) => {
-        crate::logging::log_fmt(4, ptr::null(), $func, line!(), true, format_args!($($arg)+))
+        crate::logging::log_line(4, $func, line!(), true, format_args!($($arg)+))
     };
 }
 
@@ -316,7 +316,7 @@ fn init_child(proc: LivePtyProc<'_>) -> ! {
                     c"init_child",
                     "chdir({}) failed: {}",
                     crate::logging::cstr_lossy(cwd),
-                    crate::logging::cstr_lossy(UvError(err).message_ptr())
+                    UvError(err).message()
                 );
                 _exit(122);
             }
@@ -371,7 +371,7 @@ fn duplicate_descriptor_to_pipe(fd: i32, pipe: *mut c_void) -> Result<(), i32> {
             error!(
                 c"set_duplicating_descriptor",
                 "Failed to set pipe to descriptor {copy}: {}",
-                crate::logging::cstr_lossy(UvError(code).message_ptr())
+                UvError(code).message()
             );
             code
         };

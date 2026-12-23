@@ -28,9 +28,8 @@ fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
 
-unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `object` is a valid C struct with a `T` field at `offset`.
-    unsafe { object.byte_add(offset).cast() }
+fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
+    object.wrapping_byte_add(offset).cast()
 }
 
 /// Pure Safe Rust lookup of an autocmd event name (ASCII case-insensitive).

@@ -683,7 +683,7 @@ fn selection_first_byte() -> u8 {
     }
 }
 const MAXCOL: i32 = 0x7fffffff;
-pub(crate) unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
+pub(crate) fn field<T>(p: *const c_void, offset: usize) -> *mut T {
     p.cast::<u8>().wrapping_add(offset).cast_mut().cast()
 }
 pub(crate) unsafe fn load<T: Copy>(p: *const c_void, offset: usize) -> T {

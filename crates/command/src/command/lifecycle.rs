@@ -98,8 +98,7 @@ pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
 }
 /// Leaves the editor.
 pub(crate) fn exit_editor(status: i32) -> ! {
-    // SAFETY: Leaving the editor from its main thread.
-    unsafe { crate::event::lifecycle::leave::getout(status) }
+    crate::event::lifecycle::leave::getout(status)
 }
 /// Whether a text lock forbids the command, which is then reported.
 pub(crate) fn report_text_lock() -> bool {

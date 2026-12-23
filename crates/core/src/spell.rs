@@ -19,15 +19,13 @@ pub mod output {
     /// # Safety
     /// Matches C `ex_spellrepall` ABI contract.
     pub unsafe extern "C-unwind" fn reovim_spell_output_replace(_e: *mut Exarg) {
-        // SAFETY: Delegates directly to `reovim_text::spell_output`.
-        unsafe { reovim_text::spell_output::reovim_spell_output_replace_inner() }
+        reovim_text::spell_output::reovim_spell_output_replace_inner()
     }
 
     /// # Safety
     /// Matches C `ex_spellinfo` ABI contract.
     pub unsafe extern "C-unwind" fn reovim_spell_output_info(_e: *mut Exarg) {
-        // SAFETY: Delegates directly to `reovim_text::spell_output`.
-        unsafe { reovim_text::spell_output::reovim_spell_output_info_inner() }
+        reovim_text::spell_output::reovim_spell_output_info_inner()
     }
 
     /// # Safety

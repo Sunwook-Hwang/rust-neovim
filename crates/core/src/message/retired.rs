@@ -212,18 +212,16 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
         let text_s = crate::logging::cstr_lossy(text);
         if !name.is_null() && line != 0 {
             let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_fmt(
+            crate::logging::log_line(
                 level,
-                ptr::null(),
                 c"reovim_message_error_log",
                 4850,
                 true,
                 format_args!("{prefix}{text_s} ({name_s} (line {line}))"),
             );
         } else {
-            crate::logging::log_fmt(
+            crate::logging::log_line(
                 level,
-                ptr::null(),
                 c"reovim_message_error_log",
                 4852,
                 true,
@@ -235,18 +233,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
 
 pub(super) fn reovim_message_delay_log(ms: u64) {
     if cfg!(debug_assertions) {
-        // SAFETY: Writes a debug log entry on the main thread.
-        unsafe {
-            let suffix = delay_log_suffix(reovim_base::editor_globals::nvim_testing());
-            crate::logging::log_fmt(
-                1,
-                ptr::null(),
-                c"reovim_message_delay_log",
-                4855,
-                true,
-                format_args!("{ms} ms{suffix}"),
-            );
-        }
+        let suffix = delay_log_suffix(reovim_base::editor_globals::nvim_testing());
+        crate::logging::log_line(
+            1,
+            c"reovim_message_delay_log",
+            4855,
+            true,
+            format_args!("{ms} ms{suffix}"),
+        );
     }
 }
 
@@ -526,6 +520,12 @@ pub mod host_fns {
 // --- All 97 non-variadic `src/nvim/message.c` exports ----------------------------------
 
 macro_rules! msg_wrap {
+    (safe $c_name:ident, $rust_fn:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        #[unsafe(no_mangle)]
+        pub extern "C-unwind" fn $c_name($($arg: $ty),*) -> $ret {
+            super::$rust_fn($($arg),*)
+        }
+    };
     ($c_name:ident, $rust_fn:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Arguments obey the original `src/nvim/message.c` ABI contract.
@@ -537,7 +537,7 @@ macro_rules! msg_wrap {
     };
 }
 
-msg_wrap!(clear_sb_text, reovim_clear_sb_text, (all: bool) -> ());
+msg_wrap!(safe clear_sb_text, reovim_clear_sb_text, (all: bool) -> ());
 msg_wrap!(do_autocmd_progress, reovim_do_autocmd_progress, (id: ApiObject, message: Highlighted, data: *mut MessageData) -> ());
 msg_wrap!(do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *const u8, buttons: *const u8, default: i32, field: *const u8, ex_command: i32) -> i32);
 msg_wrap!(emsg, reovim_emsg, (text: *const u8) -> bool);
@@ -571,8 +571,8 @@ msg_wrap!(msg_ext_set_trigger, reovim_msg_ext_set_trigger, (trigger: *const u8) 
 msg_wrap!(msg_ext_ui_flush, reovim_msg_ext_ui_flush, () -> ());
 msg_wrap!(msg_grid_set_pos, reovim_msg_grid_set_pos, (row: i32, scrolled: bool) -> ());
 msg_wrap!(msg_grid_validate, reovim_msg_grid_validate, () -> ());
-msg_wrap!(msg_hist_clear, reovim_msg_hist_clear, (keep: i32) -> ());
-msg_wrap!(msg_hist_clear_temp, reovim_msg_hist_clear_temp, () -> ());
+msg_wrap!(safe msg_hist_clear, reovim_msg_hist_clear, (keep: i32) -> ());
+msg_wrap!(safe msg_hist_clear_temp, reovim_msg_hist_clear_temp, () -> ());
 msg_wrap!(msg_home_replace, reovim_msg_home_replace, (name: *const u8) -> ());
 pub extern "C" fn msg_id_exists(id: i64) -> bool {
     super::reovim_msg_id_exists(id)
@@ -598,7 +598,7 @@ msg_wrap!(msg_puts_hl, reovim_msg_puts_hl, (text: *const u8, highlight: i32, his
 msg_wrap!(msg_puts_len, reovim_msg_puts_len, (text: *const u8, length: isize, highlight: i32, history: bool) -> ());
 msg_wrap!(msg_puts_title, reovim_msg_puts_title, (text: *const u8) -> ());
 msg_wrap!(msg_reset_scroll, reovim_msg_reset_scroll, () -> ());
-msg_wrap!(msg_sb_eol, reovim_msg_sb_eol, () -> ());
+msg_wrap!(safe msg_sb_eol, reovim_msg_sb_eol, () -> ());
 msg_wrap!(msg_scroll_flush, reovim_msg_scroll_flush, () -> ());
 msg_wrap!(msg_scroll_up, reovim_msg_scroll_up, (may_throttle: bool, zero: bool) -> ());
 pub use super::reovim_msg_scrollsize as msg_scrollsize;
@@ -614,10 +614,10 @@ pub use super::reovim_msg_use_printf as msg_use_printf;
 msg_wrap!(msgmore, reovim_msgmore, (n: i32) -> ());
 pub use super::reovim_redirecting as redirecting;
 msg_wrap!(repeat_message, reovim_repeat_message, () -> ());
-msg_wrap!(reset_last_sourcing, reovim_reset_last_sourcing, () -> ());
-msg_wrap!(sb_text_end_cmdline, reovim_sb_text_end_cmdline, () -> ());
-msg_wrap!(sb_text_restart_cmdline, reovim_sb_text_restart_cmdline, () -> ());
-msg_wrap!(sb_text_start_cmdline, reovim_sb_text_start_cmdline, () -> ());
+msg_wrap!(safe reset_last_sourcing, reovim_reset_last_sourcing, () -> ());
+msg_wrap!(safe sb_text_end_cmdline, reovim_sb_text_end_cmdline, () -> ());
+msg_wrap!(safe sb_text_restart_cmdline, reovim_sb_text_restart_cmdline, () -> ());
+msg_wrap!(safe sb_text_start_cmdline, reovim_sb_text_start_cmdline, () -> ());
 msg_wrap!(set_keep_msg, reovim_set_keep_msg, (text: *const u8, highlight: i32) -> ());
 msg_wrap!(show_sb_text, reovim_show_sb_text, () -> ());
 msg_wrap!(str2special, reovim_str2special, (cursor: *mut *const u8, spaces: bool, less: bool) -> *const u8);

@@ -1750,8 +1750,7 @@ pub(super) fn diff_attribute(w: WindowRef, line: &mut LineVars) {
     if line.cursorline_attribute != 0 {
         line.line_attribute = if line.low_priority_attribute != 0 {
             let mixed = combine(line.cursorline_attribute, line.line_attribute);
-            // SAFETY: Highlight underline table is initialized on the main editor thread.
-            let under = unsafe { crate::highlight::core::abi::reovim_hlcore_hl_get_underline() };
+            let under = crate::highlight::core::abi::reovim_hlcore_hl_get_underline();
             combine(mixed, under)
         } else {
             combine(line.line_attribute, line.cursorline_attribute)

@@ -3,7 +3,7 @@ pub use argv::reovim_shell_free_argv;
 pub use reovim_base::os_shell_argv as argv;
 
 pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *const u8 {
-    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
+    crate::text::strings_retired::reovim_text_gettext(message).cast_const()
 }
 
 /// Return the byte length of the UTF-8 grapheme cluster at `p` using the active message host.

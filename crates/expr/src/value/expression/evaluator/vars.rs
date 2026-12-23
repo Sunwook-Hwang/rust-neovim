@@ -508,27 +508,19 @@ pub fn global_actual_cur_needs_immediate_unlet() -> bool {
         // Normal allocated dict entries have flags == DI_FLAGS_ALLOC (16).
         .any(|item| item.value.lock != 0 || (item.flags & !16) != 0)
 }
-/// # Safety
-/// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
-pub unsafe extern "C" fn reovim_vars_get_global_dict() -> *mut Dict {
+pub extern "C" fn reovim_vars_get_global_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::global_dict()
 }
-/// # Safety
-/// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
-pub unsafe extern "C" fn reovim_vars_get_global_table() -> *mut HashTable {
+pub extern "C" fn reovim_vars_get_global_table() -> *mut HashTable {
     dict_table(crate::value::expression::evaluator::eval_host::global_dict())
 }
-/// # Safety
-/// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
-pub unsafe extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
+pub extern "C" fn reovim_vars_get_vim_dict() -> *mut Dict {
     crate::value::expression::evaluator::eval_host::vim_dict()
 }
 variable!(reovim_vars_get_name,(index:i32)->*mut u8,{
     (*retired::var_runtime_host::vimvars().add(index as usize)).name
 });
-/// # Safety
-/// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
-pub unsafe extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
+pub extern "C" fn reovim_vars_get_value(index: i32) -> *mut Value {
     slot(index)
 }
 /// Reads the numeric value of a `v:` variable by bounds-checked table index.
@@ -543,9 +535,7 @@ pub fn vim_var_number(index: i32) -> i64 {
     // SAFETY: `idx < retired::VIMVAR_COUNT`, so `slot(index)` points to a live `VimVar` `Value`.
     unsafe { (*slot(index)).data.number }
 }
-/// # Safety
-/// Native variable index is valid for the pinned evaluator.
-pub unsafe extern "C" fn reovim_vars_get_number(index: i32) -> i64 {
+pub extern "C" fn reovim_vars_get_number(index: i32) -> i64 {
     vim_var_number(index)
 }
 variable!(reovim_vars_get_list,(index:i32)->*mut List,{

@@ -35,6 +35,6 @@ pub(crate) const EXITFREE: bool = cfg!(feature = "exitfree");
 pub mod runtime_hf {}
 
 /// The Native descriptor is immutable and static; callbacks do not cache mutable state.
-pub unsafe fn native_host() -> &'static Host {
+pub fn native_host() -> &'static Host {
     &0
 }

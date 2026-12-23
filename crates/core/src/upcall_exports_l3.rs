@@ -31,26 +31,20 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugtable_append(
     unsafe { crate::spell::retired::reovim_spell_sugtable_append(buf, lnum, line, len) }
 }
 
-/// # Safety
-/// Forwards `reovim_mb_isupper` for `reovim-text::spell_characters`.
 #[unsafe(export_name = "reovim_upcall_l3_mb_isupper")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_isupper(c: i32) -> bool {
+pub extern "C-unwind" fn reovim_upcall_l3_mb_isupper(c: i32) -> bool {
     // SAFETY: `reovim_mbyte_host` is a static live host table.
     crate::value::mbyte::reovim_mb_isupper(c)
 }
 
-/// # Safety
-/// Forwards `reovim_mb_islower` for `reovim-text::spell_characters`.
 #[unsafe(export_name = "reovim_upcall_l3_mb_islower")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_islower(c: i32) -> bool {
+pub extern "C-unwind" fn reovim_upcall_l3_mb_islower(c: i32) -> bool {
     // SAFETY: `reovim_mbyte_host` is a static live host table.
     crate::value::mbyte::reovim_mb_islower(c)
 }
 
-/// # Safety
-/// Forwards `reovim_mb_toupper` for `reovim-text::spell_characters`.
 #[unsafe(export_name = "reovim_upcall_l3_mb_toupper")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_toupper(c: i32) -> i32 {
+pub extern "C-unwind" fn reovim_upcall_l3_mb_toupper(c: i32) -> i32 {
     // SAFETY: `reovim_mbyte_host` is a static live host table.
     crate::value::mbyte::reovim_mb_toupper(c)
 }
@@ -85,21 +79,15 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_remove(path: *const u8) -> i
     unsafe { crate::filesystem::operations::reovim_os_remove(path) }
 }
 
-/// # Safety
-/// Logs a memline open failure for `reovim-text::spell_dictionary`.
 #[unsafe(export_name = "reovim_upcall_l3_log_open_memline_err")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32) {
-    // SAFETY: static C string literals.
-    unsafe {
-        crate::logging::log_cstr(
-            4,
-            core::ptr::null(),
-            c"open_buffer",
-            line,
-            true,
-            c"Error opening a new memline",
-        );
-    }
+pub extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32) {
+    crate::logging::log_line(
+        4,
+        c"open_buffer",
+        line,
+        true,
+        format_args!("Error opening a new memline"),
+    );
 }
 
 /// # Safety
@@ -235,12 +223,9 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_free_wild(count: i32, files: *m
     unsafe { crate::paths::native::free_wild(count, files) }
 }
 
-/// # Safety
-/// Forwards `environment::reovim_get_xdg_home` for `reovim-text::spell_wordlist`.
 #[unsafe(export_name = "reovim_upcall_l3_get_xdg_home")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8 {
-    // SAFETY: XDG home query returns an allocated NUL-terminated path or null.
-    unsafe { crate::environment::reovim_get_xdg_home(kind as usize) }
+pub extern "C-unwind" fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8 {
+    crate::environment::reovim_get_xdg_home(kind as usize)
 }
 
 /// # Safety
@@ -580,10 +565,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
     }
 }
 
-/// # Safety
-/// Forwards `mbyte::reovim_mb_tolower` for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_mb_tolower")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32 {
+pub extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32 {
     // SAFETY: pure codepoint lowercase conversion.
     crate::value::mbyte::reovim_mb_tolower(c)
 }
@@ -616,10 +599,8 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
     }
 }
 
-/// # Safety
-/// Forwards `reovim_input_unicode_property` for `reovim-text::regex_engine`.
 #[unsafe(export_name = "reovim_upcall_l3_regex_input_unicode_property")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32 {
+pub extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32 {
     // SAFETY: pure Unicode codepoint property lookup.
     crate::value::mbyte::retired::reovim_input_unicode_property(c)
 }

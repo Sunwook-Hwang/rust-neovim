@@ -143,8 +143,7 @@ fn print_working_directory() {
     };
     let mut cwd = cwd.into_bytes_with_nul();
     if cfg!(windows) {
-        // SAFETY: `cwd` is NUL-terminated and changed in place.
-        unsafe { crate::paths::native::adjust_slashes(cwd.as_mut_ptr()) };
+        crate::paths::native::adjust_slashes(cwd.as_mut_ptr());
     }
     cwd.pop();
     if reovim_base::option_values::VERBOSE.get() > 0 {

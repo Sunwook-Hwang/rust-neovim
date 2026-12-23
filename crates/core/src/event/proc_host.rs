@@ -46,6 +46,6 @@ pub mod proc_hf {
         crate::startup::globals_retired::main_loop.get().cast()
     }
 }
-pub unsafe fn native_host() -> &'static Host {
+pub fn native_host() -> &'static Host {
     &0
 }

@@ -130,9 +130,9 @@ pub mod host {
     pub use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native as clear_error;
 }
 
-pub unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
-    // SAFETY: Caller guarantees `object` is valid and `offset` is an in-bounds `T` field.
-    unsafe { object.cast::<u8>().add(offset).cast() }
+/// The address `offset` bytes into `object`; computing it touches no memory.
+pub fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
+    object.cast::<u8>().wrapping_add(offset).cast()
 }
 pub unsafe fn load<T: Copy>(object: *mut c_void, offset: usize) -> T {
     // SAFETY: Caller guarantees `object` is valid and `offset` holds an initialized `T`.
@@ -341,7 +341,7 @@ pub mod retired {
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast as viml_pexpr_free_ast;
     pub use crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse as viml_pexpr_parse;
     pub use crate::xmalloc_u8 as xmalloc;
-    pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
+    pub extern "C" fn translate(text: *const u8) -> *const u8 {
         text
     }
 }

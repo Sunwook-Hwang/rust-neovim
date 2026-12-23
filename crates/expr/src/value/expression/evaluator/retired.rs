@@ -88,8 +88,8 @@ pub(crate) unsafe extern "C" fn timer_close_cb(watcher: *mut c_void, data: *mut 
 
 entry!(internal "get_v_event",get_v_event,(saved:*mut c_void)->*mut c_void,crate::value::expression::evaluator::parser::reovim_get_v_event(saved.cast()).cast());
 entry!(internal "restore_v_event",restore_v_event,(event:*mut c_void, saved:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_restore_v_event(event.cast(), saved.cast()));
-entry!("num_divide",num_divide,(a:i64, b:i64)->i64,crate::value::expression::reovim_num_divide(a, b));
-entry!("num_modulus",num_modulus,(a:i64, b:i64)->i64,crate::value::expression::reovim_num_modulus(a, b));
+entry!(safe "num_divide",num_divide,(a:i64, b:i64)->i64,crate::value::expression::reovim_num_divide(a, b));
+entry!(safe "num_modulus",num_modulus,(a:i64, b:i64)->i64,crate::value::expression::reovim_num_modulus(a, b));
 entry!(safe internal "eval_init",eval_init,()->(),crate::value::expression::evaluator::lifecycle::eval_init());
 entry!(internal "fill_evalarg_from_eap",fill_evalarg_from_eap,(arg:*mut c_void, command:*mut c_void, skip:bool)->(),crate::value::expression::evaluator::reovim_fill_evalarg_from_eap(arg.cast(), command.cast(), skip));
 entry!(internal "eval_to_bool",eval_to_bool,(arg:*mut c_void, error:*mut c_void, command:*mut c_void, skip:bool, simple:bool)->bool,crate::value::expression::evaluator::reovim_eval_to_bool(arg.cast(), error.cast(), command.cast(), skip, simple));

@@ -769,11 +769,11 @@ pub(super) fn exit_process(r: c_int) -> ! {
     std::process::exit(code)
 }
 
-pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
+pub extern "C" fn os_exit(r: c_int) -> ! {
     exit_process(r)
 }
 
-pub unsafe extern "C" fn getout(exitval: c_int) -> ! {
+pub extern "C" fn getout(exitval: c_int) -> ! {
     debug_assert_eq!(reovim_base::editor_globals::ui_client_channel_id(), 0);
     let code = reovim_getout(exitval);
     exit_process(code)

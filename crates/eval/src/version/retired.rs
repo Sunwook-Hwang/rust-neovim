@@ -248,7 +248,7 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
     )
 }
 
-pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
+pub extern "C-unwind" fn intro_message(colon: bool) {
     let laststatus = crate::value::window::host::last_status_val();
     let frame_height = if laststatus > 1 {
         reovim_base::frame_store::topframe().map_or(0, reovim_base::arena::FrameId::height)

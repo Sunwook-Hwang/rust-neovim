@@ -8,7 +8,6 @@ use crate::{
 };
 use core::{
     ffi::CStr,
-    ptr,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
@@ -118,18 +117,14 @@ pub(super) fn channel_error(err: ChannelError<'_>) {
 }
 
 pub(super) fn log_accept_error(error: i32) {
-    // SAFETY: `UvError::message_ptr()` returns a static NUL-terminated string.
-    unsafe {
-        let err_s = crate::logging::cstr_lossy(UvError(error).message_ptr());
-        crate::logging::log_fmt(
-            LOGLVL_ERR,
-            ptr::null(),
-            c"reovim_channel_log",
-            123,
-            true,
-            format_args!("Failed to accept connection: {err_s}"),
-        );
-    }
+    let err_s = UvError(error).message();
+    crate::logging::log_line(
+        LOGLVL_ERR,
+        c"reovim_channel_log",
+        123,
+        true,
+        format_args!("Failed to accept connection: {err_s}"),
+    );
 }
 
 // Exported for plugin `ffi.cdef` callers (fzf-lua).

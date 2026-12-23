@@ -295,8 +295,7 @@ fn vv_key_or_val(which: i32) -> i32 {
     if which == 0 { VV_KEY } else { VV_VAL }
 }
 pub(crate) fn reovim_expression_get_var(which: i32) -> *mut crate::value::Value {
-    // SAFETY: `vv_key_or_val(which)` selects `v:key` or `v:val` on the editor main thread.
-    unsafe { get_vim_var_tv(vv_key_or_val(which)).cast() }
+    get_vim_var_tv(vv_key_or_val(which)).cast()
 }
 pub(crate) unsafe extern "C" fn reovim_expression_prepare_var(
     which: i32,
@@ -314,7 +313,7 @@ pub(crate) unsafe extern "C" fn reovim_expression_restore_var(
 }
 
 /// `static inline void reovim_header_float_error(void)` (typval.h).
-unsafe extern "C" fn reovim_header_float_error() {
+extern "C" fn reovim_header_float_error() {
     crate::value::expression::safe_tv::emit_error(c"E808: Number or Float required");
 }
 /// `static inline bool tv_get_float_chk(const typval_T *tv, float_T *ret_f)` (typval.h).

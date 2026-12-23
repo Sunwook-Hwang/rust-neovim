@@ -319,8 +319,7 @@ pub(crate) fn reovim_ex_substitute_preview_entry(
     }
     let limit = reovim_base::option_values::REDRAWTIME.get();
     // SAFETY: The clock takes no arguments and only returns the time.
-    let timeout =
-        unsafe { crate::profile::reovim_profile_setlimit(limit, crate::os_time::reovim_os_hrtime) };
+    let timeout = crate::profile::reovim_profile_setlimit(limit, crate::os_time::reovim_os_hrtime);
     e.restoring_arg(|e| reovim_do_sub(e, timeout, namespace, buffer))
 }
 

@@ -661,16 +661,15 @@ pub extern "C-unwind" fn reovim_upcall_l4e_profile_passed_limit(a: u64) -> bool 
     crate::profile_retired::profile_passed_limit(a)
 }
 #[unsafe(export_name = "reovim_upcall_l4e_profile_setlimit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
+pub extern "C-unwind" fn reovim_upcall_l4e_profile_setlimit(
     a: i64,
-    b: unsafe extern "C" fn() -> u64,
+    b: extern "C" fn() -> u64,
 ) -> u64 {
     if a <= 0 {
         return 0;
     }
     debug_assert!(a < i64::MAX / 1_000_000);
-    // SAFETY: Caller provides a valid monotonic clock callback.
-    unsafe { b().wrapping_add((a as u64).wrapping_mul(1_000_000)) }
+    b().wrapping_add((a as u64).wrapping_mul(1_000_000))
 }
 #[unsafe(export_name = "reovim_upcall_feat_prof_time_msg")]
 pub extern "C-unwind" fn reovim_upcall_feat_prof_time_msg(

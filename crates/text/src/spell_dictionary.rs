@@ -549,19 +549,15 @@ pub(crate) fn reload() {
 
 /// # Safety
 /// Called on the main editor thread during teardown to remove temporary internal wordlist files.
-pub unsafe extern "C-unwind" fn reovim_spell_dictionary_wordlist_delete() {
+pub extern "C-unwind" fn reovim_spell_dictionary_wordlist_delete() {
     delete_wordlist();
 }
 
-/// # Safety
-/// Called on the main editor thread to free all loaded spell dictionaries and clear buffer lists.
-pub unsafe extern "C-unwind" fn reovim_spell_dictionary_free_all() {
+pub extern "C-unwind" fn reovim_spell_dictionary_free_all() {
     free_all();
 }
 
-/// # Safety
-/// Called on the main editor thread to reload spell dictionaries for active windows.
-pub unsafe extern "C-unwind" fn reovim_spell_dictionary_reload() {
+pub extern "C-unwind" fn reovim_spell_dictionary_reload() {
     reload();
 }
 

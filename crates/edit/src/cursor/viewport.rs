@@ -28,16 +28,14 @@ macro_rules! viewport {
     };
 }
 pub(super) fn position(w: WindowRef) -> *mut Position {
-    // SAFETY: `w` is a live `WindowRef`; `win_cursor()` is the `w_cursor` field offset.
-    unsafe { field(w.as_ptr(), crate::value::window::host::win_cursor()) }
+    field(w.as_ptr(), crate::value::window::host::win_cursor())
 }
 pub(super) fn buffer(w: WindowRef) -> *mut c_void {
     // SAFETY: `w` is a valid live `WindowRef`; `win::BUFFER` is the `w_buffer` field offset.
     unsafe { w.read(win::BUFFER).cast() }
 }
 pub(super) fn flags(w: WindowRef) -> *mut i32 {
-    // SAFETY: `w` is a live `WindowRef`; `win::VALID` is the `w_valid` field offset.
-    unsafe { w.field(win::VALID) }
+    w.field(win::VALID)
 }
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

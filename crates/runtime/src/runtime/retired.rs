@@ -515,7 +515,7 @@ pub(super) fn stack_fields() -> &'static StackFields {
 }
 
 #[unsafe(export_name = "did_set_runtimepackpath")]
-pub unsafe extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const u8 {
+pub extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const u8 {
     cache::reovim_did_set_runtimepackpath()
 }
 

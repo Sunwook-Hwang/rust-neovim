@@ -8,6 +8,12 @@ use crate::value::abi_types::{Match, Prog, SearchPattern};
 use core::ffi::c_void;
 
 macro_rules! upcall_export {
+    (safe $name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($name))]
+        pub(crate) extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
+        }
+    };
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(clippy::too_many_arguments)]
@@ -94,15 +100,11 @@ upcall_export!(
 upcall_export!(reovim_upcall_l3_spell_option_language, (w: *mut c_void) -> *const u8, crate::spell::incoming::reovim_spell_option_language_direct(w));
 upcall_export!(reovim_upcall_l3_spell_valid_file, (p: *const u8) -> bool, crate::spell::incoming::reovim_spell_valid_file_direct(p));
 upcall_export!(reovim_upcall_l3_spell_valid_language, (p: *const u8) -> bool, crate::spell::incoming::reovim_spell_valid_language_direct(p));
-upcall_export!(reovim_upcall_l3_spell_option, () -> *const u8, crate::spell::incoming::reovim_spell_option_direct());
-upcall_export!(
-    reovim_upcall_l3_spell_reload,
-    (),
-    crate::spell::incoming::reovim_spell_reload_direct()
-);
+upcall_export!(safe reovim_upcall_l3_spell_option, () -> *const u8, crate::spell::incoming::reovim_spell_option_direct());
+upcall_export!(safe reovim_upcall_l3_spell_reload, () -> (), crate::spell::incoming::reovim_spell_reload_direct());
 upcall_export!(reovim_upcall_l3_spell_compile_cap, (s: *mut c_void) -> *const u8, crate::spell::incoming::reovim_spell_compile_cap_direct(s));
 upcall_export!(
-    reovim_upcall_l3_spell_table_init,
+    safe reovim_upcall_l3_spell_table_init,
     (),
     crate::spell::incoming::reovim_spell_table_init_direct()
 );
@@ -112,11 +114,7 @@ pub(crate) extern "C-unwind" fn reovim_upcall_l3_spell_check_sps() -> i32 {
     crate::spell::retired::entry_spell_check_sps()
 }
 upcall_export!(reovim_upcall_l3_spell_check_window, (wp: *mut c_void) -> bool, crate::spell::retired::entry_spell_check_window(wp));
-upcall_export!(
-    reovim_upcall_l3_spell_delete_wordlist,
-    (),
-    crate::spell::retired::entry_spell_delete_wordlist()
-);
+upcall_export!(safe reovim_upcall_l3_spell_delete_wordlist, () -> (), crate::spell::retired::entry_spell_delete_wordlist());
 upcall_export!(reovim_upcall_l3_parse_spelllang, (wp: *mut c_void) -> *mut u8, crate::spell::retired::entry_parse_spelllang(wp));
 
 // --- exit diagnostics ---

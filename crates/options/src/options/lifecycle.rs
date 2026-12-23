@@ -27,7 +27,9 @@ pub extern "C" fn reovim_option_has_type(index: i32, kind: i32) -> bool {
 }
 option_safe!(reovim_option_scope_idx,(index:i32,scope:i32)->isize,{*field::<isize>(reovim_get_option(index),super::OPTION_SCOPE_INDICES).add(scope as usize)});
 option_safe!(reovim_get_option_flags,(index:i32)->u32,{if index == -1 {0} else {load(reovim_get_option(index),super::OPTION_FLAGS)}});
-option_safe!(reovim_get_option_sctx,(index:i32)->*mut OptionContext,{field(reovim_get_option(index),super::OPTION_CONTEXT)});
+pub extern "C" fn reovim_get_option_sctx(index: i32) -> *mut OptionContext {
+    field(reovim_get_option(index), super::OPTION_CONTEXT)
+}
 option_safe!(reovim_option_is_global_local,(index:i32)->bool,{index != -1 && !load::<u8>(reovim_get_option(index),super::OPTION_SCOPES).is_power_of_two()});
 pub extern "C" fn reovim_option_was_set(index: i32) -> bool {
     debug_assert_ne!(index, -1);

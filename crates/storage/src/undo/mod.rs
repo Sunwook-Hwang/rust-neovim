@@ -618,9 +618,7 @@ pub(crate) fn undo_sync(force: bool) {
     }
 }
 
-/// # Safety
-/// Current buffer and undo sync globals are live; pending entry is finalized before curhead reset.
-pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool) {
+pub extern "C-unwind" fn reovim_undo_sync(force: bool) {
     undo_sync(force);
 }
 
@@ -703,15 +701,11 @@ pub unsafe extern "C-unwind" fn reovim_undo_buffer_changed(b: *mut c_void) -> bo
     undo_buffer_changed(buf)
 }
 
-/// # Safety
-/// Buffer chain is live through option/line-state checks; links are reread after callbacks.
-pub unsafe extern "C-unwind" fn reovim_undo_any_changed() -> bool {
+pub extern "C-unwind" fn reovim_undo_any_changed() -> bool {
     reovim_base::live_state::buffers().any(undo_buffer_changed)
 }
 
-/// # Safety
-/// Current buffer obeys the buffer-changed contract.
-pub unsafe extern "C-unwind" fn reovim_undo_current_changed() -> bool {
+pub extern "C-unwind" fn reovim_undo_current_changed() -> bool {
     let Some(buf) = memline::current_live_mut() else {
         return false;
     };

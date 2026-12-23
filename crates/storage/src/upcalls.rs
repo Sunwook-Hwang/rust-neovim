@@ -372,9 +372,6 @@ unsafe extern "C-unwind" {
 }
 
 /// Returns whether Arabic shaping is active (`'arabicshape'` set and `'termbidi'` unset).
-///
-/// # Safety
-/// Must be called on the main editor thread with initialized global options.
-pub unsafe fn arabic_shaping() -> bool {
+pub fn arabic_shaping() -> bool {
     reovim_base::live_state::arabic_shaping()
 }

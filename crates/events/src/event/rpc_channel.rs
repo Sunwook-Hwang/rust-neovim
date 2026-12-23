@@ -915,9 +915,8 @@ fn close_error(ch: Channel, message: Option<&CStr>, level: i32) {
         }
         channel::close(ch_id, ClosePart::Rpc as i32, ptr::null_mut());
         let msg = message.map_or(std::borrow::Cow::Borrowed(""), |s| s.to_string_lossy());
-        crate::logging::log_fmt(
+        crate::logging::log_line(
             level,
-            ptr::null(),
             c"reovim_rpc_log_error",
             51,
             true,

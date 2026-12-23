@@ -546,10 +546,7 @@ fn set_grid(handle: i32) -> bool {
 fn debug_delay(lines: i64) {
     retired::ui_call_flush();
     let delay_ms = debug_delay_ms(lines, reovim_base::option_values::WRITEDELAY.get());
-    // SAFETY: Main-thread OS sleep accepts any non-negative millisecond duration.
-    unsafe {
-        crate::os_time::entry_os_sleep(delay_ms);
-    }
+    crate::os_time::entry_os_sleep(delay_ms);
 }
 fn compose_debug(
     h: &Compositor,

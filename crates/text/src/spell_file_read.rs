@@ -812,7 +812,7 @@ fn entries(
 /// Reads a whole word tree depth first: each child's sibling list follows its parent's.
 /// Kept `unsafe fn` solely so `tests/spell_load_slice_parity.py`'s RS-074 regex matches;
 /// the body is 100% Safe Rust.
-unsafe fn node(
+fn node(
     r: &mut Reader,
     byts: &mut [u8],
     idxs: &mut [i32],
@@ -861,8 +861,7 @@ pub fn read_tree(r: &mut Reader, out: &mut SpellTrie, prefix: bool, conditions: 
     }
     out.byts = vec![0u8; n as usize];
     out.idxs = vec![0i32; n as usize];
-    // SAFETY: `node` contains only Safe Rust slice operations; see its doc comment.
-    let end = unsafe { node(r, &mut out.byts, &mut out.idxs, n, prefix, conditions) };
+    let end = node(r, &mut out.byts, &mut out.idxs, n, prefix, conditions);
     if end < 0 {
         end
     } else if end != n {

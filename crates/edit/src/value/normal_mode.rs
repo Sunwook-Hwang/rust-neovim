@@ -520,10 +520,7 @@ pub fn reovim_op_pending() -> bool {
 use reovim_op_pending as op_pending;
 
 pub(super) fn set_vcount_values(count: i64, count1: i64, set_prevcount: bool) {
-    // SAFETY: Single-threaded editor runtime; `set_vcount` updates v:count/v:count1/v:prevcount.
-    unsafe {
-        retired::set_vcount(count, count1, set_prevcount);
-    }
+    retired::set_vcount(count, count1, set_prevcount);
 }
 
 /// Set v:count and v:count1 according to "cap".
@@ -893,10 +890,7 @@ pub fn reovim_nv_kundo(cap: &mut Command) {
         return;
     }
 
-    // SAFETY: Single-threaded editor runtime; undo state and `curbuf` are live.
-    unsafe {
-        retired::u_undo(cap.count_one);
-    }
+    retired::u_undo(cap.count_one);
     set_curswant_later(true);
 }
 use reovim_nv_kundo as nv_kundo;
@@ -1669,10 +1663,7 @@ pub fn reovim_nv_regname(cap: &mut Command) {
     if nchar != 0 && retired::valid_yank_reg(nchar, false) {
         with_operator_mut(cap, |o| o.register = nchar);
         cap.operator_count = cap.count; // remember count before '"'
-        // SAFETY: Single-threaded editor runtime; `nchar` is a validated register name.
-        unsafe {
-            retired::set_reg_var(nchar);
-        }
+        retired::set_reg_var(nchar);
     } else {
         clear_cap_op_beep(cap);
     }
@@ -1736,10 +1727,7 @@ pub fn reovim_nv_redo_or_register(cap: &mut Command) {
         return;
     }
 
-    // SAFETY: Single-threaded editor runtime; undo/redo state and `curbuf` are live.
-    unsafe {
-        retired::u_redo(cap.count_one);
-    }
+    retired::u_redo(cap.count_one);
     set_curswant_later(true);
 }
 use reovim_nv_redo_or_register as nv_redo_or_register;
