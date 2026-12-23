@@ -3243,8 +3243,10 @@ local function collect_buf_viewport_ranges(bufnr)
   local ranges = {}
   for _, win in ipairs(api.nvim_list_wins()) do
     if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == bufnr then
-      local top = math.max(0, vim.fn.line('w0', win) - 1 - CHUNK_VIEWPORT_MARGIN)
-      local bot = vim.fn.line('w$', win) - 1 + CHUNK_VIEWPORT_MARGIN
+      -- Not line('w0', win): it scrolls a window whose cursor is off its screen.
+      local info = vim.fn.getwininfo(win)[1]
+      local top = math.max(0, info.topline - 1 - CHUNK_VIEWPORT_MARGIN)
+      local bot = info.botline - 1 + CHUNK_VIEWPORT_MARGIN
       ranges[#ranges + 1] = { top, bot }
     end
   end
