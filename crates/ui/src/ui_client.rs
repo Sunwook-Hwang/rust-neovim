@@ -9,24 +9,25 @@ use crate::{
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{ffi::c_void, ptr};
+use std::ffi::CString;
 
 /// Safe Rust runtime state for UI client TUI/restart bookkeeping, replacing all 7 raw `SyncCell`
 /// globals in `ui_client_retired.rs`.
 struct UiClientState {
     tui_width: i32,
     tui_height: i32,
-    tui_term: *mut u8,
+    tui_term: CString,
     tui_rgb: bool,
     restart_args: ApiArray,
     restart_pending: bool,
 }
 
 impl UiClientState {
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
             tui_width: 0,
             tui_height: 0,
-            tui_term: c"".as_ptr().cast_mut().cast(),
+            tui_term: CString::default(),
             tui_rgb: false,
             restart_args: ApiArray {
                 size: 0,
@@ -42,18 +43,18 @@ impl UiClientState {
         self.tui_height = height;
     }
 
-    fn set_started(&mut self, width: i32, height: i32, term: *mut u8, rgb: bool) {
+    fn set_started(&mut self, width: i32, height: i32, term: CString, rgb: bool) {
         self.tui_width = width;
         self.tui_height = height;
         self.tui_term = term;
         self.tui_rgb = rgb;
     }
 
-    fn attach_params(&self) -> (i32, i32, *const u8, bool) {
+    fn attach_params(&self) -> (i32, i32, CString, bool) {
         (
             self.tui_width,
             self.tui_height,
-            self.tui_term.cast_const(),
+            self.tui_term.clone(),
             self.tui_rgb,
         )
     }
@@ -85,7 +86,7 @@ impl UiClientState {
 }
 
 std::thread_local! {
-    static CLIENT_STATE: RefCell<UiClientState> = const { RefCell::new(UiClientState::new()) };
+    static CLIENT_STATE: RefCell<UiClientState> = RefCell::new(UiClientState::new());
 }
 
 #[inline]
@@ -534,14 +535,8 @@ pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
         let tcp = !crate::event::socket::reovim_event_socket_socket_address_tcp_host_end(address)
             .is_null();
         let reader = empty_callback_reader();
-        let channel = crate::event::channel::reovim_channel_channel_connect(
-            tcp,
-            address,
-            true,
-            &reader,
-            50,
-            &mut err,
-            ptr::null_mut(),
+        let channel = crate::event::channel::retired::channel_connect(
+            tcp, address, true, reader, 50, &mut err,
         );
         if *err != 0 {
             retired::reovim_ui_client_log(1, address, err, 0);
@@ -551,7 +546,7 @@ pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
         }
         reovim_base::editor_globals::set_ui_client_channel_id(channel);
         let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
-        attach(width, height, term, rgb);
+        attach(width, height, term.as_ptr().cast(), rgb);
         retired::reovim_ui_client_log(3, address, ptr::null(), channel);
         reovim_base::allocation::ops::free(address.cast());
     }
@@ -571,21 +566,15 @@ fn restart() {
                     .is_null();
             let mut err = c"".as_ptr().cast();
             let reader = empty_callback_reader();
-            let channel = crate::event::channel::reovim_channel_channel_connect(
-                tcp,
-                address,
-                true,
-                &reader,
-                50,
-                &mut err,
-                ptr::null_mut(),
+            let channel = crate::event::channel::retired::channel_connect(
+                tcp, address, true, reader, 50, &mut err,
             );
             if *err != 0 {
                 retired::reovim_ui_client_log(2, address, err, 0);
             } else {
                 reovim_base::editor_globals::set_ui_client_channel_id(channel);
                 let (width, height, term, rgb) = with_client_state(|s| s.attach_params());
-                attach(width, height, term, rgb);
+                attach(width, height, term.as_ptr().cast(), rgb);
                 retired::reovim_ui_client_log(4, address, ptr::null(), channel);
             }
         }
@@ -603,8 +592,8 @@ fn run() -> ! {
             term,
             rgb,
         } = crate::tui::start();
+        attach(width, height, term.as_ptr().cast(), rgb);
         with_client_state(|s| s.set_started(width, height, term, rgb));
-        attach(width, height, term.cast_const(), rgb);
         if crate::environment::reovim_os_env_exists(c"__NVIM_TEST_LOG".as_ptr().cast(), true) {
             retired::reovim_ui_client_log(5, ptr::null(), ptr::null(), 0);
         }
@@ -698,7 +687,7 @@ mod tests {
         let mut s = UiClientState::new();
         assert!(s.take_pending_restart().is_none());
 
-        s.set_started(120, 40, c"xterm-256color".as_ptr().cast_mut().cast(), true);
+        s.set_started(120, 40, c"xterm-256color".to_owned(), true);
         assert_eq!(s.attach_params().0, 120);
         assert_eq!(s.attach_params().1, 40);
         assert!(s.attach_params().3);

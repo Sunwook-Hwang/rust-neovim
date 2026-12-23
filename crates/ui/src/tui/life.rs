@@ -31,7 +31,7 @@ const SIGSTOP: i32 = 19;
 pub(crate) struct Started {
     pub(crate) width: i32,
     pub(crate) height: i32,
-    pub(crate) term: *mut u8,
+    pub(crate) term: CString,
     pub(crate) rgb: bool,
 }
 
@@ -105,7 +105,7 @@ impl Tui {
         Started {
             width: self.width,
             height: self.height,
-            term: self.term.as_ptr().cast_mut().cast(),
+            term: self.term.clone(),
             rgb: self.rgb,
         }
     }
@@ -242,8 +242,8 @@ impl Tui {
             term,
             rgb,
         } = self.started();
-        // SAFETY: `term` is this TUI's terminal name, copied by the request.
-        unsafe { reovim_ui_client_attach(width, height, term, rgb) };
+        // SAFETY: `term` lives through the call, which copies it into the request.
+        unsafe { reovim_ui_client_attach(width, height, term.as_ptr().cast(), rgb) };
     }
 }
 
