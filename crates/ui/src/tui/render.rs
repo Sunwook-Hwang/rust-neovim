@@ -60,6 +60,13 @@ impl Tui {
             self.url = -1i32;
             self.print_attr_id = -1i32;
         }
+        if row >= self.grid.height || col >= self.grid.width {
+            // The cursor of a screen that was larger: the terminal stops at its edge, so where the
+            // cursor is now is not known and the next move must be absolute.
+            self.terminfo_print_num(Cap::CursorAddress, row, col, 0);
+            self.grid.row = -1;
+            return;
+        }
         if row == 0 && col == 0 {
             self.terminfo_out(Cap::CursorHome);
             self.move_to(row, col);
