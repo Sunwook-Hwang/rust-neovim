@@ -2,20 +2,16 @@
 use super::*;
 use crate::{
     value::abi_types::Exarg,
-    value::{Dict, Value},
+    value::{Dict, List, Value, ValueMut, ValueRef},
 };
+use reovim_base::live_state;
 fn number(tv: &Value) -> i32 {
     tv.get_number(None) as i32
 }
 
-fn string(tv: &Value, buf: &mut [u8; 65]) -> *const u8 {
-    // SAFETY: `tv` is a live `Value` and `buf` is a 65-byte scratch buffer (`NUMBUFLEN`).
-    let s = unsafe { value::reovim_tv_get_string_buf_chk(tv, buf.as_mut_ptr()) };
-    if s.is_null() {
-        crate::value::host::empty()
-    } else {
-        s
-    }
+/// The string form of `tv`; empty after a type error was reported.
+fn string<'b>(tv: &'b Value, buf: &'b mut [u8; 65]) -> &'b [u8] {
+    ValueRef::from_value(tv).str_bytes(buf).unwrap_or(b"")
 }
 
 fn dict_value<'d>(dict: Option<&'d Dict>, key: &[u8]) -> Option<&'d Value> {
@@ -39,35 +35,62 @@ fn is_ex_match_none(arg: &[u8]) -> bool {
         }
 }
 
-pub(crate) fn matchadd_dict_arg(
-    tv: &Value,
-    conceal: &mut *const u8,
-    conceal_buf: &mut [u8; 65],
-    window: &mut WindowRef,
-) -> bool {
-    if tv.kind != 5 {
-        report_match_error(MatchError::DictRequired, MatchErrorArg::Plain);
-        return false;
-    }
-    let dict = tv.as_dict();
-    if let Some(conceal_arg) = dict_value(dict, b"conceal") {
-        *conceal = string(conceal_arg, conceal_buf);
-    }
-    let Some(window_arg) = dict_value(dict, b"window") else {
-        return true;
-    };
-    // SAFETY: `window_arg` is a live `Value`; `find_win_by_nr_or_id` only reads it.
-    let found =
-        unsafe { value::window::reovim_find_win_by_nr_or_id(ptr::from_ref(window_arg).cast_mut()) };
-    match WindowRef::from_raw(found) {
-        Some(w) => {
-            *window = w;
-            true
+/// The arguments that `matchadd()` and `matchaddpos()` take after the pattern or the positions.
+struct MatchOptions<'w> {
+    priority: i32,
+    id: i32,
+    conceal: i32,
+    window: LiveWindowMut<'w>,
+}
+
+impl MatchOptions<'_> {
+    /// `[priority [, id [, dict]]]`; `None` after an error was reported.
+    fn parse(args: &[Value]) -> Option<Self> {
+        let mut options = Self {
+            priority: 10,
+            id: -1,
+            conceal: 0,
+            window: live_state::current_window_mut()?,
+        };
+        let mut given = args.iter().take_while(|arg| arg.kind != 0);
+        let mut error = false;
+        if let Some(priority) = given.next() {
+            options.priority = priority.get_number(Some(&mut error)) as i32;
         }
-        None => {
-            report_match_error(MatchError::InvalidWindow, MatchErrorArg::Plain);
-            false
+        if let Some(id) = given.next() {
+            options.id = id.get_number(Some(&mut error)) as i32;
         }
+        if let Some(dict) = given.next() {
+            options.apply_dict(dict)?;
+        }
+        (!error).then_some(options)
+    }
+
+    /// The `conceal` and `window` keys; `None` after an error was reported.
+    fn apply_dict(&mut self, tv: &Value) -> Option<()> {
+        if tv.kind != 5 {
+            report_match_error(MatchError::DictRequired, MatchErrorArg::Plain);
+            return None;
+        }
+        let dict = tv.as_dict();
+        if let Some(conceal) = dict_value(dict, b"conceal") {
+            self.conceal = conceal_char(string(conceal, &mut [0u8; 65]));
+        }
+        if let Some(window) = dict_value(dict, b"window") {
+            // SAFETY: `window` is a live `Value` that is only read; a non-null result is a live
+            // window on the main editor thread.
+            let found = unsafe {
+                LiveWindowMut::from_raw(value::window::reovim_find_win_by_nr_or_id(
+                    ptr::from_ref(window).cast_mut(),
+                ))
+            };
+            let Some(found) = found else {
+                report_match_error(MatchError::InvalidWindow, MatchErrorArg::Plain);
+                return None;
+            };
+            self.window = found;
+        }
+        Some(())
     }
 }
 
@@ -135,279 +158,194 @@ fn match_info_dict(item: &Item) -> value::DictMut<'static> {
     dict
 }
 
+/// One `setmatches()` entry whose required keys were checked.
+struct SavedMatch<'a> {
+    dict: &'a Dict,
+    group: &'a Value,
+    priority: &'a Value,
+    id: &'a Value,
+}
+
+impl<'a> SavedMatch<'a> {
+    fn check(dict: &'a Dict) -> Option<Self> {
+        let group = dict.find_value(b"group")?;
+        if dict.find_value(b"pattern").is_none() {
+            dict.find_value(b"pos1")?;
+        }
+        Some(Self {
+            dict,
+            group,
+            priority: dict.find_value(b"priority")?,
+            id: dict.find_value(b"id")?,
+        })
+    }
+
+    /// The values of `pos1` to `pos8`, up to the first missing key; `None` when one is not a List.
+    fn positions(&self) -> Option<Vec<TypvalRef<'a>>> {
+        (1..9)
+            .map_while(|i| self.dict.find_value(&position_key(i)))
+            .map(|pos| (pos.kind == 4).then(|| TypvalRef::from_ref(pos)))
+            .collect()
+    }
+}
+
+/// The entries of the `setmatches()` list; `None` after an error was reported.
+fn saved_matches(list: Option<&List>) -> Option<Vec<SavedMatch<'_>>> {
+    let mut saved = Vec::new();
+    let entries = list
+        .into_iter()
+        .flat_map(|list| ListRef::from_ref(list).iter());
+    for (index, entry) in (0i64..).zip(entries) {
+        let Some(dict) = entry.as_raw().as_dict() else {
+            report_match_error(MatchError::ListItemNotDict, MatchErrorArg::Number(index));
+            return None;
+        };
+        let Some(entry) = SavedMatch::check(dict) else {
+            report_match_error(MatchError::ListItemMissingKey, MatchErrorArg::Number(index));
+            return None;
+        };
+        saved.push(entry);
+    }
+    Some(saved)
+}
+
 pub(crate) fn f_setmatches(args: &mut [Value], ret: &mut Value) {
     let window = optional_window(args, 1);
-    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
-    unsafe {
-        ret.data.number = -1;
-        let Some(arg0) = args.first() else {
-            return;
+    let mut ret = ValueMut::from_value(ret);
+    ret.set_number(-1);
+    let Some(list) = args.first() else {
+        return;
+    };
+    if list.kind != 4 {
+        report_match_error(MatchError::ListRequired, MatchErrorArg::Plain);
+        return;
+    }
+    let Some(mut window) = window else {
+        return;
+    };
+    let Some(saved) = saved_matches(list.as_list()) else {
+        return;
+    };
+    clear_matches(&mut window);
+    let mut failed = false;
+    for entry in saved {
+        let pattern = entry.dict.find_value(b"pattern");
+        let positions = match pattern {
+            Some(_) => Vec::new(),
+            None => match entry.positions() {
+                Some(positions) => positions,
+                None => return,
+            },
         };
-        if arg0.kind != 4 {
-            report_match_error(MatchError::ListRequired, MatchErrorArg::Plain);
-            return;
-        }
-        let Some(mut window) = window else {
-            return;
+        let (mut group_buf, mut pattern_buf) = ([0u8; 65], [0u8; 65]);
+        let group = string(entry.group, &mut group_buf);
+        let priority = ValueRef::from_value(entry.priority).number_or_zero() as i32;
+        let id = ValueRef::from_value(entry.id).number_or_zero() as i32;
+        let conceal = entry
+            .dict
+            .find_value(b"conceal")
+            .map_or(0, |conceal| conceal_char(string(conceal, &mut [0u8; 65])));
+        let target = match pattern {
+            Some(pattern) => MatchTarget::Pattern(string(pattern, &mut pattern_buf)),
+            None => MatchTarget::Positions(positions),
         };
-        let list = arg0.data.list;
-        let mut li = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
-        let mut index = 0;
-        while !li.is_null() {
-            let tv = &(*li).value;
-            if tv.kind != 5 || tv.data.dict.is_null() {
-                report_match_error(MatchError::ListItemNotDict, MatchErrorArg::Number(index));
-                return;
-            }
-            let dict = tv.data.dict.as_ref();
-            if dict_value(dict, b"group").is_none()
-                || (dict_value(dict, b"pattern").is_none() && dict_value(dict, b"pos1").is_none())
-                || dict_value(dict, b"priority").is_none()
-                || dict_value(dict, b"id").is_none()
-            {
-                report_match_error(MatchError::ListItemMissingKey, MatchErrorArg::Number(index));
-                return;
-            }
-            index += 1;
-            li = (*li).next;
-        }
-        clear_matches(&mut window);
-        let mut failed = false;
-        let mut positions: *mut List = ptr::null_mut();
-        li = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
-        while !li.is_null() {
-            let dict = (*li).value.data.dict;
-            let dict_ref = dict.as_ref();
-            let mut i = 0;
-            if dict_value(dict_ref, b"pattern").is_none() {
-                if positions.is_null() {
-                    positions = value::reovim_tv_list_alloc(9)
-                }
-                i = 1;
-                while i < 9 {
-                    let Some(pos) = dict_value(dict_ref, &position_key(i)) else {
-                        break;
-                    };
-                    if pos.kind != 4 {
-                        return;
-                    }
-                    value::reovim_tv_list_append_tv(positions, pos);
-                    (*positions).refs += 1;
-                    i += 1;
-                }
-            }
-            let mut group_buf = [0u8; 65];
-            let group = value::reovim_tv_dict_get_string_buf(
-                dict,
-                c"group".as_ptr().cast(),
-                group_buf.as_mut_ptr(),
-            );
-            let group_cstr = CStr::from_ptr(group.cast());
-            let priority =
-                value::reovim_tv_dict_get_number_def(dict, c"priority".as_ptr().cast(), 0) as i32;
-            let id = value::reovim_tv_dict_get_number_def(dict, c"id".as_ptr().cast(), 0) as i32;
-            let mut conceal_buf = [0u8; 65];
-            let conceal = dict_value(dict_ref, b"conceal")
-                .map(|conceal_arg| CStr::from_ptr(string(conceal_arg, &mut conceal_buf).cast()));
-            if i == 0 {
-                let mut pattern_buf = [0u8; 65];
-                let text = value::reovim_tv_dict_get_string_buf(
-                    dict,
-                    c"pattern".as_ptr().cast(),
-                    pattern_buf.as_mut_ptr(),
-                );
-                let text_cstr = CStr::from_ptr(text.cast());
-                if match_add(
-                    &mut window,
-                    group_cstr,
-                    Some(text_cstr),
-                    priority,
-                    id,
-                    None,
-                    conceal,
-                ) != id
-                {
-                    failed = true
-                }
-            } else {
-                if match_add(
-                    &mut window,
-                    group_cstr,
-                    None,
-                    priority,
-                    id,
-                    positions.as_mut(),
-                    conceal,
-                ) != id
-                {
-                    failed = true
-                }
-                value::reovim_tv_list_unref(positions);
-                positions = ptr::null_mut()
-            }
-            li = (*li).next;
-        }
-        if !failed {
-            ret.data.number = 0
-        }
+        failed |= match_add(&mut window, group, target, priority, id, conceal) != id;
+    }
+    if !failed {
+        ret.set_number(0);
     }
 }
 
 pub(crate) fn f_matchadd(args: &[Value], ret: &mut Value) {
-    ret.data.number = -1;
-    let (Some(arg0), Some(arg1)) = (args.first(), args.get(1)) else {
+    let mut ret = ValueMut::from_value(ret);
+    ret.set_number(-1);
+    let [group, pattern, rest @ ..] = args else {
         return;
     };
-    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
-    unsafe {
-        let mut group_buf = [0u8; 65];
-        let mut pattern_buf = [0u8; 65];
-        let name = value::reovim_tv_get_string_buf_chk(arg0, group_buf.as_mut_ptr());
-        let pattern = value::reovim_tv_get_string_buf_chk(arg1, pattern_buf.as_mut_ptr());
-        if name.is_null() || pattern.is_null() {
-            return;
-        }
-        let mut conceal_buf = [0u8; 65];
-        let (mut priority, mut id, mut error, mut conceal) = (10, -1, false, ptr::null());
-        let mut window = WindowRef::from_raw_unchecked(*current_window());
-        if let Some(arg2) = args.get(2)
-            && arg2.kind != 0
-        {
-            priority = value::reovim_tv_get_number_chk(arg2, &mut error) as i32;
-            if let Some(arg3) = args.get(3)
-                && arg3.kind != 0
-            {
-                id = value::reovim_tv_get_number_chk(arg3, &mut error) as i32;
-                if let Some(arg4) = args.get(4)
-                    && arg4.kind != 0
-                    && !matchadd_dict_arg(arg4, &mut conceal, &mut conceal_buf, &mut window)
-                {
-                    return;
-                }
-            }
-        }
-        if error {
-            return;
-        }
-        if (1..=3).contains(&id) {
-            report_match_error(
-                MatchError::ReservedIdMatchAdd,
-                MatchErrorArg::Number(id as i64),
-            );
-            return;
-        }
-        let conceal_cstr = (!conceal.is_null()).then(|| CStr::from_ptr(conceal.cast()));
-        ret.data.number = match_add(
-            &mut window.as_live_mut(),
-            CStr::from_ptr(name.cast()),
-            Some(CStr::from_ptr(pattern.cast())),
-            priority,
-            id,
-            None,
-            conceal_cstr,
-        ) as i64;
+    let (mut group_buf, mut pattern_buf) = ([0u8; 65], [0u8; 65]);
+    let group = ValueRef::from_value(group).str_bytes(&mut group_buf);
+    let pattern = ValueRef::from_value(pattern).str_bytes(&mut pattern_buf);
+    let (Some(group), Some(pattern)) = (group, pattern) else {
+        return;
+    };
+    let Some(MatchOptions {
+        priority,
+        id,
+        conceal,
+        mut window,
+    }) = MatchOptions::parse(rest)
+    else {
+        return;
+    };
+    if (1..=3).contains(&id) {
+        report_match_error(
+            MatchError::ReservedIdMatchAdd,
+            MatchErrorArg::Number(i64::from(id)),
+        );
+        return;
     }
+    let target = MatchTarget::Pattern(pattern);
+    let added = match_add(&mut window, group, target, priority, id, conceal);
+    ret.set_number(i64::from(added));
 }
 
 pub(crate) fn f_matchaddpos(args: &[Value], ret: &mut Value) {
-    ret.data.number = -1;
-    let (Some(arg0), Some(arg1)) = (args.first(), args.get(1)) else {
+    let mut ret = ValueMut::from_value(ret);
+    ret.set_number(-1);
+    let [group, positions, rest @ ..] = args else {
         return;
     };
-    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let name = value::reovim_tv_get_string_buf_chk(arg0, buf.as_mut_ptr());
-        if name.is_null() {
-            return;
-        }
-        if arg1.kind != 4 {
-            report_match_error(MatchError::MatchAddPosListArg, MatchErrorArg::Plain);
-            return;
-        }
-        let positions = arg1.data.list;
-        if positions.is_null() || (*positions).len == 0 {
-            return;
-        }
-        let mut conceal_buf = [0u8; 65];
-        let (mut priority, mut id, mut error, mut conceal) = (10, -1, false, ptr::null());
-        let mut window = WindowRef::from_raw_unchecked(*current_window());
-        if let Some(arg2) = args.get(2)
-            && arg2.kind != 0
-        {
-            priority = value::reovim_tv_get_number_chk(arg2, &mut error) as i32;
-            if let Some(arg3) = args.get(3)
-                && arg3.kind != 0
-            {
-                id = value::reovim_tv_get_number_chk(arg3, &mut error) as i32;
-                if let Some(arg4) = args.get(4)
-                    && arg4.kind != 0
-                    && !matchadd_dict_arg(arg4, &mut conceal, &mut conceal_buf, &mut window)
-                {
-                    return;
-                }
-            }
-        }
-        if error {
-            return;
-        }
-        if id == 1 || id == 2 {
-            report_match_error(
-                MatchError::ReservedIdMatchAddPos,
-                MatchErrorArg::Number(id as i64),
-            );
-            return;
-        }
-        let conceal_cstr = (!conceal.is_null()).then(|| CStr::from_ptr(conceal.cast()));
-        ret.data.number = match_add(
-            &mut window.as_live_mut(),
-            CStr::from_ptr(name.cast()),
-            None,
-            priority,
-            id,
-            positions.as_mut(),
-            conceal_cstr,
-        ) as i64;
+    let mut group_buf = [0u8; 65];
+    let Some(group) = ValueRef::from_value(group).str_bytes(&mut group_buf) else {
+        return;
+    };
+    if positions.kind != 4 {
+        report_match_error(MatchError::MatchAddPosListArg, MatchErrorArg::Plain);
+        return;
     }
+    let Some(list) = positions.as_list().filter(|list| list.len != 0) else {
+        return;
+    };
+    let Some(MatchOptions {
+        priority,
+        id,
+        conceal,
+        mut window,
+    }) = MatchOptions::parse(rest)
+    else {
+        return;
+    };
+    if id == 1 || id == 2 {
+        report_match_error(
+            MatchError::ReservedIdMatchAddPos,
+            MatchErrorArg::Number(i64::from(id)),
+        );
+        return;
+    }
+    let target = MatchTarget::Positions(ListRef::from_ref(list).iter().collect());
+    let added = match_add(&mut window, group, target, priority, id, conceal);
+    ret.set_number(i64::from(added));
 }
 
 pub(crate) fn f_matcharg(args: &[Value], ret: &mut Value) {
     let Some(arg0) = args.first() else {
         return;
     };
-    // SAFETY: `args` is a valid `UNKNOWN`-terminated `argvars` slice and `ret` is a live return `Value`.
-    unsafe {
-        let id = number(arg0);
-        let valid = (1..=3).contains(&id);
-        value::reovim_tv_list_alloc_ret(ret, if valid { 2 } else { 0 });
-        if valid {
-            let window = WindowRef::from_raw_unchecked(*current_window()).as_live();
-            let list = ret.data.list;
-            if let Some(item) = get_match(window, id) {
-                value::reovim_tv_list_append_string(
-                    list,
-                    boundary::reovim_group_syn_id2name(item.group),
-                    -1,
-                );
-                let pattern = item
-                    .pattern
-                    .as_ref()
-                    .map_or(ptr::null(), |p| p.as_ptr().cast());
-                value::reovim_tv_list_append_string(list, pattern, -1)
-            } else {
-                value::reovim_tv_list_append_string(list, ptr::null(), 0);
-                value::reovim_tv_list_append_string(list, ptr::null(), 0)
-            }
-        }
+    let id = number(arg0);
+    let valid = (1..=3).contains(&id);
+    let mut ret = ValueMut::from_value(ret);
+    let Some(mut out) = ret.alloc_list(if valid { 2 } else { 0 }) else {
+        return;
+    };
+    if !valid {
+        return;
     }
+    let item = live_state::current_window().and_then(|window| get_match(window, id));
+    out.append_bytes(&item.map_or(Vec::new(), |item| group_name(item.group)));
+    out.append_bytes(
+        item.and_then(|item| item.pattern.as_ref())
+            .map_or(b"", |pattern| pattern.to_bytes()),
+    );
 }
 
 pub(crate) fn f_matchdelete(args: &mut [Value], ret: &mut Value) {
@@ -486,23 +424,17 @@ pub(crate) fn ex_match(e: &mut Exarg) {
                 }
                 match_add(
                     &mut curwin,
-                    &owned_text(&text[..split]),
-                    Some(&owned_text(&text[delimiter_at + 1..end])),
+                    &text[..split],
+                    MatchTarget::Pattern(&text[delimiter_at + 1..end]),
                     10,
                     id,
-                    None,
-                    None,
+                    0,
                 );
             }
             end
         };
         e.nextcmd = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(arg.add(end));
     }
-}
-
-/// NUL-terminated copy of a slice of NUL-free argument text.
-fn owned_text(bytes: &[u8]) -> CString {
-    CString::new(bytes).expect("argument text has no interior NUL")
 }
 
 #[cfg(test)]

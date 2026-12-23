@@ -4,6 +4,7 @@ use super::vterm::{
     state::{Prop, PropValue},
 };
 use super::*;
+use crate::event_args::ApiValue;
 use crate::{
     allocation::xfree,
     api::{converter::vim_to_object, helpers::api_free_object},
@@ -117,8 +118,8 @@ unsafe extern "C" fn reovim_terminal_get_config_string(buf: Terminal, key: *cons
             }
             // Copy strings so nested values and the selected name have independent ownership.
             let value = vim_to_object(&mut (*item).value, None, false);
-            if value.kind == 4 {
-                return value.data.string.data;
+            if let Some(ApiValue::String(text)) = ApiValue::decode(&value) {
+                return text.data;
             }
             api_free_object(value);
             if value.kind != 0 {

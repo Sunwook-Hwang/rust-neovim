@@ -10,18 +10,6 @@ fn get_cstr<'a>(tv: TypvalRef<'a>, buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
     Some(unsafe { CStr::from_ptr(ptr.cast()) })
 }
 
-fn as_dict<'a>(tv: TypvalRef<'a>) -> Option<&'a Dict> {
-    let ptr = tv.as_dict_ptr()?;
-    // SAFETY: `tv` is a live `DICT` value outliving `'a`, so non-null `ptr` points to a valid `Dict`.
-    Some(unsafe { &*ptr })
-}
-
-fn as_list<'a>(tv: TypvalRef<'a>) -> Option<&'a List> {
-    let ptr = tv.as_list_ptr()?;
-    // SAFETY: `tv` is a live `LIST` value outliving `'a`, so non-null `ptr` points to a valid `List`.
-    Some(unsafe { &*ptr })
-}
-
 fn resolve_buffer_arg(tv: &mut Value) -> Option<BufferRef> {
     // SAFETY: `tv` is a live `Value` reference on the main editor thread.
     unsafe { BufferRef::from_raw(buffer(tv)) }
@@ -78,7 +66,7 @@ fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&D
     if !valid {
         return None;
     }
-    Some(as_dict(arg_ref))
+    Some(arg_ref.as_raw().as_dict())
 }
 
 fn append_sign_info_dicts(out: &mut value::ListMut<'_>, name: Option<&[u8]>) {
@@ -99,7 +87,7 @@ fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&Dict>) -
         report_plain_error(SignError::ListRequired);
         return;
     }
-    append_dict_results(as_list(arg0), &mut out, f);
+    append_dict_results(arg0.as_raw().as_list(), &mut out, f);
 }
 
 /// Appends `f(dict)` for each `Dict` item of `list` to `out`; any other item reports E715 and
@@ -114,7 +102,7 @@ fn append_dict_results(
     };
     for tv in ListRef::from_ref(list).iter() {
         let result = if tv.kind() == TypvalKind::Dict {
-            f(as_dict(tv))
+            f(tv.as_raw().as_dict())
         } else {
             report_plain_error(SignError::DictRequired);
             -1
@@ -130,7 +118,7 @@ pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
     let arg1 = args.get(1).map(TypvalRef::from_ref);
     if arg0.kind() == TypvalKind::List && arg1.is_none_or(|v| v.is_unknown()) {
         if let Some(mut out) = ValueMut::from_value(ret).alloc_list(-3) {
-            append_dict_results(as_list(arg0), &mut out, |dict| {
+            append_dict_results(arg0.as_raw().as_list(), &mut out, |dict| {
                 sign_define_from_dict(None, dict)
             });
         }
@@ -146,7 +134,7 @@ pub(crate) fn f_sign_define(args: &[Value], ret: &mut Value) {
     }
     let dict = arg1
         .filter(|v| v.kind() == TypvalKind::Dict)
-        .and_then(as_dict);
+        .and_then(|tv| tv.as_raw().as_dict());
     ret.data.number = i64::from(sign_define_from_dict(Some(name), dict));
 }
 
@@ -345,7 +333,7 @@ pub(crate) fn f_sign_place(args: &mut [Value], ret: &mut Value) {
     let dict = dict_slot
         .map(TypvalRef::from_ref)
         .filter(|v| !v.is_unknown())
-        .and_then(as_dict);
+        .and_then(|tv| tv.as_raw().as_dict());
     let (head, tail) = if prefix.len() >= 4 {
         let (h, t) = prefix.split_at_mut(3);
         (h, Some(&mut t[0]))
@@ -374,7 +362,7 @@ pub(crate) fn f_sign_undefine(args: &[Value], ret: &mut Value) {
     let arg1 = args.get(1).map(TypvalRef::from_ref);
     if arg0.kind() == TypvalKind::List && arg1.is_none_or(|v| v.is_unknown()) {
         if let Some(mut list_out) = ValueMut::from_value(ret).alloc_list(-3) {
-            sign_undefine_multiple(as_list(arg0), &mut list_out);
+            sign_undefine_multiple(arg0.as_raw().as_list(), &mut list_out);
         }
         return;
     }
@@ -430,7 +418,7 @@ pub(crate) fn f_sign_unplace(args: &[Value], ret: &mut Value) {
         .get(1)
         .map(TypvalRef::from_ref)
         .filter(|v| !v.is_unknown())
-        .and_then(as_dict);
+        .and_then(|tv| tv.as_raw().as_dict());
     ret.data.number = i64::from(sign_unplace_from_dict(args.first(), dict));
 }
 

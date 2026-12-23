@@ -3,7 +3,9 @@
 pub mod retired;
 #[path = "ui_upcall_exports.rs"]
 pub mod upcall_exports;
+use crate::api::helpers::{array_items, string_bytes};
 use crate::decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
+use crate::event_args::ApiValue;
 use crate::runtime_rs::uv::os;
 use core::cell::RefCell;
 use core::ffi::c_void;
@@ -1000,27 +1002,21 @@ pub unsafe extern "C" fn reovim_ui_add_cb(namespace: u32, reference: i32, extens
 /// # Safety
 /// Host references the live callback registry and UI state.
 pub use remove_callback as reovim_ui_remove_cb;
+/// The first argument of an event when it is a String: the message kind of `msg_show`.
+fn first_text(args: &ApiArray) -> Option<&[u8]> {
+    match ApiValue::decode(array_items(args).first()?)? {
+        ApiValue::String(text) => Some(string_bytes(text)),
+        _ => None,
+    }
+}
+
 /// # Safety
 /// Event and arguments follow the native event schema and remain live during dispatch.
 pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
     // SAFETY: `name` is a valid NUL-terminated C string and `args` matches the UI event schema.
     unsafe {
         let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let first_arg_kind = if name_bytes == b"msg_show" {
-            // A message without a kind has a NULL string; strequal() matches no kind then.
-            let first = (args.size > 0 && !args.items.is_null())
-                .then(|| core::slice::from_raw_parts(args.items, args.size).first())
-                .flatten();
-            match first {
-                Some(item) if !item.data.string.data.is_null() => {
-                    Some(core::ffi::CStr::from_ptr(item.data.string.data.cast()).to_bytes())
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let fast = is_fast_ui_event(name_bytes, first_arg_kind);
+        let fast = is_fast_ui_event(name_bytes, first_text(&args));
         let expression_lock = reovim_base::editor_globals::expr_map_lock();
         let text_lock = *crate::startup::globals_retired::textlock
             .get()
@@ -1048,7 +1044,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray) {
                 &mut error,
             );
             reovim_base::editor_globals::set_ui_event_ns_id(0);
-            handled |= result.kind == 1 && result.data.boolean;
+            handled |= matches!(ApiValue::decode(&result), Some(ApiValue::Boolean(true)));
             if error.kind != -1 {
                 reovim_ui_attach_error(namespace, name, error.message);
                 remove_callback(namespace, true);

@@ -5,12 +5,13 @@ use crate::{
     highlight_group::{self, boundary},
     regex::{self, MultiMatch},
     storage::memline,
-    value::{self, List},
+    value,
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use reovim_features::safe_facade::{ListRef, TypvalKind, TypvalRef};
 use reovim_state::typed_refs::{LiveWindow, LiveWindowMut, WindowRef, win};
 use std::ffi::CString;
 pub mod abi;
@@ -961,118 +962,120 @@ fn update_redraw_range(top: &mut i32, bottom: &mut i32, line: i32) {
     }
 }
 
-fn conceal_char(conceal: Option<&CStr>) -> i32 {
-    conceal.map_or(0, |c| crate::utf8::decode_with_length_slice(c.to_bytes()).1)
+fn conceal_char(conceal: &[u8]) -> i32 {
+    crate::utf8::decode_with_length_slice(conceal).1
+}
+
+/// NUL-terminated copy of a slice of NUL-free argument text.
+fn owned_text(bytes: &[u8]) -> CString {
+    CString::new(bytes).expect("argument text has no interior NUL")
+}
+
+/// What a new match selects.
+pub(crate) enum MatchTarget<'a> {
+    Pattern(&'a [u8]),
+    Positions(Vec<TypvalRef<'a>>),
+}
+
+/// What one list entry of `matchaddpos()` names.
+enum PositionEntry {
+    /// The line is not positive.
+    Skipped,
+    /// The line is good, but the column or the length is negative.
+    LineOnly(i32),
+    Full(Position),
+}
+
+/// Reads the list entry number `index`; `Err` after an error was reported.
+fn parse_position(entry: TypvalRef<'_>, index: i64) -> Result<PositionEntry, ()> {
+    let mut parts = entry
+        .as_raw()
+        .as_list()
+        .into_iter()
+        .flat_map(|list| ListRef::from_ref(list).iter());
+    let Some(first) = parts.next() else {
+        report_match_error(MatchError::EmptyListAtPos, MatchErrorArg::Number(index));
+        return Err(());
+    };
+    let number = |part: TypvalRef<'_>| part.get_number_checked().map(|n| n as i32).ok_or(());
+    let line = number(first)?;
+    if line <= 0 {
+        return Ok(PositionEntry::Skipped);
+    }
+    let col = parts.next().map_or(Ok(0), number)?;
+    if col < 0 {
+        return Ok(PositionEntry::LineOnly(line));
+    }
+    let len = parts.next().map_or(Ok(1), number)?;
+    Ok(if len < 0 {
+        PositionEntry::LineOnly(line)
+    } else {
+        PositionEntry::Full(Position { line, col, len })
+    })
 }
 
 /// `matchaddpos()` positions with the redraw range `(top, bottom)` they cover; `None`
 /// after an error was reported.
-fn parse_positions(list: &List) -> Option<(Vec<Position>, i32, i32)> {
-    let mut positions = Vec::with_capacity(list.len.max(0) as usize);
+fn parse_positions(entries: &[TypvalRef<'_>]) -> Option<(Vec<Position>, i32, i32)> {
+    let mut positions = Vec::with_capacity(entries.len());
     let (mut top, mut bottom) = (0, 0);
-    // SAFETY: `list` is a live Vimscript `List`; its items and nested lists are valid
-    // null-terminated chains on the main editor thread.
-    unsafe {
-        let mut li = list.first;
-        let mut index = 0i64;
-        while !li.is_null() {
-            let next = (*li).next;
-            let tv = &(*li).value;
-            let mut n = 0;
-            if tv.kind == 4 {
-                let sub = tv.data.list;
-                let mut entry = if sub.is_null() {
-                    ptr::null_mut()
-                } else {
-                    (*sub).first
-                };
-                if entry.is_null() {
-                    report_match_error(MatchError::EmptyListAtPos, MatchErrorArg::Number(index));
-                    return None;
-                }
-                let mut error = false;
-                n = value::reovim_tv_get_number_chk(ptr::addr_of!((*entry).value), &mut error)
-                    as i32;
-                if error {
-                    return None;
-                }
-                if n <= 0 {
-                    li = next;
-                    index += 1;
+    // nvim stores the line before it looks at the column: an entry that is then dropped stays
+    // as a whole line unless the next good entry takes its slot.
+    let mut dropped = None;
+    let whole_line = |line| Position {
+        line,
+        col: 0,
+        len: 0,
+    };
+    for (index, &entry) in (0i64..).zip(entries) {
+        let changed_line = match entry.kind() {
+            TypvalKind::List => match parse_position(entry, index).ok()? {
+                PositionEntry::Skipped => continue,
+                PositionEntry::LineOnly(line) => {
+                    dropped = Some(line);
                     continue;
                 }
-                let mut col = 0;
-                let mut len = 1;
-                entry = (*entry).next;
-                if !entry.is_null() {
-                    col = value::reovim_tv_get_number_chk(ptr::addr_of!((*entry).value), &mut error)
-                        as i32;
-                    if error {
-                        return None;
-                    }
-                    if col < 0 {
-                        li = next;
-                        index += 1;
-                        continue;
-                    }
-                    entry = (*entry).next;
-                    if !entry.is_null() {
-                        len = value::reovim_tv_get_number_chk(
-                            ptr::addr_of!((*entry).value),
-                            &mut error,
-                        ) as i32;
-                        if len < 0 {
-                            li = next;
-                            index += 1;
-                            continue;
-                        }
-                        if error {
-                            return None;
-                        }
-                    }
+                PositionEntry::Full(position) => {
+                    positions.push(position);
+                    position.line
                 }
-                positions.push(Position { line: n, col, len });
-            } else if tv.kind == 1 {
-                if tv.data.number <= 0 {
-                    li = next;
-                    index += 1;
+            },
+            TypvalKind::Number => {
+                let line = entry.as_number().unwrap_or(0);
+                if line <= 0 {
                     continue;
                 }
-                positions.push(Position {
-                    line: tv.data.number as i32,
-                    col: 0,
-                    len: 0,
-                });
-            } else {
+                positions.push(whole_line(line as i32));
+                // As in nvim, a whole-line number entry does not widen the range by its line.
+                0
+            }
+            _ => {
                 report_match_error(MatchError::ListOrNumAtPos, MatchErrorArg::Number(index));
                 return None;
             }
-            // Native whole-line number entries deliberately leave local n zero.
-            update_redraw_range(&mut top, &mut bottom, n);
-            index += 1;
-            li = next;
-        }
+        };
+        dropped = None;
+        update_redraw_range(&mut top, &mut bottom, changed_line);
     }
+    positions.extend(dropped.map(whole_line));
     Some((positions, top, bottom))
 }
 
 pub(crate) fn match_add(
     win: &mut LiveWindowMut<'_>,
-    name: &CStr,
-    pattern: Option<&CStr>,
+    name: &[u8],
+    target: MatchTarget<'_>,
     priority: i32,
     mut id: i32,
-    positions: Option<&mut List>,
-    conceal: Option<&CStr>,
+    conceal: i32,
 ) -> i32 {
-    if name.to_bytes().is_empty() || pattern.is_some_and(|p| p.to_bytes().is_empty()) {
+    if name.is_empty() || matches!(target, MatchTarget::Pattern(b"")) {
         return -1;
     }
     if id < -1 || id == 0 {
         report_match_error(MatchError::InvalidIdAdd, MatchErrorArg::Number(id as i64));
         return -1;
     }
-    let conceal_code = conceal_char(conceal);
     if id == -1 {
         id = win.read(win::NEXT_MATCH_ID);
         win.write(win::NEXT_MATCH_ID, id.wrapping_add(1));
@@ -1085,17 +1088,15 @@ pub(crate) fn match_add(
             win.write(win::NEXT_MATCH_ID, id.wrapping_add(100));
         }
     }
-    // SAFETY: `name` is a NUL-terminated group name of the given length.
-    let group = unsafe {
-        highlight_group::reovim_syn_check_group(name.as_ptr().cast(), name.to_bytes().len())
-    };
+    // SAFETY: `name` is a readable group name of the given length.
+    let group = unsafe { highlight_group::reovim_syn_check_group(name.as_ptr(), name.len()) };
     if group == 0 {
         return -1;
     }
     let mut item = Item {
         id,
         priority,
-        pattern: pattern.map(CString::from),
+        pattern: None,
         regexp: empty_multimatch(),
         positions: Vec::new(),
         position: 0,
@@ -1103,21 +1104,24 @@ pub(crate) fn match_add(
         bottom: 0,
         search: empty_search(),
         group,
-        conceal: conceal_code,
+        conceal,
     };
-    if let Some(pat) = pattern {
-        // SAFETY: `pat` is a NUL-terminated pattern; the program returned is owned by `item`.
-        item.regexp.prog = unsafe { regex::reovim_vim_regcomp(pat.as_ptr().cast(), 1) };
-        if item.regexp.prog.is_null() {
-            report_match_error(MatchError::InvalidArg2, MatchErrorArg::Text(pat));
-            return -1;
+    match target {
+        MatchTarget::Pattern(bytes) => {
+            let text = item.pattern.insert(owned_text(bytes));
+            // SAFETY: `text` is a NUL-terminated pattern; the program returned is owned by `item`.
+            item.regexp.prog = unsafe { regex::reovim_vim_regcomp(text.as_ptr().cast(), 1) };
+            if item.regexp.prog.is_null() {
+                report_match_error(MatchError::InvalidArg2, MatchErrorArg::Text(text));
+                return -1;
+            }
         }
-    }
-    if let Some(list) = positions {
-        let Some((parsed, top, bottom)) = parse_positions(list) else {
-            return -1;
-        };
-        (item.positions, item.top, item.bottom) = (parsed, top, bottom);
+        MatchTarget::Positions(entries) => {
+            let Some((parsed, top, bottom)) = parse_positions(&entries) else {
+                return -1;
+            };
+            (item.positions, item.top, item.bottom) = (parsed, top, bottom);
+        }
     }
     let redraw = if item.top != 0 {
         redraw_range_later(win.as_ref(), item.top, item.bottom);
@@ -1263,10 +1267,9 @@ mod matches_safe_tests {
         update_redraw_range(&mut top, &mut bottom, 8);
         assert_eq!((top, bottom), (3, 9));
 
-        assert_eq!(conceal_char(None), 0);
-        assert_eq!(conceal_char(Some(c"")), 0);
-        assert_eq!(conceal_char(Some(c"*")), b'*' as i32);
-        assert_eq!(conceal_char(Some(c"»")), '»' as i32);
+        assert_eq!(conceal_char(b""), 0);
+        assert_eq!(conceal_char(b"*"), b'*' as i32);
+        assert_eq!(conceal_char("»".as_bytes()), '»' as i32);
 
         let mut src = dummy_search(3, 7, false).regexp;
         src.ic = 1;
