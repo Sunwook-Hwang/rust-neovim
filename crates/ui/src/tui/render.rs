@@ -1,8 +1,9 @@
 //! Terminal cursor motion, cell widths, and region clearing.
 pub(super) mod events;
 use super::Tui;
+use crate::event::grid_row::Cell;
 use crate::{
-    grid::{controller, tui::Cell},
+    grid::controller,
     terminfo::entries::Cap,
     value::mbyte::retired::{reovim_input_unicode_property, utf_char2cells},
 };

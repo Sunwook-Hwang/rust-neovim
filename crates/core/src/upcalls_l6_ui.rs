@@ -3,6 +3,7 @@
 //! Per R1b: direct link-time `extern "C-unwind"` symbols (inlined under fat LTO, hidden from
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_ui`.
+use crate::event::unpacker::GridEvent;
 use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString, HlAttrs};
 use crate::value::abi_types::{ScreenGrid, UiClientHandler};
 use core::ffi::c_void;
@@ -11,7 +12,6 @@ type A = ApiArray;
 type O = ApiObject;
 type G = *mut ScreenGrid;
 type CV = *const c_void;
-type V = *mut c_void;
 type E = *mut ApiError;
 type U = *const u8;
 type B = bool;
@@ -27,6 +27,11 @@ pub const K_UI_MESSAGES: i32 = 4;
 /// Must be called on the editor main thread with initialized UI capabilities.
 pub unsafe extern "C" fn ui_has_messages() -> bool {
     reovim_upcall_l6u_has(K_UI_MESSAGES)
+}
+// Rust values are lent here, so the Rust ABI is used; the definition is in `reovim_ui`.
+#[cfg(not(test))]
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l6u_cl_event_raw_line(line: &GridEvent);
 }
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -115,8 +120,6 @@ unsafe extern "C-unwind" {
     pub safe fn reovim_upcall_l6u_cl_run() -> !;
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_cl_start_server(a: U, b: usize, c: *const U) -> u64;
-    #[cfg(not(test))]
-    pub fn reovim_upcall_l6u_cl_event_raw_line(a: V);
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
     #[cfg(not(test))]
@@ -231,7 +234,7 @@ mod ui_client_test_stubs {
     ) -> u64 {
         0
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_event_raw_line(_: V) {}
+    pub fn reovim_upcall_l6u_cl_event_raw_line(_: &GridEvent) {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(_: CV) -> B {
         false
     }
@@ -246,6 +249,7 @@ mod ui_client_test_stubs {
 mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
+    type V = *mut c_void;
     crate::upcall_link_test_stubs! {
         singleton reovim_upcall_l6u_count() -> *mut usize;
         reovim_upcall_l6u_ext() -> *mut B;

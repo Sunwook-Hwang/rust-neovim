@@ -1,8 +1,8 @@
 //! MessagePack streaming, RPC/redraw state and borrowed keydict decoding.
+use super::grid_row::{Cell, GridRow};
 use super::unpacker_retired::{
     EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
-    K_ERROR_TYPE_VALIDATION, grid_line_buf_attr, grid_line_buf_char, grid_line_buf_size,
-    is_grid_line_handler, is_redraw_handler, parse as mpack_parse,
+    K_ERROR_TYPE_VALIDATION, is_grid_line_handler, is_redraw_handler, parse as mpack_parse,
     parser_init as mpack_parser_init, ui_client_get_redraw_handler,
 };
 use crate::mpack::{Token, TokenData, UnpackerReader as Reader, Value, read_slice, rtoken_slice};
@@ -19,6 +19,7 @@ use crate::{
     upcalls_l6_ui::reovim_upcall_l6u_cl_ascii_runs_negotiated,
 };
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::editor_globals::grid_line_buf_size;
 const NIL: i32 = 1;
 const BOOL: i32 = 2;
 const UINT: i32 = 3;
@@ -113,18 +114,17 @@ impl Default for UiHandler {
         }
     }
 }
-#[repr(C)]
+/// A decoded `grid_line` event: grid, row and start column, then the cells.
 #[derive(Default)]
 pub struct GridEvent {
     pub args: [i32; 3],
     pub cell: i32,
     pub count: i32,
-    pub column: i32,
     pub attr: i32,
     pub clear: i32,
     pub wrap: bool,
+    pub row: GridRow,
 }
-#[repr(C)]
 pub struct Unpacker {
     pub parser: Parser,
     pub reader: Reader,
@@ -845,8 +845,7 @@ fn redraw(u: &mut Unpacker) -> bool {
     let data = u.data;
     let size = u.size;
     let g = &mut u.line;
-    // SAFETY: `u` is an initialized `Unpacker` on the main thread with valid input `data[..size]`,
-    // and `grid_line_buf_{char,attr}` hold `grid_line_buf_size()` writable elements.
+    // SAFETY: `u` is an initialized `Unpacker` on the main thread with valid input `data[..size]`.
     unsafe {
         let (parsed, _, _) = InputCursor::with_bytes(data, size, |cursor| -> Result<(), i32> {
             if u.state == 10 {
@@ -886,21 +885,12 @@ fn redraw(u: &mut Unpacker) -> bool {
                 // i32::MAX can never be satisfied, so reject it as a decode error.
                 g.count = i32::try_from(cursor.read_typed(ARRAY)?.length).map_err(|_| 2)?;
                 g.cell = 0;
-                g.column = 0;
+                g.row.start(grid_line_buf_size());
                 g.attr = -1;
                 cursor.checkpoint(&mut u.data, &mut u.size);
                 u.state = 15;
             }
             if u.state == 15 {
-                let buf_size = grid_line_buf_size();
-                let (chars, attrs) = if buf_size == 0 {
-                    (&mut [][..], &mut [][..])
-                } else {
-                    (
-                        core::slice::from_raw_parts_mut(grid_line_buf_char(), buf_size),
-                        core::slice::from_raw_parts_mut(grid_line_buf_attr(), buf_size),
-                    )
-                };
                 while g.cell != g.count {
                     assert!(g.cell < g.count);
                     let count = cursor.read_typed(ARRAY)?.length as i32;
@@ -927,30 +917,21 @@ fn redraw(u: &mut Unpacker) -> bool {
                         && reovim_upcall_l6u_cl_ascii_runs_negotiated()
                     {
                         // rvi `[text, attr, 0]` run: one printable ASCII cell per byte.
-                        let column = g.column as usize;
-                        let end = column.checked_add(len).ok_or(2)?;
-                        if end > chars.len() || !is_ascii_run {
+                        if !is_ascii_run {
                             return Err(2);
                         }
-                        for (offset, &byte) in cell_bytes.iter().enumerate() {
-                            chars[column + offset] = u32::from_ne_bytes([byte, 0, 0, 0]);
-                            attrs[column + offset] = g.attr;
-                        }
-                        g.column += len as i32;
+                        g.row.push_ascii(cell_bytes, g.attr).ok_or(2)?;
                     } else {
                         let sc = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(
                             cell_bytes.as_ptr(),
                             cell_bytes.len(),
                         );
                         if repeat > 0 {
-                            let start = g.column as usize;
-                            let end = start.checked_add(repeat as usize).ok_or(2)?;
-                            if end > chars.len() {
-                                return Err(2);
-                            }
-                            chars[start..end].fill(sc);
-                            attrs[start..end].fill(g.attr);
-                            g.column = end as i32;
+                            let cell = Cell {
+                                data: sc,
+                                attr: g.attr,
+                            };
+                            g.row.push_repeated(cell, repeat as usize).ok_or(2)?;
                         }
                     }
                     cursor.checkpoint(&mut u.data, &mut u.size);

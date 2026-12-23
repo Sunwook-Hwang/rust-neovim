@@ -1,10 +1,8 @@
 //! Apply UI grid events and repaint invalid rectangles.
+use crate::event::grid_row::Cell;
 use crate::{
     event::loop_state,
-    grid::{
-        controller::{schar_cache_clear_if_full, schar_get_ascii},
-        tui::Cell,
-    },
+    grid::controller::{schar_cache_clear_if_full, schar_get_ascii},
     highlight::HlAttrs,
     terminfo::entries::Cap,
     tui::{Tui, log},
@@ -298,13 +296,10 @@ impl Tui {
         clear: i32,
         attr: i32,
         wrap: bool,
-        cells: impl ExactSizeIterator<Item = Cell>,
+        cells: &[Cell],
     ) {
         let end = start + cells.len() as i32;
-        let line = &mut self.grid.row_slice_mut(row as usize)[start as usize..end as usize];
-        for (slot, cell) in line.iter_mut().zip(cells) {
-            *slot = cell;
-        }
+        self.grid.row_slice_mut(row as usize)[start as usize..end as usize].copy_from_slice(cells);
         if clear > end {
             self.grid.clear_chunk(row, end, clear, attr);
         }

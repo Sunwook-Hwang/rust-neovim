@@ -580,7 +580,7 @@ fn parse(ch: Channel) {
                 UnpackedKind::Redraw => {
                     if reovim_base::editor_globals::ui_client_attached() {
                         if (*p).has_line {
-                            ui_client_event_raw_line(ptr::addr_of_mut!((*p).line).cast());
+                            ui_client_event_raw_line(&(*p).line);
                             (*p).has_line = false;
                         } else if (*p).result.kind == API_ARRAY
                             && let Some(callback) = (*p).ui.function

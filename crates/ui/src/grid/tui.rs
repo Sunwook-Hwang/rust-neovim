@@ -1,21 +1,6 @@
 //! Flat Safe Rust cell storage for the terminal UI, replacing jagged C `xmalloc` row tables.
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cell {
-    pub data: u32,
-    pub attr: i32,
-}
-
-impl Cell {
-    #[inline]
-    pub const fn blank(attr: i32) -> Self {
-        Self {
-            data: u32::from_ne_bytes([b' ', 0, 0, 0]),
-            attr,
-        }
-    }
-}
+use crate::event::grid_row::Cell;
 
 #[derive(Default)]
 pub struct Grid {

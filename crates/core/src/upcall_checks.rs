@@ -909,7 +909,7 @@ const _: () = {
     check_upcall_l6_ui!(
         reovim_upcall_l6u_cl_event_raw_line,
         l6u,
-        unsafe extern "C-unwind" fn(*mut c_void)
+        fn(&crate::event::unpacker::GridEvent)
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6u_is_grid_line_handler,

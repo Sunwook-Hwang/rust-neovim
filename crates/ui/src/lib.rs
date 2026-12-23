@@ -131,9 +131,8 @@ pub mod upcall_exports {
         unsafe { ucr::ui_client_start_server(a, b, c) }
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_event_raw_line")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_event_raw_line(a: *mut c_void) {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_event_raw_line(a.cast()) }
+    pub fn reovim_upcall_l6u_cl_event_raw_line(line: &crate::event::unpacker::GridEvent) {
+        ucr::ui_client_event_raw_line(line);
     }
     #[unsafe(export_name = "reovim_upcall_l6u_is_grid_line_handler")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(

@@ -1,6 +1,7 @@
 //! UI-client controllers own sequencing and borrow RPC/TUI/OS services.
 #[path = "ui_client_retired.rs"]
 pub(crate) mod retired;
+use crate::event::unpacker::GridEvent;
 use crate::event::{channel, rpc_channel, socket, stream_host};
 use crate::{
     api::helpers::{array_items, dict_pairs, string_bytes},
@@ -11,6 +12,7 @@ use crate::{
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{ffi::c_void, ptr};
+use reovim_base::editor_globals;
 use std::ffi::{CStr, CString};
 
 /// Safe Rust runtime state for UI client TUI/restart bookkeeping, replacing all 7 raw `SyncCell`
@@ -130,16 +132,6 @@ pub(crate) fn ascii_runs_negotiated() -> bool {
     ASCII_RUNS.load(Relaxed)
 }
 pub use crate::value::abi_types::UiClientHandler as Handler;
-#[repr(C)]
-pub struct GridLine {
-    pub args: [i32; 3],
-    pub cell: i32,
-    pub cells: i32,
-    pub column: i32,
-    pub attribute: i32,
-    pub clear: i32,
-    pub wrap: bool,
-}
 fn integer(n: i64) -> ApiObject {
     ApiObject {
         kind: 2,
@@ -420,40 +412,16 @@ unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8) 
     }
 }
 fn resize(args: ApiArray) {
-    // SAFETY: Main-thread UI event handler; `args.items` is valid for `args.size` entries when non-empty.
-    unsafe {
-        let Some((width, height)) = grid_size(&args) else {
+    let Some((width, height)) = grid_size(&args) else {
+        // SAFETY: the event name is a C string literal and there is no error text.
+        unsafe {
             retired::reovim_ui_client_log(0, c"grid_resize".as_ptr().cast(), ptr::null(), 0);
-            return;
-        };
-        crate::tui::with_active(|tui| tui.grid_resize(width, height));
-        if reovim_base::editor_globals::grid_line_buf_size() < width as usize {
-            reovim_base::allocation::ops::free(
-                (*crate::startup::globals_retired::grid_line_buf_char
-                    .get()
-                    .cast::<*mut u32>())
-                .cast(),
-            );
-            reovim_base::allocation::ops::free(
-                (*crate::startup::globals_retired::grid_line_buf_attr
-                    .get()
-                    .cast::<*mut i32>())
-                .cast(),
-            );
-            reovim_base::editor_globals::set_grid_line_buf_size(width as usize);
-            *crate::startup::globals_retired::grid_line_buf_char
-                .get()
-                .cast::<*mut u32>() = reovim_base::allocation::ops::malloc(
-                reovim_base::editor_globals::grid_line_buf_size() * core::mem::size_of::<u32>(),
-            )
-            .cast();
-            *crate::startup::globals_retired::grid_line_buf_attr
-                .get()
-                .cast::<*mut i32>() = reovim_base::allocation::ops::malloc(
-                reovim_base::editor_globals::grid_line_buf_size() * core::mem::size_of::<i32>(),
-            )
-            .cast();
         }
+        return;
+    };
+    crate::tui::with_active(|tui| tui.grid_resize(width, height));
+    if editor_globals::grid_line_buf_size() < width as usize {
+        editor_globals::set_grid_line_buf_size(width as usize);
     }
 }
 fn attributes(d: ApiDict, rgb: bool) -> HlAttrs {
@@ -629,21 +597,20 @@ pub extern "C" fn reovim_ui_client_event_grid_line(args: ApiArray) {
     let _ = args;
     std::process::abort();
 }
-export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),{
-    let g=&*line;
-    let (end,clear)=raw_line_span(g.args[2],g.column,g.clear);
-    let start=g.args[2];
-    let len=(end as i32-start).max(0) as usize;
-    let chars=core::slice::from_raw_parts(*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*const u32>(),len);
-    let attrs=core::slice::from_raw_parts(*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*const i32>(),len);
-    let cells=chars.iter().zip(attrs).map(|(&data,&attr)|crate::grid::tui::Cell{data,attr});
-    crate::tui::with_active(|tui|tui.raw_line(g.args[1],start,clear as i32,g.attribute,g.wrap,cells));
-});
+/// Draw the cells that a `grid_line` event carried.
+pub fn reovim_ui_client_event_raw_line(line: &GridEvent) {
+    let [_, row, start] = line.args;
+    let cells = line.row.cells();
+    let (_, clear) = raw_line_span(start, cells.len() as i32, line.clear);
+    crate::tui::with_active(|tui| {
+        tui.raw_line(row, start, clear as i32, line.attr, line.wrap, cells)
+    });
+}
 internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),{let Some(text)=leading_text(&args) else {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;};let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size).cast();OWN_SERVER.store(false,Relaxed);retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address);reovim_base::editor_globals::set_ui_client_channel_id(u64::MAX);});
 export!(reovim_ui_client_event_restart,(args:ApiArray)->(),{let copied=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());let prev=with_client_state(|s|s.schedule_restart(copied));crate::api::incoming::reovim_api_direct_api_free_array(prev);});
 export!(safe_body reovim_ui_client_attach_to_restarted_server,()->(),{restart()});
 export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),{let Some([Arg::Int(status)])=event_args::leading(&args) else {retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;};reovim_base::editor_globals::set_ui_client_error_exit(status as i32);});
-internal!(safe reovim_ui_client_free_all_mem,()->(),{crate::tui::free_all_mem();reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*mut u32>()).cast());reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*mut i32>()).cast());});
+internal!(safe_body reovim_ui_client_free_all_mem,()->(),{crate::tui::free_all_mem();});
 pub use self::connect_event as reovim_channel_connect_callback;
 
 #[cfg(test)]

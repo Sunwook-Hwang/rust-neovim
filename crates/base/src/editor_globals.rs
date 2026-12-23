@@ -2786,7 +2786,7 @@ pub fn set_emsg_assert_fails_lnum(value: i64) {
     EMSG_ASSERT_FAILS_LNUM.store(value, Ordering::Relaxed);
 }
 
-/// Allocated length of `grid_line_buf_{char,attr}` (`grid_line_buf_size`).
+/// The most columns one `grid_line` event may fill (`grid_line_buf_size`).
 #[inline]
 pub fn grid_line_buf_size() -> usize {
     GRID_LINE_BUF_SIZE.load(Ordering::Relaxed)

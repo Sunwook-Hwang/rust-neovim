@@ -20,6 +20,7 @@ pub mod wstream;
 
 pub mod server;
 
+pub mod grid_row;
 pub mod unpacker;
 pub mod unpacker_retired;
 
