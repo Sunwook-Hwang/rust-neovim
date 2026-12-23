@@ -1,6 +1,6 @@
 //! Production callback defaults enter Rust owners without a C parent relay.
 //! Custom Host callbacks and the public Native spell ABI remain available.
-use super::{characters, dictionary, file_read, language, lookup, navigation, output, phonetic};
+use super::{characters, dictionary, language, lookup, navigation, output, phonetic};
 use crate::value::abi_types::Exarg;
 use core::{ffi::c_void, ptr};
 
@@ -48,5 +48,3 @@ direct_export!(reovim_spell_soundfold_direct,(w:*const u8)->*mut u8,phonetic::re
 
 direct!(reovim_spell_valid_file_direct,(p:*const u8)->bool,characters::reovim_spell_valid_file(p));
 direct!(reovim_spell_valid_language_direct,(p:*const u8)->bool,characters::reovim_spell_valid_language(p));
-
-direct!(reovim_spell_file_load_direct,(f:*mut u8,l:*mut u8,p:*mut super::models::Slang,s:bool)->*mut super::models::Slang,file_read::reovim_spell_file_load(f,l,p,s));

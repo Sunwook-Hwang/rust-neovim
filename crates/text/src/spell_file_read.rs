@@ -1052,12 +1052,23 @@ fn verbose_msg(fmt: &[u8], arg: &[u8]) {
     }
 }
 
-pub(crate) fn load(
-    name: &CStr,
-    lang: Option<&CStr>,
-    old: Option<&mut Slang>,
-    silent: bool,
-) -> *mut Slang {
+/// Reads the spell file `name` as language `lang`; `None` after an error message.
+pub(crate) fn read(name: &CStr, lang: Option<&CStr>, silent: bool) -> Option<Box<Slang>> {
+    let name_bytes = name.to_bytes();
+    let mut slang = dictionary::alloc_box(lang.map(CStr::to_bytes));
+    slang.set_fname_bytes(name_bytes);
+    let tail = tail_bytes(name_bytes, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
+    slang.sl_add = is_spell_add_filename(tail);
+    if read_into(name, &mut slang, silent) {
+        Some(slang)
+    } else {
+        dictionary::clear(&mut slang);
+        None
+    }
+}
+
+/// Reads the spell file `name` into `slang`, which holds no words; false after an error message.
+pub(crate) fn read_into(name: &CStr, slang: &mut Slang, silent: bool) -> bool {
     let name_bytes = name.to_bytes();
     let Some(file) = CFileGuard::open(name) else {
         if !silent {
@@ -1065,52 +1076,14 @@ pub(crate) fn load(
         } else {
             verbose_msg(b"E484: Can't open file %s", name_bytes);
         }
-        return ptr::null_mut();
+        return false;
     };
     verbose_msg(b"Reading spell file \"%s\"", name_bytes);
-
-    let mut owned_slang = if old.is_none() {
-        let mut q = dictionary::alloc_box(lang.map(CStr::to_bytes));
-        q.set_fname_bytes(name_bytes);
-        let tail = tail_bytes(name_bytes, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
-        q.sl_add = is_spell_add_filename(tail);
-        Some(q)
-    } else {
-        None
-    };
 
     let _estack = EStackGuard::push(name);
     let mut reader = Reader::read_all(file.as_ptr());
     drop(file);
-
-    let (ok, old_ptr) = match (old, owned_slang.as_deref_mut()) {
-        (Some(existing), _) => {
-            let ok = contents(&mut reader, existing, name);
-            (ok, Some(core::ptr::from_mut(existing)))
-        }
-        (None, Some(owned)) => (contents(&mut reader, owned, name), None),
-        (None, None) => unreachable!(),
-    };
-
-    if let Some(mut owned) = owned_slang {
-        if ok {
-            if lang.is_some() {
-                owned.sl_next = dictionary::first_lang_get();
-                let raw = Box::into_raw(owned);
-                dictionary::first_lang_set(raw);
-                raw
-            } else {
-                Box::into_raw(owned)
-            }
-        } else {
-            dictionary::clear(&mut owned);
-            ptr::null_mut()
-        }
-    } else if ok {
-        old_ptr.unwrap_or(ptr::null_mut())
-    } else {
-        ptr::null_mut()
-    }
+    contents(&mut reader, slang, name)
 }
 /// Pure Safe Rust check for whether a byte terminates a SAL rule's leading characters.
 pub const fn is_sal_lead_terminator(c: i32) -> bool {
@@ -1125,27 +1098,6 @@ pub const fn is_comprule_meta(c: i32) -> bool {
 /// Pure Safe Rust check for whether a spell filename tail denotes an `.add.spl` user wordlist.
 pub fn is_spell_add_filename(tail: &[u8]) -> bool {
     tail.windows(8).any(|w| w == b".add.spl")
-}
-
-/// # Safety
-/// Native passes NUL-terminated `f`, optional `l`, and optional live `p`.
-pub unsafe extern "C-unwind" fn reovim_spell_file_load(
-    f: *mut u8,
-    l: *mut u8,
-    p: *mut Slang,
-    s: bool,
-) -> *mut Slang {
-    // SAFETY: Caller satisfies `load`'s pointer contracts.
-    unsafe {
-        let name = CStr::from_ptr(f.cast());
-        let lang = (!l.is_null()).then(|| CStr::from_ptr(l.cast()));
-        let old = (!p.is_null()).then(|| &mut *p);
-        let loaded = load(name, lang, old, s);
-        if loaded.is_null() && !l.is_null() {
-            *l = 0;
-        }
-        loaded
-    }
 }
 
 #[cfg(test)]

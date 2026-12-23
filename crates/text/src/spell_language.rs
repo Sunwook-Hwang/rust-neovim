@@ -4,9 +4,9 @@ use crate::upcalls::reovim_upcall_l3_same_file_nonunix as same_file_nonunix;
 use crate::{
     spell_affix::{FormatArg, smsg_fmt},
     spell_characters::{self as characters, is_valid_language},
-    spell_dictionary::{self as dictionary, SpellFile},
-    spell_lookup::cstr_prefix_eq,
-    spell_models::{Language, Slang},
+    spell_dictionary as dictionary,
+    spell_files::{self, SpellFile},
+    spell_models::Slang,
     spell_output::case_equal,
     spell_window::SpellBlock,
     upcalls::{
@@ -72,6 +72,10 @@ pub fn same_file(a: Option<&CStr>, b: Option<&CStr>) -> bool {
         unsafe { same_file_nonunix(expanded.as_ptr(), b.as_ptr().cast()) }
     }
 }
+/// `slang` was read from `path`.
+pub(crate) fn is_from(slang: &Slang, path: &CStr) -> bool {
+    same_file(Some(path), slang.fname_cstr())
+}
 // snprintf's fixed literal/%s output, preserving raw bytes and capacity-1 truncation.
 pub fn join(out: &mut [u8], parts: &[&[u8]]) {
     if out.is_empty() {
@@ -102,11 +106,14 @@ impl LoadState<'_> {
             self.failed = true;
             return false;
         };
-        if self.nobreak && file.get().sl_add {
-            file.set_nobreak();
-        } else if file.get().sl_nobreak {
-            self.nobreak = true;
-        }
+        let nobreak = self.nobreak;
+        let has_nobreak = file.change(|slang| {
+            if nobreak && slang.sl_add {
+                slang.sl_nobreak = true;
+            }
+            slang.sl_nobreak
+        });
+        self.nobreak |= has_nobreak.unwrap_or(false);
         self.loaded = true;
         true
     }
@@ -337,10 +344,11 @@ fn next_part(list: &mut &[u8], out: &mut [u8]) -> usize {
     len
 }
 
-fn has_spl_extension(name: &CStr) -> bool {
-    let name = name.to_bytes_with_nul();
+/// `name` ends with its NUL.
+fn has_spl_extension(name: &[u8]) -> bool {
     // SAFETY: both arguments are NUL-terminated.
     name.len() > 5
+        && name.last() == Some(&0)
         && unsafe { fnamecmp(name[name.len() - 5..].as_ptr(), c".spl".as_ptr().cast()) } == 0
 }
 
@@ -370,19 +378,32 @@ impl Collector {
         }
     }
 
-    fn add(&mut self, window: LiveWindow<'_>, file: SpellFile, region: i32) {
+    /// Adds `file`; returns whether its language has no word breaks.
+    fn add(&mut self, window: LiveWindow<'_>, file: SpellFile, region: i32) -> bool {
         self.languages.push((file, region));
-        if let Some(midword) = file.get().sl_midword.as_deref() {
-            // Looked up each time: an autocommand can have given the window another block.
-            SpellBlock::of_window(window).add_midwords(midword);
-        }
+        let nobreak = file.read(|slang| {
+            if let Some(midword) = slang.sl_midword.as_deref() {
+                // Looked up each time: an autocommand can have given the window another block.
+                SpellBlock::of_window(window).add_midwords(midword);
+            }
+            slang.sl_nobreak
+        });
+        nobreak.unwrap_or(false)
     }
 
-    fn matches(&self, file: SpellFile, is_file: bool) -> bool {
-        if is_file {
-            same_file(Some(self.name.cstr()), file.get().fname_cstr())
-        } else {
-            case_equal(self.name.bytes(), file.get().name_bytes(), usize::MAX)
+    /// The last spell file loaded before `newer` for the language or file that `self.name` holds.
+    fn loaded(&self, newer: Option<SpellFile>, is_file: bool) -> Option<SpellFile> {
+        let name = self.name.cstr();
+        let wanted = |slang: &Slang| {
+            if is_file {
+                return is_from(slang, name);
+            }
+            let (name, other) = (name.to_bytes(), slang.name_bytes());
+            name == other || case_equal(name, other, usize::MAX)
+        };
+        match newer {
+            Some(newer) => newer.find_older(wanted),
+            None => SpellFile::find(wanted),
         }
     }
 
@@ -395,7 +416,7 @@ impl Collector {
         asked: bool,
         warned: bool,
     ) -> Result<(), Interrupted> {
-        let is_file = has_spl_extension(self.name.cstr());
+        let is_file = has_spl_extension(&self.name.text[..=len]);
         let region = self.name.split_region(len, is_file);
         match (region, self.use_region) {
             (None, _) => self.dont_use_region = true,
@@ -406,7 +427,8 @@ impl Collector {
         }
         self.use_region = region.or(self.use_region);
 
-        if !SpellFile::all().any(|file| self.matches(file, is_file)) {
+        let mut next = self.loaded(None, is_file);
+        if next.is_none() {
             if is_file {
                 let name = self.name.cstr();
                 if SpellFile::load(name, name, false).is_none() {
@@ -414,31 +436,29 @@ impl Collector {
                 }
             } else {
                 let target = ParsedWindow::new(window);
-                let freed = dictionary::times_freed();
                 load(self.name.cstr(), asked);
                 if !target.exists() {
                     return Err(Interrupted::WindowGone);
                 }
-                if dictionary::times_freed() != freed {
+                if !self.languages.iter().all(|(file, _)| file.is_live()) {
                     return Err(Interrupted::FilesFreed);
                 }
             }
+            next = self.loaded(None, is_file);
         }
-        for file in SpellFile::all() {
-            if self.matches(file, is_file)
-                && let Some(mask) = self.region_mask(file.get(), region, is_file, warned)
-            {
-                self.add(window, file, mask);
-                self.nobreak |= file.get().sl_nobreak;
+        while let Some(file) = next {
+            if let Some(mask) = self.region_mask(file, region, is_file, warned) {
+                self.nobreak |= self.add(window, file, mask);
             }
+            next = self.loaded(next, is_file);
         }
         Ok(())
     }
 
-    /// The regions of `slang` to accept words from; `None` leaves the language out.
+    /// The regions of `file` to accept words from; `None` leaves the language out.
     fn region_mask(
         &self,
-        slang: &Slang,
+        file: SpellFile,
         region: Option<RegionAt>,
         is_file: bool,
         warned: bool,
@@ -446,8 +466,9 @@ impl Collector {
         let Some(region) = region.filter(|_| !is_file) else {
             return Some(REGION_ALL);
         };
-        match dictionary::match_region_code(&slang.sl_regions, self.name.region(region)) {
-            REGION_ALL if slang.sl_add => (slang.sl_regions[0] == 0).then_some(REGION_ALL),
+        let (regions, is_add) = file.read(|slang| (slang.sl_regions, slang.sl_add))?;
+        match dictionary::match_region_code(&regions, self.name.region(region)) {
+            REGION_ALL if is_add => (regions[0] == 0).then_some(REGION_ALL),
             REGION_ALL => {
                 if !warned {
                     smsg_fmt(
@@ -464,7 +485,7 @@ impl Collector {
 
     /// Adds the word list in `path`, which is known as `name` when it is not loaded yet.
     fn add_word_list(&mut self, window: LiveWindow<'_>, path: &CStr, name: &[u8], stem_len: usize) {
-        let loaded = SpellFile::all().find(|file| same_file(Some(path), file.get().fname_cstr()));
+        let loaded = SpellFile::find(|slang| is_from(slang, path));
         let file = loaded.or_else(|| {
             self.name.set(name);
             if let Some(end) = self.name.text.get_mut(stem_len) {
@@ -472,49 +493,27 @@ impl Collector {
             }
             let file = SpellFile::load(path, self.name.cstr(), true);
             match file {
-                Some(file) if self.nobreak => file.set_nobreak(),
+                Some(file) if self.nobreak => {
+                    file.change(|slang| slang.sl_nobreak = true);
+                }
                 Some(_) => {}
                 None => self.name.set(b""),
             }
             file
         });
         let Some(file) = file else { return };
-        let regions = &file.get().sl_regions;
+        let Some(regions) = file.read(|slang| slang.sl_regions) else {
+            return;
+        };
         let mask = match self.use_region.filter(|_| !self.dont_use_region) {
             None => REGION_ALL,
-            Some(at) => match dictionary::match_region_code(regions, self.name.region(at)) {
+            Some(at) => match dictionary::match_region_code(&regions, self.name.region(at)) {
                 REGION_ALL if regions[0] != 0 => return,
                 REGION_ALL => REGION_ALL,
                 found => 1 << found,
             },
         };
         self.add(window, file, mask);
-    }
-
-    /// `file` when it has the wanted items, else the first file of the same language that has them.
-    fn with_items(&self, file: SpellFile, has_items: impl Fn(&Slang) -> bool) -> *mut Slang {
-        let same_language = |other: &SpellFile| {
-            cstr_prefix_eq(file.get().name_bytes(), other.get().name_bytes(), 2)
-        };
-        let mut others = self.languages.iter().map(|&(other, _)| other);
-        if has_items(file.get()) {
-            Some(file)
-        } else {
-            others.find(|other| has_items(other.get()) && same_language(other))
-        }
-        .map_or(ptr::null_mut(), SpellFile::as_ptr)
-    }
-
-    fn entries(&self) -> Vec<Language> {
-        self.languages
-            .iter()
-            .map(|&(file, region)| Language {
-                lp_slang: file.as_ptr(),
-                lp_sallang: self.with_items(file, |slang| slang.sl_sal.has_rules()),
-                lp_replang: self.with_items(file, |slang| !slang.sl_rep.is_empty()),
-                lp_region: region,
-            })
-            .collect()
     }
 }
 
@@ -535,10 +534,11 @@ fn collect_languages(window: LiveWindow<'_>, spelllang: &[u8]) -> Option<Collect
         while !rest.is_empty() {
             let asked = rest.len() > unvisited;
             let len = next_part(&mut rest, &mut found.name.text[..254]);
-            if !is_valid_language(found.name.bytes()) {
+            let name = &found.name.text[..len];
+            if !is_valid_language(name) {
                 continue;
             }
-            if found.name.bytes() == b"cjk" {
+            if name == b"cjk" {
                 SpellBlock::of_window(window).set_cjk(true);
                 continue;
             }
@@ -560,8 +560,8 @@ fn parse_languages(window: LiveWindow<'_>) -> Option<&'static CStr> {
     let Some(mut found) = collect_languages(window, &spelllang) else {
         return Some(c"E797: SpellFileMissing autocommand deleted buffer");
     };
-    let mut path = [0u8; 4096];
     if dictionary::has_int_wordlist() {
+        let mut path = [0u8; 4096];
         dictionary::wordlist_filename(&mut path);
         let name = b"internal wordlist";
         let path = CStr::from_bytes_until_nul(&path).unwrap_or_default();
@@ -571,16 +571,22 @@ fn parse_languages(window: LiveWindow<'_>) -> Option<&'static CStr> {
     let spellfile = SpellBlock::current().spellfile().to_vec();
     let mut rest = spellfile.as_slice();
     while !rest.is_empty() {
+        let mut path = [0u8; 4096];
         let len = next_part(&mut rest, &mut path[..4092]);
         path[len..len + 5].copy_from_slice(b".spl\0");
         let path = CStr::from_bytes_until_nul(&path).unwrap_or_default();
-        let known = |&(file, _): &(SpellFile, i32)| same_file(Some(path), file.get().fname_cstr());
-        if !found.languages.iter().any(known) {
+        let is_known = |&(file, _): &(SpellFile, i32)| file.read(|slang| is_from(slang, path));
+        if !found
+            .languages
+            .iter()
+            .filter_map(is_known)
+            .any(|known| known)
+        {
             let name = file_tail(path.to_bytes());
             found.add_word_list(window, path, name, stem_before_dot_len(name));
         }
     }
-    SpellBlock::of_window(window).set_languages(&found.entries());
+    SpellBlock::of_window(window).set_languages(&spell_files::entries(&found.languages));
     redraw_window(window);
     None
 }

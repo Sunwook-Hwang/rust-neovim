@@ -1,8 +1,9 @@
 //! Builder and writer of the suggestion (.sug) file: the sound-folded word tree and the
 //! word-number table. Everything lives in Native-visible structures.
-use crate::spell_dictionary::{self as dictionary, SpellFile};
+use crate::spell_dictionary as dictionary;
 use crate::spell_file_read as file_read;
-use crate::spell_language::same_file;
+use crate::spell_files::SpellFile;
+use crate::spell_language::is_from;
 use crate::spell_models::{Slang, SpellInfo};
 use crate::spell_phonetic as phonetic;
 use crate::spell_sugtable as sugtable;
@@ -16,7 +17,6 @@ use crate::upcalls::{
     reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
 };
 use core::ffi::{CStr, c_void};
-use core::ptr;
 use reovim_base::typed_refs::{LiveBuffer, buf as typed_buf};
 use reovim_base::upcalls::emsg_cstr as emsg;
 
@@ -203,18 +203,16 @@ fn write_file(spin: &mut SpellInfo, fname: &CStr) {
 pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
     // Use the loaded language when there is one, otherwise read the .spl file back to
     // get the compressed tree of case-folded words.
-    let mut free_slang = false;
-    let mut slang_ptr = SpellFile::all()
-        .find(|file| same_file(Some(wfname), file.get().fname_cstr()))
-        .map_or(ptr::null_mut(), SpellFile::as_ptr);
-    if slang_ptr.is_null() {
-        say(spin, c"Reading back spell file...");
-        slang_ptr = file_read::load(wfname, None, None, false);
-        if slang_ptr.is_null() {
-            return;
+    let loaded = SpellFile::find(|slang| is_from(slang, wfname));
+    // The words are taken out meanwhile: making the .sug file gives messages.
+    let slang = match loaded {
+        Some(file) => file.change(core::mem::take).map(Box::new),
+        None => {
+            say(spin, c"Reading back spell file...");
+            file_read::read(wfname, None, false)
         }
-        free_slang = true;
-    }
+    };
+    let Some(mut slang) = slang else { return };
 
     // Clear the info in "spin" that is used.
     spin.arena.clear();
@@ -224,9 +222,7 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
     // Go through the trie of good words, soundfold each word and add it to the
     // soundfold trie; then make the table that maps a soundfolded word to the words.
     say(spin, c"Performing soundfolding...");
-    // SAFETY: `slang_ptr` is non-null and live for the duration of `make`.
-    let slang = unsafe { &mut *slang_ptr };
-    if fill_tree(spin, slang) != FAIL && sugtable::make_table(spin) != FAIL {
+    if fill_tree(spin, &mut slang) != FAIL && sugtable::make_table(spin) != FAIL {
         let word_count = buf_line_count(spin.spellbuf);
         crate::spell_affix::smsg_fmt(
             0,
@@ -252,8 +248,11 @@ pub fn make(spin: &mut SpellInfo, wfname: &CStr) {
         }
     }
 
-    if free_slang {
-        dictionary::free(slang_ptr);
+    match loaded {
+        Some(file) => {
+            file.change(|listed| *listed = *slang);
+        }
+        None => dictionary::clear(&mut slang),
     }
     spin.arena.clear();
     dictionary::close_buffer(spin.spellbuf);

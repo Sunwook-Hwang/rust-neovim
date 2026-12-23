@@ -160,8 +160,12 @@ impl<'a> SpellBlock<'a> {
         unsafe { garray::reovim_ga_clear(self.0.field_ptr(synblock::LANGUAGES)) }
     }
 
-    /// Replaces the loaded languages.
+    /// Replaces the loaded languages. Parsing again mostly gives the same ones: `spellbadword()` does
+    /// it for each word when 'spell' is off.
     pub fn set_languages(&mut self, languages: &[Language]) {
+        if self.languages() == languages {
+            return;
+        }
         self.clear_languages();
         if languages.is_empty() {
             return;

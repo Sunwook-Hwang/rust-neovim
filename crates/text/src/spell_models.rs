@@ -111,7 +111,6 @@ impl SpellTrie {
     }
 }
 pub struct Slang {
-    pub sl_next: *mut Slang,
     /// NUL-terminated owned language name bytes (when set).
     pub sl_name: Option<Vec<u8>>,
     /// NUL-terminated owned `.spl` filename bytes (when set).
@@ -167,7 +166,6 @@ impl Default for Slang {
 impl Slang {
     pub fn new() -> Self {
         Self {
-            sl_next: ptr::null_mut(),
             sl_name: None,
             sl_fname: None,
             sl_add: false,
@@ -307,7 +305,7 @@ pub struct FromTo {
     pub ft_to: *mut u8,
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Language {
     pub lp_slang: *mut Slang,
     pub lp_sallang: *mut Slang,

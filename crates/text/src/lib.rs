@@ -13,6 +13,7 @@ pub mod spell_characters;
 pub mod spell_commands;
 pub mod spell_dictionary;
 pub mod spell_file_read;
+mod spell_files;
 pub mod spell_language;
 pub mod spell_lookup;
 pub mod spell_models;

@@ -187,45 +187,34 @@ pub(crate) fn is_word_char_curwin(c: i32) -> bool {
 
 struct WindowWordTable<'a> {
     table: &'static Table,
-    block: SpellBlock<'a>,
+    mid_ascii: &'a [bool; 256],
+    mid_mb: Option<&'a [u8]>,
     cjk: bool,
     arabic: bool,
 }
 
 impl<'a> WindowWordTable<'a> {
-    fn of_window(window: LiveWindow<'a>) -> Self {
-        let block = SpellBlock::of_window(window);
+    fn new(block: &'a SpellBlock<'_>) -> Self {
+        let mid_mb = block.multibyte_midwords();
         Self {
             table: table(),
+            mid_ascii: block.midwords(),
+            mid_mb: (!mid_mb.is_empty()).then_some(mid_mb),
             cjk: block.cjk(),
-            block,
             arabic: arabic_shaping(),
         }
     }
 
-    /// # Safety
-    /// `w` must be a live window pointer on the main thread, and the returned
-    /// borrows must not outlive the current main-thread call.
-    unsafe fn from_window(w: *const c_void) -> Self {
-        // SAFETY: Caller guarantees `w` is a live window pointer on the main thread.
-        Self::of_window(unsafe { LiveWindow::from_raw(w.cast_mut()) }.expect("window is not null"))
-    }
-
     fn with_curwin<R>(f: impl FnOnce(&WindowWordTable<'_>) -> R) -> R {
-        let window = reovim_base::live_state::current_window().expect("curwin is set");
-        f(&WindowWordTable::of_window(window))
-    }
-
-    fn mid_mb(&self) -> Option<&[u8]> {
-        Some(self.block.multibyte_midwords()).filter(|bytes| !bytes.is_empty())
+        f(&WindowWordTable::new(&SpellBlock::current()))
     }
 
     fn is_word(&self, bytes: &[u8]) -> bool {
         is_word_slice(
             bytes,
             self.table,
-            self.block.midwords(),
-            self.mid_mb(),
+            self.mid_ascii,
+            self.mid_mb,
             self.cjk,
             self.arabic,
             class,
@@ -236,13 +225,21 @@ impl<'a> WindowWordTable<'a> {
         let Some(&first) = slice.first() else {
             return false;
         };
-        let next = if is_midword_codepoint(first, self.block.midwords(), self.mid_mb()) {
+        let next = if is_midword_codepoint(first, self.mid_ascii, self.mid_mb) {
             slice.get(1).copied().unwrap_or(0)
         } else {
             first
         };
         is_word_codepoint(next, self.table, self.cjk, class)
     }
+}
+
+/// # Safety
+/// `w` must be a live window pointer on the main thread, which stays live while the block is used.
+unsafe fn window_block<'a>(w: *const c_void) -> SpellBlock<'a> {
+    // SAFETY: Caller guarantees `w` is a live window pointer on the main thread.
+    let window = unsafe { LiveWindow::from_raw(w.cast_mut()) };
+    SpellBlock::of_window(window.expect("window is not null"))
 }
 
 /// Safe main-thread wide-character word check using the current window.
@@ -686,7 +683,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_camel(
     // SAFETY: Caller passes NUL-terminated `start`, live window `w`, and writable `result`.
     unsafe {
         let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let wt = WindowWordTable::from_window(w);
+        let block = window_block(w);
+        let wt = WindowWordTable::new(&block);
         let (offset, split) =
             camel_split_offset(bytes, wt.arabic, |slice| wt.is_word(slice), upper);
         *result = split;
@@ -811,11 +809,11 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword(p: *const u8, w: *const c_vo
     // SAFETY: Caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe {
         let first = *p;
-        let wt = WindowWordTable::from_window(w);
-        if first.is_ascii() && !wt.block.midwords()[first as usize] {
-            return wt.table.word[first as usize];
+        let block = window_block(w);
+        if first.is_ascii() && !block.midwords()[first as usize] {
+            return table().word[first as usize];
         }
-        wt.is_word(CStr::from_ptr(p.cast()).to_bytes())
+        WindowWordTable::new(&block).is_word(CStr::from_ptr(p.cast()).to_bytes())
     }
 }
 
@@ -825,7 +823,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_isword_nmw(p: *const u8, w: *const 
     // SAFETY: Caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe {
         let c = utf8::reovim_utf_ptr2char(p);
-        let wt = WindowWordTable::from_window(w);
+        let block = window_block(w);
+        let wt = WindowWordTable::new(&block);
         is_word_codepoint(c, wt.table, wt.cjk, class)
     }
 }
@@ -843,13 +842,14 @@ pub unsafe extern "C-unwind" fn reovim_spell_casefold(
         return 0;
     }
     // SAFETY: Caller provides `len` readable bytes at `str`, `capacity` writable bytes at `buf`, and live window `w`.
-    let (input, out, wt) = unsafe {
+    let (input, out, block) = unsafe {
         (
             core::slice::from_raw_parts(str, len.max(0) as usize),
             core::slice::from_raw_parts_mut(buf, capacity as usize),
-            WindowWordTable::from_window(w),
+            window_block(w),
         )
     };
+    let wt = WindowWordTable::new(&block);
     let ok = casefold_bytes(input, out, wt.table, fold_non_ascii, |rest| {
         wt.is_word(rest)
     });
@@ -922,7 +922,8 @@ pub unsafe extern "C-unwind" fn reovim_spell_word_end(start: *mut u8, w: *mut c_
     // SAFETY: Caller passes NUL-terminated `start` and live window `w`.
     unsafe {
         let bytes = CStr::from_ptr(start.cast()).to_bytes();
-        let wt = WindowWordTable::from_window(w);
+        let block = window_block(w);
+        let wt = WindowWordTable::new(&block);
         let offset = word_end_offset(bytes, wt.arabic, |rest| wt.is_word(rest));
         start.add(offset)
     }

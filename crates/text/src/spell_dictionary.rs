@@ -1,5 +1,6 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
 use crate::regex_engine::boundaries::reovim_regex_exec_program as regex_exec_program;
+use crate::spell_files;
 use crate::spell_language::parse;
 use crate::spell_window::{SpellBlock, checks_spelling, owns_block};
 use crate::{
@@ -14,20 +15,13 @@ use crate::{
         reovim_upcall_l3_regex_free_program as regex_free_program,
     },
 };
-use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use core::{
-    ffi::{CStr, c_void},
-    ptr::{self, NonNull},
-};
+use core::{ffi::c_void, ptr};
 use reovim_base::typed_refs::{LiveBufferMut, LiveWindow, buf};
 use reovim_base::{allocation, live_state};
 use reovim_base::{grapheme, render, utf8proc};
 use std::sync::Mutex;
 
 const BUF_SIZE: usize = 12752;
-
-#[allow(non_upper_case_globals)]
-pub static first_lang: AtomicPtr<Slang> = AtomicPtr::new(ptr::null_mut());
 
 #[allow(non_upper_case_globals)]
 pub static int_wordlist: Mutex<Option<Vec<u8>>> = Mutex::new(None);
@@ -37,16 +31,6 @@ pub static repl_from: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 #[allow(non_upper_case_globals)]
 pub static repl_to: Mutex<Option<Vec<u8>>> = Mutex::new(None);
-
-#[inline]
-pub(crate) fn first_lang_get() -> *mut Slang {
-    first_lang.load(Ordering::Relaxed)
-}
-
-#[inline]
-pub(crate) fn first_lang_set(p: *mut Slang) {
-    first_lang.store(p, Ordering::Relaxed);
-}
 
 #[inline]
 pub(crate) fn has_int_wordlist() -> bool {
@@ -199,11 +183,6 @@ pub(crate) fn clear(slang: &mut Slang) {
     reset_rust_fields(slang);
 }
 
-pub(crate) fn free(p: *mut Slang) {
-    // SAFETY: `p` was allocated by `alloc` via `Box::into_raw` and is uniquely owned by the caller.
-    let mut slang = unsafe { Box::from_raw(p) };
-    clear(&mut slang);
-}
 /// Error returned when a `SYLLABLE` multi-character entry reaches or exceeds 30 bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyllableTooLong;
@@ -530,85 +509,16 @@ pub(crate) fn delete_wordlist() {
     }
     let _ = take_int_wordlist();
 }
-/// How often `free_all` ran. A list that no block owns yet points at freed files when this changed.
-static TIMES_FREED: AtomicU32 = AtomicU32::new(0);
-
-pub(crate) fn times_freed() -> u32 {
-    TIMES_FREED.load(Ordering::Relaxed)
-}
-
-/// A spell file in the list of loaded ones, which owns it until `free_all`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SpellFile {
-    slang: NonNull<Slang>,
-    /// `times_freed()` when the file was in the list.
-    epoch: u32,
-}
-
-impl SpellFile {
-    /// `slang` is null or in the list of loaded files.
-    fn listed(slang: *mut Slang) -> Option<Self> {
-        let epoch = times_freed();
-        NonNull::new(slang).map(|slang| Self { slang, epoch })
-    }
-
-    /// The loaded spell files, last loaded first.
-    pub(crate) fn all() -> impl Iterator<Item = Self> {
-        core::iter::successors(Self::listed(first_lang_get()), |file| {
-            Self::listed(file.get().sl_next)
-        })
-    }
-
-    /// Reads the spell file `path` as language `name` and adds it to the list.
-    pub(crate) fn load(path: &CStr, name: &CStr, silent: bool) -> Option<Self> {
-        Self::listed(crate::spell_file_read::load(path, Some(name), None, silent))
-    }
-
-    /// The spell file as the C layout of `Language` refers to it.
-    pub(crate) fn as_ptr(self) -> *mut Slang {
-        assert_eq!(self.epoch, times_freed(), "spell file was freed");
-        self.slang.as_ptr()
-    }
-
-    pub(crate) fn get(&self) -> &Slang {
-        // SAFETY: only `free_all` frees listed files, and `as_ptr` checked that it did not run.
-        unsafe { &*self.as_ptr() }
-    }
-
-    fn get_mut(&mut self) -> &mut Slang {
-        // SAFETY: as in `get`; callers do not keep a reference from another handle meanwhile.
-        unsafe { &mut *self.as_ptr() }
-    }
-
-    /// Reads the words of the listed file again from `path`; leaves it empty when that fails.
-    pub(crate) fn reload(mut self, path: &CStr) {
-        let slang = self.get_mut();
-        clear(slang);
-        if crate::spell_file_read::load(path, None, Some(slang), false).is_null() {
-            clear(slang);
-        }
-    }
-
-    /// Marks the language as one that has no word breaks.
-    pub(crate) fn set_nobreak(mut self) {
-        self.get_mut().sl_nobreak = true;
-    }
-}
-
 pub(crate) fn free_all() {
-    TIMES_FREED.fetch_add(1, Ordering::Relaxed);
+    // The entries of the blocks point at the spell files.
     for buffer in live_state::buffers() {
         SpellBlock::of_buffer(buffer).clear_languages();
     }
     for window in live_state::all_windows() {
         SpellBlock::of_window(window).clear_languages();
     }
-    while !first_lang_get().is_null() {
-        let p = first_lang_get();
-        // SAFETY: `p` is the head of the list of loaded spell files; no block refers to it any more,
-        // and `SpellFile` gives none out after `TIMES_FREED` changed.
-        first_lang_set(unsafe { (*p).sl_next });
-        free(p);
+    for mut slang in spell_files::take_all() {
+        clear(&mut slang);
     }
     delete_wordlist();
     clear_repl_pair();

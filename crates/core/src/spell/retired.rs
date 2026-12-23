@@ -120,10 +120,10 @@ fn s(text: &CStr) -> *const u8 {
 }
 
 // ============================================================================
-// Exported C globals from spell.c (7 symbols)
+// Exported C globals from spell.c (6 symbols)
 // ============================================================================
 
-pub use reovim_text::spell_dictionary::{first_lang, int_wordlist, repl_from, repl_to};
+pub use reovim_text::spell_dictionary::{int_wordlist, repl_from, repl_to};
 
 pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
 

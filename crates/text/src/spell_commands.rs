@@ -2,8 +2,9 @@
 //! and reloading a spell file after it changed.
 use crate::spell_affix as affix;
 use crate::spell_builder as builder;
-use crate::spell_dictionary::SpellFile;
-use crate::spell_language::{parse, same_file};
+use crate::spell_files::SpellFile;
+use crate::spell_language::{is_from, parse};
+use crate::spell_models::Slang;
 use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
@@ -75,17 +76,17 @@ pub fn parse_mkspellmem(input: &[u8]) -> Option<MkspellMemLimits> {
 }
 /// Reload every loaded language that uses the spell file `fname`.
 pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
-    let mut didit = false;
-    for file in SpellFile::all() {
-        if same_file(Some(fname), file.get().fname_cstr()) {
-            file.reload(fname);
-            // SAFETY: main thread, no window is being drawn.
-            unsafe { redraw_all_later(35) };
-            didit = true;
-        }
+    let uses_file = |slang: &Slang| is_from(slang, fname);
+    let newest = SpellFile::find(uses_file);
+    let mut next = newest;
+    while let Some(file) = next {
+        file.reload(fname);
+        // SAFETY: main thread, no window is being drawn.
+        unsafe { redraw_all_later(35) };
+        next = file.find_older(uses_file);
     }
     // When a word was added to a new file, 'spelllang' needs to find it.
-    if added_word && !didit {
+    if added_word && newest.is_none() {
         parse(live_state::current_window().expect("curwin is set"));
     }
 }

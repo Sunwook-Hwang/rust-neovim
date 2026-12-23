@@ -148,6 +148,16 @@ pub type FrameId = SlotId<FrameTag>;
 #[cold]
 #[track_caller]
 pub(crate) fn report_stale<Tag>(action: &str, id: SlotId<Tag>) {
+    if let Some(message) = stale_message(action, id) {
+        siemsg(message.as_bytes());
+    }
+}
+
+/// The message of [`report_stale`] for a crate with its own arena; `None` when the calling place
+/// already got it.
+#[cold]
+#[track_caller]
+pub fn stale_message<Tag>(action: &str, id: SlotId<Tag>) -> Option<String> {
     std::thread_local! {
         static REPORTED: RefCell<Vec<&'static Location<'static>>> = const { RefCell::new(Vec::new()) };
     }
@@ -159,11 +169,7 @@ pub(crate) fn report_stale<Tag>(action: &str, id: SlotId<Tag>) {
         }
         first
     });
-    if first {
-        let message =
-            format!("E685: Internal error: {action} after it was freed, {id:?} at {place}");
-        siemsg(message.as_bytes());
-    }
+    first.then(|| format!("E685: Internal error: {action} after it was freed, {id:?} at {place}"))
 }
 
 #[inline]
