@@ -69,13 +69,15 @@ trait FuzzyCharOps {
     fn is_word(&self, ch: i32) -> bool;
     fn is_upper(&self, ch: i32) -> bool;
     fn is_lower(&self, ch: i32) -> bool;
-    /// Cache key for `NEEDLE_CACHE`: `(arabic_shaping, ascii_cmp)`.
-    fn cache_key(&self) -> Option<(bool, bool)> {
+    /// Cache key for `NEEDLE_CACHE`: every option `to_lower` and cluster boundaries depend on.
+    /// `None` when the lowered needle must not be cached.
+    fn cache_key(&self) -> Option<(bool, u32)> {
         None
     }
 }
 
 struct EditorFuzzyEnv {
+    cmp_flags: u32,
     ascii_cmp: bool,
     arabic: bool,
     chartab: [u64; 4],
@@ -83,17 +85,12 @@ struct EditorFuzzyEnv {
 
 impl EditorFuzzyEnv {
     fn capture() -> Self {
-        // SAFETY: Main-thread editor global `cmp_flags` is initialized and live.
-        let cmp_flags = unsafe {
-            *crate::startup::globals_retired::cmp_flags
-                .get()
-                .cast_const()
-                .cast::<u32>()
-        };
+        let cmp_flags = crate::value::mbyte::cmp_flags();
         let chartab = crate::value::window::host::curbuf_live()
             .expect("live curbuf")
             .read(reovim_state::typed_refs::buf::CHARTAB);
         Self {
+            cmp_flags,
             ascii_cmp: (cmp_flags & 2) != 0,
             arabic: crate::value::mbyte::arabic_shaping(),
             chartab,
@@ -145,8 +142,10 @@ impl FuzzyCharOps for EditorFuzzyEnv {
         }
     }
     #[inline]
-    fn cache_key(&self) -> Option<(bool, bool)> {
-        Some((self.arabic, self.ascii_cmp))
+    fn cache_key(&self) -> Option<(bool, u32)> {
+        // Without the internal tables, case mapping follows the C locale (`:language`).
+        (self.cmp_flags & crate::value::mbyte::CMP_INTERNAL != 0)
+            .then_some((self.arabic, self.cmp_flags))
     }
 }
 
@@ -456,7 +455,7 @@ fn match_rows<const POSITIONS: bool>(
 }
 
 struct NeedleCacheEntry {
-    flags: (bool, bool),
+    flags: (bool, u32),
     raw: Vec<u8>,
     lowered: Vec<i32>,
 }
@@ -592,14 +591,22 @@ fn fuzzy_match_bytes(
             let done = rest.is_empty();
             (&word_start[..word_bytes], len, done)
         };
-        if word_length > MAX || matched + word_length > maximum_matches {
-            return (false, i32::MIN, 0);
-        }
+        // fzy's setup_match_struct scores only the first MAX chars of a word.
+        let word_length = word_length.min(MAX);
         let current = if has_match_with(word, text, arabic, |c| env.to_upper(c)) {
-            let pos_slice = matches
-                .as_deref_mut()
-                .map(|m| &mut m[matched..matched + word_length]);
-            weight_to_score(match_positions_with(word, text, pos_slice, env))
+            let score = match matches.as_deref_mut().map(|m| &mut m[matched..]) {
+                // The words together may be longer than `matches`: every word is still scored,
+                // the positions that do not fit are dropped.
+                Some(room) if room.len() < word_length => {
+                    let mut all = vec![0; word_length];
+                    let score = match_positions_with(word, text, Some(&mut all), env);
+                    room.copy_from_slice(&all[..room.len()]);
+                    score
+                }
+                Some(room) => match_positions_with(word, text, Some(&mut room[..word_length]), env),
+                None => match_positions_with(word, text, None, env),
+            };
+            weight_to_score(score)
         } else {
             i32::MIN
         };
@@ -607,7 +614,7 @@ fn fuzzy_match_bytes(
             return (false, i32::MIN, 0);
         }
         score = accumulate_fuzzy_score(score, current);
-        matched += word_length;
+        matched = (matched + word_length).min(maximum_matches);
         if complete || matched >= maximum_matches {
             break;
         }
