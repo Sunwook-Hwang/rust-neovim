@@ -141,6 +141,11 @@ fn os_mkdir_recurse_cstr(
         scratch.push(0);
         let prefix_cstr = CStr::from_bytes_until_nul(&scratch).unwrap_or(c"");
         let status = UvError::status(fs::mkdir(prefix_cstr, mode));
+        if status != 0 && is_dir_bytes(&path_bytes[..prefix_len]) {
+            // Another process made it since the plan was drawn up; the editor and its UI client
+            // both do so for a new state directory. It is there, which is what was asked for.
+            continue;
+        }
         if status != 0 {
             // SAFETY: `scratch[..prefix_len]` is valid; `xmemdupz` allocates a NUL-terminated copy.
             *failed = unsafe { xmemdupz(scratch.as_ptr().cast(), prefix_len).cast() };
