@@ -627,15 +627,12 @@ fn eval_lambda(
     let called = if userfunc::get_lambda_tv(cursor, ret, evaluate) != Some(true) {
         false
     } else if cursor.peek() == b'(' {
-        call_func_rettv(
-            e,
-            cursor,
-            context,
-            ret,
-            ptr::null_mut(),
-            Some(&mut base),
-            None,
-        )
+        let site = CallSite {
+            selfdict: ptr::null_mut(),
+            base: Some(&mut base),
+            lua_name: None,
+        };
+        call_func_rettv(e, cursor, context, ret, site)
     } else {
         if verbose {
             if cursor.peek_after_white() == b'(' {
@@ -1278,7 +1275,12 @@ pub(super) fn handle_subscript(
         let context = context.as_deref_mut();
         match action {
             SubscriptAction::Call => {
-                ok = call_func_rettv(e, cursor, context, ret, dict.0, None, lua_name);
+                let site = CallSite {
+                    selfdict: dict.0,
+                    base: None,
+                    lua_name,
+                };
+                ok = call_func_rettv(e, cursor, context, ret, site);
                 if safe_tv::is_aborting() {
                     if ok {
                         safe_tv::clear_val(ret);
@@ -3725,8 +3727,12 @@ fn eval_method_call(
         if evaluate {
             *ret = lua_callable();
         }
-        let dict = ptr::null_mut();
-        return call_func_rettv(e, cursor, context, ret, dict, Some(base), Some(lua_name));
+        let site = CallSite {
+            selfdict: ptr::null_mut(),
+            base: Some(base),
+            lua_name: Some(lua_name),
+        };
+        return call_func_rettv(e, cursor, context, ret, site);
     }
     let Ok(name) = read_name(e, cursor, evaluate, true) else {
         if verbose {

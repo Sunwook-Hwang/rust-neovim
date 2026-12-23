@@ -3379,18 +3379,23 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e, name: *const u8, ar
         result
     }
 });
-#[allow(clippy::too_many_arguments)]
+/// How the source reached the Funcref that `call_func_rettv` calls.
+struct CallSite<'a, 'v> {
+    /// The Dict the Funcref was taken from; becomes `self`.
+    selfdict: *mut Dict,
+    /// The receiver of a `->` method call.
+    base: Option<&'v mut Value>,
+    /// Where the name after `v:lua.` starts.
+    lua_name: Option<Cursor<'a>>,
+}
+
 /// Calls the Funcref in `ret` with the arguments at the cursor and puts the result there.
-/// `selfdict` is what the Funcref was taken from, `base` a method's receiver and `lua_name` where
-/// the name after `v:lua.` starts.
 fn call_func_rettv<'a>(
     e: &EvaluatorFrame,
     cursor: &mut Cursor<'a>,
     context: Option<&mut EvalArg>,
     ret: &mut Value,
-    selfdict: *mut Dict,
-    base: Option<&mut Value>,
-    lua_name: Option<Cursor<'a>>,
+    site: CallSite<'a, '_>,
 ) -> bool {
     let evaluate = is_evaluating(context.as_deref());
     // Keep the callable alive until the arguments are evaluated and the call is done.
@@ -3402,7 +3407,7 @@ fn call_func_rettv<'a>(
         if let Some(held) = TypvalRef::from_ref(&function).as_partial_ptr() {
             partial = held.cast::<Partial>();
             name.0 = if parser::is_lua_callable(&function) {
-                let start = lua_name.unwrap_or(*cursor);
+                let start = site.lua_name.unwrap_or(*cursor);
                 name.1 = cursor.since(start).len() as i32;
                 start.rest()
             } else {
@@ -3426,8 +3431,8 @@ fn call_func_rettv<'a>(
         lastline: line,
         evaluate,
         partial,
-        selfdict,
-        basetv: base.map_or(ptr::null_mut(), ptr::from_mut),
+        selfdict: site.selfdict,
+        basetv: site.base.map_or(ptr::null_mut(), ptr::from_mut),
         ..FuncExec::evaluated()
     };
     let called = parser::get_func_tv(e, name, ret, cursor, context, &mut call);
