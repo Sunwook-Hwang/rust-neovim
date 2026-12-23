@@ -1003,12 +1003,12 @@ fn eval_index(
         return false;
     }
     if cursor.peek() == b'.' {
-        cursor.advance(1);
-        let rest = cursor.bytes();
+        // Without a key the cursor stays on the dot: ":let d." quotes it in E488.
+        let rest = &cursor.bytes()[1..];
         let Some((len, next)) = parse_dot_dict_key(rest) else {
             return false;
         };
-        cursor.advance(next);
+        cursor.advance(1 + next);
         return !evaluate
             || eval_index_inner(ret, false, None, None, false, Some(&rest[..len]), verbose);
     }
