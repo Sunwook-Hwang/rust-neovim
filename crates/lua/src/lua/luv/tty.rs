@@ -106,7 +106,7 @@ pub(super) fn get_vterm_state(s: LuvStack) -> i32 {
         Err(status) => return s.push_error(status),
     };
     let Some(state) = UvVtermState::from_i32(value) else {
-        s.raise_error(&format!("unexpected uv_tty_vtermstate: {value}"));
+        s.raise_error(format!("unexpected uv_tty_vtermstate: {value}"));
     };
     s.push_cstr(state.as_cstr());
     1

@@ -170,26 +170,24 @@ unsafe fn push_error(s: LuvStack, raw: RawReq, data: &req::ReqData, kind: i32) -
         use uv::kind::{COPYFILE, LINK, RENAME, SYMLINK};
         let (name_bytes, msg_bytes) =
             super::constants::uv_error_name_and_desc(uv::result(raw) as i32);
-        let name = String::from_utf8_lossy(name_bytes);
-        let message = String::from_utf8_lossy(msg_bytes);
         let path = uv::path(raw);
-        let path_str = if path.is_null() {
+        let path_bytes = if path.is_null() {
             None
         } else {
-            Some(CStr::from_ptr(path.cast()).to_string_lossy())
+            Some(CStr::from_ptr(path.cast()).to_bytes())
         };
         let formatted = if matches!(kind, COPYFILE | LINK | RENAME | SYMLINK) {
             s.raw_geti(REGISTRY, data.single_ref());
-            let dest = String::from_utf8_lossy(s.bytes_at(-1)).into_owned();
+            let dest = s.bytes_at(-1).to_vec();
             s.pop(1);
-            let src = path_str.as_deref().unwrap_or("");
-            format!("{name}: {message}: {src} -> {dest}")
-        } else if let Some(src) = path_str {
-            format!("{name}: {message}: {src}")
+            let src = path_bytes.unwrap_or_default();
+            [name_bytes, b": ", msg_bytes, b": ", src, b" -> ", &dest].concat()
+        } else if let Some(src) = path_bytes {
+            [name_bytes, b": ", msg_bytes, b": ", src].concat()
         } else {
-            format!("{name}: {message}")
+            [name_bytes, b": ", msg_bytes].concat()
         };
-        s.push_bytes(formatted.as_bytes());
+        s.push_bytes(&formatted);
         name_bytes
     }
 }
@@ -385,8 +383,7 @@ fn checked_open_flags(s: LuvStack) -> i32 {
             return num;
         }
     }
-    let display = String::from_utf8_lossy(bytes);
-    s.raise_error(&format!("Unknown file open flag '{display}'"))
+    s.raise_error([b"Unknown file open flag '", bytes, b"'"].concat())
 }
 
 fn access_mode(s: LuvStack, index: i32) -> i32 {

@@ -865,16 +865,16 @@ fn can_unload_buffer(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) 
         } else {
             live_buf.read_cstr_bytes(reovim_base::typed_refs::buf::FULL_NAME)
         };
-        let name_str = if live_buf.read(reovim_base::typed_refs::buf::FNAME).is_null()
+        let name = if live_buf.read(reovim_base::typed_refs::buf::FNAME).is_null()
             && live_buf
                 .read(reovim_base::typed_refs::buf::FULL_NAME)
                 .is_null()
         {
-            "[No Name]"
+            b"[No Name]"
         } else {
-            core::str::from_utf8(name_bytes).unwrap_or("")
+            name_bytes
         };
-        super::host::buffer_in_use_error(name_str);
+        super::host::buffer_in_use_error(name);
     }
     can_unload
 }
@@ -1915,14 +1915,18 @@ fn buflist_match(
     ptr::null_mut()
 }
 export!(live_regmatch_buf reovim_buflist_match, buflist_match);
+/// Find the one buffer whose name matches the first `pat_len` bytes of `argument`. An error
+/// message names all of `argument`, like nvim: the rest of the command line is part of it.
 fn buflist_findpat(
-    pat_bytes: &[u8],
+    argument: &[u8],
+    pat_len: usize,
     unlisted: bool,
     diffmode: bool,
     current_tab_only: bool,
 ) -> i32 {
     use reovim_base::typed_refs::{LiveBuffer, buf, win};
     use reovim_base::typed_refs::{LiveRegMatchMut, regmatch};
+    let pat_bytes = &argument[..pat_len];
     // SAFETY: Compiles and matches `pat_bytes` against live buffers on the editor main thread.
     unsafe {
         let mut found = -1;
@@ -1997,8 +2001,7 @@ fn buflist_findpat(
             }
         }
         if found < 0 {
-            let pat_str = core::str::from_utf8(pat_bytes).unwrap_or("");
-            super::host::pattern_error(found, pat_str);
+            super::host::pattern_error(found, argument);
         }
         found
     }
@@ -2932,7 +2935,8 @@ fn do_bufdel(
                     let end = crate::text::reovim_text_skip_escaped(arg_ptr);
                     let consumed = (end as usize).saturating_sub(arg_ptr as usize);
                     number = buflist_findpat(
-                        &arg_bytes[..consumed],
+                        &arg_bytes[..arg_bytes.len() - 1],
+                        consumed,
                         command == super::WIPE_ACTION,
                         false,
                         false,
@@ -4278,11 +4282,9 @@ fn buflist_list(eap: Option<reovim_base::typed_refs::LiveExarg<'_>>) {
                     let [listed_ch, selected_ch, active_ch, readonly_ch, changed_ch] =
                         state.indicator_chars();
                     let list_name = if super::LIST_NAME_BUFFER.is_null() {
-                        ""
+                        &[]
                     } else {
-                        CStr::from_ptr(super::LIST_NAME_BUFFER.cast())
-                            .to_str()
-                            .unwrap_or("")
+                        CStr::from_ptr(super::LIST_NAME_BUFFER.cast()).to_bytes()
                     };
                     let mut length = super::host::list_format_entry(
                         core::slice::from_raw_parts_mut(super::IO_BUFFER, 1005),
@@ -4368,7 +4370,7 @@ pub(super) fn do_buffer_ext(
                 }
             }
             if !LiveBuffer::from_raw(buffer).is_some_and(super::host::is_buffer_changed) {
-                super::host::switch_buffer_error(0, 0, 0, "");
+                super::host::switch_buffer_error(0, 0, 0);
                 return 0;
             }
         } else if start == super::BUFFER_FIRST_START && count != 0 {
@@ -4420,7 +4422,7 @@ pub(super) fn do_buffer_ext(
                     previous = ptr::null_mut();
                 }
                 if previous == buffer {
-                    super::host::switch_buffer_error(1, 0, 0, "");
+                    super::host::switch_buffer_error(1, 0, 0);
                     return 0;
                 }
             }
@@ -4428,7 +4430,7 @@ pub(super) fn do_buffer_ext(
         let Some(target_buf) = LiveBuffer::from_raw(buffer) else {
             if start == super::BUFFER_FIRST_START {
                 if !unload {
-                    super::host::switch_buffer_error(2, count, 0, "");
+                    super::host::switch_buffer_error(2, count, 0);
                 }
             } else {
                 super::host::switch_buffer_error(
@@ -4438,9 +4440,7 @@ pub(super) fn do_buffer_ext(
                         4
                     },
                     0,
-                    0,
-                    "",
-                );
+                    0);
             }
             return 0;
         };
@@ -4454,7 +4454,7 @@ pub(super) fn do_buffer_ext(
         if (action == super::GOTO_BUFFER_ACTION || action == super::SPLIT_BUFFER_ACTION)
             && target_buf.read(buf::FLAGS) & crate::value::window::DUMMY_BUFFER_FLAG != 0
         {
-            super::host::switch_buffer_error(2, count, 0, "");
+            super::host::switch_buffer_error(2, count, 0);
             return 0;
         }
         if unload {
@@ -4480,7 +4480,7 @@ pub(super) fn do_buffer_ext(
                         return 0;
                     }
                 } else {
-                    super::host::switch_buffer_error(5, 0, target_buf.number(), "");
+                    super::host::switch_buffer_error(5, 0, target_buf.number());
                     return 0;
                 }
             }
@@ -4496,9 +4496,7 @@ pub(super) fn do_buffer_ext(
                         return 0;
                     }
                 } else {
-                    let fname_str =
-                        core::str::from_utf8(target_buf.read_cstr_bytes(buf::FNAME)).unwrap_or("");
-                    super::host::switch_buffer_error(6, 0, 0, fname_str);
+                    super::host::buffer_job_killed_error(target_buf.read_cstr_bytes(buf::FNAME));
                     return 0;
                 }
             }
@@ -4701,7 +4699,7 @@ pub(super) fn do_buffer_ext(
             return 1;
         }
         if Some(chosen_buf) != super::host::curbuf_live() && chosen_buf.read(buf::SPLIT_LOCK) != 0 {
-            super::host::switch_buffer_error(7, 0, 0, "");
+            super::host::switch_buffer_error(7, 0, 0);
             return 0;
         }
         if action == super::SPLIT_BUFFER_ACTION && win_split(0, 0) == 0 {

@@ -619,8 +619,9 @@ stdlib!(reovim_lua_std_setvar,(state:*mut State)->i32,{
             {
                 crate::value::typval_retired::entry_tv_clear(&mut input);
                 if type_error {
-                    let key_name = String::from_utf8_lossy(key_slice);
-                    lua.raise_error(&format!("Setting v:{key_name} to value with wrong type"));
+                    lua.raise_error(
+                        [b"Setting v:", key_slice, b" to value with wrong type"].concat(),
+                    );
                 }
                 return 0;
             }

@@ -111,8 +111,8 @@ fn emit_msg(msg: &CStr, attr: i32) {
 }
 
 #[inline]
-fn emit_fmt_msg(msg: &str, is_err: bool) {
-    let bytes = msg.as_bytes();
+fn emit_fmt_msg(msg: impl AsRef<[u8]>, is_err: bool) {
+    let bytes = msg.as_ref();
     let mut stack = [0u8; 512];
     if bytes.len() < stack.len() {
         stack[..bytes.len()].copy_from_slice(bytes);
@@ -395,17 +395,20 @@ pub mod host_fns {
         active: i32,
         readonly: i32,
         changed: i32,
-        name: &str,
+        name: &[u8],
     ) -> usize {
-        let formatted = format!(
-            "{number:3}{}{}{}{}{} \"{name}\"",
+        let mut formatted = format!(
+            "{number:3}{}{}{}{}{} \"",
             listed as u8 as char,
             selected as u8 as char,
             active as u8 as char,
             readonly as u8 as char,
             changed as u8 as char,
-        );
-        copy_cstr_into(text, formatted.as_bytes())
+        )
+        .into_bytes();
+        formatted.extend_from_slice(name);
+        formatted.push(b'"');
+        copy_cstr_into(text, &formatted)
     }
     #[inline]
     pub(crate) fn list_format_line(text: &mut [u8], line: i64) {
@@ -423,9 +426,12 @@ pub mod host_fns {
 
     // --- Messages & Errors ---
     #[inline]
-    pub(crate) fn error(kind: i32, text: &str) {
+    pub(crate) fn invalid_expression_error(text: &[u8]) {
+        emit_fmt_msg([b"E15: Invalid expression: \"", text, b"\""].concat(), true);
+    }
+    #[inline]
+    pub(crate) fn error(kind: i32) {
         match kind {
-            0 => emit_fmt_msg(&format!("E15: Invalid expression: \"{text}\""), true),
             1 => emit_emsg(c"E1308: Cannot resize a window in another tab page"),
             2 => emit_emsg(c"E957: Invalid window number"),
             3 => emit_emsg(c"E855: Autocommands caused command to abort"),
@@ -481,7 +487,7 @@ pub mod host_fns {
     pub(crate) fn window_command_error(kind: i32, number: i32) {
         match kind {
             0 => emit_emsg(c"E23: No alternate file"),
-            1 => emit_fmt_msg(&format!("E92: Buffer {number} not found"), true),
+            1 => emit_fmt_msg(format!("E92: Buffer {number} not found"), true),
             _ => emit_emsg(c"E441: There is no preview window"),
         }
     }
@@ -495,7 +501,7 @@ pub mod host_fns {
             emit_emsg(c"E948: Job still running (add ! to end the job)");
         } else if let Some(number) = number {
             emit_fmt_msg(
-                &format!("E89: No write since last change for buffer {number} (add ! to override)"),
+                format!("E89: No write since last change for buffer {number} (add ! to override)"),
                 true,
             );
         } else {
@@ -510,13 +516,13 @@ pub mod host_fns {
         );
     }
     #[inline]
-    pub(crate) fn pattern_error(match_kind: i32, pattern: &str) {
-        let msg = if match_kind == -2 {
-            format!("E93: More than one match for {pattern}")
+    pub(crate) fn pattern_error(match_kind: i32, argument: &[u8]) {
+        let msg: &[u8] = if match_kind == -2 {
+            b"E93: More than one match for "
         } else {
-            format!("E94: No matching buffer for {pattern}")
+            b"E94: No matching buffer for "
         };
-        emit_fmt_msg(&msg, true);
+        emit_fmt_msg([msg, argument].concat(), true);
     }
     #[inline]
     pub(crate) fn empty_buffer_error() {
@@ -547,7 +553,7 @@ pub mod host_fns {
             "wiped out"
         };
         let noun = if count == 1 { "buffer" } else { "buffers" };
-        emit_fmt_msg(&format!("{count} {noun} {verb}"), false);
+        emit_fmt_msg(format!("{count} {noun} {verb}"), false);
     }
     #[inline]
     pub(crate) fn buffer_autocommand_abort() {
@@ -578,24 +584,27 @@ pub mod host_fns {
         crate::message::msg_outtrans_bytes(text.to_bytes(), 0, false);
     }
     #[inline]
-    pub(crate) fn switch_buffer_error(kind: i32, count: i32, fnum: i32, fname: &str) {
+    pub(crate) fn switch_buffer_error(kind: i32, count: i32, fnum: i32) {
         match kind {
             0 => emit_emsg(c"E84: No modified buffer found"),
             1 => emit_emsg(c"E85: There is no listed buffer"),
-            2 => emit_fmt_msg(&format!("E86: Buffer {count} does not exist"), true),
+            2 => emit_fmt_msg(format!("E86: Buffer {count} does not exist"), true),
             3 => emit_emsg(c"E87: Cannot go beyond last buffer"),
             4 => emit_emsg(c"E88: Cannot go before first buffer"),
             5 => emit_fmt_msg(
-                &format!("E89: No write since last change for buffer {fnum} (add ! to override)"),
-                true,
-            ),
-            6 => emit_fmt_msg(
-                &format!("E89: {fname} will be killed (add ! to override)"),
+                format!("E89: No write since last change for buffer {fnum} (add ! to override)"),
                 true,
             ),
             7 => emit_emsg(c"E1546: Cannot switch to a closing buffer"),
             _ => {}
         }
+    }
+    #[inline]
+    pub(crate) fn buffer_job_killed_error(fname: &[u8]) {
+        emit_fmt_msg(
+            [b"E89: ", fname, b" will be killed (add ! to override)"].concat(),
+            true,
+        );
     }
     #[inline]
     pub(crate) fn write_initial_error(longname: bool) {
@@ -1345,12 +1354,20 @@ pub mod host_fns {
         }
     }
     #[inline]
-    pub(crate) fn write_event_error(kind: i32, buftype: &str) {
+    pub(crate) fn write_nofile_error(buftype: &[u8]) {
+        emit_fmt_msg(
+            [
+                b"E676: No matching autocommands for buftype=",
+                buftype,
+                b" buffer",
+            ]
+            .concat(),
+            true,
+        );
+    }
+    #[inline]
+    pub(crate) fn write_event_error(kind: i32) {
         match kind {
-            0 => emit_fmt_msg(
-                &format!("E676: No matching autocommands for buftype={buftype} buffer"),
-                true,
-            ),
             1 => emit_emsg(c"E203: Autocommands deleted or unloaded buffer to be written"),
             _ => emit_emsg(c"E204: Autocommand changed number of lines in unexpected way"),
         }
@@ -1497,9 +1514,9 @@ pub mod host_fns {
     }
     pub use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty as buffer_empty;
     #[inline]
-    pub(crate) fn buffer_in_use_error(name: &str) {
+    pub(crate) fn buffer_in_use_error(name: &[u8]) {
         emit_fmt_msg(
-            &format!("E937: Attempt to delete a buffer that is in use: {name}"),
+            [b"E937: Attempt to delete a buffer that is in use: ", name].concat(),
             true,
         );
     }
@@ -1778,23 +1795,40 @@ pub mod host_fns {
         kind: i32,
         num: &str,
         message: &str,
-        io_buf: &str,
+        io_buf: &[u8],
         err_msg: &str,
     ) {
+        let num = format!("{num}: ");
         match kind {
-            0 => emit_fmt_msg(&format!("{num}: {io_buf}{message}: {err_msg}"), true),
-            1 => emit_fmt_msg(&format!("{num}: {io_buf}{message}"), true),
+            0 => emit_fmt_msg(
+                [
+                    num.as_bytes(),
+                    io_buf,
+                    message.as_bytes(),
+                    b": ",
+                    err_msg.as_bytes(),
+                ]
+                .concat(),
+                true,
+            ),
+            1 => emit_fmt_msg([num.as_bytes(), io_buf, message.as_bytes()].concat(), true),
             2 => {
                 let formatted = message.replacen("%s", err_msg, 1);
-                emit_fmt_msg(&formatted, true);
+                emit_fmt_msg(formatted, true);
             }
             _ => emit_fmt_msg(message, true),
         }
     }
     #[inline]
-    pub(crate) fn mkdir_backup_error(failed: &str, err_msg: &str) {
+    pub(crate) fn mkdir_backup_error(failed: &[u8], err_msg: &str) {
         emit_fmt_msg(
-            &format!("E303: Unable to create directory \"{failed}\" for backup file: {err_msg}"),
+            [
+                b"E303: Unable to create directory \"",
+                failed,
+                b"\" for backup file: ",
+                err_msg.as_bytes(),
+            ]
+            .concat(),
             true,
         );
     }

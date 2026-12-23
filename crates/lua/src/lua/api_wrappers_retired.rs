@@ -294,18 +294,17 @@ unsafe fn nlua_api_error_cold(lstate: *mut State, err: *mut ApiError, err_param:
     // SAFETY: Valid Lua state, `ApiError` with `kind != -1`, and optional static `err_param`.
     let (lua, msg) = unsafe {
         let lua = LuaStack::from_raw(lstate);
+        // The message may quote the caller's own bytes, which need not be UTF-8.
         let raw_msg = if (*err).message.is_null() {
-            String::new()
+            &[]
         } else {
-            core::ffi::CStr::from_ptr((*err).message.cast())
-                .to_string_lossy()
-                .into_owned()
+            core::ffi::CStr::from_ptr((*err).message.cast()).to_bytes()
         };
         let formatted = if !err_param.is_null() {
-            let param = core::ffi::CStr::from_ptr(err_param.cast()).to_string_lossy();
-            format!("Invalid '{param}': {raw_msg}")
+            let param = core::ffi::CStr::from_ptr(err_param.cast()).to_bytes();
+            [b"Invalid '", param, b"': ", raw_msg].concat()
         } else {
-            raw_msg
+            raw_msg.to_vec()
         };
         api_clear_error(err);
         (lua, formatted)

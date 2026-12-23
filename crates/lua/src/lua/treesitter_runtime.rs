@@ -23,8 +23,7 @@ pub extern "C-unwind" fn reovim_ts_add_object(lua: LuaStack) -> i32 {
 pub extern "C-unwind" fn reovim_ts_push_parser(lua: LuaStack) -> i32 {
     let lang = language::reovim_ts_language_check(lua, 1);
     let Some(parser) = OwnedTsParser::new_with_language(lang) else {
-        let name = String::from_utf8_lossy(lua.check_lstring(1)).into_owned();
-        lua.raise_error(&format!("Failed to load language : {name}"));
+        lua.raise_error([b"Failed to load language : ", lua.check_lstring(1)].concat());
     };
     push_ts_ptr(lua, parser.into_raw(), TsMeta::Parser);
     1
@@ -52,8 +51,7 @@ pub extern "C-unwind" fn reovim_ts_parse_query(lua: LuaStack) -> i32 {
     };
     if query.is_null() {
         let formatted = format_ts_query_error_bytes(source, offset as i32, kind);
-        let msg = String::from_utf8_lossy(&formatted);
-        lua.raise_error(&msg);
+        lua.raise_error(formatted);
     }
     push_ts_ptr(lua, query, TsMeta::Query);
     1

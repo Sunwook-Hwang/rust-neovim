@@ -60,8 +60,8 @@ pub(super) fn check_address(s: LuvStack, host_idx: i32, port: i32) -> libc::sock
     {
         return addr;
     }
-    let host_str = String::from_utf8_lossy(host_bytes);
-    s.raise_error(&format!("Invalid IP address or port [{host_str}:{port}]"));
+    let port = format!(":{port}]");
+    s.raise_error([b"Invalid IP address or port [", host_bytes, port.as_bytes()].concat());
 }
 
 /// Format an `AF_INET` or `AF_INET6` `sockaddr_storage` into `(family_name, ip_len, port)`,
@@ -139,8 +139,7 @@ fn parse_af_flags(s: LuvStack, idx: i32) -> Option<u32> {
     }
     let bytes = s.bytes_at(idx);
     let Some(family) = parse_address_family(bytes) else {
-        let name = String::from_utf8_lossy(bytes);
-        s.raise_error(&format!("invalid or unknown address family: '{name}'"));
+        s.raise_error([b"invalid or unknown address family: '", bytes, b"'"].concat());
     };
     Some(family as u32)
 }

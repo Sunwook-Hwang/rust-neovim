@@ -111,7 +111,7 @@ pub(super) fn capture_args(
 /// Raise C `luv`'s exact `Error: thread arg not support type '<type>' at <pos>` Lua error.
 pub(super) fn raise_arg_error(s: LuvStack, lua_type: i32, pos: i32) -> ! {
     let tname = super::lua_type_name(lua_type);
-    s.raise_error(&format!(
+    s.raise_error(format!(
         "Error: thread arg not support type '{tname}' at {pos}"
     ))
 }

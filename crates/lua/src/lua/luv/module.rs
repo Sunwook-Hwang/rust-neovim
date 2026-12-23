@@ -43,7 +43,7 @@ pub(super) fn open_common_stack(s: LuvStack) -> i32 {
             let status = luv_loop::init(loop_);
             if status < 0 {
                 let (name, msg) = super::constants::uv_error_name_and_desc(status);
-                s.raise_error(&format!(
+                s.raise_error(format!(
                     "{}: {}\n",
                     String::from_utf8_lossy(name),
                     String::from_utf8_lossy(msg),

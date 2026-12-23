@@ -584,7 +584,8 @@ macro_rules! export {
     };
     (byte_range_pat $symbol:ident, $kernel:ident) => {
         /// # Safety
-        /// `pattern..pattern_end` is a valid byte range on the editor main thread.
+        /// `pattern` is null or NUL-terminated and `pattern_end` lies between it and its NUL, on the
+        /// editor main thread.
         pub unsafe extern "C" fn $symbol(
             pattern: *const u8,
             pattern_end: *const u8,
@@ -593,15 +594,13 @@ macro_rules! export {
             current_tab_only: bool,
         ) -> i32 {
             let pat_len = (pattern_end as usize).saturating_sub(pattern as usize);
-            // SAFETY: Caller guarantees `pattern..pattern_end` is a readable byte range.
-            let pat_bytes = unsafe {
-                if pattern.is_null() || pat_len == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(pattern, pat_len)
-                }
+            let argument = if pattern.is_null() {
+                &[]
+            } else {
+                // SAFETY: Caller guarantees a non-null `pattern` is NUL-terminated.
+                unsafe { core::ffi::CStr::from_ptr(pattern.cast()) }.to_bytes()
             };
-            $kernel(pat_bytes, unlisted, diffmode, current_tab_only)
+            $kernel(argument, pat_len.min(argument.len()), unlisted, diffmode, current_tab_only)
         }
     };
     (live_buf_mut_cstr_pair $symbol:ident, $kernel:ident) => {
@@ -1166,7 +1165,7 @@ fn get_winnr_live(tp: reovim_base::typed_refs::LiveTabpage<'_>, arg: Option<Valu
                 return 0;
             };
             let Some(parsed) = parse_winnr_query(s) else {
-                host::error(0, core::str::from_utf8(s).unwrap_or(""));
+                host::invalid_expression_error(s);
                 return 0;
             };
             parsed
@@ -1318,7 +1317,7 @@ fn f_tabpagenr(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
                     }
                 }
                 Some(other) => {
-                    host::error(0, core::str::from_utf8(other).unwrap_or(""));
+                    host::invalid_expression_error(other);
                     0
                 }
             }
@@ -1392,7 +1391,7 @@ fn drag_window(args: EvalArgs<'_>, ret: &mut ValueMut<'_>, status: bool) {
         return;
     }
     if !host::curtab_live().is_some_and(|tp| tabpage_win_valid_live(tp, wp.raw())) {
-        host::error(1, "");
+        host::error(1);
         return;
     }
     let offset = args.number_or_zero(1) as i32;
@@ -1972,7 +1971,7 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
     let curtab = host::curtab_live();
     ret.set_number(-1);
     let (Some(wp), Some(target), Some(curtab)) = (wp, target, curtab) else {
-        host::error(2, "");
+        host::error(2);
         return;
     };
     if wp == target
@@ -1980,7 +1979,7 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
         || !tabpage_win_valid_live(curtab, target.raw())
         || target.is_floating()
     {
-        host::error(2, "");
+        host::error(2);
         return;
     }
     let (flags, size) = if args.get(2).is_some() {
@@ -2011,7 +2010,7 @@ fn f_win_splitmove(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
             ret.set_number(0);
         }
     } else {
-        host::error(3, "");
+        host::error(3);
     }
     if let Some(old_win) = old
         && host::curwin_live() != Some(old_win)

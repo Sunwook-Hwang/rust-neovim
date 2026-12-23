@@ -225,51 +225,51 @@ fn read_diff_bytes(lua: &LuaStack, index: i32) -> &[u8] {
     bytes
 }
 
-fn conv_err_string(err: ConvError) -> String {
+fn conv_err_bytes(err: ConvError) -> Vec<u8> {
     err.as_validation_cstr()
-        .map(|(_, msg)| msg.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "invalid option".to_owned())
+        .map_or(&b"invalid option"[..], |(_, msg)| msg.to_bytes())
+        .to_vec()
 }
 
 /// Pure Safe Rust parser for the `vim.diff(a, b, opts)` options table at `opts_idx`.
-fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions, String> {
+fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions, Vec<u8>> {
     let mut opts = ParsedDiffOptions::default();
     let mut indices = false;
     let mut has_on_hunk = false;
 
     lua.push_nil();
-    let res: Result<(), String> = (|| {
+    let res: Result<(), Vec<u8>> = (|| {
         while lua.next(opts_idx) {
             if lua.type_at(-2) != STRING {
-                return Err("invalid key: ".to_owned());
+                return Err(b"invalid key: ".to_vec());
             }
             let key = lua.bytes_at(-2);
             match key {
                 b"result_type" => {
                     if lua.type_at(-1) != STRING {
-                        return Err("not a valid result_type".to_owned());
+                        return Err(b"not a valid result_type".to_vec());
                     }
                     match DiffResultType::parse(lua.bytes_at(-1)) {
                         Some(DiffResultType::Unified) => {}
                         Some(DiffResultType::Indices) => indices = true,
-                        None => return Err("not a valid result_type".to_owned()),
+                        None => return Err(b"not a valid result_type".to_vec()),
                     }
                 }
                 b"algorithm" => {
                     if lua.type_at(-1) != STRING {
-                        return Err("Expected Lua string".to_owned());
+                        return Err(b"Expected Lua string".to_vec());
                     }
                     let Some(alg) = DiffAlgorithm::parse(lua.bytes_at(-1)) else {
-                        return Err("not a valid algorithm".to_owned());
+                        return Err(b"not a valid algorithm".to_vec());
                     };
                     opts.flags |= alg.xdiff_flag();
                 }
                 b"ctxlen" => {
-                    opts.ctxlen = read_integer_at(lua, -1).map_err(conv_err_string)? as isize;
+                    opts.ctxlen = read_integer_at(lua, -1).map_err(conv_err_bytes)? as isize;
                 }
                 b"interhunkctxlen" => {
                     opts.interhunkctxlen =
-                        read_integer_at(lua, -1).map_err(conv_err_string)? as isize;
+                        read_integer_at(lua, -1).map_err(conv_err_bytes)? as isize;
                 }
                 b"linematch" => match lua.type_at(-1) {
                     BOOLEAN => {
@@ -277,28 +277,28 @@ fn parse_diff_options(lua: LuaStack, opts_idx: i32) -> Result<ParsedDiffOptions,
                     }
                     NUMBER => {
                         let Some(n) = lua_number_to_i64(lua.to_number(-1)) else {
-                            return Err("linematch must be a boolean or integer".to_owned());
+                            return Err(b"linematch must be a boolean or integer".to_vec());
                         };
                         opts.linematch = n;
                     }
-                    _ => return Err("linematch must be a boolean or integer".to_owned()),
+                    _ => return Err(b"linematch must be a boolean or integer".to_vec()),
                 },
                 b"on_hunk" => {
                     if lua.type_at(-1) != 6 {
-                        return Err("on_hunk is not a function".to_owned());
+                        return Err(b"on_hunk is not a function".to_vec());
                     }
                     has_on_hunk = true;
                 }
                 other => {
                     if let Some(flag) = parse_diff_flag_key(other) {
                         if lua.type_at(-1) != BOOLEAN {
-                            return Err("not a boolean".to_owned());
+                            return Err(b"not a boolean".to_vec());
                         }
                         if lua.to_bool(-1) {
                             opts.flags |= flag;
                         }
                     } else {
-                        return Err(format!("invalid key: {}", String::from_utf8_lossy(other)));
+                        return Err([b"invalid key: ", other].concat());
                     }
                 }
             }
@@ -388,7 +388,7 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
         flags: 0,
     };
 
-    let err_msg: Option<String> = match opts.mode {
+    let err_msg: Option<Vec<u8>> = match opts.mode {
         DiffMode::Unified => {
             let mut out: Vec<u8> = Vec::new();
             let diff_res = ::xdiff::diff_unified(a_bytes, b_bytes, &params, &cfg, |segs| {
@@ -405,13 +405,13 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
                     lua.push_bytes(&out);
                     None
                 }
-                Err(_) => Some("diff operation failed".to_owned()),
+                Err(_) => Some(b"diff operation failed".to_vec()),
             }
         }
         DiffMode::OnHunk => {
             lua.get_field(3, c"on_hunk");
             let cb_slot = lua.get_top();
-            let mut cb_err: Option<String> = None;
+            let mut cb_err: Option<Vec<u8>> = None;
             let diff_res = ::xdiff::diff_hunks(a_bytes, b_bytes, &params, &cfg, |a, ca, b, cb| {
                 let coords =
                     normalize_hunk_coords(a as c_long, ca as c_long, b as c_long, cb as c_long);
@@ -421,11 +421,11 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
                 }
                 if lua.pcall(4, 1, 0) != 0 {
                     let text = if lua.is_string(-1) {
-                        String::from_utf8_lossy(lua.bytes_at(-1)).into_owned()
+                        lua.bytes_at(-1)
                     } else {
-                        String::new()
+                        &[]
                     };
-                    cb_err = Some(format!("on_hunk: {text}"));
+                    cb_err = Some([b"on_hunk: ", text].concat());
                     lua.set_top(cb_slot);
                     return -1;
                 }
@@ -441,7 +441,7 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
             if cb_err.is_some() {
                 cb_err
             } else if diff_res.is_err() {
-                Some("diff operation failed".to_owned())
+                Some(b"diff operation failed".to_vec())
             } else {
                 None
             }
@@ -473,7 +473,7 @@ pub extern "C-unwind" fn entry_nlua_xdl_diff(lua: LuaStack) -> i32 {
                 0
             });
             if diff_res.is_err() {
-                Some("diff operation failed".to_owned())
+                Some(b"diff operation failed".to_vec())
             } else {
                 None
             }

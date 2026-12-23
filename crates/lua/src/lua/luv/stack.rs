@@ -151,7 +151,7 @@ impl LuvStack {
     }
 
     #[inline]
-    pub(super) fn raise_error(self, msg: &str) -> ! {
+    pub(super) fn raise_error(self, msg: impl AsRef<[u8]>) -> ! {
         self.0.raise_error(msg)
     }
 
@@ -301,8 +301,7 @@ impl LuvStack {
         if let Some(pos) = find_option_index(name, options) {
             return pos;
         }
-        let display = String::from_utf8_lossy(name);
-        let msg = std::ffi::CString::new(format!("invalid option '{display}'"))
+        let msg = std::ffi::CString::new([b"invalid option '", name, b"'"].concat())
             .unwrap_or_else(|_| std::ffi::CString::new("invalid option").unwrap());
         self.arg_error(idx, &msg)
     }

@@ -1088,15 +1088,15 @@ runtime!(reovim_lua_print,(h,state:*mut State)->i32,{
     }
     if index <= count {
         crate::garray::reovim_ga_clear(message);
-        let err_str = if error.is_null() || error_length == 0 {
-            String::new()
+        let err_bytes = if error.is_null() || error_length == 0 {
+            &[]
         } else {
-            String::from_utf8_lossy(core::slice::from_raw_parts(error, error_length)).into_owned()
+            core::slice::from_raw_parts(error, error_length)
         };
-        let msg = format!("E5114: Converting print argument #{index}: {err_str}");
+        let mut msg = format!("E5114: Converting print argument #{index}: ").into_bytes();
+        msg.extend_from_slice(err_bytes);
         let max_len = crate::lua::converter::executor::retired::IOSIZE.saturating_sub(1);
-        let bytes = msg.as_bytes();
-        lua.push_bytes(&bytes[..bytes.len().min(max_len)]);
+        lua.push_bytes(&msg[..msg.len().min(max_len)]);
         lua.rethrow_error();
     }
     crate::garray::reovim_ga_append(message, 0);
@@ -2120,8 +2120,7 @@ runtime!(reovim_lua_ui_attach,(h,state:*mut State)->i32,{
             }
         }
         if !found {
-            let key_str = String::from_utf8_lossy(bytes);
-            lua.raise_error(&format!("Unexpected key: {key_str}"));
+            lua.raise_error([b"Unexpected key: ", bytes].concat());
         }
         lua.pop(1);
     }

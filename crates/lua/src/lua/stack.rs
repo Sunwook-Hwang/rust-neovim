@@ -347,7 +347,8 @@ impl LuaStack {
     }
 
     #[inline]
-    pub(crate) fn raise_error(self, msg: &str) -> ! {
+    pub(crate) fn raise_error(self, msg: impl AsRef<[u8]>) -> ! {
+        let msg = msg.as_ref();
         // SAFETY: `self.0` is a live `lua_State*`; `lua_error` never returns.
         unsafe {
             luaL_where(self.0, 1);

@@ -315,7 +315,7 @@ fn close(s: LuvStack) -> i32 {
     // SAFETY: check validates the handle; libuv retains it through close_cb using its userdata root.
     unsafe {
         if uv::handle_is_closing(h) != 0 {
-            s.raise_error(&format!("handle {h:p} is already closing"));
+            s.raise_error(format!("handle {h:p} is already closing"));
         }
         if has_cb {
             set_callback(s, &mut *data(h), CallbackSlot::Close, 2);

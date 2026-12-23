@@ -769,7 +769,7 @@ fn step_horizontally_resizable_frame_mut<'a>(
 fn shrink_horizontally_resizable_frame_mut(live_fr: &mut LiveFrameMut<'_>) -> bool {
     let topframe = super::host::topframe_live().map(|f| f.raw());
     let Some(mut target_mut) = step_horizontally_resizable_frame_mut(live_fr, topframe) else {
-        super::host::error(5, "");
+        super::host::error(5);
         return false;
     };
     let target_height = target_mut.as_ref().height() - 1;
@@ -800,7 +800,7 @@ fn resize_frame_for_winbar_live(live_fr: &mut LiveFrameMut<'_>) -> bool {
         return false;
     }
     if live_fr.as_ref().height() > frame_minimum_live::<true>(live_fr.as_ref(), None) {
-        super::host::error(5, "");
+        super::host::error(5);
         return false;
     }
     if !shrink_horizontally_resizable_frame_mut(live_fr) {
@@ -891,7 +891,7 @@ fn set_winbar_win_live(live_wp: &mut LiveWindowMut<'_>, room: bool, valid: bool)
     if live_wp.as_ref().bar_height() != bar {
         if bar == 1 && live_wp.as_ref().view_height() <= 1 {
             if live_wp.as_ref().is_floating() {
-                super::host::error(5, "");
+                super::host::error(5);
                 return super::NOTDONE;
             } else if !room
                 || !live_wp
@@ -2485,7 +2485,7 @@ fn did_set_winminheight(_args: *mut c_void) -> *const u8 {
         }
         super::host::set_min_height(super::host::min_height_val() - 1);
         if first {
-            super::host::error(5, "");
+            super::host::error(5);
             first = false;
         }
     }
@@ -2501,7 +2501,7 @@ fn did_set_winminwidth(_args: *mut c_void) -> *const u8 {
         }
         super::host::set_min_width(super::host::min_width_val() - 1);
         if first {
-            super::host::error(5, "");
+            super::host::error(5);
             first = false;
         }
     }
@@ -5478,7 +5478,7 @@ fn command_height() {
         && retired::reovim_window_command_frame().load(core::sync::atomic::Ordering::Relaxed)
     {
         let Some(frame_ref) = frame else {
-            super::host::error(5, "");
+            super::host::error(5);
             super::host::set_command_height(i64::from(old));
             break;
         };
@@ -5490,7 +5490,7 @@ fn command_height() {
             super::frame_add_height_live(live_fr, -amount);
             (amount, prev)
         }) else {
-            super::host::error(5, "");
+            super::host::error(5);
             super::host::set_command_height(i64::from(old));
             break;
         };
@@ -6844,7 +6844,7 @@ fn win_split_ins(
             && live_old.read(win::STATUS_HEIGHT) == 0
         {
             if i64::from(live_old.read(win::HEIGHT)) <= *super::host::min_height() {
-                super::host::error(5, "");
+                super::host::error(5);
                 return ptr::null_mut();
             }
             need_status = 1;
@@ -6922,7 +6922,7 @@ fn win_split_ins(
         };
         needed += min_extent;
         if available < needed {
-            super::host::error(5, "");
+            super::host::error(5);
             return ptr::null_mut();
         }
         if !vertical {

@@ -397,22 +397,20 @@ fn emit_err(error: &WriteError) {
     let msg_str = error.message.as_deref().unwrap_or("");
     let err_ptr = crate::runtime_rs::uv::error::UvError(error.argument).message_ptr();
     // SAFETY: `IO_BUFFER` and `UvError::message_ptr` are valid NUL-terminated C strings on the main thread.
-    let (io_str, err_str) = unsafe {
-        let io_str = if super::IO_BUFFER.is_null() {
-            ""
+    let (io_buf, err_str) = unsafe {
+        let io_buf = if super::IO_BUFFER.is_null() {
+            &[]
         } else {
-            CStr::from_ptr(super::IO_BUFFER.cast())
-                .to_str()
-                .unwrap_or("")
+            CStr::from_ptr(super::IO_BUFFER.cast()).to_bytes()
         };
         let err_str = if err_ptr.is_null() {
             ""
         } else {
             CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
         };
-        (io_str, err_str)
+        (io_buf, err_str)
     };
-    super::host::emit_write_error(kind, num_str, msg_str, io_str, err_str);
+    super::host::emit_write_error(kind, num_str, msg_str, io_buf, err_str);
 }
 #[allow(clippy::too_many_arguments)]
 fn get_fileinfo_os(
@@ -555,10 +553,10 @@ fn buf_get_backup_name(
             let mut failed = ptr::null_mut();
             let result = super::host::mkdir_backup(io_cstr, &mut failed);
             if result != 0 {
-                let failed_str = if failed.is_null() {
-                    ""
+                let failed_dir = if failed.is_null() {
+                    &[]
                 } else {
-                    CStr::from_ptr(failed.cast()).to_str().unwrap_or("")
+                    CStr::from_ptr(failed.cast()).to_bytes()
                 };
                 let err_ptr = crate::runtime_rs::uv::error::UvError(result).message_ptr();
                 let err_str = if err_ptr.is_null() {
@@ -566,7 +564,7 @@ fn buf_get_backup_name(
                 } else {
                     CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
                 };
-                super::host::mkdir_backup_error(failed_str, err_str);
+                super::host::mkdir_backup_error(failed_dir, err_str);
                 crate::allocation::xfree(failed.cast());
             }
         }
@@ -814,10 +812,10 @@ fn buf_write_do_autocmds(
             reovim_base::editor_globals::adjust_no_wait_return(-1);
             reovim_base::editor_globals::set_msg_scroll(saved_scroll);
             if nofile_error {
-                let bt_str = super::host::curbuf_live().map_or("", |b| {
-                    core::str::from_utf8(b.read_cstr_bytes(buf::BUFTYPE)).unwrap_or("")
-                });
-                super::host::write_event_error(0, bt_str);
+                super::host::write_nofile_error(
+                    super::host::curbuf_live()
+                        .map_or(&[][..], |b| b.read_cstr_bytes(buf::BUFTYPE)),
+                );
             }
             if nofile_error || super::host::script_aborting() {
                 return 0;
@@ -852,7 +850,7 @@ fn buf_write_do_autocmds(
                 return 1;
             }
             if !super::host::script_aborting() {
-                super::host::write_event_error(1, "");
+                super::host::write_event_error(1);
             }
             return 0;
         }
@@ -870,7 +868,7 @@ fn buf_write_do_autocmds(
                 if *end < start {
                     reovim_base::editor_globals::adjust_no_wait_return(-1);
                     reovim_base::editor_globals::set_msg_scroll(saved_scroll);
-                    super::host::write_event_error(2, "");
+                    super::host::write_event_error(2);
                     return 0;
                 }
             }
