@@ -751,6 +751,12 @@ impl<'a> DictMut<'a> {
         self.0.add_list(key, list.0)
     }
 
+    /// Whether the dictionary has an item under `key`.
+    #[inline]
+    pub fn contains_key(&self, key: &[u8]) -> bool {
+        self.0.find_item(key).is_some()
+    }
+
     /// Moves `value` into the dictionary under `key`. A list or dictionary gains a reference.
     #[inline]
     pub fn add_value(&mut self, key: &[u8], value: Value) -> i32 {

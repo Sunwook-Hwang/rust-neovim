@@ -120,8 +120,6 @@ entry!(internal "may_call_simple_func",may_call_simple_func,(arg:*const c_void, 
 entry!(internal "eval1",eval1,(arg:*mut c_void, ret:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval1(arg.cast(), ret.cast(), context.cast()));
 entry!(internal "grow_string_tv",grow_string_tv,(a:*mut c_void, s:*const c_void)->i32,crate::value::expression::reovim_grow_string_tv(a.cast(), s.cast()));
 entry!("f_slice",f_slice,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_f_slice(args.cast(), ret.cast()));
-entry!(internal "eval_option",eval_option,(arg:*mut c_void, ret:*mut c_void, evaluate:bool)->i32,crate::value::expression::evaluator::parser::reovim_eval_option(arg.cast(), ret.cast(), evaluate));
-entry!(internal "eval_interp_string",eval_interp_string,(arg:*mut c_void, ret:*mut c_void, evaluate:bool)->i32,crate::value::expression::evaluator::reovim_eval_interp_string(arg.cast(), ret.cast(), evaluate));
 entry!(internal "partial_name",partial_name,(partial:*mut c_void)->*mut c_void,crate::value::expression::evaluator::reovim_partial_name(partial.cast()).cast());
 entry!(internal "partial_unref",partial_unref,(partial:*mut c_void)->(),crate::value::expression::evaluator::reovim_partial_unref(partial.cast()));
 entry!(internal "func_equal",func_equal,(a:*mut c_void, b:*mut c_void, ic:bool)->bool,crate::value::expression::evaluator::reovim_func_equal(a.cast(), b.cast(), ic));
@@ -146,8 +144,6 @@ entry!(internal "buf_charidx_to_byteidx",buf_charidx_to_byteidx,(buffer:*mut c_v
 entry!(internal "var2fpos",var2fpos,(tv:*const c_void, dollar:bool, number:*mut c_void, charcol:bool, window:*mut c_void)->*mut c_void,crate::value::expression::evaluator::position::reovim_var2fpos(tv.cast(), dollar, number.cast(), charcol, window.cast()).cast());
 entry!(internal "list2fpos",list2fpos,(arg:*mut c_void, position:*mut c_void, number:*mut c_void, wanted:*mut c_void, charcol:bool)->i32,crate::value::expression::evaluator::reovim_list2fpos(arg.cast(), position.cast(), number.cast(), wanted.cast(), charcol));
 entry!(internal "get_env_len",get_env_len,(arg:*mut c_void)->i32,crate::value::expression::reovim_get_env_len(arg.cast()));
-entry!(internal "get_id_len",get_id_len,(arg:*mut c_void)->i32,crate::value::expression::reovim_get_id_len(arg.cast()));
-entry!(internal "get_name_len",get_name_len,(arg:*mut c_void, alias:*mut c_void, evaluate:bool, verbose:bool)->i32,crate::value::expression::evaluator::reovim_get_name_len(arg.cast(), alias.cast(), evaluate, verbose));
 entry!(internal "find_name_end",find_name_end,(arg:*const c_void, expr_start:*mut c_void, expr_end:*mut c_void, flags:i32)->*const c_void,crate::value::expression::evaluator::reovim_find_name_end(arg.cast(), expr_start.cast(), expr_end.cast(), flags).cast());
 entry!(internal "set_argv_var",set_argv_var,(argv:*mut c_void, count:i32)->(),{
     let slice = if argv.is_null() || count <= 0 { &[] } else { core::slice::from_raw_parts(argv.cast::<*mut u8>(), count as usize) };
@@ -158,7 +154,6 @@ entry!(internal "skip_luafunc_name",skip_luafunc_name,(source:*const c_void)->*c
 entry!(internal "check_luafunc_name",check_luafunc_name,(source:*const c_void, paren:bool)->i32,crate::value::expression::evaluator::parser::reovim_check_luafunc_name(source.cast(), paren));
 entry!(internal "char_from_string",char_from_string,(s:*const c_void, idx:i64)->*mut c_void,crate::value::expression::reovim_char_from_string(s.cast(), idx).cast());
 entry!(internal "string_slice",string_slice,(s:*const c_void, first:i64, last:i64, exclusive:bool)->*mut c_void,crate::value::expression::reovim_string_slice(s.cast(), first, last, exclusive).cast());
-entry!(internal "handle_subscript",handle_subscript,(arg:*mut c_void, ret:*mut c_void, context:*mut c_void, verbose:bool)->i32,crate::value::expression::evaluator::parser::reovim_handle_subscript(arg.cast(), ret.cast(), context.cast(), verbose));
 entry!(internal "set_selfdict",set_selfdict,(ret:*mut c_void, dict:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_set_selfdict(ret.cast(), dict.cast()));
 entry!(internal "var_item_copy",var_item_copy,(conversion:*const c_void, source:*const c_void, target:*mut c_void, deep:bool, copy_id:i32)->i32,crate::value::expression::evaluator::parser::reovim_var_item_copy(conversion.cast(), source.cast(), target.cast(), deep, copy_id));
 entry!("ex_echo",ex_echo,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_echo(&mut *command.cast()));

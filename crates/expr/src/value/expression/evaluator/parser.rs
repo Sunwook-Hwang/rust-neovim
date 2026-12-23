@@ -416,223 +416,242 @@ fn skip_unary_leader_prefix(bytes: &[u8]) -> usize {
     pos
 }
 
-parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
-    // SAFETY: `*arg`, `ret`, and optional `context` obey the Vimscript evaluator contract.
+/// One operand with its leading `!`/`-`/`+` and trailing subscripts, calls and method calls.
+pub(super) fn eval7(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    want_string: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    *ret = empty_value();
+    let start = *cursor;
+    cursor.advance(skip_unary_leader_prefix(cursor.bytes()));
+    let mut leaders = cursor.since(start);
+    let Some(_recurse) = ParserRecurseGuard::enter() else {
+        safe_tv::emit_string_error(c"E1169: Expression too recursive: %s", cursor.rest());
+        return false;
+    };
+    let literal = match cursor.peek() {
+        b'0'..=b'9' => Some(
+            eval_number(cursor, ret, evaluate, want_string)
+                && (!evaluate || leaders.is_empty() || eval7_leader(ret, true, &mut leaders)),
+        ),
+        b'"' => Some(eval_string(cursor, ret, evaluate, false)),
+        b'\'' => Some(eval_lit_string(cursor, ret, evaluate, false)),
+        b'[' => Some(eval_list(e, cursor, ret, context.as_deref_mut())),
+        b'#' if cursor.peek_at(1) == b'{' => {
+            cursor.advance(1);
+            eval_dict(e, cursor, ret, context.as_deref_mut(), true)
+        }
+        b'{' => userfunc::get_lambda_tv(cursor, ret, evaluate)
+            .or_else(|| eval_dict(e, cursor, ret, context.as_deref_mut(), false)),
+        b'&' => Some(eval_option(e, cursor, Some(&mut *ret), evaluate)),
+        b'$' if matches!(cursor.peek_at(1), b'"' | b'\'') => {
+            eval_interp_string(e, cursor, ret, evaluate);
+            Some(true)
+        }
+        b'$' => Some(eval_env_var(cursor, ret, evaluate)),
+        b'@' => {
+            cursor.advance(1);
+            if evaluate {
+                ValueMut::from_value(ret).set_owned_string(register_contents(cursor.peek()));
+            }
+            cursor.advance(1);
+            Some(true)
+        }
+        b'(' => {
+            cursor.advance_white(1);
+            let parsed = eval1_at(e, cursor, ret, context.as_deref_mut());
+            let closed = cursor.peek() == b')';
+            if closed {
+                cursor.advance(1);
+            } else if parsed {
+                safe_tv::emit_error(c"E110: Missing ')'");
+                safe_tv::clear_val(ret);
+            }
+            Some(parsed && closed)
+        }
+        _ => None,
+    };
+    let parsed =
+        literal.unwrap_or_else(|| eval_name(e, cursor, ret, context.as_deref_mut(), evaluate));
+    cursor.skip_white();
+    parsed
+        && handle_subscript(e, cursor, ret, context, true)
+        && (!evaluate || leaders.is_empty() || eval7_leader(ret, false, &mut leaders))
+}
+/// The contents of a register as an owned string, null when it is empty.
+fn register_contents(name: u8) -> *mut u8 {
+    // SAFETY: any register name is allowed; the result is NULL or an owned C string.
     unsafe {
-        let evaluate = is_evaluating(context.as_ref());
-        *ret = empty_value();
-        let start = (*arg).cast_const();
-        let prefix_len = skip_unary_leader_prefix(CStr::from_ptr(start.cast()).to_bytes());
-        *arg = (*arg).add(prefix_len);
-        let mut end = (*arg).cast_const();
-        let Some(_recurse) = ParserRecurseGuard::enter() else {
-            safe_tv::emit_string_error(
-                c"E1169: Expression too recursive: %s",
-                core::ffi::CStr::from_ptr((*arg).cast()),
-            );
-            return 0;
-        };
-        let mut result = match **arg {
-            b'0'..=b'9' => {
-                let mut r = i32::from(with_cursor(arg, |cursor| {
-                    eval_number(cursor, &mut *ret, evaluate, want_string)
-                }));
-                if r == 1 && evaluate && end > start {
-                    r = eval7_leader(e, ret, true, start, &mut end);
-                }
-                r
-            }
-            b'"' => i32::from(with_cursor(arg, |cursor| {
-                eval_string(cursor, &mut *ret, evaluate, false)
-            })),
-            b'\'' => i32::from(with_cursor(arg, |cursor| {
-                eval_lit_string(cursor, &mut *ret, evaluate, false)
-            })),
-            b'[' => eval_list(e, arg, ret, context),
-            b'#' => eval_lit_dict(e, arg, ret, context),
-            b'{' => {
-                let r = userfunc::reovim_user_get_lambda_tv(arg, ret, context);
-                if r == 2 {
-                    eval_dict(e, arg, ret, context, false)
-                } else {
-                    r
-                }
-            }
-            b'&' => i32::from(with_cursor(arg, |cursor| {
-                eval_option(e, cursor, ret.as_mut(), evaluate)
-            })),
-            b'$' => {
-                if matches!(*(*arg).add(1), b'"' | b'\'') {
-                    with_cursor(arg, |cursor| {
-                        eval_interp_string(e, cursor, &mut *ret, evaluate);
-                    });
-                    1
-                } else {
-                    i32::from(with_cursor(arg, |cursor| {
-                        eval_env_var(cursor, &mut *ret, evaluate)
-                    }))
-                }
-            }
-            b'@' => {
-                *arg = (*arg).add(1);
-                if evaluate {
-                    ValueMut::from_value(&mut *ret).set_owned_string(
-                        crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(
-                            i32::from(**arg as i8),
-                            2,
-                        )
-                        .cast(),
-                    );
-                }
-                if **arg != 0 {
-                    *arg = (*arg).add(1);
-                }
-                1
-            }
-            b'(' => {
-                *arg = whitespace((*arg).add(1));
-                let mut r = eval1(e, arg, ret, context);
-                if **arg == b')' {
-                    *arg = (*arg).add(1);
-                } else if r == 1 {
-                    safe_tv::emit_error(c"E110: Missing ')'");
-                    TypvalMut::from_mut(&mut *ret).clear();
-                    r = 0;
-                }
-                r
-            }
-            _ => 2,
-        };
-        if result == 2 {
-            let mut name = *arg;
-            let mut alias = OwnedXString::null();
-            let len = reovim_get_name_len(arg.cast(), alias.slot_mut(), evaluate, true);
-            if !alias.is_null() {
-                name = alias.as_mut_ptr();
-            }
-            result = if len <= 0 {
-                0
+        crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(name as i8), 2).cast()
+    }
+}
+/// The `v:lua` value, whose only use is a call of `v:lua.name()`.
+fn lua_callable() -> Value {
+    let mut value = empty_value();
+    // SAFETY: the partial behind `v:lua` lives as long as the editor.
+    unsafe {
+        let partial = super::vars::reovim_vars_get_partial(101_i32);
+        if !partial.is_null() {
+            (*partial).refs += 1;
+            value.kind = PARTIAL;
+            value.data.pointer = partial.cast();
+        }
+    }
+    value
+}
+pub(super) fn is_lua_callable(value: &Value) -> bool {
+    // SAFETY: only the address is used.
+    let lua = unsafe { super::vars::reovim_vars_get_partial(101_i32) };
+    is_lua_partial_ref(TypvalRef::from_ref(value), lua)
+}
+/// A variable, or a call of a function by name.
+fn eval_name(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    evaluate: bool,
+) -> bool {
+    let Ok(name) = read_name(e, cursor, evaluate, true) else {
+        return false;
+    };
+    let (text, len) = (name.as_cstr(), name.len());
+    if cursor.peek_after_white() == b'(' {
+        cursor.skip_white();
+        return eval_func(e, cursor, context, (text, len), ret, None);
+    }
+    if evaluate {
+        return variable_value(e, (text, len), ret, true, false);
+    }
+    note_local_use(text, len);
+    if text.to_bytes().starts_with(b"v:lua.") {
+        *ret = lua_callable();
+    }
+    true
+}
+/// Reads the variable named by the first `len` bytes of `text`.
+pub(super) fn variable_value(
+    e: &EvaluatorFrame,
+    (text, len): (&CStr, usize),
+    ret: &mut Value,
+    verbose: bool,
+    no_autoload: bool,
+) -> bool {
+    let name = text.as_ptr().cast();
+    // SAFETY: `text` is NUL-terminated and at least `len` bytes long.
+    unsafe {
+        eval_variable(
+            e,
+            name,
+            len as i32,
+            ret,
+            ptr::null_mut(),
+            verbose,
+            no_autoload,
+        ) != 0
+    }
+}
+/// Tells the lambda being parsed, if any, that its body names this variable or function.
+fn note_local_use(text: &CStr, len: usize) {
+    // SAFETY: `text` is NUL-terminated and at least `len` bytes long.
+    unsafe { vars::reovim_vars_check(text.as_ptr().cast(), len) };
+}
+/// Calls the function `name` with the arguments at the cursor; `base` is a method's receiver.
+fn eval_func(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    context: Option<&mut EvalArg>,
+    (text, len): (&CStr, usize),
+    ret: &mut Value,
+    base: Option<&mut Value>,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    if !evaluate {
+        note_local_use(text, len);
+    }
+    let mut length = len as i32;
+    let mut partial = ptr::null_mut();
+    let mut found_var = false;
+    // SAFETY: `text` holds at least `len` bytes; the name found is `length` bytes long and is
+    // copied before anything can free the variable that holds it.
+    let name = OwnedXString::from_raw(unsafe {
+        let found = deref_func_name(
+            e,
+            text.as_ptr().cast(),
+            &mut length,
+            &mut partial,
+            !evaluate,
+            &mut found_var,
+        );
+        crate::value::duplicate_bytes(core::slice::from_raw_parts(found, length as usize))
+    });
+    let line = eval_host::cursor_line();
+    let mut call = FuncExec {
+        firstline: line,
+        lastline: line,
+        evaluate,
+        partial,
+        basetv: base.map_or(ptr::null_mut(), ptr::from_mut),
+        found_var,
+        ..FuncExec::evaluated()
+    };
+    let name = name.as_cstr().unwrap_or(c"");
+    let called = get_func_tv(e, (name, length), ret, cursor, context, &mut call);
+    if !evaluate && ret.kind == UNKNOWN && cursor.peek() == b'(' {
+        ret.kind = FUNC;
+        ret.data.string = crate::value::host::empty().cast_mut();
+    }
+    if evaluate && safe_tv::is_aborting() {
+        if called {
+            safe_tv::clear_val(ret);
+        }
+        return false;
+    }
+    called
+}
+/// `->{lambda}(args)`.
+fn eval_lambda(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    cursor.advance(2);
+    let mut base = core::mem::replace(ret, empty_value());
+    let called = if userfunc::get_lambda_tv(cursor, ret, evaluate) != Some(true) {
+        false
+    } else if cursor.peek() == b'(' {
+        call_func_rettv(
+            e,
+            cursor,
+            context,
+            ret,
+            ptr::null_mut(),
+            Some(&mut base),
+            None,
+        )
+    } else {
+        if verbose {
+            if cursor.peek_after_white() == b'(' {
+                safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
             } else {
-                let flags = context.as_ref().map_or(0, |ctx| ctx.flags);
-                if *whitespace(*arg) == b'(' {
-                    *arg = whitespace(*arg);
-                    eval_func(e, arg, context, name, len, ret, flags, ptr::null_mut())
-                } else if evaluate {
-                    eval_variable(e, name, len, ret, ptr::null_mut(), true, false)
-                } else {
-                    vars::reovim_vars_check(name, len as usize);
-                    if TypvalRef::from_ref(&*ret).is_unknown() {
-                        let bytes = CStr::from_ptr(name.cast()).to_bytes();
-                        if bytes.starts_with(b"v:lua.") {
-                            let partial = super::vars::reovim_vars_get_partial(101_i32);
-                            if !partial.is_null() {
-                                (*ret).kind = PARTIAL;
-                                (*ret).data.pointer = partial.cast();
-                                (*partial).refs += 1;
-                            }
-                        }
-                    }
-                    1
-                }
-            };
-        }
-        *arg = whitespace(*arg);
-        if result == 1 {
-            result = handle_subscript(e, arg.cast(), ret, context, true);
-        }
-        if result == 1 && evaluate && end > start {
-            result = eval7_leader(e, ret, false, start, &mut end);
-        }
-        result
-    }
-});
-parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, len: i32, ret: *mut Value, flags: i32, base: *mut Value) -> i32, {
-    // SAFETY: `arg`, `name` (valid for `len` bytes), `ret`, and optional `context`/`base` are live.
-    unsafe {
-        let evaluate = flags & 1 != 0;
-        if !evaluate {
-            vars::reovim_vars_check(name, len as usize);
-        }
-        let mut len = len;
-        let mut partial = ptr::null_mut();
-        let mut found = false;
-        let name = deref_func_name(e, name, &mut len, &mut partial, !evaluate, &mut found);
-        let owned = OwnedXString::from_raw(crate::value::duplicate_bytes(
-            core::slice::from_raw_parts(name, len as usize),
-        ));
-        let line = eval_host::cursor_line();
-        let mut call = FuncExec {
-            firstline: line,
-            lastline: line,
-            evaluate,
-            partial,
-            basetv: base,
-            found_var: found,
-            ..FuncExec::evaluated()
-        };
-        let mut result = get_func_tv(e, owned.as_ptr(), len, ret, arg, context, &mut call);
-        drop(owned);
-        if TypvalRef::from_ref(&*ret).is_unknown() && !evaluate && **arg == b'(' {
-            (*ret).data.string = crate::value::host::empty().cast_mut();
-            (*ret).kind = FUNC;
-        }
-        if evaluate && safe_tv::is_aborting() {
-            if result == 1 {
-                safe_tv::clear_val(&mut *ret);
+                safe_tv::emit_string_error(c"E107: Missing parentheses: %s", c"lambda");
             }
-            result = 0;
         }
-        result
+        safe_tv::clear_val(ret);
+        false
+    };
+    if evaluate {
+        safe_tv::clear_val(&mut base);
     }
-});
-parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
-    // SAFETY: `*arg` starts with `->{`; `ret` and optional `context` are live.
-    unsafe {
-        let evaluate = is_evaluating(context.as_ref());
-        *arg = (*arg).add(2);
-        let mut base = core::mem::replace(&mut *ret, empty_value());
-        let mut result = userfunc::reovim_user_get_lambda_tv(arg, ret, context);
-        if result != 1 {
-            return 0;
-        } else if **arg != b'(' {
-            if verbose {
-                if *whitespace(*arg) == b'(' {
-                    safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
-                } else {
-                    safe_tv::emit_string_error(c"E107: Missing parentheses: %s", c"lambda");
-                }
-            }
-            safe_tv::clear_val(&mut *ret);
-            result = 0;
-        } else {
-            result = call_func_rettv(
-                e,
-                arg,
-                context,
-                ret,
-                evaluate,
-                ptr::null_mut(),
-                &mut base,
-                ptr::null(),
-            );
-        }
-        if evaluate {
-            safe_tv::clear_val(&mut base);
-        }
-        result
-    }
-});
-parser!(eval_lit_dict, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: `*arg` points to a NUL-terminated string starting with `#`.
-    unsafe {
-        if *(*arg).add(1) == b'{' {
-            *arg = (*arg).add(1);
-            eval_dict(e, arg, ret, context, true)
-        } else {
-            2
-        }
-    }
-});
+    called
+}
 /// Pure Safe Rust cluster length over a slice `bytes` (clamped to `1..=bytes.len()`, `0` if empty).
 #[inline]
 fn cluster_len_slice_bytes(bytes: &[u8], arabic: bool) -> usize {
@@ -947,20 +966,6 @@ pub(super) fn eval_option(
     true
 }
 
-/// # Safety
-/// `*arg` points to `&` or `+` in a NUL-terminated string; `ret` is NULL or writable.
-pub unsafe extern "C-unwind" fn reovim_eval_option(
-    arg: *mut *const u8,
-    ret: *mut Value,
-    evaluate: bool,
-) -> i32 {
-    // SAFETY: forwarded from the caller.
-    unsafe {
-        with_cursor(arg.cast(), |cursor| {
-            i32::from(eval_option(&fresh_frame(), cursor, ret.as_mut(), evaluate))
-        })
-    }
-}
 /// Pure Safe Rust parser for `.key` dictionary subscript syntax (`rest` begins immediately after `.`).
 /// Returns `Some((key_len, after_ws_offset))` when at least one valid dictionary key byte is present.
 #[inline]
@@ -976,73 +981,59 @@ fn parse_dot_dict_key(rest: &[u8]) -> Option<(usize, usize)> {
     Some((key_len, after_ws))
 }
 
-parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
-    // SAFETY: `*arg` points to `.` or `[` subscript syntax; `ret` and optional `context` are live.
-    unsafe {
-        let evaluate = is_evaluating(context.as_ref());
-        if check_can_index_val(&*ret, evaluate, verbose) == 0 {
-            return 0;
-        }
-        let mut first = OwnedValue::empty();
-        let mut second = OwnedValue::empty();
-        let mut empty1 = false;
-        let mut empty2 = false;
-        let mut range = false;
-        let mut key = ptr::null();
-        let mut keylen = -1;
-        if **arg == b'.' {
-            key = (*arg).add(1);
-            let rest = core::ffi::CStr::from_ptr(key.cast()).to_bytes();
-            let Some((dict_len, after_ws)) = parse_dot_dict_key(rest) else {
-                return 0;
-            };
-            keylen = dict_len as isize;
-            *arg = key.add(after_ws).cast_mut();
-        } else {
-            *arg = whitespace((*arg).add(1));
-            if **arg == b':' {
-                empty1 = true;
-            } else if eval1(e, arg, first.as_mut_ptr(), context) == 0
-                || (evaluate && !safe_tv::check_str(&*first.as_ptr()))
-            {
-                return 0;
-            }
-            if **arg == b':' {
-                range = true;
-                *arg = whitespace((*arg).add(1));
-                if **arg == b']' {
-                    empty2 = true;
-                } else if eval1(e, arg, second.as_mut_ptr(), context) == 0
-                    || (evaluate && !safe_tv::check_str(&*second.as_ptr()))
-                {
-                    return 0;
-                }
-            }
-            if **arg != b']' {
-                if verbose {
-                    safe_tv::emit_error(c"E111: Missing ']'");
-                }
-                return 0;
-            }
-            *arg = whitespace((*arg).add(1));
-        }
-        if evaluate {
-            eval_index_inner(
-                e,
-                ret,
-                range,
-                if empty1 { ptr::null_mut() } else { first.as_mut_ptr() },
-                if empty2 { ptr::null_mut() } else { second.as_mut_ptr() },
-                false,
-                key,
-                keylen,
-                verbose,
-            )
-        } else {
-            1
+/// `.key`, `[expr]` or `[first : last]` after a value.
+fn eval_index(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    if check_can_index_val(ret, evaluate, verbose) == 0 {
+        return false;
+    }
+    if cursor.peek() == b'.' {
+        cursor.advance(1);
+        let rest = cursor.bytes();
+        let Some((len, next)) = parse_dot_dict_key(rest) else {
+            return false;
+        };
+        cursor.advance(next);
+        return !evaluate
+            || eval_index_inner(ret, false, None, None, false, Some(&rest[..len]), verbose);
+    }
+    let mut bound = |cursor: &mut Cursor<'_>, value: &mut OwnedValue| {
+        eval1_at(e, cursor, value.as_mut(), context.as_deref_mut())
+            && (!evaluate || safe_tv::check_str(value.as_value()))
+    };
+    let mut first = OwnedValue::empty();
+    let mut second = OwnedValue::empty();
+    cursor.advance_white(1);
+    let has_first = cursor.peek() != b':';
+    if has_first && !bound(cursor, &mut first) {
+        return false;
+    }
+    let range = cursor.peek() == b':';
+    let mut has_second = false;
+    if range {
+        cursor.advance_white(1);
+        has_second = cursor.peek() != b']';
+        if has_second && !bound(cursor, &mut second) {
+            return false;
         }
     }
-});
+    if cursor.peek() != b']' {
+        if verbose {
+            safe_tv::emit_error(c"E111: Missing ']'");
+        }
+        return false;
+    }
+    cursor.advance_white(1);
+    let first = has_first.then_some(first.as_value());
+    let second = has_second.then_some(second.as_value());
+    !evaluate || eval_index_inner(ret, range, first, second, false, None, verbose)
+}
 /// Pure Safe Rust subscript range resolver for `eval_index_inner`.
 /// Rejects dictionary slicing (`E719`) when `range` is true and computes `(n1, n2)`.
 fn resolve_index_bounds(
@@ -1094,105 +1085,74 @@ fn replace_with_copy(ret: &mut Value, src: &Value) {
     *ret = tmp;
 }
 
-parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, second: *mut Value, exclusive: bool, key: *const u8, keylen: isize, verbose: bool) -> i32, {
-    // SAFETY: `ret` is a live `Value`; `first`/`second`/`key` obey the Vimscript subscript contract.
-    unsafe {
-        let mut key = key;
-        let Some((n1, n2)) = resolve_index_bounds(
-            (*ret).kind,
-            first.as_ref(),
-            second.as_ref(),
-            range,
-            verbose,
-        ) else {
-            return 0;
-        };
-        match (*ret).kind {
-            NUMBER | STRING => {
-                if exclusive {
-                    let mut buf = [0u8; 65];
-                    let s = safe_tv::get_string_buf(&*ret, &mut buf).unwrap_or(c"");
-                    let bytes = s.to_bytes();
-                    let out = if range {
-                        string_slice(&e.expression, bytes.as_ptr(), n1, n2, true)
-                    } else {
-                        char_from_string(&e.expression, bytes.as_ptr(), n1)
-                    };
-                    safe_tv::clear_val(&mut *ret);
-                    ValueMut::from_value(&mut *ret).set_owned_string(out);
-                } else {
-                    slice_string_or_number_inclusive(&mut *ret, range, n1, n2);
-                }
-            }
-            BLOB => {
-                blob_slice_index((*ret).data.blob, range, n1, n2, exclusive, ret);
-            }
-            LIST => {
-                if list_slice_index(
-                    TypvalRef::from_ref(&*ret)
-                        .as_list_ptr()
-                        .unwrap_or(ptr::null_mut()),
-                    range,
-                    n1,
-                    n2,
-                    exclusive,
-                    ret,
-                    verbose,
-                ) == 0
-                {
-                    return 0;
-                }
-            }
-            DICT => {
-                let mut buf = [0u8; 65];
-                if key.is_null() {
-                    let Some(s) = safe_tv::get_string_buf(&*first, &mut buf) else {
-                        return 0;
-                    };
-                    key = s.as_ptr().cast();
-                }
-                let item = dict_find(
-                    TypvalRef::from_ref(&*ret)
-                        .as_dict_ptr()
-                        .unwrap_or(ptr::null_mut()),
-                    key,
-                    keylen,
-                );
-                if item.is_null() && verbose {
-                    if keylen > 0 {
-                        crate::message::semsg_fmt(
-                            crate::value::typval_retired::reovim_value_translate(
-                                c"E716: Key not present in Dictionary: \"%.*s\""
-                                    .as_ptr()
-                                    .cast(),
-                            ),
-                            &[
-                                crate::message::FormatArg::Unsigned(keylen as u64),
-                                crate::message::FormatArg::Str(key),
-                            ],
-                        );
-                    } else {
-                        safe_tv::emit_string_error(
-                            c"E716: Key not present in Dictionary: \"%s\"",
-                            core::ffi::CStr::from_ptr(key.cast()),
-                        );
-                    }
-                }
-                if item.is_null()
-                    || is_lua_partial_ref(
-                        reovim_features::safe_facade::TypvalRef::from_ref(&(*item).value),
-                        super::vars::reovim_vars_get_partial(101_i32),
-                    )
-                {
-                    return 0;
-                }
-                replace_with_copy(&mut *ret, &(*item).value);
-            }
-            _ => {}
+/// Replaces `ret` by its item at `first` or `key`, or by its slice from `first` to `second`.
+#[allow(clippy::too_many_arguments)]
+fn eval_index_inner(
+    ret: &mut Value,
+    range: bool,
+    first: Option<&Value>,
+    second: Option<&Value>,
+    exclusive: bool,
+    key: Option<&[u8]>,
+    verbose: bool,
+) -> bool {
+    let Some((n1, n2)) = resolve_index_bounds(ret.kind, first, second, range, verbose) else {
+        return false;
+    };
+    match ret.kind {
+        NUMBER | STRING if exclusive => {
+            let mut buf = [0u8; 65];
+            let text = safe_tv::get_string_buf(ret, &mut buf).unwrap_or(c"");
+            let out = if range {
+                string_slice_cstr(text, n1, n2, true)
+            } else {
+                char_from_string_cstr(text, n1)
+            };
+            safe_tv::clear_val(ret);
+            ValueMut::from_value(ret).set_owned_string(out);
         }
-        1
+        NUMBER | STRING => slice_string_or_number_inclusive(ret, range, n1, n2),
+        BLOB => {
+            // SAFETY: a `BLOB` value holds a live blob or NULL.
+            unsafe { blob_slice_index(ret.data.blob, range, n1, n2, exclusive, ret) };
+        }
+        LIST => {
+            let list = TypvalRef::from_ref(ret).as_list_ptr();
+            let list = list.unwrap_or(ptr::null_mut());
+            // SAFETY: `list` is NULL or the live list in `ret`.
+            return unsafe { list_slice_index(list, range, n1, n2, exclusive, ret, verbose) != 0 };
+        }
+        DICT => {
+            let mut buf = [0u8; 65];
+            let key = match key {
+                Some(key) => key,
+                None => match first.and_then(|v| safe_tv::get_string_buf(v, &mut buf)) {
+                    Some(key) => key.to_bytes(),
+                    None => return false,
+                },
+            };
+            // SAFETY: a `DICT` value holds a live dictionary or NULL.
+            let dict = TypvalRef::from_ref(ret)
+                .as_dict_ptr()
+                .map(|d| unsafe { &*d });
+            let Some(value) = dict.and_then(|d| d.find_value(key)) else {
+                if verbose && let Ok(key) = CString::new(key) {
+                    safe_tv::emit_string_error(
+                        c"E716: Key not present in Dictionary: \"%s\"",
+                        &key,
+                    );
+                }
+                return false;
+            };
+            if is_lua_callable(value) {
+                return false;
+            }
+            replace_with_copy(ret, value);
+        }
+        _ => {}
     }
-});
+    true
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SubscriptAction {
@@ -1245,89 +1205,93 @@ fn classify_subscript_step(
     }
 }
 
-parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
-    // SAFETY: `*arg`, `ret`, and optional `context` obey the Vimscript subscript/call contract.
-    unsafe {
-        let evaluate = is_evaluating(context.as_ref());
-        let mut result = 1;
-        let mut dict = ptr::null_mut();
-        let mut lua_name = ptr::null();
-        if is_lua_partial_ref(
-            TypvalRef::from_ref(&*ret),
-            super::vars::reovim_vars_get_partial(101_i32),
-        ) {
-            if !evaluate {
-                safe_tv::clear_val(&mut *ret);
-            }
-            let rest = CStr::from_ptr((*arg).cast()).to_bytes();
-            match parse_lua_subscript_call(rest) {
-                Ok((name_off, consumed)) => {
-                    lua_name = (*arg).add(name_off);
-                    *arg = (*arg).add(consumed);
-                }
-                Err(consumed) => {
-                    if consumed > 0 {
-                        lua_name = (*arg).add(1);
-                        *arg = (*arg).add(consumed);
-                    }
-                    safe_tv::clear_val(&mut *ret);
-                    result = 0;
-                }
-            }
+/// A counted reference to the Dictionary that the last subscript was taken from.
+struct SelfDict(*mut Dict);
+
+impl SelfDict {
+    const NONE: Self = Self(ptr::null_mut());
+
+    fn retain(value: &Value) -> Self {
+        let dict = TypvalRef::from_ref(value).as_dict_ptr();
+        if let Some(dict) = dict {
+            // SAFETY: `dict` is the live dictionary in `value`.
+            unsafe { (*dict).refs += 1 };
         }
-        while result == 1 {
-            let rest = CStr::from_ptr((*arg).cast()).to_bytes();
-            let prev_is_horiz_ws = matches!(*(*arg).sub(1), b' ' | b'\t');
-            let Some(action) = classify_subscript_step(rest, prev_is_horiz_ws, (*ret).kind, evaluate) else {
-                break;
-            };
-            match action {
-                SubscriptAction::Call => {
-                    result = call_func_rettv(
-                        e,
-                        arg.cast(),
-                        context,
-                        ret,
-                        evaluate,
-                        dict,
-                        ptr::null_mut(),
-                        lua_name,
-                    );
-                    if safe_tv::is_aborting() {
-                        if result == 1 {
-                            safe_tv::clear_val(&mut *ret);
-                        }
-                        result = 0;
-                    }
-                    dict_unref(dict);
-                    dict = ptr::null_mut();
-                }
-                SubscriptAction::Lambda => {
-                    result = eval_lambda(e, arg.cast(), ret, context, verbose);
-                }
-                SubscriptAction::Method => {
-                    result = eval_method(e, arg.cast(), ret, context, verbose);
-                }
-                SubscriptAction::Index => {
-                    dict_unref(dict);
-                    dict = TypvalRef::from_ref(&*ret).as_dict_ptr().unwrap_or(ptr::null_mut());
-                    if !dict.is_null() {
-                        (*dict).refs += 1;
-                    }
-                    if eval_index(e, arg.cast(), ret, context, verbose) == 0 {
-                        safe_tv::clear_val(&mut *ret);
-                        result = 0;
-                    }
-                }
-            }
-        }
-        if !dict.is_null() && matches!((*ret).kind, FUNC | PARTIAL) {
-            set_selfdict(e, ret, dict);
-        }
-        dict_unref(dict);
-        result
+        Self(dict.unwrap_or(ptr::null_mut()))
     }
-});
+}
+
+impl Drop for SelfDict {
+    fn drop(&mut self) {
+        // SAFETY: gives back the reference taken in `retain`; NULL is ignored.
+        unsafe { dict_unref(self.0) };
+    }
+}
+
+/// Everything that can follow a value: calls, indexes, `.key`, `->method()` and `->{lambda}()`.
+/// On failure `ret` is cleared where the failing step does not do so itself.
+pub(super) fn handle_subscript(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    let mut dict = SelfDict::NONE;
+    let mut lua_name = None;
+    if is_lua_callable(ret) {
+        if !evaluate {
+            safe_tv::clear_val(ret);
+        }
+        let parsed = parse_lua_subscript_call(cursor.bytes());
+        if let Ok((name_off, consumed)) = parsed {
+            let mut name = *cursor;
+            name.advance(name_off);
+            lua_name = Some(name);
+            cursor.advance(consumed);
+        } else if let Err(consumed) = parsed {
+            cursor.advance(consumed);
+            safe_tv::clear_val(ret);
+            return false;
+        }
+    }
+    let mut ok = true;
+    while ok {
+        let after_white = matches!(cursor.previous(), b' ' | b'\t');
+        let action = classify_subscript_step(cursor.bytes(), after_white, ret.kind, evaluate);
+        let Some(action) = action else {
+            break;
+        };
+        let context = context.as_deref_mut();
+        match action {
+            SubscriptAction::Call => {
+                ok = call_func_rettv(e, cursor, context, ret, dict.0, None, lua_name);
+                if safe_tv::is_aborting() {
+                    if ok {
+                        safe_tv::clear_val(ret);
+                    }
+                    ok = false;
+                }
+                dict = SelfDict::NONE;
+            }
+            SubscriptAction::Lambda => ok = eval_lambda(e, cursor, ret, context, verbose),
+            SubscriptAction::Method => ok = eval_method(e, cursor, ret, context, verbose),
+            SubscriptAction::Index => {
+                dict = SelfDict::retain(ret);
+                ok = eval_index(e, cursor, ret, context, verbose);
+                if !ok {
+                    safe_tv::clear_val(ret);
+                }
+            }
+        }
+    }
+    if !dict.0.is_null() && matches!(ret.kind, FUNC | PARTIAL) {
+        // SAFETY: both are live; the callable takes its own reference.
+        unsafe { set_selfdict(e, ret, dict.0) };
+    }
+    ok
+}
 parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
     // SAFETY: `ret` is a live `Value` and `dict` is a live `Dict`.
     unsafe {
@@ -2201,38 +2165,20 @@ fn set_vcount(count: i64, count1: i64, previous: bool) {
         ValueMut::from_value(value).set_number(count1);
     });
 }
-parser!(var_exists, (e, source: *const u8) -> bool, {
-    // SAFETY: `source` is a NUL-terminated variable expression.
-    unsafe {
-        let mut arg = source;
-        let mut owned = OwnedXString::null();
-        let len = reovim_get_name_len(&mut arg, owned.slot_mut(), true, false);
-        let mut result = false;
-        if len > 0 {
-            let name = if owned.is_null() {
-                source
-            } else {
-                owned.as_ptr()
-            };
-            let mut tv = OwnedValue::empty();
-            result =
-                eval_variable(e, name, len, tv.as_mut_ptr(), ptr::null_mut(), false, true) == 1;
-            if result {
-                result = handle_subscript(
-                    e,
-                    &mut arg,
-                    tv.as_mut_ptr(),
-                    eval_host::evaluate_context(),
-                    false,
-                ) == 1;
-            }
-        }
-        if *arg != 0 {
-            result = false;
-        }
-        result
-    }
-});
+/// Whether `text` names a variable that exists, with any subscripts.
+pub(super) fn var_exists(e: &EvaluatorFrame, text: &CStr) -> bool {
+    let mut cursor = Cursor::new(text);
+    let Ok(name) = read_name(e, &mut cursor, true, false) else {
+        return false;
+    };
+    let mut value = OwnedValue::empty();
+    let name = (name.as_cstr(), name.len());
+    variable_value(e, name, value.as_mut(), false, true)
+        && with_evaluate_context(|context| {
+            handle_subscript(e, &mut cursor, value.as_mut(), Some(context), false)
+        })
+        && cursor.peek() == 0
+}
 parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
     // SAFETY: `name` is a NUL-terminated lvalue expression; `var_host` globals are live.
     unsafe {
@@ -2642,97 +2588,100 @@ parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial,
         result
     }
 });
-parser!(get_func_arguments, (e, arg: *mut *mut u8, context: *mut EvalArg, partial_argc: i32, argv: *mut Value, argc: *mut i32) -> i32, {
-    // SAFETY: `*arg` points to `(` in a NUL-terminated expression; `argv` has room for `20 - partial_argc` values.
-    unsafe {
-        let mut p = *arg;
-        let mut result = 1;
-        while *argc < 20 - partial_argc {
-            p = whitespace(p.add(1));
-            if matches!(*p, b')' | b',' | 0) {
-                break;
-            }
-            if eval1(e, &mut p, argv.add(*argc as usize), context) == 0 {
-                result = 0;
-                break;
-            }
-            *argc += 1;
-            if *p != b',' {
-                break;
-            }
+/// The most arguments a call can have.
+const MAX_FUNC_ARGS: usize = 20;
+
+/// Reads the `(arguments)` at the cursor into `argv`, which must hold unset values. Returns how
+/// many were read and whether the list was complete.
+pub(super) fn get_func_arguments(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    mut context: Option<&mut EvalArg>,
+    argv: &mut [Value],
+) -> (usize, bool) {
+    let mut argc = 0;
+    let mut parsed = true;
+    for slot in argv {
+        cursor.advance_white(1);
+        if matches!(cursor.peek(), b')' | b',' | 0) {
+            break;
         }
-        p = whitespace(p);
-        if *p == b')' {
-            p = p.add(1);
+        parsed = eval1_at(e, cursor, slot, context.as_deref_mut());
+        if !parsed {
+            break;
+        }
+        argc += 1;
+        if cursor.peek() != b',' {
+            break;
+        }
+    }
+    cursor.skip_white();
+    let closed = cursor.peek() == b')';
+    if closed {
+        cursor.advance(1);
+    }
+    (argc, parsed && closed)
+}
+/// Lists `args` for `test_garbagecollect_now()`, which must keep them; returns how many.
+fn expose_arguments(args: &mut [Value]) -> i32 {
+    // SAFETY: the array is a main-thread static of `*mut Value`; the caller takes the entries out
+    // again before `args` goes away.
+    unsafe {
+        if !super::userfunc::retired::reovim_user_testing() {
+            return 0;
+        }
+        let array = super::userfunc::retired::function_arguments();
+        if (*array).itemsize == 0 {
+            garray::reovim_ga_init(array, size_of::<*mut Value>() as i32, 50);
+        }
+        for arg in args.iter_mut() {
+            garray::grow(array, 1);
+            let slots = (*array).data.cast::<*mut Value>();
+            slots.add((*array).len as usize).write(arg);
+            (*array).len += 1;
+        }
+    }
+    args.len() as i32
+}
+/// Calls `name` with the arguments at the cursor. `length` is that of the name, `-1` for all of it.
+pub(super) fn get_func_tv(
+    e: &EvaluatorFrame,
+    (name, length): (&CStr, i32),
+    ret: &mut Value,
+    cursor: &mut Cursor<'_>,
+    context: Option<&mut EvalArg>,
+    call: &mut FuncExec,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    // SAFETY: the partial of a call is live or NULL.
+    let bound = unsafe { call.partial.as_ref() }.map_or(0, |p| p.argc as usize);
+    let mut argv = [empty_value(); MAX_FUNC_ARGS + 1];
+    let slots = &mut argv[..MAX_FUNC_ARGS.saturating_sub(bound)];
+    let (argc, parsed) = get_func_arguments(e, cursor, context, slots);
+    let mut called = false;
+    if parsed {
+        let exposed = expose_arguments(&mut argv[..argc]);
+        // SAFETY: `name` is NUL-terminated. Only `0..argc` are ours; builtins such as
+        // `f_termopen` use the slots behind them as scratch space.
+        unsafe {
+            let name = name.as_ptr().cast();
+            called =
+                eval_host::call_func(name, length, ret, argc as i32, argv.as_mut_ptr(), call) != 0;
+            (*super::userfunc::retired::function_arguments()).len -= exposed;
+        }
+    } else if !safe_tv::is_aborting() && evaluate {
+        let message = if argc == MAX_FUNC_ARGS {
+            c"E740: Too many arguments for function %s"
         } else {
-            result = 0;
-        }
-        *arg = p;
-        result
+            c"E116: Invalid arguments for function %s"
+        };
+        // SAFETY: both are NUL-terminated.
+        unsafe { eval_host::function_error(message.as_ptr().cast(), name.as_ptr().cast()) };
     }
-});
-parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32, {
-    // SAFETY: `name`, `ret`, `*arg`, `call`, and optional `context` obey the Vimscript function-call contract.
-    // Only `0..argc` are caller-owned; slots at `argc..` may be used as scratch space by builtins (e.g. `f_termopen`).
-    unsafe {
-        let mut argv = [empty_value(); 21];
-        let mut argc = 0i32;
-        let evaluate = is_evaluating(context.as_ref());
-        let mut p = *arg;
-        let partial = (*call).partial;
-        let mut result = get_func_arguments(
-            e,
-            &mut p,
-            context,
-            if partial.is_null() { 0 } else { (*partial).argc },
-            argv.as_mut_ptr(),
-            &mut argc,
-        );
-        debug_assert!(matches!(result, 0 | 1));
-        if result == 1 {
-            let mut saved = 0;
-            if super::userfunc::retired::reovim_user_testing() {
-                let array = super::userfunc::retired::function_arguments();
-                if (*array).itemsize == 0 {
-                    ptr::write(
-                        array,
-                        GArray {
-                            len: 0,
-                            maxlen: 0,
-                            itemsize: size_of::<*mut Value>() as i32,
-                            growsize: 50,
-                            data: ptr::null_mut(),
-                        },
-                    );
-                }
-                for arg_slot in &mut argv[..argc as usize] {
-                    garray::grow(array, 1);
-                    let slots = core::slice::from_raw_parts_mut(
-                        (*array).data.cast::<*mut Value>(),
-                        (*array).maxlen as usize,
-                    );
-                    slots[(*array).len as usize] = ptr::addr_of_mut!(*arg_slot);
-                    (*array).len += 1;
-                    saved += 1;
-                }
-            }
-            result = eval_host::call_func(name, length, ret, argc, argv.as_mut_ptr(), call);
-            (*super::userfunc::retired::function_arguments()).len -= saved;
-        } else if !safe_tv::is_aborting() && evaluate {
-            eval_host::function_error(
-                if argc == 20 {
-                    c"E740: Too many arguments for function %s".as_ptr().cast()
-                } else {
-                    c"E116: Invalid arguments for function %s".as_ptr().cast()
-                },
-                name,
-            );
-        }
-        clear_call_argv(&mut argv, argc);
-        *arg = whitespace(p);
-        result
-    }
-});
+    clear_call_argv(&mut argv, argc as i32);
+    cursor.skip_white();
+    called
+}
 pub type CodecHost = u8;
 parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(), {
     // SAFETY: `data` is a live `List*`; `source` is readable for `len` bytes.
@@ -3613,13 +3562,6 @@ macro_rules! parser_export {
         }
     };
 }
-parser_export!(eval7, reovim_eval7, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32);
-parser_export!(eval_func, reovim_eval_func, (arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, len: i32, ret: *mut Value, flags: i32, base: *mut Value) -> i32);
-parser_export!(eval_lambda, reovim_eval_lambda, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
-parser_export!(eval_lit_dict, reovim_eval_lit_dict, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32);
-parser_export!(eval_index, reovim_eval_index, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
-parser_export!(eval_index_inner, reovim_eval_index_inner, (ret: *mut Value, range: bool, first: *mut Value, second: *mut Value, exclusive: bool, key: *const u8, keylen: isize, verbose: bool) -> i32);
-parser_export!(handle_subscript, reovim_handle_subscript, (arg: *mut *const u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
 parser_export!(set_selfdict, reovim_set_selfdict, (ret: *mut Value, dict: *mut Dict) -> ());
 parser_export!(var_item_copy, reovim_var_item_copy, (conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32);
 parser_export!(get_v_event, reovim_get_v_event, (saved: *mut SavedEvent) -> *mut Dict);
@@ -3650,7 +3592,6 @@ pub unsafe extern "C-unwind" fn reovim_v_throwpoint(old: *mut u8) -> *mut u8 {
 pub unsafe extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
     set_vcount(count, count1, previous);
 }
-parser_export!(var_exists, reovim_var_exists, (source: *const u8) -> bool);
 parser_export!(var_redir_start, reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
 parser_export!(var_redir_str, reovim_var_redir_str, (source: *const u8, length: i32) -> ());
 /// # Safety
@@ -3663,8 +3604,6 @@ parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer
 parser_export!(get_func_arity, reovim_get_func_arity, (name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32);
 parser_export!(deref_func_name, reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
 parser_export!(func_call, reovim_func_call, (name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32);
-parser_export!(get_func_arguments, reovim_get_func_arguments, (arg: *mut *mut u8, context: *mut EvalArg, partial_argc: i32, argv: *mut Value, argc: *mut i32) -> i32);
-parser_export!(get_func_tv, reovim_get_func_tv, (name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32);
 parser_export!(encode_list_write, reovim_encode_list_write, (data:*mut c_void, source:*const u8, len:usize) -> ());
 parser_export!(encode_init_lrstate, reovim_encode_init_lrstate, (list:*const List) -> ListReader);
 parser_export!(encode_read_from_list, reovim_encode_read_from_list, (state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize) -> i32);
@@ -3706,185 +3645,152 @@ fn find_method_open_paren(bytes: &[u8]) -> Option<usize> {
     bytes.iter().position(|&b| b == b'(')
 }
 
-parser!(eval_method, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
-    // SAFETY: `*arg` points to `->` in a NUL-terminated expression; `ret` and optional `context` are live.
-    unsafe {
-        let evaluate = is_evaluating(context.as_ref());
-        *arg = (*arg).add(2);
-        let mut base = core::mem::replace(&mut *ret, empty_value());
-        let mut name = *arg;
-        let mut lua = ptr::null_mut();
-        let mut alias = OwnedXString::null();
-        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let mut len = if let Some(lua_len) = parse_lua_method_name(bytes) {
-            lua = name.add(6);
-            *arg = lua.add(lua_len);
-            lua_len as i32
-        } else {
-            let n = reovim_get_name_len(arg.cast(), alias.slot_mut(), evaluate, true);
-            if !alias.is_null() {
-                name = alias.as_mut_ptr();
-            }
-            n
-        };
-        let mut _owned: Option<OwnedXString> = None;
-        let mut result = 1;
-        if len <= 0 {
+/// Whether a call's `(` is at the cursor, right behind the function `name`.
+fn at_call_paren(cursor: &Cursor<'_>, name: &CStr, verbose: bool) -> bool {
+    let paren = cursor.peek() == b'(';
+    let adjacent = !matches!(cursor.previous(), b' ' | b'\t');
+    if verbose && !paren {
+        safe_tv::emit_string_error(c"E107: Missing parentheses: %s", name);
+    } else if verbose && !adjacent {
+        safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
+    }
+    paren && adjacent
+}
+
+/// The name of the function that the method expression `callee` evaluates to; the cursor moves
+/// from its start to behind what was parsed.
+fn eval_callee(
+    e: &EvaluatorFrame,
+    callee: &CStr,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> (usize, Option<CString>) {
+    let mut cursor = Cursor::new(callee);
+    let mut reference = OwnedValue::empty();
+    if !eval7(e, &mut cursor, reference.as_mut(), context, false) {
+        return (0, None);
+    }
+    let end = cursor.pos();
+    if has_non_ws_tail(cursor.bytes()) {
+        if verbose {
+            safe_tv::emit_string_error(TRAILING_CHARACTERS, cursor.rest());
+        }
+        return (end, None);
+    }
+    if let Some(name) = func_name_bytes(reference.as_value()) {
+        return (end, CString::new(name).ok());
+    }
+    let Some(partial) = TypvalRef::from_ref(reference.as_value()).as_partial_ptr() else {
+        if verbose {
+            safe_tv::emit_string_error(c"E1085: Not a callable type: %s", callee);
+        }
+        return (end, None);
+    };
+    // SAFETY: `partial` is the live partial in `reference`, and its name lives as long.
+    let name = unsafe {
+        let partial = partial.cast::<Partial>();
+        ((*partial).argc <= 0 && (*partial).dict.is_null())
+            .then(|| CStr::from_ptr(partial_name(e, partial).cast()).to_owned())
+    };
+    if name.is_none() && verbose {
+        safe_tv::emit_error(c"E1265: Cannot use a partial here");
+    }
+    (end, name)
+}
+
+/// `->name(args)`, `->v:lua.name(args)` or `->(expression)(args)`, called with `base` first.
+fn eval_method_call(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    verbose: bool,
+    base: &mut Value,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    let start = *cursor;
+    if let Some(len) = parse_lua_method_name(start.bytes()) {
+        cursor.advance(6);
+        let lua_name = *cursor;
+        cursor.advance(len);
+        if len == 0 {
             if verbose {
-                if lua.is_null() {
-                    safe_tv::emit_error(c"E260: Missing name after ->");
-                } else {
-                    safe_tv::emit_string_error(
-                        core::ffi::CStr::from_ptr(eval_host::invexpr().cast()),
-                        core::ffi::CStr::from_ptr(name.cast()),
-                    );
-                }
+                safe_tv::emit_string_error(INVALID_EXPRESSION, start.rest());
             }
-            result = 0;
-        } else {
-            *arg = (*arg).add(skip_ascii_horiz_ws(CStr::from_ptr((*arg).cast()).to_bytes()));
-            let rest = core::ffi::CStr::from_ptr((*arg).cast()).to_bytes();
-            if lua.is_null()
-                && alias.is_null()
-                && let Some(paren_off) = find_method_open_paren(rest)
-            {
-                // The method name is an expression of its own, up to the parenthesis.
-                let source = name;
-                let paren = (*arg).add(paren_off);
-                let callee = concat_cstr_bytes(
-                    core::slice::from_raw_parts(name, paren.offset_from(name) as usize),
-                    b"",
-                );
-                let callee_start = callee.as_ptr().cast_mut();
-                let mut p = callee_start;
-                let mut reference = OwnedValue::empty();
-                let parsed = eval7(e, &mut p, reference.as_mut_ptr(), context, false);
-                *arg = source.add(p.offset_from(callee_start) as usize);
-                let rest = CStr::from_ptr(p.cast());
-                if parsed == 0 {
-                    *arg = name.add(len as usize);
-                    result = 0;
-                } else if has_non_ws_tail(rest.to_bytes()) {
-                    if verbose {
-                        safe_tv::emit_string_error(
-                            core::ffi::CStr::from_ptr(eval_host::trailing_arg().cast()),
-                            rest,
-                        );
-                    }
-                    result = 0;
-                } else if let Some(fn_len) =
-                    func_name_bytes(reference.as_value()).map(|b| b.len() as i32)
-                {
-                    name = reference.0.data.string;
-                    reference.0.data.string = ptr::null_mut();
-                    _owned = Some(OwnedXString::from_raw(name));
-                    len = fn_len;
-                } else if let Some(partial_ptr) =
-                    TypvalRef::from_ref(reference.as_value()).as_partial_ptr()
-                {
-                    let partial = partial_ptr.cast::<Partial>();
-                    if (*partial).argc > 0 || !(*partial).dict.is_null() {
-                        if verbose {
-                            safe_tv::emit_error(c"E1265: Cannot use a partial here");
-                        }
-                        result = 0;
-                    } else {
-                        let source = crate::value::expression::evaluator::retired::hosts::expression_partial_name(
-                            partial.cast(),
-                        );
-                        let src_bytes = CStr::from_ptr(source.cast()).to_bytes();
-                        let mut dup =
-                            OwnedXString::from_raw(crate::value::duplicate_bytes(src_bytes));
-                        if dup.is_null() {
-                            result = 0;
-                            name = *arg;
-                        } else {
-                            name = dup.as_mut_ptr();
-                            len = src_bytes.len() as i32;
-                            _owned = Some(dup);
-                        }
-                    }
-                } else {
-                    if verbose {
-                        safe_tv::emit_string_error(
-                            c"E1085: Not a callable type: %s",
-                            CStr::from_ptr(callee_start.cast()),
-                        );
-                    }
-                    result = 0;
-                }
-                drop(reference);
-            }
-            if result == 1 {
-                if **arg != b'(' {
-                    if verbose {
-                        safe_tv::emit_string_error(
-                            c"E107: Missing parentheses: %s",
-                            core::ffi::CStr::from_ptr(name.cast()),
-                        );
-                    }
-                    result = 0;
-                } else if matches!(*(*arg).sub(1), b' ' | b'\t') {
-                    if verbose {
-                        safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
-                    }
-                    result = 0;
-                } else if !lua.is_null() {
-                    if evaluate {
-                        let partial = super::vars::reovim_vars_get_partial(101_i32);
-                        (*ret).kind = PARTIAL;
-                        (*ret).data.pointer = partial.cast();
-                        (*partial).refs += 1;
-                    }
-                    result = call_func_rettv(
-                        e,
-                        arg,
-                        context,
-                        ret,
-                        evaluate,
-                        ptr::null_mut(),
-                        &mut base,
-                        lua,
-                    );
-                } else {
-                    result = eval_func(e, arg, context, name, len, ret, i32::from(evaluate), &mut base);
-                }
-            }
+            return false;
+        }
+        if !at_call_paren(cursor, start.rest(), verbose) {
+            return false;
         }
         if evaluate {
-            safe_tv::clear_val(&mut base);
+            *ret = lua_callable();
         }
-        result
+        let dict = ptr::null_mut();
+        return call_func_rettv(e, cursor, context, ret, dict, Some(base), Some(lua_name));
     }
-});
-parser_export!(eval_method, reovim_eval_method, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
+    let Ok(name) = read_name(e, cursor, evaluate, true) else {
+        if verbose {
+            safe_tv::emit_error(c"E260: Missing name after ->");
+        }
+        return false;
+    };
+    cursor.skip_white();
+    let mut target = None;
+    if !name.is_expanded()
+        && let Some(paren) = find_method_open_paren(cursor.bytes())
+    {
+        // The method name is an expression of its own, up to the parenthesis.
+        let mut end = *cursor;
+        end.advance(paren);
+        let Ok(callee) = CString::new(end.since(start)) else {
+            return false;
+        };
+        let (used, found) = eval_callee(e, &callee, context.as_deref_mut(), verbose);
+        *cursor = start;
+        cursor.advance(if used == 0 { name.len() } else { used });
+        if found.is_none() {
+            return false;
+        }
+        target = found;
+    }
+    let (text, len) = match &target {
+        Some(target) => (target.as_c_str(), target.as_bytes().len()),
+        None => (name.as_cstr(), name.len()),
+    };
+    at_call_paren(cursor, text, verbose)
+        && eval_func(e, cursor, context, (text, len), ret, Some(base))
+}
+
+/// A `->` method call; the value in `ret` becomes the first argument.
+fn eval_method(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    cursor.advance(2);
+    let mut base = core::mem::replace(ret, empty_value());
+    let called = eval_method_call(e, cursor, ret, context, verbose, &mut base);
+    if evaluate {
+        safe_tv::clear_val(&mut base);
+    }
+    called
+}
 
 /// # Safety
 /// Caller upholds the Vimscript `slice()` builtin contract.
 pub unsafe extern "C-unwind" fn reovim_f_slice(args: *mut Value, ret: *mut Value) {
     // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
     unsafe {
-        let frame = fresh_frame();
         if check_can_index_val(&*args, true, false) != 1 {
             return;
         }
         safe_tv::copy_temporary(&*args, &mut *ret);
-        let second = if TypvalRef::from_ref(&*args.add(2)).is_unknown() {
-            ptr::null_mut()
-        } else {
-            args.add(2)
-        };
-        eval_index_inner(
-            &frame,
-            ret,
-            true,
-            args.add(1),
-            second,
-            true,
-            ptr::null(),
-            0,
-            false,
-        );
+        let second = Some(&*args.add(2)).filter(|v| v.kind != UNKNOWN);
+        let first = Some(&*args.add(1));
+        eval_index_inner(&mut *ret, true, first, second, true, None, false);
     }
 }
 

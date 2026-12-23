@@ -1158,120 +1158,99 @@ fn one_function_arg(arg: &CStr, parsed: Option<&mut ParsedFuncArgs>, skip: bool)
     length
 }
 
-unsafe fn get_function_args(
-    argp: &mut *mut u8,
+/// Reads a parameter list up to and including `end`. On failure the cursor stays in place and
+/// the reason has been reported unless `skip`.
+fn get_function_args(
+    cursor: &mut Cursor<'_>,
     end: u8,
     newargs: Option<&mut GArray>,
-    mut varargs: Option<&mut i32>,
+    varargs: Option<&mut i32>,
     defaults: Option<&mut GArray>,
     skip: bool,
 ) -> bool {
-    let collect_args = newargs.is_some();
-    let collect_defaults = defaults.is_some();
+    let start = *cursor;
     let mut parsed = ParsedFuncArgs::default();
-    // SAFETY: `argp` points to a mutable NUL-terminated cursor; `newargs`/`defaults` are initialized `GArray`s.
-    unsafe {
-        if let Some(v) = varargs.as_deref_mut() {
-            *v = 0;
-        }
-        let mut must_end = false;
-        let mut any_default = false;
-        let mut p = *argp;
-        let ok = {
-            let mut parse = || -> bool {
-                while *p != end {
-                    if CStr::from_ptr(p.cast()).to_bytes().starts_with(b"...") {
-                        parsed.varargs = true;
-                        p = p.add(3);
-                        must_end = true;
-                    } else {
-                        let arg_cstr = CStr::from_ptr(p.cast());
-                        let consumed =
-                            one_function_arg(arg_cstr, collect_args.then_some(&mut parsed), skip);
-                        if consumed == 0 {
-                            break;
-                        }
-                        p = p.add(consumed);
-                        let white = crate::text::reovim_text_skipwhite(p);
-                        if *white == b'=' && collect_defaults {
-                            any_default = true;
-                            p = crate::text::reovim_text_skipwhite(white.add(1));
-                            let expression = p;
-                            let mut value = empty_value();
-                            if reovim_eval1(&mut p, &mut value, ptr::null_mut()) != 0 {
-                                let raw_len = p.offset_from(expression).max(0) as usize;
-                                let expr_slice = trim_trailing_ascii_ws(
-                                    core::slice::from_raw_parts(expression, raw_len),
-                                );
-                                p = expression.add(expr_slice.len());
-                                parsed.push_default(expr_slice);
-                            } else {
-                                must_end = true;
-                            }
-                        } else if any_default {
-                            argument_error(FuncArgError::NonDefaultAfterDefault, None);
-                            must_end = true;
-                        }
-                        if matches!(*p, b' ' | b'\t')
-                            && *crate::text::reovim_text_skipwhite(p) == b','
-                        {
-                            if !skip {
-                                argument_error(
-                                    FuncArgError::WhitespaceBeforeComma,
-                                    Some(CStr::from_ptr(p.cast())),
-                                );
-                                return false;
-                            }
-                            p = crate::text::reovim_text_skipwhite(p);
-                        }
-                        if *p == b',' {
-                            p = p.add(1);
-                        } else {
-                            must_end = true;
-                        }
-                    }
-                    p = crate::text::reovim_text_skipwhite(p);
-                    if must_end && *p != end {
-                        if !skip {
-                            argument_error(
-                                FuncArgError::InvalidArg,
-                                Some(CStr::from_ptr((*argp).cast())),
-                            );
-                        }
-                        break;
-                    }
+    let mut must_end = false;
+    let mut any_default = false;
+    let mut p = start;
+    let complete = 'list: {
+        while p.peek() != end {
+            if p.bytes().starts_with(b"...") {
+                parsed.varargs = true;
+                p.advance(3);
+                must_end = true;
+            } else {
+                let names = newargs.is_some().then_some(&mut parsed);
+                let consumed = one_function_arg(p.rest(), names, skip);
+                if consumed == 0 {
+                    break;
                 }
-                *p == end
-            };
-            parse()
+                p.advance(consumed);
+                if defaults.is_some() && p.peek_after_white() == b'=' {
+                    any_default = true;
+                    p.skip_white();
+                    p.advance_white(1);
+                    let expression = p;
+                    let frame = super::EvaluatorFrame::new();
+                    if super::eval1_at(&frame, &mut p, &mut empty_value(), None) {
+                        let text = trim_trailing_ascii_ws(p.since(expression));
+                        parsed.push_default(text);
+                        p = expression;
+                        p.advance(text.len());
+                    } else {
+                        must_end = true;
+                    }
+                } else if any_default {
+                    argument_error(FuncArgError::NonDefaultAfterDefault, None);
+                    must_end = true;
+                }
+                if matches!(p.peek(), b' ' | b'\t') && p.peek_after_white() == b',' {
+                    if !skip {
+                        argument_error(FuncArgError::WhitespaceBeforeComma, Some(p.rest()));
+                        break 'list false;
+                    }
+                    p.skip_white();
+                }
+                if p.peek() == b',' {
+                    p.advance(1);
+                } else {
+                    must_end = true;
+                }
+            }
+            p.skip_white();
+            if must_end && p.peek() != end {
+                if !skip {
+                    argument_error(FuncArgError::InvalidArg, Some(start.rest()));
+                }
+                break;
+            }
+        }
+        p.peek() == end
+    };
+    for (target, strings) in [(newargs, &parsed.args), (defaults, &parsed.defaults)] {
+        let Some(target) = target else {
+            continue;
         };
-        if !ok {
-            if let Some(target) = newargs {
+        // SAFETY: `target` is an initialized array of owned strings.
+        unsafe {
+            if complete {
+                garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
+                for string in strings {
+                    ga_push_ptr(target, OwnedXString::from_bytes(string).into_raw());
+                }
+            } else {
                 garray::reovim_ga_clear_strings(target);
             }
-            if let Some(target) = defaults {
-                garray::reovim_ga_clear_strings(target);
-            }
-            return false;
         }
-        if let Some(target) = newargs {
-            garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
-            for arg in &parsed.args {
-                ga_push_ptr(target, OwnedXString::from_bytes(arg).into_raw());
-            }
-        }
-        if let Some(target) = defaults {
-            garray::reovim_ga_init(target, size_of::<*mut u8>() as i32, 3);
-            for def in &parsed.defaults {
-                ga_push_ptr(target, OwnedXString::from_bytes(def).into_raw());
-            }
-        }
-        if let Some(v) = varargs {
-            *v = i32::from(parsed.varargs);
-        }
-        *argp = p.add(1);
-        true
     }
+    if let Some(varargs) = varargs {
+        *varargs = i32::from(complete && parsed.varargs);
+    }
+    if complete {
+        p.advance(1);
+        *cursor = p;
+    }
+    complete
 }
 fn with_active_funccal<R>(f: impl FnOnce(&mut Call) -> R) -> Option<R> {
     let has_locals = with_current_call(|cur| cur.locals.refs != 0).unwrap_or(false);
@@ -2560,15 +2539,12 @@ unsafe fn ex_defer_inner(
                 bound = copy_values_into(src_argv, &mut storage);
             }
         }
-        let mut count = 0;
-        let mut success = parser::reovim_get_func_arguments(
-            cursor,
-            context,
-            0,
-            storage.as_mut_ptr().add(bound),
-            &mut count,
-        );
-        let total = count + bound as i32;
+        let (count, parsed) = with_cursor(cursor, |cursor| {
+            let slots = &mut storage[bound.min(20)..20];
+            parser::get_func_arguments(&super::EvaluatorFrame::new(), cursor, Some(context), slots)
+        });
+        let mut success = i32::from(parsed);
+        let total = (count + bound) as i32;
         if success == 1 {
             let key_cstr = CStr::from_ptr(key.cast());
             if parser::is_builtin_function_bytes(key_cstr.to_bytes()) {
@@ -2764,27 +2740,29 @@ unsafe fn ex_call_inner(
                     );
                 }
             }
-            *cursor = start;
+            let mut at = Cursor::new(CStr::from_ptr(start.cast()));
             let mut range = false;
             let mut execution = copy_func_exec(initial);
             execution.doesrange = &mut range;
             let mut result = empty_value();
-            if parser::reovim_get_func_tv(key, -1, &mut result, cursor, context, &mut execution)
-                == 0
-            {
-                failed = true;
-                break;
-            }
+            let frame = super::EvaluatorFrame::new();
+            let name = (CStr::from_ptr(key.cast()), -1);
+            let called = {
+                let context = Some(&mut *context);
+                parser::get_func_tv(&frame, name, &mut result, &mut at, context, &mut execution)
+            };
             let mut evaluate = EvalArg::parsing();
             evaluate.flags = 1;
-            if parser::reovim_handle_subscript(
-                core::ptr::from_mut(cursor).cast(),
-                &mut result,
-                &mut evaluate,
-                true,
-            ) == 0
-            {
-                failed = true;
+            failed = !called
+                || !parser::handle_subscript(
+                    &frame,
+                    &mut at,
+                    &mut result,
+                    Some(&mut evaluate),
+                    true,
+                );
+            *cursor = start.add(at.pos());
+            if failed {
                 break;
             }
             TypvalMut::from_mut(&mut result).clear();
@@ -3520,85 +3498,96 @@ function!(get_scriptlocal_funcname,reovim_user_get_scriptlocal_funcname,(key:*mu
     }
 });
 
-function!(get_lambda_tv,reovim_user_get_lambda_tv,(cursor:*mut *mut u8,result:*mut Value,context:*mut EvalArg)->i32,{
-    // SAFETY: `cursor`, `result`, and `context` satisfy the lambda parsing ABI contract.
+/// The function behind `{args -> body}`, as a new partial. `uses_locals` says that the body names
+/// variables of the function being defined in.
+fn new_lambda(args: OwnedStringGArray, body: &[u8], uses_locals: bool) -> *mut Partial {
+    let mut flags = if body.windows(2).any(|v| v == b"a:") {
+        0
+    } else {
+        FC_NOARGS
+    };
+    let line = OwnedXString::from_parts(b"return ", body).into_raw();
+    // SAFETY: the function and the partial are new and owned here; the function table, script
+    // context and source line are main-thread statics.
     unsafe {
-        let evaluate=!context.is_null() && (*context).flags&1!=0;
-        let mut args = OwnedStringGArray::empty();
-        let _local_guard = LocalUsageGuard::new(*fn_host::local_usage());
-        let mut used=false;let mut retained = OwnedXString::null();
-        let mut probe = body_white((*cursor).add(1));
-        if !get_function_args(&mut probe, b'-', None, None, None, true) || *probe != b'>' {
-            return 2;
+        let fp = alloc_next_lambda_ufunc();
+        let fp_ptr = core::ptr::from_mut(fp);
+        let mut lines = OwnedStringGArray::empty();
+        garray::reovim_ga_init(lines.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
+        ga_push_ptr(&mut *lines.as_mut_ptr(), line);
+        fp.refs = 1;
+        crate::hashtab::reovim_hash_add(fn_host::table(), name(fp));
+        fp.args = args.into_raw();
+        garray::reovim_ga_init(&raw mut fp.defaults, size_of::<*mut u8>() as i32, 1);
+        let line_count = lines.len();
+        fp.lines = lines.into_raw();
+        if fn_host::has_current_call() && uses_locals {
+            flags |= FC_CLOSURE;
+            register_closure(fp);
+        } else {
+            fp.scoped = ptr::null_mut();
         }
-        *cursor = body_white((*cursor).add(1));
-        let mut varargs = 0;
-        let mut success = 0;
-        'parse: {
-            if !get_function_args(
-                &mut *cursor,
-                b'-',
-                if evaluate {
-                    Some(&mut *args.as_mut_ptr())
-                } else {
-                    None
-                },
-                Some(&mut varargs),
-                None,
-                false,
-            ) || **cursor != b'>'
-            {
-                break 'parse;
-            }
-            if evaluate{*fn_host::local_usage()=&mut used;}
-            *cursor=body_white((*cursor).add(1));let start=*cursor;
-            if reovim_skip_expr(cursor,context)==0{break 'parse;}
-            let end=*cursor;
-            if !context.is_null(){retained = OwnedXString::from_raw((*context).tofree);(*context).tofree=ptr::null_mut();}
-            *cursor=body_white(*cursor);
-            if **cursor != b'}' {
-                safe_tv::emit_string_error(
-                    c"E451: Expected }: %s",
-                    CStr::from_ptr((*cursor).cast()),
-                );
-                break 'parse;
-            }
-            *cursor=(*cursor).add(1);
-            if evaluate {
-                let fp = alloc_next_lambda_ufunc();
-                let fp_name = name(fp);
-                let fp_ptr = core::ptr::from_mut(fp);
-                let partial=crate::allocation::xcalloc(1,size_of::<Partial>()).cast::<Partial>();
-                let mut lines = OwnedStringGArray::empty();
-                garray::reovim_ga_init(lines.as_mut_ptr(), size_of::<*mut u8>() as i32, 1);
-                let len=end.offset_from(start) as usize;
-                let expr_slice = core::slice::from_raw_parts(start, len);
-                let line = OwnedXString::from_parts(b"return ", expr_slice).into_raw();
-                ga_push_ptr(&mut *lines.as_mut_ptr(), line);
-                let mut flags = if expr_slice.windows(2).any(|v| v == b"a:") { 0 } else { FC_NOARGS };
-                fp.refs=1;crate::hashtab::reovim_hash_add(fn_host::table(),fp_name);
-                fp.args = args.into_raw();
-                garray::reovim_ga_init(&raw mut fp.defaults,size_of::<*mut u8>() as i32,1);
-                let line_count = lines.len();
-                fp.lines = lines.into_raw();
-                if fn_host::has_current_call() && used {
-                    flags |= FC_CLOSURE;
-                    register_closure(fp);
-                } else {
-                    fp.scoped = ptr::null_mut();
-                }
-                if retired::prof_def_func(){crate::profile::reovim_profile_function_init(fp_ptr.cast());}
-                if reovim_base::editor_globals::sandbox()!=0{flags |= FC_SANDBOX;}
-                fp.varargs=1;fp.flags=flags;fp.calls=0;ptr::copy_nonoverlapping(fn_host::script_context(),&raw mut fp.script,1);
-                fp.script.line+=*retired::reovim_userfunc_source_line()-line_count;
-                (*partial).func=fp_ptr.cast();(*partial).refs=1;(*result).data.pointer=partial.cast();(*result).kind=PARTIAL;
-            }
-            success=1;
+        if retired::prof_def_func() {
+            crate::profile::reovim_profile_function_init(fp_ptr.cast());
         }
-        if !context.is_null() && (*context).tofree.is_null(){(*context).tofree = retained.into_raw();}
-        success
+        if reovim_base::editor_globals::sandbox() != 0 {
+            flags |= FC_SANDBOX;
+        }
+        fp.varargs = 1;
+        fp.flags = flags;
+        fp.calls = 0;
+        ptr::copy_nonoverlapping(fn_host::script_context(), &raw mut fp.script, 1);
+        fp.script.line += *retired::reovim_userfunc_source_line() - line_count;
+        let partial = crate::allocation::xcalloc(1, size_of::<Partial>()).cast::<Partial>();
+        (*partial).func = fp_ptr.cast();
+        (*partial).refs = 1;
+        partial
     }
-});
+}
+
+/// `{args -> body}`. `None` when the text at the cursor is no lambda; the cursor then stays there.
+pub(super) fn get_lambda_tv(
+    cursor: &mut Cursor<'_>,
+    result: &mut Value,
+    evaluate: bool,
+) -> Option<bool> {
+    let mut probe = *cursor;
+    probe.advance_white(1);
+    if !get_function_args(&mut probe, b'-', None, None, None, true) || probe.peek() != b'>' {
+        return None;
+    }
+    let mut args = OwnedStringGArray::empty();
+    let uses_locals = core::cell::Cell::new(false);
+    // SAFETY: the slot is a main-thread static; the guard restores it before `uses_locals` ends.
+    let _local_guard = LocalUsageGuard::new(unsafe { *fn_host::local_usage() });
+    cursor.advance_white(1);
+    // SAFETY: `args` is initialized and not borrowed otherwise.
+    let names = evaluate.then(|| unsafe { &mut *args.as_mut_ptr() });
+    if !get_function_args(cursor, b'-', names, None, None, false) || cursor.peek() != b'>' {
+        return Some(false);
+    }
+    if evaluate {
+        // SAFETY: as above.
+        unsafe { *fn_host::local_usage() = uses_locals.as_ptr() };
+    }
+    cursor.advance_white(1);
+    let start = *cursor;
+    if !super::skip_expression(&super::EvaluatorFrame::new(), cursor) {
+        return Some(false);
+    }
+    let body = cursor.since(start);
+    cursor.skip_white();
+    if cursor.peek() != b'}' {
+        safe_tv::emit_string_error(c"E451: Expected }: %s", cursor.rest());
+        return Some(false);
+    }
+    cursor.advance(1);
+    if evaluate {
+        result.data.pointer = new_lambda(args, body, uses_locals.get()).cast();
+        result.kind = PARTIAL;
+    }
+    Some(true)
+}
 
 function!(save_function_name,reovim_user_save_function_name,(cursor:*mut *mut u8,skip:bool,flags:i32,dict:*mut FunctionDict)->*mut u8,{
     // SAFETY: `cursor` points to a live command string cursor; `dict` is null or valid.
@@ -4047,14 +4036,16 @@ function!(ex_function,reovim_user_ex_function,(command:*mut ExCommand)->(),{
                 }
             }
             let mut varargs = 0;
-            if !get_function_args(
-                &mut cursor,
-                b')',
-                Some(&mut *args.as_mut_ptr()),
-                Some(&mut varargs),
-                Some(&mut *defaults.as_mut_ptr()),
-                cmd.skip != 0,
-            ) {
+            if !with_cursor(&mut cursor, |cursor| {
+                get_function_args(
+                    cursor,
+                    b')',
+                    Some(&mut *args.as_mut_ptr()),
+                    Some(&mut varargs),
+                    Some(&mut *defaults.as_mut_ptr()),
+                    cmd.skip != 0,
+                )
+            }) {
                 break 'define;
             }
             if reovim_base::editor_globals::key_typed() && retired::reovim_userfunc_command_ui() {

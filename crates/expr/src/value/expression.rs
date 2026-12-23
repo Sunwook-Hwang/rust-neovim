@@ -824,18 +824,6 @@ pub fn scan_name_end_bytes(source: &[u8], namespaces: bool) -> usize {
     idx
 }
 
-expression!(get_id_len, reovim_get_id_len, (e, arg: *mut *const u8) -> i32, {
-    // SAFETY: `*arg` is a valid NUL-terminated C string per caller contract.
-    unsafe {
-        let start = *arg;
-        let bytes = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
-        let (len, next) = scan_id_len_bytes(bytes);
-        if len != 0 {
-            *arg = start.add(next);
-        }
-        len as i32
-    }
-});
 /// Pure Safe Rust scanner for a Vim literal dict key (`[A-Za-z0-9_-]+`) followed by ASCII whitespace.
 /// Returns `Some((key_len, next_offset))` or `None` if `source` does not start with a key byte.
 #[inline]

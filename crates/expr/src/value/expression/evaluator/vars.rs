@@ -1506,20 +1506,22 @@ variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*cons
                 }
             } else {
                 let start = arg;
-                let mut name = arg;
-                let mut owned = userfunc::OwnedXString::null();
-                let length = reovim_get_name_len(&mut arg, owned.slot_mut(), true, true);
-                if length <= 0 {
-                    if length < 0 && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
+                let frame = super::EvaluatorFrame::new();
+                let mut cursor = Cursor::new(core::ffi::CStr::from_ptr(start.cast()));
+                let parsed = read_name(&frame, &mut cursor, true, true);
+                arg = start.add(cursor.pos());
+                if let Err(reason) = &parsed {
+                    if *reason == NameError::Expansion && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
                         reovim_base::editor_globals::set_emsg_severe(1);
                         (crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invarg(), arg);
                         break;
                     }
                     error = true;
-                } else {
-                    if !owned.is_null() {
-                        name = owned.as_ptr();
-                    }
+                }
+                if let Ok(found) = parsed {
+                    let expanded = found.is_expanded();
+                    let length = found.len() as i32;
+                    let name: *const u8 = found.as_cstr().as_ptr().cast();
                     let mut value = lvalue::OwnedValue::empty();
                     if reovim_eval_variable(
                         name,
@@ -1533,13 +1535,12 @@ variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*cons
                         error = true;
                     } else {
                         let subscript = arg;
-                        if parser::reovim_handle_subscript(
-                            &mut arg,
-                            value.as_mut_ptr(),
-                            super::eval_host::evaluate_context(),
-                            true,
-                        ) == 0
-                        {
+                        let read = super::with_evaluate_context(|context| {
+                            let value = &mut *value.as_mut_ptr();
+                            parser::handle_subscript(&frame, &mut cursor, value, Some(context), true)
+                        });
+                        arg = start.add(cursor.pos());
+                        if !read {
                             error = true;
                         } else if arg == subscript && length == 2 && *name.add(1) == b':' {
                             let scope_bytes = core::slice::from_raw_parts(name, 2);
@@ -1556,7 +1557,7 @@ variable!(reovim_vars_list_arguments,(command:*mut userfunc::ExCommand,arg:*cons
                                 parser::reovim_encode_tv2echo(value.as_mut_ptr(), ptr::null_mut()),
                             );
                             let used = if arg == subscript { name } else { start };
-                            let name_length = if used == owned.as_ptr() {
+                            let name_length = if expanded && used == name {
                                 garray::string_len(used) as isize
                             } else {
                                 arg.offset_from(used)

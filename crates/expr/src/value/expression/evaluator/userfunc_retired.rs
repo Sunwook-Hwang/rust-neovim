@@ -411,10 +411,8 @@ macro_rules! ev_entry {
 
 uf_entry!(safe "func_init", entry_func_init, reovim_user_func_init, () -> ());
 uf_entry!(safe "func_tbl_get", entry_func_tbl_get, reovim_user_func_tbl_get, () -> *mut HashTable);
-uf_entry!(internal "get_lambda_tv", entry_get_lambda_tv, reovim_user_get_lambda_tv, (cursor:*mut *mut u8, result:*mut Value, context:*mut EvalArg) -> i32);
 ev_entry!(internal "deref_func_name", entry_deref_func_name, super::super::parser::reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
 uf_entry!(internal "emsg_funcname", entry_emsg_funcname, reovim_user_emsg_funcname, (message:*const u8, key:*const u8) -> ());
-ev_entry!(internal "get_func_tv", entry_get_func_tv, super::super::parser::reovim_get_func_tv, (name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32);
 ev_entry!(internal "get_func_arity", entry_get_func_arity, super::super::parser::reovim_get_func_arity, (name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32);
 uf_entry!(internal "find_func", entry_find_func, reovim_user_find_func, (key:*const u8) -> *mut Function);
 uf_entry!(internal "create_funccal", entry_create_funccal, reovim_user_create_funccal, (fp:*mut Function, result:*mut Value) -> *mut Call);
